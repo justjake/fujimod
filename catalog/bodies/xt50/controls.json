@@ -81,7 +81,11 @@
       "default_function": "AE LOCK ONLY.",
       "mechanical": false,
       "behavior": {
-        "kind": "button"
+        "kind": "button",
+        "press": {
+          "kind": "scanner_row",
+          "row": "row-79"
+        }
       }
     },
     "af_on_button": {
@@ -124,10 +128,18 @@
         "kind": "lever",
         "positions": [
           {
-            "id": "manual"
+            "id": "manual",
+            "key": {
+              "kind": "scanner_row",
+              "row": "row-68"
+            }
           },
           {
-            "id": "AUTO"
+            "id": "AUTO",
+            "key": {
+              "kind": "scanner_row",
+              "row": "row-67"
+            }
           }
         ]
       }
@@ -187,7 +199,11 @@
       "default_function": "Control indicator displays and return to the previous screen; press in shooting mode to open the Bluetooth connection menu, or hold during playback to go to Bluetooth connection setup.",
       "mechanical": false,
       "behavior": {
-        "kind": "button"
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "DISP_B"
+        }
       }
     },
     "drive_delete_button": {
@@ -245,7 +261,11 @@
       "default_function": "Display the drive-mode menu; delete pictures during playback.",
       "mechanical": false,
       "behavior": {
-        "kind": "button"
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "DRIVE"
+        }
       }
     },
     "exposure_compensation_dial": {
@@ -506,13 +526,25 @@
         "kind": "switch",
         "positions": [
           {
-            "id": "S (AF-S)"
+            "id": "S (AF-S)",
+            "key": {
+              "kind": "debug_key",
+              "name": "MF_AF_A"
+            }
           },
           {
-            "id": "C (AF-C)"
+            "id": "C (AF-C)",
+            "key": {
+              "kind": "debug_key",
+              "name": "MF_AF_C"
+            }
           },
           {
-            "id": "M (manual)"
+            "id": "M (manual)",
+            "key": {
+              "kind": "debug_key",
+              "name": "MF_AF_M"
+            }
           }
         ]
       }
@@ -533,10 +565,26 @@
       "behavior": {
         "kind": "pad",
         "directions": {
-          "up": null,
-          "down": null,
-          "left": null,
-          "right": null
+          "up": {
+            "kind": "debug_key",
+            "name": "8DIR_U"
+          },
+          "down": {
+            "kind": "debug_key",
+            "name": "8DIR_D"
+          },
+          "left": {
+            "kind": "debug_key",
+            "name": "8DIR_L"
+          },
+          "right": {
+            "kind": "debug_key",
+            "name": "8DIR_R"
+          }
+        },
+        "press": {
+          "kind": "debug_key",
+          "name": "8DIR_PUSH"
         }
       }
     },
@@ -594,7 +642,11 @@
       "default_function": "Open menus and confirm selections.",
       "mechanical": false,
       "behavior": {
-        "kind": "button"
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "EXE_M"
+        }
       }
     },
     "playback_button": {
@@ -610,7 +662,11 @@
       "default_function": "Start playback.",
       "mechanical": false,
       "behavior": {
-        "kind": "button"
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "K_PLAY"
+        }
       }
     },
     "power_switch": {
@@ -660,7 +716,11 @@
       "default_function": "QUICK MENU.",
       "mechanical": false,
       "behavior": {
-        "kind": "button"
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "K_Q"
+        }
       }
     },
     "rear_command_dial": {
