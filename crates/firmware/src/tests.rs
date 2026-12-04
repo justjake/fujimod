@@ -380,3 +380,69 @@ fn type_six_payload_follows_the_setup_envelope_when_present() {
     put(&mut data, 0x274, &[0, u32::MAX, 0x5555_5555, 0xaaaa_aaaa]);
     assert_eq!(outer_header(&data).unwrap().payload_offset, 0x274);
 }
+
+/// Token start offsets of a method-4 stream, counted from its header.
+fn token_starts(stream: &[u8]) -> Vec<usize> {
+    let packed = u32::from_le_bytes(stream[4..8].try_into().unwrap()) as usize;
+    let mut starts = Vec::new();
+    let mut cursor = 20;
+    while cursor < packed {
+        starts.push(cursor);
+        cursor += if stream[cursor] < 128 {
+            1 + stream[cursor] as usize
+        } else {
+            2
+        };
+    }
+    assert_eq!(cursor, packed);
+    starts
+}
+fn page_aligned(stream: &[u8]) -> bool {
+    let starts = token_starts(stream);
+    let packed = u32::from_le_bytes(stream[4..8].try_into().unwrap()) as usize;
+    (0x4000..packed)
+        .step_by(0x4000)
+        .all(|boundary| starts.binary_search(&boundary).is_ok())
+}
+/// Four pages of five-byte literal runs, each repeated by a fifteen-byte match. The
+/// eight-byte groups after the header put the first page boundary inside a literal run.
+fn unaligned_original() -> (Vec<u8>, Vec<u8>) {
+    let mut body = Vec::new();
+    for group in 0..6200u32 {
+        body.push(5);
+        body.extend((0..5).map(|n| (group * 7 + n) as u8));
+        body.extend([0x80, 0x5f]);
+    }
+    let original = stream(&body, 6200 * 20);
+    let decoded = decompress(&original).unwrap().0;
+    (original, decoded)
+}
+
+#[test]
+fn recompress_keeps_every_token_inside_its_page() {
+    let (original, decoded) = unaligned_original();
+    assert!(!page_aligned(&original));
+    let mut replacement = decoded;
+    let mut state = 1u32;
+    for round in 0..64 {
+        for _ in 0..round * 8 {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let index = (state >> 8) as usize % replacement.len();
+            replacement[index] ^= 0x5a;
+        }
+        let packed = recompress(&original, &replacement).unwrap();
+        assert_eq!(decompress(&packed).unwrap().0, replacement, "round {round}");
+        assert!(page_aligned(&packed), "round {round}");
+        // Every token already keeps to its page, so a second pass changes nothing.
+        assert_eq!(recompress(&packed, &replacement).unwrap(), packed);
+    }
+}
+
+#[test]
+fn literal_runs_fill_any_page_remainder_exactly() {
+    for room in 2..=0x4000 {
+        let runs = crate::recompress::literal_runs(room);
+        assert!(runs.iter().all(|count| (1..=127).contains(count)), "{room}");
+        assert_eq!(runs.iter().map(|count| count + 1).sum::<usize>(), room);
+    }
+}
