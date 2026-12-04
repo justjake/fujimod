@@ -1577,9 +1577,128 @@ mod tests {
         assert_eq!(u32::from_le_bytes(bytes), 0x5566_7788);
     }
 
+    /// Which instructions a differential run draws at random.
+    #[derive(Clone, Copy)]
+    enum Draw {
+        /// SIMD and floating-point data processing.
+        DataProcessing,
+        /// SIMD and floating-point loads and stores.
+        LoadsAndStores,
+    }
+
+    /// A run of instructions on Dynarmic and on Unicorn from the same state.
+    struct Differential {
+        seed: u64,
+        count: u64,
+        draw: Draw,
+        /// Instruction words to run instead of random ones, each `repeat` times.
+        words: Vec<u32>,
+        repeat: u64,
+        /// Point the general registers into a data window around a page
+        /// boundary and compare the window afterwards.
+        memory: bool,
+        /// Compare FPSR. The engines differ on some cumulative exception flags.
+        fpsr: bool,
+        /// Report encodings that only one engine retires.
+        one_sided: bool,
+        limit: usize,
+    }
+
+    struct Outcome {
+        executed: u64,
+        one_sided: u64,
+        mismatches: Vec<String>,
+    }
+
+    impl Differential {
+        fn new(seed: u64, count: u64, draw: Draw) -> Self {
+            Self {
+                seed,
+                count,
+                draw,
+                words: Vec::new(),
+                repeat: 1,
+                memory: matches!(draw, Draw::LoadsAndStores),
+                fpsr: false,
+                one_sided: false,
+                limit: 400,
+            }
+        }
+    }
+
+    #[test]
+    fn simd_and_fp_data_processing_matches_unicorn() {
+        let outcome = differential(&Differential::new(
+            0x9e37_79b9_7f4a_7c15,
+            20_000,
+            Draw::DataProcessing,
+        ));
+        assert!(outcome.executed >= 1_500, "{} executed", outcome.executed);
+        assert!(outcome.mismatches.is_empty(), "{:#?}", outcome.mismatches);
+    }
+
+    #[test]
+    fn simd_and_fp_loads_and_stores_across_a_page_boundary_match_unicorn() {
+        let outcome = differential(&Differential::new(
+            0x2545_f491_4f6c_dd1d,
+            2_000,
+            Draw::LoadsAndStores,
+        ));
+        assert!(outcome.executed >= 500, "{} executed", outcome.executed);
+        assert!(outcome.mismatches.is_empty(), "{:#?}", outcome.mismatches);
+    }
+
+    /// Explores further: A64_DIFF_SEED, A64_DIFF_COUNT, A64_DIFF_LOADS=1 (the
+    /// load and store draw), A64_DIFF_WORDS (a file of hex words, first
+    /// column) with A64_DIFF_REPEAT, A64_DIFF_MEMORY=1, A64_DIFF_FPSR=1 and
+    /// A64_DIFF_LIMIT. Reports one-sided retirement too.
     #[test]
     #[ignore = "exploration"]
     fn simd_and_fp_instructions_match_unicorn() {
+        fn var<T: std::str::FromStr>(name: &str) -> Option<T> {
+            std::env::var(name).ok().and_then(|s| s.parse().ok())
+        }
+        let draw = if var::<u8>("A64_DIFF_LOADS") == Some(1) {
+            Draw::LoadsAndStores
+        } else {
+            Draw::DataProcessing
+        };
+        let mut options = Differential::new(
+            var("A64_DIFF_SEED").unwrap_or(0x9e37_79b9_7f4a_7c15),
+            var("A64_DIFF_COUNT").unwrap_or(20_000),
+            draw,
+        );
+        options.words = std::env::var("A64_DIFF_WORDS")
+            .map(|path| {
+                std::fs::read_to_string(path)
+                    .unwrap()
+                    .lines()
+                    .filter_map(|line| line.split_whitespace().next())
+                    .filter_map(|word| u32::from_str_radix(word, 16).ok())
+                    .collect()
+            })
+            .unwrap_or_default();
+        options.repeat = var("A64_DIFF_REPEAT").unwrap_or(1);
+        options.memory |= var::<u8>("A64_DIFF_MEMORY") == Some(1);
+        options.fpsr = var::<u8>("A64_DIFF_FPSR") == Some(1);
+        options.one_sided = true;
+        options.limit = var("A64_DIFF_LIMIT").unwrap_or(400);
+        let outcome = differential(&options);
+        eprintln!(
+            "executed {}, one-sided {}",
+            outcome.executed, outcome.one_sided
+        );
+        for m in &outcome.mismatches {
+            eprintln!("{m}");
+        }
+        assert!(
+            outcome.mismatches.is_empty(),
+            "{} mismatches",
+            outcome.mismatches.len()
+        );
+    }
+
+    fn differential(options: &Differential) -> Outcome {
         const SLOTS: u64 = 0x1_0000;
         let core = Core::new(CodeTracker::default(), Arc::default()).unwrap();
         core.map_zeroed(0x8000, 0x2000, 3).unwrap();
@@ -1615,20 +1734,13 @@ mod tests {
         let _ = unicorn.write_register(sys(0xc082), &(3u64 << 20).to_le_bytes());
         let _ = unicorn.write_register(sys(0xc600), &0x1f_0000u64.to_le_bytes());
 
-        let mut seed = std::env::var("A64_DIFF_SEED")
-            .ok()
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(0x9e37_79b9_7f4a_7c15u64);
+        let mut seed = options.seed;
         let mut next = move || {
             seed ^= seed << 13;
             seed ^= seed >> 7;
             seed ^= seed << 17;
             seed
         };
-        let count: u64 = std::env::var("A64_DIFF_COUNT")
-            .ok()
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(20_000);
         const SPECIAL32: [u32; 12] = [
             0,
             0x8000_0000,
@@ -1672,46 +1784,35 @@ mod tests {
                 _ => next(),
             }
         };
-        // A64_DIFF_WORDS names a file of hex instruction words (first column),
-        // each run A64_DIFF_REPEAT times on fresh random state.
-        let listed: Vec<u32> = std::env::var("A64_DIFF_WORDS")
-            .map(|path| {
-                std::fs::read_to_string(path)
-                    .unwrap()
-                    .lines()
-                    .filter_map(|line| line.split_whitespace().next())
-                    .filter_map(|word| u32::from_str_radix(word, 16).ok())
-                    .collect()
-            })
-            .unwrap_or_default();
-        let repeat: u64 = std::env::var("A64_DIFF_REPEAT")
-            .ok()
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(1);
+        let listed = &options.words;
+        let repeat = options.repeat;
         let count = if listed.is_empty() {
-            count
+            options.count
         } else {
             listed.len() as u64 * repeat
         };
-        let limit: usize = std::env::var("A64_DIFF_LIMIT")
-            .ok()
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(400);
-        // A64_DIFF_MEMORY=1 points every general register into a data window
-        // around a page boundary and also compares the window afterwards.
-        let memory = std::env::var("A64_DIFF_MEMORY").as_deref() == Ok("1");
+        let limit = options.limit;
+        let memory = options.memory;
         const DATA: u64 = 0x10_0000;
         const DATA_SIZE: u64 = 0x1_0000;
         let mut mismatches = Vec::new();
         let mut executed = 0u64;
+        let mut one_sided = 0u64;
         for i in 0..count {
             let mut word = next() as u32;
-            word = (word & !(0xf << 25))
-                | if next() & 1 == 0 {
-                    0x7 << 25
-                } else {
-                    0xf << 25
-                };
+            word = match options.draw {
+                // Bits 28:25 are x111.
+                Draw::DataProcessing => {
+                    (word & !(0xf << 25))
+                        | if next() & 1 == 0 {
+                            0x7 << 25
+                        } else {
+                            0xf << 25
+                        }
+                }
+                // Bits 27:25 are 110: a load or store with V set.
+                Draw::LoadsAndStores => (word & !(0x7 << 25)) | (0x6 << 25),
+            };
             if !listed.is_empty() {
                 word = listed[(i / repeat) as usize];
             }
@@ -1797,7 +1898,10 @@ mod tests {
             unicorn.read_register(Register::Pc, &mut pc).unwrap();
             let uc_ok = uc_exit.is_ok() && u64::from_le_bytes(pc) == address + 4;
             if !dyn_ok || !uc_ok {
-                if dyn_ok != uc_ok && mismatches.len() < limit {
+                if dyn_ok != uc_ok {
+                    one_sided += 1;
+                }
+                if dyn_ok != uc_ok && options.one_sided && mismatches.len() < limit {
                     mismatches.push(format!(
                         "{word:#010x}: retired dynarmic {dyn_ok} unicorn {uc_ok} ({dyn_exit:?})"
                     ));
@@ -1808,7 +1912,9 @@ mod tests {
             let mut differences = Vec::new();
             let mut registers: Vec<Register> = (0..32).map(Register::V).collect();
             registers.extend((0..31).map(Register::X));
-            registers.push(Register::Fpsr);
+            if options.fpsr {
+                registers.push(Register::Fpsr);
+            }
             registers.push(Register::Pstate);
             if memory {
                 let mut a = vec![0u8; DATA_SIZE as usize];
@@ -1863,11 +1969,11 @@ mod tests {
         fn hex(bytes: &[u8]) -> String {
             bytes.iter().rev().map(|b| format!("{b:02x}")).collect()
         }
-        eprintln!("executed {executed} of {count}");
-        for m in &mismatches {
-            eprintln!("{m}");
+        Outcome {
+            executed,
+            one_sided,
+            mismatches,
         }
-        assert!(mismatches.is_empty(), "{} mismatches", mismatches.len());
     }
 
     #[test]
