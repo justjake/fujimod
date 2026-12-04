@@ -2295,9 +2295,13 @@ impl Board {
             {
                 return Ok(());
             }
+            // A read watch's hooks reach board state from the thread that runs the load, so its
+            // board runs neither fixed windows nor concurrent cohorts: one processor at a time.
+            let concurrent = self.read_watch.is_none();
             if s.execution_policy == ExecutionPolicy::Interactive
                 && let Some(widths) = self.parallel_window_ticks
                 && self.isolated_core.get().is_none()
+                && concurrent
                 && (until.is_some()
                     || s.timeline.next_event().is_some()
                     || (0..n).any(|core| s.released[core] && !s.waiting[core]))
@@ -2368,6 +2372,7 @@ impl Board {
                     .filter(|&&core| !self.cpus[core].features().asynchronous_runs)
                     .collect::<Vec<_>>();
                 if cores.len() > 1
+                    && concurrent
                     && (inline.is_empty()
                         || inline.len() == 1 && mprofile_batches(&*self.cpus[*inline[0]]))
                 {

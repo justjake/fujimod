@@ -7,13 +7,17 @@
 //!
 //! Ranges are processor addresses, matched as each processor sees them. No execution or device
 //! decision consumes the notes, and they are outside board state, keyframes and snapshots.
+//!
+//! The hooks read board state on the thread that runs the load, so a board with an armed read
+//! watch runs no parallel interactive windows: one processor runs at a time.
 use super::{Board, State, write_watch::core_tick};
 use fujimod_emulator_cpu::{Access, Architecture, Cpu, Hook, HookRange, Register, arm};
 use std::cell::RefCell;
 use std::ffi::c_void;
 use std::rc::{Rc, Weak};
 
-/// Notes kept between two `take_read_notes` calls; later ones are counted as dropped.
+/// Notes kept between two `take_read_notes` calls (the boot host takes them after each run
+/// slice, so the bound is per slice, not per run); later ones are counted as dropped.
 const NOTE_LIMIT: usize = 100_000;
 /// Return addresses kept from the frame-pointer chain beyond the link register. Register access
 /// helpers are usually leaf functions, so the link register names the helper's caller and these
