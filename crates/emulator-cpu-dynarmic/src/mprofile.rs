@@ -337,19 +337,26 @@ impl Core {
         };
         let access = if write { Access::Write } else { Access::Read };
         let room = 4096 - (start & 4095);
-        // Native stores are disabled while peer translators can add watches.
-        // Keep a preflighted RAM transfer in its translated block and let
-        // its callbacks report every store. Replaying after any of those
-        // stores would repeat part of the instruction.
+        // Native multi-stores are disabled while peer translators can add
+        // watches: a word watched after the first store would abort the
+        // instruction halfway. Keep a preflighted RAM transfer in its
+        // translated block and let its callbacks report every store.
+        // Replaying after any of those stores would repeat part of the
+        // instruction.
         if write
             && len <= room
             && start.is_multiple_of(4)
-            && shared.thumb_native_store_guard.get()
+            && (shared.thumb_native_store_guard.get() || shared.concurrent_code_watches.get())
             && !shared.stores_observed()
             && shared.store_gate.borrow().is_none()
             && shared.window_write_pages.borrow().is_some()
             && let Some(span) = shared.tracked_thumb_store_span(start, len as usize)
         {
+            if !shared.thumb_native_store_guard.get() {
+                // Translated stores are otherwise native: every store of the
+                // span must reach its callback.
+                shared.clear_inline_page(start >> 12);
+            }
             shared.transfer.set(Some(span));
             return;
         }
