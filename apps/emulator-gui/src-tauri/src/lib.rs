@@ -685,8 +685,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 tauri::WebviewUrl::App("index.html".into()),
             )
             .title("Fujimod Emulator")
-            .inner_size(window_width(720.0), 720.0)
-            .min_inner_size(window_width(540.0), 540.0)
+            .inner_size(window_width(920.0), 920.0)
+            .min_inner_size(window_width(640.0), 640.0)
             .visible(false)
             .build()?;
             #[cfg(target_os = "macos")]
