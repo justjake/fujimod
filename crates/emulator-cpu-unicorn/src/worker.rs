@@ -94,6 +94,7 @@ pub struct CpuWorker {
     stopped_pstate: Cell<Option<u64>>,
     stopped_scr_el3: Cell<Option<u64>>,
     loop_window: Cell<Option<bool>>,
+    exclusive_store_yield: Cell<bool>,
     sole_window_processor: Cell<Option<bool>>,
     device_read_anchor: Cell<Option<Option<DeviceReadAnchor>>>,
     next_clock: Cell<Option<Clock>>,
@@ -483,6 +484,7 @@ fn spawn_engine(
                 stopped_pstate: Cell::new(None),
                 stopped_scr_el3: Cell::new(None),
                 loop_window: Cell::new(Some(false)),
+                exclusive_store_yield: Cell::new(false),
                 sole_window_processor: Cell::new(None),
                 device_read_anchor: Cell::new(None),
                 next_clock: Cell::new(None),
@@ -680,6 +682,7 @@ enum CallbackResult {
 enum Operation {
     SetLoopMode(loops::LoopMode),
     SetLoopWindow(bool),
+    SetExclusiveStoreYield(bool),
     SetExecutionPolicy(ExecutionPolicy),
     CheckpointBackings,
     SetGuestClock(Clock),
@@ -753,6 +756,7 @@ enum Operation {
 enum WorkerRpcCounter {
     SetLoopMode,
     SetLoopWindow,
+    SetExclusiveStoreYield,
     SetExecutionPolicy,
     CheckpointBackings,
     SetGuestClock,
@@ -797,6 +801,7 @@ impl WorkerRpcCounter {
     const ALL: [Self; Self::COUNT] = [
         Self::SetLoopMode,
         Self::SetLoopWindow,
+        Self::SetExclusiveStoreYield,
         Self::SetExecutionPolicy,
         Self::CheckpointBackings,
         Self::SetGuestClock,
@@ -840,6 +845,7 @@ impl WorkerRpcCounter {
         match self {
             Self::SetLoopMode => "worker_rpc_set_loop_mode",
             Self::SetLoopWindow => "worker_rpc_set_loop_window",
+            Self::SetExclusiveStoreYield => "worker_rpc_set_exclusive_store_yield",
             Self::SetExecutionPolicy => "worker_rpc_set_execution_policy",
             Self::CheckpointBackings => "worker_rpc_checkpoint_backings",
             Self::SetGuestClock => "worker_rpc_set_guest_clock",
@@ -886,6 +892,7 @@ impl Operation {
         Some(match self {
             Self::SetLoopMode(_) => WorkerRpcCounter::SetLoopMode,
             Self::SetLoopWindow(_) => WorkerRpcCounter::SetLoopWindow,
+            Self::SetExclusiveStoreYield(_) => WorkerRpcCounter::SetExclusiveStoreYield,
             Self::SetExecutionPolicy(_) => WorkerRpcCounter::SetExecutionPolicy,
             Self::CheckpointBackings => WorkerRpcCounter::CheckpointBackings,
             Self::SetGuestClock(_) => WorkerRpcCounter::SetGuestClock,
@@ -1969,6 +1976,10 @@ fn dispatch(context: &WorkerLoop, engine: &Engine, operation: Operation) -> Resu
             cpu.set_loop_window(stable)?;
             Value::Unit
         }
+        Operation::SetExclusiveStoreYield(on) => {
+            cpu.set_exclusive_store_yield(on)?;
+            Value::Unit
+        }
         Operation::SetExecutionPolicy(policy) => {
             if let Engine::Mprofile { raw, .. } = engine {
                 raw.set_parallel_cpus(policy == ExecutionPolicy::Interactive)?;
@@ -2803,6 +2814,14 @@ impl Cpu for CpuWorker {
         }
         self.unit(Operation::SetLoopWindow(stable))?;
         self.loop_window.set(Some(stable));
+        Ok(())
+    }
+    fn set_exclusive_store_yield(&self, on: bool) -> Result<(), String> {
+        if self.exclusive_store_yield.get() == on {
+            return Ok(());
+        }
+        self.unit(Operation::SetExclusiveStoreYield(on))?;
+        self.exclusive_store_yield.set(on);
         Ok(())
     }
     fn hook_count(&self) -> Option<usize> {

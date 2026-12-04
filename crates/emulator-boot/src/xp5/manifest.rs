@@ -363,7 +363,7 @@ mod tests {
     #[test]
     fn every_bundled_manifest_marks_its_dram_from_zero() {
         for (firmware, end) in [
-            ("x100vi-131", 0x8000_0000),
+            ("x100vi-131", 0xc000_0000),
             ("xe5-112", 0xc000_0000),
             ("xh2-530", 0xf000_0000),
             ("xh2s-730", 0x8000_0000),
@@ -434,6 +434,58 @@ mod tests {
                             && bank[1].as_integer() == Some(bank_size)
                     }),
                     "{bank_base:#x}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_x100vi_sd_host_reads_its_card_detect_pad() {
+        // The stock card-detect query reads the pad (+0x14) only while the port's +8 bit
+        // is set, otherwise its +0 latch: the body declares the pad, its active-low
+        // level and the +8 bit at reset, so no card reads as no card.
+        let cases: [(&str, &[(u64, Option<(i64, i64)>)], &[(i64, i64)]); 1] = [(
+            "x100vi-131",
+            &[(0xff9b_0000, Some((11, 12))), (0xff9b_4000, None)],
+            &[(11, 12)],
+        )];
+        for (firmware, hosts, enabled) in cases {
+            let state = BootState::for_firmware(firmware, None)
+                .unwrap()
+                .with_catalog_windows(
+                    &fujimod_catalog_resolution::ResolvedConfiguration::bundled(firmware).unwrap(),
+                )
+                .unwrap();
+            for &(base, pad) in hosts {
+                let host = state
+                    .device
+                    .iter()
+                    .find(|window| window.base == base && window.kind == "sdhci")
+                    .unwrap();
+                match pad {
+                    Some((port, pin)) => {
+                        let detect = &host.options["detect_gpio"];
+                        assert_eq!(detect["port"].as_integer(), Some(port), "{firmware}");
+                        assert_eq!(detect["pin"].as_integer(), Some(pin), "{firmware}");
+                        assert_eq!(detect["active_high"].as_bool(), Some(false), "{firmware}");
+                    }
+                    None => assert!(!host.options.contains_key("detect_gpio"), "{firmware}"),
+                }
+            }
+            let gpio = state
+                .device
+                .iter()
+                .find(|window| window.kind == "gpio")
+                .unwrap();
+            let registers = gpio.options["initial_registers"].as_array().unwrap();
+            for &(port, pin) in enabled {
+                assert!(
+                    registers.iter().any(|word| {
+                        word["port"].as_integer() == Some(port)
+                            && word["register"].as_integer() == Some(2)
+                            && word["value"].as_integer().unwrap() >> pin & 1 == 1
+                    }),
+                    "{firmware}: +8 bit {pin} of port {port}"
                 );
             }
         }
