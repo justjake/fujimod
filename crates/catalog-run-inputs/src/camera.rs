@@ -325,6 +325,8 @@ pub enum ActionInput {
     Poke(MemoryWord),
     /// Move a declared input word of the power peer.
     PowerInput(PowerWord),
+    /// Set an ADC channel's sample, as the body's converter reads it.
+    Adc(AdcSample),
     /// Connect an HDMI sink to the body's HDMI connector.
     Hdmi(HdmiSink),
     /// Change the picture the camera sees, in the forms of the camera
@@ -395,6 +397,17 @@ pub struct MemoryWord {
 pub struct PowerWord {
     pub register: u8,
     pub value: u16,
+}
+
+/// An ADC channel and the sample it reads until the next change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct AdcSample {
+    /// The body's ADC channel.
+    pub channel: u8,
+    /// The sample the channel reads until the next change.
+    pub sample: u16,
 }
 
 /// An HDMI sink on the body's connector.
