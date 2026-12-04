@@ -1641,6 +1641,7 @@ impl Devices {
         erased_ranges: Vec<storage::ErasedRange>,
         audio: Option<storage::AudioPacing>,
         linked: Vec<usize>,
+        panel: Option<fujimod_emulator_xp4_storage::dotlcd::Config>,
     ) -> Result<Self, String> {
         let routes: [u32; 16] = routes
             .try_into()
@@ -1685,7 +1686,18 @@ impl Devices {
             .with_audio(audio)?
             .with_linked(linked)?
             .with_serial_links(serial_links.clone());
+        let panel = panel
+            .map(fujimod_emulator_xp4_storage::dotlcd::DotLcd::new)
+            .transpose()?;
+        if let Some(model) = &panel {
+            dma = dma.with_panel(model.shared.clone());
+        }
         if let Some(input) = receiver_input {
+            if panel.is_some()
+                && u64::from(input.address) == fujimod_emulator_xp4_storage::dotlcd::FIFO
+            {
+                return Err("Overlapping XP4 dot-LCD DMA receiver".into());
+            }
             if input.address < 0xff000000 {
                 return Err("Discovery transmit receiver requires a peripheral destination".into());
             }
@@ -1733,6 +1745,24 @@ impl Devices {
             undeclared_pin_peers: false,
             sensor: None,
         };
+        if let Some(panel) = panel {
+            if [(0xfff30000, 0xfff300a4), (0xfff310a0, 0xfff310a4)]
+                .iter()
+                .any(|&(start, end)| {
+                    devices
+                        .windows
+                        .iter()
+                        .any(|&(lo, hi, _)| start < hi && lo < end)
+                })
+            {
+                return Err("Overlapping XP4 dot-LCD wiring".into());
+            }
+            let id = devices.models.len();
+            devices.models.push(Some(Box::new(panel)));
+            devices
+                .windows
+                .extend([(0xfff30000, 0xfff300a4, id), (0xfff310a0, 0xfff310a4, id)]);
+        }
         if let Some(pad) = pad {
             if devices
                 .windows
