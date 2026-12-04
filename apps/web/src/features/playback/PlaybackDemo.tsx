@@ -1,5 +1,5 @@
 import { createSignal, For, onSettled, Show } from 'solid-js';
-import { getRequestEvent, type JSX } from '@solidjs/web';
+import { getRequestEvent } from '@solidjs/web';
 import { Confirmation } from '../../design/confirmation';
 import {
   DEFAULT_ACCENTS,
@@ -117,34 +117,13 @@ const THEME_ALIASES: Readonly<Record<string, PlaybackThemeId>> = {
 const urlTheme = (name: string): PlaybackThemeId | undefined =>
   THEME_ALIASES[name] ?? PLAYBACK_THEME_ORDER.find((id) => id === name);
 
-/** The editor's own look for a playback theme. */
-const EDITOR_LOOKS: Readonly<Record<PlaybackThemeId, string>> = {
-  'playback-fuji': 'theme-fuji',
-  playback: 'theme-focal',
-  'playback-glass': 'theme-glass',
-};
-
-/** The editor on a frame takes the editor's own look: its theme beside each
- * playback theme, in PLAY COLOR. */
-const FRAME_EDITOR_THEMES: Readonly<Record<PlaybackThemeId, EditorThemeId>> = {
+/** The editor takes the editor's own look: its theme beside each playback
+ * theme, in PLAY COLOR. */
+const EDITOR_THEMES: Readonly<Record<PlaybackThemeId, EditorThemeId>> = {
   playback: 'embossed',
   'playback-fuji': 'black',
   'playback-glass': 'glass',
 };
-
-function FrameEditorLook(props: { on: boolean; theme: EditorThemeId; children: JSX.Element }) {
-  return (
-    <Show when={props.on} fallback={props.children}>
-      <ThemedScreen
-        theme={props.theme}
-        accent={SWATCHES[DEFAULT_ACCENTS.play]}
-        class="absolute inset-0"
-      >
-        {props.children}
-      </ThemedScreen>
-    </Show>
-  );
-}
 
 const HUD_OPTIONS: readonly { readonly v: HudStyleMode; readonly label: string }[] = [
   { v: 'soft', label: 'Soft shadow' },
@@ -564,10 +543,11 @@ export function PlaybackDemo() {
     const film = editorFilmSim(ed);
     const summary = summarizeDevelopedRecipe(ed);
     const slot = ed.slot;
-    flashEditorToast(
-      `APPLYING VARIANT TO ${frames.length} ${label === 'PICKED' ? 'PICKED ' : ''}FRAMES…`,
-      1800,
-    );
+    if (label !== 'GROUP')
+      flashEditorToast(
+        `APPLYING VARIANT TO ${frames.length} ${label === 'PICKED' ? 'PICKED ' : ''}FRAMES…`,
+        1800,
+      );
     void (async () => {
       let count = 0;
       for (let i = 0; i < frames.length; i++) {
@@ -636,8 +616,10 @@ export function PlaybackDemo() {
         }
         count++;
       }
-      const tag = label === 'PICKED' ? 'PICKED ' : '';
-      flashEditorToast(`APPLIED TO ${count} ${tag}FRAME${count === 1 ? '' : 'S'}`, 2400);
+      const noun = `FRAME${count === 1 ? '' : 'S'}`;
+      if (label === 'GROUP') flashEditorToast(`EDIT COPIED TO ${count} ${noun}`, 2400);
+      else
+        flashEditorToast(`APPLIED TO ${count} ${label === 'PICKED' ? 'PICKED ' : ''}${noun}`, 2400);
     })();
   };
 
@@ -659,8 +641,11 @@ export function PlaybackDemo() {
     }
     const savedSlot = normalized.savedSlot;
     if (savedSlot) normalized = { ...normalized, savedSlot: undefined };
+    const copyToGroup = normalized.copyToGroup;
+    if (copyToGroup) normalized = { ...normalized, copyToGroup: undefined };
     setEditorSync(normalized);
     if (savedSlot) rememberSlotRecipe(normalized, savedSlot);
+    if (copyToGroup) handleCreateBatch(normalized, normalized.groupFrames ?? [], 'GROUP');
     const isCustomSlot = (val: string): val is CustomSlot =>
       (CUSTOM_SLOTS as readonly string[]).includes(val);
     if (
@@ -845,11 +830,6 @@ export function PlaybackDemo() {
     const theme = snap().options.theme;
     const hidden = editorState() ? ' visibility: hidden;' : '';
     return `${themeDeclarations(theme, THEMES[theme].accent, GLASS_DEFAULT)} transform: scale(${scale()});${hidden}`;
-  };
-
-  const editorHostClass = () => {
-    if (editorState()?.frame) return 'pb-editor-host pb-editor-own';
-    return `fm-screen pb-editor-host ${EDITOR_LOOKS[snap().options.theme]}`;
   };
 
   const actualSize = () => {
@@ -1453,22 +1433,16 @@ export function PlaybackDemo() {
               />
               <Show when={editorState()}>
                 {(ed) => (
-                  <div class={editorHostClass()} style={{ transform: `scale(${scale()})` }}>
-                    <FrameEditorLook
-                      on={Boolean(ed().frame)}
-                      theme={FRAME_EDITOR_THEMES[snap().options.theme]}
+                  <div class="pb-editor-host" style={{ transform: `scale(${scale()})` }}>
+                    <ThemedScreen
+                      theme={EDITOR_THEMES[snap().options.theme]}
+                      accent={SWATCHES[DEFAULT_ACCENTS.play]}
+                      class="absolute inset-0"
                     >
                       <UnifiedEditor
                         s={ed()}
                         set={updateEditorState}
-                        embedded={!ed().frame}
                         leave={requestExitEditor}
-                        flushRows={
-                          ed().frame ? undefined : snap().options.theme !== 'playback-glass'
-                        }
-                        opaquePanel={
-                          ed().frame ? undefined : snap().options.theme !== 'playback-glass'
-                        }
                         stepped={editorStepped()}
                         panelHidden={editorAux().panelHidden}
                         previewZoom={editorAux().previewZoom}
@@ -1482,37 +1456,20 @@ export function PlaybackDemo() {
                           setEditorSync(latestEditor, nextAux);
                           setSnap(buildCombinedSnapshot(engine.snapshot(), latestEditor, nextAux));
                         }}
-                        onTogglePanel={() => {
-                          const nextAux = { ...latestAux, panelHidden: !latestAux.panelHidden };
-                          setEditorSync(latestEditor, nextAux);
-                          setSnap(buildCombinedSnapshot(engine.snapshot(), latestEditor, nextAux));
-                        }}
-                        onExit={requestExitEditor}
                         onCreateJpeg={(frame) => handleCreateJpeg(ed(), frame)}
                         onCreateBatch={(frames, label) => handleCreateBatch(ed(), frames, label)}
                         onSelectVersion={(idx) => {
                           const nextEd = selectVersion(ed(), idx);
-                          const lbl = nextEd.versions?.[idx]?.label ?? 'ORIG';
                           setEditorSync(nextEd);
                           setSnap(buildCombinedSnapshot(engine.snapshot(), nextEd, latestAux));
-                          if (!nextEd.frame)
-                            flashEditorToast(
-                              `VARIANT · ${lbl === 'ORIG' ? 'ORIGINAL' : lbl}`,
-                              1400,
-                            );
                         }}
                         onNewVersion={() => {
-                          const prevLbl = ed().versions?.[ed().activeVersion ?? 0]?.label ?? 'ORIG';
                           const nextEd = forkNewVersion(ed());
-                          const nextLbl =
-                            nextEd.versions?.[nextEd.activeVersion ?? 0]?.label ?? 'VARIANT';
                           setEditorSync(nextEd);
                           setSnap(buildCombinedSnapshot(engine.snapshot(), nextEd, latestAux));
-                          if (!nextEd.frame)
-                            flashEditorToast(`NEW VARIANT · ${nextLbl} (FROM ${prevLbl})`, 1800);
                         }}
                       />
-                    </FrameEditorLook>
+                    </ThemedScreen>
                     <Show when={editorAux().exitPrompt}>
                       {(prompt) => {
                         const isQuick = () => prompt().kind === 'quick';

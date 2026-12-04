@@ -169,7 +169,6 @@ test('Q opens the editor on THIS FRAME in the editor’s own theme; PLAY keeps i
     // Q on 100-0378 opens the editor on THIS FRAME, in BLACK beside FUJI DARK
     press('q');
     const edHost = host.querySelector('.pb-editor-host');
-    expect(edHost?.className).toContain('pb-editor-own');
     expect(edHost?.className).not.toContain('theme-fuji');
     expect(edHost?.querySelector('.k-theme-black')).toBeTruthy();
     expect(host.querySelector('.pb-screen')?.className).toContain('k-theme-playback-fuji');

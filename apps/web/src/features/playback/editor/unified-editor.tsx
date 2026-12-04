@@ -92,6 +92,8 @@ import {
   type RawItem,
   FRAME_GRID,
   revertToAsShot,
+  frameActions,
+  runFrameAction,
   copyChoice,
   copySources,
   enterSection,
@@ -983,25 +985,18 @@ export const angleName = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Ma
 export function UnifiedEditor(props: {
   s: UnifiedState;
   set: (s: UnifiedState) => void;
-  embedded?: boolean;
   flushRows?: boolean;
-  /** Fit the photo cleanly inside the right preview pane when the sidebar is opaque. */
-  opaquePanel?: boolean;
   stepped?: 'slider' | 'tape';
   panelHidden?: boolean;
   previewZoom?: number;
   previewPan?: readonly [number, number];
   onPreviewViewport?: (zoom: number, pan: [number, number]) => void;
-  onTogglePanel?: () => void;
-  onExit?: () => void;
   onCreateJpeg?: (frame: RawFrame) => void;
   onCreateBatch?: (frames: RawFrame[], label: string) => void;
   onSelectVersion?: (index: number) => void;
   onNewVersion?: () => void;
   /** PLAY when the editor was opened from playback: back to it. */
   leave?: () => void;
-  /** OK on the opened frame's row: its edit's actions. */
-  openFrame?: () => void;
   /** Drawn over the picture, under its caption. */
   over?: JSX.Element;
   /** CUSTOM SETTINGS' rows, for a shot opened from playback. */
@@ -1685,11 +1680,7 @@ export function UnifiedEditor(props: {
   };
 
   const hideColumn = () => s().fullCurve || Boolean(s().keyboard) || Boolean(props.panelHidden);
-  const paneFit = () => Boolean(props.opaquePanel && !hideColumn());
-  const topStripActive = () => showRawStrip() && !props.embedded;
-  const bottomStripActive = () => showRawStrip() && Boolean(props.embedded);
-  const topHudY = () => (topStripActive() ? RAW_STRIP_BAND + 6 : 10);
-  const paneTopY = () => (bottomStripActive() ? 98 : 112);
+  const topHudY = () => (showRawStrip() && !s().frame ? RAW_STRIP_BAND + 6 : 10);
 
   /* Touch pinch-to-zoom, double-tap zoom, wheel zoom, drag-to-pan, and A|B split drag on the preview pane */
   const [previewInteracting, setPreviewInteracting] = createSignal(false);
@@ -1721,7 +1712,7 @@ export function UnifiedEditor(props: {
 
   const setViewport = (nextZoom: number, nextPan: readonly [number, number]) => {
     const z = nextZoom <= 1.02 ? 1 : Math.min(6, Math.round(nextZoom * 100) / 100);
-    const clamped = clampPreviewPan(nextPan, z, paneFit(), Boolean(props.panelHidden));
+    const clamped = clampPreviewPan(nextPan, z, Boolean(props.panelHidden));
     props.onPreviewViewport?.(z, clamped);
   };
 
@@ -1735,14 +1726,12 @@ export function UnifiedEditor(props: {
     const cur = previewTransformMetrics(
       props.previewZoom ?? 1,
       props.previewPan ?? [0.5, 0.5],
-      paneFit(),
-      bottomStripActive(),
       Boolean(props.panelHidden),
     );
     const px = Math.max(0, Math.min(1, (sx - cur.tx) / (W * cur.scale)));
     const py = Math.max(0, Math.min(1, (sy - cur.ty) / (H * cur.scale)));
-    const scale2 = paneFit() ? 0.5 * z : z;
-    const left = paneFit() ? PICTURE_LEFT : props.panelHidden ? 0 : PICTURE_LEFT;
+    const scale2 = z;
+    const left = props.panelHidden ? 0 : PICTURE_LEFT;
     const vcx = left + (W - left) / 2;
     const tx2 = sx - px * W * scale2;
     const ty2 = sy - py * H * scale2;
@@ -1762,8 +1751,6 @@ export function UnifiedEditor(props: {
     const cur = previewTransformMetrics(
       curZoom,
       props.previewPan ?? [0.5, 0.5],
-      paneFit(),
-      bottomStripActive(),
       Boolean(props.panelHidden),
     );
     pinchStart = {
@@ -1789,20 +1776,11 @@ export function UnifiedEditor(props: {
     !s().switchModal &&
     !s().reflectModal;
 
-  const formatZoomPill = (z: number) => {
-    const r = Math.round(z * 10) / 10;
-    return Number.isInteger(r) ? String(r) : r.toFixed(1);
-  };
-
   return (
     <div
       class="absolute inset-0"
       style={{
-        '--m-accent': props.embedded
-          ? undefined
-          : s().mode === 'raw'
-            ? 'var(--color-play)'
-            : undefined,
+        '--m-accent': s().mode === 'raw' ? 'var(--color-play)' : undefined,
       }}
     >
       {/* The editor itself; a sheet pushes it back as the camera's menu does: smaller, a
@@ -1827,8 +1805,6 @@ export function UnifiedEditor(props: {
             previewZoom={props.previewZoom}
             previewPan={props.previewPan}
             interacting={previewInteracting()}
-            paneFit={paneFit()}
-            paneShiftUp={bottomStripActive()}
             panelHidden={props.panelHidden}
             compare={compareTarget()}
             crop={s().shotCrop}
@@ -1886,8 +1862,6 @@ export function UnifiedEditor(props: {
                 const cur = previewTransformMetrics(
                   props.previewZoom ?? 1,
                   props.previewPan ?? [0.5, 0.5],
-                  paneFit(),
-                  bottomStripActive(),
                   Boolean(props.panelHidden),
                 );
                 dragKind = 'pan';
@@ -1918,8 +1892,8 @@ export function UnifiedEditor(props: {
                 if (nextZoom <= 1.02) {
                   setViewport(1, [0.5, 0.5]);
                 } else {
-                  const scale2 = paneFit() ? 0.5 * nextZoom : nextZoom;
-                  const left = paneFit() ? PICTURE_LEFT : props.panelHidden ? 0 : PICTURE_LEFT;
+                  const scale2 = nextZoom;
+                  const left = props.panelHidden ? 0 : PICTURE_LEFT;
                   const vcx = left + (W - left) / 2;
                   const tx2 = midX - pinchStart.photoX * W * scale2;
                   const ty2 = midY - pinchStart.photoY * H * scale2;
@@ -2000,25 +1974,20 @@ export function UnifiedEditor(props: {
         {/* Compare A | B split divider & pills */}
         <Show when={s().compare}>
           {(c) => {
-            const fitBox = () => paneFit() && (props.previewZoom ?? 1) <= 1;
-            const dividerTop = () => (fitBox() ? paneTopY() : 0);
-            const dividerHeight = () => (fitBox() ? 240 : H);
-            const handleTop = () => (fitBox() ? paneTopY() + 120 - 19 : 220);
             const bLabel = () =>
-              c().b === 'opened' ? (s().versioned ? 'ORIG' : 'SAVED') : BASES[c().b as number].name;
-            const bSameAsA = () =>
-              c().b === 'opened' &&
-              (s().versioned ? (s().activeVersion ?? 0) === 0 : !dirtyRecipe() && !dirtyFilm());
-            const aLabel = () =>
-              activeVersionObj() ? activeVersionObj()!.label : s().slot || s().recipeName;
+              c().b === 'opened'
+                ? s().versioned
+                  ? versionLabel(0)
+                  : 'SAVED'
+                : BASES[c().b as number].name;
             return (
               <>
                 <div
                   class="pointer-events-none absolute w-[2.5px] -translate-x-1/2 bg-white"
                   style={{
                     left: `${c().split}px`,
-                    top: `${dividerTop()}px`,
-                    height: `${dividerHeight()}px`,
+                    top: '0px',
+                    height: `${H}px`,
                     'box-shadow': '0 0 6px rgb(0 0 0 / 0.65)',
                   }}
                 />
@@ -2026,7 +1995,7 @@ export function UnifiedEditor(props: {
                   class="pointer-events-none absolute flex size-[34px] -translate-x-1/2 items-center justify-center rounded-full bg-white text-[18px] font-semibold text-black"
                   style={{
                     left: `${c().split}px`,
-                    top: `${handleTop()}px`,
+                    top: '220px',
                     'box-shadow': '0 2px 8px rgb(0 0 0 / 0.5)',
                   }}
                 >
@@ -2039,71 +2008,40 @@ export function UnifiedEditor(props: {
                     top: `${topHudY()}px`,
                   }}
                 >
-                  <Show
-                    when={props.embedded}
-                    fallback={<KeyHint glyph="A" label={s().slot || s().recipeName} />}
-                  >
-                    <span class="pb-ed-pill">
-                      <span class="pb-ed-badge">A</span>
-                      {aLabel()}
-                    </span>
-                  </Show>
+                  <KeyHint glyph="A" label={s().slot || s().recipeName} />
                 </div>
                 <div
                   class="absolute right-[10px]"
                   data-anchor="compare"
                   style={{ top: `${topHudY()}px` }}
                 >
-                  <Show
-                    when={props.embedded}
-                    fallback={
-                      <KeyHint
-                        glyph="B"
-                        label={bLabel()}
-                        tap={() =>
-                          update({
-                            ...s(),
-                            picker: {
-                              kind: 'compare',
-                              at: c().b === 'opened' ? 0 : (c().b as number) + 1,
-                            },
-                          })
-                        }
-                      />
+                  <KeyHint
+                    glyph="B"
+                    label={bLabel()}
+                    tap={() =>
+                      update({
+                        ...s(),
+                        picker: {
+                          kind: 'compare',
+                          at: c().b === 'opened' ? 0 : (c().b as number) + 1,
+                        },
+                      })
                     }
-                  >
-                    <button
-                      type="button"
-                      class="pb-ed-pill pb-ed-pill-btn"
-                      onClick={() =>
-                        update({
-                          ...s(),
-                          picker: {
-                            kind: 'compare',
-                            at: c().b === 'opened' ? 0 : (c().b as number) + 1,
-                          },
-                        })
-                      }
-                    >
-                      <span class="pb-ed-badge">B</span>
-                      {bSameAsA() ? `${bLabel()} (SAME)` : bLabel()}
-                      <span class="opacity-65">↕</span>
-                    </button>
-                  </Show>
+                  />
                 </div>
               </>
             );
           }}
         </Show>
 
-        {/* RAW frame strip over right picture (bottom in embedded mode, top in standalone) */}
+        {/* RAW frame strip over the picture */}
         <Show when={showRawStrip() && !s().frame}>
-          <RawStrip s={s()} update={update} position={props.embedded ? 'bottom' : 'top'} />
+          <RawStrip s={s()} update={update} />
         </Show>
 
         {/* Left 52px quick-scroll rail + 308px scroller */}
         <div
-          class={`absolute inset-y-0 left-0${props.embedded ? ' pb-ed-col' : ''}`}
+          class="absolute inset-y-0 left-0"
           style={{
             width: `${RAIL + SCROLLER}px`,
             ...(hideColumn() ? { opacity: 0, 'pointer-events': 'none' } : {}),
@@ -2286,7 +2224,13 @@ export function UnifiedEditor(props: {
                           onPointerDown={() =>
                             update({ ...s(), focus: { kind: 'raw', item: 'strip' } })
                           }
-                          onClick={() => props.openFrame?.()}
+                          onClick={() =>
+                            update({
+                              ...s(),
+                              focus: { kind: 'raw', item: 'strip' },
+                              picker: { kind: 'frame-actions', at: 0 },
+                            })
+                          }
                         >
                           <div class="flex min-w-0 grow flex-col gap-[2px]">
                             <span class="truncate text-[18px] leading-none font-semibold text-white">
@@ -3189,7 +3133,7 @@ export function UnifiedEditor(props: {
           }
         >
           <Card
-            class={`pb-ed-hud absolute flex flex-col items-start gap-[5px] px-[10px] py-[7px]${props.embedded ? ' pb-ed-fade-in' : ''}`}
+            class="pb-ed-hud absolute flex flex-col items-start gap-[5px] px-[10px] py-[7px]"
             style={{
               left: `${PICTURE_LEFT + 10}px`,
               top: `${topHudY()}px`,
@@ -3215,175 +3159,9 @@ export function UnifiedEditor(props: {
           </Card>
         </Show>
 
-        {/* Embedded Playback top-right status & touch-exit badge */}
+        {/* The legend at the picture's corner: what OK does, then Q and PLAY. */}
         <Show
           when={
-            props.embedded &&
-            !s().fullCurve &&
-            !s().keyboard &&
-            !s().pad &&
-            !s().picker &&
-            !s().wbShift.open &&
-            !s().qr &&
-            !s().control &&
-            !s().switchModal &&
-            !s().reflectModal
-          }
-        >
-          <div
-            class="pb-ed-fade-in absolute right-[10px] flex items-center gap-[6px]"
-            style={{ top: `${topHudY()}px` }}
-          >
-            <Show when={!s().compare && (props.previewZoom ?? 1) > 1}>
-              <button
-                type="button"
-                class="pb-ed-pill pb-ed-pill-btn"
-                title="Reset zoom"
-                onClick={() => setViewport(1, [0.5, 0.5])}
-              >
-                ×{formatZoomPill(props.previewZoom ?? 1)} ↺
-              </button>
-            </Show>
-            <Show when={!s().compare && s().filmOnly}>
-              <span class="pb-ed-pill pb-ed-pill-accent">FILM ONLY</span>
-            </Show>
-            <Show when={!s().compare && props.panelHidden}>
-              <button
-                type="button"
-                class="pb-ed-pill pb-ed-pill-btn"
-                onClick={() => props.onTogglePanel?.()}
-              >
-                SHOW PANEL
-              </button>
-            </Show>
-            <Show when={!s().compare && props.onExit}>
-              <button
-                type="button"
-                class="pb-ed-pill pb-ed-pill-btn"
-                onClick={() => props.onExit?.()}
-              >
-                ◀ PLAYBACK
-              </button>
-            </Show>
-          </div>
-          {/* Non-destructive version bar (bottom-left of preview pane in versioned mode) */}
-          <Show when={s().versioned && s().versions?.length && !s().compare}>
-            <div
-              class="pb-ed-fade-in pb-ed-verbar absolute bottom-[10px] flex items-center gap-[4px]"
-              style={{ left: `${hideColumn() ? 10 : PICTURE_LEFT + 10}px` }}
-            >
-              <For
-                each={(s().versions ?? [])
-                  .map((v, idx) => ({ v, idx }))
-                  .filter(({ idx }, _, arr) => {
-                    if (arr.length <= 4) return true;
-                    const act = s().activeVersion ?? 0;
-                    return idx === 0 || idx === act || idx >= arr.length - 2;
-                  })}
-              >
-                {({ v, idx }) => {
-                  const isAct = () => (s().activeVersion ?? 0) === idx;
-                  return (
-                    <button
-                      type="button"
-                      class={`pb-ed-pill pb-ed-pill-btn pb-ed-ver-chip${isAct() ? ' pb-ed-pill-accent' : ''}`}
-                      onClick={() => props.onSelectVersion?.(idx)}
-                    >
-                      <Show when={isAct() && idx > 0}>
-                        <span class="pb-ed-saved-dot" />
-                      </Show>
-                      {v.label}
-                    </button>
-                  );
-                }}
-              </For>
-              <Show when={(s().activeVersion ?? 0) > 0 || (s().versions?.length ?? 0) > 1}>
-                <button
-                  type="button"
-                  class="pb-ed-pill pb-ed-pill-btn pb-ed-ver-chip"
-                  title="Freeze current variant and start a new variant from these settings"
-                  onClick={() => props.onNewVersion?.()}
-                >
-                  + NEW
-                </button>
-              </Show>
-            </div>
-          </Show>
-          <div class="pb-ed-fade-in absolute right-[10px] bottom-[10px] flex items-center gap-[6px]">
-            <Show when={s().compare && (props.previewZoom ?? 1) > 1}>
-              <button
-                type="button"
-                class="pb-ed-pill pb-ed-pill-btn"
-                title="Reset zoom"
-                onClick={() => setViewport(1, [0.5, 0.5])}
-              >
-                ×{formatZoomPill(props.previewZoom ?? 1)} ↺
-              </button>
-            </Show>
-            <Show when={s().compare}>
-              <button
-                type="button"
-                class="pb-ed-pill pb-ed-pill-btn"
-                onClick={() => update({ ...s(), compare: null })}
-              >
-                EXIT A|B
-              </button>
-            </Show>
-            <Show when={s().mode === 'raw' && !s().versioned && props.onCreateJpeg}>
-              <button
-                type="button"
-                class={`pb-ed-pill pb-ed-pill-btn${s().created === s().crop && !s().createdAll ? ' pb-ed-pill-accent' : ''}`}
-                onClick={() => {
-                  update({ ...s(), created: s().crop });
-                  props.onCreateJpeg?.(activeRawFrame(s()));
-                }}
-              >
-                {s().created === s().crop && !s().createdAll ? '✓ JPEG SAVED' : 'CREATE JPEG'}
-              </button>
-            </Show>
-            <Show
-              when={
-                s().mode === 'raw' &&
-                !s().compare &&
-                rawList().length > 1 &&
-                showPickedBatch() &&
-                props.onCreateBatch
-              }
-            >
-              <button
-                type="button"
-                class="pb-ed-pill pb-ed-pill-btn pb-ed-ver-chip"
-                title="Apply current variant to all picked frames in this group"
-                onClick={() => {
-                  const frames = pickedRaws();
-                  update({ ...s(), created: s().crop, createdAll: true });
-                  props.onCreateBatch?.(frames, 'PICKED');
-                }}
-              >
-                PICKED ({pickedRaws().length})
-              </button>
-            </Show>
-            <Show when={s().mode === 'raw' && rawList().length > 1 && props.onCreateBatch}>
-              <button
-                type="button"
-                class={`pb-ed-pill pb-ed-pill-btn pb-ed-ver-chip${s().createdAll ? ' pb-ed-pill-accent' : ''}`}
-                title="Apply current variant to every frame in this group"
-                onClick={() => {
-                  const frames = rawList();
-                  update({ ...s(), created: s().crop, createdAll: true });
-                  props.onCreateBatch?.(frames, 'ALL');
-                }}
-              >
-                {s().createdAll ? `✓ ALL ${rawList().length}` : `ALL (${rawList().length})`}
-              </button>
-            </Show>
-          </div>
-        </Show>
-
-        {/* Key hints: shown in standalone mode; hidden when hosted in Playback (which has the 12-slot hint bar) */}
-        <Show
-          when={
-            !props.embedded &&
             !s().wbShift.open &&
             !s().picker &&
             !s().keyboard &&
@@ -3533,6 +3311,7 @@ export function UnifiedEditor(props: {
             if (q.kind === 'open-recipe') return 'open-recipe';
             if (q.kind === 'save-to') return 'custom-saveto';
             if (q.kind === 'copy-frame') return 'custom-copyframe';
+            if (q.kind === 'frame-actions') return 'raw-frame';
             if (q.kind === 'compare') return 'compare';
             if (q.kind === 'raw-option') return `raw-${q.index}`;
             if (q.kind === 'auto-update') return `${q.of}-auto`;
@@ -3574,6 +3353,8 @@ export function UnifiedEditor(props: {
               return (untrack(s).copySources ?? []).map((c) => ({
                 label: `${c.name}  ${c.recipeName}`,
               }));
+            if (q.kind === 'frame-actions')
+              return frameActions(untrack(s)).map((row) => ({ label: row.label, dim: row.dim }));
             if (q.kind === 'compare')
               return [{ label: 'SAVED' }, ...BASES.map((b) => ({ label: b.name }))];
             if (q.kind === 'raw-option')
@@ -3664,6 +3445,8 @@ export function UnifiedEditor(props: {
                       update(saveToCustomSlot(s(), CUSTOM_SLOTS[idx]));
                     } else if (q.kind === 'copy-frame') {
                       update(copyFromSource(s(), idx));
+                    } else if (q.kind === 'frame-actions') {
+                      update(runFrameAction(s(), frameActions(s())[idx]));
                     } else if (q.kind === 'compare') {
                       update({
                         ...s(),
@@ -3713,12 +3496,12 @@ export function UnifiedEditor(props: {
 
       {/* Save Film Changes? confirmation on film switch */}
       <Show when={s().switchModal}>
-        <FilmSwitchModal s={s()} update={update} dark={props.embedded} />
+        <FilmSwitchModal s={s()} update={update} />
       </Show>
 
       {/* Reflect Shooting Conditions? confirmation when edits would be lost */}
       <Show when={s().reflectModal}>
-        <ReflectConfirmModal s={s()} update={update} dark={props.embedded} />
+        <ReflectConfirmModal s={s()} update={update} />
       </Show>
 
       {/* Focal UI Text Keyboard */}

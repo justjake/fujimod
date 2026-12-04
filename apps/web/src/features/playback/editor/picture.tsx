@@ -363,22 +363,9 @@ function Canvas(props: {
 export function clampPreviewPan(
   pan: readonly [number, number],
   zoom: number,
-  paneFit: boolean,
   panelHidden: boolean,
 ): [number, number] {
   if (zoom <= 1) return [0.5, 0.5];
-  if (paneFit) {
-    const vpWidth = W - PICTURE_LEFT;
-    const scale = 0.5 * zoom;
-    const pw = W * scale;
-    const ph = H * scale;
-    const minCx = pw <= vpWidth ? 0.5 : vpWidth / 2 / pw;
-    const minCy = ph <= H ? 0.5 : H / 2 / ph;
-    return [
-      Math.max(minCx, Math.min(1 - minCx, pan[0])),
-      Math.max(minCy, Math.min(1 - minCy, pan[1])),
-    ];
-  }
   const vpLeft = panelHidden ? 0 : PICTURE_LEFT;
   const vcx = vpLeft + (W - vpLeft) / 2;
   const pw = W * zoom;
@@ -393,21 +380,10 @@ export function clampPreviewPan(
 export function previewTransformMetrics(
   zoom: number,
   pan: readonly [number, number],
-  paneFit: boolean,
-  paneShiftUp: boolean,
   panelHidden: boolean,
 ): { scale: number; tx: number; ty: number; cx: number; cy: number } {
   const z = Math.max(1, zoom);
-  const [cx, cy] = clampPreviewPan(pan, z, paneFit, panelHidden);
-  if (paneFit) {
-    if (z <= 1) {
-      return { scale: 0.5, tx: PICTURE_LEFT, ty: paneShiftUp ? 98 : 112, cx: 0.5, cy: 0.5 };
-    }
-    const scale = 0.5 * z;
-    const vcx = PICTURE_LEFT + (W - PICTURE_LEFT) / 2;
-    const vcy = H / 2;
-    return { scale, tx: vcx - cx * W * scale, ty: vcy - cy * H * scale, cx, cy };
-  }
+  const [cx, cy] = clampPreviewPan(pan, z, panelHidden);
   if (z <= 1) {
     return { scale: 1, tx: 0, ty: 0, cx: 0.5, cy: 0.5 };
   }
@@ -426,10 +402,6 @@ export function Picture(props: {
   previewPan?: readonly [number, number];
   /** Disable transform easing during active touch pinch/drag for 1:1 responsiveness. */
   interacting?: boolean;
-  /** Fit the full 3:2 frame inside the visible right preview pane (for opaque sidebars). */
-  paneFit?: boolean;
-  /** Slight upward shift in paneFit when a bottom RAW strip is visible. */
-  paneShiftUp?: boolean;
   /** Full-screen peek mode (affects zoom anchor & pan bounds). */
   panelHidden?: boolean;
   compare?: { film: Film; recipe: RecipeValues; split: number };
@@ -441,8 +413,6 @@ export function Picture(props: {
     previewTransformMetrics(
       props.previewZoom ?? 1,
       props.previewPan ?? [0.5, 0.5],
-      Boolean(props.paneFit),
-      Boolean(props.paneShiftUp),
       Boolean(props.panelHidden),
     );
 
@@ -466,7 +436,7 @@ export function Picture(props: {
   return (
     <div class="absolute inset-0 overflow-hidden bg-black">
       <div
-        class={`absolute top-0 left-0${props.paneFit ? ' pb-ed-stage-fit' : ''}`}
+        class="absolute top-0 left-0"
         style={{
           width: `${W}px`,
           height: `${H}px`,
