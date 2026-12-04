@@ -44,11 +44,6 @@ pub enum Phase {
     /// No hosted network beacons yet.
     #[default]
     Idle,
-    /// A hosted network beacons; the phone joins at `due` (board ticks), or
-    /// at its first poll when `due` is not yet set.
-    Waiting {
-        due: Option<u64>,
-    },
     Authenticating,
     Associating,
     Associated {
@@ -69,6 +64,13 @@ pub struct Phone {
     bssid: Option<[u8; 6]>,
     ssid: Vec<u8>,
     sequence: u16,
+    /// Frames the phone sends next, after `delay` board ticks from the poll
+    /// that first sees them: a phone answers after the host's frame is on
+    /// the air, never inside the host's transmission.
+    outbox: Vec<Vec<u8>>,
+    delay: u64,
+    /// The board time the outbox goes out, once a poll has seen it.
+    due: Option<u64>,
 }
 
 impl Phone {
@@ -79,6 +81,9 @@ impl Phone {
             bssid: None,
             ssid: Vec::new(),
             sequence: 0,
+            outbox: Vec::new(),
+            delay: 0,
+            due: None,
         }
     }
 
@@ -95,12 +100,19 @@ impl Phone {
         })
     }
 
-    /// A hosted network started beaconing: join it unless already joining.
-    pub fn network_hosted(&mut self, bssid: [u8; 6], ssid: &[u8]) {
+    /// A hosted network started beaconing: join it `join_delay` board ticks
+    /// later, unless already joining.
+    pub fn network_hosted(&mut self, bssid: [u8; 6], ssid: &[u8], join_delay: u64) {
         if matches!(self.phase, Phase::Idle | Phase::Refused { .. }) {
             self.bssid = Some(bssid);
             self.ssid = ssid.to_vec();
-            self.phase = Phase::Waiting { due: None };
+            self.phase = Phase::Authenticating;
+            let mut body = Vec::with_capacity(6);
+            body.extend_from_slice(&0u16.to_le_bytes());
+            body.extend_from_slice(&1u16.to_le_bytes());
+            body.extend_from_slice(&0u16.to_le_bytes());
+            let request = self.frame(AUTHENTICATION, &body);
+            self.send(request, join_delay);
         }
     }
 
@@ -108,47 +120,48 @@ impl Phone {
     pub fn network_ended(&mut self, bssid: [u8; 6]) {
         if self.bssid == Some(bssid) {
             self.phase = Phase::Idle;
+            self.outbox.clear();
+            self.due = None;
         }
     }
 
-    /// The board time the phone next acts at, if it waits for one.
+    fn send(&mut self, frame: Vec<u8>, delay: u64) {
+        self.outbox.push(frame);
+        self.delay = delay;
+        self.due = None;
+    }
+
+    /// The board time the phone next acts at, if it has frames to send.
     pub fn deadline(&self, now: u64) -> Option<u64> {
-        match self.phase {
-            Phase::Waiting { due } => Some(due.unwrap_or(now).max(now)),
-            _ => None,
-        }
+        (!self.outbox.is_empty()).then(|| self.due.unwrap_or(now).max(now))
     }
 
-    /// Advance to `now`: the authentication request once the join is due.
-    pub fn poll(&mut self, now: u64, join_delay: u64) -> Option<Vec<u8>> {
-        let Phase::Waiting { due } = self.phase else {
-            return None;
-        };
-        match due {
+    /// Advance to `now`: the outbox once it is due.
+    pub fn poll(&mut self, now: u64) -> Vec<Vec<u8>> {
+        if self.outbox.is_empty() {
+            return Vec::new();
+        }
+        match self.due {
             None => {
-                self.phase = Phase::Waiting {
-                    due: Some(now.saturating_add(join_delay)),
-                };
-                None
+                self.due = Some(now.saturating_add(self.delay));
+                Vec::new()
             }
             Some(due) if now >= due => {
-                self.phase = Phase::Authenticating;
-                let mut body = Vec::with_capacity(6);
-                body.extend_from_slice(&0u16.to_le_bytes());
-                body.extend_from_slice(&1u16.to_le_bytes());
-                body.extend_from_slice(&0u16.to_le_bytes());
-                Some(self.frame(AUTHENTICATION, &body))
+                self.due = None;
+                std::mem::take(&mut self.outbox)
             }
-            Some(_) => None,
+            Some(_) => Vec::new(),
         }
     }
 
-    /// A management frame the host transmitted. Returns `None` when it is
-    /// not addressed to the phone, else the phone's answer frames.
-    pub fn management(&mut self, frame: &[u8]) -> Option<Vec<Vec<u8>>> {
-        let bssid = self.bssid?;
+    /// A management frame the host transmitted: false when it is not
+    /// addressed to the phone. Answers wait `reply_delay` board ticks.
+    pub fn management(&mut self, frame: &[u8], reply_delay: u64) -> bool {
+        let Some(bssid) = self.bssid else {
+            return false;
+        };
         if frame.len() < 24 || frame[4..10] != self.options.address || frame[10..16] != bssid {
-            return None;
+            return false;
         }
         let subtype = u16::from_le_bytes([frame[0], frame[1]]) & 0xfc;
         let word = |at: usize| {
@@ -156,13 +169,13 @@ impl Phone {
                 .get(at..at + 2)
                 .map(|bytes| u16::from_le_bytes([bytes[0], bytes[1]]))
         };
-        let mut replies = Vec::new();
         match (subtype, &self.phase) {
             (AUTHENTICATION, Phase::Authenticating) if word(26) == Some(2) => {
                 let status = word(28).unwrap_or(u16::MAX);
                 if status == 0 {
                     self.phase = Phase::Associating;
-                    replies.push(self.association_request());
+                    let request = self.association_request();
+                    self.send(request, reply_delay);
                 } else {
                     self.phase = Phase::Refused {
                         subtype,
@@ -191,7 +204,7 @@ impl Phone {
             }
             _ => {}
         }
-        Some(replies)
+        true
     }
 
     fn association_request(&mut self) -> Vec<u8> {

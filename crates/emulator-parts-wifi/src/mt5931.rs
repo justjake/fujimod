@@ -31,9 +31,10 @@ const PHONE_JOIN_TICKS: u64 = 500 * TICKS_PER_MILLISECOND;
 /// Station-record index of a received frame from a station the host has no
 /// record for.
 const NO_STATION_RECORD: u8 = 0xff;
-/// Set on a response frame's kind when the chip names the sender's station
-/// record by matching the transmitter address, as for the phone's frames.
-const RECORD_BY_SENDER: u8 = 0x80;
+/// Board time a phone takes to answer a frame the host transmitted to it.
+const PHONE_REPLY_TICKS: u64 = TICKS_PER_MILLISECOND;
+/// Bit position of the network index in a received packet's type.
+const RX_NETWORK_SHIFT: u8 = 6;
 /// Function-1 block size stock configures before any HIF transfer.
 const SDIO_BLOCK_BYTES: usize = 512;
 
@@ -122,6 +123,7 @@ pub struct Endpoint {
     /// peer address. The chip names a received frame's record from them.
     #[serde(default)]
     station_records: Vec<(u8, [u8; 6])>,
+
     #[serde(default)]
     wpa2: Option<Authenticator>,
     /// A keyed exchange has failed; refuse further station traffic until the
@@ -231,6 +233,7 @@ impl Endpoint {
             "rx1": self.rx1.iter().map(|packet| fujimod_emulator_devices::state::bytes(packet)).collect::<Vec<_>>(),
             "networks": self.networks,
             "station_records": self.station_records,
+
             "phone": self.phone.as_ref().map(Phone::fingerprint),
             "station": {"bssid": self.station.bssid,
                 "address": self.station.address, "selector": self.station.selector,
@@ -450,16 +453,14 @@ impl Endpoint {
 
     /// Advance the phone to `now`; true when it sent a frame.
     fn poll_phone(&mut self, now: u64) -> bool {
-        let Some(frame) = self
+        let frames = self
             .phone
             .as_mut()
-            .and_then(|phone| phone.poll(now, PHONE_JOIN_TICKS))
-        else {
-            return false;
-        };
-        let record = self.sender_record(&frame);
-        self.push_frame_from(3, &frame, record);
-        true
+            .map_or_else(Vec::new, |phone| phone.poll(now));
+        for frame in &frames {
+            self.push_hosted_frame(3, frame);
+        }
+        !frames.is_empty()
     }
 
     /// The station record of an 802.11 frame's transmitter, or none.
@@ -476,6 +477,14 @@ impl Endpoint {
 
     fn push_frame(&mut self, kind: u8, frame: &[u8]) {
         self.push_frame_from(kind, frame, self.station.selector);
+    }
+
+    /// Queue a frame from a peer of the hosted network: the chip names the
+    /// sender's station record and the network in the RX packet type.
+    fn push_hosted_frame(&mut self, kind: u8, frame: &[u8]) {
+        let record = self.sender_record(frame);
+        let network = self.networks.iter().position(Bss::hosting).unwrap_or(0) as u8;
+        self.push_frame_from(kind | network << RX_NETWORK_SHIFT, frame, record);
     }
 
     /// Queue a received frame whose sender has station record `record`.
@@ -591,7 +600,9 @@ impl Endpoint {
     fn transmit_frame(&mut self, packet: &[u8]) -> Change {
         let frame = &packet[16..];
         let class = (packet[3] >> 2) & 0xf;
-        let selector = packet[10];
+        // TX_DONE names the frame by the packet sequence number at 12, which
+        // stock matches against its pending frames; 10 is the station record.
+        let selector = packet[12];
         let frames = if packet[3] >> 6 == 0 {
             if let Some(access_point) = self.access_point.clone() {
                 if frame.get(12..14) == Some(&[0x88, 0x8e]) {
@@ -689,15 +700,12 @@ impl Endpoint {
     }
 
     fn management(&mut self, frame: &[u8]) -> Vec<(u8, Vec<u8>)> {
-        if let Some(replies) = self
+        if self
             .phone
             .as_mut()
-            .and_then(|phone| phone.management(frame))
+            .is_some_and(|phone| phone.management(frame, PHONE_REPLY_TICKS))
         {
-            return replies
-                .into_iter()
-                .map(|frame| (3 | RECORD_BY_SENDER, frame))
-                .collect();
+            return Vec::new();
         }
         let Some(access_point) = self.access_point.clone() else {
             return Vec::new();
@@ -872,7 +880,7 @@ impl Endpoint {
                 if let (true, Some(phone), Some(bssid)) =
                     (network.hosting(), self.phone.as_mut(), network.bssid)
                 {
-                    phone.network_hosted(bssid, &network.ssid);
+                    phone.network_hosted(bssid, &network.ssid, PHONE_JOIN_TICKS);
                 }
                 events.push(Self::command_result(cid, sequence));
             }
@@ -1110,12 +1118,7 @@ impl Endpoint {
                 }
                 self.interrupt_status |= 1;
                 for (kind, frame) in frames {
-                    if kind & RECORD_BY_SENDER != 0 {
-                        let record = self.sender_record(&frame);
-                        self.push_frame_from(kind & !RECORD_BY_SENDER, &frame, record);
-                    } else {
-                        self.push_frame(kind, &frame);
-                    }
+                    self.push_frame(kind, &frame);
                 }
                 for event in events {
                     self.push_event(event);
@@ -1350,7 +1353,8 @@ mod tests {
     fn received_frame(e: &mut Endpoint) -> (u8, Vec<u8>) {
         let packet = read_rx1(e);
         let length = usize::from(u16::from_le_bytes([packet[0], packet[1]]));
-        assert_eq!(packet[2], 3, "a management frame");
+        assert_eq!(packet[2] & 0x3f, 3, "a management frame");
+        assert_eq!(packet[2] >> RX_NETWORK_SHIFT, 1, "for the hosted network");
         (packet[8], packet[12..length].to_vec())
     }
 
@@ -1383,8 +1387,14 @@ mod tests {
         record[2..8].copy_from_slice(&PHONE);
         accept(&mut e, 0x17, 4, &record);
         transmit(&mut e, 3, &to_phone(0x00b0, &[0, 0, 2, 0, 0, 0]));
+        read_rx1(&mut e); // TX done: the phone answers after the frame is sent
+        assert_eq!(e.rx1.len(), 0);
+        let seen = due + 1;
+        assert!(!e.poll_host(seen));
+        let answer = e.next_host_poll(seen).unwrap();
+        assert_eq!(answer, seen + PHONE_REPLY_TICKS);
+        assert!(e.poll_host(answer));
         let (record, request) = received_frame(&mut e);
-        read_rx1(&mut e); // TX done
         assert_eq!(record, 0);
         assert_eq!(u16::from_le_bytes([request[0], request[1]]), 0x0000);
         let ssid = b"FUJIFILM-X100T-0000";
@@ -1416,10 +1426,7 @@ mod tests {
         let mut frame = to_phone(0x00b0, &[0, 0, 2, 0, 0, 0]);
         frame[4..10].copy_from_slice(&[0x02, 0, 0, 0, 0, 9]);
         transmit(&mut e, 3, &frame);
-        assert_eq!(
-            e.fingerprint()["phone"]["phase"],
-            serde_json::json!({"Waiting": {"due": null}})
-        );
+        assert_eq!(e.fingerprint()["phone"]["phase"], "Authenticating");
         assert_eq!(
             e.station.address, None,
             "not this station's access point either"
@@ -1810,10 +1817,13 @@ mod tests {
     fn transmit_batch_completes_each_packet_in_fifo_order() {
         let mut e = endpoint();
         let mut batch = [0u8; 152];
-        for (frame, class, selector) in [(0, 1, 11), (76, 3, 22)] {
+        // Each packet names a station record at 10 and its packet sequence
+        // number at 12; TX_DONE echoes the sequence number.
+        for (frame, class, record, sequence) in [(0, 1, 5, 11), (76, 3, 5, 22)] {
             batch[frame..frame + 2].copy_from_slice(&76u16.to_le_bytes());
             batch[frame + 3] = class << 2;
-            batch[frame + 10] = selector;
+            batch[frame + 10] = record;
+            batch[frame + 12] = sequence;
         }
         assert!(e.transfer(0x2c, true, &batch[..151], 151).is_err());
         assert_eq!(e.interrupt_status, 0);
