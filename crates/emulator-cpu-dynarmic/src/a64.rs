@@ -44,8 +44,34 @@ enum Region {
 }
 
 struct PublishedReads {
+    /// Sorted by register offset.
     registers: Box<[FastMmioRead]>,
     shared: Option<Arc<dyn SharedMmio>>,
+    /// The last register read: its offset and its run in `registers`.
+    /// Polling loops read the same register again and again.
+    last: Cell<Option<(u64, usize, usize)>>,
+}
+
+impl PublishedReads {
+    /// The fast reads of the register at `offset`.
+    fn at(&self, offset: u64) -> &[FastMmioRead] {
+        if let Some((last, first, count)) = self.last.get()
+            && last == offset
+        {
+            return &self.registers[first..first + count];
+        }
+        let first = self
+            .registers
+            .partition_point(|read| read.register_offset < offset);
+        let count = self.registers[first..]
+            .iter()
+            .take_while(|read| read.register_offset == offset)
+            .count();
+        if count != 0 {
+            self.last.set(Some((offset, first, count)));
+        }
+        &self.registers[first..first + count]
+    }
 }
 
 #[derive(Clone)]
@@ -291,46 +317,37 @@ impl State {
                     let word = u64::from_le_bytes(value[..8].try_into().unwrap());
                     (callbacks.write)(offset, bytes as u32, word, callbacks.data);
                 } else {
-                    let first = published
-                        .registers
-                        .partition_point(|read| read.register_offset < offset);
-                    let candidates = &published.registers[first..];
-                    let published = if candidates
-                        .first()
-                        .is_some_and(|read| read.register_offset == offset)
-                    {
+                    let candidates = published.at(offset);
+                    let published = if !candidates.is_empty() {
                         let tick = self
                             .clock
                             .get()
                             .map(|clock| clock.after(self.count.get()))
                             .transpose()?
                             .map(|clock| clock.now);
-                        candidates
-                            .iter()
-                            .take_while(|read| read.register_offset == offset)
-                            .find_map(|read| {
-                                let (word, until) =
-                                    read.published_held_at(offset, bytes as u32, tick)?;
-                                if let Some(port) = &published.shared
-                                    && let Some((tick, until)) = tick.zip(until)
-                                    && tick < until
-                                {
-                                    self.poll.read(
-                                        self,
-                                        port,
-                                        previous,
-                                        poll::Load {
-                                            pc,
-                                            address,
-                                            width: bytes as u32,
-                                            value: word,
-                                        },
-                                        tick,
-                                        until,
-                                    );
-                                }
-                                Some(word)
-                            })
+                        candidates.iter().find_map(|read| {
+                            let (word, until) =
+                                read.published_held_at(offset, bytes as u32, tick)?;
+                            if let Some(port) = &published.shared
+                                && let Some((tick, until)) = tick.zip(until)
+                                && tick < until
+                            {
+                                self.poll.read(
+                                    self,
+                                    port,
+                                    previous,
+                                    poll::Load {
+                                        pc,
+                                        address,
+                                        width: bytes as u32,
+                                        value: word,
+                                    },
+                                    tick,
+                                    until,
+                                );
+                            }
+                            Some(word)
+                        })
                     } else {
                         None
                     };
@@ -524,6 +541,7 @@ impl Core {
                 published: Rc::new(PublishedReads {
                     registers: fast_reads.into(),
                     shared,
+                    last: Cell::new(None),
                 }),
             },
         )
