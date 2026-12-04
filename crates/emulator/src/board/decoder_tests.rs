@@ -414,11 +414,18 @@ fn a7_remap_keeps_unrelated_mmu_translation_until_guest_disables_the_mmu() {
     for ram in &mut graph.ram {
         ram.size = 0x8000;
     }
+    graph.ram[0].size = 0x10000;
     for map in &mut graph.mappings {
         map.size = 0x8000;
+        if map.address == 0x40000000 {
+            map.size = 0x10000;
+        }
     }
     for map in &mut graph.dma_mappings {
         map.size = 0x8000;
+        if map.address == 0x40000000 {
+            map.size = 0x10000;
+        }
     }
     for choice in &mut graph.decoders[0].choices {
         for map in &mut choice.processors {
