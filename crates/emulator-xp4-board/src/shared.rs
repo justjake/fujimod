@@ -127,6 +127,12 @@ pub fn build_with_spi_inputs(
         .bus_dram_limit
         .map(|limit| (definition.ram_size as u64, limit));
     let coherence = definition.coherent_ranges.take();
+    let low_alias = definition
+        .xpp_boot
+        .as_ref()
+        .and_then(|boot| boot.low_alias.map(|rom| (rom, boot.options.decoder)));
+    let ram_size = definition.ram_size;
+    let cores = definition.cores;
     let dials = definition
         .countdown_dials
         .iter()
@@ -173,41 +179,37 @@ pub fn build_with_spi_inputs(
         .iter()
         .map(|ram| fujimod_emulator::board::memory::BusMapping::ram(ram.base, ram.size))
         .collect();
-    if let Some(boot) = definition.xpp_boot.as_ref()
-        && let Some(rom) = boot.low_alias
-    {
+    if let Some((rom, decoder_index)) = low_alias {
         let size = graph
             .ram
             .iter()
             .find(|region| region.base == rom)
             .ok_or("XPP low alias has no ROM backing")?
             .size;
-        if size == 0 || size > definition.ram_size || boot.options.decoder != graph.decoders.len() {
+        if size == 0 || size > ram_size || decoder_index != graph.decoders.len() {
             return Err("Invalid XPP low alias decoder".into());
         }
         if graph
             .mappings
             .iter()
-            .filter(|map| map.address == 0 && map.physical == 0 && map.size == definition.ram_size)
+            .filter(|map| map.address == 0 && map.physical == 0 && map.size == ram_size)
             .count()
-            != definition.cores
+            != cores
             || graph
                 .dma_mappings
                 .iter()
-                .filter(|map| {
-                    map.address == 0 && map.physical == 0 && map.size == definition.ram_size
-                })
+                .filter(|map| map.address == 0 && map.physical == 0 && map.size == ram_size)
                 .count()
                 != 1
         {
             return Err("XPP low alias requires one full DRAM mapping per processor".into());
         }
-        graph.mappings.retain(|map| {
-            !(map.address == 0 && map.physical == 0 && map.size == definition.ram_size)
-        });
+        graph
+            .mappings
+            .retain(|map| !(map.address == 0 && map.physical == 0 && map.size == ram_size));
         let mut initial = Vec::new();
         let mut remapped = Vec::new();
-        for core in 0..definition.cores {
+        for core in 0..cores {
             initial.push(factory::MemoryMap {
                 core,
                 address: 0,
@@ -222,20 +224,20 @@ pub fn build_with_spi_inputs(
                 size,
                 permissions: 7,
             });
-            if size < definition.ram_size {
+            if size < ram_size {
                 graph.mappings.push(factory::MemoryMap {
                     core,
                     address: size as u64,
                     physical: size as u64,
-                    size: definition.ram_size - size,
+                    size: ram_size - size,
                     permissions: 7,
                 });
             }
         }
         graph.mappings.extend(initial.iter().cloned());
-        graph.dma_mappings.retain(|map| {
-            !(map.address == 0 && map.physical == 0 && map.size == definition.ram_size)
-        });
+        graph
+            .dma_mappings
+            .retain(|map| !(map.address == 0 && map.physical == 0 && map.size == ram_size));
         let rom_bus = fujimod_emulator::board::memory::BusMapping {
             address: 0,
             physical: rom,
@@ -249,12 +251,12 @@ pub fn build_with_spi_inputs(
             permissions: 3,
         };
         graph.dma_mappings.push(rom_bus);
-        if size < definition.ram_size {
+        if size < ram_size {
             graph
                 .dma_mappings
                 .push(fujimod_emulator::board::memory::BusMapping::ram(
                     size as u64,
-                    definition.ram_size - size,
+                    ram_size - size,
                 ));
         }
         graph.decoders.push(decoder::Decoder {
