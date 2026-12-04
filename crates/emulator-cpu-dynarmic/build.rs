@@ -18,6 +18,9 @@ fn main() {
     let mut build = cmake::Config::new(".");
     let a64 = cfg!(feature = "a64-system");
     build.define("FUJIMOD_DYNARMIC_A64", if a64 { "ON" } else { "OFF" });
+    // The Python extension links these static libraries into a shared
+    // object; without position-independent code an x86-64 Linux link fails.
+    build.define("CMAKE_POSITION_INDEPENDENT_CODE", "ON");
     if let Ok(boost_root) = std::env::var("BOOST_ROOT") {
         build.define("BOOST_ROOT", boost_root);
     }
