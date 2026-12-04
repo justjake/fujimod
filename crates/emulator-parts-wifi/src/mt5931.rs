@@ -33,8 +33,16 @@ const PHONE_JOIN_TICKS: u64 = 500 * TICKS_PER_MILLISECOND;
 const NO_STATION_RECORD: u8 = 0xff;
 /// Board time a phone takes to answer a frame the host transmitted to it.
 const PHONE_REPLY_TICKS: u64 = TICKS_PER_MILLISECOND;
-/// Bit position of the network index in a received packet's type.
-const RX_NETWORK_SHIFT: u8 = 6;
+/// Board time a phone waits before it repeats an unanswered DHCP message.
+const PHONE_DHCP_RETRY_TICKS: u64 = 2_000 * TICKS_PER_MILLISECOND;
+/// Bit position of the network index in a received packet's flags (byte 5):
+/// stock classifies a received data packet by that network and drops one
+/// for a network that is not active.
+const RX_NETWORK_SHIFT: u8 = 4;
+/// Bit position of the network index in a transmitted packet's byte 5: the
+/// host sends its hosted network's data with 0x10 (network 1), its station
+/// data with 0.
+const TX_NETWORK_SHIFT: u8 = 4;
 /// Function-1 block size stock configures before any HIF transfer.
 const SDIO_BLOCK_BYTES: usize = 512;
 
@@ -456,17 +464,24 @@ impl Endpoint {
         let frames = self
             .phone
             .as_mut()
-            .map_or_else(Vec::new, |phone| phone.poll(now));
-        for frame in &frames {
-            self.push_hosted_frame(3, frame);
+            .map_or_else(Vec::new, |phone| phone.poll(now, PHONE_DHCP_RETRY_TICKS));
+        for (kind, frame) in &frames {
+            self.push_hosted_frame(*kind, frame);
         }
         !frames.is_empty()
     }
 
-    /// The station record of an 802.11 frame's transmitter, or none.
-    fn sender_record(&self, frame: &[u8]) -> u8 {
+    /// The station record of a received frame's sender, or none: the
+    /// transmitter address of a management frame, the Ethernet source of a
+    /// data frame.
+    fn sender_record(&self, kind: u8, frame: &[u8]) -> u8 {
+        let sender = if kind == crate::phone::DATA {
+            6..12
+        } else {
+            10..16
+        };
         frame
-            .get(10..16)
+            .get(sender)
             .and_then(|sender| {
                 self.station_records
                     .iter()
@@ -482,13 +497,19 @@ impl Endpoint {
     /// Queue a frame from a peer of the hosted network: the chip names the
     /// sender's station record and the network in the RX packet type.
     fn push_hosted_frame(&mut self, kind: u8, frame: &[u8]) {
-        let record = self.sender_record(frame);
+        let record = self.sender_record(kind, frame);
         let network = self.networks.iter().position(Bss::hosting).unwrap_or(0) as u8;
-        self.push_frame_from(kind | network << RX_NETWORK_SHIFT, frame, record);
+        self.push_frame_on(kind, frame, record, network);
     }
 
     /// Queue a received frame whose sender has station record `record`.
     fn push_frame_from(&mut self, kind: u8, frame: &[u8], record: u8) {
+        self.push_frame_on(kind, frame, record, 0);
+    }
+
+    /// Queue a received frame for `network` from a sender with station
+    /// record `record`.
+    fn push_frame_on(&mut self, kind: u8, frame: &[u8], record: u8, network: u8) {
         if self.rx1.len() >= 16 {
             return;
         }
@@ -496,6 +517,7 @@ impl Endpoint {
         let mut packet = vec![0u8; 12 + frame.len()];
         packet[..2].copy_from_slice(&length.to_le_bytes());
         packet[2] = kind;
+        packet[5] = network << RX_NETWORK_SHIFT;
         packet[8] = record;
         packet[9] = self.access_point.as_ref().map_or(0, |ap| ap.rcpi);
         packet[12..].copy_from_slice(frame);
@@ -603,7 +625,15 @@ impl Endpoint {
         // TX_DONE names the frame by the packet sequence number at 12, which
         // stock matches against its pending frames; 10 is the station record.
         let selector = packet[12];
-        let frames = if packet[3] >> 6 == 0 {
+        let network = usize::from(packet[5] >> TX_NETWORK_SHIFT & 3);
+        let hosted = self.networks.get(network).is_some_and(Bss::hosting);
+        let frames = if packet[3] >> 6 == 0 && hosted {
+            // Data on the network the host serves is for its peers: the phone.
+            if let Some(phone) = self.phone.as_mut() {
+                phone.data(frame, PHONE_REPLY_TICKS);
+            }
+            Vec::new()
+        } else if packet[3] >> 6 == 0 {
             if let Some(access_point) = self.access_point.clone() {
                 if frame.get(12..14) == Some(&[0x88, 0x8e]) {
                     self.eapol(&access_point, frame)
@@ -1209,6 +1239,9 @@ fn beacon(access_point: &AccessPoint, destination: [u8; 6], control: u16) -> Vec
 #[cfg(test)]
 mod tests {
     use super::*;
+    use smoltcp::wire::{
+        DhcpMessageType, DhcpPacket, DhcpRepr, EthernetAddress, Ipv4Address, Ipv4Packet, UdpPacket,
+    };
 
     fn access_point() -> AccessPoint {
         AccessPoint {
@@ -1353,8 +1386,8 @@ mod tests {
     fn received_frame(e: &mut Endpoint) -> (u8, Vec<u8>) {
         let packet = read_rx1(e);
         let length = usize::from(u16::from_le_bytes([packet[0], packet[1]]));
-        assert_eq!(packet[2] & 0x3f, 3, "a management frame");
-        assert_eq!(packet[2] >> RX_NETWORK_SHIFT, 1, "for the hosted network");
+        assert_eq!(packet[2], 3, "a management frame");
+        assert_eq!(packet[5] >> RX_NETWORK_SHIFT, 1, "for the hosted network");
         (packet[8], packet[12..length].to_vec())
     }
 
@@ -1418,6 +1451,132 @@ mod tests {
             e.fingerprint()["phone"]["phase"],
             serde_json::json!({"Refused": {"subtype": 0xc0, "code": 3}})
         );
+    }
+
+    /// The host's data frame on its hosted network (TX byte 5, network 1).
+    fn transmit_hosted(e: &mut Endpoint, frame: &[u8]) {
+        let length = 16 + frame.len();
+        let mut packet = vec![0u8; length];
+        packet[..2].copy_from_slice(&((length as u16) & 0xfff).to_le_bytes());
+        packet[4] = 14;
+        packet[5] = 1 << TX_NETWORK_SHIFT;
+        packet[16..].copy_from_slice(frame);
+        packet.resize(packet.len().div_ceil(4) * 4, 0);
+        let (_, change) = e.transfer(0x2c, true, &packet, packet.len()).unwrap();
+        e.commit(change.unwrap());
+        read_rx1(e); // TX done
+    }
+
+    /// The phone's next frame, once its reply delay has passed.
+    fn phone_frame(e: &mut Endpoint, now: &mut u64) -> (u8, u8, Vec<u8>) {
+        assert!(!e.poll_host(*now));
+        *now = e.next_host_poll(*now).unwrap();
+        assert!(e.poll_host(*now));
+        let packet = read_rx1(e);
+        let length = usize::from(u16::from_le_bytes([packet[0], packet[1]]));
+        (packet[2], packet[5], packet[12..length].to_vec())
+    }
+
+    /// The host's DHCP answer to the phone, as its server at 192.168.0.1.
+    fn dhcp_answer(kind: DhcpMessageType, transaction: u32) -> Vec<u8> {
+        let server = Ipv4Address::new(192, 168, 0, 1);
+        let repr = DhcpRepr {
+            message_type: kind,
+            transaction_id: transaction,
+            secs: 0,
+            client_hardware_address: EthernetAddress(PHONE),
+            client_ip: Ipv4Address::UNSPECIFIED,
+            your_ip: Ipv4Address::new(192, 168, 106, 2),
+            server_ip: server,
+            router: Some(server),
+            subnet_mask: Some(Ipv4Address::new(255, 255, 0, 0)),
+            relay_agent_ip: Ipv4Address::UNSPECIFIED,
+            broadcast: true,
+            requested_ip: None,
+            client_identifier: None,
+            server_identifier: Some(server),
+            parameter_request_list: None,
+            dns_servers: None,
+            max_size: None,
+            lease_duration: Some(86_400),
+            renew_duration: None,
+            rebind_duration: None,
+            additional_options: &[],
+        };
+        let mut payload = vec![0u8; repr.buffer_len()];
+        repr.emit(&mut DhcpPacket::new_unchecked(&mut payload[..]))
+            .unwrap();
+        crate::virtual_network::udp_frame(
+            &[0xff; 6],
+            &HOSTED,
+            [192, 168, 0, 1],
+            [255; 4],
+            67,
+            68,
+            &payload,
+        )
+    }
+
+    fn dhcp_message_type(frame: &[u8]) -> DhcpMessageType {
+        let ip = Ipv4Packet::new_checked(&frame[14..]).unwrap();
+        let udp = UdpPacket::new_checked(ip.payload()).unwrap();
+        assert_eq!((udp.src_port(), udp.dst_port()), (68, 67));
+        DhcpRepr::parse(&DhcpPacket::new_checked(udp.payload()).unwrap())
+            .unwrap()
+            .message_type
+    }
+
+    #[test]
+    fn phone_takes_a_dhcp_lease_from_the_host_and_answers_arp() {
+        let mut e = hosting_with_phone();
+        let mut now = 1_000;
+        let (_, _, _) = phone_frame(&mut e, &mut now); // authentication request
+        transmit(&mut e, 3, &to_phone(0x00b0, &[0, 0, 2, 0, 0, 0]));
+        read_rx1(&mut e);
+        let (_, _, _) = phone_frame(&mut e, &mut now); // association request
+        transmit(
+            &mut e,
+            3,
+            &to_phone(0x0010, &[0x21, 0x04, 0, 0, 0x01, 0xc0]),
+        );
+        read_rx1(&mut e);
+
+        let (kind, flags, discover) = phone_frame(&mut e, &mut now);
+        assert_eq!(
+            (kind, flags >> RX_NETWORK_SHIFT),
+            (0, 1),
+            "data for the hosted network"
+        );
+        assert_eq!(&discover[..6], &[0xff; 6]);
+        assert_eq!(dhcp_message_type(&discover), DhcpMessageType::Discover);
+        let transaction = u32::from_be_bytes(PHONE[2..6].try_into().unwrap());
+
+        transmit_hosted(&mut e, &dhcp_answer(DhcpMessageType::Offer, transaction));
+        let (_, _, request) = phone_frame(&mut e, &mut now);
+        assert_eq!(dhcp_message_type(&request), DhcpMessageType::Request);
+
+        transmit_hosted(&mut e, &dhcp_answer(DhcpMessageType::Ack, transaction));
+        assert_eq!(
+            e.fingerprint()["phone"]["dhcp"]["Bound"]["address"],
+            serde_json::json!([192, 168, 106, 2])
+        );
+
+        // The host asks who has the phone's address.
+        let mut arp = vec![0, 1, 8, 0, 6, 4, 0, 1];
+        arp.extend_from_slice(&HOSTED);
+        arp.extend_from_slice(&[192, 168, 0, 1]);
+        arp.extend_from_slice(&[0; 6]);
+        arp.extend_from_slice(&[192, 168, 106, 2]);
+        transmit_hosted(
+            &mut e,
+            &crate::virtual_network::ethernet_frame(&[0xff; 6], &HOSTED, 0x0806, &arp),
+        );
+        let (_, _, reply) = phone_frame(&mut e, &mut now);
+        assert_eq!(&reply[..6], &HOSTED);
+        assert_eq!(&reply[12..14], &[8, 6]);
+        assert_eq!(&reply[14 + 6..14 + 8], &[0, 2], "an ARP reply");
+        assert_eq!(&reply[14 + 8..14 + 14], &PHONE);
+        assert_eq!(&reply[14 + 14..14 + 18], &[192, 168, 106, 2]);
     }
 
     #[test]

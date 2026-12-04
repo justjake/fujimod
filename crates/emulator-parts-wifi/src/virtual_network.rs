@@ -1080,7 +1080,7 @@ fn ntp_timestamp(seconds: u64, milliseconds: u32) -> [u8; 8] {
     value.to_be_bytes()
 }
 
-fn ethernet_frame(
+pub(crate) fn ethernet_frame(
     destination: &[u8; 6],
     source: &[u8; 6],
     ethertype: u16,
@@ -1125,7 +1125,7 @@ fn ipv4_frame(
     ethernet_frame(&destination_mac, source_mac, 0x0800, &ip)
 }
 
-fn udp_frame(
+pub(crate) fn udp_frame(
     destination_mac: &[u8; 6],
     source_mac: &[u8; 6],
     source: [u8; 4],
