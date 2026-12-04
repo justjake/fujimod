@@ -7,7 +7,7 @@
 //! and sends `REGISTER` or `IMPORT`, which the PC acknowledges the way
 //! Fujifilm's importer does. The PC is the network's configured host
 //! address. It consumes only the camera's frames, never camera state.
-use crate::phone_tcp::{Connection, Endpoints};
+use crate::phone_tcp::{BridgeOptions, Connection, Endpoints, Listener};
 use crate::virtual_network::{ipv4, ipv4_frame};
 use serde::{Deserialize, Serialize};
 use smoltcp::wire::{IpProtocol, TcpPacket, TcpSeqNumber};
@@ -19,6 +19,8 @@ pub const IMPORT_PORT: u16 = 51541;
 const NOTIFY_PORT: u16 = 51540;
 /// The PC's local port for its NOTIFY connections.
 const NOTIFY_LOCAL_PORT: u16 = 50000;
+/// The PC's first local port for bridged connections.
+const BRIDGE_LOCAL_PORT: u16 = 50100;
 const SERVER_SEQUENCE: u32 = 0x5043_0000;
 /// Network time between the camera's DISCOVER and the PC's connection: the
 /// camera opens its NOTIFY listener only after it has sent the datagram.
@@ -37,6 +39,10 @@ pub struct PcOptions {
     /// registered destination.
     #[serde(default = "default_mac")]
     pub mac: [u8; 6],
+    /// Loopback ports whose native clients the PC carries to the camera's
+    /// ports, such as its PTP port once an import starts.
+    #[serde(default)]
+    pub bridge: Vec<BridgeOptions>,
 }
 
 fn default_mac() -> [u8; 6] {
@@ -67,6 +73,14 @@ pub struct Pc {
     /// Frames the PC sends once their time comes (network milliseconds),
     /// timed from the first poll that sees them.
     pending: Vec<(Option<u64>, Vec<u8>)>,
+    /// The camera's hardware and IP address, from its DISCOVER.
+    #[serde(default)]
+    camera: Option<([u8; 6], [u8; 4])>,
+    /// Bridged connections, and one listener per bridge.
+    #[serde(default)]
+    bridged: Vec<Connection>,
+    #[serde(skip)]
+    listeners: Vec<Listener>,
 }
 
 impl Pc {
@@ -82,6 +96,8 @@ impl Pc {
                 "answered": server.answered,
             })).collect::<Vec<_>>(),
             "discover": self.discover,
+            "bridged": self.bridged.iter().map(Connection::fingerprint).collect::<Vec<_>>(),
+            "bridge_failed": self.listeners.iter().any(Listener::failed),
         })
     }
 
@@ -98,6 +114,7 @@ impl Pc {
             return Vec::new();
         }
         self.discovers += 1;
+        self.camera = Some(camera);
         self.discover = String::from_utf8_lossy(&payload[..payload.len().min(512)]).into_owned();
         let endpoints = Endpoints {
             phone_mac: pc.0,
@@ -122,14 +139,20 @@ impl Pc {
         Vec::new()
     }
 
-    /// Whether the PC has frames waiting to go out.
+    /// Whether the PC has frames waiting to go out or bridges to look at.
     pub fn waiting(&self) -> bool {
-        !self.pending.is_empty()
+        !self.pending.is_empty() || !self.bridged.is_empty() || !self.listeners.is_empty()
     }
 
-    /// Frames whose time has come.
-    pub fn poll(&mut self, now_ms: u64) -> Vec<Vec<u8>> {
-        let mut due = Vec::new();
+    /// Frames whose time has come, then bridged clients' frames. Bridges
+    /// open once the camera has made itself known.
+    pub fn poll(
+        &mut self,
+        options: &PcOptions,
+        pc: ([u8; 6], [u8; 4]),
+        now_ms: u64,
+    ) -> Vec<Vec<u8>> {
+        let mut due = self.bridge(options, pc);
         self.pending.retain_mut(|(at, frame)| {
             let at = *at.get_or_insert(now_ms.saturating_add(ANSWER_MS));
             if now_ms >= at {
@@ -140,6 +163,39 @@ impl Pc {
             }
         });
         due
+    }
+
+    fn bridge(&mut self, options: &PcOptions, pc: ([u8; 6], [u8; 4])) -> Vec<Vec<u8>> {
+        let Some(camera) = self.camera else {
+            return Vec::new();
+        };
+        let endpoints = Endpoints {
+            phone_mac: pc.0,
+            phone: pc.1,
+            host_mac: camera.0,
+            host: camera.1,
+        };
+        self.listeners
+            .resize_with(options.bridge.len(), Listener::default);
+        let mut frames = Vec::new();
+        for (index, bridge) in options.bridge.iter().enumerate() {
+            while let Some(stream) = self.listeners[index].accept(bridge.host_port) {
+                let local_port = BRIDGE_LOCAL_PORT.wrapping_add(self.bridged.len() as u16);
+                let (connection, syn) = Connection::open(
+                    endpoints,
+                    bridge.camera_port,
+                    local_port,
+                    Vec::new(),
+                    Some(stream),
+                );
+                self.bridged.push(connection);
+                frames.push(syn);
+            }
+        }
+        for connection in &mut self.bridged {
+            frames.extend(connection.pump());
+        }
+        frames
     }
 
     /// A TCP segment from the camera to the PC: `None` when it is for none
@@ -153,6 +209,7 @@ impl Pc {
         if let Some(replies) = self
             .notifies
             .iter_mut()
+            .chain(self.bridged.iter_mut())
             .find_map(|connection| connection.receive(tcp.src_port(), tcp.dst_port(), tcp))
         {
             return Some(replies);

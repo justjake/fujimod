@@ -368,7 +368,10 @@ impl Network {
     /// Poll host-side TCP streams and produce any newly available frames.
     pub fn poll(&mut self, ap: &AccessPoint, now_ms: u64) -> Vec<Vec<u8>> {
         self.polls = self.polls.saturating_add(1);
-        let mut frames = self.pc.poll(now_ms);
+        let mut frames = match &ap.pc {
+            Some(pc) => self.pc.poll(pc, (pc.mac, ap.host), now_ms),
+            None => Vec::new(),
+        };
         let guest_mac = self.guest_mac.unwrap_or([0xff; 6]);
         let mut index = 0;
         while index < self.connections.len() {
@@ -1591,6 +1594,7 @@ mod tests {
         ap.pc = Some(crate::pc::PcOptions {
             name: "FUJIMOD-PC".into(),
             mac: pc_mac,
+            bridge: Vec::new(),
         });
         let mut network = Network::default();
         // X100T 1.11's DISCOVER for registration, as a real camera sends it.
