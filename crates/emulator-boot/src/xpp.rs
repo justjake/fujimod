@@ -1235,6 +1235,10 @@ fn nodes(
                 "dma": dma.base, "irq_routes": dma.irq_routes,
                 "setup_ticks": dma.setup_ticks, "bytes_per_tick": dma.bytes_per_tick,
                 "transfer_ticks": 1,
+                "capture": reset.capture.as_ref().map(|capture| json!({
+                    "base": capture.base, "channel": capture.channel,
+                    "irq": capture.irq, "completion_ticks": capture.completion_ticks,
+                })),
                 "nor": backing.nor.iter().map(|nor| json!({
                     "chip_select": nor.chip_select,
                     "options": {

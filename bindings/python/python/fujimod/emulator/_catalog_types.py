@@ -4050,6 +4050,7 @@ class HardwareReset(TypedDict, total=False):
     autofocus_gate: NotRequired[ResetAutofocusGate | None]
     battery_gauge: NotRequired[ResetBatteryGauge | None]
     byte_i2c_inputs: NotRequired[dict[str, ResetByteI2cInput] | None]
+    capture: NotRequired[ResetCapture | None]
     countdown_dials: NotRequired[ResetCountdownDials | None]
     dram_refresh: NotRequired[ResetDramRefreshInput | None]
     execution_clock: NotRequired[ResetExecutionClock | None]
@@ -5710,6 +5711,15 @@ class ResetByteI2cInput(TypedDict, total=False):
 class ResetCameraRawRadiance(TypedDict, total=False):
     basis: Required[str]
     radiance: Required[list[int]]
+
+
+class ResetCapture(TypedDict, total=False):
+    base: Required[int]
+    basis: Required[str]
+    channel: Required[int]
+    completion_ticks: Required[int]
+    irq: Required[int]
+    timing: Required[str]
 
 
 class ResetCard(TypedDict, total=False):
