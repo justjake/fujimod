@@ -47,7 +47,8 @@ Run flags: --seconds N (guest time), --wall-seconds N (host time), --instruction
 --load-snapshot FILE, --save-snapshot FILE, --save-nor FILE (XP4), --save-card FILE, --quantum N,\n\
 --mod MANIFEST...,\n\
 --patch FILE, --stub NAME@ADDR=VALUE..., --discovery, --cpu-backend unicorn|dynarmic, and for XP5\n\
---manifest FILE, --watch-pcs ADDR[,ADDR...], --watch-writes ADDR:LEN[,...], --watch-reads ADDR:LEN[,...],\n\
+--manifest FILE, --watch-pcs ADDR[,ADDR...], --watch-writes ADDR:LEN[,...] (physical),\n\
+--watch-reads ADDR:LEN[,...] (processor; one processor runs at a time),\n\
 --dump ADDR:LEN[;...], --hash ADDR:LEN[;...].\n\
 --gui opens the desktop window connected to the session.\n\
 boot prints a JSON report; it exits 0 at REC (EXR II, XP5) or at the end of the run, 2 at a stopped\n\
