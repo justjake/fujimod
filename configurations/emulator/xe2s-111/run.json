@@ -67,7 +67,6 @@
       "producer_stop_profile": "stock-idle-stop-handshakes-unmeasured",
       "image_work_stop_profile": "stock-initial-image-banks-bit0-stop-ack-unmeasured",
       "image_work_data_profile": "xm1-150-declared-continuous-postisp-scene-unmeasured",
-      "image_work_data_ticks": 50000,
       "movrsz_profile": "declared-packed-yycbcr-pyramid-unmeasured",
       "movrsz_ticks": 50000,
       "producer_data_profile": "xm1-150-declared-continuous-statistics-scene-unmeasured",

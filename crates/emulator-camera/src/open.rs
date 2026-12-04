@@ -19,7 +19,7 @@ use fujimod_catalog_configuration::{RunCpuBackend, RunEngine, RunInputs};
 use fujimod_catalog_controls::{BootCombination, BootMode, PhysicalControls};
 use fujimod_catalog_remote::{Facts, Selection};
 use fujimod_catalog_resolution::ResolvedConfiguration;
-use fujimod_catalog_run_inputs::RunFaceResultProfile;
+use fujimod_catalog_run_inputs::{RunAudioInputProfile, RunFaceResultProfile};
 use fujimod_emulator_boot::{self as boot, BootRomUse, Camera, CardLayout, StartupPath};
 use fujimod_emulator_cpu::ExecutionPolicy;
 use fujimod_emulator_devices::parts::{nand::Nand, sd_card::Card as CardMedium};
@@ -263,6 +263,13 @@ pub struct Request {
     /// External face detector results, in place of the run's passive face
     /// bank: a declared result the guest's own detector start consumes.
     pub face_result_profile: Option<RunFaceResultProfile>,
+    /// Microphone input for the guest's audio receive channel, in place of a
+    /// transmit-only audio channel.
+    pub audio_input_profile: Option<RunAudioInputProfile>,
+    /// Virtual ticks of one RAW readback, in place of the body's timing.
+    pub raw_readback_ticks: Option<u64>,
+    /// Virtual ticks of one image output DMA, in place of the body's timing.
+    pub image_work_data_ticks: Option<u64>,
     /// Named camera settings, such as `language: en`, written through the
     /// firmware's settings record before the first instruction.
     pub settings: BTreeMap<String, String>,
@@ -303,6 +310,9 @@ impl Request {
             run_to_rec: true,
             nand_image: None,
             face_result_profile: None,
+            audio_input_profile: None,
+            raw_readback_ticks: None,
+            image_work_data_ticks: None,
             settings: BTreeMap::new(),
             clock_seconds_2000: None,
             scene: None,
@@ -600,6 +610,24 @@ pub fn plan(library: &Library, request: &Request) -> Result<Plan, OpenError> {
             refuse("a face result profile needs a run configuration with a preset".into())
         })?;
         preset.factory_options.face_result_profile = Some(profile);
+    }
+    if let Some(profile) = request.audio_input_profile.clone() {
+        let preset = resolved.configuration.preset.as_mut().ok_or_else(|| {
+            refuse("an audio input profile needs a run configuration with a preset".into())
+        })?;
+        preset.factory_options.audio_input_profile = Some(profile);
+    }
+    if let Some(ticks) = request.raw_readback_ticks {
+        let preset = resolved.configuration.preset.as_mut().ok_or_else(|| {
+            refuse("a RAW readback timing needs a run configuration with a preset".into())
+        })?;
+        preset.factory_options.raw_readback_ticks = Some(ticks);
+    }
+    if let Some(ticks) = request.image_work_data_ticks {
+        let preset = resolved.configuration.preset.as_mut().ok_or_else(|| {
+            refuse("an image output timing needs a run configuration with a preset".into())
+        })?;
+        preset.factory_options.image_work_data_ticks = Some(ticks);
     }
     if path == StartupPath::Exr2 && !request.settings.is_empty() {
         let settings = match resolved.inputs.as_mut() {
