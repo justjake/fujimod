@@ -1204,8 +1204,12 @@ impl CoreShared {
             unsafe { ffi::dynarmic_set_store_guard(self.inst.get(), guard_ptr) };
         }
         // With peers running, the native guard keeps stores on the tracked
-        // path. The watch set still lets that path avoid the reservation lock.
-        Ok(has_watches && (self.sole_code_translator.get() || self.sole_window_processor.get()))
+        // path unless translated stores recheck the code-watch guard. The
+        // watch set still lets that path avoid the reservation lock.
+        Ok(has_watches
+            && (self.sole_code_translator.get()
+                || self.sole_window_processor.get()
+                || self.concurrent_code_watches.get()))
     }
 
     fn mapping_changed(&self) {
@@ -5439,7 +5443,11 @@ mod tests {
                 BTreeSet::from([RESERVED])
             );
         }
-        assert!(!cpu.shared.refresh_write_watches().unwrap());
+        // Only an x86-64 Thumb core rechecks its stores against peers' watches.
+        assert_eq!(
+            cpu.shared.refresh_write_watches().unwrap(),
+            cfg!(target_arch = "x86_64")
+        );
         let saved = monitors.lock().unwrap().save(owner);
         cpu.shared.note_guest_store(RESERVED - 2, 2);
         {
@@ -5925,6 +5933,85 @@ mod tests {
         run(0x1001, 8);
         run(0x5101, 8);
         assert_eq!(cpu.reg(2), 9);
+        monitors.lock().unwrap().end_write_watch_window();
+    }
+
+    #[test]
+    #[cfg(target_arch = "x86_64")]
+    fn mprofile_stores_unwatched_words_inline_while_peers_translate() {
+        let cpu = Core::new(Model::CortexM4).unwrap();
+        let monitors = exclusive::Shared::default();
+        // Peers may register code watches: no sole translator.
+        cpu.enable_parallel_ram(monitors.clone(), false);
+        cpu.map_zeroed(0x1000, 0x1000, 7).unwrap();
+
+        let backing = Backing::aligned_zeros(0x1000, 0x1000).unwrap();
+        for (address, permissions) in [(0x3000, 3), (0x5000, 5)] {
+            unsafe {
+                cpu.map_physical(
+                    address,
+                    0xa000,
+                    0x1000,
+                    permissions,
+                    NonNull::new(backing.as_ptr()).unwrap(),
+                )
+                .unwrap();
+            }
+        }
+        // str r1,[r0]; b 0x1000.
+        cpu.write_memory(0x1000, &[0x01, 0x60, 0xfd, 0xe7]).unwrap();
+        cpu.write_memory(0x3000, &[0xfe, 0xe7]).unwrap(); // b .
+        let run = |begin, instructions| {
+            cpu.run_mprofile_batch(
+                Run {
+                    begin,
+                    until: None,
+                    watchdog_us: 0,
+                    instructions: Some(instructions),
+                },
+                &mut |_| Ok(MProfileAction::Execute),
+            )
+            .unwrap();
+            assert_eq!(cpu.instruction_progress(), Some(instructions as u64));
+        };
+
+        monitors.lock().unwrap().begin_write_watch_window();
+        run(0x5001, 8); // Watches the word at backing 0x000.
+        cpu.set_reg(0, 0x3100);
+        cpu.set_reg(1, 0xe7fe_2201); // movs r2,#1; b .
+        run(0x1001, 8);
+        // The first store installs the guarded page; the rest stay inline.
+        assert_eq!(cpu.shared.inline_page(0x3100).addr() & 3, 3);
+        assert_eq!(cpu.shared.thumb_ram_store_callbacks.get(), 1);
+        run(0x1001, 8);
+        assert_eq!(cpu.shared.thumb_ram_store_callbacks.get(), 1);
+
+        run(0x5101, 8); // Watches the stored word too.
+        assert_eq!(cpu.reg(2), 1);
+        cpu.set_reg(1, 0xe7fe_2209);
+        run(0x1001, 8); // The watched word takes the checked path.
+        run(0x5101, 8);
+        assert_eq!(cpu.reg(2), 9);
+
+        // A peer watching another word of an already watched page raises no
+        // guard; it only sets the word's bit in the live bitmap, which
+        // translated stores check before and after storing. Stores to
+        // unwatched words stay inline.
+        cpu.set_reg(0, 0x3200);
+        run(0x1001, 8);
+        let settled = cpu.shared.thumb_ram_store_callbacks.get();
+        let peer_word = unsafe { backing.as_ptr().add(0x204) };
+        let bytes = cpu.shared.load_ram_word(peer_word.cast());
+        assert_eq!(cpu.shared.code_tracker.watch_bytes(peer_word, &bytes), None);
+        run(0x1001, 8);
+        assert_eq!(cpu.shared.thumb_ram_store_callbacks.get(), settled);
+        assert_eq!(cpu.shared.inline_page(0x3200).addr() & 3, 3);
+
+        // A store that raced a peer's registration is reported and settles
+        // the raised guard.
+        cpu.shared.code_watch_guard.store(1, Ordering::SeqCst);
+        cpu.shared.observed_store(0x3200, 4);
+        assert_eq!(cpu.shared.code_watch_guard.load(Ordering::SeqCst), 0);
         monitors.lock().unwrap().end_write_watch_window();
     }
 

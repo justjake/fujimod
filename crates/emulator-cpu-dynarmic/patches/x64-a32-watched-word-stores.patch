@@ -12,17 +12,19 @@ index 03fb9ce..27a2c5e 100644
      bool EmitTimedReadCall(A32EmitContext& ctx, IR::Inst* inst, size_t bitsize, bool ordered, int vaddr_idx, int value_idx);
      template<std::size_t bitsize, auto callback>
 diff --git a/src/dynarmic/backend/x64/a32_emit_x64_memory.cpp b/src/dynarmic/backend/x64/a32_emit_x64_memory.cpp
-index 64cf453..0ef27c5 100644
+index 64cf453..1743c40 100644
 --- a/src/dynarmic/backend/x64/a32_emit_x64_memory.cpp
 +++ b/src/dynarmic/backend/x64/a32_emit_x64_memory.cpp
-@@ -412,6 +412,40 @@ void A32EmitX64::EmitA32ExclusiveWriteMemory64(A32EmitContext& ctx, IR::Inst* in
+@@ -412,6 +412,73 @@ void A32EmitX64::EmitA32ExclusiveWriteMemory64(A32EmitContext& ctx, IR::Inst* in
      }
  }
  
-+// After a direct store, reread the store guard. A peer raises it before
-+// rereading backing bytes for a new code watch; a store that raced the
-+// registration is reported so its watcher sees it. x86 may order a store
-+// after a later load, so a locked operation fences the store before the read.
++// After a direct store, reread the store guard and, on a guarded page, the
++// stored words' watch bits. A peer raises the guard before it rereads backing
++// bytes for a newly watched page, and sets a word's bit before rereading that
++// word; a store that raced either is reported so its watcher sees it. x86 may
++// order a store after a later load, so a locked operation fences the store
++// before the reads.
 +void A32EmitX64::EmitObserveDirectStore(A32EmitContext& ctx, Xbyak::Reg64 vaddr, size_t bitsize, const SharedLabel& end) {
 +    if (!conf.recheck_store_guard || !conf.guard_native_writes) {
 +        return;
@@ -32,8 +34,39 @@ index 64cf453..0ef27c5 100644
 +    code.lock();
 +    code.or_(code.dword[rsp], 0);
 +    code.push(rax);
++    code.push(rcx);
++    code.push(rdx);
++    code.push(r11);
++    code.mov(edx, vaddr.cvt32());
 +    code.mov(rax, code.qword[r15 + offsetof(A32JitState, store_guard)]);
-+    code.cmp(code.byte[rax], 0);
++    code.movzx(eax, code.byte[rax]);
++    if (conf.code_watch_pages && bitsize <= 64) {
++        Xbyak::Label checked;
++        code.mov(ecx, edx);
++        code.shr(ecx, static_cast<int>(page_bits));
++        code.mov(r11, code.qword[r14 + rcx * sizeof(void*)]);
++        code.test(r11.cvt8(), 2);
++        code.jz(checked);
++        code.mov(r11, mcl::bit_cast<u64>(conf.code_watch_pages));
++        code.mov(r11, code.qword[r11 + rcx * sizeof(void*)]);
++        code.test(r11, r11);
++        code.jz(checked);
++        code.mov(ecx, edx);
++        code.shr(ecx, 8);
++        code.and_(ecx, 15);
++        code.mov(r11, code.qword[r11 + rcx * sizeof(u64)]);
++        code.mov(ecx, edx);
++        code.shr(ecx, 2);
++        code.and_(ecx, 63);
++        code.shr(r11, cl);
++        code.and_(r11d, bitsize == 64 ? 3 : 1);
++        code.or_(eax, r11d);
++        code.L(checked);
++    }
++    code.test(eax, eax);
++    code.pop(r11);
++    code.pop(rdx);
++    code.pop(rcx);
 +    code.pop(rax);
 +    const SharedLabel observed = GenSharedLabel();
 +    code.jne(*observed, code.T_NEAR);
