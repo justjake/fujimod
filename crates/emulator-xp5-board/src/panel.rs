@@ -950,8 +950,8 @@ mod tests {
             adc: "adc".into(),
             gpio: "gpio".into(),
             power: ("spi".into(), 0),
-            rear_dial: None,
-            front_dial: None,
+            rear_dial: Some("rear-dial".into()),
+            front_dial: Some("front-dial".into()),
         };
         let panel = compile(
             &options,
@@ -1000,8 +1000,9 @@ mod tests {
         let full = half.transition("shutter_button", "full").unwrap();
         let signals = full.signals().unwrap();
         assert!(signals.contains(&pad(0, false)) && signals.contains(&pad(1, false)));
-        // Both command dials share the power controller's register 0x41; the
-        // front dial's detents arrive as multiples of FRONT_EDGES.
+        // The command dials are the body's own encoders (rear GPIO 9.12/9.13,
+        // front ADC 1/2), not the power controller: its register 0x41 holds the
+        // vertical grip's dials, read only while 0x0e bit 12 reports the grip.
         let dials: Vec<_> = panel
             .confirmation
             .interfaces
@@ -1018,12 +1019,8 @@ mod tests {
         assert_eq!(
             dials,
             [
-                ("rear_command_dial", "spi", 1),
-                (
-                    "front_command_dial",
-                    "spi",
-                    crate::board::serial::FRONT_EDGES
-                )
+                ("rear_command_dial", "rear-dial", 4),
+                ("front_command_dial", "front-dial", -1),
             ]
         );
     }
