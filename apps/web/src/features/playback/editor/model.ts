@@ -1340,17 +1340,10 @@ export function rawGridFor(s: UnifiedState): RawItem[][] {
   }
   return [...base, ['createAll']];
 }
-/** THIS FRAME, for a shot opened from playback: the frame, its versions,
- * NEW VERSION, REVERT TO AS SHOT, then how its JPEGs are written. */
-export const FRAME_GRID: RawItem[][] = [
-  ['strip'],
-  ['version'],
-  ['newVersion'],
-  ['reflect'],
-  [2, 3],
-  [4, 1],
-  [5],
-];
+/** THIS FRAME AND VARIANTS, for a shot opened from playback: the frame, its
+ * variants with + NEW VARIANT, REVERT TO AS SHOT, then how its JPEGs are
+ * written. */
+export const FRAME_GRID: RawItem[][] = [['strip'], ['version'], ['reflect'], [2, 3], [4, 1], [5]];
 
 /** EXPOSURE's step for no push or pull. */
 export const EXPOSURE_ZERO = EXPOSURE_STEPS.indexOf(0);

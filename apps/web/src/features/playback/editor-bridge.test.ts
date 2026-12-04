@@ -51,7 +51,7 @@ test('the editor opens on THIS FRAME, with CROP open and EXPOSURE leading LIGHT'
   expect(s.focus).toEqual({ kind: 'raw', item: 'strip' });
   expect(s.collapsed.raw).toBe(false);
   expect(s.collapsed.crop).toBe(false);
-  expect(FRAME_GRID.flat()).toEqual(['strip', 'version', 'newVersion', 'reflect', 2, 3, 4, 1, 5]);
+  expect(FRAME_GRID.flat()).toEqual(['strip', 'version', 'reflect', 2, 3, 4, 1, 5]);
   expect(settingsIn('light', true)[0].id).toBe('exposure');
   expect(s.recipe.exposure).toBe(EXPOSURE_ZERO);
   expect(isRecipeDirty(s)).toBe(false);
@@ -113,8 +113,7 @@ test('the frame’s actions undo and redo changes, versions included', () => {
 
 test('EDIT FROM takes a saved version’s look; COPY EDIT TO GROUP hands the group to playback', () => {
   const two = withFilm(
-    press({ ...withFilm(opened(), 'acros'), focus: { kind: 'raw', item: 'newVersion' } }, 'ok')
-      .state,
+    press({ ...withFilm(opened(), 'acros'), focus: { kind: 'raw', item: 'version' } }, 'ok').state,
     'velvia',
   );
   expect(two.activeVersion).toBe(2);
@@ -130,7 +129,8 @@ test('EDIT FROM takes a saved version’s look; COPY EDIT TO GROUP hands the gro
 
 test('+ NEW starts the next numbered version; Q compares instead of leaving', () => {
   const s = withFilm(opened(), 'acros');
-  const next = press({ ...s, focus: { kind: 'raw', item: 'newVersion' } }, 'ok').state;
+  /* OK on the variants row is + NEW VARIANT. */
+  const next = press({ ...s, focus: { kind: 'raw', item: 'version' } }, 'ok').state;
   expect(next.versions).toHaveLength(3);
   expect(next.activeVersion).toBe(2);
 

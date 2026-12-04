@@ -147,7 +147,6 @@ import {
 } from './overlays';
 import { Picture, clampPreviewPan, previewTransformMetrics, shotOf, useHistogram } from './picture';
 import { besideRow, versionName } from './sheets';
-import { nextVersionNumber } from '../editor-bridge';
 
 /* ---- Constants ------------------------------------------------------------------- */
 
@@ -981,6 +980,9 @@ function stateCustomControls(
 const ANGLE_READOUT = 76;
 export const angleName = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v)}°`;
 
+/** The variants row's + NEW VARIANT, at its right. */
+const NEW_VARIANT_W = 128;
+
 /** POSITION and SIZE's keys, as the legend along the screen's foot names them. */
 function cropAdjustLegend(s: UnifiedState): Legend {
   const free = ASPECTS.find((a) => a.id === s.shotCrop?.aspect)?.ratio === null;
@@ -1205,7 +1207,7 @@ export function UnifiedEditor(props: {
   };
 
   const RAIL_SECTION_NAMES: Record<RailId, string> = {
-    raw: s().frame ? 'THIS FRAME' : 'RAW CONVERSION',
+    raw: s().frame ? 'THIS FRAME AND VARIANTS' : 'RAW CONVERSION',
     crop: 'CROP',
     recipe: 'CUSTOM SETTINGS',
     film: 'FILM SIMULATION',
@@ -1319,8 +1321,8 @@ export function UnifiedEditor(props: {
       case 'raw':
         if (typeof f.item === 'number') return 'LIST';
         return {
-          version: s().frame ? 'NEW VERSION' : 'NEW VARIANT',
-          newVersion: s().frame ? 'NEW VERSION' : 'NEW VARIANT',
+          version: 'NEW VARIANT',
+          newVersion: 'NEW VARIANT',
           createAll: 'APPLY ALL',
           createPicked: 'APPLY PICKED',
           strip: undefined,
@@ -1581,7 +1583,7 @@ export function UnifiedEditor(props: {
       <Choice
         items={(s().versions ?? []).map((_, i) => versionLabel(i))}
         value={s().activeVersion ?? 0}
-        width={controlWidth()}
+        width={controlWidth() - (s().frame ? NEW_VARIANT_W : 0)}
         height={ROW_H - ROW_INSET.top - ROW_INSET.bottom}
         focused={isRawFocused('version')}
         changed={!flush() && (s().activeVersion ?? 0) > 0}
@@ -1589,6 +1591,24 @@ export function UnifiedEditor(props: {
         pick={(idx) => props.onSelectVersion?.(idx)}
         onFocus={() => update({ ...s(), focus: { kind: 'raw', item: 'version' } })}
       />
+      <Show when={s().frame}>
+        <button
+          type="button"
+          data-anchor="raw-new"
+          class="ml-auto shrink-0 text-[15px] leading-none font-semibold tracking-[0.03em] whitespace-nowrap"
+          style={{
+            width: `${NEW_VARIANT_W}px`,
+            'text-align': 'right',
+            color: isRawFocused('version') ? '#fff' : 'rgb(255 255 255 / 0.72)',
+          }}
+          onClick={() => {
+            update({ ...s(), focus: { kind: 'raw', item: 'version' } });
+            props.onNewVersion?.();
+          }}
+        >
+          + NEW VARIANT
+        </button>
+      </Show>
     </div>
   );
   /** One of RAW CONVERSION's rows, or THIS FRAME's. THIS FRAME's actions
@@ -1635,7 +1655,7 @@ export function UnifiedEditor(props: {
     if (item === 'newVersion')
       return (
         <MenuTile
-          value={`NEW VERSION ${nextVersionNumber(s().versions ?? [])}`}
+          value="+ NEW VARIANT"
           wide
           focused={isRawFocused('newVersion')}
           anchor="raw-new"
@@ -2184,7 +2204,11 @@ export function UnifiedEditor(props: {
                 <SectionHeading
                   icon="raw"
                   title={
-                    s().frame ? 'THIS FRAME' : s().versioned ? 'RAW VARIANTS' : 'RAW CONVERSION'
+                    s().frame
+                      ? 'THIS FRAME AND VARIANTS'
+                      : s().versioned
+                        ? 'RAW VARIANTS'
+                        : 'RAW CONVERSION'
                   }
                   collapsed={s().collapsed.raw}
                   focused={isHeadingFocused('raw')}

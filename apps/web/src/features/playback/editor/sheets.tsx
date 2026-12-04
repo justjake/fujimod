@@ -47,7 +47,7 @@ export function editorSheet(s: UnifiedState, update: (s: UnifiedState) => void):
     const from = rows.filter((_, at) => frameActions(s)[at].action.id === 'from');
     return {
       title: `${s.frame?.name ?? ''} · ${versionName(s, s.activeVersion ?? 0)}`,
-      sections: [{ items: edits }, ...(from.length ? [{ title: 'VERSIONS', items: from }] : [])],
+      sections: [{ items: edits }, ...(from.length ? [{ title: 'VARIANTS', items: from }] : [])],
     };
   }
   if (p.kind === 'save-to') {

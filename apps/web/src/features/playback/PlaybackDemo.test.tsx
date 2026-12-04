@@ -173,7 +173,13 @@ test('Q opens the editor on THIS FRAME in the editor’s own theme; PLAY keeps i
     expect(edHost?.querySelector('.k-theme-black')).toBeTruthy();
     expect(host.querySelector('.pb-screen')?.className).toContain('k-theme-playback-fuji');
     expect(frameRow()).toContain('100-0378 · AS SHOT');
-    for (const row of ['THIS FRAME', 'REVERT TO AS SHOT', 'NEW VERSION 1', 'CROP', 'CUSTOM SETTINGS'])
+    for (const row of [
+      'THIS FRAME AND VARIANTS',
+      '+ NEW VARIANT',
+      'REVERT TO AS SHOT',
+      'CROP',
+      'CUSTOM SETTINGS',
+    ])
       expect(editorText()).toContain(row);
     expect(editorText()).not.toContain('RAW CONVERSION');
     expect(editorText()).not.toContain('RAW VARIANTS');
