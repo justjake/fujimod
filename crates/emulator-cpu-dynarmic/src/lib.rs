@@ -2802,6 +2802,10 @@ pub struct Core {
     local_pmu: Cell<LocalPmu>,
 }
 
+fn asymmetric_fence() {
+    unsafe { ffi::dynarmic_asymmetric_fence() }
+}
+
 impl Core {
     fn count_abort_entry(&self, access: Access) {
         let mut entries = self.exception_entries.get();
@@ -2837,7 +2841,15 @@ impl Core {
         let concurrent =
             self.shared.thumb_only && cfg!(target_arch = "x86_64") && !sole_code_translator;
         if concurrent {
-            self.shared.code_tracker.enable_native_writes();
+            if unsafe { ffi::dynarmic_asymmetric_store_fence(self.inst) } {
+                // Translated stores skip their fence; every watcher then
+                // serializes this thread after a watch change instead.
+                self.shared
+                    .code_tracker
+                    .require_asymmetric_fence(asymmetric_fence);
+            } else {
+                self.shared.code_tracker.enable_native_writes();
+            }
             self.shared
                 .code_tracker
                 .add_watch_guard(&self.shared.code_watch_guard);

@@ -38,6 +38,27 @@ using namespace Dynarmic::A32;
 
 struct DynarmicInstance;
 
+#if defined(__linux__)
+#include <linux/membarrier.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+#endif
+
+// Register this process for private expedited membarriers once. Returns
+// whether dynarmic_asymmetric_fence can serialize every thread.
+static bool register_asymmetric_fence() {
+#if defined(__linux__)
+    static const bool registered = [] {
+        const long commands = syscall(SYS_membarrier, MEMBARRIER_CMD_QUERY, 0, 0);
+        return commands >= 0 && (commands & MEMBARRIER_CMD_PRIVATE_EXPEDITED) != 0 &&
+               syscall(SYS_membarrier, MEMBARRIER_CMD_REGISTER_PRIVATE_EXPEDITED, 0, 0) == 0;
+    }();
+    return registered;
+#else
+    return false;
+#endif
+}
+
 class CP15Impl final : public Coprocessor {
 public:
     static constexpr uint32_t A7ActlrMask = 0x1000fc40u;
@@ -402,6 +423,7 @@ struct DynarmicInstance {
     ExclusiveMonitor monitor{1};
     std::array<std::uint8_t*, UserConfig::NUM_PAGE_TABLE_ENTRIES> page_table{};
     std::unique_ptr<const std::uint64_t*[]> code_watch_pages;
+    bool asymmetric_store_fence = false;
     std::unique_ptr<Jit> jit;
     DynarmicExitReason exit_reason = DYNARMIC_EXIT_REASON_TIMEOUT;
     std::atomic<bool> stop_requested{false};
@@ -987,6 +1009,10 @@ DynarmicInstance* dynarmic_create(const DynarmicCallbacks* callbacks, bool thumb
     // Peers raise the store guard before they reread bytes for a new code
     // watch; a direct store that raced one is reported (MemoryWriteObserved).
     conf.recheck_store_guard = thumb_only;
+    // With a process-wide barrier after each new watch, the store side needs
+    // no fence of its own.
+    conf.recheck_store_fence = !(thumb_only && register_asymmetric_fence());
+    inst->asymmetric_store_fence = !conf.recheck_store_fence;
 #endif
     conf.detect_misaligned_access_via_page_table = 16 | 32 | 64;
     conf.only_detect_misalignment_via_page_table_on_page_boundary = true;
@@ -1141,6 +1167,22 @@ void dynarmic_write_snapshot(DynarmicInstance* inst, const uint32_t* ext_regs, c
 
 uint8_t** dynarmic_data_pages(DynarmicInstance* inst) {
     return inst->page_table.data();
+}
+
+bool dynarmic_asymmetric_store_fence(DynarmicInstance* inst) {
+    return inst->asymmetric_store_fence;
+}
+
+void dynarmic_asymmetric_fence(void) {
+    std::atomic_thread_fence(std::memory_order_seq_cst);
+#if defined(__linux__)
+    if (syscall(SYS_membarrier, MEMBARRIER_CMD_PRIVATE_EXPEDITED, 0, 0) != 0) {
+        std::abort();
+    }
+#else
+    std::abort();
+#endif
+    std::atomic_thread_fence(std::memory_order_seq_cst);
 }
 
 const uint64_t** dynarmic_code_watch_pages(DynarmicInstance* inst) {
