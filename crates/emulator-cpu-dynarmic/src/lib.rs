@@ -5586,7 +5586,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(target_arch = "aarch64")]
     fn thumb_primask_updates_recheck_on_the_next_instruction() {
         for control in [0u32, 1] {
             let cpu = Core::new(Model::CortexM4).unwrap();

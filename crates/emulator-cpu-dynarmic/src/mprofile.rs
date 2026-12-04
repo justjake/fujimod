@@ -251,17 +251,15 @@ impl Core {
         // The first fetched halfword occupies the low bits.
         let first = instruction as u16;
         let second = (instruction >> 16) as u16;
-        if cfg!(target_arch = "aarch64")
-            && first == 0xf3ef
+        if first == 0xf3ef
             && second & 0xf000 == 0x8000
             && !matches!((second >> 8) & 15, 13 | 15)
             && matches!(second as u8, 5 | 16)
         {
             return ffi::ThumbBatchInstruction::SystemRead;
         }
-        if cfg!(target_arch = "aarch64")
-            && (matches!(first, 0xb662 | 0xb672)
-                || first & 0xfff0 == 0xf380 && second == 0x8810 && !matches!(first & 15, 13 | 15))
+        if (matches!(first, 0xb662 | 0xb672)
+            || first & 0xfff0 == 0xf380 && second == 0x8810 && !matches!(first & 15, 13 | 15))
         {
             return ffi::ThumbBatchInstruction::PrimaskWrite;
         }
@@ -381,7 +379,7 @@ impl Core {
                 shared.native_access(start, len as usize, access)
                 && (!write || !shared.code_tracker.overlaps(pointer, len as usize))
             {
-                if cfg!(target_arch = "aarch64") {
+                if cfg!(any(target_arch = "aarch64", target_arch = "x86_64")) {
                     shared.install_inline_page(start, pointer, access);
                 }
                 return;
