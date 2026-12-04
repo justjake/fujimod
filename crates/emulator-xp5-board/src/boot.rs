@@ -1953,8 +1953,11 @@ fn block_window(
             "imaging-resz"
         }
         BlockDevice::InputCapture {
-            transmit_requests, ..
+            channels,
+            transmit_requests,
+            ..
         } => {
+            options.insert("channels".into(), integer(u64::from(*channels)));
             if !transmit_requests.is_empty() {
                 options.insert(
                     "dma_transmit".into(),

@@ -7,7 +7,11 @@
 //! rewrites power and clock words by read-modify-write, which relies on the
 //! cleared UHS-II settings. 0xc65a04/0xc65e58 set and clear +0x14 bit 22
 //! around the UHS-II attempt; 0xc621d0/0xc620b8 set and clear pad bits in
-//! +0x70 and +0x88. The section 6 USB start-up 0x15274f0 sets +0x100 bit 5,
+//! +0x70 and +0x88. X-Pro2 5.11 SD pad drive selection at 0xb22dc4..0xb22e6c
+//! updates the low 12 bits of +0x8c for channel 1, as the neighboring channel 0
+//! branch updates fields in +0x70. The drive settings are retained control
+//! words. Electrical effects and physical reset values are unmeasured.
+//! The section 6 USB start-up 0x15274f0 sets +0x100 bit 5,
 //! clears +0x118 bit 13 and +0x110 bit 2, then drives +0x10c bit 0 low and
 //! high again before it programs the DWC3. What those bits gate is not
 //! modeled.
@@ -37,8 +41,8 @@ use std::sync::{Arc, Mutex};
 
 /// Register window size in bytes.
 pub const WINDOW: u64 = 0x1000;
-const WORDS: [u64; 21] = [
-    0x08, 0x14, 0x1c, 0x20, 0x6c, 0x70, 0x88, 0x9c, 0x100, 0x10c, 0x110, 0x118, 0x11c, 0x200,
+const WORDS: [u64; 22] = [
+    0x08, 0x14, 0x1c, 0x20, 0x6c, 0x70, 0x88, 0x8c, 0x9c, 0x100, 0x10c, 0x110, 0x118, 0x11c, 0x200,
     0x204, 0x208, 0x218, 0x21c, 0x220, 0x224, 0x228,
 ];
 /// X-T2 4.41 (USB 3.0) start-up 0x157d41c also sets +0x11c bit 10 and drives a
@@ -396,6 +400,46 @@ mod tests {
         assert_eq!(line.count(), 1);
         assert_eq!(read(&mut gates, &mut h, BASE + 0x14), 0x400000);
         assert!(gates.sd_reset(3).is_err());
+    }
+
+    #[test]
+    fn channel_one_pad_drive_retains_the_full_word_without_affecting_other_controls() {
+        let mut gates = Gates::new(BASE).unwrap();
+        let mut h = TestHost::new();
+        let pad = BASE + 0x8c;
+        assert_eq!(read(&mut gates, &mut h, pad), 0);
+        write(&mut gates, &mut h, BASE + 0x70, 0x19000);
+        write(&mut gates, &mut h, BASE + 0x88, 0x40);
+        write(&mut gates, &mut h, BASE + 0x1c, 1 << 19);
+        write(&mut gates, &mut h, pad, 0xa5a5_5000);
+        // The X-Pro2 driver reads the word, changes its six 2-bit drive fields
+        // and writes back the same address.
+        let original = u32::try_from(read(&mut gates, &mut h, pad)).unwrap();
+        write(&mut gates, &mut h, pad, (original & !0xfff) | 0x6a9);
+        let checkpoint = gates.checkpoint().unwrap();
+        let mut restored = Gates::new(BASE).unwrap();
+        restored.restore_checkpoint(&checkpoint).unwrap();
+        assert_eq!(read(&mut restored, &mut h, pad), 0xa5a5_56a9);
+        assert_eq!(read(&mut restored, &mut h, BASE + 0x70), 0x19000);
+        assert_eq!(read(&mut restored, &mut h, BASE + 0x88), 0x40);
+        assert_eq!(read(&mut restored, &mut h, BASE + 0x1c), 1 << 19);
+        assert_eq!(restored.sd_reset(1).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn channel_one_pad_drive_requires_a_word_and_does_not_map_the_next_offset() {
+        let mut gates = Gates::new(BASE).unwrap();
+        let mut h = TestHost::new();
+        let pad = BASE + 0x8c;
+        for (address, size) in [(pad, 1), (pad, 2), (pad + 4, 4)] {
+            let mut cx = h.cx();
+            gates.read(&mut cx, address, size);
+            assert!(cx.is_unmodeled());
+            let mut cx = h.cx();
+            gates.write(&mut cx, address, size, 1);
+            assert!(cx.is_unmodeled());
+        }
+        assert_eq!(read(&mut gates, &mut h, pad), 0);
     }
 
     #[test]
