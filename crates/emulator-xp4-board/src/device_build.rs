@@ -106,6 +106,7 @@ pub(crate) fn build(
         dsp,
         face_detector,
         filter_engine,
+        motion_compare,
         pl011_uarts,
         mali_v61,
         usb_condition,
@@ -724,6 +725,11 @@ pub(crate) fn build(
         devices
             .get_or_insert_with(devices::Devices::empty)
             .filter_engine(&engine)?;
+    }
+    if let Some(engine) = motion_compare {
+        devices
+            .get_or_insert_with(devices::Devices::empty)
+            .motion_compare(&engine)?;
     }
     for uart in &pl011_uarts {
         devices
