@@ -726,7 +726,14 @@ fn resolve_boot(arguments: &Arguments) -> Result<Boot, String> {
     let plan = emulator::plan(&library, &request).map_err(|error| error.to_string())?;
     let read_rom = match plan.boot_rom {
         emulator::BootRomUse::Required => true,
-        emulator::BootRomUse::Optional => plan.resolved.reference.firmware.boot_rom.is_some(),
+        // An optional ROM named by the caller is used; a library supplies the one it holds.
+        emulator::BootRomUse::Optional => {
+            plan.resolved.reference.firmware.boot_rom.is_some()
+                && match &request.files {
+                    emulator::FirmwareInput::Files { boot_rom, .. } => boot_rom.is_some(),
+                    emulator::FirmwareInput::Library => true,
+                }
+        }
         emulator::BootRomUse::Unused => false,
     };
     let files = match &request.files {
