@@ -147,6 +147,7 @@ import {
 } from './overlays';
 import { Picture, clampPreviewPan, previewTransformMetrics, shotOf, useHistogram } from './picture';
 import { besideRow, versionName } from './sheets';
+import { nextVersionNumber } from '../editor-bridge';
 
 /* ---- Constants ------------------------------------------------------------------- */
 
@@ -1318,8 +1319,8 @@ export function UnifiedEditor(props: {
       case 'raw':
         if (typeof f.item === 'number') return 'LIST';
         return {
-          version: s().frame ? 'NEW' : 'NEW VARIANT',
-          newVersion: s().frame ? 'NEW' : 'NEW VARIANT',
+          version: s().frame ? 'NEW VERSION' : 'NEW VARIANT',
+          newVersion: s().frame ? 'NEW VERSION' : 'NEW VARIANT',
           createAll: 'APPLY ALL',
           createPicked: 'APPLY PICKED',
           strip: undefined,
@@ -1634,7 +1635,7 @@ export function UnifiedEditor(props: {
     if (item === 'newVersion')
       return (
         <MenuTile
-          value="+ NEW"
+          value={`NEW VERSION ${nextVersionNumber(s().versions ?? [])}`}
           wide
           focused={isRawFocused('newVersion')}
           anchor="raw-new"

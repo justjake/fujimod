@@ -310,8 +310,8 @@ joined app; this branch's copy of playback and this document then retire.
 
 Where the two differ:
 
-- **Versions** are 1079's: saved when the editor is left, + NEW to start
-  another, editing the shot as taken starts one. They replace this
+- **Versions** are 1079's: saved when the editor is left, NEW VERSION 2
+  (naming the number it takes) to start another, editing the shot as taken starts one. They replace this
   document's SAVE AS. Versions are numbered, and the number only goes up:
   an erased version's number is never reused. The film's short name follows
   it where a version is listed (3 CC, 4 AST). File names carry only the
