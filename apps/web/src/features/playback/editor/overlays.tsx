@@ -94,41 +94,32 @@ export function ShiftGrid(props: {
 /* ---- RAW frame strip over top of right picture ----------------------------------- */
 
 export const RAW_STRIP_BAND = 96;
-export const RAW_STRIP_BOTTOM_BAND = 66;
-
-export function RawStrip(props: {
-  s: UnifiedState;
-  update: (s: UnifiedState) => void;
-  position?: 'top' | 'bottom';
-}) {
+export function RawStrip(props: { s: UnifiedState; update: (s: UnifiedState) => void }) {
   const s = () => props.s;
-  const bottom = () => props.position === 'bottom';
   const focused = () => {
     const f = s().focus;
     return f.kind === 'raw' && f.item === 'strip';
   };
-  const w = () => (bottom() ? 78 : 104);
-  const h = () => (bottom() ? 52 : 68);
-  const gap = () => (bottom() ? 6 : 8);
+  const w = () => 104;
+  const h = () => 68;
+  const gap = () => 8;
   const offset = () => {
-    const pad = bottom() ? 10 : 8;
+    const pad = 8;
     const end = (s().crop - 1) * (w() + gap()) + w();
     return pad - Math.max(0, end - (PICTURE_WIDTH - pad * 2));
   };
   return (
     <div
-      class={`absolute overflow-hidden ${bottom() ? 'pb-ed-fade-in bottom-[44px]' : 'top-0'}`}
+      class="absolute top-0 overflow-hidden"
       style={{
         left: `${PICTURE_LEFT}px`,
         width: `${PICTURE_WIDTH}px`,
-        height: `${bottom() ? RAW_STRIP_BOTTOM_BAND : RAW_STRIP_BAND}px`,
-        background: bottom()
-          ? 'linear-gradient(rgb(0 0 0 / 0), rgb(0 0 0 / 0.58) 38%, rgb(0 0 0 / 0.72))'
-          : 'linear-gradient(rgb(0 0 0 / 0.72), rgb(0 0 0 / 0))',
+        height: `${RAW_STRIP_BAND}px`,
+        background: 'linear-gradient(rgb(0 0 0 / 0.72), rgb(0 0 0 / 0))',
       }}
     >
       <div
-        class={`absolute flex ${bottom() ? 'bottom-[7px]' : 'top-[8px]'}`}
+        class="absolute top-[8px] flex"
         style={{
           gap: `${gap()}px`,
           transform: `translateX(${offset()}px)`,
@@ -189,11 +180,7 @@ export function RawStrip(props: {
 
 /* ---- Modal prompt on film switch when edited ------------------------------------- */
 
-export function FilmSwitchModal(props: {
-  s: UnifiedState;
-  update: (s: UnifiedState) => void;
-  dark?: boolean;
-}) {
+export function FilmSwitchModal(props: { s: UnifiedState; update: (s: UnifiedState) => void }) {
   const modal = () => props.s.switchModal!;
   const options = () => switchModalOptions(props.s);
   const active = () => activeFilmEntry(props.s);
@@ -204,7 +191,6 @@ export function FilmSwitchModal(props: {
       message={`Switching to ${target()?.name ?? 'another film'} will replace edits to ${active().name}.`}
       actions={options().map((opt) => ({ label: opt.label }))}
       focused={modal().focus}
-      dark={props.dark}
       onSelect={(i) => {
         const opt = options()[i];
         if (opt) props.update(applySwitchModalChoice(props.s, opt.id));
@@ -214,11 +200,7 @@ export function FilmSwitchModal(props: {
   );
 }
 
-export function ReflectConfirmModal(props: {
-  s: UnifiedState;
-  update: (s: UnifiedState) => void;
-  dark?: boolean;
-}) {
+export function ReflectConfirmModal(props: { s: UnifiedState; update: (s: UnifiedState) => void }) {
   const modal = () => props.s.reflectModal!;
   return (
     <Confirmation
@@ -226,7 +208,6 @@ export function ReflectConfirmModal(props: {
       message="Current recipe and RAW adjustments will be replaced by this photo's shooting settings."
       actions={[{ label: 'REPLACE SETTINGS' }, { label: 'CANCEL' }]}
       focused={modal().focus}
-      dark={props.dark}
       onSelect={(i) => props.update(applyReflectModalChoice(props.s, i === 0))}
       onCancel={() => props.update({ ...props.s, reflectModal: null })}
     />

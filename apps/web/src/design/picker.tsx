@@ -14,6 +14,8 @@ export interface PickerOption {
   art?: (ink: string) => JSX.Element;
   /** A screen past this choice, reached with RIGHT or a tap on its ›. */
   more?: () => void;
+  /** Dim: there is nothing for it to do now. */
+  dim?: boolean;
 }
 
 /** The choices of a picker, in whatever holds them (a sheet, or a row's
@@ -92,7 +94,9 @@ export function PickerList(props: {
             </Show>
             {option.art?.(ink(i()))}
             <Show when={!props.columns}>
-              <span class="grow">{option.label}</span>
+              <span class="grow" style={option.dim ? { opacity: 0.4 } : undefined}>
+                {option.label}
+              </span>
             </Show>
             <Show when={props.columns && props.current === i()}>
               <span

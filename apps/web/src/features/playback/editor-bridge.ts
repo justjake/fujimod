@@ -18,6 +18,7 @@ import {
   press,
   sectionOfFocus,
   settingValueName,
+  snapshotOf,
   stateRaws,
   switchRawFrame,
   turnFrontDialOnCrop,
@@ -240,6 +241,9 @@ export function buildEditorStateFromPlayback(
      strip of its own. */
   const activePhoto = req.photos[Math.max(0, Math.min(req.photos.length - 1, req.activeIndex))];
   const activeFrame = photoToRawFrame(activePhoto, films);
+  const groupFrames = req.photos
+    .filter((p) => p !== activePhoto && !p.erased)
+    .map((p) => photoToRawFrame(p, films));
   const versions = activeFrame.versions ?? ensurePhotoVersions(activePhoto, films).versions;
   const activeVersion = activeFrame.activeVersion ?? 0;
   const current = versions[activeVersion] ?? versions[0];
@@ -253,6 +257,7 @@ export function buildEditorStateFromPlayback(
         mode: 'raw',
         crop: 1,
         rawFrames: [activeFrame],
+        groupFrames,
         frame: {
           name: fno(activePhoto),
           info: activeFrame.info,
@@ -299,6 +304,8 @@ function nextEditId(versions: readonly EditVersion[]): string {
  *  - ORIG stays immutable */
 export function syncVersionAfterEdit(prev: UnifiedState, next: UnifiedState): UnifiedState {
   if (!next.versioned || !next.versions?.length) return next;
+  /* UNDO and REDO bring back a whole snapshot, versions included. */
+  if (next.history !== prev.history) return next;
   const lookChanged =
     next.recipe !== prev.recipe ||
     next.film !== prev.film ||
@@ -357,6 +364,10 @@ export function syncVersionAfterEdit(prev: UnifiedState, next: UnifiedState): Un
     created: 0,
     createdAll: false,
     rawFrames,
+    history: {
+      undo: [...(prev.history?.undo ?? []), snapshotOf(prev)],
+      redo: [],
+    },
   };
 }
 
@@ -817,6 +828,10 @@ export function dispatchEditorKey(
     createBatch = { frames: stateRaws(next), label: 'ALL' };
   } else if (triggeringCreatePicked) {
     createBatch = { frames: stateRaws(next).filter((r) => r.picked), label: 'PICKED' };
+  }
+  if (next.copyToGroup) {
+    createBatch = { frames: next.groupFrames ?? [], label: 'GROUP' };
+    next = { ...next, copyToGroup: undefined };
   }
 
   return {

@@ -14,6 +14,7 @@ import {
   EXPOSURE_ZERO,
   FRAME_GRID,
   cloneFilm,
+  frameActions,
   initialFilmCatalog,
   isRecipeDirty,
   settingsIn,
@@ -68,6 +69,50 @@ test('EXPOSURE is the version’s push or pull, and REVERT TO AS SHOT undoes it'
   expect(reverted.activeVersion).toBe(1);
   expect(reverted.recipe).toEqual(s.recipe);
   expect(reverted.versions?.[1].recipe.exposure).toBe(EXPOSURE_ZERO);
+});
+
+/** OK on the frame's row, then the action labeled `label`. */
+function frameAction(s: UnifiedState, label: string) {
+  const open = press({ ...s, focus: { kind: 'raw', item: 'strip' } }, 'ok').state;
+  expect(open.picker?.kind).toBe('frame-actions');
+  const at = frameActions(open).findIndex((row) => row.label.startsWith(label));
+  expect(at).toBeGreaterThanOrEqual(0);
+  return press({ ...open, picker: { kind: 'frame-actions', at } }, 'ok');
+}
+
+test('the frame’s actions undo and redo changes, versions included', () => {
+  const s = opened();
+  expect(frameActions(s).map((r) => [r.label, r.dim])).toEqual([
+    ['UNDO', true],
+    ['REDO', true],
+    ['BACK TO AS SHOT', true],
+    ['COPY EDIT TO GROUP  1 FRAME', false],
+  ]);
+  const edited = withFilm(s, 'acros');
+  const undone = frameAction(edited, 'UNDO').state;
+  expect(undone.versions).toHaveLength(1);
+  expect(undone.activeVersion).toBe(0);
+  expect(undone.filmId).toBe(s.filmId);
+  const redone = frameAction(undone, 'REDO').state;
+  expect(redone.versions).toHaveLength(2);
+  expect(redone.filmId).toBe('acros');
+});
+
+test('EDIT FROM takes a saved version’s look; COPY EDIT TO GROUP hands the group to playback', () => {
+  const two = withFilm(
+    press({ ...withFilm(opened(), 'acros'), focus: { kind: 'raw', item: 'newVersion' } }, 'ok')
+      .state,
+    'velvia',
+  );
+  expect(two.activeVersion).toBe(2);
+  const from = frameAction(two, 'EDIT FROM 1').state;
+  expect(from.filmId).toBe('acros');
+  expect(from.activeVersion).toBe(2);
+
+  const copied = frameAction(two, 'COPY EDIT TO GROUP');
+  expect(copied.createBatch?.label).toBe('GROUP');
+  expect(copied.createBatch?.frames.map((f) => f.photoNo)).toEqual([card.photos[1].no]);
+  expect(copied.state.copyToGroup).toBeUndefined();
 });
 
 test('+ NEW starts the next numbered version; Q compares instead of leaving', () => {

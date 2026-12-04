@@ -1355,6 +1355,134 @@ export const FRAME_GRID: RawItem[][] = [
 /** EXPOSURE's step for no push or pull. */
 export const EXPOSURE_ZERO = EXPOSURE_STEPS.indexOf(0);
 
+/** A frame's versions and the look being edited, as they stood before a
+ * change. */
+export interface EditSnapshot {
+  versions: EditVersion[];
+  activeVersion: number;
+  filmId: string;
+  film: Film;
+  recipeName: string;
+  slot: string;
+  recipe: RecipeValues;
+  filmOnly: boolean;
+  shotCrop?: Crop;
+}
+
+export interface EditHistory {
+  undo: EditSnapshot[];
+  redo: EditSnapshot[];
+}
+
+export function snapshotOf(s: UnifiedState): EditSnapshot {
+  return {
+    versions: s.versions ?? [],
+    activeVersion: s.activeVersion ?? 0,
+    filmId: s.filmId,
+    film: s.film,
+    recipeName: s.recipeName,
+    slot: s.slot,
+    recipe: s.recipe,
+    filmOnly: s.filmOnly,
+    shotCrop: s.shotCrop,
+  };
+}
+
+function restore(s: UnifiedState, snap: EditSnapshot, history: EditHistory): UnifiedState {
+  return {
+    ...s,
+    ...snap,
+    film: cloneFilm(snap.film),
+    recipe: { ...snap.recipe },
+    history,
+    versionDirty: true,
+    rawFrames: s.rawFrames?.map((f, i) =>
+      i === s.crop - 1
+        ? { ...f, versions: snap.versions, activeVersion: snap.activeVersion, edited: true }
+        : f,
+    ),
+  };
+}
+
+export function undoEdit(s: UnifiedState): UnifiedState {
+  const h = s.history;
+  const last = h?.undo[h.undo.length - 1];
+  if (!h || !last) return s;
+  return restore(s, last, { undo: h.undo.slice(0, -1), redo: [...h.redo, snapshotOf(s)] });
+}
+
+export function redoEdit(s: UnifiedState): UnifiedState {
+  const h = s.history;
+  const next = h?.redo[h.redo.length - 1];
+  if (!h || !next) return s;
+  return restore(s, next, { undo: [...h.undo, snapshotOf(s)], redo: h.redo.slice(0, -1) });
+}
+
+/** OK on the frame's row: the edit's actions. */
+export type FrameAction =
+  | { id: 'undo' | 'redo' | 'as-shot' | 'group' }
+  | { id: 'from'; version: number };
+
+export interface FrameActionRow {
+  action: FrameAction;
+  label: string;
+  dim: boolean;
+}
+
+export function frameActions(s: UnifiedState): FrameActionRow[] {
+  const at = s.activeVersion ?? 0;
+  const group = s.groupFrames?.length ?? 0;
+  const rows: FrameActionRow[] = [
+    { action: { id: 'undo' }, label: 'UNDO', dim: !s.history?.undo.length },
+    { action: { id: 'redo' }, label: 'REDO', dim: !s.history?.redo.length },
+    { action: { id: 'as-shot' }, label: 'BACK TO AS SHOT', dim: at === 0 },
+    {
+      action: { id: 'group' },
+      label: group
+        ? `COPY EDIT TO GROUP  ${group} FRAME${group === 1 ? '' : 'S'}`
+        : 'COPY EDIT TO GROUP',
+      dim: !group,
+    },
+  ];
+  (s.versions ?? []).forEach((v, i) => {
+    if (i > 0)
+      rows.push({
+        action: { id: 'from', version: i },
+        label: `EDIT FROM ${v.label}`,
+        dim: i === at,
+      });
+  });
+  return rows;
+}
+
+/** EDIT FROM: the version being edited takes another version's look. */
+function editFrom(s: UnifiedState, index: number): UnifiedState {
+  const v = s.versions?.[index];
+  if (!v || index === (s.activeVersion ?? 0)) return s;
+  return {
+    ...s,
+    filmId: v.filmId,
+    film: cloneFilm(v.film),
+    recipeName: v.recipeName,
+    slot: v.slot,
+    recipe: { ...v.recipe },
+    filmOnly: v.filmOnly,
+    shotCrop: v.crop ?? FULL_CROP,
+  };
+}
+
+export function runFrameAction(s: UnifiedState, row: FrameActionRow | undefined): UnifiedState {
+  const done = { ...s, picker: null };
+  if (!row || row.dim) return done;
+  const a = row.action;
+  if (a.id === 'undo') return undoEdit(done);
+  if (a.id === 'redo') return redoEdit(done);
+  if (a.id === 'as-shot') return revertToAsShot(done);
+  if (a.id === 'group') return { ...done, copyToGroup: true };
+  if (a.id === 'from') return editFrom(done, a.version);
+  return done;
+}
+
 /** REVERT TO AS SHOT: the version being edited takes the shot's look as
  * taken, with no push or pull and no crop. AS SHOT itself stays as it is. */
 export function revertToAsShot(s: UnifiedState): UnifiedState {
@@ -1395,6 +1523,7 @@ export type PickerState =
   | { kind: 'open-recipe'; at: number }
   | { kind: 'save-to'; at: number }
   | { kind: 'copy-frame'; at: number }
+  | { kind: 'frame-actions'; at: number }
   | { kind: 'compare'; at: number }
   | { kind: 'setting-list'; settingId: string; at: number }
   | { kind: 'raw-option'; index: number; at: number }
@@ -1465,6 +1594,12 @@ export interface UnifiedState {
   copiedFrom?: number;
   /** Set when the look was saved into a custom setting; the host takes it. */
   savedSlot?: CustomSlot;
+  /** The other frames of the opened frame's group, for COPY EDIT TO GROUP. */
+  groupFrames?: RawFrame[];
+  /** Set when COPY EDIT TO GROUP was chosen; the host takes it. */
+  copyToGroup?: boolean;
+  /** The frame's changes in this editor, for UNDO and REDO. */
+  history?: EditHistory;
   /** The crop of the version being edited; CROP shows while it is set. */
   shotCrop?: Crop;
   /** CROP's framing guideline, as an index of GUIDES; the editor's, not a
@@ -2526,23 +2661,25 @@ export function press(s: UnifiedState, key: CameraKey): UnifiedState {
             ? CUSTOM_SLOTS.length
             : p.kind === 'copy-frame'
               ? (s.copySources?.length ?? 0)
-              : p.kind === 'compare'
-                ? BASES.length + 1
-                : p.kind === 'auto-update'
-                  ? AUTO_UPDATE.length
-                  : p.kind === 'protect'
-                    ? PROTECT.length
-                    : p.kind === 'move'
-                      ? PLACES.length
-                      : p.kind === 'control'
-                        ? SETTING_CONTROL_CHOICES.length
-                        : p.kind === 'raw-option'
-                          ? (RAW_OPTIONS[p.index]?.values.length ?? 0)
-                          : ((
-                              RECIPE_SETTINGS.find((r) => r.id === p.settingId) as
-                                | ChoiceSetting
-                                | undefined
-                            )?.choices.length ?? 0);
+              : p.kind === 'frame-actions'
+                ? frameActions(s).length
+                : p.kind === 'compare'
+                  ? BASES.length + 1
+                  : p.kind === 'auto-update'
+                    ? AUTO_UPDATE.length
+                    : p.kind === 'protect'
+                      ? PROTECT.length
+                      : p.kind === 'move'
+                        ? PLACES.length
+                        : p.kind === 'control'
+                          ? SETTING_CONTROL_CHOICES.length
+                          : p.kind === 'raw-option'
+                            ? (RAW_OPTIONS[p.index]?.values.length ?? 0)
+                            : ((
+                                RECIPE_SETTINGS.find((r) => r.id === p.settingId) as
+                                  | ChoiceSetting
+                                  | undefined
+                              )?.choices.length ?? 0);
     const at = pickerStep(p.at, count, key, 1);
     if (at !== undefined) return { ...s, picker: { ...p, at } };
     if (key === 'back') return { ...s, picker: null };
@@ -2567,6 +2704,7 @@ export function press(s: UnifiedState, key: CameraKey): UnifiedState {
       }
       if (p.kind === 'save-to') return saveToCustomSlot(s, CUSTOM_SLOTS[p.at]);
       if (p.kind === 'copy-frame') return copyFromSource(s, p.at);
+      if (p.kind === 'frame-actions') return runFrameAction(s, frameActions(s)[p.at]);
       if (p.kind === 'compare') {
         return {
           ...s,
@@ -2784,7 +2922,7 @@ export function press(s: UnifiedState, key: CameraKey): UnifiedState {
     if (f.item === 'strip') {
       /* A shot opened from playback names itself here; its editor opens
          the edit's actions from the row. */
-      if (s.frame) return s;
+      if (s.frame) return key === 'ok' ? { ...s, picker: { kind: 'frame-actions', at: 0 } } : s;
       if (key === 'ok') return { ...s, focus: { kind: 'raw', item: 'create' } };
       return switchRawFrame(s, s.crop + step);
     }
