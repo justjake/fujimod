@@ -466,6 +466,22 @@ impl CompiledAddresses {
     }
 }
 
+const FAST_READ_HITS: usize = 16;
+
+fn fast_read_slot(address: u32) -> usize {
+    (address as usize >> 2) % FAST_READ_HITS
+}
+
+/// The fast reads of one polled register, for one access size.
+struct FastReadHit {
+    /// The `native_generation` of the page lookup that found the register.
+    generation: u64,
+    address: u32,
+    size: usize,
+    offset: u64,
+    reads: Box<[FastMmioRead]>,
+}
+
 struct CoreShared {
     thumb_only: bool,
     thumb_observe_stores: Cell<bool>,
@@ -484,6 +500,11 @@ struct CoreShared {
     #[cfg(test)]
     guarded_transfer_calls: Cell<u64>,
     thumb_fast_reads: RefCell<HashMap<u64, Vec<FastMmioRead>>>,
+    /// Polled device registers a Thumb batch read through `thumb_fast_reads`,
+    /// by address: each read skips the page lookup and the register search.
+    /// Every mapping change clears it, the fast reads change only with one,
+    /// and a hit holds only for its page lookup's generation.
+    fast_read_hits: RefCell<[Option<FastReadHit>; FAST_READ_HITS]>,
     /// Device regions a Thumb batch serves without leaving translated code.
     inline_devices: RefCell<Vec<InlineDevice>>,
     parallel_ram: Cell<bool>,
@@ -1214,6 +1235,7 @@ impl CoreShared {
 
     fn mapping_changed(&self) {
         self.last_mapping.set(None);
+        *self.fast_read_hits.borrow_mut() = [const { None }; FAST_READ_HITS];
         self.clear_inline_pages();
         self.compiled_words.borrow_mut().clear();
         self.compiled_descriptors.borrow_mut().clear();
@@ -2428,6 +2450,38 @@ impl CoreShared {
         Some(value)
     }
 
+    /// A polled register's read through the cache of `thumb_fast_reads`:
+    /// `None` without a cached register, otherwise the fast read's result.
+    /// A read the device declined must not be asked again: it can consume.
+    fn cached_fast_read(
+        &self,
+        address: u32,
+        size: usize,
+        elapsed: Option<u64>,
+    ) -> Option<Option<u64>> {
+        let hits = self.fast_read_hits.borrow();
+        let hit = hits[fast_read_slot(address)].as_ref().filter(|hit| {
+            hit.address == address
+                && hit.size == size
+                && hit.generation == self.native_generation.get()
+        })?;
+        Some(self.fast_read(hit, elapsed))
+    }
+
+    fn fast_read(&self, hit: &FastReadHit, elapsed: Option<u64>) -> Option<u64> {
+        let tick = self.guest_clock.get().and_then(|clock| {
+            // Halfword and byte callbacks use the same recorded entry
+            // position as ordinary MMIO.
+            let entries = elapsed
+                .map(|elapsed| self.batch_entries.get().saturating_add(elapsed))
+                .or_else(|| self.batch_access_progress())?;
+            clock.after(entries).ok().map(|clock| clock.now)
+        });
+        hit.reads
+            .iter()
+            .find_map(|read| read.read_at(hit.offset, hit.size as u32, tick))
+    }
+
     fn access_at(
         &self,
         address: u32,
@@ -2482,6 +2536,14 @@ impl CoreShared {
                 self.sync_code_watch_guard();
             }
             let transfer_rejected = self.thumb_transfer_rejected.replace(false);
+            let mut fast_read_declined = false;
+            if output.is_none() && !transfer_rejected {
+                match self.cached_fast_read(address, size, elapsed) {
+                    Some(Some(value)) => return value,
+                    Some(None) => fast_read_declined = true,
+                    None => {}
+                }
+            }
             let mut device = false;
             if !transfer_rejected
                 && (output.is_none() || !self.stores_observed())
@@ -2509,25 +2571,34 @@ impl CoreShared {
                         unsafe { self.load_ram(pointer, &mut value[..size]) };
                         return u64::from_le_bytes(value);
                     }
-                    NativeAccess::Mmio(prepared) if output.is_none() => {
+                    NativeAccess::Mmio(prepared) if output.is_none() && !fast_read_declined => {
                         let reads = self.thumb_fast_reads.borrow();
                         if let Some(reads) = reads.get(&page.mapped_base) {
                             let first = reads
                                 .partition_point(|read| read.register_offset < prepared.offset);
-                            let tick = self.guest_clock.get().and_then(|clock| {
-                                // Halfword and byte callbacks use the same
-                                // recorded entry position as ordinary MMIO.
-                                let entries = elapsed
-                                    .map(|elapsed| self.batch_entries.get().saturating_add(elapsed))
-                                    .or_else(|| self.batch_access_progress())?;
-                                clock.after(entries).ok().map(|clock| clock.now)
-                            });
-                            if let Some(value) = reads[first..]
+                            let count = reads[first..]
                                 .iter()
                                 .take_while(|read| read.register_offset == prepared.offset)
-                                .find_map(|read| read.read_at(prepared.offset, size as u32, tick))
-                            {
-                                return value;
+                                .count();
+                            if count != 0 {
+                                let hit = FastReadHit {
+                                    generation: page.generation,
+                                    address,
+                                    size,
+                                    offset: prepared.offset,
+                                    reads: reads[first..first + count].into(),
+                                };
+                                let value = self.fast_read(&hit, elapsed);
+                                // `native_page` revalidates pages behind
+                                // translation tables on each access; only flat
+                                // pages are cached.
+                                if page.descriptors.iter().all(Option::is_none) {
+                                    self.fast_read_hits.borrow_mut()[fast_read_slot(address)] =
+                                        Some(hit);
+                                }
+                                if let Some(value) = value {
+                                    return value;
+                                }
                             }
                         }
                     }
@@ -2921,6 +2992,7 @@ impl Core {
             #[cfg(test)]
             guarded_transfer_calls: Cell::new(0),
             thumb_fast_reads: RefCell::default(),
+            fast_read_hits: RefCell::new([const { None }; FAST_READ_HITS]),
             inline_devices: RefCell::default(),
             parallel_ram: Cell::new(false),
             parallel_domain: RefCell::default(),
@@ -5705,6 +5777,68 @@ mod tests {
         assert_eq!(*ticks.lock().unwrap(), [102, 104]);
         assert_eq!(cpu.reg(0), 0x1234);
         assert_eq!(cpu.reg(2), 0xabcd);
+    }
+
+    #[test]
+    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+    fn thumb_polled_reads_follow_a_remapped_device() {
+        unsafe fn fallback(_: u64, _: u32, _: *mut c_void) -> u64 {
+            unreachable!()
+        }
+        unsafe fn write(_: u64, _: u32, _: u64, _: *mut c_void) {
+            unreachable!()
+        }
+        let mmio = Mmio {
+            read: fallback,
+            write,
+            data: std::ptr::null_mut(),
+        };
+        let fixed = |value| {
+            let read =
+                FastMmioRead::atomic_u32(0, Arc::new(std::sync::atomic::AtomicU32::new(value)));
+            read.set_enabled(true);
+            read
+        };
+
+        let cpu = Core::new(Model::CortexM4).unwrap();
+        unsafe { ffi::dynarmic_enable_thumb_access_fusion(cpu.inst) };
+        cpu.map_zeroed(0x1000, 4096, 7).unwrap();
+        unsafe {
+            cpu.map_mmio_fast(0x3000, 4096, mmio, vec![fixed(0x11)])
+                .unwrap()
+        };
+        // LDR R0,[R1]; LDR R2,[R1]; WFI.
+        let code = [0x6808u16, 0x680a, 0xbf30];
+        cpu.write_memory(
+            0x1000,
+            &code
+                .into_iter()
+                .flat_map(u16::to_le_bytes)
+                .collect::<Vec<_>>(),
+        )
+        .unwrap();
+        let run = |cpu: &Core| {
+            cpu.set_reg(1, 0x3000);
+            cpu.run_mprofile_batch(
+                Run {
+                    begin: 0x1001,
+                    until: None,
+                    watchdog_us: 0,
+                    instructions: Some(3),
+                },
+                &mut |_| Ok(MProfileAction::Execute),
+            )
+            .unwrap();
+            (cpu.reg(0), cpu.reg(2))
+        };
+        assert_eq!(run(&cpu), (0x11, 0x11));
+
+        cpu.unmap(0x3000, 4096).unwrap();
+        unsafe {
+            cpu.map_mmio_fast(0x3000, 4096, mmio, vec![fixed(0x22)])
+                .unwrap()
+        };
+        assert_eq!(run(&cpu), (0x22, 0x22));
     }
 
     #[test]
