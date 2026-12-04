@@ -292,6 +292,15 @@ them (the stock reset stage wakes them itself), publishes `a64_boot_ready = 2` a
 stock bootstrap, whose gate releases to RAM 0. After an aperture-path restore, what FFBOOT wrote
 above `restore_bytes` stays in DDR unverified; the stock reset stage reloads it.
 
+On an X100VI 1.31 body (#1115), cards this command builds from the X100VI 1.31 update started
+the camera from the SD card. Without the fallback (`marble_init.bin` `30583ff2...50253ed6`,
+`ffboot.bin` `9f6da662...06f86139`) the rear lamp stayed green for about 50 s, then the camera
+came up as it does from its flash. The same card with `ffboot.bin` renamed stayed green with a
+dark screen for more than two minutes, so that body does not restart a halted load, and the
+50 s start ran the card's image. With `--fallback-wait-seconds 10` (`marble_init.bin`
+`18953c40...01b2dcc5`, the same `ffboot.bin`) the green phase lasted 47 s. The fallback itself,
+a failed load restored from the installed flash, has run in the emulator only.
+
 What halts: a bad request or binding (`-100`, `-104`) or frames that are not the cores'
 redistributors (`-105`) halt before anything is held or gated, with the DDR untrained; an
 unexpected exception level or MMU state (`-101`, `-102`) halts with the cores held and no gate;
@@ -307,6 +316,12 @@ the description's directory) and `edits` (`address`, `old`, `new`, `what`). A re
 zero bytes outside every initialized section and every BSS extent of the RAM plan, since the stock
 startup may clear BSS after the image is loaded. An edit must replace the expected word of
 initialized bytes outside the regions. Nothing is written unless every check passes.
+On X100VI 1.31 the zero gap `0xdbd748..0xfa1000` of the RAM plan qualifies, and in a 60 s
+emulator start from the card only the loader writes it (CPU stores; DMA is not watched). A card
+with one region at `0xe20000` and one edit, the `BL` at `0x154e010`, started an X100VI 1.31 body
+(`ffboot.bin` `11a2572f...6b1ef04e`, `marble_init.bin` `838fd85b...ed198e04`): the added code
+turned the rear lamp orange once the screen was drawn and kept running through stills, menus and
+playback (#1115).
 
 `sd-boot-v1-startup` also accepts `--ram-patches FILE` (XP5, not together with `--ram-overlay`;
 `Recipe::build_startup_with_ram_patches` and `ram_patch::RamPatches` are the library forms). It
@@ -398,6 +413,9 @@ the CPU sleeps. A wake returns directly to WFE; there is no NOP busy wait.
 
 The offline CLI builds the same LED card with
 `cargo run -p fujimod-recovery -- green-led FIRMWARE DAT NEW_DIRECTORY`.
+On an X100VI 1.31 body, the card it builds from the X100VI 1.31 update (`marble_init.bin`
+`eda28ffb...fb5844b0`) lit the rear lamp steady green with the screen dark when the camera was
+switched on with its SD-start hold (#1115).
 
 ## Startup indication
 
