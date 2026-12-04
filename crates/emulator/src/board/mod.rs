@@ -44,6 +44,7 @@ mod poll_loops;
 pub mod preservation;
 #[cfg(test)]
 mod preservation_tests;
+pub mod read_watch;
 #[cfg(test)]
 mod restart_tests;
 pub mod run_report;
@@ -686,6 +687,8 @@ pub struct Board {
     watches: Vec<Box<observe::Watch>>,
     /// The CPU hooks of `watches`, in installation order.
     watch_hooks: Vec<observe::WatchHook>,
+    /// The `--watch-reads` observer, when armed.
+    read_watch: Option<read_watch::ReadWatch>,
     /// A watch recorded a first entry since the hooks were last fitted.
     watch_recorded: Rc<Cell<bool>>,
     /// The board instruction count before which recorded watches keep their
@@ -1169,6 +1172,7 @@ impl Board {
             read_set: RefCell::new(None),
             watches: vec![],
             watch_hooks: vec![],
+            read_watch: None,
             watch_recorded: Default::default(),
             watch_prune: Cell::new((0, 1 << 20)),
             entries: Default::default(),
