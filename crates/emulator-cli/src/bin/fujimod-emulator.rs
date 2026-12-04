@@ -173,7 +173,7 @@ enum Command {
 }
 
 /// Flags that take a value; `--gui` and `--discovery` are switches.
-const VALUED: [&str; 27] = [
+const VALUED: [&str; 28] = [
     "--camera",
     "--actions",
     "--picture",
