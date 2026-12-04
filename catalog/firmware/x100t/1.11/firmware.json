@@ -72,6 +72,25 @@
       }
     ]
   },
+  "generated_facts": {
+    "observation": {
+      "menu_active": 13161520,
+      "menu_node": 13156576,
+      "pending_mode": 13336064,
+      "readiness": {
+        "category_one": 13333896,
+        "category_two": 13333904,
+        "excluded_mask": 16392,
+        "input_pending": 0,
+        "operation_alert_timer": 13334100,
+        "override_address": 13341184
+      },
+      "rec_mode": 3,
+      "setup_mode": 5,
+      "system_mode": 13254596,
+      "ui_mode": 13336052
+    }
+  },
   "reset_release": {
     "checks": [
       {
