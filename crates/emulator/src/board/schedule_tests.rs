@@ -703,3 +703,47 @@ fn two_busy_cores_advance_guest_time_in_parallel_and_one_times_as_before() {
         assert_eq!(one.instruction_counts(), [N, 0]);
     }
 }
+
+/// Core 0 runs `mov r0,#0x3000; ldrb r1,[r0,#5]; ldr r2,[r0,#0x10]; ldrh r3,[r0,#4]; b .`.
+fn load_board() -> Board {
+    let (board, _) = board(false);
+    let code: Vec<u8> = [
+        0xe3a00a03u32,
+        0xe5d01005,
+        0xe5902010,
+        0xe1d030b4,
+        0xeafffffe,
+    ]
+    .into_iter()
+    .flat_map(u32::to_le_bytes)
+    .collect();
+    board.write_memory(0, 0x1000, &code).unwrap();
+    board
+}
+
+#[test]
+fn read_watch_reports_loads_in_range_without_changing_execution() {
+    let mut plain = load_board();
+    plain.run_for_instructions(5, 50).unwrap();
+    let mut watched = load_board();
+    assert!(watched.watch_reads(&[(0x3004, 0)]).is_err());
+    watched.watch_reads(&[(0x3004, 2)]).unwrap();
+    assert!(watched.watch_reads(&[(0x3010, 4)]).is_err());
+    watched.run_for_instructions(5, 50).unwrap();
+    assert_eq!(plain.state(), watched.state());
+    let (notes, dropped) = watched.take_read_notes();
+    assert_eq!(dropped, 0);
+    // The word load at 0x3010 is outside the range; instruction fetches are not loads.
+    assert_eq!(
+        notes
+            .iter()
+            .map(|n| (n.core, n.pc, n.address, n.physical, n.size))
+            .collect::<Vec<_>>(),
+        [
+            (0, Some(0x1004), 0x3005, Some(0x3005), 1),
+            (0, Some(0x100c), 0x3004, Some(0x3004), 2)
+        ]
+    );
+    assert!(notes.iter().all(|n| n.lr.is_some() && n.tick.is_some()));
+    assert!(watched.take_read_notes().0.is_empty());
+}

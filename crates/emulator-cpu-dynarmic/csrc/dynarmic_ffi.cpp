@@ -337,6 +337,9 @@ public:
         return static_cast<std::uint64_t>(callbacks.read(callbacks.user_data, address, 8));
     }
 
+    void MemoryWriteObserved(VAddr address, std::uint32_t bytes) override {
+        callbacks.observe_write(callbacks.user_data, address, bytes);
+    }
     void MemoryWrite64(VAddr address, std::uint64_t value) override {
         if (auto* p = ram_write_ptr(address, 8)) {
             std::memcpy(p, &value, sizeof(value)); return;
@@ -973,12 +976,17 @@ DynarmicInstance* dynarmic_create(const DynarmicCallbacks* callbacks, bool thumb
     conf.absolute_offset_page_table = !thumb_only;
     conf.timed_read32_cache = static_cast<Dynarmic::A32::TimedRead32Cache*>(callbacks->inline_read32);
     conf.page_table_pointer_mask_bits = 1;
-#if defined(__aarch64__)
+#if defined(__aarch64__) || defined(__x86_64__)
     if (thumb_only) {
         inst->code_watch_pages = std::make_unique<const std::uint64_t*[]>(UserConfig::NUM_PAGE_TABLE_ENTRIES);
         conf.code_watch_pages = inst->code_watch_pages.get();
         conf.page_table_pointer_mask_bits = 2;
     }
+#endif
+#if defined(__x86_64__)
+    // Peers raise the store guard before they reread bytes for a new code
+    // watch; a direct store that raced one is reported (MemoryWriteObserved).
+    conf.recheck_store_guard = thumb_only;
 #endif
     conf.detect_misaligned_access_via_page_table = 16 | 32 | 64;
     conf.only_detect_misalignment_via_page_table_on_page_boundary = true;
@@ -1009,7 +1017,7 @@ DynarmicInstance* dynarmic_create(const DynarmicCallbacks* callbacks, bool thumb
             conf.recompile_on_fastmem_failure = true;
         }
     }
-#if defined(__aarch64__)
+#if defined(__aarch64__) || defined(__x86_64__) || defined(_M_X64)
     // The worker serves Thumb callbacks at the recorded instruction position.
     conf.record_access_position = thumb_only;
 #endif
@@ -1072,7 +1080,7 @@ void dynarmic_set_native_loop_acceleration(DynarmicInstance* inst, bool enabled)
 }
 
 void dynarmic_enable_thumb_access_fusion(DynarmicInstance* inst) {
-#if defined(__aarch64__)
+#if defined(__aarch64__) || defined(__x86_64__) || defined(_M_X64)
     if (inst->thumb_only && !inst->fuse_thumb_scalar_prefix) {
         inst->fuse_thumb_scalar_prefix = true;
         inst->jit->ClearCache();
@@ -1088,7 +1096,7 @@ void dynarmic_observe_stores(DynarmicInstance* inst, bool enabled) {
 }
 
 uint64_t dynarmic_access_ticks_remaining(DynarmicInstance* inst) {
-#if defined(__aarch64__)
+#if defined(__aarch64__) || defined(__x86_64__) || defined(_M_X64)
     return inst->jit->AccessTicksRemaining();
 #else
     (void)inst;

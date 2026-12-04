@@ -4,7 +4,7 @@ index 68824a8c0ea29c058afcc3bb7ad66f26f93a3a98..8a1cc3561b171d02291e7e2e35ff9d07
 +++ b/src/dynarmic/CMakeLists.txt
 @@ -1,6 +1,8 @@
  include(TargetArchitectureSpecificSources)
-
+ 
  add_library(dynarmic
 +    backend/a32_restoring_division.h
 +    backend/a32_transfer_guard.h
@@ -152,18 +152,19 @@ index 0000000000000000000000000000000000000000..e1942ca23f5e17fe19999d5219d71d91
 +
 +}  // namespace Dynarmic::Backend
 diff --git a/src/dynarmic/backend/arm64/a32_address_space.cpp b/src/dynarmic/backend/arm64/a32_address_space.cpp
+index fc2279ee35d31cda8fc958658db4d40e3170b009..0d4d03487b54c387775b42fc778a0617ec0a6797 100644
 --- a/src/dynarmic/backend/arm64/a32_address_space.cpp
 +++ b/src/dynarmic/backend/arm64/a32_address_space.cpp
-@@ -2,6 +2,9 @@
-  * Copyright (c) 2022 MerryMage
+@@ -3,6 +3,9 @@
   * SPDX-License-Identifier: 0BSD
   */
-+
+ 
 +#include <algorithm>
 +#include <array>
- 
++
  #include "dynarmic/backend/arm64/a32_address_space.h"
  
+ #include "dynarmic/backend/arm64/a32_jitstate.h"
 @@ -16,6 +19,8 @@
  #include "dynarmic/frontend/A32/translate/a32_translate.h"
  #include "dynarmic/interface/A32/config.h"
@@ -173,7 +174,7 @@ diff --git a/src/dynarmic/backend/arm64/a32_address_space.cpp b/src/dynarmic/bac
  #include "dynarmic/ir/opt/passes.h"
  
  namespace Dynarmic::Backend::Arm64 {
-@@ -218,6 +223,61 @@
+@@ -218,6 +223,61 @@ A32AddressSpace::A32AddressSpace(const A32::UserConfig& conf)
      EmitPrelude();
  }
  
@@ -235,7 +236,7 @@ diff --git a/src/dynarmic/backend/arm64/a32_address_space.cpp b/src/dynarmic/bac
  IR::Block A32AddressSpace::GenerateIR(IR::LocationDescriptor descriptor) const {
      IR::Block ir_block = A32::Translate(A32::LocationDescriptor{descriptor}, conf.callbacks, {conf.arch_version, conf.define_unpredictable_behaviour, conf.hook_hint_instructions});
  
-@@ -227,16 +287,19 @@
+@@ -227,16 +287,19 @@ IR::Block A32AddressSpace::GenerateIR(IR::LocationDescriptor descriptor) const {
              .convert_nzc_to_nz = true,
              .preserve_memory_access_state = conf.check_halt_on_memory_access,
          });
@@ -257,7 +258,7 @@ diff --git a/src/dynarmic/backend/arm64/a32_address_space.cpp b/src/dynarmic/bac
  
      return ir_block;
  }
-@@ -247,12 +310,21 @@
+@@ -247,12 +310,21 @@ void A32AddressSpace::ClearCache() {
      AddressSpace::ClearCache();
  }
  
@@ -281,29 +282,29 @@ diff --git a/src/dynarmic/backend/arm64/a32_address_space.cpp b/src/dynarmic/bac
          if (cached.descriptor == bits) {
              cached.entry = nullptr;
          }
-@@ -261,12 +333,16 @@
+@@ -261,12 +333,16 @@ void A32AddressSpace::InvalidateCacheRanges(const boost::icl::interval_set<u32>&
  }
  
  CodePtr A32AddressSpace::LookupForDispatch(IR::LocationDescriptor descriptor) {
+-    const auto entry = GetOrEmit(descriptor);
+-    if (conf.HasOptimization(OptimizationFlag::FastDispatch)) {
+-        const u64 bits = descriptor.Value();
+-        const size_t index = ((bits ^ (bits >> 32)) >> 2) & (dispatch_entries - 1);
+-        dispatch_cache[index] = {bits, entry};
 +    if (!conf.HasOptimization(OptimizationFlag::FastDispatch)) {
 +        return GetOrEmit(descriptor);
-+    }
+     }
 +    const u64 bits = descriptor.Value();
 +    auto& cached = dispatch_cache[DispatchIndex(bits)];
 +    if (cached.entry && cached.descriptor == bits) {
 +        return cached.entry;
 +    }
-     const auto entry = GetOrEmit(descriptor);
--    if (conf.HasOptimization(OptimizationFlag::FastDispatch)) {
--        const u64 bits = descriptor.Value();
--        const size_t index = ((bits ^ (bits >> 32)) >> 2) & (dispatch_entries - 1);
--        dispatch_cache[index] = {bits, entry};
--    }
++    const auto entry = GetOrEmit(descriptor);
 +    cached = {bits, entry};
      return entry;
  }
  
-@@ -307,6 +383,18 @@
+@@ -307,6 +383,18 @@ void A32AddressSpace::EmitPrelude() {
      prelude_info.add_ticks = EmitCallTrampoline<&A32::UserCallbacks::AddTicks>(code, conf.callbacks);
      prelude_info.get_ticks_remaining = EmitCallTrampoline<&A32::UserCallbacks::GetTicksRemaining>(code, conf.callbacks);
  
@@ -322,7 +323,7 @@ diff --git a/src/dynarmic/backend/arm64/a32_address_space.cpp b/src/dynarmic/bac
      oaknut::Label return_from_run_code, l_return_to_dispatcher;
  
      prelude_info.run_code = code.xptr<PreludeInfo::RunCodeFuncType>();
-@@ -336,11 +424,7 @@
+@@ -336,11 +424,7 @@ void A32AddressSpace::EmitPrelude() {
              code.STR(Xticks, SP, offsetof(StackLayout, cycles_to_run));
          }
  
@@ -335,7 +336,7 @@ diff --git a/src/dynarmic/backend/arm64/a32_address_space.cpp b/src/dynarmic/bac
  
          code.LDAR(Wscratch0, Xhalt);
          code.CBNZ(Wscratch0, return_from_run_code);
-@@ -374,11 +458,7 @@
+@@ -374,11 +458,7 @@ void A32AddressSpace::EmitPrelude() {
              code.STR(Xticks, SP, offsetof(StackLayout, cycles_to_run));
          }
  
@@ -348,26 +349,26 @@ diff --git a/src/dynarmic/backend/arm64/a32_address_space.cpp b/src/dynarmic/bac
  
          oaknut::Label step_hr_loop;
          code.l(step_hr_loop);
-@@ -407,10 +487,15 @@
+@@ -407,10 +487,15 @@ void A32AddressSpace::EmitPrelude() {
              static_assert(offsetof(A32JitState, regs) + 16 * sizeof(u32) == offsetof(A32JitState, upper_location_descriptor));
              static_assert(sizeof(DispatchEntry) == 16 && offsetof(DispatchEntry, entry) == 8);
              oaknut::Label miss;
+-            code.MOV(Xscratch0, mcl::bit_cast<u64>(dispatch_cache.data()));
 +            // The same index as DispatchIndex.
-+            code.LDUR(Xscratch1, Xstate, offsetof(A32JitState, regs) + 15 * sizeof(u32));
+             code.LDUR(Xscratch1, Xstate, offsetof(A32JitState, regs) + 15 * sizeof(u32));
+-            code.EOR(Xscratch2, Xscratch1, Xscratch1, LSR, 32);
+-            code.UBFX(Xscratch2, Xscratch2, 2, dispatch_index_bits);
 +            code.LSR(Xscratch0, Xscratch1, 32);
 +            code.LSL(Wscratch2, Wscratch0, 12);
 +            code.EOR(Wscratch2, Wscratch2, Wscratch0, LSR, 3);
 +            code.EOR(Wscratch2, Wscratch2, Wscratch0, LSR, 15);
 +            code.EOR(Wscratch2, Wscratch2, Wscratch1, LSR, 2);
 +            code.AND(Wscratch2, Wscratch2, static_cast<u32>(dispatch_entries - 1));
-             code.MOV(Xscratch0, mcl::bit_cast<u64>(dispatch_cache.data()));
--            code.LDUR(Xscratch1, Xstate, offsetof(A32JitState, regs) + 15 * sizeof(u32));
--            code.EOR(Xscratch2, Xscratch1, Xscratch1, LSR, 32);
--            code.UBFX(Xscratch2, Xscratch2, 2, dispatch_index_bits);
++            code.MOV(Xscratch0, mcl::bit_cast<u64>(dispatch_cache.data()));
              code.ADD(Xscratch0, Xscratch0, Xscratch2, LSL, 4);
              code.LDP(Xscratch2, X19, Xscratch0, 0);
              code.CMP(Xscratch1, Xscratch2);
-@@ -447,8 +532,13 @@
+@@ -447,8 +532,13 @@ void A32AddressSpace::EmitPrelude() {
              code.BL(prelude_info.add_ticks);
          }
  
@@ -381,7 +382,7 @@ diff --git a/src/dynarmic/backend/arm64/a32_address_space.cpp b/src/dynarmic/bac
  
          oaknut::Label exit_hr_loop;
          code.l(exit_hr_loop);
-@@ -505,6 +595,7 @@
+@@ -505,6 +595,7 @@ EmitConfig A32AddressSpace::GetEmitConfig() {
  
          .wall_clock_cntpct = conf.wall_clock_cntpct,
          .enable_cycle_counting = conf.enable_cycle_counting,
@@ -389,7 +390,7 @@ diff --git a/src/dynarmic/backend/arm64/a32_address_space.cpp b/src/dynarmic/bac
  
          .always_little_endian = conf.always_little_endian,
          .thumb_only = conf.thumb_only,
-@@ -528,7 +619,15 @@
+@@ -528,7 +619,15 @@ EmitConfig A32AddressSpace::GetEmitConfig() {
  void A32AddressSpace::RegisterNewBasicBlock(const IR::Block& block, const EmittedBlockInfo&) {
      const A32::LocationDescriptor descriptor{block.Location()};
      const A32::LocationDescriptor end_location{block.EndLocation()};
@@ -416,21 +417,21 @@ index eb1a2650626e04abd80a8083747d1a5c13e9cf31..57bc07cf94b53b98763c050d4ae08b2f
      std::array<DispatchEntry, dispatch_entries> dispatch_cache{};
 +    static size_t DispatchIndex(u64 descriptor);
      CodePtr LookupForDispatch(IR::LocationDescriptor descriptor);
-
+ 
  };
 diff --git a/src/dynarmic/backend/arm64/a32_core.h b/src/dynarmic/backend/arm64/a32_core.h
 index 86f6f284d8847e1858d5ed75f9406c53e3705db2..85801d8826c0f3d9e76cfc6fb535d6daa7505eba 100644
 --- a/src/dynarmic/backend/arm64/a32_core.h
 +++ b/src/dynarmic/backend/arm64/a32_core.h
 @@ -16,13 +16,13 @@ public:
-
+ 
      HaltReason Run(A32AddressSpace& process, A32JitState& thread_ctx, volatile u32* halt_reason) {
          const auto location_descriptor = thread_ctx.GetLocationDescriptor();
 -        const auto entry_point = process.GetOrEmit(location_descriptor);
 +        const auto entry_point = process.LookupForDispatch(location_descriptor);
          return process.prelude_info.run_code(entry_point, &thread_ctx, halt_reason);
      }
-
+ 
      HaltReason Step(A32AddressSpace& process, A32JitState& thread_ctx, volatile u32* halt_reason) {
          const auto location_descriptor = A32::LocationDescriptor{thread_ctx.GetLocationDescriptor()}.SetSingleStepping(true);
 -        const auto entry_point = process.GetOrEmit(location_descriptor);
@@ -443,7 +444,7 @@ index 2f912daff0a32d20a27bbc9fa9877c20475daf9f..56f74e48e8e3fb9c348140c8c26d2bea
 --- a/src/dynarmic/backend/arm64/a32_interface.cpp
 +++ b/src/dynarmic/backend/arm64/a32_interface.cpp
 @@ -148,25 +148,25 @@ struct Jit::Impl final {
-
+ 
  private:
      void PerformRequestedCacheInvalidation(HaltReason hr) {
 -        if (Has(hr, HaltReason::CacheInvalidation)) {
@@ -457,7 +458,7 @@ index 2f912daff0a32d20a27bbc9fa9877c20475daf9f..56f74e48e8e3fb9c348140c8c26d2bea
 +            ApplyRequestedCacheInvalidation();
 +        }
 +    }
-
+ 
 -                invalidate_entire_cache = false;
 -                invalid_cache_ranges.clear();
 -                return;
@@ -465,7 +466,7 @@ index 2f912daff0a32d20a27bbc9fa9877c20475daf9f..56f74e48e8e3fb9c348140c8c26d2bea
 +    [[gnu::cold, gnu::noinline]] void ApplyRequestedCacheInvalidation() {
 +        std::unique_lock lock{invalidation_mutex};
 +        ClearHalt(HaltReason::CacheInvalidation);
-
+ 
 -            if (!invalid_cache_ranges.empty()) {
 -                current_address_space.InvalidateCacheRanges(invalid_cache_ranges);
 +        if (invalidate_entire_cache) {
@@ -474,7 +475,7 @@ index 2f912daff0a32d20a27bbc9fa9877c20475daf9f..56f74e48e8e3fb9c348140c8c26d2bea
 +            invalid_cache_ranges.clear();
 +            return;
 +        }
-
+ 
 -                invalid_cache_ranges.clear();
 -                return;
 -            }
@@ -483,15 +484,15 @@ index 2f912daff0a32d20a27bbc9fa9877c20475daf9f..56f74e48e8e3fb9c348140c8c26d2bea
 +            invalid_cache_ranges.clear();
          }
      }
-
+ 
 diff --git a/src/dynarmic/backend/arm64/address_space.h b/src/dynarmic/backend/arm64/address_space.h
 index 3bab07eaafc1496b03c723a772bdc00e8a24aabf..8fa9f87cdad61e51d7b567cc2e2372f53abbe4ed 100644
 --- a/src/dynarmic/backend/arm64/address_space.h
 +++ b/src/dynarmic/backend/arm64/address_space.h
 @@ -22,6 +22,24 @@
-
+ 
  namespace Dynarmic::Backend::Arm64 {
-
+ 
 +// Descriptors keep the guest PC in their low bits and code pointers are
 +// instruction aligned, so the identity hash of std::hash leaves most power-of-two
 +// buckets unused and clusters a PC's descriptors. Mix the bits instead.
@@ -514,7 +515,7 @@ index 3bab07eaafc1496b03c723a772bdc00e8a24aabf..8fa9f87cdad61e51d7b567cc2e2372f5
  public:
      explicit AddressSpace(size_t code_cache_size);
 @@ -75,13 +93,13 @@ protected:
-
+ 
      // A IR::LocationDescriptor will have one current CodePtr.
      // However, there can be multiple other CodePtrs which are older, previously invalidated blocks.
 -    tsl::robin_map<IR::LocationDescriptor, CodePtr> block_entries;
@@ -527,7 +528,7 @@ index 3bab07eaafc1496b03c723a772bdc00e8a24aabf..8fa9f87cdad61e51d7b567cc2e2372f5
 -    tsl::robin_map<IR::LocationDescriptor, std::vector<CodePtr>> block_references;
 +    tsl::robin_map<CodePtr, EmittedBlockInfo, MixedHash> block_infos;
 +    tsl::robin_map<IR::LocationDescriptor, std::vector<CodePtr>, MixedHash> block_references;
-
+ 
      ExceptionHandler exception_handler;
      FastmemManager fastmem_manager;
 diff --git a/src/dynarmic/backend/arm64/emit_arm64.cpp b/src/dynarmic/backend/arm64/emit_arm64.cpp
@@ -536,12 +537,12 @@ index a3998a5d43ac822b97a9946886e751a1d7425e1a..2b98c9e3b2c90ab5221572494c25115d
 +++ b/src/dynarmic/backend/arm64/emit_arm64.cpp
 @@ -6,10 +6,8 @@
  #include "dynarmic/backend/arm64/emit_arm64.h"
-
+ 
  #include <oaknut/oaknut.hpp>
 -#include <bit>
 -
 -extern "C" void fujimod_dynarmic_guard_transfer(std::uint64_t ctx, std::uint64_t word, std::uint64_t base);
-
+ 
 +#include "dynarmic/backend/a32_transfer_guard.h"
  #include "dynarmic/backend/arm64/abi.h"
  #include "dynarmic/backend/arm64/a32_jitstate.h"
@@ -549,7 +550,7 @@ index a3998a5d43ac822b97a9946886e751a1d7425e1a..2b98c9e3b2c90ab5221572494c25115d
 @@ -42,36 +40,6 @@ void EmitIR<IR::Opcode::Breakpoint>(oaknut::CodeGenerator& code, EmitContext&, I
      code.BRK(0);
  }
-
+ 
 -struct GuardSpan {
 -    s32 offset;
 -    u32 length;
@@ -683,12 +684,12 @@ index a3998a5d43ac822b97a9946886e751a1d7425e1a..2b98c9e3b2c90ab5221572494c25115d
 +        code.B(*done);
 +    });
  }
-
+ 
  template<>
 @@ -280,6 +285,12 @@ EmittedBlockInfo EmitArm64(oaknut::CodeGenerator& code, IR::Block block, const E
-
+ 
      ebi.entry_point = code.xptr<CodePtr>();
-
+ 
 +    if (const auto division = block.RestoringDivision()) {
 +        EmitA32RestoringDivision(code, ctx, *division);
 +    } else if (const auto counted_shift = block.CountedShift()) {
@@ -720,10 +721,10 @@ index a3998a5d43ac822b97a9946886e751a1d7425e1a..2b98c9e3b2c90ab5221572494c25115d
          }
 @@ -372,7 +385,6 @@ EmittedBlockInfo EmitArm64(oaknut::CodeGenerator& code, IR::Block block, const E
          }
-
+ 
          reg_alloc.UpdateAllUses();
 -        reg_alloc.AssertAllUnlocked();
-
+ 
          if (conf.very_verbose_debugging_output) {
              EmitVerboseDebuggingOutput(code, ctx);
 diff --git a/src/dynarmic/backend/arm64/emit_arm64.h b/src/dynarmic/backend/arm64/emit_arm64.h
@@ -732,7 +733,7 @@ index 8c4ada5d10345db155aca57a19f5aec7b61c7a5b..565634a7b933481929ba6fe4425a79cb
 +++ b/src/dynarmic/backend/arm64/emit_arm64.h
 @@ -28,6 +28,8 @@ class FPCR;
  }  // namespace Dynarmic::FP
-
+ 
  namespace Dynarmic::IR {
 +struct A32RestoringDivision;
 +struct A32CountedShift;
@@ -746,7 +747,7 @@ index 8c4ada5d10345db155aca57a19f5aec7b61c7a5b..565634a7b933481929ba6fe4425a79cb
 +    bool check_cycle_budget = false;
      bool guest_a64 = false;
      bool check_halt_at_block_entry = false;
-
+ 
 @@ -183,6 +186,8 @@ EmittedBlockInfo EmitArm64(oaknut::CodeGenerator& code, IR::Block block, const E
  template<IR::Opcode op>
  void EmitIR(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst);
@@ -763,7 +764,7 @@ index 025aaf24d0525d933fb4ea07f051474df0649cea..a1702056544e54fa4e5a110d80b00296
 @@ -6,8 +6,12 @@
  #include <mcl/bit/bit_field.hpp>
  #include <oaknut/oaknut.hpp>
-
+ 
 +#include <array>
 +
 +#include "dynarmic/backend/a32_restoring_division.h"
@@ -774,7 +775,7 @@ index 025aaf24d0525d933fb4ea07f051474df0649cea..a1702056544e54fa4e5a110d80b00296
  #include "dynarmic/backend/arm64/emit_context.h"
  #include "dynarmic/backend/arm64/fpsr_manager.h"
 @@ -24,10 +28,24 @@ using namespace oaknut::util;
-
+ 
  oaknut::Label EmitA32Cond(oaknut::CodeGenerator& code, EmitContext&, IR::Cond cond) {
      oaknut::Label pass;
 -    // TODO: Flags in host flags
@@ -800,10 +801,10 @@ index 025aaf24d0525d933fb4ea07f051474df0649cea..a1702056544e54fa4e5a110d80b00296
 +    }
      return pass;
  }
-
+ 
 @@ -64,15 +82,15 @@ void EmitA32Terminal(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Term::Li
      oaknut::Label fail;
-
+ 
      if (ctx.conf.HasOptimization(OptimizationFlag::BlockLinking) && !is_single_step) {
 -        if (ctx.conf.enable_cycle_counting) {
 -            code.CMP(Xticks, 0);
@@ -821,12 +822,12 @@ index 025aaf24d0525d933fb4ea07f051474df0649cea..a1702056544e54fa4e5a110d80b00296
 +        // Exact blocks check the remaining budget at the destination entry.
 +        EmitBlockLinkRelocation(code, ctx, terminal.next, BlockRelocationType::Branch);
      }
-
+ 
      code.l(fail);
 @@ -81,6 +99,63 @@ void EmitA32Terminal(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Term::Li
      EmitRelocation(code, ctx, LinkTarget::ReturnToDispatcher);
  }
-
+ 
 +void EmitA32CountedShift(oaknut::CodeGenerator& code, EmitContext& ctx, IR::A32CountedShift loop) {
 +    using namespace oaknut::util;
 +    const auto shifted = offsetof(A32JitState, regs) + sizeof(u32) * loop.shifted;
@@ -899,7 +900,7 @@ index 025aaf24d0525d933fb4ea07f051474df0649cea..a1702056544e54fa4e5a110d80b00296
 +    }
      auto Wnzcv = ctx.reg_alloc.ReadW(args[0]);
      RegAlloc::Realize(Wnzcv);
-
+ 
 diff --git a/src/dynarmic/backend/arm64/emit_arm64_data_processing.cpp b/src/dynarmic/backend/arm64/emit_arm64_data_processing.cpp
 index 04395148c8ff0ec3637cb3b02151a46e835732d0..725daf2c21c8abca3649f44c6003738989488890 100644
 --- a/src/dynarmic/backend/arm64/emit_arm64_data_processing.cpp
@@ -907,7 +908,7 @@ index 04395148c8ff0ec3637cb3b02151a46e835732d0..725daf2c21c8abca3649f44c60037389
 @@ -216,6 +216,23 @@ void EmitIR<IR::Opcode::ConditionalSelect32>(oaknut::CodeGenerator& code, EmitCo
      code.CSEL(Wresult, Wthen, Welse, static_cast<oaknut::Cond>(cond));
  }
-
+ 
 +template<>
 +void EmitIR<IR::Opcode::ConditionalSelect32WithNZCV>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
 +    auto args = ctx.reg_alloc.GetArgumentInfo(inst);
@@ -929,13 +930,13 @@ index 04395148c8ff0ec3637cb3b02151a46e835732d0..725daf2c21c8abca3649f44c60037389
  void EmitIR<IR::Opcode::ConditionalSelect64>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
      auto args = ctx.reg_alloc.GetArgumentInfo(inst);
 diff --git a/src/dynarmic/backend/arm64/emit_arm64_memory.cpp b/src/dynarmic/backend/arm64/emit_arm64_memory.cpp
-index 0745efe0b9574dca8d739441954983bf14c4264c..afbc11ba5009eff9b0764fa7b8ac7432e76587e5 100644
+index 0745efe0b9574dca8d739441954983bf14c4264c..ed5e2838a9cf7348ecb028a81c7c0a6edaa9fbd2 100644
 --- a/src/dynarmic/backend/arm64/emit_arm64_memory.cpp
 +++ b/src/dynarmic/backend/arm64/emit_arm64_memory.cpp
 @@ -500,6 +500,15 @@ CodePtr EmitMemoryStr(oaknut::CodeGenerator& code, int value_idx, oaknut::XReg X
      return fastmem_location;
  }
-
+ 
 +static bool HasGuardedWordPage(const EmitContext& ctx, const IR::Inst* inst) {
 +    if (!ctx.guarded_words) {
 +        return false;
@@ -949,9 +950,9 @@ index 0745efe0b9574dca8d739441954983bf14c4264c..afbc11ba5009eff9b0764fa7b8ac7432
  void InlinePageTableEmitReadMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
      auto args = ctx.reg_alloc.GetArgumentInfo(inst);
 @@ -518,8 +527,13 @@ void InlinePageTableEmitReadMemory(oaknut::CodeGenerator& code, EmitContext& ctx
-
+ 
      SharedLabel fallback = GenSharedLabel(), end = GenSharedLabel();
-
+ 
 -    const auto [Xbase, Xoffset] = InlinePageTableEmitVAddrLookup<bitsize>(code, ctx, Xaddr, fallback);
 -    EmitMemoryLdr<bitsize>(code, Rvalue->index(), Xbase, Xoffset, ordered);
 +    if (bitsize == 32 && !ordered && HasGuardedWordPage(ctx, inst)) {
@@ -961,7 +962,7 @@ index 0745efe0b9574dca8d739441954983bf14c4264c..afbc11ba5009eff9b0764fa7b8ac7432
 +        const auto [Xbase, Xoffset] = InlinePageTableEmitVAddrLookup<bitsize>(code, ctx, Xaddr, fallback);
 +        EmitMemoryLdr<bitsize>(code, Rvalue->index(), Xbase, Xoffset, ordered);
 +    }
-
+ 
      ctx.deferred_emits.emplace_back([&code, &ctx, inst, Xaddr = *Xaddr, Rvalue = *Rvalue, ordered, fallback, end] {
          code.l(*fallback);
 @@ -574,8 +588,13 @@ void InlinePageTableEmitWriteMemory(oaknut::CodeGenerator& code, EmitContext& ct
@@ -977,12 +978,12 @@ index 0745efe0b9574dca8d739441954983bf14c4264c..afbc11ba5009eff9b0764fa7b8ac7432
 +        const auto [Xbase, Xoffset] = InlinePageTableEmitVAddrLookup<bitsize>(code, ctx, Xaddr, fallback, true, release_for_watch);
 +        EmitMemoryStr<bitsize>(code, Rvalue->index(), Xbase, Xoffset, ordered || release_for_watch);
 +    }
-
+ 
      if (ctx.conf.page_table_watch_revision != 0) {
          const auto observed = GenSharedLabel();
 @@ -733,6 +752,13 @@ void FastmemEmitWriteMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::I
      RegAlloc::Realize(Xaddr, Rvalue);
-
+ 
      SharedLabel fallback = GenSharedLabel(), end = GenSharedLabel();
 +    if (ctx.conf.state_observe_stores_offset != 0) {
 +        code.LDRB(Wscratch0, Xstate, ctx.conf.state_observe_stores_offset);
@@ -991,7 +992,7 @@ index 0745efe0b9574dca8d739441954983bf14c4264c..afbc11ba5009eff9b0764fa7b8ac7432
 +        code.LDRB(Wscratch0, Xscratch0);
 +        code.CBNZ(Wscratch0, *fallback);
 +    }
-
+ 
      const auto [Xbase, Xoffset] = FastmemEmitVAddrLookup<bitsize>(code, ctx, Xaddr, fallback);
      const auto fastmem_location = EmitMemoryStr<bitsize>(code, Rvalue->index(), Xbase, Xoffset, ordered, ShouldExt32(ctx));
 diff --git a/src/dynarmic/backend/arm64/emit_context.h b/src/dynarmic/backend/arm64/emit_context.h
@@ -1000,10 +1001,10 @@ index 6bfc6f3cae09dcc4e723be7bc1156115015159e3..d5898aa958ff867c957c9ac80d73733a
 +++ b/src/dynarmic/backend/arm64/emit_context.h
 @@ -41,6 +41,7 @@ struct EmitContext {
      FastmemManager& fastmem;
-
+ 
      std::vector<std::function<void()>> deferred_emits;
 +    bool guarded_words = false;
-
+ 
      FP::FPCR FPCR(bool fpcr_controlled = true) const {
          const FP::FPCR fpcr = conf.descriptor_to_fpcr(block.Location());
 diff --git a/src/dynarmic/backend/arm64/reg_alloc.cpp b/src/dynarmic/backend/arm64/reg_alloc.cpp
@@ -1021,7 +1022,7 @@ index b7c3ad3eee264102f7c0d2492470003bf838b807..cbf4e262ef1dbbbfcc52195676da4c95
 @@ -247,14 +248,6 @@ void RegAlloc::UpdateAllUses() {
      update(HostLoc::Kind::Spill);
  }
-
+ 
 -void RegAlloc::AssertAllUnlocked() const {
 -    const auto is_unlocked = [](const auto& i) { return !i.locked && !i.realized; };
 -    ASSERT(std::all_of(gprs.begin(), gprs.end(), is_unlocked));
@@ -1036,28 +1037,28 @@ index b7c3ad3eee264102f7c0d2492470003bf838b807..cbf4e262ef1dbbbfcc52195676da4c95
 @@ -445,19 +438,21 @@ template int RegAlloc::RealizeReadWriteImpl<HostLoc::Kind::Gpr>(const IR::Value&
  template int RegAlloc::RealizeReadWriteImpl<HostLoc::Kind::Fpr>(const IR::Value&, const IR::Inst*);
  template int RegAlloc::RealizeReadWriteImpl<HostLoc::Kind::Flags>(const IR::Value&, const IR::Inst*);
-
+ 
 -int RegAlloc::AllocateRegister(const std::array<HostLocInfo, 32>& regs, const std::vector<int>& order) const {
 +int RegAlloc::AllocateRegister(const std::array<HostLocInfo, 32>& regs, std::span<const int> order) const {
      const auto empty = std::find_if(order.begin(), order.end(), [&](int i) { return regs[i].IsCompletelyEmpty(); });
      if (empty != order.end()) {
          return *empty;
      }
-
+ 
 -    std::vector<int> candidates;
 -    std::copy_if(order.begin(), order.end(), std::back_inserter(candidates), [&](int i) { return regs[i].MaybeAllocatable(); });
 +    std::array<int, 32> candidates;
 +    const auto end = std::copy_if(order.begin(), order.end(), candidates.begin(), [&](int i) { return regs[i].MaybeAllocatable(); });
 +    const size_t count = static_cast<size_t>(end - candidates.begin());
 +    ASSERT(count != 0);
-
+ 
      // TODO: The candidate was chosen randomly before, and a LRU was
      // suggested as an improvement. However, using an incrementing index
      // seems to be close enough. Determine if an LRU is still needed.
 -    return candidates[alloc_candidate_index++ % candidates.size()];
 +    return candidates[alloc_candidate_index++ % count];
  }
-
+ 
  void RegAlloc::SpillGpr(int index) {
 diff --git a/src/dynarmic/backend/arm64/reg_alloc.h b/src/dynarmic/backend/arm64/reg_alloc.h
 index 58611e65bc2129bea09e39c2216bdbe1295cb1c6..522455ff0a1cc3dafc399cf3fcba594c48763da9 100644
@@ -1070,46 +1071,46 @@ index 58611e65bc2129bea09e39c2216bdbe1295cb1c6..522455ff0a1cc3dafc399cf3fcba594c
 +#include <span>
  #include <utility>
  #include <vector>
-
+ 
 @@ -154,7 +155,7 @@ class RegAlloc final {
  public:
      using ArgumentInfo = std::array<Argument, IR::max_arg_count>;
-
+ 
 -    explicit RegAlloc(oaknut::CodeGenerator& code, FpsrManager& fpsr_manager, std::vector<int> gpr_order, std::vector<int> fpr_order, size_t instruction_count)
 +    explicit RegAlloc(oaknut::CodeGenerator& code, FpsrManager& fpsr_manager, std::span<const int> gpr_order, std::span<const int> fpr_order, size_t instruction_count)
              : code{code}, fpsr_manager{fpsr_manager}, gpr_order{gpr_order}, fpr_order{fpr_order}, values(instruction_count + 1) {}
-
+ 
      ArgumentInfo GetArgumentInfo(IR::Inst* inst);
 @@ -289,7 +290,6 @@ public:
      }
-
+ 
      void UpdateAllUses();
 -    void AssertAllUnlocked() const;
      void AssertNoMoreUses() const;
-
+ 
      void EmitVerboseDebuggingOutput();
 @@ -308,7 +308,7 @@ private:
      template<HostLoc::Kind kind>
      int RealizeReadWriteImpl(const IR::Value& read_value, const IR::Inst* write_value);
-
+ 
 -    int AllocateRegister(const std::array<HostLocInfo, 32>& regs, const std::vector<int>& order) const;
 +    int AllocateRegister(const std::array<HostLocInfo, 32>& regs, std::span<const int> order) const;
      void SpillGpr(int index);
      void SpillFpr(int index);
      int FindFreeSpill() const;
 @@ -332,8 +332,8 @@ private:
-
+ 
      oaknut::CodeGenerator& code;
      FpsrManager& fpsr_manager;
 -    std::vector<int> gpr_order;
 -    std::vector<int> fpr_order;
 +    std::span<const int> gpr_order;
 +    std::span<const int> fpr_order;
-
+ 
      std::array<HostLocInfo, 32> gprs;
      std::array<HostLocInfo, 32> fprs;
 @@ -342,6 +342,8 @@ private:
-
+ 
      // The naming pass numbers all the instructions in this block from one.
      std::vector<ValueState> values;
 +    // A location enters this set when it gains a use or changes allocation
@@ -1128,7 +1129,7 @@ index 58611e65bc2129bea09e39c2216bdbe1295cb1c6..522455ff0a1cc3dafc399cf3fcba594c
 +        reg_alloc.QueueUseUpdate(*location);
      }
  }
-
+ 
 @@ -369,6 +374,10 @@ void RAReg<T>::Realize() {
      switch (rw) {
      case RWType::Read:
@@ -1141,13 +1142,13 @@ index 58611e65bc2129bea09e39c2216bdbe1295cb1c6..522455ff0a1cc3dafc399cf3fcba594c
      case RWType::Write:
          reg = T{reg_alloc.RealizeWriteImpl<kind>(write_value)};
 diff --git a/src/dynarmic/backend/x64/a32_emit_x64.cpp b/src/dynarmic/backend/x64/a32_emit_x64.cpp
-index c852ac05b01ee18cd8f0615883f030df05e1a17e..911989672c0620b8995fd9d28f641168877d325c 100644
+index c852ac05b01ee18cd8f0615883f030df05e1a17e..1b8d9e9fce3756351460060341d8bd77c256ca52 100644
 --- a/src/dynarmic/backend/x64/a32_emit_x64.cpp
 +++ b/src/dynarmic/backend/x64/a32_emit_x64.cpp
 @@ -17,6 +17,8 @@
  #include <mcl/scope_exit.hpp>
  #include <mcl/stdint.hpp>
-
+ 
 +#include "dynarmic/backend/a32_restoring_division.h"
 +#include "dynarmic/backend/a32_transfer_guard.h"
  #include "dynarmic/backend/x64/a32_jitstate.h"
@@ -1156,7 +1157,7 @@ index c852ac05b01ee18cd8f0615883f030df05e1a17e..911989672c0620b8995fd9d28f641168
 @@ -122,6 +124,11 @@ A32EmitX64::BlockDescriptor A32EmitX64::Emit(IR::Block& block) {
      code.align();
      const u8* const entrypoint = code.getCurr();
-
+ 
 +    if (const auto division = block.RestoringDivision()) {
 +        EmitRestoringDivision(ctx, *division);
 +    } else if (const auto counted_shift = block.CountedShift()) {
@@ -1164,11 +1165,11 @@ index c852ac05b01ee18cd8f0615883f030df05e1a17e..911989672c0620b8995fd9d28f641168
 +    }
      EmitCondPrelude(ctx);
      EmitCheckCycleBudget(ctx, block.CycleCount());
-
+ 
 @@ -174,7 +181,15 @@ A32EmitX64::BlockDescriptor A32EmitX64::Emit(IR::Block& block) {
      const A32::LocationDescriptor descriptor{block.Location()};
      const A32::LocationDescriptor end_location{block.EndLocation()};
-
+ 
 -    const auto range = boost::icl::discrete_interval<u32>::closed(descriptor.PC(), end_location.PC() - 1);
 +    // Also invalidate the fast entry if a word proved beyond this ordinary
 +    // block's end changes.
@@ -1180,7 +1181,7 @@ index c852ac05b01ee18cd8f0615883f030df05e1a17e..911989672c0620b8995fd9d28f641168
 +    }
 +    const auto range = boost::icl::discrete_interval<u32>::closed(descriptor.PC(), end_pc - 1);
      block_ranges.AddRange(range, descriptor);
-
+ 
      return RegisterBlock(descriptor, entrypoint, size);
 @@ -184,6 +199,7 @@ void A32EmitX64::ClearCache() {
      EmitX64::ClearCache();
@@ -1189,11 +1190,11 @@ index c852ac05b01ee18cd8f0615883f030df05e1a17e..911989672c0620b8995fd9d28f641168
 +    code.ClearDispatchCache();
      fastmem_patch_info.clear();
  }
-
+ 
 @@ -223,6 +239,69 @@ void A32EmitX64::EmitCondPrelude(const A32EmitContext& ctx) {
      code.L(pass);
  }
-
+ 
 +void A32EmitX64::EmitCountedShift(A32EmitContext& ctx, IR::A32CountedShift loop) {
 +    const auto cycles_remaining = qword[rsp + ABI_SHADOW_SPACE + offsetof(StackLayout, cycles_remaining)];
 +    const auto shifted = MJitStateReg(static_cast<A32::Reg>(loop.shifted));
@@ -1267,7 +1268,7 @@ index c852ac05b01ee18cd8f0615883f030df05e1a17e..911989672c0620b8995fd9d28f641168
 +        code.and_(result, 0b11);
          code.imul(result, result, 0x120);
          code.and_(result, 0x00000220);
-
+ 
 @@ -479,10 +559,11 @@ void A32EmitX64::EmitA32SetCpsr(A32EmitContext& ctx, IR::Inst* inst) {
      if (code.HasHostFeature(HostFeature::FastBMI2)) {
          // cpsr_et and cpsr_ge
@@ -1276,7 +1277,7 @@ index c852ac05b01ee18cd8f0615883f030df05e1a17e..911989672c0620b8995fd9d28f641168
 +        // This mask is 0x7FFF00F8, because we do not want the MSB to be sign extended to the upper dword.
          static_assert((A32::LocationDescriptor::FPSCR_MODE_MASK & ~0x7FFF0000) == 0);
 +        static_assert(A32::LocationDescriptor::TRANSLATION_CONTEXT_MASK == 0xF8);
-
+ 
 -        code.and_(qword[r15 + offsetof(A32JitState, upper_location_descriptor)], u32(0x7FFF0000));
 +        code.and_(qword[r15 + offsetof(A32JitState, upper_location_descriptor)], u32(0x7FFF00F8));
          code.mov(tmp, 0x000f0220);
@@ -1294,7 +1295,7 @@ index c852ac05b01ee18cd8f0615883f030df05e1a17e..911989672c0620b8995fd9d28f641168
 @@ -809,6 +890,63 @@ void A32EmitX64::EmitA32ExceptionRaised(A32EmitContext& ctx, IR::Inst* inst) {
      }
  }
-
+ 
 +void A32EmitX64::EmitCallHostFunction(A32EmitContext& ctx, IR::Inst* inst) {
 +    const u64 function = inst->GetArg(0).GetU64();
 +    const bool guarded = function == reinterpret_cast<u64>(&fujimod_dynarmic_guard_transfer) && conf.page_table && inst->GetArg(2).IsImmediate();
@@ -1356,7 +1357,7 @@ index c852ac05b01ee18cd8f0615883f030df05e1a17e..911989672c0620b8995fd9d28f641168
      return jit_state->Fpscr();
  }
 @@ -1311,6 +1449,7 @@ void A32EmitX64::EmitPatchMovRcx(CodePtr target_code_ptr) {
-
+ 
  void A32EmitX64::Unpatch(const IR::LocationDescriptor& location) {
      EmitX64::Unpatch(location);
 +    code.InvalidateDispatch(location.Value());
@@ -1364,16 +1365,16 @@ index c852ac05b01ee18cd8f0615883f030df05e1a17e..911989672c0620b8995fd9d28f641168
          code.DisableWriting();
          (*fast_dispatch_table_lookup)(location.Value()) = {};
 diff --git a/src/dynarmic/backend/x64/a32_emit_x64.h b/src/dynarmic/backend/x64/a32_emit_x64.h
-index 60391f2be972d364a782d7bb7136bc64aeb312e3..dc1f4477cf30ddca304cdc8ae4b5fc9611e24a95 100644
+index 60391f2be972d364a782d7bb7136bc64aeb312e3..d4b11d8e14d65fd797fe13a43b1b1ff4381e54fd 100644
 --- a/src/dynarmic/backend/x64/a32_emit_x64.h
 +++ b/src/dynarmic/backend/x64/a32_emit_x64.h
 @@ -61,6 +61,8 @@ protected:
-
+ 
      void EmitCheckCycleBudget(const A32EmitContext& ctx, size_t cycles);
      void EmitCondPrelude(const A32EmitContext& ctx);
 +    void EmitCountedShift(A32EmitContext& ctx, IR::A32CountedShift loop);
 +    void EmitRestoringDivision(A32EmitContext& ctx, IR::A32RestoringDivision division);
-
+ 
      struct FastDispatchEntry {
          u64 location_descriptor = 0xFFFF'FFFF'FFFF'FFFFull;
 @@ -78,7 +80,9 @@ protected:
@@ -1383,33 +1384,35 @@ index 60391f2be972d364a782d7bb7136bc64aeb312e3..dc1f4477cf30ddca304cdc8ae4b5fc96
 +    std::map<std::tuple<bool, int, int>, void (*)()> timed_read32_fallbacks;
      void GenFastmemFallbacks();
 +    void GenTimedRead32Fallback(bool ordered, int vaddr_idx, int value_idx);
-
+ 
      const void* terminal_handler_pop_rsb_hint;
      const void* terminal_handler_fast_dispatch_hint = nullptr;
 @@ -86,6 +90,7 @@ protected:
      void GenTerminalHandlers();
-
+ 
      // Microinstruction emitters
 +    void EmitCallHostFunction(A32EmitContext& ctx, IR::Inst* inst);
  #define OPCODE(...)
  #define A32OPC(name, type, ...) void EmitA32##name(A32EmitContext& ctx, IR::Inst* inst);
  #define A64OPC(...)
-@@ -112,6 +117,7 @@ protected:
-
+@@ -111,7 +116,9 @@ protected:
+     FakeCall FastmemCallback(u64 rip);
+ 
      // Memory access helpers
++    void EmitRecordAccessPosition(A32EmitContext& ctx, IR::Inst* inst);
      void EmitCheckMemoryAbort(A32EmitContext& ctx, IR::Inst* inst, Xbyak::Label* end = nullptr);
 +    bool EmitTimedReadCall(A32EmitContext& ctx, IR::Inst* inst, size_t bitsize, bool ordered, int vaddr_idx, int value_idx);
      template<std::size_t bitsize, auto callback>
      void EmitMemoryRead(A32EmitContext& ctx, IR::Inst* inst);
      template<std::size_t bitsize, auto callback>
 diff --git a/src/dynarmic/backend/x64/a32_emit_x64_memory.cpp b/src/dynarmic/backend/x64/a32_emit_x64_memory.cpp
-index f2919485bee4120d6cdfe94c8da4c2ba0f7d611e..4450a1fbfe2d31b3589c1e1f0b14a9ddc10148d2 100644
+index f2919485bee4120d6cdfe94c8da4c2ba0f7d611e..64cf4530f32564790dfe5fd5b2ab78a9dd046b6b 100644
 --- a/src/dynarmic/backend/x64/a32_emit_x64_memory.cpp
 +++ b/src/dynarmic/backend/x64/a32_emit_x64_memory.cpp
 @@ -3,6 +3,7 @@
   * SPDX-License-Identifier: 0BSD
   */
-
+ 
 +#include <algorithm>
  #include <array>
  #include <initializer_list>
@@ -1421,8 +1424,8 @@ index f2919485bee4120d6cdfe94c8da4c2ba0f7d611e..4450a1fbfe2d31b3589c1e1f0b14a9dd
 +#include "dynarmic/backend/x64/stack_layout.h"
  #include "dynarmic/common/x64_disassemble.h"
  #include "dynarmic/interface/exclusive_monitor.h"
-
-@@ -129,6 +131,141 @@ void A32EmitX64::GenFastmemFallbacks() {
+ 
+@@ -129,6 +131,181 @@ void A32EmitX64::GenFastmemFallbacks() {
              }
          }
      }
@@ -1544,46 +1547,83 @@ index f2919485bee4120d6cdfe94c8da4c2ba0f7d611e..4450a1fbfe2d31b3589c1e1f0b14a9dd
 +    PerfMapRegister(fn, code.getCurr(), "a32_timed_read32_fallback");
 +}
 +
++static std::optional<u32> A32AccessPrefix(const A32EmitContext& ctx, const IR::Inst* inst) {
++    const A32::LocationDescriptor start{ctx.Location()};
++    const A32::LocationDescriptor here{IR::LocationDescriptor{inst->GetArg(0).GetU64()}};
++    if (start.SingleStepping()) {
++        return std::nullopt;
++    }
++    if (!start.TFlag()) {
++        return (here.PC() - start.PC()) / 4;
++    }
++    if (here.PC() == start.PC()) {
++        return 0;
++    }
++    if (const auto prefix = ctx.block.ThumbAccessPrefix()) {
++        return static_cast<u32>(*prefix);
++    }
++    return std::nullopt;
++}
++
++void A32EmitX64::EmitRecordAccessPosition(A32EmitContext& ctx, IR::Inst* inst) {
++    if (!conf.record_access_position || !conf.enable_cycle_counting) {
++        return;
++    }
++    const A32::LocationDescriptor here{IR::LocationDescriptor{inst->GetArg(0).GetU64()}};
++    const auto prefix = A32AccessPrefix(ctx, inst);
++    code.push(rax);
++    if (!prefix) {
++        code.mov(rax, ~u64(0));
++    } else {
++        code.mov(rax, qword[rsp + 8 + ABI_SHADOW_SPACE + offsetof(StackLayout, cycles_remaining)]);
++        if (*prefix != 0) {
++            code.sub(rax, *prefix);
++        }
++    }
++    code.mov(qword[r15 + offsetof(A32JitState, access_ticks_remaining)], rax);
++    code.pop(rax);
++    code.mov(dword[r15 + offsetof(A32JitState, Reg) + sizeof(u32) * 15], here.PC());
++}
++
 +bool A32EmitX64::EmitTimedReadCall(A32EmitContext& ctx, IR::Inst* inst, size_t bitsize, bool ordered, int vaddr_idx, int value_idx) {
 +    if (bitsize != 32 || !conf.enable_cycle_counting) {
 +        return false;
 +    }
 +    ASSERT(vaddr_idx != value_idx);
 +    // Cycles are added at block end. Pass the ticks remaining at this access,
-+    // as EmitCheckMemoryAbort charges them; a Thumb prefix has no fixed width.
-+    const A32::LocationDescriptor start{ctx.Location()};
-+    const A32::LocationDescriptor here{IR::LocationDescriptor{inst->GetArg(0).GetU64()}};
-+    const u32 prefix = start.SingleStepping() || start.TFlag() ? 0 : (here.PC() - start.PC()) / 4;
++    // as EmitCheckMemoryAbort charges them.
++    const auto prefix = A32AccessPrefix(ctx, inst);
++    if (!prefix && !A32::LocationDescriptor{ctx.Location()}.SingleStepping()) {
++        return false;
++    }
++    const u32 elapsed = prefix.value_or(0);
 +    const Xbyak::Reg64 ticks{value_idx};
 +    code.mov(ticks, qword[rsp + ABI_SHADOW_SPACE + offsetof(StackLayout, cycles_remaining)]);
-+    if (prefix != 0) {
-+        code.sub(ticks, prefix);
++    if (elapsed != 0) {
++        code.sub(ticks, elapsed);
 +    }
 +    code.call(timed_read32_fallbacks.at(std::make_tuple(ordered, vaddr_idx, value_idx)));
 +    return true;
  }
-
+ 
  #define Axx A32
-@@ -251,6 +388,15 @@ void A32EmitX64::EmitCheckMemoryAbort(A32EmitContext& ctx, IR::Inst* inst, Xbyak
+@@ -251,6 +428,11 @@ void A32EmitX64::EmitCheckMemoryAbort(A32EmitContext& ctx, IR::Inst* inst, Xbyak
          code.jz(skip, code.T_NEAR);
      }
      EmitSetUpperLocationDescriptor(current_location, ctx.Location());
 +    // Cycles are added at block end. Charge the instructions retired before
-+    // this access; a Thumb prefix has no fixed width.
-+    const A32::LocationDescriptor start{ctx.Location()};
-+    if (conf.enable_cycle_counting && !start.SingleStepping() && !start.TFlag()) {
-+        const auto prefix = (current_location.PC() - start.PC()) / 4;
-+        if (prefix != 0) {
-+            code.sub(qword[rsp + ABI_SHADOW_SPACE + offsetof(StackLayout, cycles_remaining)], static_cast<u32>(prefix));
-+        }
++    // this access.
++    if (const auto prefix = A32AccessPrefix(ctx, inst).value_or(0); conf.enable_cycle_counting && prefix != 0) {
++        code.sub(qword[rsp + ABI_SHADOW_SPACE + offsetof(StackLayout, cycles_remaining)], prefix);
 +    }
      code.mov(dword[r15 + offsetof(A32JitState, Reg) + sizeof(u32) * 15], current_location.PC());
      code.ForceReturnFromRunCode();
      code.L(skip);
 diff --git a/src/dynarmic/backend/x64/a32_interface.cpp b/src/dynarmic/backend/x64/a32_interface.cpp
+index d690aadade81594ccfa87c4ac515365cce7fe190..e843077227b7dd0c4b7b8241a8abde5715ec012a 100644
 --- a/src/dynarmic/backend/x64/a32_interface.cpp
 +++ b/src/dynarmic/backend/x64/a32_interface.cpp
-@@ -38,6 +38,13 @@
+@@ -38,6 +38,13 @@ static RunCodeCallbacks GenRunCodeCallbacks(A32::UserCallbacks* cb, CodePtr (*Lo
          std::make_unique<ArgCallback>(Devirtualize<&A32::UserCallbacks::AddTicks>(cb)),
          std::make_unique<ArgCallback>(Devirtualize<&A32::UserCallbacks::GetTicksRemaining>(cb)),
          conf.enable_cycle_counting,
@@ -1597,7 +1637,7 @@ diff --git a/src/dynarmic/backend/x64/a32_interface.cpp b/src/dynarmic/backend/x
      };
  }
  
-@@ -126,7 +133,9 @@
+@@ -126,7 +133,9 @@ struct Jit::Impl {
  
      void Reset() {
          ASSERT(!jit_interface->is_executing);
@@ -1607,7 +1647,7 @@ diff --git a/src/dynarmic/backend/x64/a32_interface.cpp b/src/dynarmic/backend/x
      }
  
      void HaltExecution(HaltReason hr) {
-@@ -141,6 +150,14 @@
+@@ -141,6 +150,18 @@ struct Jit::Impl {
          jit_state.exclusive_state = 0;
      }
  
@@ -1619,23 +1659,27 @@ diff --git a/src/dynarmic/backend/x64/a32_interface.cpp b/src/dynarmic/backend/x
 +        jit_state.store_guard = guard ? guard : &A32JitState::no_store_guard;
 +    }
 +
++    std::uint64_t AccessTicksRemaining() const {
++        return jit_state.access_ticks_remaining;
++    }
++
      std::array<u32, 16>& Regs() {
          return jit_state.Reg;
      }
-@@ -163,6 +180,12 @@
- 
-     void SetCpsr(u32 value) {
+@@ -165,6 +186,12 @@ struct Jit::Impl {
          return jit_state.SetCpsr(value);
-+    }
-+
+     }
+ 
 +    void SetTranslationContext(std::uint32_t value) {
 +        const auto mask = A32::LocationDescriptor::TRANSLATION_CONTEXT_MASK;
 +        jit_state.upper_location_descriptor =
 +            (jit_state.upper_location_descriptor & ~mask) | ((value << 3) & mask);
-     }
- 
++    }
++
      u32 Fpscr() const {
-@@ -216,14 +239,19 @@
+         return jit_state.Fpscr();
+     }
+@@ -216,14 +243,19 @@ private:
          IR::Block ir_block = A32::Translate(A32::LocationDescriptor{descriptor}, conf.callbacks, {conf.arch_version, conf.define_unpredictable_behaviour, conf.hook_hint_instructions});
          Optimization::PolyfillPass(ir_block, polyfill_options);
          Optimization::NamingPass(ir_block);
@@ -1659,7 +1703,7 @@ diff --git a/src/dynarmic/backend/x64/a32_interface.cpp b/src/dynarmic/backend/x
          }
          Optimization::IdentityRemovalPass(ir_block);
          Optimization::VerificationPass(ir_block);
-@@ -324,6 +352,10 @@
+@@ -324,6 +356,10 @@ void Jit::SetCpsr(std::uint32_t value) {
      impl->SetCpsr(value);
  }
  
@@ -1670,7 +1714,7 @@ diff --git a/src/dynarmic/backend/x64/a32_interface.cpp b/src/dynarmic/backend/x
  std::uint32_t Jit::Fpscr() const {
      return impl->Fpscr();
  }
-@@ -332,6 +364,14 @@
+@@ -332,6 +368,18 @@ void Jit::SetFpscr(std::uint32_t value) {
      impl->SetFpscr(value);
  }
  
@@ -1680,6 +1724,10 @@ diff --git a/src/dynarmic/backend/x64/a32_interface.cpp b/src/dynarmic/backend/x
 +
 +void Jit::SetStoreGuard(const volatile std::uint8_t* guard) {
 +    impl->SetStoreGuard(guard);
++}
++
++std::uint64_t Jit::AccessTicksRemaining() const {
++    return impl->AccessTicksRemaining();
 +}
 +
  void Jit::ClearExclusiveState() {
@@ -1692,36 +1740,39 @@ index 2e201c1cc46d17951741ff2cfbcfdeac6041c6f2..ae50e39bdf54c0b0b5d5cbac907a0197
 @@ -86,7 +86,7 @@ void A32JitState::SetCpsr(u32 cpsr) {
      cpsr_ge |= mcl::bit::get_bit<17>(cpsr) ? 0x0000FF00 : 0;
      cpsr_ge |= mcl::bit::get_bit<16>(cpsr) ? 0x000000FF : 0;
-
+ 
 -    upper_location_descriptor &= 0xFFFF0000;
 +    upper_location_descriptor &= 0xFFFF0000 | A32::LocationDescriptor::TRANSLATION_CONTEXT_MASK;
      // E flag, T flag
      upper_location_descriptor |= mcl::bit::get_bit<9>(cpsr) ? 2 : 0;
      upper_location_descriptor |= mcl::bit::get_bit<5>(cpsr) ? 1 : 0;
 diff --git a/src/dynarmic/backend/x64/a32_jitstate.h b/src/dynarmic/backend/x64/a32_jitstate.h
-index cc13abf8e294d50c9bf880bda89d116ee7a67e31..44e5c986ee534188159c55896d2ec3838a06ac79 100644
+index cc13abf8e294d50c9bf880bda89d116ee7a67e31..bc77998a288f47b15d644c4d5476ff843b50e889 100644
 --- a/src/dynarmic/backend/x64/a32_jitstate.h
 +++ b/src/dynarmic/backend/x64/a32_jitstate.h
-@@ -44,6 +44,12 @@ struct A32JitState {
-
+@@ -44,6 +44,13 @@ struct A32JitState {
+ 
      // Exclusive state
      u32 exclusive_state = 0;
 +    u8 observe_stores = 0;
 +    /// A second store guard the embedder may share with other threads.
 +    /// Native stores take the fallback while either guard is nonzero.
 +    const volatile u8* store_guard = &no_store_guard;
++    u64 access_ticks_remaining = ~u64(0);
 +
 +    static constexpr u8 no_store_guard = 0;
-
+ 
      static constexpr size_t RSBSize = 8;  // MUST be a power of 2.
      static constexpr size_t RSBPtrMask = RSBSize - 1;
 diff --git a/src/dynarmic/backend/x64/a64_emit_x64.h b/src/dynarmic/backend/x64/a64_emit_x64.h
-index ed493155129d27bd9fd501f91480baa1b8700c94..a22b95a0142a89fc46e93009543010b4c88020b6 100644
+index ed493155129d27bd9fd501f91480baa1b8700c94..33600c063f6fdcd88e1829e0d0fc8026461349f4 100644
 --- a/src/dynarmic/backend/x64/a64_emit_x64.h
 +++ b/src/dynarmic/backend/x64/a64_emit_x64.h
-@@ -109,6 +109,7 @@ protected:
-
+@@ -108,7 +108,9 @@ protected:
+     FakeCall FastmemCallback(u64 rip);
+ 
      // Memory access helpers
++    void EmitRecordAccessPosition(A64EmitContext&, IR::Inst*) {}
      void EmitCheckMemoryAbort(A64EmitContext& ctx, IR::Inst* inst, Xbyak::Label* end = nullptr);
 +    bool EmitTimedReadCall(A64EmitContext&, IR::Inst*, size_t, bool, int, int) { return false; }
      template<std::size_t bitsize, auto callback>
@@ -1741,11 +1792,11 @@ index 22d9868fc5eb0aab556ad071bcdc3c34850002f2..78a1c55b9d513e286ffa62482abbd865
 +    }
      GenRunCode(rcp);
  }
-
+ 
 @@ -262,6 +266,84 @@ void BlockOfCode::ClearCache() {
      SetCodePtr(code_begin);
  }
-
+ 
 +void BlockOfCode::ClearDispatchCache() {
 +    if (dispatch_cache) {
 +        dispatch_cache->fill({});
@@ -1830,7 +1881,7 @@ index 22d9868fc5eb0aab556ad071bcdc3c34850002f2..78a1c55b9d513e286ffa62482abbd865
 @@ -308,6 +390,15 @@ void BlockOfCode::ForceReturnFromRunCode(bool mxcsr_already_exited) {
  void BlockOfCode::GenRunCode(std::function<void(BlockOfCode&)> rcp) {
      Xbyak::Label return_to_caller, return_to_caller_mxcsr_already_exited;
-
+ 
 +    // Entering guest code from the run and step entries and the
 +    // dispatcher, and returning to the caller, switch MXCSR only when it
 +    // changes (see SwitchMxcsrIfChanged). EAX is free at each. The
@@ -1842,28 +1893,28 @@ index 22d9868fc5eb0aab556ad071bcdc3c34850002f2..78a1c55b9d513e286ffa62482abbd865
 +
      align();
      run_code = getCurr<RunCodeFuncType>();
-
+ 
 @@ -331,7 +422,7 @@ void BlockOfCode::GenRunCode(std::function<void(BlockOfCode&)> rcp) {
      cmp(dword[r15 + jsi.offsetof_halt_reason], 0);
      jne(return_to_caller_mxcsr_already_exited, T_NEAR);
-
+ 
 -    SwitchMxcsrOnEntry();
 +    switch_mxcsr(true);
      jmp(rbx);
-
+ 
      align();
 @@ -353,7 +444,7 @@ void BlockOfCode::GenRunCode(std::function<void(BlockOfCode&)> rcp) {
      lock();
      or_(dword[r15 + jsi.offsetof_halt_reason], static_cast<u32>(HaltReason::Step));
-
+ 
 -    SwitchMxcsrOnEntry();
 +    switch_mxcsr(true);
      jmp(ABI_PARAM2);
-
+ 
      // Dispatcher loop
 @@ -362,32 +453,29 @@ void BlockOfCode::GenRunCode(std::function<void(BlockOfCode&)> rcp) {
      return_from_run_code[0] = getCurr<const void*>();
-
+ 
      cmp(dword[r15 + jsi.offsetof_halt_reason], 0);
 -    jne(return_to_caller);
 +    jne(return_to_caller, T_NEAR);
@@ -1875,10 +1926,10 @@ index 22d9868fc5eb0aab556ad071bcdc3c34850002f2..78a1c55b9d513e286ffa62482abbd865
 -    cb.LookupBlock->EmitCall(*this);
 -    jmp(ABI_RETURN);
 +    EmitDispatch(false);
-
+ 
      align();
      return_from_run_code[MXCSR_ALREADY_EXITED] = getCurr<const void*>();
-
+ 
      cmp(dword[r15 + jsi.offsetof_halt_reason], 0);
 -    jne(return_to_caller_mxcsr_already_exited);
 +    jne(return_to_caller_mxcsr_already_exited, T_NEAR);
@@ -1891,20 +1942,20 @@ index 22d9868fc5eb0aab556ad071bcdc3c34850002f2..78a1c55b9d513e286ffa62482abbd865
 -    cb.LookupBlock->EmitCall(*this);
 -    jmp(ABI_RETURN);
 +    EmitDispatch(true);
-
+ 
      align();
      return_from_run_code[FORCE_RETURN] = getCurr<const void*>();
      L(return_to_caller);
-
+ 
 -    SwitchMxcsrOnExit();
 +    switch_mxcsr(false);
      // fallthrough
-
+ 
      return_from_run_code[MXCSR_ALREADY_EXITED | FORCE_RETURN] = getCurr<const void*>();
 @@ -410,6 +498,20 @@ void BlockOfCode::GenRunCode(std::function<void(BlockOfCode&)> rcp) {
      PerfMapRegister(run_code, getCurr(), "dynarmic_dispatcher");
  }
-
+ 
 +void BlockOfCode::SwitchMxcsrIfChanged(bool entry, Xbyak::Reg32 scratch) {
 +    // Loading MXCSR is slow, so it is skipped when MXCSR already holds the
 +    // value to load.
@@ -1924,14 +1975,14 @@ index 22d9868fc5eb0aab556ad071bcdc3c34850002f2..78a1c55b9d513e286ffa62482abbd865
      ldmxcsr(dword[r15 + jsi.offsetof_guest_MXCSR]);
 @@ -446,7 +548,10 @@ void BlockOfCode::UpdateTicks() {
  }
-
+ 
  void BlockOfCode::LookupBlock() {
 +    // Host code runs under the host MXCSR (see the dispatcher loop).
 +    SwitchMxcsrIfChanged(false, eax);
      cb.LookupBlock->EmitCall(*this);
 +    SwitchMxcsrIfChanged(true, ecx);
  }
-
+ 
  void BlockOfCode::LoadRequiredFlagsForCondFromRax(IR::Cond cond) {
 diff --git a/src/dynarmic/backend/x64/block_of_code.h b/src/dynarmic/backend/x64/block_of_code.h
 index 3f7573af25b94a7ea767341e9b720d535cd55fb8..4415984460aa30bc2050186d16a9d4fe9017d9b8 100644
@@ -1946,7 +1997,7 @@ index 3f7573af25b94a7ea767341e9b720d535cd55fb8..4415984460aa30bc2050186d16a9d4fe
 +    /// blocks it looked up.
 +    std::function<void(BlockOfCode&)> EmitLocationDescriptor = {};
  };
-
+ 
  class BlockOfCode final : public Xbyak::CodeGenerator {
 @@ -74,10 +78,15 @@ public:
      /// Code emitter: Updates cycles remaining my calling cb.AddTicks and cb.GetTicksRemaining
@@ -1956,7 +2007,7 @@ index 3f7573af25b94a7ea767341e9b720d535cd55fb8..4415984460aa30bc2050186d16a9d4fe
 +    /// Code emitter: Performs a block lookup based on current state, under the host MXCSR
      /// @note this clobbers ABI caller-save registers
      void LookupBlock();
-
+ 
 +    /// Forgets every block the dispatcher remembered.
 +    void ClearDispatchCache();
 +    /// Forgets the block the dispatcher remembered for this location.
@@ -1964,7 +2015,7 @@ index 3f7573af25b94a7ea767341e9b720d535cd55fb8..4415984460aa30bc2050186d16a9d4fe
 +
      /// Code emitter: Load required flags for conditional cond from rax into host rflags
      void LoadRequiredFlagsForCondFromRax(IR::Cond cond);
-
+ 
 @@ -198,6 +207,18 @@ private:
      static constexpr size_t FORCE_RETURN = 1 << 1;
      std::array<const void*, 4> return_from_run_code;
@@ -1981,7 +2032,7 @@ index 3f7573af25b94a7ea767341e9b720d535cd55fb8..4415984460aa30bc2050186d16a9d4fe
 +    std::unique_ptr<std::array<DispatchEntry, dispatch_entries>> dispatch_cache;
 +    /// Code emitter: Jumps to the block for the current state, entered under the guest MXCSR or, if mxcsr_already_exited, the host MXCSR
 +    void EmitDispatch(bool mxcsr_already_exited);
-
+ 
      const HostFeature host_features;
  };
 diff --git a/src/dynarmic/backend/x64/emit_x64.h b/src/dynarmic/backend/x64/emit_x64.h
@@ -1991,7 +2042,7 @@ index 5a46f04ee6f81ce6528af0bb43fc92c88c4fe913..99232c52eb3327bbd80f2806f4f7e8b3
 @@ -71,6 +71,19 @@ inline SharedLabel GenSharedLabel() {
      return std::make_shared<Xbyak::Label>();
  }
-
+ 
 +// Descriptors keep the guest PC in their low bits, so the identity hash of
 +// std::hash leaves most power-of-two buckets unused and clusters a PC's
 +// descriptors. Mix the bits instead.
@@ -2017,7 +2068,7 @@ index 5a46f04ee6f81ce6528af0bb43fc92c88c4fe913..99232c52eb3327bbd80f2806f4f7e8b3
 +    tsl::robin_map<IR::LocationDescriptor, BlockDescriptor, DescriptorHash> block_descriptors;
 +    tsl::robin_map<IR::LocationDescriptor, PatchInformation, DescriptorHash> patch_information;
  };
-
+ 
  }  // namespace Dynarmic::Backend::X64
 diff --git a/src/dynarmic/backend/x64/emit_x64_data_processing.cpp b/src/dynarmic/backend/x64/emit_x64_data_processing.cpp
 index 98197c2db300a138d72d1409c5269c2a40c30ba2..6e2c7deb505acc373349187081207b69b8f0796b 100644
@@ -2026,27 +2077,27 @@ index 98197c2db300a138d72d1409c5269c2a40c30ba2..6e2c7deb505acc373349187081207b69
 @@ -134,13 +134,17 @@ void EmitX64::EmitTestBit(EmitContext& ctx, IR::Inst* inst) {
      ctx.reg_alloc.DefineValue(inst, result);
  }
-
+ 
 -static void EmitConditionalSelect(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst, int bitsize) {
 +static void EmitConditionalSelect(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst, int bitsize, bool explicit_flags = false) {
      auto args = ctx.reg_alloc.GetArgumentInfo(inst);
      const Xbyak::Reg32 nzcv = ctx.reg_alloc.ScratchGpr(HostLoc::RAX).cvt32();
      const Xbyak::Reg then_ = ctx.reg_alloc.UseGpr(args[1]).changeBit(bitsize);
      const Xbyak::Reg else_ = ctx.reg_alloc.UseScratchGpr(args[2]).changeBit(bitsize);
-
+ 
 -    code.mov(nzcv, dword[r15 + code.GetJitStateInfo().offsetof_cpsr_nzcv]);
 +    if (explicit_flags) {
 +        code.mov(nzcv, ctx.reg_alloc.UseGpr(args[3]).cvt32());
 +    } else {
 +        code.mov(nzcv, dword[r15 + code.GetJitStateInfo().offsetof_cpsr_nzcv]);
 +    }
-
+ 
      code.LoadRequiredFlagsForCondFromRax(args[0].GetImmediateCond());
-
+ 
 @@ -202,6 +206,10 @@ void EmitX64::EmitConditionalSelect32(EmitContext& ctx, IR::Inst* inst) {
      EmitConditionalSelect(code, ctx, inst, 32);
  }
-
+ 
 +void EmitX64::EmitConditionalSelect32WithNZCV(EmitContext& ctx, IR::Inst* inst) {
 +    EmitConditionalSelect(code, ctx, inst, 32, true);
 +}
@@ -2055,52 +2106,58 @@ index 98197c2db300a138d72d1409c5269c2a40c30ba2..6e2c7deb505acc373349187081207b69
      EmitConditionalSelect(code, ctx, inst, 64);
  }
 diff --git a/src/dynarmic/backend/x64/emit_x64_memory.cpp.inc b/src/dynarmic/backend/x64/emit_x64_memory.cpp.inc
-index 272b896ae30773ed2b90a68ea1b627f4e46860ed..761fd8a76aa62ef0e8a94795232cacb76a8fc530 100644
+index 272b896ae30773ed2b90a68ea1b627f4e46860ed..ee5e14f40f4d4efc423a9ded27dc7a54058a0806 100644
 --- a/src/dynarmic/backend/x64/emit_x64_memory.cpp.inc
 +++ b/src/dynarmic/backend/x64/emit_x64_memory.cpp.inc
-@@ -119,12 +119,14 @@ void AxxEmitX64::EmitMemoryRead(AxxEmitContext& ctx, IR::Inst* inst) {
+@@ -119,12 +119,15 @@ void AxxEmitX64::EmitMemoryRead(AxxEmitContext& ctx, IR::Inst* inst) {
      } else {
          // Use page table
          ASSERT(conf.page_table);
 -        const auto src_ptr = EmitVAddrLookup(code, ctx, bitsize, *abort, vaddr);
 +        const auto src_ptr = EmitVAddrLookup(code, ctx, bitsize, *abort, vaddr, false);
          EmitReadMemoryMov<bitsize>(code, value_idx, src_ptr, ordered);
-
+ 
          ctx.deferred_emits.emplace_back([=, this, &ctx] {
              code.L(*abort);
 -            code.call(wrapped_fn);
++            EmitRecordAccessPosition(ctx, inst);
 +            if (!EmitTimedReadCall(ctx, inst, bitsize, ordered, vaddr.getIdx(), value_idx)) {
 +                code.call(wrapped_fn);
 +            }
              EmitCheckMemoryAbort(ctx, inst, end.get());
              code.jmp(*end, code.T_NEAR);
          });
-@@ -206,7 +208,7 @@ void AxxEmitX64::EmitMemoryWrite(AxxEmitContext& ctx, IR::Inst* inst) {
+@@ -206,11 +209,12 @@ void AxxEmitX64::EmitMemoryWrite(AxxEmitContext& ctx, IR::Inst* inst) {
      } else {
          // Use page table
          ASSERT(conf.page_table);
 -        const auto dest_ptr = EmitVAddrLookup(code, ctx, bitsize, *abort, vaddr);
 +        const auto dest_ptr = EmitVAddrLookup(code, ctx, bitsize, *abort, vaddr, true);
          EmitWriteMemoryMov<bitsize>(code, dest_ptr, value_idx, ordered);
-
+ 
          ctx.deferred_emits.emplace_back([=, this, &ctx] {
+             code.L(*abort);
++            EmitRecordAccessPosition(ctx, inst);
+             code.call(wrapped_fn);
+             EmitCheckMemoryAbort(ctx, inst, end.get());
+             code.jmp(*end, code.T_NEAR);
 diff --git a/src/dynarmic/backend/x64/emit_x64_memory.h b/src/dynarmic/backend/x64/emit_x64_memory.h
 index c99980d617d5200bcb818a5379f88c112ef31d09..992e6f4346a0c6bb31bf7573ee6399a0c581e75c 100644
 --- a/src/dynarmic/backend/x64/emit_x64_memory.h
 +++ b/src/dynarmic/backend/x64/emit_x64_memory.h
 @@ -69,13 +69,21 @@ void EmitDetectMisalignedVAddr(BlockOfCode& code, EmitContext& ctx, size_t bitsi
  }
-
+ 
  template<typename EmitContext>
 -Xbyak::RegExp EmitVAddrLookup(BlockOfCode& code, EmitContext& ctx, size_t bitsize, Xbyak::Label& abort, Xbyak::Reg64 vaddr);
 +Xbyak::RegExp EmitVAddrLookup(BlockOfCode& code, EmitContext& ctx, size_t bitsize, Xbyak::Label& abort, Xbyak::Reg64 vaddr, bool write);
-
+ 
  template<>
 -[[maybe_unused]] Xbyak::RegExp EmitVAddrLookup<A32EmitContext>(BlockOfCode& code, A32EmitContext& ctx, size_t bitsize, Xbyak::Label& abort, Xbyak::Reg64 vaddr) {
 +[[maybe_unused]] Xbyak::RegExp EmitVAddrLookup<A32EmitContext>(BlockOfCode& code, A32EmitContext& ctx, size_t bitsize, Xbyak::Label& abort, Xbyak::Reg64 vaddr, bool write) {
      const Xbyak::Reg64 page = ctx.reg_alloc.ScratchGpr();
      const Xbyak::Reg32 tmp = ctx.conf.absolute_offset_page_table ? page.cvt32() : ctx.reg_alloc.ScratchGpr().cvt32();
-
+ 
 +    if (write && ctx.conf.guard_native_writes) {
 +        code.cmp(code.byte[r15 + offsetof(A32JitState, observe_stores)], 0);
 +        code.jne(abort, code.T_NEAR);
@@ -2110,11 +2167,11 @@ index c99980d617d5200bcb818a5379f88c112ef31d09..992e6f4346a0c6bb31bf7573ee6399a0
 +    }
 +
      EmitDetectMisalignedVAddr(code, ctx, bitsize, abort, vaddr, tmp.cvt64());
-
+ 
      // TODO: This code assumes vaddr has been zext from 32-bits to 64-bits.
 @@ -84,6 +92,11 @@ template<>
      code.shr(tmp, static_cast<int>(page_bits));
-
+ 
      code.mov(page, qword[r14 + tmp.cvt64() * sizeof(void*)]);
 +    if (write && ctx.conf.page_table_pointer_mask_bits == 1) {
 +        // Read-only pages carry bit 0.
@@ -2126,19 +2183,19 @@ index c99980d617d5200bcb818a5379f88c112ef31d09..992e6f4346a0c6bb31bf7573ee6399a0
      } else {
 @@ -99,7 +112,7 @@ template<>
  }
-
+ 
  template<>
 -[[maybe_unused]] Xbyak::RegExp EmitVAddrLookup<A64EmitContext>(BlockOfCode& code, A64EmitContext& ctx, size_t bitsize, Xbyak::Label& abort, Xbyak::Reg64 vaddr) {
 +[[maybe_unused]] Xbyak::RegExp EmitVAddrLookup<A64EmitContext>(BlockOfCode& code, A64EmitContext& ctx, size_t bitsize, Xbyak::Label& abort, Xbyak::Reg64 vaddr, bool) {
      const size_t valid_page_index_bits = ctx.conf.page_table_address_space_bits - page_bits;
      const size_t unused_top_bits = 64 - ctx.conf.page_table_address_space_bits;
-
+ 
 diff --git a/src/dynarmic/frontend/A32/decoder/asimd.h b/src/dynarmic/frontend/A32/decoder/asimd.h
 index cfcd28c6e68f8f1f1610efaa48c61fda123d9c31..5da4e5d8acf5f251e4319e27c55ebc7012e1985f 100644
 --- a/src/dynarmic/frontend/A32/decoder/asimd.h
 +++ b/src/dynarmic/frontend/A32/decoder/asimd.h
 @@ -67,6 +67,19 @@ std::vector<ASIMDMatcher<V>> GetASIMDDecodeTable() {
-
+ 
  template<typename V>
  std::optional<std::reference_wrapper<const ASIMDMatcher<V>>> DecodeASIMD(u32 instruction) {
 +    // Skip the matcher scan when the opcode violates a fixed bit shared by
@@ -2155,14 +2212,14 @@ index cfcd28c6e68f8f1f1610efaa48c61fda123d9c31..5da4e5d8acf5f251e4319e27c55ebc70
 +    }
 +
      static const auto table = GetASIMDDecodeTable<V>();
-
+ 
      const auto matches_instruction = [instruction](const auto& matcher) { return matcher.Matches(instruction); };
 diff --git a/src/dynarmic/frontend/A32/decoder/vfp.h b/src/dynarmic/frontend/A32/decoder/vfp.h
 index f79a859bf7aa1922e955f9cac0eb75d49e52234b..40732a8f141938a178b387b944af23f69794ac03 100644
 --- a/src/dynarmic/frontend/A32/decoder/vfp.h
 +++ b/src/dynarmic/frontend/A32/decoder/vfp.h
 @@ -22,6 +22,19 @@ using VFPMatcher = Decoder::Matcher<Visitor, u32>;
-
+ 
  template<typename V>
  std::optional<std::reference_wrapper<const VFPMatcher<V>>> DecodeVFP(u32 instruction) {
 +    // Skip the matcher scan when the opcode violates a fixed bit shared by
@@ -2179,14 +2236,14 @@ index f79a859bf7aa1922e955f9cac0eb75d49e52234b..40732a8f141938a178b387b944af23f6
 +    }
 +
      using Table = std::vector<VFPMatcher<V>>;
-
+ 
      static const struct Tables {
 diff --git a/src/dynarmic/frontend/A32/translate/impl/a32_branch.cpp b/src/dynarmic/frontend/A32/translate/impl/a32_branch.cpp
 index d87cfcfe827bbb7ebf11ebe70a633943b4e4770b..68e9af6ad049f4e2ecfe6f82c2582318b76fad1b 100644
 --- a/src/dynarmic/frontend/A32/translate/impl/a32_branch.cpp
 +++ b/src/dynarmic/frontend/A32/translate/impl/a32_branch.cpp
 @@ -11,12 +11,23 @@ namespace Dynarmic::A32 {
-
+ 
  // B <label>
  bool TranslatorVisitor::arm_B(Cond cond, Imm<24> imm24) {
 +    const u32 imm32 = mcl::bit::sign_extend<26, u32>(imm24.ZeroExtend() << 2) + 8;
@@ -2218,7 +2275,7 @@ index 9d7ea6a17032499f944c6945e6f8c25ddf39dad7..44dc6ed0f27ef0f0de059b3fbef91b0c
 +++ b/src/dynarmic/frontend/A32/translate/impl/data_processing.cpp
 @@ -6,6 +6,16 @@
  #include "dynarmic/frontend/A32/translate/impl/a32_translate_impl.h"
-
+ 
  namespace Dynarmic::A32 {
 +namespace {
 +
@@ -2230,11 +2287,11 @@ index 9d7ea6a17032499f944c6945e6f8c25ddf39dad7..44dc6ed0f27ef0f0de059b3fbef91b0c
 +}
 +
 +}  // namespace
-
+ 
  // ADC{S}<c> <Rd>, <Rn>, #<imm>
  bool TranslatorVisitor::arm_ADC_imm(Cond cond, bool S, Reg n, Reg d, int rotate, Imm<8> imm8) {
 @@ -85,12 +95,13 @@ bool TranslatorVisitor::arm_ADC_rsr(Cond cond, bool S, Reg n, Reg d, Reg s, Shif
-
+ 
  // ADD{S}<c> <Rd>, <Rn>, #<const>
  bool TranslatorVisitor::arm_ADD_imm(Cond cond, bool S, Reg n, Reg d, int rotate, Imm<8> imm8) {
 -    if (!ArmConditionPassed(cond)) {
@@ -2242,7 +2299,7 @@ index 9d7ea6a17032499f944c6945e6f8c25ddf39dad7..44dc6ed0f27ef0f0de059b3fbef91b0c
 +    if (!select && !ArmConditionPassed(cond)) {
          return true;
      }
-
+ 
      const u32 imm32 = ArmExpandImm(rotate, imm8);
 -    const auto result = ir.AddWithCarry(ir.GetRegister(n), ir.Imm32(imm32), ir.Imm1(0));
 +    const IR::U32 result = ir.AddWithCarry(ir.GetRegister(n), ir.Imm32(imm32), ir.Imm1(0));
@@ -2252,14 +2309,14 @@ index 9d7ea6a17032499f944c6945e6f8c25ddf39dad7..44dc6ed0f27ef0f0de059b3fbef91b0c
 @@ -102,7 +113,7 @@ bool TranslatorVisitor::arm_ADD_imm(Cond cond, bool S, Reg n, Reg d, int rotate,
          return false;
      }
-
+ 
 -    ir.SetRegister(d, result);
 +    ir.SetRegister(d, select ? ir.ConditionalSelect(cond, result, ir.GetRegister(d)) : result);
      if (S) {
          ir.SetCpsrNZCV(ir.NZCVFrom(result));
      }
 @@ -112,12 +123,13 @@ bool TranslatorVisitor::arm_ADD_imm(Cond cond, bool S, Reg n, Reg d, int rotate,
-
+ 
  // ADD{S}<c> <Rd>, <Rn>, <Rm>{, <shift>}
  bool TranslatorVisitor::arm_ADD_reg(Cond cond, bool S, Reg n, Reg d, Imm<5> imm5, ShiftType shift, Reg m) {
 -    if (!ArmConditionPassed(cond)) {
@@ -2267,7 +2324,7 @@ index 9d7ea6a17032499f944c6945e6f8c25ddf39dad7..44dc6ed0f27ef0f0de059b3fbef91b0c
 +    if (!select && !ArmConditionPassed(cond)) {
          return true;
      }
-
+ 
      const auto shifted = EmitImmShift(ir.GetRegister(m), shift, imm5, ir.GetCFlag());
 -    const auto result = ir.AddWithCarry(ir.GetRegister(n), shifted.result, ir.Imm1(0));
 +    const IR::U32 result = ir.AddWithCarry(ir.GetRegister(n), shifted.result, ir.Imm1(0));
@@ -2277,14 +2334,14 @@ index 9d7ea6a17032499f944c6945e6f8c25ddf39dad7..44dc6ed0f27ef0f0de059b3fbef91b0c
 @@ -129,7 +141,7 @@ bool TranslatorVisitor::arm_ADD_reg(Cond cond, bool S, Reg n, Reg d, Imm<5> imm5
          return false;
      }
-
+ 
 -    ir.SetRegister(d, result);
 +    ir.SetRegister(d, select ? ir.ConditionalSelect(cond, result, ir.GetRegister(d)) : result);
      if (S) {
          ir.SetCpsrNZCV(ir.NZCVFrom(result));
      }
 @@ -485,12 +497,13 @@ bool TranslatorVisitor::arm_EOR_rsr(Cond cond, bool S, Reg n, Reg d, Reg s, Shif
-
+ 
  // MOV{S}<c> <Rd>, #<const>
  bool TranslatorVisitor::arm_MOV_imm(Cond cond, bool S, Reg d, int rotate, Imm<8> imm8) {
 -    if (!ArmConditionPassed(cond)) {
@@ -2292,7 +2349,7 @@ index 9d7ea6a17032499f944c6945e6f8c25ddf39dad7..44dc6ed0f27ef0f0de059b3fbef91b0c
 +    if (!select && !ArmConditionPassed(cond)) {
          return true;
      }
-
+ 
      const auto imm_carry = ArmExpandImm_C(rotate, imm8, ir.GetCFlag());
 -    const auto result = ir.Imm32(imm_carry.imm32);
 +    const IR::U32 result = ir.Imm32(imm_carry.imm32);
@@ -2302,14 +2359,14 @@ index 9d7ea6a17032499f944c6945e6f8c25ddf39dad7..44dc6ed0f27ef0f0de059b3fbef91b0c
 @@ -502,7 +515,7 @@ bool TranslatorVisitor::arm_MOV_imm(Cond cond, bool S, Reg d, int rotate, Imm<8>
          return false;
      }
-
+ 
 -    ir.SetRegister(d, result);
 +    ir.SetRegister(d, select ? ir.ConditionalSelect(cond, result, ir.GetRegister(d)) : result);
      if (S) {
          ir.SetCpsrNZC(ir.NZFrom(result), imm_carry.carry);
      }
 @@ -512,13 +525,14 @@ bool TranslatorVisitor::arm_MOV_imm(Cond cond, bool S, Reg d, int rotate, Imm<8>
-
+ 
  // MOV{S}<c> <Rd>, <Rm>
  bool TranslatorVisitor::arm_MOV_reg(Cond cond, bool S, Reg d, Imm<5> imm5, ShiftType shift, Reg m) {
 -    if (!ArmConditionPassed(cond)) {
@@ -2317,7 +2374,7 @@ index 9d7ea6a17032499f944c6945e6f8c25ddf39dad7..44dc6ed0f27ef0f0de059b3fbef91b0c
 +    if (!select && !ArmConditionPassed(cond)) {
          return true;
      }
-
+ 
      const auto carry_in = ir.GetCFlag();
      const auto shifted = EmitImmShift(ir.GetRegister(m), shift, imm5, carry_in);
 -    const auto result = shifted.result;
@@ -2328,14 +2385,14 @@ index 9d7ea6a17032499f944c6945e6f8c25ddf39dad7..44dc6ed0f27ef0f0de059b3fbef91b0c
 @@ -530,7 +544,7 @@ bool TranslatorVisitor::arm_MOV_reg(Cond cond, bool S, Reg d, Imm<5> imm5, Shift
          return false;
      }
-
+ 
 -    ir.SetRegister(d, result);
 +    ir.SetRegister(d, select ? ir.ConditionalSelect(cond, result, ir.GetRegister(d)) : result);
      if (S) {
          ir.SetCpsrNZC(ir.NZFrom(result), shifted.carry);
      }
 @@ -639,12 +653,13 @@ bool TranslatorVisitor::arm_MVN_rsr(Cond cond, bool S, Reg d, Reg s, ShiftType s
-
+ 
  // ORR{S}<c> <Rd>, <Rn>, #<const>
  bool TranslatorVisitor::arm_ORR_imm(Cond cond, bool S, Reg n, Reg d, int rotate, Imm<8> imm8) {
 -    if (!ArmConditionPassed(cond)) {
@@ -2343,7 +2400,7 @@ index 9d7ea6a17032499f944c6945e6f8c25ddf39dad7..44dc6ed0f27ef0f0de059b3fbef91b0c
 +    if (!select && !ArmConditionPassed(cond)) {
          return true;
      }
-
+ 
      const auto imm_carry = ArmExpandImm_C(rotate, imm8, ir.GetCFlag());
 -    const auto result = ir.Or(ir.GetRegister(n), ir.Imm32(imm_carry.imm32));
 +    const IR::U32 result = ir.Or(ir.GetRegister(n), ir.Imm32(imm_carry.imm32));
@@ -2353,14 +2410,14 @@ index 9d7ea6a17032499f944c6945e6f8c25ddf39dad7..44dc6ed0f27ef0f0de059b3fbef91b0c
 @@ -656,7 +671,7 @@ bool TranslatorVisitor::arm_ORR_imm(Cond cond, bool S, Reg n, Reg d, int rotate,
          return false;
      }
-
+ 
 -    ir.SetRegister(d, result);
 +    ir.SetRegister(d, select ? ir.ConditionalSelect(cond, result, ir.GetRegister(d)) : result);
      if (S) {
          ir.SetCpsrNZC(ir.NZFrom(result), imm_carry.carry);
      }
 @@ -666,13 +681,14 @@ bool TranslatorVisitor::arm_ORR_imm(Cond cond, bool S, Reg n, Reg d, int rotate,
-
+ 
  // ORR{S}<c> <Rd>, <Rn>, <Rm>{, <shift>}
  bool TranslatorVisitor::arm_ORR_reg(Cond cond, bool S, Reg n, Reg d, Imm<5> imm5, ShiftType shift, Reg m) {
 -    if (!ArmConditionPassed(cond)) {
@@ -2368,7 +2425,7 @@ index 9d7ea6a17032499f944c6945e6f8c25ddf39dad7..44dc6ed0f27ef0f0de059b3fbef91b0c
 +    if (!select && !ArmConditionPassed(cond)) {
          return true;
      }
-
+ 
      const auto carry_in = ir.GetCFlag();
      const auto shifted = EmitImmShift(ir.GetRegister(m), shift, imm5, carry_in);
 -    const auto result = ir.Or(ir.GetRegister(n), shifted.result);
@@ -2379,14 +2436,14 @@ index 9d7ea6a17032499f944c6945e6f8c25ddf39dad7..44dc6ed0f27ef0f0de059b3fbef91b0c
 @@ -684,7 +700,7 @@ bool TranslatorVisitor::arm_ORR_reg(Cond cond, bool S, Reg n, Reg d, Imm<5> imm5
          return false;
      }
-
+ 
 -    ir.SetRegister(d, result);
 +    ir.SetRegister(d, select ? ir.ConditionalSelect(cond, result, ir.GetRegister(d)) : result);
      if (S) {
          ir.SetCpsrNZC(ir.NZFrom(result), shifted.carry);
      }
 @@ -717,12 +733,13 @@ bool TranslatorVisitor::arm_ORR_rsr(Cond cond, bool S, Reg n, Reg d, Reg s, Shif
-
+ 
  // RSB{S}<c> <Rd>, <Rn>, #<const>
  bool TranslatorVisitor::arm_RSB_imm(Cond cond, bool S, Reg n, Reg d, int rotate, Imm<8> imm8) {
 -    if (!ArmConditionPassed(cond)) {
@@ -2394,7 +2451,7 @@ index 9d7ea6a17032499f944c6945e6f8c25ddf39dad7..44dc6ed0f27ef0f0de059b3fbef91b0c
 +    if (!select && !ArmConditionPassed(cond)) {
          return true;
      }
-
+ 
      const u32 imm32 = ArmExpandImm(rotate, imm8);
 -    const auto result = ir.SubWithCarry(ir.Imm32(imm32), ir.GetRegister(n), ir.Imm1(1));
 +    const IR::U32 result = ir.SubWithCarry(ir.Imm32(imm32), ir.GetRegister(n), ir.Imm1(1));
@@ -2404,14 +2461,14 @@ index 9d7ea6a17032499f944c6945e6f8c25ddf39dad7..44dc6ed0f27ef0f0de059b3fbef91b0c
 @@ -734,7 +751,7 @@ bool TranslatorVisitor::arm_RSB_imm(Cond cond, bool S, Reg n, Reg d, int rotate,
          return false;
      }
-
+ 
 -    ir.SetRegister(d, result);
 +    ir.SetRegister(d, select ? ir.ConditionalSelect(cond, result, ir.GetRegister(d)) : result);
      if (S) {
          ir.SetCpsrNZCV(ir.NZCVFrom(result));
      }
 @@ -744,12 +761,13 @@ bool TranslatorVisitor::arm_RSB_imm(Cond cond, bool S, Reg n, Reg d, int rotate,
-
+ 
  // RSB{S}<c> <Rd>, <Rn>, <Rm>{, <shift>}
  bool TranslatorVisitor::arm_RSB_reg(Cond cond, bool S, Reg n, Reg d, Imm<5> imm5, ShiftType shift, Reg m) {
 -    if (!ArmConditionPassed(cond)) {
@@ -2419,7 +2476,7 @@ index 9d7ea6a17032499f944c6945e6f8c25ddf39dad7..44dc6ed0f27ef0f0de059b3fbef91b0c
 +    if (!select && !ArmConditionPassed(cond)) {
          return true;
      }
-
+ 
      const auto shifted = EmitImmShift(ir.GetRegister(m), shift, imm5, ir.GetCFlag());
 -    const auto result = ir.SubWithCarry(shifted.result, ir.GetRegister(n), ir.Imm1(1));
 +    const IR::U32 result = ir.SubWithCarry(shifted.result, ir.GetRegister(n), ir.Imm1(1));
@@ -2429,14 +2486,14 @@ index 9d7ea6a17032499f944c6945e6f8c25ddf39dad7..44dc6ed0f27ef0f0de059b3fbef91b0c
 @@ -761,7 +779,7 @@ bool TranslatorVisitor::arm_RSB_reg(Cond cond, bool S, Reg n, Reg d, Imm<5> imm5
          return false;
      }
-
+ 
 -    ir.SetRegister(d, result);
 +    ir.SetRegister(d, select ? ir.ConditionalSelect(cond, result, ir.GetRegister(d)) : result);
      if (S) {
          ir.SetCpsrNZCV(ir.NZCVFrom(result));
      }
 @@ -947,12 +965,13 @@ bool TranslatorVisitor::arm_SBC_rsr(Cond cond, bool S, Reg n, Reg d, Reg s, Shif
-
+ 
  // SUB{S}<c> <Rd>, <Rn>, #<const>
  bool TranslatorVisitor::arm_SUB_imm(Cond cond, bool S, Reg n, Reg d, int rotate, Imm<8> imm8) {
 -    if (!ArmConditionPassed(cond)) {
@@ -2444,7 +2501,7 @@ index 9d7ea6a17032499f944c6945e6f8c25ddf39dad7..44dc6ed0f27ef0f0de059b3fbef91b0c
 +    if (!select && !ArmConditionPassed(cond)) {
          return true;
      }
-
+ 
      const u32 imm32 = ArmExpandImm(rotate, imm8);
 -    const auto result = ir.SubWithCarry(ir.GetRegister(n), ir.Imm32(imm32), ir.Imm1(1));
 +    const IR::U32 result = ir.SubWithCarry(ir.GetRegister(n), ir.Imm32(imm32), ir.Imm1(1));
@@ -2454,14 +2511,14 @@ index 9d7ea6a17032499f944c6945e6f8c25ddf39dad7..44dc6ed0f27ef0f0de059b3fbef91b0c
 @@ -964,7 +983,7 @@ bool TranslatorVisitor::arm_SUB_imm(Cond cond, bool S, Reg n, Reg d, int rotate,
          return false;
      }
-
+ 
 -    ir.SetRegister(d, result);
 +    ir.SetRegister(d, select ? ir.ConditionalSelect(cond, result, ir.GetRegister(d)) : result);
      if (S) {
          ir.SetCpsrNZCV(ir.NZCVFrom(result));
      }
 @@ -974,12 +993,13 @@ bool TranslatorVisitor::arm_SUB_imm(Cond cond, bool S, Reg n, Reg d, int rotate,
-
+ 
  // SUB{S}<c> <Rd>, <Rn>, <Rm>{, <shift>}
  bool TranslatorVisitor::arm_SUB_reg(Cond cond, bool S, Reg n, Reg d, Imm<5> imm5, ShiftType shift, Reg m) {
 -    if (!ArmConditionPassed(cond)) {
@@ -2469,7 +2526,7 @@ index 9d7ea6a17032499f944c6945e6f8c25ddf39dad7..44dc6ed0f27ef0f0de059b3fbef91b0c
 +    if (!select && !ArmConditionPassed(cond)) {
          return true;
      }
-
+ 
      const auto shifted = EmitImmShift(ir.GetRegister(m), shift, imm5, ir.GetCFlag());
 -    const auto result = ir.SubWithCarry(ir.GetRegister(n), shifted.result, ir.Imm1(1));
 +    const IR::U32 result = ir.SubWithCarry(ir.GetRegister(n), shifted.result, ir.Imm1(1));
@@ -2479,7 +2536,7 @@ index 9d7ea6a17032499f944c6945e6f8c25ddf39dad7..44dc6ed0f27ef0f0de059b3fbef91b0c
 @@ -991,7 +1011,7 @@ bool TranslatorVisitor::arm_SUB_reg(Cond cond, bool S, Reg n, Reg d, Imm<5> imm5
          return false;
      }
-
+ 
 -    ir.SetRegister(d, result);
 +    ir.SetRegister(d, select ? ir.ConditionalSelect(cond, result, ir.GetRegister(d)) : result);
      if (S) {
@@ -2492,7 +2549,7 @@ index cf7d0e64bc7dc8edf8c32d2b0a1f28fcd3c59dc8..d175acd9c4bd3c6676af176e6d4db071
 @@ -67,6 +67,21 @@ struct detail {
          return std::make_tuple(mask, expect);
      }
-
+ 
 +    struct FixedBits {
 +        opcode_type required = ~opcode_type{0};
 +        opcode_type forbidden = ~opcode_type{0};
@@ -2518,7 +2575,7 @@ index 863d06aafdaed5427d60ee2525156344f9056c01..d564503c2e8cb8729e52e52e09f49ad6
 @@ -27,6 +27,20 @@ namespace Dynarmic::IR {
  enum class Cond;
  enum class Opcode;
-
+ 
 +struct A32CountedShift {
 +    static constexpr u32 instruction_count = 4;
 +    u8 shifted;
@@ -2539,7 +2596,7 @@ index 863d06aafdaed5427d60ee2525156344f9056c01..d564503c2e8cb8729e52e52e09f49ad6
 @@ -143,6 +157,11 @@ public:
      /// Gets an immutable reference to the cycle count for this basic block.
      const size_t& CycleCount() const;
-
+ 
 +    void SetRestoringDivision(A32RestoringDivision division) { restoring_division = division; }
 +    std::optional<A32RestoringDivision> RestoringDivision() const { return restoring_division; }
 +    void SetCountedShift(A32CountedShift loop) { counted_shift = loop; }
@@ -2549,13 +2606,13 @@ index 863d06aafdaed5427d60ee2525156344f9056c01..d564503c2e8cb8729e52e52e09f49ad6
      /// Description of the starting location of this block
      LocationDescriptor location;
 @@ -165,6 +184,8 @@ private:
-
+ 
      /// Number of cycles this block takes to execute.
      size_t cycle_count = 0;
 +    std::optional<A32RestoringDivision> restoring_division;
 +    std::optional<A32CountedShift> counted_shift;
  };
-
+ 
  /// Returns a string representation of the contents of block. Intended for debugging.
 diff --git a/src/dynarmic/ir/opcodes.cpp b/src/dynarmic/ir/opcodes.cpp
 index 88a52d4f1d1298f736a002ca3a3900e5530bb420..3e31965122e429df69cb8e1c9dde332bb0100cf2 100644
@@ -2563,18 +2620,18 @@ index 88a52d4f1d1298f736a002ca3a3900e5530bb420..3e31965122e429df69cb8e1c9dde332b
 +++ b/src/dynarmic/ir/opcodes.cpp
 @@ -6,8 +6,9 @@
  #include "dynarmic/ir/opcodes.h"
-
+ 
  #include <array>
 -#include <vector>
 +#include <stdexcept>
-
+ 
 +#include "dynarmic/ir/microinstruction.h"
  #include "dynarmic/ir/type.h"
-
+ 
  namespace Dynarmic::IR {
 @@ -17,9 +18,14 @@ namespace Dynarmic::IR {
  namespace OpcodeInfo {
-
+ 
  struct Meta {
 +    template<typename... Args>
 +    constexpr Meta(const char* name, Type type, Args... args)
@@ -2586,12 +2643,12 @@ index 88a52d4f1d1298f736a002ca3a3900e5530bb420..3e31965122e429df69cb8e1c9dde332b
 +    std::array<Type, max_arg_count> arg_types;
 +    size_t arg_count;
  };
-
+ 
  constexpr Type Void = Type::Void;
 @@ -40,10 +46,10 @@ constexpr Type Cond = Type::Cond;
  constexpr Type Table = Type::Table;
  constexpr Type AccType = Type::AccType;
-
+ 
 -static const std::array opcode_info{
 -#define OPCODE(name, type, ...) Meta{#name, type, {__VA_ARGS__}},
 -#define A32OPC(name, type, ...) Meta{#name, type, {__VA_ARGS__}},
@@ -2605,12 +2662,12 @@ index 88a52d4f1d1298f736a002ca3a3900e5530bb420..3e31965122e429df69cb8e1c9dde332b
  #undef A32OPC
 @@ -57,11 +63,15 @@ Type GetTypeOf(Opcode op) {
  }
-
+ 
  size_t GetNumArgsOf(Opcode op) {
 -    return OpcodeInfo::opcode_info.at(static_cast<size_t>(op)).arg_types.size();
 +    return OpcodeInfo::opcode_info.at(static_cast<size_t>(op)).arg_count;
  }
-
+ 
  Type GetArgTypeOf(Opcode op, size_t arg_index) {
 -    return OpcodeInfo::opcode_info.at(static_cast<size_t>(op)).arg_types.at(arg_index);
 +    const auto& meta = OpcodeInfo::opcode_info.at(static_cast<size_t>(op));
@@ -2619,7 +2676,7 @@ index 88a52d4f1d1298f736a002ca3a3900e5530bb420..3e31965122e429df69cb8e1c9dde332b
 +    }
 +    return meta.arg_types[arg_index];
  }
-
+ 
  std::string GetNameOf(Opcode op) {
 diff --git a/src/dynarmic/ir/opcodes.inc b/src/dynarmic/ir/opcodes.inc
 index 8c456c2aba7701371ec3dcb2f0c192e4c2e81298..a8c7c2037ac525297eb1080c97446757baea4778 100644
@@ -2638,9 +2695,9 @@ index bb574197911a443216ac69c3354933996dc95fbf..a4e1db9ffe22bc5a49964a8ff7affef2
 --- a/src/dynarmic/ir/opt/a32_get_set_elimination_pass.cpp
 +++ b/src/dynarmic/ir/opt/a32_get_set_elimination_pass.cpp
 @@ -21,6 +21,32 @@ namespace Dynarmic::Optimization {
-
+ 
  namespace {
-
+ 
 +void ForwardSelectFlags(IR::Block& block) {
 +    IR::Value flags;
 +    for (auto inst = block.begin(); inst != block.end(); ++inst) {
@@ -2669,10 +2726,10 @@ index bb574197911a443216ac69c3354933996dc95fbf..a4e1db9ffe22bc5a49964a8ff7affef2
 +
  void FlagsPass(IR::Block& block, bool precise_memory) {
      using Iterator = std::reverse_iterator<IR::Block::iterator>;
-
+ 
 @@ -374,6 +400,7 @@ void RegisterPass(IR::Block& block, bool precise_memory) {
  }  // namespace
-
+ 
  void A32GetSetElimination(IR::Block& block, A32GetSetEliminationOptions options) {
 +    ForwardSelectFlags(block);
      FlagsPass(block, options.preserve_memory_access_state);
@@ -2684,19 +2741,19 @@ index 8bc9e6f1f09e60db314cb1f6b2c48de42d4c22c1..85ca215b3652e0517e3e336809eb6ebf
 +++ b/src/dynarmic/ir/opt/verification_pass.cpp
 @@ -4,10 +4,10 @@
   */
-
+ 
  #include <cstdio>
 -#include <map>
-
+ 
  #include <mcl/assert.hpp>
  #include <mcl/stdint.hpp>
 +#include <tsl/robin_map.h>
-
+ 
  #include "dynarmic/ir/basic_block.h"
  #include "dynarmic/ir/microinstruction.h"
 @@ -18,21 +18,18 @@
  namespace Dynarmic::Optimization {
-
+ 
  void VerificationPass(const IR::Block& block) {
 +    tsl::robin_map<const IR::Inst*, size_t> actual_uses;
 +    actual_uses.reserve(block.size());
@@ -2729,7 +2786,7 @@ index 20f94cb5f9f3bb9fa458b0543f1a34d35086c9b4..d272867f82fe40757e0ed56ac1baf184
 @@ -97,10 +97,6 @@ bool Value::IsImmediate() const {
      return type != Type::Opaque;
  }
-
+ 
 -bool Value::IsEmpty() const {
 -    return type == Type::Void;
 -}
@@ -2743,10 +2800,10 @@ index 8f70110a8d52c15fc8d64f3eae28c1a2bdae181d..040c4f9d42df77c6d9ef4c2a110676be
 +++ b/src/dynarmic/ir/value.h
 @@ -56,7 +56,7 @@ public:
      static Value EmptyNZCVImmediateMarker();
-
+ 
      bool IsIdentity() const;
 -    bool IsEmpty() const;
 +    bool IsEmpty() const { return type == Type::Void; }
      bool IsImmediate() const;
      Type GetType() const;
-
+ 

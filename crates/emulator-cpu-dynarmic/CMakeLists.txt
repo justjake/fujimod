@@ -15,7 +15,12 @@ endif()
 # This keeps recursive submodule checkouts unchanged on developer and CI hosts.
 find_package(Git REQUIRED)
 set(DYNARMIC_SOURCE "${CMAKE_CURRENT_BINARY_DIR}/dynarmic-source")
-set(DYNARMIC_PATCHES "${CMAKE_CURRENT_SOURCE_DIR}/patches/native-a32-optimizations.patch")
+set(DYNARMIC_PATCHES
+    "${CMAKE_CURRENT_SOURCE_DIR}/patches/native-a32-optimizations.patch"
+    "${CMAKE_CURRENT_SOURCE_DIR}/patches/x64-a64-system.patch"
+    "${CMAKE_CURRENT_SOURCE_DIR}/patches/a64-coherent-cache-cleans.patch"
+    "${CMAKE_CURRENT_SOURCE_DIR}/patches/x64-a32-watched-word-stores.patch"
+    "${CMAKE_CURRENT_SOURCE_DIR}/patches/x64-perf-jitdump.patch")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${DYNARMIC_PATCHES})
 file(REMOVE_RECURSE "${DYNARMIC_SOURCE}")
 file(COPY "${CMAKE_CURRENT_SOURCE_DIR}/vendor/dynarmic/"
@@ -36,8 +41,13 @@ set(DYNARMIC_PREVIOUSLY_PATCHED "")
 if(EXISTS "${DYNARMIC_PATCHED_LIST}")
     file(STRINGS "${DYNARMIC_PATCHED_LIST}" DYNARMIC_PREVIOUSLY_PATCHED)
 endif()
-file(STRINGS "${DYNARMIC_PATCHES}" DYNARMIC_PATCHED REGEX "^diff --git a/")
+set(DYNARMIC_PATCHED "")
+foreach(patch IN LISTS DYNARMIC_PATCHES)
+    file(STRINGS "${patch}" patched REGEX "^diff --git a/")
+    list(APPEND DYNARMIC_PATCHED ${patched})
+endforeach()
 list(TRANSFORM DYNARMIC_PATCHED REPLACE "^diff --git a/([^ ]+) .*$" "\\1")
+list(REMOVE_DUPLICATES DYNARMIC_PATCHED)
 foreach(path IN LISTS DYNARMIC_PREVIOUSLY_PATCHED)
     if(NOT path IN_LIST DYNARMIC_PATCHED)
         file(TOUCH_NOCREATE "${DYNARMIC_SOURCE}/${path}")

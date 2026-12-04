@@ -355,8 +355,15 @@ impl Board {
                 continue;
             }
             let (blocks, _thumb_slice) = if let Some(core) = mprofile {
-                let room = self.state.borrow().parallel.as_ref().unwrap().room(core);
-                self.prepare_mprofile_segment(core, room)?
+                // Block mode drops the run's instruction limit, so the block
+                // runner carries the turn's bound: the M-profile core must
+                // not run ahead of a peer whose host thread is descheduled.
+                let turn = self.state.borrow().parallel.as_ref().unwrap().turn(
+                    cores,
+                    core,
+                    quantum as u64,
+                );
+                self.prepare_mprofile_segment(core, turn)?
             } else {
                 (false, None)
             };
