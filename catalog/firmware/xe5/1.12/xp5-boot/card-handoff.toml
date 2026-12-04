@@ -1,0 +1,18 @@
+# Firmware entry after the mask ROM loads the SD card startup stage (the same mask ROM as the
+# X-T5 and X-H2 hand-offs).
+pc = 0xff800000
+sp = 0xff83c000
+slot = 0xff9b0000
+stage_max_bytes = 0x3c000
+
+# Power controller reset registers for this firmware's ROM and SD card starts. The X-E5 1.12
+# reset stage polls register 0 until bit 15 is set (0x3a00), reads register 0x10 and folds its bits
+# into the wake cause (0x3a50..0x3a7c: bit0->0, bit1->1, bit4->2, bit6->3, bit2->4, bit5->7), then
+# clears wake-cause bit 2 while the word at 0x17280 is zero (0x29cc) and stores it at
+# hardware-info +0x150 (0x1f140, copied to 0xef000 by the OS entry 0x9c308). The shared
+# fragment's register 0x10 = 0x10 leaves no bit set, so the power-on decision 0x15fbae0 returns 0
+# and the application powers off (0x14992dc) and halts at 0x15fc36c. Register 0x10 = 0x0002 gives
+# wake cause 2, the value a flash start of this firmware stores. Scripted values, as for X-T5.
+[power_controller_registers]
+"0" = 0x8202
+"10" = 0x0002
