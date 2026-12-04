@@ -508,15 +508,15 @@
       "pushable": false,
       "positions": [
         {
-          "id": "S (AF-S)",
+          "id": "S",
           "label": "S (AF-S)"
         },
         {
-          "id": "C (AF-C)",
+          "id": "C",
           "label": "C (AF-C)"
         },
         {
-          "id": "M (manual)",
+          "id": "M",
           "label": "M (manual)"
         }
       ],
@@ -526,21 +526,21 @@
         "kind": "switch",
         "positions": [
           {
-            "id": "S (AF-S)",
+            "id": "S",
             "key": {
               "kind": "debug_key",
               "name": "MF_AF_A"
             }
           },
           {
-            "id": "C (AF-C)",
+            "id": "C",
             "key": {
               "kind": "debug_key",
               "name": "MF_AF_C"
             }
           },
           {
-            "id": "M (manual)",
+            "id": "M",
             "key": {
               "kind": "debug_key",
               "name": "MF_AF_M"
