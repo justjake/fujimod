@@ -85,6 +85,21 @@
             0,
             0
           ]
+        },
+        {
+          "kind": "motion",
+          "part_id": "icm42688",
+          "temperature": 0,
+          "angular_rate": [
+            0,
+            0,
+            0
+          ],
+          "acceleration": [
+            0,
+            0,
+            16384
+          ]
         }
       ],
       "timings": []
@@ -125,10 +140,10 @@
         "select_connection_id": "lsm6ds-serial-select"
       },
       {
-        "part_id": "serial-command-8-mode3",
+        "part_id": "icm42688",
         "controller_id": "spi7",
-        "connection_id": "serial-command-8-mode3-spi7-bus",
-        "select_connection_id": "serial-command-8-mode3-spi7-select"
+        "connection_id": "icm42688-spi7-bus",
+        "select_connection_id": "icm42688-spi7-select"
       },
       {
         "part_id": "unidentified-serial-device",
@@ -277,11 +292,11 @@
       ]
     },
     {
-      "id": "serial-command-8-mode3-spi7-bus",
+      "id": "icm42688-spi7-bus",
       "kind": "control"
     },
     {
-      "id": "serial-command-8-mode3-spi7-select",
+      "id": "icm42688-spi7-select",
       "kind": "control",
       "signals": [
         {
@@ -363,7 +378,7 @@
     "bis-configuration",
     "lsm6ds",
     "xs20-image-sensor",
-    "serial-command-8-mode3",
+    "icm42688",
     "unidentified-serial-device",
     "serial-command-16-read",
     "serial-command-8-read",
