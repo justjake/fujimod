@@ -120,6 +120,11 @@ struct CountingDial {
 }
 /// Edges per front-dial detent on a register shared with the rear dial.
 pub const FRONT_EDGES: i32 = 64;
+/// With a shared-register dial (X-H2), the controller's "dial moved" flag:
+/// register 0x0e bit 12. The X-H2 5.20 handler 0x13ffa88 reads the counts in
+/// register 0x41 only while it is set (gate 0x13cbfb8 on the 0x0e copy at
+/// 0x2058a24, refreshed by 0x13cc4cc).
+const DIAL_FLAG: (u8, u16) = (0x0e, 1 << 12);
 /// Bound of detents the host may queue ahead of the guest's reads.
 const COUNT_LIMIT: i32 = 1 << 16;
 impl Endpoint for CountingDial {
@@ -145,6 +150,11 @@ impl Endpoint for CountingDial {
                 let steps = (*front).clamp(-8, 7);
                 *front -= steps;
                 value |= ((steps as u16) & 0xf) << 4;
+                if self.count == 0 && *front == 0 {
+                    let (register, bit) = DIAL_FLAG;
+                    let flags = self.inner.register(register) & !bit;
+                    self.inner.set_register(register, flags);
+                }
             }
             self.inner.set_register(self.register, value);
         }
@@ -203,6 +213,11 @@ impl Endpoint for CountingDial {
         match &mut self.front {
             Some(front) if steps != 0 && steps % FRONT_EDGES == 0 => *front += steps / FRONT_EDGES,
             _ => self.count += steps,
+        }
+        if self.front.is_some() && steps != 0 {
+            let (register, bit) = DIAL_FLAG;
+            let flags = self.inner.register(register) | bit;
+            self.inner.set_register(register, flags);
         }
         Ok(())
     }
@@ -547,6 +562,29 @@ mod tests {
         // -3 as a signed nibble, then cleared by that read.
         assert_eq!(read(endpoint.as_mut(), 0x36), 0xd);
         assert_eq!(read(endpoint.as_mut(), 0x36), 0);
+    }
+
+    #[test]
+    fn a_shared_register_dial_raises_its_flag_until_both_counts_are_read() {
+        let mut endpoint = endpoint(
+            Part::PowerController {
+                registers: Default::default(),
+                rtc_seconds: 0,
+                rtc_valid: true,
+                programmer: None,
+            },
+            Some((0x41, true)),
+            None,
+        )
+        .unwrap();
+        let (flag_register, flag) = DIAL_FLAG;
+        assert_eq!(read(endpoint.as_mut(), flag_register) & flag, 0);
+        endpoint.count_steps(2).unwrap();
+        endpoint.count_steps(-FRONT_EDGES).unwrap();
+        assert_eq!(read(endpoint.as_mut(), flag_register) & flag, flag);
+        // Rear +2 in bits 3..0, front -1 in bits 7..4; that read empties both counts.
+        assert_eq!(read(endpoint.as_mut(), 0x41), 0xf2);
+        assert_eq!(read(endpoint.as_mut(), flag_register) & flag, 0);
     }
 
     #[test]
