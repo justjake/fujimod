@@ -2314,7 +2314,7 @@ impl Board {
                     .saturating_add(width)
                     .min(until.unwrap_or(u64::MAX));
                 // Windows end at the next device event, but no sooner than
-                // MIN ticks (XP4_WINDOW_EVENT_END=MIN, default 20000; 0 keeps
+                // MIN ticks (XP4_WINDOW_EVENT_END=MIN, default 60000; 0 keeps
                 // fixed widths), so interrupts are not held to a fixed
                 // window's end.
                 if let Some(min) = window_event_end()
@@ -6547,11 +6547,12 @@ unsafe fn write(offset: u64, size: u32, value: u64, data: *mut c_void) {
 fn window_event_end() -> Option<u64> {
     static MIN: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
     *MIN.get_or_init(|| {
-        // Default 20000 ticks; XP4_WINDOW_EVENT_END=0 restores fixed widths.
+        // Default 60000 ticks; XP4_WINDOW_EVENT_END=0 restores fixed widths.
+        // 100000 held device interrupts back long enough to stall captures.
         match std::env::var("XP4_WINDOW_EVENT_END").ok().and_then(|v| v.parse().ok()) {
             Some(0) => None,
             Some(min) => Some(min),
-            None => Some(20_000),
+            None => Some(60_000),
         }
     })
 }

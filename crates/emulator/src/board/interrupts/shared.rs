@@ -5,7 +5,9 @@ use fujimod_emulator_devices::gic::{
 };
 use serde_json::Value;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+// An adaptive (parking_lot) lock; window workers contend on it.
+type Mutex<T> = fujimod_emulator_cpu::exclusive::SpinMutex<T>;
 
 /// The distributor is shared by guest register accesses and device IRQ inputs.
 /// Publish its pins before releasing the distributor lock so an older output
