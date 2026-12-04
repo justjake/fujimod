@@ -8,6 +8,7 @@ mod card_image;
 mod display_output;
 pub mod firmware;
 mod handover;
+mod handover_cache;
 mod loader_card;
 mod manifest;
 mod open;
