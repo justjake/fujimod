@@ -18,11 +18,13 @@ stage_max_bytes = 0x3c000
 base = 0xfaf07000
 size = 0x1000
 kind = "bringup-stub"
-# Bring-up value only. The 5.33 code at ff800c38 accepts a low byte of 0x01, 0x05, 0x13 or 0xff
-# at 0xfaf07784 and takes its -255 path on anything else. The real controller's value is NOT
-# established; 0x01 is the byte the w4=1 path accepts. Unscripted, the stub reads 0 here.
+# Bring-up value only. After polling +0x780, the 5.33 stage (ff800c38) reads a result byte at
+# 0xfaf07784: 0x13 or 0xff continues (ff800cf8..ff800d00); 0x01 or 0x05 reruns the memory training
+# with w4 = 1 and continues with that result (ff800d04..ff800d34); anything else takes the -0xff
+# path (ff800d9c). The real controller's byte is NOT measured. 0x13 takes the direct path; with it
+# the emulator runs the 5.33 stage into the application. Unscripted, the stub reads 0 here.
 [device.options]
-registers = [{ offset = 0x780, mode = "constant", value = 1 }, { offset = 0x784, mode = "constant", value = 1 }]
+registers = [{ offset = 0x780, mode = "constant", value = 1 }, { offset = 0x784, mode = "constant", value = 0x13 }]
 
 [[device]]
 base = 0xfaf17000
