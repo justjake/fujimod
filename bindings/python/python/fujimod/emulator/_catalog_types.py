@@ -2104,7 +2104,7 @@ class ConstructionNodes(TypedDict, total=False):
 class ConstructionOptics(TypedDict, total=False):
     nd: NotRequired[str | None]
     output: Required[str]
-    positions: Required[list[list[int]]]
+    positions: Required[list[tuple[int, int]]]
 
 
 class ConstructionOptionsClock(TypedDict, total=False):

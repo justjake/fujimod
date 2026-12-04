@@ -49,7 +49,9 @@
   },
   "overlays": [],
   "preset": {
-    "factory_options": {},
+    "factory_options": {
+      "sensor_frame_clock": "sensor"
+    },
     "settings": {
       "requested": {
         "language": "en",
