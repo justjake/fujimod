@@ -29,10 +29,11 @@ const HOST_POLL_TICKS: u64 = 120_000;
 /// phone's authentication request: the host finishes its AP setup first.
 const PHONE_JOIN_TICKS: u64 = 500 * TICKS_PER_MILLISECOND;
 /// Station-record index of a received frame from a station the host has no
-/// record for yet.
+/// record for.
 const NO_STATION_RECORD: u8 = 0xff;
-/// Set on a response frame's kind for a sender without a station record.
-const FROM_UNRECORDED: u8 = 0x80;
+/// Set on a response frame's kind when the chip names the sender's station
+/// record by matching the transmitter address, as for the phone's frames.
+const RECORD_BY_SENDER: u8 = 0x80;
 /// Function-1 block size stock configures before any HIF transfer.
 const SDIO_BLOCK_BYTES: usize = 512;
 
@@ -117,6 +118,10 @@ pub struct Endpoint {
     networks: [Bss; NETWORKS],
     #[serde(default)]
     phone: Option<Phone>,
+    /// Station records the host created (UPDATE_STA_RECORD): index and
+    /// peer address. The chip names a received frame's record from them.
+    #[serde(default)]
+    station_records: Vec<(u8, [u8; 6])>,
     #[serde(default)]
     wpa2: Option<Authenticator>,
     /// A keyed exchange has failed; refuse further station traffic until the
@@ -225,6 +230,7 @@ impl Endpoint {
             "rx0": self.rx0.iter().map(|packet| fujimod_emulator_devices::state::bytes(packet)).collect::<Vec<_>>(),
             "rx1": self.rx1.iter().map(|packet| fujimod_emulator_devices::state::bytes(packet)).collect::<Vec<_>>(),
             "networks": self.networks,
+            "station_records": self.station_records,
             "phone": self.phone.as_ref().map(Phone::fingerprint),
             "station": {"bssid": self.station.bssid,
                 "address": self.station.address, "selector": self.station.selector,
@@ -451,8 +457,21 @@ impl Endpoint {
         else {
             return false;
         };
-        self.push_frame_from(3, &frame, NO_STATION_RECORD);
+        let record = self.sender_record(&frame);
+        self.push_frame_from(3, &frame, record);
         true
+    }
+
+    /// The station record of an 802.11 frame's transmitter, or none.
+    fn sender_record(&self, frame: &[u8]) -> u8 {
+        frame
+            .get(10..16)
+            .and_then(|sender| {
+                self.station_records
+                    .iter()
+                    .find(|(_, address)| address[..] == *sender)
+            })
+            .map_or(NO_STATION_RECORD, |(index, _)| *index)
     }
 
     fn push_frame(&mut self, kind: u8, frame: &[u8]) {
@@ -677,7 +696,7 @@ impl Endpoint {
         {
             return replies
                 .into_iter()
-                .map(|frame| (3 | FROM_UNRECORDED, frame))
+                .map(|frame| (3 | RECORD_BY_SENDER, frame))
                 .collect();
         }
         let Some(access_point) = self.access_point.clone() else {
@@ -859,6 +878,10 @@ impl Endpoint {
             }
             0x17 if body.len() == 40 => {
                 self.station.selector = body[0];
+                let address: [u8; 6] = body[2..8].try_into().unwrap();
+                self.station_records
+                    .retain(|(index, peer)| *index != body[0] && *peer != address);
+                self.station_records.push((body[0], address));
                 // UPDATE_STA_RECORD with its activate byte set is answered
                 // with ACTIVATE_STA_REC: the record's address and index.
                 // Stock marks the peer ready from it, and holds frames sent
@@ -1087,8 +1110,9 @@ impl Endpoint {
                 }
                 self.interrupt_status |= 1;
                 for (kind, frame) in frames {
-                    if kind & FROM_UNRECORDED != 0 {
-                        self.push_frame_from(kind & !FROM_UNRECORDED, &frame, NO_STATION_RECORD);
+                    if kind & RECORD_BY_SENDER != 0 {
+                        let record = self.sender_record(&frame);
+                        self.push_frame_from(kind & !RECORD_BY_SENDER, &frame, record);
                     } else {
                         self.push_frame(kind, &frame);
                     }
@@ -1352,10 +1376,16 @@ mod tests {
             "open system, transaction 1"
         );
 
+        // The host records the authenticated phone as station 0 before it
+        // answers; the chip names that record on the phone's next frame.
+        let mut record = vec![0u8; 40];
+        record[1] = 0x22;
+        record[2..8].copy_from_slice(&PHONE);
+        accept(&mut e, 0x17, 4, &record);
         transmit(&mut e, 3, &to_phone(0x00b0, &[0, 0, 2, 0, 0, 0]));
         let (record, request) = received_frame(&mut e);
         read_rx1(&mut e); // TX done
-        assert_eq!(record, NO_STATION_RECORD);
+        assert_eq!(record, 0);
         assert_eq!(u16::from_le_bytes([request[0], request[1]]), 0x0000);
         let ssid = b"FUJIFILM-X100T-0000";
         assert_eq!(
