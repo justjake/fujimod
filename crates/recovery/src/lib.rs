@@ -44,7 +44,7 @@ pub enum StartupStop {
     AfterCrcWithErrorPackets = 5,
 }
 
-/// Optional diagnostics for XP5 startup construction. Zero preserves normal entry.
+/// Optional startup construction settings.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct StartupOptions {
     pub success_hold_seconds: u32,
@@ -65,6 +65,8 @@ pub struct StartupOptions {
     /// XP5 card startup only: the prelude also sets up and scans the installed flash, as stage
     /// one does. The SD image and its CRC stay the same.
     pub prepare_installed_flash: bool,
+    /// X-Processor Pro SD startup only: use the alternate stock DDR header.
+    pub alternate_dram_header: bool,
 }
 
 impl StartupOptions {
@@ -306,6 +308,10 @@ impl Recipe {
             "Stage one requires XP5",
         )?;
         require(
+            !options.alternate_dram_header,
+            "Alternate DDR header requires X-Processor Pro SD startup",
+        )?;
+        require(
             options.stop == StartupStop::Continue,
             "Diagnostic stop requires an SD image",
         )?;
@@ -467,6 +473,10 @@ impl Recipe {
     /// startup). The update is an independent updater input; this never returns it,
     /// and any other output name is an error rather than silently passed on.
     pub fn build_boot_files(&self, source: &[u8], options: StartupOptions) -> Result<Vec<File>> {
+        require(
+            !options.alternate_dram_header,
+            "Alternate DDR header requires X-Processor Pro SD startup",
+        )?;
         let files = self.build_startup_with_options(source, options)?;
         boot_files_only(files, &self.update_filename)
     }
@@ -529,6 +539,10 @@ impl Recipe {
         overlay: Option<&image::Overlay>,
         ram_patches: Option<&ram_patch::RamPatches>,
     ) -> Result<Vec<File>> {
+        require(
+            !options.alternate_dram_header || matches!(self.generation, Generation::Xpp),
+            "Alternate DDR header requires X-Processor Pro SD startup",
+        )?;
         require(
             overlay.is_none() || matches!(self.generation, Generation::Xp5),
             "RAM overlays require XP5",
@@ -596,6 +610,13 @@ impl Recipe {
                     let packaging = self.packaging.as_ref().ok_or_else(|| {
                         image::Error::Invalid("Missing SD header packaging".into())
                     })?;
+                    let alternate;
+                    let packaging = if options.alternate_dram_header {
+                        alternate = rom_sd::alternate_xpp_packaging(&inverted, packaging)?;
+                        &alternate
+                    } else {
+                        packaging
+                    };
                     let mut ram = image::transform(&inverted, plan)?;
                     if matches!(self.generation, Generation::Exr2) {
                         exr2::install(plan, &mut ram)?;
