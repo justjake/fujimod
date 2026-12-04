@@ -1,8 +1,9 @@
-import { Show, createSignal } from 'solid-js';
+import { Show, createEffect, createSignal, onSettled } from 'solid-js';
 import type { JSX } from '@solidjs/web';
 import { KeyFace, PadFace } from '@fujimod/emulator-ui/ui/control-faces';
 import type { FocalPreview } from './sdk-data';
 import { highlightC } from './Markdown';
+import { recoverPreviewContext } from './preview-context';
 
 const directionKeys = new Map([
   ['up', { key: 'ArrowUp', label: 'Up' }],
@@ -47,19 +48,83 @@ function PreviewControls(props: { sendKey: (key: string) => void }) {
   );
 }
 
+export function FocalPreviewFrame(props: {
+  preview: FocalPreview;
+  title: string;
+  onFrame?: (element: HTMLIFrameElement) => void;
+}) {
+  let frame!: HTMLIFrameElement;
+  onSettled(() => recoverPreviewContext(frame));
+  return (
+    <div
+      class="sdk-preview-screen"
+      style={{ 'aspect-ratio': `${props.preview.width} / ${props.preview.height}` }}
+    >
+      <iframe
+        ref={(element) => {
+          frame = element;
+          props.onFrame?.(element);
+        }}
+        src={props.preview.page}
+        title={props.title}
+        width={props.preview.width}
+        height={props.preview.height}
+        loading="lazy"
+      />
+    </div>
+  );
+}
+
 /** A FocalUI preview running in Wasm, scaled to the surrounding column. */
-export default function FocalUIPreview(props: { preview: FocalPreview }) {
+export default function FocalUIPreview(props: {
+  preview: FocalPreview;
+  title?: string;
+  speed?: 1 | 0.25 | 0.1;
+  backdrop?: 'aurora' | 'stripes' | 'photo' | 'plain';
+  theme?: 'light' | 'dark';
+  onFrame?: (element: HTMLIFrameElement) => void;
+}) {
+  const title = () => props.title ?? props.preview.title;
   const [view, setView] = createSignal<'preview' | 'source'>('preview');
   const [showControls, setShowControls] = createSignal(false);
   let frame: HTMLIFrameElement | undefined;
+  createEffect(
+    () => [props.speed, props.backdrop, props.theme] as const,
+    ([speed, backdrop, theme]) => {
+      const element = frame;
+      if (!element || (speed === undefined && backdrop === undefined)) return;
+      const origin = window.location.origin;
+      const sendSettings = () => {
+        const target = element.contentWindow;
+        if (speed !== undefined) target?.postMessage({ type: 'focal-preview-speed', speed }, origin);
+        if (backdrop !== undefined && theme !== undefined)
+          target?.postMessage({ type: 'focal-preview-backdrop', backdrop, theme }, origin);
+      };
+      const onMessage = (event: MessageEvent<unknown>) => {
+        if (event.source !== element.contentWindow || event.origin !== origin ||
+            typeof event.data !== 'object' || event.data === null ||
+            !('type' in event.data) || event.data.type !== 'focal-preview-ready') return;
+        sendSettings();
+      };
+      element.addEventListener('load', sendSettings);
+      window.addEventListener('message', onMessage);
+      sendSettings();
+      return () => {
+        element.removeEventListener('load', sendSettings);
+        window.removeEventListener('message', onMessage);
+      };
+    },
+  );
   const sendKey = (key: string) => {
     frame?.contentWindow?.postMessage({ type: 'focal-preview-key', key }, window.location.origin);
   };
   return (
     <figure class="sdk-preview">
-      <h2 class="sdk-preview-title">{props.preview.title}</h2>
+      <Show when={props.title} fallback={<h2 class="sdk-preview-title">{title()}</h2>}>
+        <h3 class="sdk-preview-title">{title()}</h3>
+      </Show>
       <div class="sdk-preview-toolbar">
-        <div class="sdk-preview-tabs" role="tablist" aria-label={props.preview.title}>
+        <div class="sdk-preview-tabs" role="tablist" aria-label={title()}>
           <button
             type="button"
             role="tab"
@@ -95,31 +160,20 @@ export default function FocalUIPreview(props: { preview: FocalPreview }) {
           </button>
         </Show>
       </div>
-      <Show
-        when={view() === 'source'}
-        fallback={
-          <div class="sdk-preview-stage">
-            <div
-              class="sdk-preview-screen"
-              style={{ 'aspect-ratio': `${props.preview.width} / ${props.preview.height}` }}
-            >
-              <iframe
-                ref={(element) => {
-                  frame = element;
-                }}
-                src={props.preview.page}
-                title={props.preview.title}
-                width={props.preview.width}
-                height={props.preview.height}
-                loading="lazy"
-              />
-            </div>
-            <Show when={showControls()}>
-              <PreviewControls sendKey={sendKey} />
-            </Show>
-          </div>
-        }
-      >
+      <div class="sdk-preview-stage" hidden={view() !== 'preview'}>
+        <FocalPreviewFrame
+          preview={props.preview}
+          title={title()}
+          onFrame={(element) => {
+            frame = element;
+            props.onFrame?.(element);
+          }}
+        />
+        <Show when={showControls()}>
+          <PreviewControls sendKey={sendKey} />
+        </Show>
+      </div>
+      <Show when={view() !== 'preview'}>
         <pre class="sdk-code sdk-preview-source">
           <code>{highlightC(props.preview.source)}</code>
         </pre>

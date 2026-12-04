@@ -23,59 +23,101 @@
   font-size: 12px;
 }
 
-.docs-sidebar-pages {
-  min-height: 0;
-  overflow: auto;
-  padding-bottom: 24px;
+.docs-directory-toolbar,
+.docs-sheet-header,
+.docs-library-jumps {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
 }
 
-.docs-sidebar ul {
-  margin: 0;
-  padding: 0;
-  list-style: none;
+.docs-directory-toolbar {
+  min-height: 32px;
+  border-bottom: 1px solid var(--docs-line);
 }
 
-.docs-home,
-.docs-index,
-.docs-chapter > span {
-  display: block;
+.docs-directory-toolbar > a,
+.docs-directory-section h2 a {
+  color: inherit;
+  font-size: 16px;
   font-weight: 600;
   text-decoration: none;
 }
 
-.docs-home {
-  margin-bottom: 8px;
-}
-
-.docs-index {
-  border-top: 1px solid var(--docs-line);
-  padding-top: 12px;
-}
-
-.docs-chapter {
-  margin-bottom: 14px;
-}
-
-.docs-chapter > span {
-  margin-bottom: 4px;
-}
-
-.docs-chapter a {
+.docs-directory {
+  position: static;
   display: block;
-  padding: 2px 0 2px 10px;
-  border-left: 1px solid var(--docs-line);
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 0;
+  max-height: none;
+  margin: 0;
+  padding: 0 8px 10px 0;
+  overflow-y: auto;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+
+.docs-directory a {
   color: var(--dim);
   text-decoration: none;
 }
-
-.docs-chapter a:hover,
-.docs-chapter a[aria-current] {
+.docs-directory a:hover,
+.docs-directory a[aria-current] {
   color: inherit;
-  border-color: currentColor;
 }
-
-.docs-chapter a[aria-current] {
-  border-color: var(--blue);
+.docs-library-jumps {
+  position: sticky;
+  top: 0;
+  justify-content: start;
+  gap: 16px;
+  padding-block: 5px;
+  background: var(--bg, #000);
+  border-bottom: 1px solid var(--docs-line);
+  font-weight: 600;
+}
+.docs-directory-section {
+  scroll-margin-top: 32px;
+}
+.docs-directory-section h2 {
+  margin: 12px 0 0;
+  font-size: 16px;
+  line-height: 1.4;
+}
+.docs-contents-group {
+  margin-top: 8px;
+}
+.docs-contents-group p {
+  margin: 0 0 2px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.docs-contents-group ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.docs-contents-group a,
+.docs-index {
+  display: block;
+  border-radius: 5px;
+  padding: 2px 10px;
+  font-size: 13px;
+  line-height: 18px;
+}
+.docs-contents-group a:hover,
+.docs-contents-group a[aria-current] {
+  background: #222225;
+}
+.docs-index {
+  margin-top: 8px;
+  font-weight: 600;
+}
+.docs-sheet-header,
+.docs-contents-trigger {
+  display: none;
 }
 
 @media (width <= 900px) {
@@ -88,7 +130,90 @@
     position: static;
   }
 
-  .docs-sidebar-pages {
-    max-height: 40dvh;
+  .docs-directory:not(:popover-open) {
+    display: none;
+  }
+
+  .docs-contents-trigger,
+  .docs-sheet-header button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 44px;
+    padding: 0 8px;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+  }
+
+  .docs-contents-trigger {
+    gap: 8px;
+    font-size: 14px;
+  }
+
+  .docs-menu-icon {
+    width: 14px;
+    height: 6px;
+    border-block: 1.5px solid currentColor;
+  }
+
+  .docs-directory:popover-open {
+    position: fixed;
+    inset: 0 auto 0 0;
+    display: block;
+    box-sizing: border-box;
+    width: min(85vw, 340px);
+    max-height: none;
+    height: 100dvh;
+    margin: 0;
+    padding: 0 20px max(24px, env(safe-area-inset-bottom));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border: 0;
+    border-right: 1px solid var(--docs-line);
+    background: #141416;
+    color: inherit;
+  }
+
+  body:has(.docs-directory:popover-open) {
+    overflow: hidden;
+  }
+
+  .docs-directory::backdrop {
+    background: rgb(0 0 0 / 55%);
+  }
+
+  .docs-sheet-header {
+    position: sticky;
+    top: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-top: env(safe-area-inset-top);
+    border-bottom: 1px solid var(--docs-line);
+    background: inherit;
+    z-index: 1;
+    font-size: 17px;
+  }
+
+  .docs-sheet-header button {
+    width: 44px;
+    font-size: 24px;
+  }
+
+  .docs-directory .docs-contents-group a {
+    padding-block: 6px;
+    font-size: 15px;
+    line-height: 20px;
+  }
+
+  .docs-library-jumps {
+    top: calc(44px + env(safe-area-inset-top));
+    background: #141416;
+  }
+  .docs-directory-section {
+    scroll-margin-top: calc(78px + env(safe-area-inset-top));
   }
 }

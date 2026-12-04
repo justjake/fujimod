@@ -7165,6 +7165,7 @@ type RunOverlayChange = (
     | RunOverlayChangeVariant4
     | RunOverlayChangeVariant5
     | RunOverlayChangeVariant6
+    | RunOverlayChangeVariant7
 )
 
 
@@ -7201,6 +7202,11 @@ class RunOverlayChangeVariant5(TypedDict, total=False):
 class RunOverlayChangeVariant6(TypedDict, total=False):
     browser_camera: Required[RunBrowserCamera]
     kind: Required[Literal["browser_camera"]]
+
+
+class RunOverlayChangeVariant7(TypedDict, total=False):
+    frame_ticks: Required[int]
+    kind: Required[Literal["display_timing"]]
 
 
 class RunPadLevel(TypedDict, total=False):
