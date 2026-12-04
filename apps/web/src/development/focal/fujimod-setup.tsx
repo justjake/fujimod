@@ -58,7 +58,6 @@ export type SetupTarget =
   | 'updates'
   | 'change'
   | 'backup'
-  | 'welcome'
   | ColorRow
   | 'background';
 
@@ -93,7 +92,6 @@ export function setupTargets(state: SetupState): SetupTarget[] {
     'updates',
     'change',
     'backup',
-    'welcome',
     'rec',
     'setup',
     'play',
@@ -209,13 +207,6 @@ export function SetupPage(props: {
           label="BACK UP INTERNAL DATA"
           focused={focused('backup')}
           onSelect={select('backup')}
-        />
-      </Group>
-      <Group class="mt-gap">
-        <Row
-          label="SHOW WELCOME MESSAGE"
-          focused={focused('welcome')}
-          onSelect={select('welcome')}
         />
       </Group>
 
