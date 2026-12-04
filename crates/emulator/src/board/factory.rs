@@ -677,6 +677,20 @@ impl Graph {
             })
     }
 
+    /// Whether every A-profile core starts below EL3. The Dynarmic A64
+    /// backend has no EL3, so a board started there keeps Unicorn's A53s.
+    pub fn aprofile_starts_below_el3(&self) -> bool {
+        self.processors
+            .iter()
+            .filter(|processor| processor.model == Model::ArmV8A)
+            .all(|processor| {
+                processor
+                    .registers
+                    .iter()
+                    .all(|&(register, value)| register != Register::Pstate || value >> 2 & 3 != 3)
+            })
+    }
+
     fn coherence_domain(&self, options: &Options) -> Result<Option<CoherenceDomain>, String> {
         let Some(config) = &options.coherence else {
             return Ok(None);
@@ -1202,6 +1216,15 @@ mod peripheral_page_tests {
                 },
             ],
         }
+    }
+    #[test]
+    fn an_el3_start_is_not_below_el3() {
+        let mut graph = graph();
+        assert!(graph.aprofile_starts_below_el3());
+        graph.processors[0].registers = vec![(Register::Pstate, 0x3c5)];
+        assert!(graph.aprofile_starts_below_el3());
+        graph.processors[0].registers = vec![(Register::Pstate, 0x3cd)];
+        assert!(!graph.aprofile_starts_below_el3());
     }
     #[test]
     fn sparse_registers_share_a_native_page() {

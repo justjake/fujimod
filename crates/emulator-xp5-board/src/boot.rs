@@ -2879,7 +2879,12 @@ pub fn open(
     let a64 = match a64_setting.as_deref() {
         Ok("1") => true,
         Ok("0") => false,
-        _ => cfg!(target_os = "linux") && !hvf && factory::dynarmic_a64_available(),
+        _ => {
+            cfg!(target_os = "linux")
+                && !hvf
+                && factory::dynarmic_a64_available()
+                && options.processors.aprofile_starts_below_el3()
+        }
     };
     let window_setting = std::env::var("FUJIMOD_XP5_PARALLEL_WINDOWS");
     let parallel_windows = options.mode == Mode::Strict
