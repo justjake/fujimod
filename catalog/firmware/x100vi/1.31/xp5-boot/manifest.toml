@@ -2,6 +2,9 @@
 version = 1
 firmware = "x100vi-131"
 load_firmware = true
+# Host execution only: the M4 pair computes (the IBIS servo) far more than it waits in delay loops,
+# so it runs in block execution. The guest state is the same either way (as on the X-T5 and X-E5).
+mprofile_block_execution = true
 
 # Device windows: x100vi-131.d/*.toml, merged in filename order.
 
@@ -22,6 +25,31 @@ dram = true
 [[ram]]
 base = 0x68000000
 size = 0x18000000
+dram = true
+
+# DRAM channel 2, as in the X-T5 runner: 1.31 holds the X-T5's DRAM channel table at 0x19ef440
+# (0+1 GiB, 0x40000000+1 GiB, 0x80000000+1 GiB, 0x1c0000000+1 GiB). The
+# still sequence programs the sensor's still DMA destination (image register +0xd0) to 0xbb00f6b0
+# right after S2 in MF (X100VI 1.31, focus lever M); without this region the run stops with
+# "no physical bus memory at 0xbb00f6b0". The SoC's 0x80000000 bus drain in it is not built.
+[[ram]]
+base = 0x80000000
+size = 0x40000000
+dram = true
+
+# DRAM channel 3, as in the X-T5 runner: 0x1c0000000 + 1 GiB from the same channel table. 1.31's
+# bus-drain routine 0x159dba8 takes addresses up to 0x1ffffffff and reads 0x1c0000000 for this
+# channel (0x80000000 and 0x68000000 for the ones below). Playback needs it: after PLAY the
+# picture database opens (0x63ea8dc) with a 0xc000000-byte SQLite heap at 0x1d4001000
+# (0x63ee820 -> sqlite3_config(SQLITE_CONFIG_HEAP) 0x644e164), and the allocator's init
+# (0x63f1238 via 0x644e290) writes heap block headers (0x1d4001004, 0x1e0000ff4) about 0.6 s after
+# PLAY; without this region the run stops there with an unmapped write. Playback also uses
+# fixed buffers in this channel (0x1e0001000, 0x1e0801000, 0x1e3801000; 0x63eec40). As in the
+# X-T5 runner, the first 16 KiB granule stays with the SoC's 4-byte bus-drain read window at
+# 0x1c0000000.
+[[ram]]
+base = 0x1c0004000
+size = 0x3fffc000
 dram = true
 
 # DDR PHY register and firmware space, two PHYs of 0x1a0000 bytes (the X-T5 runner gives its DDR
