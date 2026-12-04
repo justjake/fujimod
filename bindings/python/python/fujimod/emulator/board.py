@@ -185,6 +185,13 @@ class Board:
                 raise ValueError("engine must be 'unicorn' or 'hypervisor'")
             if definition.mode not in ("strict", "discovery"):
                 raise ValueError("mode must be 'strict' or 'discovery'")
+            if definition.translation_cache_size_bytes is not None and (
+                type(definition.translation_cache_size_bytes) is not int
+                or not (1 << 20) <= definition.translation_cache_size_bytes < (1 << 32)
+            ):
+                raise ValueError(
+                    "translation_cache_size_bytes must be an integer between 1 MiB and 4 GiB"
+                )
         if isinstance(definition, Xp4Definition):
             if any(image.core is not None for image, _ in images):
                 raise ValueError("XP4 input images require physical addresses")
@@ -214,6 +221,7 @@ class Board:
                 execution_mode=definition.mode,
                 continue_refusals=definition.continue_refusals,
                 engine=definition.engine,
+                translation_cache_size_bytes=definition.translation_cache_size_bytes,
             )
         try:
             for image, data in images:
