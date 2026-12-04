@@ -12,6 +12,7 @@ import {
   type PlaybackThemeId,
 } from '../../design/themes';
 import { ThemedScreen } from '../../design/kit/theme';
+import { EditorSheets, sheetOpen } from './editor/sheets';
 import {
   SPLIT,
   activeRawFrame,
@@ -1441,36 +1442,41 @@ export function PlaybackDemo() {
                       accent={SWATCHES[DEFAULT_ACCENTS.play]}
                       class="absolute inset-0"
                     >
-                      <UnifiedEditor
-                        s={ed()}
-                        set={updateEditorState}
-                        leave={requestExitEditor}
-                        stepped={editorStepped()}
-                        panelHidden={editorAux().panelHidden}
-                        previewZoom={editorAux().previewZoom}
-                        previewPan={editorAux().previewPan}
-                        onPreviewViewport={(zoom, pan) => {
-                          const nextAux: EditorAuxState = {
-                            ...latestAux,
-                            previewZoom: zoom,
-                            previewPan: pan,
-                          };
-                          setEditorSync(latestEditor, nextAux);
-                          setSnap(buildCombinedSnapshot(engine.snapshot(), latestEditor, nextAux));
-                        }}
-                        onCreateJpeg={(frame) => handleCreateJpeg(ed(), frame)}
-                        onCreateBatch={(frames, label) => handleCreateBatch(ed(), frames, label)}
-                        onSelectVersion={(idx) => {
-                          const nextEd = selectVersion(ed(), idx);
-                          setEditorSync(nextEd);
-                          setSnap(buildCombinedSnapshot(engine.snapshot(), nextEd, latestAux));
-                        }}
-                        onNewVersion={() => {
-                          const nextEd = forkNewVersion(ed());
-                          setEditorSync(nextEd);
-                          setSnap(buildCombinedSnapshot(engine.snapshot(), nextEd, latestAux));
-                        }}
-                      />
+                      <div class={`k-page ${sheetOpen(ed()) ? 'k-under-sheet' : ''}`}>
+                        <UnifiedEditor
+                          s={ed()}
+                          set={updateEditorState}
+                          leave={requestExitEditor}
+                          stepped={editorStepped()}
+                          panelHidden={editorAux().panelHidden}
+                          previewZoom={editorAux().previewZoom}
+                          previewPan={editorAux().previewPan}
+                          onPreviewViewport={(zoom, pan) => {
+                            const nextAux: EditorAuxState = {
+                              ...latestAux,
+                              previewZoom: zoom,
+                              previewPan: pan,
+                            };
+                            setEditorSync(latestEditor, nextAux);
+                            setSnap(
+                              buildCombinedSnapshot(engine.snapshot(), latestEditor, nextAux),
+                            );
+                          }}
+                          onCreateJpeg={(frame) => handleCreateJpeg(ed(), frame)}
+                          onCreateBatch={(frames, label) => handleCreateBatch(ed(), frames, label)}
+                          onSelectVersion={(idx) => {
+                            const nextEd = selectVersion(ed(), idx);
+                            setEditorSync(nextEd);
+                            setSnap(buildCombinedSnapshot(engine.snapshot(), nextEd, latestAux));
+                          }}
+                          onNewVersion={() => {
+                            const nextEd = forkNewVersion(ed());
+                            setEditorSync(nextEd);
+                            setSnap(buildCombinedSnapshot(engine.snapshot(), nextEd, latestAux));
+                          }}
+                        />
+                      </div>
+                      <EditorSheets s={ed()} update={updateEditorState} />
                     </ThemedScreen>
                     <Show when={editorAux().exitPrompt}>
                       {(prompt) => {

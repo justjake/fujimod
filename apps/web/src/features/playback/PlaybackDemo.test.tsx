@@ -226,7 +226,7 @@ test('Q opens the editor on THIS FRAME in the editor’s own theme; PLAY keeps i
     expect(host.querySelector('.pb-screen')?.textContent).toContain('EDIT · 2');
     expect(host.querySelector('.pb-screen')?.textContent).toContain('2 PNH');
     press('q');
-    expect(frameRow()).toContain(' · 2 PNH');
+    expect(frameRow()).toContain('100-0378 · 2 PNH');
     press('play');
 
     // Promote to gallery: editing an unedited still stacks [AS SHOT, version] as EDIT · 2

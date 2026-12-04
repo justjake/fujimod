@@ -224,8 +224,11 @@ export function buildEditorStateFromPlayback(
   overrides?: Partial<Record<CustomSlot, SavedRecipe>>,
 ): UnifiedState {
   const films = initialFilmCatalog();
+  const activePhoto = req.photos[Math.max(0, Math.min(req.photos.length - 1, req.activeIndex))];
+  const shotNo = activePhoto.sourcePhotoNo ?? activePhoto.no;
+  /* COPY FROM FRAME lists the other frames. */
   const copySources = cardPhotos
-    .filter((p) => p.type !== 'movie')
+    .filter((p) => p.type !== 'movie' && !p.erased && (p.sourcePhotoNo ?? p.no) !== shotNo)
     .map((p) => {
       const { versions: all, activeVersion: at } = ensurePhotoVersions(p, films);
       const shown = all[at] ?? all[0];
@@ -239,7 +242,6 @@ export function buildEditorStateFromPlayback(
     });
   /* The editor opens on one frame: THIS FRAME names it, and it has no frame
      strip of its own. */
-  const activePhoto = req.photos[Math.max(0, Math.min(req.photos.length - 1, req.activeIndex))];
   const activeFrame = photoToRawFrame(activePhoto, films);
   const groupFrames = req.photos
     .filter((p) => p !== activePhoto && !p.erased)
@@ -259,7 +261,8 @@ export function buildEditorStateFromPlayback(
         rawFrames: [activeFrame],
         groupFrames,
         frame: {
-          name: fno(activePhoto),
+          /* A version's file develops its shot, so it opens under the shot's number. */
+          name: fno({ no: shotNo }),
           info: activeFrame.info,
           photo: activeFrame.src ?? '',
         },
@@ -610,6 +613,7 @@ function hasBlockingOverlay(s: UnifiedState): boolean {
     s.pad ||
     s.switchModal ||
     s.reflectModal ||
+    s.ask ||
     s.picker ||
     s.qr ||
     s.control ||

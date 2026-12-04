@@ -14,6 +14,7 @@ import {
   EXPOSURE_ZERO,
   FRAME_GRID,
   cloneFilm,
+  customQuestion,
   frameActions,
   initialFilmCatalog,
   isRecipeDirty,
@@ -94,11 +95,11 @@ function frameAction(s: UnifiedState, label: string) {
 
 test('the frame’s actions undo and redo changes, versions included', () => {
   const s = opened();
-  expect(frameActions(s).map((r) => [r.label, r.dim])).toEqual([
-    ['UNDO', true],
-    ['REDO', true],
-    ['BACK TO AS SHOT', true],
-    ['COPY EDIT TO GROUP  1 FRAME', false],
+  expect(frameActions(s).map((r) => [r.label, r.detail, r.dim])).toEqual([
+    ['UNDO', undefined, true],
+    ['REDO', undefined, true],
+    ['BACK TO AS SHOT', undefined, true],
+    ['COPY EDIT TO GROUP', '1 FRAME', false],
   ]);
   const edited = withFilm(s, 'acros');
   const undone = frameAction(edited, 'UNDO').state;
@@ -180,7 +181,13 @@ test('a custom setting applied to the shot makes a variant that keeps its exposu
   const start = opened();
   const slot = start.savedRecipes?.find((r) => r.slot === 'C2');
   if (!slot) throw new Error('no C2');
-  const next = ok(onRecipe({ ...start, recipe: { ...start.recipe, exposure: 5 } }, 'C2'));
+  const asked = ok(onRecipe({ ...start, recipe: { ...start.recipe, exposure: 5 } }, 'C2'));
+  expect(asked.ask).toEqual({ kind: 'apply', slot: 'C2', at: 1 });
+  expect(customQuestion(asked, asked.ask!).title).toBe('APPLY C2?');
+  /* BACK gives the safe answer: nothing changes. */
+  expect(dispatchEditorKey(asked, 'back', DEFAULT_EDITOR_AUX).state.versions).toHaveLength(1);
+  const next = ok({ ...asked, ask: { ...asked.ask!, at: 0 } });
+  expect(next.ask).toBeNull();
   expect(next.versions).toHaveLength(2);
   expect(next.recipeName).toBe(slot.name);
   expect(next.recipe).toEqual({ ...slot.recipe, exposure: 5 });
@@ -188,7 +195,11 @@ test('a custom setting applied to the shot makes a variant that keeps its exposu
 
 test('copying another frame takes its look and enables COPY FROM', () => {
   const start = opened();
-  expect(start.copySources?.length).toBe(card.photos.filter((p) => p.type !== 'movie').length);
+  /* The other frames: not the one being edited. */
+  expect(start.copySources?.length).toBe(
+    card.photos.filter((p) => p.type !== 'movie' && !p.erased).length - 1,
+  );
+  expect(start.copySources?.some((c) => c.name === start.frame?.name)).toBe(false);
   const picking = ok(onRecipe(start, 'copyframe'));
   expect(picking.picker).toEqual({ kind: 'copy-frame', at: 0 });
   const target = start.copySources?.[1];
@@ -205,8 +216,11 @@ test('saving into a custom setting stores the look and reports the slot', () => 
   const start = opened();
   const picking = ok(onRecipe(start, 'saveto'));
   expect(picking.picker?.kind).toBe('save-to');
+  const asking = ok({ ...picking, picker: { kind: 'save-to', at: 4 } });
+  expect(asking.ask).toEqual({ kind: 'save', slot: 'C5', at: 1 });
+  expect(customQuestion(asking, asking.ask!).title).toBe('SAVE TO C5?');
   const saved = dispatchEditorKey(
-    { ...picking, picker: { kind: 'save-to', at: 4 } },
+    { ...asking, ask: { ...asking.ask!, at: 0 } },
     'ok',
     DEFAULT_EDITOR_AUX,
   );
