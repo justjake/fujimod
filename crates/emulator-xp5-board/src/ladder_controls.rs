@@ -214,7 +214,7 @@ fn extension(
         "xh2" => xh2_extension(options),
         "xh2s" => xh2s_extension(options, adc_sample(inputs, 3)?),
         "xs20" => xs20_extension(options, adc_sample(inputs, 8)?),
-        "xm5" => xm5_extension(options),
+        "xm5" => xm5_extension(options, adc_sample(inputs, 7)?),
         _ => Ok(()),
     }
 }
@@ -222,15 +222,49 @@ fn extension(
 const XM5_GPIO: &str = "X-M5 1.30 scanner row 45 (physical key 89, K_Q): kind 2, source 13 = port 0 pin 13, \
 pressed level 0 (the row's upper field), as for the X-S20's GPIO rows; control-ids.generated.json";
 
-/// The X-M5's Q key is a push contact on a GPIO pad: its scanner row has a pin
-/// source, not an ADC channel or a callback.
-fn xm5_extension(options: &mut ladders::Options) -> Result<(), String> {
+const XM5_DIAL: &str = "X-M5 1.30 scanner rows 32 to 43 (physical keys 164 to 175, kind 1) read ADC 7; each row's \
+band is a pair of halfwords of the factory configuration page read through the stock tag reader 0x15a6404, \
+tags 0x36a0..0x36cf (low at the row's lower tag, high at its upper tag), dumped in the emulator after a strict boot. \
+Labels follow the rows' UI events 12292 (AUTO), 12298 (P), 12299 (S), 12300 (A), 12302 (M), 12308 to 12310 \
+(C1 to C3), 12311 (C4), 12318 (FILTER) and 12304 (F); Vlog (event 12305) is assigned by elimination, as on the X-S20.";
+
+/// The X-M5's Q key is a push contact on a GPIO pad (its scanner row has a pin
+/// source, not an ADC channel or a callback); its mode dial is twelve bands on ADC 7.
+fn xm5_extension(options: &mut ladders::Options, initial_mode: u16) -> Result<(), String> {
     options.gpio_keys = vec![ladders::GpioKey {
         key: Key::Quick,
         pin: Pin { port: 0, pin: 13 },
         active_high: false,
         basis: XM5_GPIO.into(),
     }];
+    let mut mode = positions(&[
+        ("AUTO", &[], 100, 460, false),
+        ("P", &[], 461, 767, false),
+        ("S", &[], 768, 1071, false),
+        ("A", &[], 1072, 1374, false),
+        ("M", &[], 1375, 1677, false),
+        ("C1", &[], 1678, 1981, false),
+        ("C2", &[], 1982, 2289, false),
+        ("C3", &[], 2290, 2601, false),
+        ("C4", &[], 2602, 2919, false),
+        ("FILTER", &[], 2920, 3244, false),
+        ("F", &["MOVIE"], 3245, 3578, false),
+        ("Vlog", &[], 3579, 4095, false),
+    ]);
+    // The body's ADC sample on channel 7 is the dial's pose at power-on.
+    if let Some(position) = mode
+        .iter_mut()
+        .find(|position| (position.band_low..=position.band_high).contains(&initial_mode))
+    {
+        position.sample = initial_mode;
+    }
+    options.dials.push(ladders::PositionDial {
+        name: "mode".into(),
+        aliases: vec!["mode_dial".into()],
+        channel: 7,
+        positions: mode,
+        basis: XM5_DIAL.into(),
+    });
     Ok(())
 }
 
@@ -787,7 +821,7 @@ fn extension_ids(
     match body {
         "xm5" => (
             &[(Key::Quick, "quick_menu_button", "Q (quick menu) button")],
-            &[],
+            &[("mode", "mode_dial")],
         ),
         "xs20" => (
             &[
@@ -962,11 +996,13 @@ pub fn panel_names(resolved: &ResolvedConfiguration) -> Result<crate::panel::Nam
         .map(|&(model, id)| Ok((model.to_owned(), (id.to_owned(), label(id)?))))
         .collect::<Result<_, String>>()?;
     let shutter = match controls.controls.get("shutter_button") {
-        Some(control) if matches!(body.as_str(), "xt5" | "x100vi" | "xh2" | "xs20") => Some((
-            ("shutter_button".to_owned(), control.name.clone()),
-            // S1 (half press) on GPIO 0.0 and S2 on 0.1, both active low.
-            [Pin { port: 0, pin: 0 }, Pin { port: 0, pin: 1 }],
-        )),
+        Some(control) if matches!(body.as_str(), "xt5" | "x100vi" | "xh2" | "xs20" | "xm5") => {
+            Some((
+                ("shutter_button".to_owned(), control.name.clone()),
+                // S1 (half press) on GPIO 0.0 and S2 on 0.1, both active low.
+                [Pin { port: 0, pin: 0 }, Pin { port: 0, pin: 1 }],
+            ))
+        }
         _ => None,
     };
     let dial = |id: &str| -> Result<Option<(String, String)>, String> {
@@ -1265,6 +1301,45 @@ mod tests {
             .map(|gpio| (gpio.key, gpio.pin.port, gpio.pin.pin, gpio.active_high))
             .collect();
         assert_eq!(pins, [(Key::Quick, 0, 13, false)]);
+        // The mode dial: twelve bands on ADC 7 that tile 100..=4095; the run's
+        // sample of 4095 holds the last one.
+        let mode = options
+            .dials
+            .iter()
+            .find(|dial| dial.name == "mode")
+            .unwrap();
+        assert_eq!(mode.channel, 7);
+        assert_eq!(mode.aliases, ["mode_dial"]);
+        let bands: Vec<_> = mode
+            .positions
+            .iter()
+            .map(|position| {
+                (
+                    position.label.as_str(),
+                    position.band_low,
+                    position.band_high,
+                )
+            })
+            .collect();
+        assert_eq!(bands.len(), 12);
+        assert_eq!(bands[0], ("AUTO", 100, 460));
+        assert_eq!(bands[1], ("P", 461, 767));
+        assert_eq!(bands[10], ("F", 3245, 3578));
+        assert_eq!(bands[11], ("Vlog", 3579, 4095));
+        assert!(bands.windows(2).all(|pair| pair[0].2 + 1 == pair[1].1));
+        let boot = mode
+            .positions
+            .iter()
+            .find(|position| position.sample == 4095)
+            .unwrap();
+        assert_eq!(boot.label, "Vlog");
+        // The shutter's half and full presses are GPIO pads 0.0 and 0.1.
+        let names = panel_names(&ResolvedConfiguration::bundled("xm5-130").unwrap()).unwrap();
+        assert_eq!(
+            names.shutter.unwrap().1,
+            [Pin { port: 0, pin: 0 }, Pin { port: 0, pin: 1 }]
+        );
+        assert_eq!(names.positions["mode"].0, "mode_dial");
     }
 
     #[test]
