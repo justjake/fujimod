@@ -92,16 +92,16 @@ export const TOUR_STEPS: readonly TourStep[] = [
         return 'Press Q on any RAW photo (just like stock Fuji) to open the Custom Settings & Film Editor.';
       }
       if (s.editorCompare) {
-        return 'A|B split active — turn FRONT to swap the B variant, drag the divider, or press Q / PLAY to return.';
+        return 'A|B split active — turn FRONT to swap B, drag the divider, or press Q to close it.';
       }
       if (s.editorFilmExpanded) {
-        return 'Film tools expanded — tweak Tone Curve, Chroma, Color Mix, or press AF-L for A|B compare.';
+        return 'Film tools expanded — tweak Tone Curve, Chroma, Color Mix, or press Q for A|B compare.';
       }
-      return 'Live editor open — dial Film Sim with ◀ ▶, press OK for Film tools, AF-L for A|B, or Q to return.';
+      return 'The editor opens on THIS FRAME — FRONT steps through the sections, Q compares A|B, PLAY returns.';
     },
     targets: (s) => {
       if (!s.editorOpen) return ['q'];
-      if (!s.editorCompare) return ['afl'];
+      if (!s.editorCompare) return ['q'];
       return ['fr'];
     },
     done: (s) => Boolean(s.editorOpen),
@@ -111,7 +111,7 @@ export const TOUR_STEPS: readonly TourStep[] = [
     title: 'Crop & straighten',
     prompt: (s) => {
       if (!s.editorOpen) {
-        return 'Press Q on a RAW photo, then open CROP below the variants.';
+        return 'Press Q on a RAW photo; CROP is open under THIS FRAME.';
       }
       if (s.editorCropped) {
         return 'Cropped. POSITION and SIZE place the frame; RESET CROP undoes it.';
@@ -132,7 +132,7 @@ export const TOUR_STEPS: readonly TourStep[] = [
         return 'Press Q on a RAW photo, then open CUSTOM SETTINGS.';
       }
       if (s.editorSlotApplied) {
-        return "Applied as a new variant. SAVE TO C… keeps the shot's look in a slot.";
+        return "Applied as a new version. SAVE TO C… keeps the shot's look in a slot.";
       }
       return 'In CUSTOM SETTINGS, pick C1–C7 and press OK to apply it.';
     },

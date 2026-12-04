@@ -20,6 +20,11 @@
   -webkit-touch-callout: none;
 }
 
+/* The editor on a frame draws in the editor's own theme, as written. */
+.pb-editor-host.pb-editor-own {
+  text-transform: none;
+}
+
 /* Choreographed entry transition when opening Custom Settings from Playback:
    - Left column slides smoothly in from the left edge
    - In opaque themes (Fuji / Focal), the photo glides continuously from full-screen

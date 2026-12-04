@@ -91,6 +91,7 @@ import {
   type SavedRecipe,
   type RawItem,
   FRAME_GRID,
+  revertToAsShot,
   copyChoice,
   copySources,
   enterSection,
@@ -1001,8 +1002,6 @@ export function UnifiedEditor(props: {
   leave?: () => void;
   /** OK on the opened frame's row: its edit's actions. */
   openFrame?: () => void;
-  /** REVERT TO AS SHOT on the opened frame: back to the shot as taken. */
-  revert?: () => void;
   /** Drawn over the picture, under its caption. */
   over?: JSX.Element;
   /** CUSTOM SETTINGS' rows, for a shot opened from playback. */
@@ -1210,11 +1209,12 @@ export function UnifiedEditor(props: {
     const f = s().focus;
     switch (f.kind) {
       case 'rail':
-        return RAIL_SECTION_NAMES[f.id];
+        return s().frame ? undefined : RAIL_SECTION_NAMES[f.id];
       case 'header':
-        return RAIL_SECTION_NAMES[f.section];
+        return s().frame ? undefined : RAIL_SECTION_NAMES[f.section];
       case 'raw':
         if (f.item === 'guide') return 'FRAMING GUIDELINE';
+        if (s().frame) return undefined;
         return f.item === 'version'
           ? 'RAW VARIANTS'
           : s().versioned
@@ -1304,8 +1304,8 @@ export function UnifiedEditor(props: {
       case 'raw':
         if (typeof f.item === 'number') return 'LIST';
         return {
-          version: 'NEW VARIANT',
-          newVersion: 'NEW VARIANT',
+          version: s().frame ? 'NEW' : 'NEW VARIANT',
+          newVersion: s().frame ? 'NEW' : 'NEW VARIANT',
           createAll: 'APPLY ALL',
           createPicked: 'APPLY PICKED',
           strip: undefined,
@@ -1543,6 +1543,41 @@ export function UnifiedEditor(props: {
         );
     }
   };
+  /** A version's name: a frame's first version is AS SHOT. */
+  const versionLabel = (index: number) =>
+    index === 0 && s().frame ? 'AS SHOT' : (s().versions?.[index]?.label ?? 'AS SHOT');
+  /** The versions, ◀▶ to choose one. */
+  const versionRow = () => (
+    <div
+      data-focused={isRawFocused('version') ? '' : undefined}
+      data-anchor="raw-version"
+      class="relative col-span-2 flex items-center"
+      style={{
+        height: `${ROW_H}px`,
+        'padding-right': `${ROW_INSET.right}px`,
+        ...(flush() ? CELL(isRawFocused('version')) : {}),
+      }}
+    >
+      <div
+        class="flex shrink-0 items-center justify-center self-stretch"
+        style={{ width: `${ICON_COL}px` }}
+        onClick={() => update({ ...s(), focus: { kind: 'raw', item: 'version' } })}
+      >
+        <VariantsRowIcon color={isRawFocused('version') ? '#fff' : 'rgb(255 255 255 / 0.72)'} />
+      </div>
+      <Choice
+        items={(s().versions ?? []).map((_, i) => versionLabel(i))}
+        value={s().activeVersion ?? 0}
+        width={controlWidth()}
+        height={ROW_H - ROW_INSET.top - ROW_INSET.bottom}
+        focused={isRawFocused('version')}
+        changed={!flush() && (s().activeVersion ?? 0) > 0}
+        bare={flush()}
+        pick={(idx) => props.onSelectVersion?.(idx)}
+        onFocus={() => update({ ...s(), focus: { kind: 'raw', item: 'version' } })}
+      />
+    </div>
+  );
   /** One of RAW CONVERSION's rows, or THIS FRAME's. THIS FRAME's actions
    * take a whole row. */
   const rawCell = (item: RawItem) => {
@@ -1578,23 +1613,31 @@ export function UnifiedEditor(props: {
           focused={isRawFocused('reflect')}
           anchor="raw-reflect"
           run={() => {
-            if (props.revert) {
-              update({ ...s(), focus: { kind: 'raw', item: 'reflect' } });
-              props.revert();
-            } else
-              update(
-                requestReflectShootingCond({ ...s(), focus: { kind: 'raw', item: 'reflect' } }),
-              );
+            const at = { ...s(), focus: { kind: 'raw', item: 'reflect' } as const };
+            update(s().frame ? revertToAsShot(at) : requestReflectShootingCond(at));
+          }}
+        />
+      );
+    if (item === 'version') return versionRow();
+    if (item === 'newVersion')
+      return (
+        <MenuTile
+          value="+ NEW"
+          wide
+          focused={isRawFocused('newVersion')}
+          anchor="raw-new"
+          run={() => {
+            update({ ...s(), focus: { kind: 'raw', item: 'newVersion' } });
+            props.onNewVersion?.();
           }}
         />
       );
     if (item === 'create')
       return (
         <MenuTile
-          value={s().frame?.save ?? (s().created === s().crop ? 'CREATED' : 'CREATE JPEG')}
+          value={s().created === s().crop ? 'CREATED' : 'CREATE JPEG'}
           focused={isRawFocused('create')}
           anchor="raw-create"
-          wide={!!s().frame}
           accent={s().created === s().crop && !isRawFocused('create')}
           run={() =>
             update({
@@ -2209,40 +2252,7 @@ export function UnifiedEditor(props: {
                     style={{ ...GROUP_CARD_STYLE, gap: 'var(--m-group-gap)' }}
                   >
                     <Show when={!s().frame && s().versioned && s().versions?.length}>
-                      <div
-                        data-focused={isRawFocused('version') ? '' : undefined}
-                        class="relative flex items-center"
-                        style={{
-                          height: `${ROW_H}px`,
-                          'padding-right': `${ROW_INSET.right}px`,
-                          ...(flush() ? CELL(isRawFocused('version')) : {}),
-                        }}
-                      >
-                        <div
-                          class="flex shrink-0 items-center justify-center self-stretch"
-                          style={{ width: `${ICON_COL}px` }}
-                          onClick={() =>
-                            update({ ...s(), focus: { kind: 'raw', item: 'version' } })
-                          }
-                        >
-                          <VariantsRowIcon
-                            color={isRawFocused('version') ? '#fff' : 'rgb(255 255 255 / 0.72)'}
-                          />
-                        </div>
-                        <Choice
-                          items={(s().versions ?? []).map((v) => v.label)}
-                          value={s().activeVersion ?? 0}
-                          width={controlWidth()}
-                          height={ROW_H - ROW_INSET.top - ROW_INSET.bottom}
-                          focused={isRawFocused('version')}
-                          changed={!flush() && (s().activeVersion ?? 0) > 0}
-                          bare={flush()}
-                          pick={(idx) => props.onSelectVersion?.(idx)}
-                          onFocus={() =>
-                            update({ ...s(), focus: { kind: 'raw', item: 'version' } })
-                          }
-                        />
-                      </div>
+                      {versionRow()}
                     </Show>
                     <Show when={!s().frame && (!s().versioned || rawList().length > 1)}>
                       <div
@@ -2280,7 +2290,7 @@ export function UnifiedEditor(props: {
                         >
                           <div class="flex min-w-0 grow flex-col gap-[2px]">
                             <span class="truncate text-[18px] leading-none font-semibold text-white">
-                              {frame().name}
+                              {`${frame().name} · ${versionLabel(s().activeVersion ?? 0)}`}
                             </span>
                             <span class="truncate text-[13px] leading-none text-white/60 tabular-nums">
                               {frame().info}
@@ -2621,12 +2631,14 @@ export function UnifiedEditor(props: {
                     <Show when={s().collapsed.film && dirtyFilm()}>
                       <EditedDot />
                     </Show>
-                    <span
-                      class="text-[12px] leading-none font-semibold tracking-[0.06em]"
-                      style={{ color: 'rgb(255 255 255 / 0.56)' }}
-                    >
-                      TOOLS
-                    </span>
+                    <Show when={!s().frame}>
+                      <span
+                        class="text-[12px] leading-none font-semibold tracking-[0.06em]"
+                        style={{ color: 'rgb(255 255 255 / 0.56)' }}
+                      >
+                        TOOLS
+                      </span>
+                    </Show>
                   </span>
                 }
               />

@@ -1,13 +1,17 @@
 import { createSignal, For, onSettled, Show } from 'solid-js';
-import { getRequestEvent } from '@solidjs/web';
+import { getRequestEvent, type JSX } from '@solidjs/web';
 import { Confirmation } from '../../design/confirmation';
 import {
+  DEFAULT_ACCENTS,
   GLASS_DEFAULT,
   PLAYBACK_THEME_ORDER,
+  SWATCHES,
   THEMES,
   themeDeclarations,
+  type EditorThemeId,
   type PlaybackThemeId,
 } from '../../design/themes';
+import { ThemedScreen } from '../../design/kit/theme';
 import {
   SPLIT,
   activeRawFrame,
@@ -119,6 +123,28 @@ const EDITOR_LOOKS: Readonly<Record<PlaybackThemeId, string>> = {
   playback: 'theme-focal',
   'playback-glass': 'theme-glass',
 };
+
+/** The editor on a frame takes the editor's own look: its theme beside each
+ * playback theme, in PLAY COLOR. */
+const FRAME_EDITOR_THEMES: Readonly<Record<PlaybackThemeId, EditorThemeId>> = {
+  playback: 'embossed',
+  'playback-fuji': 'black',
+  'playback-glass': 'glass',
+};
+
+function FrameEditorLook(props: { on: boolean; theme: EditorThemeId; children: JSX.Element }) {
+  return (
+    <Show when={props.on} fallback={props.children}>
+      <ThemedScreen
+        theme={props.theme}
+        accent={SWATCHES[DEFAULT_ACCENTS.play]}
+        class="absolute inset-0"
+      >
+        {props.children}
+      </ThemedScreen>
+    </Show>
+  );
+}
 
 const HUD_OPTIONS: readonly { readonly v: HudStyleMode; readonly label: string }[] = [
   { v: 'soft', label: 'Soft shadow' },
@@ -822,6 +848,7 @@ export function PlaybackDemo() {
   };
 
   const editorHostClass = () => {
+    if (editorState()?.frame) return 'pb-editor-host pb-editor-own';
     return `fm-screen pb-editor-host ${EDITOR_LOOKS[snap().options.theme]}`;
   };
 
@@ -1427,50 +1454,65 @@ export function PlaybackDemo() {
               <Show when={editorState()}>
                 {(ed) => (
                   <div class={editorHostClass()} style={{ transform: `scale(${scale()})` }}>
-                    <UnifiedEditor
-                      s={ed()}
-                      set={updateEditorState}
-                      embedded
-                      flushRows={snap().options.theme !== 'playback-glass'}
-                      opaquePanel={snap().options.theme !== 'playback-glass'}
-                      stepped={editorStepped()}
-                      panelHidden={editorAux().panelHidden}
-                      previewZoom={editorAux().previewZoom}
-                      previewPan={editorAux().previewPan}
-                      onPreviewViewport={(zoom, pan) => {
-                        const nextAux: EditorAuxState = {
-                          ...latestAux,
-                          previewZoom: zoom,
-                          previewPan: pan,
-                        };
-                        setEditorSync(latestEditor, nextAux);
-                        setSnap(buildCombinedSnapshot(engine.snapshot(), latestEditor, nextAux));
-                      }}
-                      onTogglePanel={() => {
-                        const nextAux = { ...latestAux, panelHidden: !latestAux.panelHidden };
-                        setEditorSync(latestEditor, nextAux);
-                        setSnap(buildCombinedSnapshot(engine.snapshot(), latestEditor, nextAux));
-                      }}
-                      onExit={requestExitEditor}
-                      onCreateJpeg={(frame) => handleCreateJpeg(ed(), frame)}
-                      onCreateBatch={(frames, label) => handleCreateBatch(ed(), frames, label)}
-                      onSelectVersion={(idx) => {
-                        const nextEd = selectVersion(ed(), idx);
-                        const lbl = nextEd.versions?.[idx]?.label ?? 'ORIG';
-                        setEditorSync(nextEd);
-                        setSnap(buildCombinedSnapshot(engine.snapshot(), nextEd, latestAux));
-                        flashEditorToast(`VARIANT · ${lbl === 'ORIG' ? 'ORIGINAL' : lbl}`, 1400);
-                      }}
-                      onNewVersion={() => {
-                        const prevLbl = ed().versions?.[ed().activeVersion ?? 0]?.label ?? 'ORIG';
-                        const nextEd = forkNewVersion(ed());
-                        const nextLbl =
-                          nextEd.versions?.[nextEd.activeVersion ?? 0]?.label ?? 'VARIANT';
-                        setEditorSync(nextEd);
-                        setSnap(buildCombinedSnapshot(engine.snapshot(), nextEd, latestAux));
-                        flashEditorToast(`NEW VARIANT · ${nextLbl} (FROM ${prevLbl})`, 1800);
-                      }}
-                    />
+                    <FrameEditorLook
+                      on={Boolean(ed().frame)}
+                      theme={FRAME_EDITOR_THEMES[snap().options.theme]}
+                    >
+                      <UnifiedEditor
+                        s={ed()}
+                        set={updateEditorState}
+                        embedded={!ed().frame}
+                        leave={requestExitEditor}
+                        flushRows={
+                          ed().frame ? undefined : snap().options.theme !== 'playback-glass'
+                        }
+                        opaquePanel={
+                          ed().frame ? undefined : snap().options.theme !== 'playback-glass'
+                        }
+                        stepped={editorStepped()}
+                        panelHidden={editorAux().panelHidden}
+                        previewZoom={editorAux().previewZoom}
+                        previewPan={editorAux().previewPan}
+                        onPreviewViewport={(zoom, pan) => {
+                          const nextAux: EditorAuxState = {
+                            ...latestAux,
+                            previewZoom: zoom,
+                            previewPan: pan,
+                          };
+                          setEditorSync(latestEditor, nextAux);
+                          setSnap(buildCombinedSnapshot(engine.snapshot(), latestEditor, nextAux));
+                        }}
+                        onTogglePanel={() => {
+                          const nextAux = { ...latestAux, panelHidden: !latestAux.panelHidden };
+                          setEditorSync(latestEditor, nextAux);
+                          setSnap(buildCombinedSnapshot(engine.snapshot(), latestEditor, nextAux));
+                        }}
+                        onExit={requestExitEditor}
+                        onCreateJpeg={(frame) => handleCreateJpeg(ed(), frame)}
+                        onCreateBatch={(frames, label) => handleCreateBatch(ed(), frames, label)}
+                        onSelectVersion={(idx) => {
+                          const nextEd = selectVersion(ed(), idx);
+                          const lbl = nextEd.versions?.[idx]?.label ?? 'ORIG';
+                          setEditorSync(nextEd);
+                          setSnap(buildCombinedSnapshot(engine.snapshot(), nextEd, latestAux));
+                          if (!nextEd.frame)
+                            flashEditorToast(
+                              `VARIANT · ${lbl === 'ORIG' ? 'ORIGINAL' : lbl}`,
+                              1400,
+                            );
+                        }}
+                        onNewVersion={() => {
+                          const prevLbl = ed().versions?.[ed().activeVersion ?? 0]?.label ?? 'ORIG';
+                          const nextEd = forkNewVersion(ed());
+                          const nextLbl =
+                            nextEd.versions?.[nextEd.activeVersion ?? 0]?.label ?? 'VARIANT';
+                          setEditorSync(nextEd);
+                          setSnap(buildCombinedSnapshot(engine.snapshot(), nextEd, latestAux));
+                          if (!nextEd.frame)
+                            flashEditorToast(`NEW VARIANT · ${nextLbl} (FROM ${prevLbl})`, 1800);
+                        }}
+                      />
+                    </FrameEditorLook>
                     <Show when={editorAux().exitPrompt}>
                       {(prompt) => {
                         const isQuick = () => prompt().kind === 'quick';

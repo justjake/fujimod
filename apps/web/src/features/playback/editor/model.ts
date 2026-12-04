@@ -1340,9 +1340,37 @@ export function rawGridFor(s: UnifiedState): RawItem[][] {
   }
   return [...base, ['createAll']];
 }
-/** THIS FRAME, for a shot opened from playback: the frame, its two
- * actions a row each, then how its JPEGs are written. */
-export const FRAME_GRID: RawItem[][] = [['strip'], ['create'], ['reflect'], [2, 3], [4, 1], [5]];
+/** THIS FRAME, for a shot opened from playback: the frame, its versions,
+ * + NEW, REVERT TO AS SHOT, then how its JPEGs are written. */
+export const FRAME_GRID: RawItem[][] = [
+  ['strip'],
+  ['version'],
+  ['newVersion'],
+  ['reflect'],
+  [2, 3],
+  [4, 1],
+  [5],
+];
+
+/** EXPOSURE's step for no push or pull. */
+export const EXPOSURE_ZERO = EXPOSURE_STEPS.indexOf(0);
+
+/** REVERT TO AS SHOT: the version being edited takes the shot's look as
+ * taken, with no push or pull and no crop. AS SHOT itself stays as it is. */
+export function revertToAsShot(s: UnifiedState): UnifiedState {
+  const asShot = s.versions?.[0];
+  if (!asShot || (s.activeVersion ?? 0) === 0) return s;
+  return {
+    ...s,
+    filmId: asShot.filmId,
+    film: cloneFilm(asShot.film),
+    recipeName: asShot.recipeName,
+    slot: asShot.slot,
+    recipe: { ...asShot.recipe, exposure: EXPOSURE_ZERO },
+    filmOnly: false,
+    shotCrop: FULL_CROP,
+  };
+}
 
 /** The grid a RAW row is in. */
 const rawGridOf = (s: UnifiedState, item: RawItem): RawItem[][] =>
@@ -1414,9 +1442,6 @@ export interface OpenedFrame {
   name: string;
   info: string;
   photo: string;
-  /** The save row: SAVE AS the version being edited, or SAVED AS the one
-   * the picture is. */
-  save?: string;
   /** The frame COPY FROM FRAME copied last, which COPY FROM copies again. */
   copied?: string;
 }
@@ -2308,7 +2333,7 @@ export function enterSection(s: UnifiedState, id: RailId): UnifiedState {
     return {
       ...s,
       collapsed: { ...s.collapsed, raw: false },
-      focus: { kind: 'raw', item: s.versioned ? 'version' : 'strip' },
+      focus: { kind: 'raw', item: s.versioned && !s.frame ? 'version' : 'strip' },
       scrollTo: undefined,
     };
   if (id === 'crop')
@@ -2765,7 +2790,7 @@ export function press(s: UnifiedState, key: CameraKey): UnifiedState {
     }
     if (key === 'left' || key === 'right') return { ...s, focus: gridSide(s, f, step) };
     if (key !== 'ok') return s;
-    if (f.item === 'reflect') return requestReflectShootingCond(s);
+    if (f.item === 'reflect') return s.frame ? revertToAsShot(s) : requestReflectShootingCond(s);
     if (f.item === 'create') return { ...s, created: s.crop };
     if (f.item === 'newVersion') return s;
     if (f.item === 'createAll' || f.item === 'createPicked') {
