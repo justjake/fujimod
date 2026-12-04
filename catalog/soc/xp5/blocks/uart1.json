@@ -1,0 +1,26 @@
+{
+  "$schema": "https://fujimod.com/schemas/soc-block.schema.json",
+  "schema": 1,
+  "id": "uart1",
+  "base": 4287762432,
+  "size": 4096,
+  "kind": "serial-controller",
+  "interrupts": [
+    {
+      "output": "irq",
+      "line": 297
+    }
+  ],
+  "device": {
+    "model": "pl011",
+    "basis": "UART port 1, the second of the four PL011 ports at 0xff920000 + n * 0x1000. The X-E5 1.12 configuration routine 0x149c90c addresses port n at that stride and writes its LCR_H (+0x2c), CR (+0x30) and IFLS (+0x34). The port's four interrupts are logical 0x46..0x49 (handler 0x149ab0c), lines 297..300 in the 16-byte descriptor table at 0x193f010, where port 0's logical 0x42..0x45 are lines 293..296. The port carries the Bluetooth controller's HCI link: 0x1535af4 opens it with configuration entry 4 (0x149cb6c(4), 115200 baud, 8N1) and first sends the HCI Reset command 01 03 0c 00, followed by vendor command 0xfc27. With Bluetooth enabled in a camera's stored settings, the application opens the port during boot. No peer is modeled, so the receiver stays empty."
+  },
+  "evidence": [
+    {
+      "kind": "located",
+      "firmware_ids": [
+        "xe5-112"
+      ]
+    }
+  ]
+}
