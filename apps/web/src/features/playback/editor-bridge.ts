@@ -1,6 +1,7 @@
 import {
   BASES,
   BASE_RECIPE,
+  EXPOSURE_ZERO,
   NEUTRAL_RECIPE,
   RECIPE_SETTINGS,
   SPLIT,
@@ -235,53 +236,52 @@ export function buildEditorStateFromPlayback(
         recipe: shown.recipe,
       };
     });
-  const rawFrames = req.photos.map((p) => photoToRawFrame(p, films));
-  const activeIdx = Math.max(0, Math.min(rawFrames.length - 1, req.activeIndex));
-  const activePhoto = req.photos[activeIdx] ?? req.photos[0];
-  const activeFrame = rawFrames[activeIdx] ?? rawFrames[0];
+  /* The editor opens on one frame: THIS FRAME names it, and it has no frame
+     strip of its own. */
+  const activePhoto = req.photos[Math.max(0, Math.min(req.photos.length - 1, req.activeIndex))];
+  const activeFrame = photoToRawFrame(activePhoto, films);
   const versions = activeFrame.versions ?? ensurePhotoVersions(activePhoto, films).versions;
   const activeVersion = activeFrame.activeVersion ?? 0;
   const current = versions[activeVersion] ?? versions[0];
   const asShot = versions[0];
   const preset = presetForPhoto(activePhoto);
   const savedRecipes = buildSavedRecipesFromSlots(liveSlots, overrides);
-  const slotMatch =
-    current.slot || CUSTOM_SLOTS.find((s) => liveSlots[s] === activePhoto.recipe) || activePhoto.c;
 
-  return createInitialState({
-    mode: 'raw',
-    crop: activeIdx + 1,
-    rawFrames,
-    savedRecipes,
-    copySources,
-    slot: slotMatch,
-    recipeName: current.recipeName,
-    recipeAuthor: preset.author,
-    recipe: { ...current.recipe },
-    savedRecipe: { ...asShot.recipe },
-    savedFilmId: asShot.filmId,
-    films,
-    filmId: current.filmId,
-    film: cloneFilm(current.film),
-    filmOnly: current.filmOnly,
-    shotCrop: current.crop ?? FULL_CROP,
-    versioned: true,
-    versions,
-    activeVersion,
-    versionDirty: false,
-    collapsed: {
-      raw: true,
-      crop: true,
-      recipe: true,
-      film: true,
-      light: false,
-      color: false,
-      detail: false,
-      effects: false,
-    },
-    focus: { kind: 'film-tiles' },
-    scrollTo: 'film',
-  });
+  return {
+    ...enterSection(
+      createInitialState({
+        mode: 'raw',
+        crop: 1,
+        rawFrames: [activeFrame],
+        frame: {
+          name: fno(activePhoto),
+          info: activeFrame.info,
+          photo: activeFrame.src ?? '',
+        },
+        savedRecipes,
+        copySources,
+        /* A shot's look is its own until a custom setting is applied. */
+        slot: '',
+        recipeName: current.recipeName,
+        recipeAuthor: preset.author,
+        /* LIGHT's EXPOSURE is the version's push or pull processing. */
+        recipe: { ...current.recipe, exposure: current.recipe.exposure ?? EXPOSURE_ZERO },
+        savedRecipe: { ...asShot.recipe, exposure: EXPOSURE_ZERO },
+        savedFilmId: asShot.filmId,
+        films,
+        filmId: current.filmId,
+        film: cloneFilm(current.film),
+        filmOnly: current.filmOnly,
+        shotCrop: current.crop ?? FULL_CROP,
+        versioned: true,
+        versions,
+        activeVersion,
+        versionDirty: false,
+      }),
+      'raw',
+    ),
+    scrollTo: 'raw',
+  };
 }
 
 function nextEditId(versions: readonly EditVersion[]): string {
@@ -666,7 +666,7 @@ export function dispatchEditorKey(
   }
 
   // Hold Q: open Look Actions quick menu inside the editor (fork, save to slot, batch apply, revert)
-  if (k === 'qLong' && !hasBlockingOverlay(s)) {
+  if (k === 'qLong' && !s.frame && !hasBlockingOverlay(s)) {
     return {
       state: s,
       aux: { ...aux, panelHidden: false, exitPrompt: { focus: 0, kind: 'quick' } },
@@ -681,8 +681,8 @@ export function dispatchEditorKey(
     return { state: s, aux: { ...aux, panelHidden: false } };
   }
 
-  // PLAY and Q both return cleanly to Playback in embedded mode (symmetric with Q opening the editor)
-  if ((k === 'play' || k === 'q') && !hasBlockingOverlay(s)) {
+  // PLAY returns to Playback; Q compares A | B on a frame, and leaves elsewhere.
+  if ((k === 'play' || (k === 'q' && !s.frame)) && !hasBlockingOverlay(s)) {
     return requestEditorExit(s, aux);
   }
 
@@ -894,7 +894,13 @@ export function editorHints(s: UnifiedState, aux: EditorAuxState): HintMap {
       afl: s.compare ? 'Exit A|B' : 'A|B compare',
     };
   }
-  const qExitLabel = isEditorUnsaved(s) ? 'Save / Exit' : 'Playback / hold';
+  const qExitLabel = s.frame
+    ? s.compare
+      ? 'Exit A|B'
+      : 'A|B compare'
+    : isEditorUnsaved(s)
+      ? 'Save / Exit'
+      : 'Playback / hold';
   if (aux.panelHidden) {
     return {
       disp: 'Show panel',

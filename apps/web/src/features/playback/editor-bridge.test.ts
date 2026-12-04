@@ -11,12 +11,16 @@ import {
 } from './editor-bridge';
 import {
   BASE_RECIPE,
+  EXPOSURE_ZERO,
+  FRAME_GRID,
   cloneFilm,
   initialFilmCatalog,
+  isRecipeDirty,
+  settingsIn,
   type EditVersion,
   type UnifiedState,
 } from './editor/model';
-import { buildSampleCard } from './sample-card';
+import { buildSampleCard, fno } from './sample-card';
 
 const card = buildSampleCard();
 const opened = () =>
@@ -33,31 +37,49 @@ function withFilm(s: UnifiedState, id: string): UnifiedState {
   return syncVersionAfterEdit(s, { ...s, filmId: entry.id, film: cloneFilm(entry.film) });
 }
 
-const frontDial = (s: UnifiedState, k: 'fl' | 'fr') =>
-  dispatchEditorKey(s, k, DEFAULT_EDITOR_AUX).state;
+const press = (s: UnifiedState, k: Parameters<typeof dispatchEditorKey>[1]) =>
+  dispatchEditorKey(s, k, DEFAULT_EDITOR_AUX);
 
-test('switching frames in the editor keeps each frame’s own variants', () => {
-  const first = withFilm(opened(), 'acros');
-  expect(first.versions).toHaveLength(2);
+test('the editor opens on THIS FRAME, with CROP open and EXPOSURE leading LIGHT', () => {
+  const s = opened();
+  expect(s.frame?.name).toBe(fno(card.photos[0]));
+  expect(s.rawFrames).toHaveLength(1);
+  expect(s.focus).toEqual({ kind: 'raw', item: 'strip' });
+  expect(s.collapsed.raw).toBe(false);
+  expect(s.collapsed.crop).toBe(false);
+  expect(FRAME_GRID.flat()).toEqual(['strip', 'version', 'newVersion', 'reflect', 2, 3, 4, 1, 5]);
+  expect(settingsIn('light', true)[0].id).toBe('exposure');
+  expect(s.recipe.exposure).toBe(EXPOSURE_ZERO);
+  expect(isRecipeDirty(s)).toBe(false);
+  expect(s.slot).toBe('');
+});
 
-  /* The next frame shows its own original, not the first frame's edit. */
-  const second = frontDial(first, 'fr');
-  expect(second.crop).toBe(2);
-  expect(second.versions).toHaveLength(1);
-  expect(second.filmId).toBe(second.rawFrames?.[1].versions?.[0].filmId);
+test('EXPOSURE is the version’s push or pull, and REVERT TO AS SHOT undoes it', () => {
+  const s = opened();
+  const pushed = syncVersionAfterEdit(s, {
+    ...s,
+    recipe: { ...s.recipe, exposure: EXPOSURE_ZERO + 3 },
+  });
+  expect(pushed.versions).toHaveLength(2);
+  expect(pushed.activeVersion).toBe(1);
+  expect(pushed.versions?.[1].recipe.exposure).toBe(EXPOSURE_ZERO + 3);
 
-  /* An edit there lands on the second frame only. */
-  const editedSecond = withFilm(second, 'velvia');
-  expect(editedSecond.rawFrames?.[1].versions?.map((v) => v.filmId)).toContain('velvia');
-  expect(editedSecond.rawFrames?.[0].versions?.map((v) => v.filmId)).not.toContain('velvia');
-  expect(editedSecond.rawFrames?.[0].edited).toBe(true);
-  expect(editedSecond.rawFrames?.[1].edited).toBe(true);
+  const reverted = press({ ...pushed, focus: { kind: 'raw', item: 'reflect' } }, 'ok').state;
+  expect(reverted.activeVersion).toBe(1);
+  expect(reverted.recipe).toEqual(s.recipe);
+  expect(reverted.versions?.[1].recipe.exposure).toBe(EXPOSURE_ZERO);
+});
 
-  /* Back on the first frame, its own edit is shown again. */
-  const back = frontDial(editedSecond, 'fl');
-  expect(back.crop).toBe(1);
-  expect(back.filmId).toBe('acros');
-  expect(back.versions).toHaveLength(2);
+test('+ NEW starts the next numbered version; Q compares instead of leaving', () => {
+  const s = withFilm(opened(), 'acros');
+  const next = press({ ...s, focus: { kind: 'raw', item: 'newVersion' } }, 'ok').state;
+  expect(next.versions).toHaveLength(3);
+  expect(next.activeVersion).toBe(2);
+
+  const q = press(s, 'q');
+  expect(q.exit).toBeFalsy();
+  expect(q.state.compare).toBeTruthy();
+  expect(press(s, 'play').exit).toBe(true);
 });
 
 const film = initialFilmCatalog()[0].film;

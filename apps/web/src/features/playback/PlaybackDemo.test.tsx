@@ -147,45 +147,56 @@ test('PlaybackDemo mounts, drives controls, updates fixed hint slots, and dispos
   expect(host.childNodes.length).toBe(0);
 });
 
-test('Q launches integrated Custom Settings Editor with real photo, themes, A|B compare, and clean exit', async () => {
+test('Q opens the editor on THIS FRAME in the editor’s own theme; PLAY keeps its versions', async () => {
   const host = document.createElement('div');
   document.body.append(host);
   const dispose = render(() => <PlaybackDemo />, host);
   flush();
   await settled();
   const press = (k: string) => {
-    // AF-L has no key on the back; the legend reaches it
+    // AF-L and the front dial have no key on the back; the legend reaches them
     const sel =
-      k === 'afl' ? '.pb-hint button[data-h="afl"]' : `.camera-back button[data-key="${k}"]`;
+      k === 'afl' || k === 'fd'
+        ? `.pb-hint button[data-h="${k}"]`
+        : `.camera-back button[data-key="${k}"]`;
     host.querySelector<HTMLButtonElement>(sel)?.click();
     flush();
   };
+  const editorText = () => host.querySelector('.pb-editor-host')?.textContent ?? '';
+  const frameRow = () => host.querySelector('[data-anchor="raw-frame"]')?.textContent ?? '';
 
   try {
-    // Press Q on single photo 100-0378 -> opens Custom Settings Editor in Fuji dark theme
+    // Q on 100-0378 opens the editor on THIS FRAME, in BLACK beside FUJI DARK
     press('q');
     const edHost = host.querySelector('.pb-editor-host');
-    expect(edHost).toBeTruthy();
-    expect(edHost?.className).toContain('theme-fuji');
+    expect(edHost?.className).toContain('pb-editor-own');
+    expect(edHost?.className).not.toContain('theme-fuji');
+    expect(edHost?.querySelector('.k-theme-black')).toBeTruthy();
     expect(host.querySelector('.pb-screen')?.className).toContain('k-theme-playback-fuji');
-    expect(edHost?.textContent).toContain('DSCF0378');
-    // Q is now clean symmetric toggle back to Playback (with hold for Look Actions); AF-L owns A|B compare
-    expect(host.querySelector('.pb-hint [data-h="q"] span')?.textContent).toBe('Playback / hold');
-    expect(host.querySelector('.pb-hint [data-h="afl"] span')?.textContent).toBe('A|B compare');
+    expect(frameRow()).toContain('100-0378 · AS SHOT');
+    for (const row of ['THIS FRAME', 'REVERT TO AS SHOT', '+ NEW', 'CROP', 'CUSTOM SETTINGS'])
+      expect(editorText()).toContain(row);
+    expect(editorText()).not.toContain('RAW CONVERSION');
+    expect(editorText()).not.toContain('RAW VARIANTS');
+    expect(host.querySelector('.pb-ed-verbar')).toBeNull();
+    expect(host.querySelector('[data-anchor="setting-exposure"]')).toBeTruthy();
 
-    // Switch theme to Glass -> editor switches live to theme-glass
+    // GLASS beside PLAYBACK GLASS
     const glassBtn = [...host.querySelectorAll<HTMLButtonElement>('.pb-opts button')].find(
       (b) => b.textContent === 'Glass',
     );
     glassBtn?.click();
     flush();
-    expect(host.querySelector('.pb-editor-host')?.className).toContain('theme-glass');
-    expect(host.querySelector('.pb-screen')?.className).toContain('k-theme-playback-glass');
+    expect(host.querySelector('.pb-editor-host .k-theme-glass')).toBeTruthy();
 
-    // AF-L toggles A|B compare inside editor
+    // Q and AF-L compare A | B; the editor stays open
+    expect(host.querySelector('.pb-hint [data-h="q"] span')?.textContent).toBe('A|B compare');
+    press('q');
+    expect(host.querySelector('.pb-editor-host')).toBeTruthy();
+    expect(host.querySelector('.pb-hint [data-h="q"] span')?.textContent).toBe('Exit A|B');
+    press('q');
     press('afl');
     expect(host.querySelector('.pb-hint [data-h="afl"] span')?.textContent).toBe('Exit A|B');
-    expect(host.querySelector('.pb-hint [data-h="fd"] span')?.textContent).toBe('Swap B variant');
     press('afl');
 
     // AE-L peeks full-screen photo; BACK restores panel
@@ -194,117 +205,45 @@ test('Q launches integrated Custom Settings Editor with real photo, themes, A|B 
     press('back');
     expect(host.querySelector('.pb-hint [data-h="ael"] span')?.textContent).toBe('Peek photo');
 
-    // Touch / wheel zoom & pan on editor preview surface + clickable reset badge
-    const surface = host.querySelector<HTMLDivElement>('[data-preview-surface]');
-    expect(surface).toBeTruthy();
-    surface?.dispatchEvent(
-      new WheelEvent('wheel', { deltaY: -220, clientX: 540, clientY: 240, bubbles: true }),
-    );
-    flush();
-    const zoomReset = host.querySelector<HTMLButtonElement>('button[title="Reset zoom"]');
-    expect(zoomReset).toBeTruthy();
-    expect(zoomReset?.textContent).toContain('×');
-    zoomReset?.click();
-    flush();
-    expect(host.querySelector('button[title="Reset zoom"]')).toBeNull();
-
-    // CUSTOM SETTINGS lists the camera's custom settings C1 to C7
-    press('up'); // FILM SIMULATION heading
-    press('up'); // CUSTOM SETTINGS heading
-    press('ok');
-    const customText = host.querySelector('.pb-editor-host')?.textContent ?? '';
+    // The front dial steps through the sections: CROP, then CUSTOM SETTINGS with C1 to C7
+    press('fd');
+    press('fd');
     for (const slot of ['C1', 'C2', 'C3', 'C4', 'C5', 'C6', 'C7'])
-      expect(customText).toContain(slot);
-    expect(customText).toContain('SAVE TO C…');
-    expect(customText).toContain('COPY FROM FRAME…');
-    press('ok');
-    press('down');
-    press('down');
+      expect(editorText()).toContain(slot);
+    expect(editorText()).toContain('SAVE TO C…');
+    expect(editorText()).toContain('COPY FROM FRAME…');
 
-    // Unedited: opens on ORIG; Q exits cleanly back to Playback
-    expect(host.querySelector('.pb-ed-verbar')?.textContent).toContain('ORIG');
-    press('q');
-    expect(host.querySelector('.pb-editor-host')).toBeNull();
-    expect(host.querySelector('.pb-screen')?.textContent).toContain('100-0378');
-
-    // Re-open, dial film right (Classic Chrome -> Pro Neg Hi) -> auto-creates numbered look 1 PNH;
-    // + NEW forks 2 PNH; D-pad inside LOOKS & RAW switches looks without touch; Q exits with zero nag
-    press('q');
-    press('right'); // dials to Pro Neg Hi -> auto-creates 1 PNH
-    expect(host.querySelector('.pb-ed-verbar')?.textContent).toContain('1 PNH');
-    expect(host.querySelector('.pb-ed-verbar')?.textContent).toContain('+ NEW');
-    // Fork a second look from 1 PNH -> 2 PNH
-    const newVerBtn = [...host.querySelectorAll<HTMLButtonElement>('.pb-ed-verbar button')].find(
-      (b) => b.textContent?.includes('+ NEW'),
-    );
-    expect(newVerBtn).toBeTruthy();
-    newVerBtn?.click();
+    // A new film starts version 1; + NEW starts version 2 from it
+    press('fd'); // FILM SIMULATION
+    press('right'); // Classic Chrome -> Pro Neg Hi
+    expect(frameRow()).toContain('100-0378 · 1 PNH');
+    host.querySelector<HTMLElement>('[data-anchor="raw-new"]')?.click();
     flush();
-    expect(host.querySelector('.pb-ed-verbar')?.textContent).toContain('2 PNH');
+    expect(frameRow()).toContain('100-0378 · 2 PNH');
 
-    // Verify D-pad access to looks inside LOOKS & RAW (FRONT dial jumps to raw -> Look Choice strip)
-    // Navigate up to LOOKS & RAW heading, expand, move to Look strip, step left back to 1 PNH, then right to 2 PNH
-    press('up'); // FILM SIMULATION heading
-    press('up'); // CUSTOM SETTINGS heading
-    press('up'); // CROP heading
-    press('up'); // LOOKS & RAW heading
-    press('ok'); // expand LOOKS & RAW
-    press('down'); // focus Look Choice strip
-    expect(host.querySelector('.pb-hint [data-h="lr"] span')?.textContent).toBe('Switch variant');
-    press('left'); // switch via D-pad from 2 PNH -> 1 PNH
-    press('right'); // switch back to 2 PNH
-
-    // Q exits immediately without any "UNSAVED EDITS" confirmation modal and creates EDIT · 2 stack (default Add to group mode)
-    press('q');
+    // PLAY leaves with no question and keeps the versions
+    press('play');
     expect(host.querySelector('.pb-editor-host')).toBeNull();
     expect(host.querySelector('.pb-screen')?.textContent).toContain('EDIT · 2');
     expect(host.querySelector('.pb-screen')?.textContent).toContain('2 PNH');
+    press('q');
+    expect(frameRow()).toContain(' · 2 PNH');
+    press('play');
 
-    // Re-opening Q reloads the full saved looks (ORIG, 1 PNH, 2 PNH)
-    press('q');
-    expect(host.querySelector('.pb-ed-verbar')?.textContent).toContain('ORIG');
-    expect(host.querySelector('.pb-ed-verbar')?.textContent).toContain('1 PNH');
-    expect(host.querySelector('.pb-ed-verbar')?.textContent).toContain('2 PNH');
-    press('q');
-
-    // Step right to the 5-frame otter burst, pick 1 frame -> Q opens with ALL (5) & PICKED (1) batch controls
-    press('right');
-    press('up');
-    press('ael');
-    press('q');
-    const burstEd = host.querySelector('.pb-editor-host');
-    expect(burstEd?.textContent).toContain('ORIG');
-    expect(burstEd?.textContent).toContain('ALL (5)');
-    expect(burstEd?.textContent).toContain('PICKED (1)');
-    // Editing auto-creates film-named look and Q exits cleanly without modal
-    press('right');
-    expect(burstEd?.textContent).toContain('1 PNH');
-    press('q');
-    expect(host.querySelector('.pb-editor-host')).toBeNull();
-
-    // Switch to Promote to gallery mode -> editing a single still immediately stacks [ORIG, look] as EDIT · 2
+    // Promote to gallery: editing an unedited still stacks [AS SHOT, version] as EDIT · 2
     const promoteBtn = [...host.querySelectorAll<HTMLButtonElement>('.pb-opts button')].find(
       (b) => b.textContent === 'Promote to gallery',
     );
     expect(promoteBtn).toBeTruthy();
     promoteBtn?.click();
     flush();
-    // Exit burst strip and step left to an unedited single photo
-    press('back');
-    press('left');
     press('left');
     press('q');
-    press('right'); // auto-creates film-named look
-    // Hold Q (Shift+Q on keyboard) -> opens VARIANT ACTIONS menu with NEW VARIANT, SAVE TO C3, REVERT TO ORIG
-    document.dispatchEvent(
-      new KeyboardEvent('keydown', { key: 'Q', shiftKey: true, bubbles: true }),
-    );
-    flush();
-    expect(host.querySelector('.pb-editor-host')?.textContent).toContain('VARIANT ACTIONS');
-    expect(host.querySelector('.pb-editor-host')?.textContent).toContain('NEW VARIANT (FORK)');
-    expect(host.querySelector('.pb-editor-host')?.textContent).toContain('REVERT TO ORIG');
-    press('back'); // close LOOK ACTIONS
-    press('q'); // exits -> stacks [ORIG, look] into EDIT · 2 with the new look on top!
+    press('fd');
+    press('fd');
+    press('fd');
+    press('right');
+    press('play');
     expect(host.querySelector('.pb-screen')?.textContent).toContain('EDIT · 2');
   } finally {
     dispose();
