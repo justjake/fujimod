@@ -258,6 +258,84 @@
       ]
     },
     {
+      "id": "controls-adc-3",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 3
+        }
+      ]
+    },
+    {
+      "id": "controls-adc-5",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 5
+        }
+      ]
+    },
+    {
+      "id": "controls-adc-8",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 8
+        }
+      ]
+    },
+    {
+      "id": "controls-adc-9",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 9
+        }
+      ]
+    },
+    {
+      "id": "controls-adc-13",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 13
+        }
+      ]
+    },
+    {
+      "id": "controls-adc-14",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 14
+        }
+      ]
+    },
+    {
+      "id": "controls-encoder-adc-1-2",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 1
+        },
+        {
+          "kind": "adc",
+          "channel": 2
+        }
+      ]
+    },
+    {
+      "id": "controls-power-controller-00",
+      "kind": "control"
+    },
+    {
       "id": "serial-command-8-mode3-spi7-bus",
       "kind": "control"
     },
@@ -440,6 +518,18 @@
       ]
     },
     {
+      "id": "controls-gpio-0-8",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 8,
+          "active_level": false
+        }
+      ]
+    },
+    {
       "id": "controls-gpio-0-13",
       "kind": "control",
       "signals": [
@@ -459,6 +549,30 @@
           "kind": "gpio",
           "port": 0,
           "pin": 14,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "controls-gpio-5-7",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 5,
+          "pin": 7,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "controls-gpio-5-8",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 5,
+          "pin": 8,
           "active_level": false
         }
       ]
