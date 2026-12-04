@@ -51,6 +51,8 @@ pub enum Key {
     /// Rear and front command-dial pushes.
     RearPush,
     FrontPush,
+    /// Flash pop-up lever: held while the flash is raised.
+    FlashPopUp,
 }
 impl Key {
     pub fn parse(s: &str) -> Result<Self, String> {
@@ -91,6 +93,7 @@ impl Key {
             "STICK_DR" | "STICK_DOWN_RIGHT" => Ok(Self::StickDownRight),
             "REAR_PUSH" | "CMD_PUSH" => Ok(Self::RearPush),
             "FRONT_PUSH" | "CMD2_PUSH" => Ok(Self::FrontPush),
+            "POP" | "FLASH_POP_UP" => Ok(Self::FlashPopUp),
             _ => Err(format!("unknown physical key {s:?}")),
         }
     }

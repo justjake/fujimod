@@ -396,6 +396,14 @@ configuration blob after a strict boot."
             8,
             "row 22 (K_Q), physical 17, source 0x50008, GPIO 5.8",
         ),
+        // Which lever position pulls the pad low is not in the code; the row
+        // reports POP while it is low, so the model holds it low while raised.
+        gpio(
+            Key::FlashPopUp,
+            0,
+            8,
+            "row 45, physical 58, event 22 (POP), GPIO 0.8",
+        ),
     ];
     Ok(())
 }
@@ -887,6 +895,7 @@ fn extension_ids(
                 (Key::Iso, "iso_button", "ISO button"),
                 (Key::Fn1, "fn_button", "Fn button"),
                 (Key::Quick, "q_button", "Q button"),
+                (Key::FlashPopUp, "flash_pop_up_lever", "Flash pop-up lever"),
             ],
             &[("mode", "mode_dial"), ("power", "on_off_switch")],
         ),
@@ -1314,7 +1323,8 @@ mod tests {
                 (Key::MovieRecord, 0, 13, false),
                 (Key::Iso, 0, 14, false),
                 (Key::Fn1, 5, 7, false),
-                (Key::Quick, 5, 8, false)
+                (Key::Quick, 5, 8, false),
+                (Key::FlashPopUp, 0, 8, false),
             ]
         );
     }
