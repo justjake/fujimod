@@ -1,0 +1,13 @@
+diff --git a/src/dynarmic/frontend/A64/translate/a64_translate.cpp b/src/dynarmic/frontend/A64/translate/a64_translate.cpp
+index a072e49..490e2c2 100644
+--- a/src/dynarmic/frontend/A64/translate/a64_translate.cpp
++++ b/src/dynarmic/frontend/A64/translate/a64_translate.cpp
+@@ -20,6 +20,8 @@ bool IsDelegatedSystemInstruction(u32 instruction, const TranslationOptions& opt
+         case 0xd5087640: // DC ISW
+         case 0xd5087a40: // DC CSW
+         case 0xd5087e40: // DC CISW
++        case 0xd50b7a20: // DC CVAC
++        case 0xd50b7b20: // DC CVAU
+         case 0xd50b7e20: // DC CIVAC
+             return false;
+         default:
