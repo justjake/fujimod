@@ -49,9 +49,9 @@ base = 0xfb400000
 size = 0x1a0000
 
 # Upper DDR PHY APB register ranges above the 16 KiB host page of each mailbox (0xfb1a0000 and
-# 0xfb5a0000): S1 PHY training (0x14ccffc / 0x14cd068) reads APB offsets up to +0x321270. The
-# extent is the SoC profile's ROM-start register file (catalog/soc/xp5/rom-start.toml), so a
-# loader start maps this memory once instead of twice.
+# 0xfb5a0000): S1 PHY training (0x14ccffc / 0x14cd068) reads APB offsets up to +0x321270. Each
+# region runs to the end of its PHY's 4 MiB register file, the same extent the shared XP5 ROM start
+# declares, so a ROM start finds its regions already backed instead of partly overlapping.
 [[ram]]
 base = 0xfb1a4000
 size = 0x25c000
