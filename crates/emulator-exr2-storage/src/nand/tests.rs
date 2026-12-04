@@ -443,3 +443,21 @@ fn rom_dma_reads_two_sectors_without_touching_the_rest_of_the_page() {
     assert_eq!(&output[..1024], &[255; 1024]);
     assert_eq!(&output[1024..], &[0x55; 1024]);
 }
+#[test]
+fn clock_gate_refuses_access_while_the_nand_clock_is_stopped() {
+    let gate = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let mut m = model(false).with_clock_gate(gate.clone());
+    let mut h = TestHost::new();
+    for access in [true, false] {
+        let mut cx = h.cx();
+        if access {
+            m.read(&mut cx, BASE + 0x54, 4);
+        } else {
+            m.write(&mut cx, BASE + 0x24, 4, 0);
+        }
+        assert!(cx.refusal().is_some());
+    }
+    gate.store(true, std::sync::atomic::Ordering::Relaxed);
+    write(&mut m, &mut h, 0x24, 0x40);
+    assert_eq!(read(&mut m, &mut h, 0x24), 0x40);
+}
