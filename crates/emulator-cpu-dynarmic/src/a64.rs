@@ -2284,13 +2284,48 @@ mod tests {
         code(
             &core,
             0x20_0400,
-            &[0xd5087e4b, 0xd50b7e24, 0xd5033f9f, 0xd503207f],
+            // DC CISW, DC CIVAC, DC CVAC, DC CVAU, DSB SY, WFI.
+            &[
+                0xd5087e4b, 0xd50b7e24, 0xd50b7a24, 0xd50b7b24, 0xd5033f9f, 0xd503207f,
+            ],
         );
         assert!(matches!(
             run(&core, 0x400, 10),
             Exit::Hint(Hint::WaitForInterrupt)
         ));
-        assert_eq!(core.instruction_progress(), Some(4));
+        assert_eq!(core.instruction_progress(), Some(6));
+    }
+
+    #[test]
+    fn instruction_cache_invalidation_by_address_runs_rewritten_code() {
+        let core = mapped_el1();
+        // MOVZ X0, #1; RET.
+        code(&core, 0x20_0600, &[0xd280_0020, 0xd65f_03c0]);
+        code(
+            &core,
+            0x20_0400,
+            &[
+                0xd63f_0020, // BLR X1
+                0xb900_0022, // STR W2, [X1]
+                0xd50b_7b21, // DC CVAU, X1
+                0xd503_3b9f, // DSB ISH
+                0xd50b_7521, // IC IVAU, X1
+                0xd503_3b9f, // DSB ISH
+                0xd503_3fdf, // ISB
+                0xaa00_03e3, // MOV X3, X0
+                0xd63f_0020, // BLR X1
+                0xd503_207f, // WFI
+            ],
+        );
+        write(&core, Register::X(1), 0x600);
+        // MOVZ X0, #7.
+        write(&core, Register::X(2), 0xd280_00e0);
+        assert!(matches!(
+            run(&core, 0x400, 32),
+            Exit::Hint(Hint::WaitForInterrupt)
+        ));
+        assert_eq!(read(&core, Register::X(3)), 1);
+        assert_eq!(read(&core, Register::X(0)), 7);
     }
 
     #[test]
