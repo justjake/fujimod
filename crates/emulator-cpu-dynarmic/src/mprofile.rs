@@ -337,6 +337,14 @@ impl Core {
         };
         let access = if write { Access::Write } else { Access::Read };
         let room = 4096 - (start & 4095);
+        let inline = shared.inline_page(start).addr();
+        // With concurrent code watches, translated stores to a direct page
+        // (tag 0) are only reported after a racing watch, never aborted, so
+        // a multi-store there cannot stop halfway. Every store to a page
+        // without an inline entry, or with a read-only one (tag 1), takes a
+        // callback.
+        let concurrent = shared.concurrent_code_watches.get();
+        let callback_stores = inline == 0 || inline & 3 == 1;
         // Native multi-stores are disabled while peer translators can add
         // watches: a word watched after the first store would abort the
         // instruction halfway. Keep a preflighted RAM transfer in its
@@ -346,17 +354,12 @@ impl Core {
         if write
             && len <= room
             && start.is_multiple_of(4)
-            && (shared.thumb_native_store_guard.get() || shared.concurrent_code_watches.get())
+            && (shared.thumb_native_store_guard.get() || (concurrent && callback_stores))
             && !shared.stores_observed()
             && shared.store_gate.borrow().is_none()
             && shared.window_write_pages.borrow().is_some()
             && let Some(span) = shared.tracked_thumb_store_span(start, len as usize)
         {
-            if !shared.thumb_native_store_guard.get() {
-                // Translated stores are otherwise native: every store of the
-                // span must reach its callback.
-                shared.clear_inline_page(start >> 12);
-            }
             shared.transfer.set(Some(span));
             return;
         }
@@ -367,9 +370,9 @@ impl Core {
                 && shared.store_gate.borrow().is_none()
                 && (!shared.parallel_ram.get()
                     || shared.sole_code_translator.get()
-                    || shared.sole_window_processor.get()));
+                    || shared.sole_window_processor.get()
+                    || (concurrent && inline != 0 && inline & 3 == 0)));
         if len <= room && start.is_multiple_of(4) && safe_access {
-            let inline = shared.inline_page(start).addr();
             let native_store = inline & 1 == 0 && !shared.thumb_native_store_guard.get();
             if inline != 0 && (!write || native_store) {
                 return;
