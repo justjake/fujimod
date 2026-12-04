@@ -911,6 +911,33 @@ struct InternalFlash {
     ram_edits: Vec<image::Edit>,
 }
 
+/// Refuse an overlay region or edit inside a cleared extent of a stock-selector startup. The
+/// startup zeroes those extents after the overlay is applied and the running firmware loads them
+/// from the installed flash, so a mod byte there would never run.
+pub(crate) fn refuse_cleared_overlay(overlay: &image::Overlay, cleared: &[Cleared]) -> Result<()> {
+    let spans = overlay
+        .regions
+        .iter()
+        .map(|region| (region.address, region.bytes.len(), region.name.as_str()))
+        .chain(
+            overlay
+                .edits
+                .iter()
+                .map(|edit| (edit.address, 4, edit.what.as_str())),
+        );
+    for (address, size, what) in spans {
+        if let Some(extent) = cleared.iter().find(|extent| {
+            address < extent.address + extent.size && extent.address < address + size
+        }) {
+            return Err(image::Error::Invalid(format!(
+                "{what}: RAM overlay at {address:#x} lies in an extent the stock-selector startup clears: {}",
+                extent.what
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// Zero the cleared extents of a stock-selector image. Each is whole words after the reset
 /// stage and inside the image; none overlaps another or an edit.
 fn clear_ram(
@@ -2263,6 +2290,40 @@ mod tests {
             }],
         });
         (data, setup, ram)
+    }
+
+    #[test]
+    fn stock_selector_startup_refuses_an_overlay_in_a_cleared_extent() {
+        let (_, setup, _) = stock_selector_fixture();
+        let cleared = &setup.stock_selector.as_ref().unwrap().cleared;
+        let region = |address| image::Overlay {
+            regions: vec![image::OverlayRegion {
+                name: "mod".into(),
+                address,
+                bytes: vec![1; 0x10],
+            }],
+            edits: vec![],
+        };
+        // The region ends where the extent starts, then starts where it ends.
+        refuse_cleared_overlay(&region(0x1ff0), cleared).unwrap();
+        refuse_cleared_overlay(&region(0x2800), cleared).unwrap();
+        let error = refuse_cleared_overlay(&region(0x1ff8), cleared).unwrap_err();
+        assert!(error.to_string().contains("mod: RAM overlay at 0x1ff8"));
+        let hook = image::Overlay {
+            regions: vec![],
+            edits: vec![image::Edit {
+                address: 0x27fc,
+                old: 0,
+                new: 1,
+                what: "hook".into(),
+            }],
+        };
+        let error = refuse_cleared_overlay(&hook, cleared).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("loaded from the installed flash")
+        );
     }
 
     #[test]
