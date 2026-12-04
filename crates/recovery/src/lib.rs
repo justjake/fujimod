@@ -650,6 +650,13 @@ impl Recipe {
                     })?;
                     let mut ram = image::transform(&inverted, plan)?;
                     if let Some(overlay) = overlay {
+                        if let Some(stock) = setup
+                            .stock_selector
+                            .as_ref()
+                            .filter(|_| storage.is_none() && !options.internal_flash)
+                        {
+                            xp5::refuse_cleared_overlay(overlay, &stock.cleared)?;
+                        }
                         image::overlay(&mut ram, plan, overlay)?;
                     }
                     if let Some(patches) = ram_patches {
