@@ -15,6 +15,7 @@ mod imaging_frame_timing;
 mod io_groups;
 mod jpeg_decoder;
 mod lens_link;
+mod low_rom_alias;
 mod mali_v61;
 mod movie_audio;
 mod nor_read_bounds;
