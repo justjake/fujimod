@@ -155,7 +155,7 @@ fn encoder(builder: Builder<'_>, model: Model) -> Result<Built, String> {
                     )?,
                 ))
             }
-            Outputs::Adc { .. } => {
+            Outputs::Adc { .. } | Outputs::Wheel { .. } => {
                 if gpio.is_some() {
                     return Err("ADC encoder must not declare a GPIO connection".into());
                 }

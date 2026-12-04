@@ -17,7 +17,669 @@
   },
   "defaults": null,
   "fields": [],
-  "profile": null,
-  "settings": {},
+  "profile": {
+    "header": {
+      "address": 28125848,
+      "size": 8,
+      "sha256": "7eeba9e49bc4bd278d85741e360aabcb5a57e17c0d14d9ccc68f95f355e348d9"
+    },
+    "loader_offset": 344,
+    "power_register": 31,
+    "records": {
+      "main": {
+        "block": 1920,
+        "bytes": 32768,
+        "defaults": {
+          "address": 29810280,
+          "size": 31444,
+          "sha256": "fa23653c0720a50f2173e059459851f7b11f0e199d229360f2292f32914d6c77"
+        },
+        "defaults_offset": 260,
+        "parity_offset": 31740,
+        "fields": [
+          {
+            "offset": 31736,
+            "bytes": [
+              3,
+              48
+            ],
+            "basis": "Stock profile writer 0x149a224 stamps the version bytes at 0x1ad206e/0x1ad206f into record +0x7bf8/+0x7bf9; the validator refuses a record whose stamp is zero."
+          },
+          {
+            "offset": 900,
+            "bytes": [
+              24
+            ],
+            "basis": "UI_SETP_BKUP_VER: the stock migration 0x12e5d60 resets fields newer than the stored backup version and then stores version 0x18; a current profile carries 0x18."
+          },
+          {
+            "offset": 1906,
+            "bytes": [
+              1
+            ],
+            "basis": "UI_SETP_APP_INTRODUCTION_SET: stock startup check reopens its first-start page while it is zero."
+          },
+          {
+            "offset": 1907,
+            "bytes": [
+              1
+            ],
+            "basis": "UI_SETP_PAIRING_SET: stock startup check reopens its first-start page while it is zero."
+          },
+          {
+            "offset": 26928,
+            "bytes": [
+              1
+            ],
+            "basis": "UI_SETP_POWER_OFF_TEMPERATURE_SET: stock startup check reopens its first-start page while it is zero."
+          }
+        ]
+      },
+      "system": {
+        "block": 1896,
+        "bytes": 8192,
+        "defaults": {
+          "address": 28125856,
+          "size": 4096,
+          "sha256": "fca4bfcab023097e694491dfd7fd2481ff9bd540dbc6100f2ecaf927544b3980"
+        },
+        "defaults_offset": 260,
+        "parity_offset": 7932,
+        "fields": []
+      }
+    },
+    "derived_fields": [
+      {
+        "store": "main",
+        "offset": 1040,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_map",
+          "offset": 533,
+          "mask": 255,
+          "values": [
+            {
+              "input": 1,
+              "output": 1
+            },
+            {
+              "input": 2,
+              "output": 2
+            }
+          ],
+          "otherwise": 0
+        },
+        "basis": "Stock main defaults builder 0x149a394: store +0x314 from configuration key 0x215: 1 or 2 kept, else 0."
+      },
+      {
+        "store": "main",
+        "offset": 1055,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_map",
+          "offset": 534,
+          "mask": 255,
+          "values": [
+            {
+              "input": 1,
+              "output": 1
+            }
+          ],
+          "otherwise": 0
+        },
+        "basis": "Stock main defaults builder 0x149a394: store +0x323 from configuration key 0x216: 1 -> 1, else 0."
+      },
+      {
+        "store": "main",
+        "offset": 1146,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_copy",
+          "offset": 35427
+        },
+        "basis": "Stock main defaults builder 0x149a394: store +0x37e..+0x37e from configuration key 0x8a63."
+      },
+      {
+        "store": "main",
+        "offset": 1353,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_map",
+          "offset": 535,
+          "mask": 255,
+          "values": [
+            {
+              "input": 0,
+              "output": 2
+            },
+            {
+              "input": 1,
+              "output": 2
+            },
+            {
+              "input": 2,
+              "output": 2
+            },
+            {
+              "input": 3,
+              "output": 2
+            },
+            {
+              "input": 4,
+              "output": 1
+            },
+            {
+              "input": 5,
+              "output": 1
+            },
+            {
+              "input": 6,
+              "output": 1
+            },
+            {
+              "input": 129,
+              "output": 1
+            },
+            {
+              "input": 130,
+              "output": 2
+            }
+          ],
+          "otherwise": 0
+        },
+        "basis": "Stock main defaults builder 0x149a394: store +0x44d from configuration key 0x217: 0..3 -> 2, 4..6 -> 1, 0x81 -> 1, 0x82 -> 2, else 0."
+      },
+      {
+        "store": "main",
+        "offset": 1355,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_map",
+          "offset": 537,
+          "mask": 255,
+          "values": [
+            {
+              "input": 1,
+              "output": 1
+            },
+            {
+              "input": 2,
+              "output": 2
+            },
+            {
+              "input": 3,
+              "output": 3
+            }
+          ],
+          "otherwise": 0
+        },
+        "basis": "Stock main defaults builder 0x149a394: store +0x44f from configuration key 0x219: 1, 2 or 3 kept, else 0."
+      },
+      {
+        "store": "main",
+        "offset": 1356,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_map",
+          "offset": 536,
+          "mask": 255,
+          "values": [
+            {
+              "input": 1,
+              "output": 0
+            }
+          ],
+          "otherwise": 1
+        },
+        "basis": "Stock main defaults builder 0x149a394: store +0x450 from configuration key 0x218: 1 -> 0, else 1."
+      },
+      {
+        "store": "main",
+        "offset": 2649,
+        "bytes": 4,
+        "source": {
+          "kind": "bank_copy",
+          "offset": 339
+        },
+        "basis": "Stock main defaults builder 0x149a394: store +0x95d..+0x960 from configuration keys 0x153..0x156 (Adobe RGB file name prefix)."
+      },
+      {
+        "store": "main",
+        "offset": 2653,
+        "bytes": 4,
+        "source": {
+          "kind": "bank_copy",
+          "offset": 331
+        },
+        "basis": "Stock main defaults builder 0x149a394: store +0x961..+0x964 from configuration keys 0x14b..0x14e (file name prefix)."
+      },
+      {
+        "store": "main",
+        "offset": 2657,
+        "bytes": 32,
+        "source": {
+          "kind": "bank_copy",
+          "offset": 35394
+        },
+        "basis": "Stock main defaults builder 0x149a394: store +0x965..+0x984 from configuration keys 0x8a42..0x8a61 (device name)."
+      },
+      {
+        "store": "main",
+        "offset": 2689,
+        "bytes": 32,
+        "source": {
+          "kind": "fill",
+          "value": 0
+        },
+        "basis": "Stock main defaults builder 0x149a394: store +0x985..+0x9a4 cleared."
+      },
+      {
+        "store": "main",
+        "offset": 2721,
+        "bytes": 8,
+        "source": {
+          "kind": "fill",
+          "value": 0
+        },
+        "basis": "Stock main defaults builder 0x149a394: store +0x9a5..+0x9ac cleared."
+      },
+      {
+        "store": "system",
+        "offset": 430,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_map",
+          "offset": 535,
+          "mask": 255,
+          "values": [
+            {
+              "input": 0,
+              "output": 2
+            },
+            {
+              "input": 1,
+              "output": 2
+            },
+            {
+              "input": 2,
+              "output": 2
+            },
+            {
+              "input": 3,
+              "output": 2
+            },
+            {
+              "input": 4,
+              "output": 1
+            },
+            {
+              "input": 5,
+              "output": 1
+            },
+            {
+              "input": 6,
+              "output": 1
+            },
+            {
+              "input": 129,
+              "output": 1
+            },
+            {
+              "input": 130,
+              "output": 2
+            }
+          ],
+          "otherwise": 0
+        },
+        "basis": "Stock system defaults builder 0x149d2f8, page 0: configuration key 0x217: 0..3 -> 2, 4..6 -> 1, 0x81 -> 1, 0x82 -> 2, else 0."
+      },
+      {
+        "store": "system",
+        "offset": 433,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_map",
+          "offset": 536,
+          "mask": 255,
+          "values": [
+            {
+              "input": 1,
+              "output": 0
+            }
+          ],
+          "otherwise": 1
+        },
+        "basis": "Stock system defaults builder 0x149d2f8, page 0: configuration key 0x218: 1 -> 0, else 1."
+      },
+      {
+        "store": "system",
+        "offset": 432,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_map",
+          "offset": 537,
+          "mask": 255,
+          "values": [
+            {
+              "input": 1,
+              "output": 1
+            },
+            {
+              "input": 2,
+              "output": 2
+            },
+            {
+              "input": 3,
+              "output": 3
+            }
+          ],
+          "otherwise": 0
+        },
+        "basis": "Stock system defaults builder 0x149d2f8, page 0: configuration key 0x219: 1, 2 or 3 kept, else 0."
+      },
+      {
+        "store": "system",
+        "offset": 1454,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_map",
+          "offset": 535,
+          "mask": 255,
+          "values": [
+            {
+              "input": 0,
+              "output": 2
+            },
+            {
+              "input": 1,
+              "output": 2
+            },
+            {
+              "input": 2,
+              "output": 2
+            },
+            {
+              "input": 3,
+              "output": 2
+            },
+            {
+              "input": 4,
+              "output": 1
+            },
+            {
+              "input": 5,
+              "output": 1
+            },
+            {
+              "input": 6,
+              "output": 1
+            },
+            {
+              "input": 129,
+              "output": 1
+            },
+            {
+              "input": 130,
+              "output": 2
+            }
+          ],
+          "otherwise": 0
+        },
+        "basis": "Stock system defaults builder 0x149d2f8, page 1: configuration key 0x217: 0..3 -> 2, 4..6 -> 1, 0x81 -> 1, 0x82 -> 2, else 0."
+      },
+      {
+        "store": "system",
+        "offset": 1457,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_map",
+          "offset": 536,
+          "mask": 255,
+          "values": [
+            {
+              "input": 1,
+              "output": 0
+            }
+          ],
+          "otherwise": 1
+        },
+        "basis": "Stock system defaults builder 0x149d2f8, page 1: configuration key 0x218: 1 -> 0, else 1."
+      },
+      {
+        "store": "system",
+        "offset": 1456,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_map",
+          "offset": 537,
+          "mask": 255,
+          "values": [
+            {
+              "input": 1,
+              "output": 1
+            },
+            {
+              "input": 2,
+              "output": 2
+            },
+            {
+              "input": 3,
+              "output": 3
+            }
+          ],
+          "otherwise": 0
+        },
+        "basis": "Stock system defaults builder 0x149d2f8, page 1: configuration key 0x219: 1, 2 or 3 kept, else 0."
+      },
+      {
+        "store": "system",
+        "offset": 2478,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_map",
+          "offset": 535,
+          "mask": 255,
+          "values": [
+            {
+              "input": 0,
+              "output": 2
+            },
+            {
+              "input": 1,
+              "output": 2
+            },
+            {
+              "input": 2,
+              "output": 2
+            },
+            {
+              "input": 3,
+              "output": 2
+            },
+            {
+              "input": 4,
+              "output": 1
+            },
+            {
+              "input": 5,
+              "output": 1
+            },
+            {
+              "input": 6,
+              "output": 1
+            },
+            {
+              "input": 129,
+              "output": 1
+            },
+            {
+              "input": 130,
+              "output": 2
+            }
+          ],
+          "otherwise": 0
+        },
+        "basis": "Stock system defaults builder 0x149d2f8, page 2: configuration key 0x217: 0..3 -> 2, 4..6 -> 1, 0x81 -> 1, 0x82 -> 2, else 0."
+      },
+      {
+        "store": "system",
+        "offset": 2481,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_map",
+          "offset": 536,
+          "mask": 255,
+          "values": [
+            {
+              "input": 1,
+              "output": 0
+            }
+          ],
+          "otherwise": 1
+        },
+        "basis": "Stock system defaults builder 0x149d2f8, page 2: configuration key 0x218: 1 -> 0, else 1."
+      },
+      {
+        "store": "system",
+        "offset": 2480,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_map",
+          "offset": 537,
+          "mask": 255,
+          "values": [
+            {
+              "input": 1,
+              "output": 1
+            },
+            {
+              "input": 2,
+              "output": 2
+            },
+            {
+              "input": 3,
+              "output": 3
+            }
+          ],
+          "otherwise": 0
+        },
+        "basis": "Stock system defaults builder 0x149d2f8, page 2: configuration key 0x219: 1, 2 or 3 kept, else 0."
+      },
+      {
+        "store": "system",
+        "offset": 3502,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_map",
+          "offset": 535,
+          "mask": 255,
+          "values": [
+            {
+              "input": 0,
+              "output": 2
+            },
+            {
+              "input": 1,
+              "output": 2
+            },
+            {
+              "input": 2,
+              "output": 2
+            },
+            {
+              "input": 3,
+              "output": 2
+            },
+            {
+              "input": 4,
+              "output": 1
+            },
+            {
+              "input": 5,
+              "output": 1
+            },
+            {
+              "input": 6,
+              "output": 1
+            },
+            {
+              "input": 129,
+              "output": 1
+            },
+            {
+              "input": 130,
+              "output": 2
+            }
+          ],
+          "otherwise": 0
+        },
+        "basis": "Stock system defaults builder 0x149d2f8, page 3: configuration key 0x217: 0..3 -> 2, 4..6 -> 1, 0x81 -> 1, 0x82 -> 2, else 0."
+      },
+      {
+        "store": "system",
+        "offset": 3505,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_map",
+          "offset": 536,
+          "mask": 255,
+          "values": [
+            {
+              "input": 1,
+              "output": 0
+            }
+          ],
+          "otherwise": 1
+        },
+        "basis": "Stock system defaults builder 0x149d2f8, page 3: configuration key 0x218: 1 -> 0, else 1."
+      },
+      {
+        "store": "system",
+        "offset": 3504,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_map",
+          "offset": 537,
+          "mask": 255,
+          "values": [
+            {
+              "input": 1,
+              "output": 1
+            },
+            {
+              "input": 2,
+              "output": 2
+            },
+            {
+              "input": 3,
+              "output": 3
+            }
+          ],
+          "otherwise": 0
+        },
+        "basis": "Stock system defaults builder 0x149d2f8, page 3: configuration key 0x219: 1, 2 or 3 kept, else 0."
+      }
+    ]
+  },
+  "settings": {
+    "setup": {
+      "store": "header",
+      "offset": 4,
+      "values": {
+        "done": [
+          14
+        ]
+      }
+    },
+    "language": {
+      "store": "main",
+      "offset": 1034,
+      "values": {
+        "en": [
+          1
+        ]
+      }
+    }
+  },
   "sections": []
 }
