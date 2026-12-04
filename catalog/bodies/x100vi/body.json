@@ -72,7 +72,13 @@
           "kind": "clock",
           "part_id": "power-controller",
           "seconds": 845151906,
-          "valid": true
+          "valid": true,
+          "registers": [
+            {
+              "register": 0,
+              "value": 33344
+            }
+          ]
         },
         {
           "kind": "idle_level",
