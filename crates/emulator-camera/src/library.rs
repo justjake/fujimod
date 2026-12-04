@@ -393,6 +393,28 @@ impl Library {
         })
     }
 
+    /// The firmware's files for a start that runs the boot ROM when the library
+    /// holds one and a catalog hand-off otherwise. The library holds the ROM
+    /// when some record carries the content the catalog names for it; without
+    /// one the update is read alone. A held ROM that does not match, a missing
+    /// update and every other failure still refuse, and the update is read once.
+    pub fn files_with_available_rom(
+        &self,
+        firmware_id: &str,
+    ) -> Result<FirmwareFiles, LibraryError> {
+        let held = self
+            .firmware(firmware_id)?
+            .boot_rom
+            .as_ref()
+            .is_some_and(|identity| self.holds_boot_rom(&identity.content));
+        self.files(firmware_id, held)
+    }
+
+    /// Whether any record holds a boot ROM with this content identity.
+    fn holds_boot_rom(&self, content: &ContentIdentity) -> bool {
+        self.boot_rom_record(&content.sha256).is_some()
+    }
+
     /// Read caller-named files, which must match the catalog's entry for the
     /// firmware. zstd frames are decoded by their magic number.
     pub fn files_from(
@@ -956,6 +978,68 @@ mod tests {
         let (bytes, sha256) = library.boot_rom("x70-110", &content).unwrap();
         assert_eq!(bytes, rom[..10]);
         assert_eq!(sha256, content.sha256);
+        fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn the_library_holds_a_boot_rom_only_for_a_record_with_that_content() {
+        let directory = temporary("holds-rom");
+        let _ = fs::remove_dir_all(&directory);
+        fs::create_dir_all(&directory).unwrap();
+        let rom = b"ten bytes!";
+        let packed = zstd::stream::encode_all(rom.as_slice(), 1).unwrap();
+        fs::write(directory.join("rom.zst"), &packed).unwrap();
+        write_record_at(
+            &directory,
+            "x-e3",
+            "1.32",
+            "xe3-132",
+            serde_json::json!({
+                "id": "xe3-132",
+                "boot_rom": {
+                    "content": { "size": 10, "sha256": digest(rom) },
+                    "source": {
+                        "path": "rom.zst",
+                        "size": packed.len(),
+                        "sha256": digest(&packed),
+                        "compression": "zstd",
+                        "original": { "size": rom.len(), "sha256": digest(rom) }
+                    }
+                }
+            }),
+        );
+        let library = Library::new(&directory).unwrap();
+        let held = ContentIdentity {
+            size: 10,
+            sha256: digest(rom),
+        };
+        let other = ContentIdentity {
+            size: 10,
+            sha256: digest(b"other ROM!"),
+        };
+        assert!(library.holds_boot_rom(&held));
+        assert!(!library.holds_boot_rom(&other));
+        fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn a_library_without_a_record_for_the_firmware_holds_no_boot_rom() {
+        let directory = temporary("holds-no-rom");
+        let _ = fs::remove_dir_all(&directory);
+        fs::create_dir_all(&directory).unwrap();
+        write_record(
+            &directory,
+            "x70-110",
+            serde_json::json!({ "id": "x70-110" }),
+        );
+        let library = Library::new(&directory).unwrap();
+        let identity = library
+            .firmware("x70-110")
+            .unwrap()
+            .boot_rom
+            .as_ref()
+            .expect("the catalog names a boot ROM for the X70");
+        assert!(!library.holds_boot_rom(&identity.content));
         fs::remove_dir_all(&directory).unwrap();
     }
 
