@@ -1,6 +1,7 @@
 //! Passive processor read watch (`--watch-reads`). Every processor load whose address falls in a
 //! watched range is recorded as a note for the host to print: the core, the load instruction's
-//! address and link register, the processor and physical address, the size and the guest time.
+//! address and link register, on AArch64 the next return addresses of its frame-pointer chain,
+//! the processor and physical address, the size and the guest time.
 //! The value is not recorded: a read hook runs before the load reaches memory or a device, and
 //! the host must not read a device register itself, because a read can change device state.
 //!
@@ -14,6 +15,10 @@ use std::rc::{Rc, Weak};
 
 /// Notes kept between two `take_read_notes` calls; later ones are counted as dropped.
 const NOTE_LIMIT: usize = 100_000;
+/// Return addresses kept from the frame-pointer chain beyond the link register. Register access
+/// helpers are usually leaf functions, so the link register names the helper's caller and these
+/// name the code above it.
+const CALLERS: usize = 4;
 
 /// One processor load that started inside a watched range.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -22,6 +27,9 @@ pub struct ReadNote {
     /// The load instruction's address and link register.
     pub pc: Option<u64>,
     pub lr: Option<u64>,
+    /// AArch64: the saved return addresses of the frame-pointer chain, innermost first, at most
+    /// `CALLERS`; read from bus-backed memory only. Empty elsewhere.
+    pub callers: Vec<u64>,
     /// The address as the processor issued it.
     pub address: u64,
     /// The physical address, when the processor's translation answers.
@@ -33,7 +41,8 @@ pub struct ReadNote {
 
 impl ReadNote {
     /// One log line without a prefix, with guest time in seconds at `ticks_per_second`:
-    /// `core 0 pc 0x... lr 0x... addr 0xff90b004 phys 0xff90b004 size 4 at 1.250000 s (tick N)`.
+    /// `core 0 pc 0x... lr 0x... callers 0x...,0x... addr 0xff90b004 phys 0xff90b004 size 4 at
+    /// 1.250000 s (tick N)`.
     pub fn line(&self, ticks_per_second: u64) -> String {
         let mut line = format!("core {}", self.core);
         if let Some(pc) = self.pc {
@@ -41,6 +50,10 @@ impl ReadNote {
         }
         if let Some(lr) = self.lr {
             line += &format!(" lr {lr:#x}");
+        }
+        if !self.callers.is_empty() {
+            let callers: Vec<_> = self.callers.iter().map(|a| format!("{a:#x}")).collect();
+            line += &format!(" callers {}", callers.join(","));
         }
         line += &format!(" addr {:#x}", self.address);
         match self.physical {
@@ -128,6 +141,29 @@ fn physical(
     }
 }
 
+/// AArch64 frame-pointer chain: the saved return address of each `{fp, lr}` frame record,
+/// innermost first, read from bus-backed memory without device access.
+fn callers(state: &State, cpu: &dyn Cpu) -> Vec<u64> {
+    let mut callers = vec![];
+    if cpu.model().architecture() != Architecture::Arm64 {
+        return callers;
+    }
+    let mut fp = super::scalar(cpu, Register::X(29)).unwrap_or(0);
+    while callers.len() < CALLERS {
+        let mut frame = [0u8; 16];
+        if fp == 0 || fp & 7 != 0 || state.memory.read_host(fp, &mut frame).is_err() {
+            break;
+        }
+        let next = u64::from_le_bytes(frame[..8].try_into().unwrap());
+        callers.push(u64::from_le_bytes(frame[8..].try_into().unwrap()));
+        if next <= fp {
+            break;
+        }
+        fp = next;
+    }
+    callers
+}
+
 unsafe fn watched_read(access: Access, address: u64, size: i32, _: i64, data: *mut c_void) {
     if access != Access::Read {
         return;
@@ -149,6 +185,10 @@ unsafe fn watched_read(access: Access, address: u64, size: i32, _: i64, data: *m
         core: context.core,
         pc: super::scalar(cpu, pc).ok(),
         lr: super::scalar(cpu, lr).ok(),
+        callers: borrowed
+            .as_deref()
+            .map(|state| callers(state, cpu))
+            .unwrap_or_default(),
         address,
         physical: physical(borrowed.as_deref(), cpu, context.core, address, size),
         size: size as u64,
@@ -263,6 +303,7 @@ mod tests {
             core: 4,
             pc: Some(0x2f58),
             lr: None,
+            callers: vec![],
             address: 0x4000_0010,
             physical: None,
             size: 4,
@@ -276,11 +317,12 @@ mod tests {
             physical: Some(0xff90_b004),
             tick: Some(1_250_000_000),
             lr: Some(0x1408824),
+            callers: vec![0x1408964, 0x1409ac8],
             ..note
         };
         assert_eq!(
             note.line(1_000_000_000),
-            "core 4 pc 0x2f58 lr 0x1408824 addr 0x40000010 phys 0xff90b004 size 4 at 1.250000 s (tick 1250000000)"
+            "core 4 pc 0x2f58 lr 0x1408824 callers 0x1408964,0x1409ac8 addr 0x40000010 phys 0xff90b004 size 4 at 1.250000 s (tick 1250000000)"
         );
     }
 }
