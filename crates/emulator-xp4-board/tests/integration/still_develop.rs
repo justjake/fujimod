@@ -1,8 +1,9 @@
 //! The XP4 RECC engine's opt-in development (X-T3 5.11: page 0xfff82000,
 //! interrupt 129): the `raw` wiring is admitted on RECC alone and checked,
 //! and so is `firmware_color`, on a RECC with `raw`, and
-//! `firmware_white_balance`, `firmware_luma_bands` and
-//! `firmware_chroma_matrix`, on a RECC with `firmware_color`.
+//! `firmware_white_balance`, `firmware_luma_bands`,
+//! `firmware_chroma_matrix`, `firmware_tone_gain` and `firmware_lut`, on a RECC with
+//! `firmware_color`.
 use crate::support;
 use fujimod_emulator_xp4_board::Definition;
 use serde_json::{Value, json};
@@ -121,4 +122,45 @@ fn the_firmware_chroma_matrix_needs_the_firmware_color() {
     .err()
     .unwrap();
     assert!(error.contains("needs the firmware color"), "{error}");
+}
+
+#[test]
+fn the_firmware_tone_gain_needs_the_firmware_color() {
+    let raw = json!({"address": 0x473d_8fd0_u32, "pitch": 0x31e0, "site": [5, 1]});
+    session(input(
+        "recc",
+        json!({"raw": raw, "firmware_color": true, "firmware_tone_gain": true}),
+    ))
+    .unwrap();
+    let error = session(input(
+        "recc",
+        json!({"raw": raw, "firmware_tone_gain": true}),
+    ))
+    .err()
+    .unwrap();
+    assert!(error.contains("needs the firmware color"), "{error}");
+}
+
+#[test]
+fn the_firmware_lut_needs_the_firmware_color_and_owns_the_lut_unit_pages() {
+    let raw = json!({"address": 0x473d_8fd0_u32, "pitch": 0x31e0, "site": [5, 1]});
+    let lut = json!({"raw": raw, "firmware_color": true, "firmware_lut": true});
+    session(input("recc", lut.clone())).unwrap();
+    let error = session(input("recc", json!({"raw": raw, "firmware_lut": true})))
+        .err()
+        .unwrap();
+    assert!(error.contains("needs the firmware color"), "{error}");
+    // The LUT unit's control page (0xfff98000) and table (0xfff90000) are
+    // RECC's: a register block there overlaps it, and only with the option.
+    for base in [0xfff9_8000_u32, 0xfff9_0000, 0xfff9_7000] {
+        let mut value = input("recc", lut.clone());
+        value["xpp_register_blocks"] =
+            json!([{"base": base, "size": 0x1000, "idle": [], "fixed": [], "commands": []}]);
+        let error = session(value).err().unwrap();
+        assert!(error.contains("overlaps"), "{base:#x}: {error}");
+        let mut value = input("recc", json!({"raw": raw, "firmware_color": true}));
+        value["xpp_register_blocks"] =
+            json!([{"base": base, "size": 0x1000, "idle": [], "fixed": [], "commands": []}]);
+        session(value).unwrap();
+    }
 }
