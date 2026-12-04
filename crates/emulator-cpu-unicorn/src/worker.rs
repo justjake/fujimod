@@ -157,8 +157,9 @@ impl Drop for RemoteSnapshot {
 }
 
 /// Start a dedicated owner thread and construct the Unicorn-backed Core there.
-pub fn spawn(config: Config) -> Result<CpuWorker, String> {
+pub fn spawn(core_index: usize, config: Config) -> Result<CpuWorker, String> {
     spawn_engine(
+        core_index,
         EngineConfig::Rprofile(config.options),
         config.translation_cache_size_bytes,
         config.memory,
@@ -167,17 +168,25 @@ pub fn spawn(config: Config) -> Result<CpuWorker, String> {
 
 #[cfg(test)]
 pub fn spawn_armv7a(
-    translation_cache_size_bytes: u32,
-    memory: SharedMemory,
-) -> Result<CpuWorker, String> {
-    spawn_engine(EngineConfig::Armv7a, translation_cache_size_bytes, memory)
-}
-
-pub fn spawn_aprofile(
+    core_index: usize,
     translation_cache_size_bytes: u32,
     memory: SharedMemory,
 ) -> Result<CpuWorker, String> {
     spawn_engine(
+        core_index,
+        EngineConfig::Armv7a,
+        translation_cache_size_bytes,
+        memory,
+    )
+}
+
+pub fn spawn_aprofile(
+    core_index: usize,
+    translation_cache_size_bytes: u32,
+    memory: SharedMemory,
+) -> Result<CpuWorker, String> {
+    spawn_engine(
+        core_index,
         EngineConfig::Aprofile {
             board_exclusives: false,
             window: None,
@@ -188,10 +197,12 @@ pub fn spawn_aprofile(
 }
 
 pub fn spawn_board_aprofile(
+    core_index: usize,
     translation_cache_size_bytes: u32,
     memory: SharedMemory,
 ) -> Result<CpuWorker, String> {
     spawn_engine(
+        core_index,
         EngineConfig::Aprofile {
             board_exclusives: true,
             window: None,
@@ -202,11 +213,13 @@ pub fn spawn_board_aprofile(
 }
 
 pub fn spawn_window_aprofile(
+    core_index: usize,
     cache_bytes: u32,
     memory: SharedMemory,
     tracker: fujimod_emulator_cpu::code::CodeTracker,
 ) -> Result<CpuWorker, String> {
     spawn_engine(
+        core_index,
         EngineConfig::Aprofile {
             board_exclusives: true,
             window: Some((tracker, Arc::default())),
@@ -219,10 +232,12 @@ pub fn spawn_window_aprofile(
 /// A board that provides its own mixed-width instruction accounting can
 /// retain that accounting while moving the native M-profile CPU to a worker.
 pub fn spawn_mprofile(
+    core_index: usize,
     translation_cache_size_bytes: u32,
     owner_accounting: bool,
 ) -> Result<CpuWorker, String> {
     spawn_engine(
+        core_index,
         EngineConfig::Mprofile { owner_accounting },
         translation_cache_size_bytes,
         SharedMemory::default(),
@@ -232,9 +247,11 @@ pub fn spawn_mprofile(
 /// Start an M-profile backend that must be constructed and run on a single
 /// host thread. Its architectural observations use the same owner protocol.
 pub fn spawn_mprofile_backend(
+    core_index: usize,
     create: impl FnOnce() -> Result<Box<dyn Cpu>, String> + Send + 'static,
 ) -> Result<CpuWorker, String> {
     spawn_engine(
+        core_index,
         EngineConfig::MprofileBackend(Box::new(create)),
         0,
         SharedMemory::default(),
@@ -243,16 +260,18 @@ pub fn spawn_mprofile_backend(
 
 /// Start a windowed A-profile backend on a dedicated worker thread.
 pub fn spawn_external_window_aprofile(
+    core_index: usize,
     memory: SharedMemory,
     create: impl FnOnce(Arc<InterruptPins>, Arc<AtomicU32>) -> Result<Box<dyn Cpu>, String>
     + Send
     + 'static,
 ) -> Result<CpuWorker, String> {
-    spawn_external_window_aprofile_for_model(Model::ArmV8A, memory, create)
+    spawn_external_window_aprofile_for_model(core_index, Model::ArmV8A, memory, create)
 }
 
 /// Start a windowed A-profile backend for a specific model on a dedicated worker thread.
 pub fn spawn_external_window_aprofile_for_model(
+    core_index: usize,
     model: Model,
     memory: SharedMemory,
     create: impl FnOnce(Arc<InterruptPins>, Arc<AtomicU32>) -> Result<Box<dyn Cpu>, String>
@@ -260,6 +279,7 @@ pub fn spawn_external_window_aprofile_for_model(
     + 'static,
 ) -> Result<CpuWorker, String> {
     spawn_engine(
+        core_index,
         EngineConfig::ExternalAprofile {
             model,
             create: Box::new(create),
@@ -366,6 +386,7 @@ struct Ready {
 }
 
 fn spawn_engine(
+    core_index: usize,
     config: EngineConfig,
     cache_bytes: u32,
     memory: SharedMemory,
@@ -407,7 +428,8 @@ fn spawn_engine(
     let (event_tx, events) = mpsc::channel();
     let (ready_tx, ready_rx) = mpsc::channel();
     let worker = thread::Builder::new()
-        .name(format!("emulator-{model:?}"))
+        // Linux keeps 15 bytes of a thread name; this fits every model.
+        .name(format!("cpu{core_index}-{model:?}"))
         .spawn(move || {
             serve(
                 config,
@@ -3786,7 +3808,7 @@ mod architecture_tests {
         // the observer; the board installs it whenever block execution starts.
         // Without the forwarding the backend reports a capability it refuses,
         // and block mode fails with "no code-store observer".
-        let cpu = spawn_mprofile(1 << 20, false).unwrap();
+        let cpu = spawn_mprofile(0, 1 << 20, false).unwrap();
         assert_eq!(cpu.model(), Model::CortexM4);
         assert!(cpu.features().code_store_observation);
 
@@ -3811,7 +3833,7 @@ mod architecture_tests {
         //
         // The guest rewrites its own code page: `str r1,[r2]` writes the two
         // bytes at 0x2004, which are translated instructions.
-        let cpu = spawn_armv7a(1 << 20, SharedMemory::default()).unwrap();
+        let cpu = spawn_armv7a(0, 1 << 20, SharedMemory::default()).unwrap();
         assert_eq!(cpu.model(), Model::CortexA7);
         cpu.map_zeroed(0, 0x8000, 7).unwrap();
         cpu.write_register(arm::CPSR, &0xd3u32.to_le_bytes())
@@ -3878,9 +3900,24 @@ mod architecture_tests {
         drop(cpu);
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn worker_threads_carry_their_core_index() {
+        let cpu = spawn_mprofile(13, 1 << 20, false).unwrap();
+        let names: Vec<_> = std::fs::read_dir("/proc/self/task")
+            .unwrap()
+            .filter_map(|task| std::fs::read_to_string(task.ok()?.path().join("comm")).ok())
+            .collect();
+        assert!(
+            names.iter().any(|name| name.trim_end() == "cpu13-CortexM4"),
+            "{names:?}"
+        );
+        drop(cpu);
+    }
+
     #[test]
     fn mprofile_worker_pauses_at_a_thumb_block() {
-        let cpu = spawn_mprofile(1 << 20, false).unwrap();
+        let cpu = spawn_mprofile(0, 1 << 20, false).unwrap();
         assert_eq!(cpu.model(), Model::CortexM4);
         assert!(cpu.features().asynchronous_runs);
         cpu.map_zeroed(0x1000, 0x1000, 7).unwrap();
@@ -3917,7 +3954,7 @@ mod architecture_tests {
 
     #[test]
     fn aprofile_worker_uses_the_clock_and_keeps_the_full_pc_at_pause() {
-        let cpu = spawn_aprofile(1 << 20, SharedMemory::default()).unwrap();
+        let cpu = spawn_aprofile(0, 1 << 20, SharedMemory::default()).unwrap();
         assert_eq!(cpu.model(), Model::ArmV8A);
         assert!(cpu.features().asynchronous_runs);
         cpu.set_execution_policy(ExecutionPolicy::Interactive)
@@ -3970,11 +4007,14 @@ mod tests {
     use fujimod_emulator_cpu::memory::Backing;
 
     fn worker(memory: SharedMemory) -> CpuWorker {
-        spawn(Config {
-            translation_cache_size_bytes: 1024 * 1024,
-            options: core::Options::default(),
-            memory,
-        })
+        spawn(
+            0,
+            Config {
+                translation_cache_size_bytes: 1024 * 1024,
+                options: core::Options::default(),
+                memory,
+            },
+        )
         .expect("start Unicorn worker")
     }
 
@@ -4023,6 +4063,7 @@ mod tests {
         unsafe fn ignore_write(_: u64, _: u32, _: u64, _: *mut c_void) {}
 
         let cpu = spawn_window_aprofile(
+            0,
             1 << 20,
             SharedMemory::default(),
             code::CodeTracker::default(),
@@ -4081,6 +4122,7 @@ mod tests {
     #[test]
     fn window_counter_reads_use_the_retired_guest_clock_without_owner_exits() {
         let cpu = spawn_window_aprofile(
+            0,
             1 << 20,
             SharedMemory::default(),
             code::CodeTracker::default(),
@@ -4132,6 +4174,7 @@ mod tests {
     #[test]
     fn window_worker_publishes_security_register_at_the_boundary() {
         let cpu = spawn_window_aprofile(
+            0,
             1 << 20,
             SharedMemory::default(),
             code::CodeTracker::default(),
@@ -4164,6 +4207,7 @@ mod tests {
     #[test]
     fn window_worker_retires_a53_hints_before_reporting_them() {
         let cpu = spawn_window_aprofile(
+            0,
             1 << 20,
             SharedMemory::default(),
             code::CodeTracker::default(),
@@ -4235,6 +4279,7 @@ mod tests {
             }
         }
         let cpu = spawn_window_aprofile(
+            0,
             1 << 20,
             SharedMemory::default(),
             code::CodeTracker::default(),
@@ -4281,6 +4326,7 @@ mod tests {
         unsafe fn ignore_write(_: u64, _: u32, _: u64, _: *mut c_void) {}
 
         let cpu = spawn_window_aprofile(
+            0,
             1 << 20,
             SharedMemory::default(),
             code::CodeTracker::default(),
@@ -4361,6 +4407,7 @@ mod tests {
 
         let run = |isolated, ratio| {
             let cpu = spawn_window_aprofile(
+                0,
                 1 << 20,
                 SharedMemory::default(),
                 code::CodeTracker::default(),
@@ -4471,7 +4518,8 @@ mod tests {
         let group = Arc::new(RunCohort::default());
         let cpus = (0..4)
             .map(|core| {
-                let cpu = spawn_window_aprofile(1 << 20, memory.clone(), tracker.clone()).unwrap();
+                let cpu =
+                    spawn_window_aprofile(0, 1 << 20, memory.clone(), tracker.clone()).unwrap();
                 cpu.set_execution_policy(ExecutionPolicy::Interactive)
                     .unwrap();
                 let alias = 0x8000 + core * 4096;
@@ -4547,7 +4595,7 @@ mod tests {
         let data = Backing::aligned_zeros(8192, 4096).unwrap();
         let instructions = Backing::aligned_zeros(4096, 4096).unwrap();
         let cpu = |address| {
-            let cpu = spawn_window_aprofile(1 << 20, memory.clone(), tracker.clone()).unwrap();
+            let cpu = spawn_window_aprofile(0, 1 << 20, memory.clone(), tracker.clone()).unwrap();
             cpu.set_execution_policy(ExecutionPolicy::Interactive)
                 .unwrap();
             unsafe {
@@ -4660,7 +4708,8 @@ mod tests {
         let memory = SharedMemory::default();
         let cpus: Vec<_> = (0..4)
             .map(|core| {
-                let cpu = spawn_window_aprofile(1 << 20, memory.clone(), tracker.clone()).unwrap();
+                let cpu =
+                    spawn_window_aprofile(0, 1 << 20, memory.clone(), tracker.clone()).unwrap();
                 let alias = PHYSICAL + core * 4096;
                 unsafe {
                     cpu.map_physical(
@@ -6419,7 +6468,7 @@ mod tests {
         let backing = Backing::aligned_zeros(0x4000, 4096).unwrap();
         let cpus: Vec<_> = (0..4)
             .map(|core| {
-                let cpu = spawn_aprofile(1 << 20, memory.clone()).unwrap();
+                let cpu = spawn_aprofile(0, 1 << 20, memory.clone()).unwrap();
                 cpu.set_execution_policy(ExecutionPolicy::Interactive)
                     .unwrap();
                 let address = 0x1000 + core as u64 * 0x100;
@@ -6475,7 +6524,7 @@ mod tests {
     /// request outliving the run that observed it.
     #[test]
     fn interactive_windows_start_and_stop_an_a53_worker_promptly() {
-        let cpu = spawn_aprofile(1 << 20, SharedMemory::default()).unwrap();
+        let cpu = spawn_aprofile(0, 1 << 20, SharedMemory::default()).unwrap();
         cpu.set_execution_policy(ExecutionPolicy::Interactive)
             .unwrap();
         let address = 0x1000u64;
@@ -6522,7 +6571,7 @@ mod tests {
     /// pause and every parked peer waits for this core to reach it.
     #[test]
     fn aprofile_worker_honors_a_pause_well_before_its_instruction_budget() {
-        let cpu = spawn_aprofile(1 << 20, SharedMemory::default()).unwrap();
+        let cpu = spawn_aprofile(0, 1 << 20, SharedMemory::default()).unwrap();
         cpu.set_execution_policy(ExecutionPolicy::Interactive)
             .unwrap();
         let address = 0x1000u64;
@@ -6568,7 +6617,7 @@ mod tests {
     /// the run cleared its stop flag just after the request arrived.
     #[test]
     fn a_pause_raised_around_run_start_is_never_lost() {
-        let cpu = spawn_aprofile(1 << 20, SharedMemory::default()).unwrap();
+        let cpu = spawn_aprofile(0, 1 << 20, SharedMemory::default()).unwrap();
         cpu.set_execution_policy(ExecutionPolicy::Interactive)
             .unwrap();
         let address = 0x1000u64;

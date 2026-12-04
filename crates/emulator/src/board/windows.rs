@@ -1248,6 +1248,37 @@ mod tests {
         assert_eq!(report.devices[0].samples, 1);
     }
 
+    /// A board with an armed read watch runs its processors one at a time: its hooks read board
+    /// state, so they must not run on concurrent window workers.
+    #[test]
+    fn read_watch_keeps_interactive_windows_serial() {
+        let load_board = |watch: bool| {
+            let mut board = fixed_window_board(Bus::new(bus::Mode::Strict));
+            for (core, address, data) in [(0, 0x4000, 0x5000), (1, 0x4100, 0x5004)] {
+                // ldr w2,[x3]; wfi
+                let bytes: Vec<_> = [0xb940_0062u32, 0xd503_207f]
+                    .iter()
+                    .flat_map(|word| word.to_le_bytes())
+                    .collect();
+                board.write_physical(address, &bytes).unwrap();
+                set(board.cpu(core).unwrap(), Register::X(3), data).unwrap();
+            }
+            if watch {
+                board.watch_reads(&[(0x5000, 8)]).unwrap();
+            }
+            board.run_until(100, 8).unwrap();
+            board
+        };
+        assert_eq!(load_board(false).interactive_window_count(), 1);
+        let board = load_board(true);
+        assert_eq!(board.interactive_window_count(), 0);
+        let (notes, dropped) = board.take_read_notes();
+        assert_eq!(dropped, 0);
+        let mut seen: Vec<_> = notes.iter().map(|n| (n.core, n.address, n.size)).collect();
+        seen.sort_unstable();
+        assert_eq!(seen, [(0, 0x5000, 4), (1, 0x5004, 4)]);
+    }
+
     #[test]
     fn fixed_window_events_wake_a_waiter_once() {
         use factory::{Graph, MemoryMap, Options, Processor, Ram};

@@ -20,7 +20,12 @@ impl Core {
         } else {
             match word {
                 0xd508751f => self.invalidate_code(None)?, // IC IALLU
-                0xd508871f => self.invalidate_tlb()?,      // TLBI VMALLE1
+                _ if word & !31 == 0xd50b7520 => {
+                    // IC IVAU: the line is CTR_EL0.IminLine's 64 bytes.
+                    let line = self.x_or_zero((word & 31) as u8) & !63;
+                    self.invalidate_code(Some((line, line + 64)))?;
+                }
+                0xd508871f => self.invalidate_tlb()?, // TLBI VMALLE1
                 0xd508831f => {
                     // TLBI VMALLE1IS
                     let epoch = self.state.cluster.invalidate_peer_tlbs()?;
