@@ -3,7 +3,7 @@
 use crate::RunExitSignal;
 use std::ptr;
 use std::sync::{
-    Arc, OnceLock, Weak,
+    Arc, Weak,
     atomic::{AtomicBool, AtomicPtr, AtomicU8, AtomicU64, AtomicUsize, Ordering::*},
 };
 
@@ -99,9 +99,7 @@ fn byte_mask(first: usize, end: usize) -> u64 {
 }
 
 impl WatchedPage {
-    /// Returns whether a word became watched.
-    fn watch(&self, first: usize, bytes: &[u8]) -> bool {
-        let mut newly = false;
+    fn watch(&self, first: usize, bytes: &[u8]) {
         for (word, lo, hi) in word_spans(first, first + bytes.len()) {
             let mask = byte_mask(lo, hi);
             let mut values = [0; WORD];
@@ -123,10 +121,9 @@ impl WatchedPage {
             let bit = 1 << (word % 64);
             let bitmap = &self.watched[word / 64];
             if bitmap.load(Acquire) & bit == 0 {
-                newly |= bitmap.fetch_or(bit, SeqCst) & bit == 0;
+                bitmap.fetch_or(bit, Release);
             }
         }
-        newly
     }
 
     fn marked(&self, first: usize, end: usize) -> impl Iterator<Item = (usize, usize, usize)> + '_ {
@@ -201,13 +198,6 @@ struct WatchedPages {
     pages: Box<[List<WatchedPage>]>,
     watch_revision: AtomicU64,
     native_writes: AtomicBool,
-    /// A barrier every thread of the process has passed when it returns. Set
-    /// when a native writer leaves out its own fence between a store and its
-    /// watch check (an asymmetric fence).
-    asymmetric_fence: OnceLock<fn()>,
-    /// Watch changes made, and the count every asymmetric fence has covered.
-    watch_changes: AtomicU64,
-    fenced_changes: AtomicU64,
     subscribers: List<Weak<Queue>>,
     watch_guards: List<Weak<AtomicU8>>,
 }
@@ -218,9 +208,6 @@ impl Default for WatchedPages {
             pages: (0..BUCKETS).map(|_| List::default()).collect(),
             watch_revision: AtomicU64::new(0),
             native_writes: AtomicBool::new(false),
-            asymmetric_fence: OnceLock::new(),
-            watch_changes: AtomicU64::new(0),
-            fenced_changes: AtomicU64::new(0),
             subscribers: List::default(),
             watch_guards: List::default(),
         }
@@ -284,9 +271,7 @@ impl CodeTracker {
                     .0
             };
             let offset = page + first - start;
-            if watched.watch(first, &bytes[offset..offset + end - first]) {
-                self.0.watch_changes.fetch_add(1, SeqCst);
-            }
+            watched.watch(first, &bytes[offset..offset + end - first]);
             // An overlapping registration must also publish the revision
             // before returning, even if the thread that inserted the page
             // has not reached this point yet.
@@ -299,7 +284,6 @@ impl CodeTracker {
                         guard.store(1, SeqCst);
                     }
                 }
-                self.0.watch_changes.fetch_add(1, SeqCst);
             }
         }
         revision
@@ -320,14 +304,6 @@ impl CodeTracker {
         self.0.native_writes.store(true, Release);
     }
 
-    /// A native writer that checks its watch without fencing after its store
-    /// relies on `fence`, which every thread of the process must have passed
-    /// when it returns. Watchers then call it after each watch change.
-    pub fn require_asymmetric_fence(&self, fence: fn()) {
-        self.enable_native_writes();
-        let _ = self.0.asymmetric_fence.set(fence);
-    }
-
     /// Register a per-core atomic guard that is raised (`1`) whenever a new
     /// backing page becomes watched by any core.
     pub fn add_watch_guard(&self, guard: &Arc<AtomicU8>) {
@@ -346,15 +322,6 @@ impl CodeTracker {
         let enabled = self.0.native_writes.load(Acquire);
         if enabled {
             std::sync::atomic::fence(SeqCst);
-            if let Some(fence) = self.0.asymmetric_fence.get() {
-                // Only a change the last completed fence did not cover needs
-                // one: an unchanged watch was already visible to every writer.
-                let changes = self.0.watch_changes.load(SeqCst);
-                if self.0.fenced_changes.load(SeqCst) < changes {
-                    fence();
-                    self.0.fenced_changes.fetch_max(changes, SeqCst);
-                }
-            }
         }
         enabled
     }
@@ -475,30 +442,6 @@ fn spans(start: usize, count: usize) -> impl Iterator<Item = (usize, usize, usiz
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    static FENCES: AtomicUsize = AtomicUsize::new(0);
-
-    fn count_fence() {
-        FENCES.fetch_add(1, SeqCst);
-    }
-
-    #[test]
-    fn asymmetric_fences_follow_only_watch_changes() {
-        let tracker = CodeTracker::default();
-        tracker.require_asymmetric_fence(count_fence);
-        let first = ptr::without_provenance(0x2000);
-        let second = ptr::without_provenance(0x2004);
-        let _ = tracker.watch_bytes(first, &[0; WORD]);
-        assert!(tracker.synchronize_native_watches());
-        assert_eq!(FENCES.load(SeqCst), 1);
-        assert!(tracker.synchronize_native_watches());
-        let _ = tracker.watch_bytes(first, &[1; WORD]);
-        assert!(tracker.synchronize_native_watches());
-        assert_eq!(FENCES.load(SeqCst), 1, "a watched word needs no fence");
-        let _ = tracker.watch_bytes(second, &[0; WORD]);
-        assert!(tracker.synchronize_native_watches());
-        assert_eq!(FENCES.load(SeqCst), 2);
-    }
 
     #[test]
     fn concurrent_publishers_deliver_each_word_to_each_core() {

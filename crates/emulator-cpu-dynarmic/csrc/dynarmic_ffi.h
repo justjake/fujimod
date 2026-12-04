@@ -81,12 +81,6 @@ uint64_t dynarmic_access_ticks_remaining(DynarmicInstance* inst);
 /// Inside a memory callback: finish the accessing instruction, then return.
 void dynarmic_halt_after_access(DynarmicInstance* inst);
 void dynarmic_set_store_guard(DynarmicInstance* inst, const volatile uint8_t* guard);
-// Whether this instance's direct stores rely on dynarmic_asymmetric_fence
-// instead of fencing themselves.
-bool dynarmic_asymmetric_store_fence(DynarmicInstance* inst);
-// A barrier that every running thread of the process has passed when it
-// returns (Linux private expedited membarrier).
-void dynarmic_asymmetric_fence(void);
 void dynarmic_read_gprs(DynarmicInstance* inst, uint32_t* values);
 void dynarmic_write_loop_state(DynarmicInstance* inst, const uint32_t* values, uint32_t cpsr, bool flags_changed);
 void dynarmic_read_snapshot(DynarmicInstance* inst, uint32_t* ext_regs, uint32_t* cp15, uint32_t* cache_ids);
