@@ -63,7 +63,7 @@
         {
           "id": "controls",
           "title": "Physical controls mapped to firmware inputs",
-          "result": "not-run"
+          "result": "pass"
         },
         {
           "id": "settings-layout",
@@ -166,9 +166,9 @@
           "id": "controls",
           "label": "Physical controls mapped to firmware inputs",
           "stage": "controls",
-          "result": "not-run",
-          "passed": 0,
-          "total": 0,
+          "result": "pass",
+          "passed": 1,
+          "total": 1,
           "milestone": true
         },
         {
@@ -290,9 +290,10 @@
           "id": "stock/control-input",
           "label": "Control input",
           "stage": "stock",
-          "result": "not-run",
-          "passed": 0,
-          "total": 1,
+          "result": "partial",
+          "passed": 16,
+          "total": 62,
+          "detail": "16 of 62",
           "milestone": true
         },
         {
@@ -340,8 +341,8 @@
           "id": "stock/playback-picture",
           "label": "Playback picture",
           "stage": "stock",
-          "result": "not-run",
-          "passed": 0,
+          "result": "pass",
+          "passed": 1,
           "total": 1,
           "milestone": true
         },
@@ -365,8 +366,8 @@
           "id": "stock/sd",
           "label": "SD",
           "stage": "stock",
-          "result": "not-run",
-          "passed": 0,
+          "result": "pass",
+          "passed": 1,
           "total": 1,
           "milestone": true
         },
@@ -2072,7 +2073,9 @@
       "result": "not-run"
     },
     "control-input": {
-      "result": "not-run"
+      "result": "partial",
+      "passed": 16,
+      "total": 62
     },
     "focus": {
       "result": "not-run"
@@ -2084,7 +2087,9 @@
       "result": "not-run"
     },
     "playback-picture": {
-      "result": "not-run"
+      "result": "pass",
+      "passed": 4,
+      "total": 4
     },
     "playback-movie": {
       "result": "not-run"
@@ -2093,7 +2098,9 @@
       "result": "not-run"
     },
     "sd": {
-      "result": "not-run"
+      "result": "pass",
+      "passed": 2,
+      "total": 2
     },
     "control-layout": {
       "result": "not-run"
