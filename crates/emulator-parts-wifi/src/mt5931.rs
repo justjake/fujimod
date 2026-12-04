@@ -53,11 +53,34 @@ impl Options {
 #[derive(Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Station {
-    channel: Option<u8>,
     bssid: Option<[u8; 6]>,
     address: Option<[u8; 6]>,
     selector: u8,
     associated: bool,
+}
+
+/// Op mode in SET_BSS_INFO for a network the host serves as access point.
+const OP_MODE_ACCESS_POINT: u8 = 2;
+/// Networks the chip keeps BSS state for (AIS, P2P, BOW).
+const NETWORKS: usize = 3;
+
+/// One host network's BSS, as BSS_ACTIVATE_CTRL (0x15), SET_BSS_INFO (0x16)
+/// and UPDATE_BEACON_CONTENT (0x1c) describe it.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Bss {
+    active: bool,
+    op_mode: u8,
+    ssid: Vec<u8>,
+    bssid: Option<[u8; 6]>,
+    /// The beacon's information elements, once the host supplies them.
+    beacon: Option<Vec<u8>>,
+}
+
+impl Bss {
+    /// The network the host serves as an access point and beacons for.
+    pub fn hosting(&self) -> bool {
+        self.active && self.op_mode == OP_MODE_ACCESS_POINT && self.beacon.is_some()
+    }
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -75,6 +98,8 @@ pub struct Endpoint {
     rx0: VecDeque<Vec<u8>>,
     rx1: VecDeque<Vec<u8>>,
     station: Station,
+    #[serde(default)]
+    networks: [Bss; NETWORKS],
     #[serde(default)]
     wpa2: Option<Authenticator>,
     /// A keyed exchange has failed; refuse further station traffic until the
@@ -179,7 +204,8 @@ impl Endpoint {
             "tx_released": self.tx_released,
             "rx0": self.rx0.iter().map(|packet| fujimod_emulator_devices::state::bytes(packet)).collect::<Vec<_>>(),
             "rx1": self.rx1.iter().map(|packet| fujimod_emulator_devices::state::bytes(packet)).collect::<Vec<_>>(),
-            "station": {"channel": self.station.channel, "bssid": self.station.bssid,
+            "networks": self.networks,
+            "station": {"bssid": self.station.bssid,
                 "address": self.station.address, "selector": self.station.selector,
                 "associated": self.station.associated},
             "wpa2": self.wpa2.as_ref().map(|state| serde_json::json!({
@@ -739,13 +765,39 @@ impl Endpoint {
                     events.push(Self::command_result(cid, sequence))
                 }
             }
-            0x15 if body.len() >= 2 => {
-                self.station.channel = (body[1] != 0).then_some(body[0]);
+            // BSS_ACTIVATE_CTRL: network index, active flag.
+            0x15 if body.len() >= 2 && usize::from(body[0]) < NETWORKS => {
+                let network = &mut self.networks[usize::from(body[0])];
+                network.active = body[1] != 0;
+                if !network.active {
+                    *network = Bss::default();
+                }
                 events.push(Self::command_result(cid, sequence));
             }
-            0x16 if body.len() == 80 => {
-                self.station.channel = Some(body[0]);
-                self.station.bssid = Some(body[36..42].try_into().unwrap());
+            // SET_BSS_INFO: network index, connection state, op mode, SSID
+            // length and 32 SSID bytes, then the BSSID.
+            0x16 if body.len() == 80 && usize::from(body[0]) < NETWORKS && body[3] <= 32 => {
+                let bssid: [u8; 6] = body[36..42].try_into().unwrap();
+                let network = &mut self.networks[usize::from(body[0])];
+                network.op_mode = body[2];
+                network.ssid = body[4..4 + usize::from(body[3])].to_vec();
+                network.bssid = Some(bssid);
+                if network.op_mode != OP_MODE_ACCESS_POINT {
+                    self.station.bssid = Some(bssid);
+                }
+                events.push(Self::command_result(cid, sequence));
+            }
+            // UPDATE_BEACON_CONTENT: network index, then at 6 the length of
+            // the information elements that start at 8.
+            0x1c if body.len() >= 8 && usize::from(body[0]) < NETWORKS => {
+                let length = usize::from(u16::from_le_bytes([body[6], body[7]]));
+                if 8 + length > body.len() {
+                    return Err(format!(
+                        "MT5931 beacon content overruns its command: {length} IE bytes in {}",
+                        body.len()
+                    ));
+                }
+                self.networks[usize::from(body[0])].beacon = Some(body[8..8 + length].to_vec());
                 events.push(Self::command_result(cid, sequence));
             }
             0x17 if body.len() == 40 => {
@@ -767,20 +819,19 @@ impl Endpoint {
                 self.station.associated = false;
                 events.push(Self::command_result(cid, sequence));
             }
-            0x19 | 0x1a | 0x1b | 0x1c | 0x1d | 0x1f | 0x21 | 0x2b | 0x3a | 0xc3
-                if cid == 0x1c
-                    || matches!(
-                        (cid, body.len()),
-                        (0x19, 8)
-                            | (0x1a, 12)
-                            | (0x1b, 4)
-                            | (0x1d, 16)
-                            | (0x1f, 4)
-                            | (0x21, 44)
-                            | (0x2b, 4)
-                            | (0x3a, 12)
-                            | (0xc3, 200)
-                    ) =>
+            0x19 | 0x1a | 0x1b | 0x1d | 0x1f | 0x21 | 0x2b | 0x3a | 0xc3
+                if matches!(
+                    (cid, body.len()),
+                    (0x19, 8)
+                        | (0x1a, 12)
+                        | (0x1b, 4)
+                        | (0x1d, 16)
+                        | (0x1f, 4)
+                        | (0x21, 44)
+                        | (0x2b, 4)
+                        | (0x3a, 12)
+                        | (0xc3, 200)
+                ) =>
             {
                 events.push(Self::command_result(cid, sequence));
             }
@@ -1132,6 +1183,58 @@ mod tests {
 
     fn read(e: &mut Endpoint, address: u32) -> u32 {
         u32::from_le_bytes(transfer(e, address, false, &[], 4).try_into().unwrap())
+    }
+
+    /// SET_BSS_INFO for network 1 as an EXR II host sends it for its own
+    /// access point: connection state 1, op mode 2, the SSID and BSSID.
+    fn hosted_bss_info(ssid: &[u8], bssid: [u8; 6]) -> Vec<u8> {
+        let mut body = vec![0u8; 80];
+        body[..3].copy_from_slice(&[1, 1, OP_MODE_ACCESS_POINT]);
+        body[3] = ssid.len() as u8;
+        body[4..4 + ssid.len()].copy_from_slice(ssid);
+        body[36..42].copy_from_slice(&bssid);
+        body
+    }
+
+    fn accept(e: &mut Endpoint, cid: u8, sequence: u8, body: &[u8]) {
+        let packet = command(cid, true, sequence, body);
+        transfer(e, 0x2c, true, &packet, packet.len());
+        read_rx1(e);
+    }
+
+    #[test]
+    fn hosted_network_is_activated_described_and_beaconed() {
+        let mut e = endpoint();
+        let bssid = [0x00, 0x08, 0x22, 0x52, 0xf3, 0x00];
+        let ssid = b"FUJIFILM-X100T-    ";
+        accept(&mut e, 0x15, 1, &[1, 1, 0xe0, 0]);
+        accept(&mut e, 0x16, 2, &hosted_bss_info(ssid, bssid));
+        assert!(!e.networks[1].hosting(), "no beacon content yet");
+        // UPDATE_BEACON_CONTENT: network, a word, beacon interval 100,
+        // capability, IE length, then the SSID element.
+        let mut beacon = vec![1, 1, 100, 0, 0x01, 0x04];
+        let elements = [&[0u8, ssid.len() as u8][..], ssid].concat();
+        beacon.extend_from_slice(&(elements.len() as u16).to_le_bytes());
+        beacon.extend_from_slice(&elements);
+        accept(&mut e, 0x1c, 3, &beacon);
+        let network = &e.networks[1];
+        assert!(network.hosting());
+        assert_eq!(network.ssid, ssid);
+        assert_eq!(network.bssid, Some(bssid));
+        assert_eq!(network.beacon.as_deref(), Some(&elements[..]));
+        assert_eq!(e.station.bssid, None, "a hosted BSS is not the station's");
+        assert_eq!(e.fingerprint()["networks"][1]["op_mode"], 2);
+        accept(&mut e, 0x15, 4, &[1, 0, 0xe1, 0]);
+        assert!(!e.networks[1].hosting());
+        assert!(e.networks[1].ssid.is_empty());
+    }
+
+    #[test]
+    fn beacon_content_overrunning_its_command_is_refused_without_effects() {
+        let mut e = endpoint();
+        let packet = command(0x1c, true, 1, &[1, 1, 100, 0, 0x01, 0x04, 9, 0, 0, 1]);
+        assert!(e.transfer(0x2c, true, &packet, packet.len()).is_err());
+        assert!(e.networks[1].beacon.is_none());
     }
 
     #[test]
