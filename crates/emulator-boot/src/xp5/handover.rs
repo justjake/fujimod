@@ -9,6 +9,7 @@
 //! A53 cores restores as saved; the cores travel as backend-neutral ARMv8-A
 //! state. The EL3 firmware left behind is not carried: a later SMC, HVC or
 //! return to EL3 stops the Hypervisor run with an error.
+use super::handover_cache::{Boundary, Entry};
 use super::{Handover, Startup};
 use fujimod_catalog_configuration::{RunEngine, RunStart};
 use fujimod_catalog_resolution::ResolvedConfiguration;
@@ -47,6 +48,8 @@ pub(crate) struct Handed {
     pub camera: crate::Camera,
     /// Guest tick and instruction counts at power-on, before the EL3 stages.
     pub origin: (u64, Vec<u64>),
+    /// The host deadline `--wall-seconds` set when the start began.
+    pub deadline: Option<Instant>,
 }
 
 fn exception_level(board: &Board, core: usize) -> Result<u64, String> {
@@ -79,35 +82,82 @@ fn a53_levels(board: &Board) -> Result<Vec<(usize, u64)>, String> {
 
 /// Refuse a handover whose EL2/EL3 configuration the Hypervisor engine
 /// cannot reproduce: exception routing above EL1 or a stage-2 translation.
+/// A register that cannot be read refuses too: the check cannot vouch for it.
 fn check_el3_configuration(board: &Board, core: usize) -> Result<(), String> {
-    match system(board, core, SCR_EL3) {
-        Ok(scr) if scr & SCR_EL3_ROUTING != 0 => {
-            return Err(format!(
-                "engine handover: CPU{core} SCR_EL3={scr:#x} routes exceptions to EL3"
-            ));
-        }
-        Ok(_) => (),
-        Err(error) => eprintln!("FUJIMOD XP5 handover: CPU{core} SCR_EL3 unreadable: {error}"),
+    let scr = system(board, core, SCR_EL3).map_err(|error| {
+        format!("engine handover: CPU{core} SCR_EL3 cannot be read to check it: {error}")
+    })?;
+    if scr & SCR_EL3_ROUTING != 0 {
+        return Err(format!(
+            "engine handover: CPU{core} SCR_EL3={scr:#x} routes exceptions to EL3"
+        ));
     }
-    match system(board, core, HCR_EL2) {
-        Ok(hcr) if hcr & HCR_EL2_TRAPS != 0 => Err(format!(
+    let hcr = system(board, core, HCR_EL2).map_err(|error| {
+        format!("engine handover: CPU{core} HCR_EL2 cannot be read to check it: {error}")
+    })?;
+    if hcr & HCR_EL2_TRAPS != 0 {
+        return Err(format!(
             "engine handover: CPU{core} HCR_EL2={hcr:#x} enables EL2 translation or routing"
-        )),
-        Ok(_) => Ok(()),
-        Err(error) => {
-            eprintln!("FUJIMOD XP5 handover: CPU{core} HCR_EL2 unreadable: {error}");
-            Ok(())
-        }
+        ));
     }
+    Ok(())
 }
 
 /// Run the EL3 stages on Unicorn and return the Hypervisor session that
 /// continues from the first boundary where every A53 is at EL0 or EL1.
+///
+/// A start whose inputs match a saved handover skips the EL3 stages and
+/// resumes the saved board instead (see `handover_cache`). `wall` bounds the
+/// host time from here on, the EL3 stages included; the returned deadline is
+/// what remains of it for the Hypervisor run.
 pub(crate) fn open(
     configuration: &ResolvedConfiguration,
     request: Startup,
+    wall: Option<Duration>,
 ) -> Result<Handed, String> {
     let wall_start = Instant::now();
+    let deadline = wall.and_then(|wall| wall_start.checked_add(wall));
+    let entry = match Entry::for_start(configuration, &request) {
+        Ok(entry) => entry,
+        Err(error) => {
+            eprintln!("FUJIMOD XP5 handover cache: not used: {error}");
+            None
+        }
+    };
+    let keyed = wall_start.elapsed();
+    if let Some(entry) = &entry {
+        match entry.load() {
+            Some((boundary, saved)) => match resume(configuration, request.clone(), &saved) {
+                Ok(camera) => {
+                    eprintln!(
+                        "FUJIMOD XP5 handover cache: hit {}: resumed at {:.3} guest s ({} EL3-stage instructions skipped) in {:.3} s (key {:.3} s)",
+                        entry.path().display(),
+                        boundary.tick.saturating_sub(boundary.origin.0) as f64
+                            / camera.ticks_per_second as f64,
+                        boundary.instructions,
+                        wall_start.elapsed().as_secs_f64(),
+                        keyed.as_secs_f64(),
+                    );
+                    return Ok(Handed {
+                        camera,
+                        origin: boundary.origin,
+                        deadline,
+                    });
+                }
+                Err(error) => {
+                    eprintln!(
+                        "FUJIMOD XP5 handover cache: {} does not restore ({error}); running the EL3 stages",
+                        entry.path().display()
+                    );
+                    entry.discard();
+                }
+            },
+            None => eprintln!(
+                "FUJIMOD XP5 handover cache: miss {}",
+                entry.path().display()
+            ),
+        }
+    }
     let mut source = configuration.clone();
     source.override_engine(RunEngine::Unicorn)?;
     let mut source_request = request.clone();
@@ -119,12 +169,13 @@ pub(crate) fn open(
         ..
     } = crate::open(source, crate::StartupInputs::Xp5(source_request))?;
     let origin = (session.board.now(), session.board.instruction_counts());
-    let limits = crate::host::Limits::new(
+    let mut limits = crate::host::Limits::new(
         &session,
         None,
         Some(Duration::from_secs(STAGE_GUEST_SECONDS)),
         ticks_per_second,
     )?;
+    limits.wall = deadline;
     // Check the cores every guest millisecond; a core that reaches EL1 early
     // keeps running on Unicorn until the last one arrives.
     let slice = (ticks_per_second / 1_000).max(1);
@@ -133,7 +184,7 @@ pub(crate) fn open(
         if levels.iter().all(|&(_, level)| level <= 1) {
             break;
         }
-        if limits.reached(&session) {
+        if let Some(reason) = limits.stop_reason(&session) {
             let cores = levels
                 .iter()
                 .map(|&(core, level)| {
@@ -142,10 +193,19 @@ pub(crate) fn open(
                 })
                 .collect::<Vec<_>>()
                 .join(", ");
-            return Err(format!(
-                "engine handover: the A53 cores did not all reach EL1 within \
-                 {STAGE_GUEST_SECONDS} guest seconds on Unicorn ({cores})"
-            ));
+            let guest =
+                session.board.now().saturating_sub(origin.0) as f64 / ticks_per_second as f64;
+            return Err(match reason {
+                crate::host::StopReason::WallClock => format!(
+                    "engine handover: --wall-seconds {:.3} elapsed during the EL3 stages on \
+                     Unicorn, at {guest:.3} guest s, before every A53 reached EL1 ({cores})",
+                    wall.unwrap_or_default().as_secs_f64(),
+                ),
+                _ => format!(
+                    "engine handover: the A53 cores did not all reach EL1 within \
+                     {STAGE_GUEST_SECONDS} guest seconds on Unicorn ({cores})"
+                ),
+            });
         }
         let until = session.board.now().saturating_add(slice);
         if !limits.step(&mut session, quantum, None, Some(until))? {
@@ -203,7 +263,52 @@ pub(crate) fn open(
         stage_wall.as_secs_f64(),
         wall_start.elapsed().as_secs_f64(),
     );
-    Ok(Handed { camera, origin })
+    if let Some(entry) = &entry {
+        let saving = Instant::now();
+        let boundary = Boundary {
+            origin: origin.clone(),
+            tick: handover_tick,
+            instructions,
+        };
+        match saved
+            .to_bytes()
+            .and_then(|bytes| entry.store(&boundary, &bytes))
+        {
+            Ok(size) => eprintln!(
+                "FUJIMOD XP5 handover cache: saved {} ({size} bytes) in {:.3} s",
+                entry.path().display(),
+                saving.elapsed().as_secs_f64()
+            ),
+            Err(error) => eprintln!("FUJIMOD XP5 handover cache: not saved: {error}"),
+        }
+    }
+    Ok(Handed {
+        camera,
+        origin,
+        deadline,
+    })
+}
+
+/// Open the Hypervisor session and restore a saved handover into it. The
+/// import refuses a save whose session definition differs from this one's.
+fn resume(
+    configuration: &ResolvedConfiguration,
+    request: Startup,
+    saved: &[u8],
+) -> Result<crate::Camera, String> {
+    let mut target_request = request;
+    target_request.handover = Some(Handover::Target);
+    let mut camera = crate::open(
+        configuration.clone(),
+        crate::StartupInputs::Xp5(target_request),
+    )?;
+    let point = camera.session.import_snapshot(saved)?;
+    camera.session.restore(&point)?;
+    let levels = a53_levels(&camera.session.board)?;
+    if levels.iter().any(|&(_, level)| level > 1) {
+        return Err("the saved A53 state is above EL1".into());
+    }
+    Ok(camera)
 }
 
 #[cfg(test)]
