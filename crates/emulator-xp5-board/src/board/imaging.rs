@@ -12,6 +12,16 @@ use fujimod_emulator_xp5_imaging::imaging::preview;
 use fujimod_emulator_xp5_imaging::imaging::work;
 use fujimod_emulator_xp5_imaging::imaging::{STATISTICS_BANK_SIZE, STATISTICS_BASE};
 
+/// The low end of the built-in lens's focus travel in motor pulses from the home threshold
+/// (`imaging_focus`, position 0). X100VI 1.31, S1 in AF-S with a scene focus distance: the
+/// stock contrast scan reverses lowest at about -185 (the focus driver's absolute position,
+/// which reads 256 below the motor position, goes down to -441).
+const FOCUS_LOW_END: i32 = -200;
+/// The focus travel in pulses from [`FOCUS_LOW_END`]. X100VI 1.31: the same AF-S scan asks for
+/// one move of 3128 pulses; the travel covers it with a margin. A functional value, not a
+/// decoded lens limit.
+const FOCUS_TRAVEL_PULSES: i32 = 3400;
+
 pub fn register_all(
     bus: &mut DeviceGraph,
     windows: &[DeviceWindow],
@@ -39,11 +49,22 @@ pub fn register_all(
             if w.base != 0xff914000 {
                 return Err("invalid focus actuator base".into());
             }
-            bus.register(
-                w.base,
-                w.size,
-                Box::new(focus::Focus::new(sink, pins.clone())),
-            )?;
+            let actuator = focus::Focus::new(sink, pins.clone());
+            // Virtual focus (fujimod_emulator_imaging::focus): the image models read the
+            // built-in lens's focus motor, so contrast statistics change as the stock AF moves
+            // it. Lens units are motor pulses from FOCUS_LOW_END; the travel is
+            // FOCUS_TRAVEL_PULSES (see the constants).
+            let motor = actuator.position();
+            fujimod_emulator_imaging::focus::attach_lens(
+                move |_| {
+                    let pulses = motor.load(std::sync::atomic::Ordering::Relaxed);
+                    (pulses - FOCUS_LOW_END).clamp(0, FOCUS_TRAVEL_PULSES) as u16
+                },
+                0,
+                FOCUS_TRAVEL_PULSES as u16,
+                None,
+            );
+            bus.register(w.base, w.size, Box::new(actuator))?;
         } else if w.kind == "iris-actuator" {
             if w.base != 0xff915000 {
                 return Err("invalid iris actuator base".into());
@@ -355,6 +376,9 @@ pub fn register_all(
     // also scale with the still path.
     // The advanced-filter scaler 0xff983000 is the same stub; it scales at every start, with
     // or without the still path (its live-view user reads the destination as the panel picture).
+    // RESZ scales packed 4:2:2 at every start too: playback scales the JPEG decoder's picture
+    // with it into the picture the panel shows (X100VI 1.31, PLAY on a card with a picture:
+    // 14 RESZ starts; without the scaling the picture plane stays zero, green).
     for w in windows.iter().filter(|w| {
         matches!(
             w.kind.as_str(),
@@ -368,6 +392,7 @@ pub fn register_all(
             _ => (&still::FILTER, 0xff983000),
         };
         let always = w.kind == "imaging-filter-scaler";
+        let scales = always || w.kind == "imaging-resz";
         if w.base != base || w.size != 0x1000 {
             return Err(format!("invalid {} window", w.kind));
         }
@@ -389,7 +414,7 @@ pub fn register_all(
                     layout,
                     w.base,
                     stub,
-                    (still_path || always).then(|| yc_output.clone()),
+                    (still_path || scales).then(|| yc_output.clone()),
                 );
                 let resz = if movie_path && !always {
                     resz.with_movie_path(yc_output.clone())
@@ -469,7 +494,10 @@ pub fn register_all(
         if w.base != 0xff976000 || w.size != 0x1000 {
             return Err("invalid PAF window".into());
         }
-        let device = paf::Paf::default();
+        let device = match w.options.get("completion_us") {
+            None => paf::Paf::default(),
+            Some(_) => paf::Paf::default().with_completion(ticks(&w.options, "completion_us")?)?,
+        };
         let device = if retain_words(&w.options)? {
             device.with_retained_words()
         } else {

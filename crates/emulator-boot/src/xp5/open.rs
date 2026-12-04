@@ -805,6 +805,9 @@ pub(crate) fn open_from(
         // Reset state: the interrupt controller and CPU interfaces start unprogrammed.
         let mut profile = firmware_profile.clone();
         let setup_start = rom.is_some_and(|rom| matches!(rom.entry, Entry::SetupHandoff(_)));
+        // A card hand-off that stands in for the ROM's park (`secondary_wake_entry`) parks cores
+        // 1 to 3 the same way: their redistributors awake, SGI 0 enabled, CPU interfaces on.
+        let parks_secondaries = setup_start || card_handoff_parks(rom);
         profile.gic_initial = None;
         // The parked cores' redistributors are awake (the profile's WAKER words for cores other
         // than 0): the SGI that starts the reset stage's workers cannot reach a sleeping one, and
@@ -813,7 +816,7 @@ pub(crate) fn open_from(
         profile.gic_redistributor_initial = profile
             .gic_redistributor_initial
             .take()
-            .filter(|_| setup_start)
+            .filter(|_| parks_secondaries)
             .map(|words| {
                 let mut kept: Vec<_> = words.into_iter().filter(|word| word.core != 0).collect();
                 // SGI 0 enabled in each parked core's SGI frame (ISENABLER0 at +0x10100), the
@@ -836,7 +839,7 @@ pub(crate) fn open_from(
             // the SGI that wakes it if its CPU interface is enabled. The stage never enables it,
             // so the uncaptured boot ROM must have. INFERRED: the values are the ones the loader
             // hand-off profile carries (priority mask 0xff, both groups enabled).
-            let parked = setup_start && cpu.id != 0;
+            let parked = parks_secondaries && cpu.id != 0;
             cpu.sysregs.icc_pmr_el1 = if parked { 0xff } else { 0 };
             cpu.sysregs.icc_igrpen0_el1 = u32::from(parked).into();
             cpu.sysregs.icc_igrpen1_el1 = u32::from(parked).into();
@@ -873,12 +876,21 @@ pub(crate) fn open_from(
                     start.released = true;
                 }
                 Entry::CardHandoff(handoff) => {
-                    start.registers = vec![
-                        (Register::Pc, handoff.pc),
-                        (Register::Pstate, rom_start::ROM_PSTATE),
-                        (Register::Sp, handoff.sp),
-                    ];
-                    start.released = primary;
+                    if primary || handoff.secondary_wake_entry.is_none() {
+                        start.registers = vec![
+                            (Register::Pc, handoff.pc),
+                            (Register::Pstate, rom_start::ROM_PSTATE),
+                            (Register::Sp, handoff.sp),
+                        ];
+                        start.released = primary;
+                    } else {
+                        // The ROM's park, stood in for at the ROM base (rom_start::secondary_park).
+                        start.registers = vec![
+                            (Register::Pc, rom_start::ROM_BASE),
+                            (Register::Pstate, rom_start::ROM_PSTATE),
+                        ];
+                        start.released = true;
+                    }
                     primary = false;
                 }
                 Entry::SetupHandoff(handoff) => {
@@ -1013,10 +1025,19 @@ pub(crate) fn open_from(
             };
             (boot_sram.base, bytes, 7)
         };
+        let park_memory = (!mask_rom && card_handoff_parks(rom)).then_some((
+            rom_start::ROM_BASE,
+            rom_start::ROM_SIZE as u64,
+            5,
+        ));
         for (base, bytes, permissions) in [
-            entry_memory,
-            (FLASH_APERTURE_BASE, FLASH_APERTURE_SIZE as u64, 5),
-        ] {
+            Some(entry_memory),
+            park_memory,
+            Some((FLASH_APERTURE_BASE, FLASH_APERTURE_SIZE as u64, 5)),
+        ]
+        .into_iter()
+        .flatten()
+        {
             execution.peripherals =
                 carve_out(std::mem::take(&mut execution.peripherals), base, bytes);
             let size = usize::try_from(bytes).map_err(|_| "region exceeds host address space")?;
@@ -1247,6 +1268,14 @@ pub(crate) fn open_from(
             bytes: bytes.clone(),
         });
     }
+    if let Some(Entry::CardHandoff(handoff)) = rom.map(|rom| &rom.entry)
+        && let Some(entry) = handoff.secondary_wake_entry
+    {
+        images.push(MemoryImage {
+            address: rom_start::ROM_BASE,
+            bytes: rom_start::secondary_park(entry),
+        });
+    }
     let run_scene = serde_json::to_value(run_scene).map_err(|error| error.to_string())?;
     let scene = scene_override.map(crate::host::read_scene).transpose()?;
     let wiring = serde_json::to_vec(state).map_err(|error| error.to_string())?;
@@ -1436,6 +1465,14 @@ pub(crate) fn open_from(
         quantum,
         read_limit,
     })
+}
+
+/// Whether `rom` is a card hand-off that stands in for the boot ROM's park of cores 1 to 3.
+fn card_handoff_parks(rom: Option<&RomStart>) -> bool {
+    matches!(
+        rom.map(|rom| &rom.entry),
+        Some(Entry::CardHandoff(handoff)) if handoff.secondary_wake_entry.is_some()
+    )
 }
 
 #[cfg(test)]

@@ -2381,6 +2381,10 @@ impl Board {
                     )?;
                     let instruction_limit = room.min(cap).min(usize::MAX as u64);
                     drop(s);
+                    // Concurrent windows bound peers by their turns instead.
+                    for &core in &cores {
+                        self.cpus[core].set_exclusive_store_yield(false)?;
+                    }
                     self.interactive_window(&cores, instruction_limit, quantum, wait_domain)?;
                     completed_slice = None;
                     continue;
@@ -2534,6 +2538,13 @@ impl Board {
                     && !state.memory.watching_writes()
             };
             cpu.set_loop_window(stable)?;
+            // After a store-exclusive succeeds, a serialized slice would let the
+            // core that took a lock run on for the rest of its quantum and change
+            // shared state again before peers observe the state the lock guards.
+            // Interactive runs hand the turn to the next runnable core when a run
+            // ends early; exact runs keep their fixed slice boundaries.
+            let interactive = self.state.borrow().execution_policy == ExecutionPolicy::Interactive;
+            cpu.set_exclusive_store_yield(peer && interactive)?;
             if cpu.supports_projected_device_reads() {
                 let anchor = self.state.borrow().device_read_anchor(core);
                 cpu.set_device_read_anchor(anchor);

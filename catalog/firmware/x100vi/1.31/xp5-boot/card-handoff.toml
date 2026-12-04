@@ -1,0 +1,23 @@
+# Firmware entry after the mask ROM loads the SD card startup stage (emulator only).
+# The captured X100VI mask ROM (rom_start.rs ROM_SHA256) is not public, so a run without
+# --boot-rom starts here, as the ROM would leave the stage: marble_init.bin copied to boot SRAM
+# at 0xff800000 and core 0 entered there. Entry, stack, slot and stage bound follow the X-T5 4.31
+# and X-H2 5.30 hand-offs (same XP5 boot ROM entry); they are not measured on an X100VI.
+pc = 0xff800000
+sp = 0xff83c000
+slot = 0xff9b0000
+stage_max_bytes = 0x3c000
+
+# The boot ROM parks cores 1 to 3 and branches them to physical 0 when they take SGI 0, which
+# the internal-flash card loader sends after its CRC (crates/recovery/src/xp5.rs,
+# `secondary_release`; README "sd-boot-v1-ram-startup"). The X100VI reset stage under the
+# preloaded selector waits for those cores (each core's status word in the stage leaves its
+# start value only once the core runs), so the hand-off stands in for the park. INFERRED: the
+# park's code is not the ROM's, only its documented effect.
+secondary_wake_entry = 0x0
+
+# The shared ROM-start fragment's values (catalog/soc/xp5/rom-start.toml), which follow the
+# X100VI loader-start preload (wake cause bit 2, physical power switch). Scripted, not measured.
+[power_controller_registers]
+"0" = 0x8200
+"10" = 0x10
