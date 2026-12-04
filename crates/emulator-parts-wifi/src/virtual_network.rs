@@ -1020,7 +1020,7 @@ fn poll_connection(
     false
 }
 
-fn ipv4(address: [u8; 4]) -> IpAddress {
+pub(crate) fn ipv4(address: [u8; 4]) -> IpAddress {
     IpAddress::Ipv4(Ipv4Address::new(
         address[0], address[1], address[2], address[3],
     ))
@@ -1094,7 +1094,7 @@ pub(crate) fn ethernet_frame(
     frame
 }
 
-fn ipv4_frame(
+pub(crate) fn ipv4_frame(
     source_mac: &[u8; 6],
     destination_mac: [u8; 6],
     source: [u8; 4],

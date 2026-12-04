@@ -5,13 +5,15 @@
 //! for its companion app. Its frames arrive as received management frames;
 //! the host's answers, transmitted as management frames addressed to the
 //! phone, advance it. Once associated, it takes an address from the host's
-//! DHCP server and answers ARP for it. It consumes only what the host
-//! transmits and the board time, never host state.
+//! DHCP server and answers ARP for it, then opens the TCP connection the run
+//! gives it. It consumes only what the host transmits and the board time,
+//! never host state.
+use crate::phone_tcp::{Connection, Endpoints, TcpOptions};
 use crate::virtual_network::{ethernet_frame, udp_frame};
 use serde::{Deserialize, Serialize};
 use smoltcp::wire::{
     DhcpMessageType, DhcpPacket, DhcpRepr, EthernetAddress, IpProtocol, Ipv4Address, Ipv4Packet,
-    UdpPacket,
+    TcpPacket, UdpPacket,
 };
 
 /// Received-frame kinds: data (Ethernet-format) and management.
@@ -42,6 +44,10 @@ const EXTENDED_RATES: [u8; 4] = [0x30, 0x48, 0x60, 0x6c];
 pub struct PhoneOptions {
     /// The phone's station address.
     pub address: [u8; 6],
+    /// The TCP connection the phone opens to the host once it has an
+    /// address.
+    #[serde(default)]
+    pub tcp: Option<TcpOptions>,
 }
 
 impl PhoneOptions {
@@ -112,6 +118,8 @@ pub struct Phone {
     retry: Option<u64>,
     #[serde(default)]
     attempts: u8,
+    #[serde(default)]
+    tcp: Option<Connection>,
 }
 
 impl Phone {
@@ -128,6 +136,7 @@ impl Phone {
             dhcp: Dhcp::Unconfigured,
             retry: None,
             attempts: 0,
+            tcp: None,
         }
     }
 
@@ -143,6 +152,7 @@ impl Phone {
             "ssid": String::from_utf8_lossy(&self.ssid),
             "dhcp": self.dhcp,
             "dhcp_attempts": self.attempts,
+            "tcp": self.tcp.as_ref().map(Connection::fingerprint),
         })
     }
 
@@ -170,6 +180,7 @@ impl Phone {
             self.outbox.clear();
             self.due = None;
             self.retry = None;
+            self.tcp = None;
         }
     }
 
@@ -290,12 +301,12 @@ impl Phone {
         }
         let source: [u8; 6] = frame[6..12].try_into().unwrap();
         let payload = &frame[14..];
-        let reply = match u16::from_be_bytes([frame[12], frame[13]]) {
-            ETHERTYPE_ARP => self.arp(payload),
+        let replies = match u16::from_be_bytes([frame[12], frame[13]]) {
+            ETHERTYPE_ARP => self.arp(payload).into_iter().collect(),
             ETHERTYPE_IPV4 => self.ipv4(source, payload),
-            _ => None,
+            _ => Vec::new(),
         };
-        if let Some(reply) = reply {
+        for reply in replies {
             self.send(DATA, reply, reply_delay);
         }
     }
@@ -330,16 +341,39 @@ impl Phone {
         ))
     }
 
-    fn ipv4(&mut self, source_mac: [u8; 6], payload: &[u8]) -> Option<Vec<u8>> {
-        let ip = Ipv4Packet::new_checked(payload).ok()?;
-        if ip.next_header() != IpProtocol::Udp {
-            return None;
+    fn ipv4(&mut self, source_mac: [u8; 6], payload: &[u8]) -> Vec<Vec<u8>> {
+        let Ok(ip) = Ipv4Packet::new_checked(payload) else {
+            return Vec::new();
+        };
+        match ip.next_header() {
+            IpProtocol::Udp => {
+                let Ok(udp) = UdpPacket::new_checked(ip.payload()) else {
+                    return Vec::new();
+                };
+                if udp.dst_port() != DHCP_CLIENT_PORT || udp.src_port() != DHCP_SERVER_PORT {
+                    return Vec::new();
+                }
+                self.dhcp_reply(source_mac, udp.payload())
+                    .into_iter()
+                    .collect()
+            }
+            IpProtocol::Tcp if Some(ip.dst_addr().octets()) == self.address() => {
+                let (Some(connection), Ok(tcp)) =
+                    (self.tcp.as_mut(), TcpPacket::new_checked(ip.payload()))
+                else {
+                    return Vec::new();
+                };
+                connection
+                    .receive(tcp.src_port(), tcp.dst_port(), &tcp)
+                    .unwrap_or_default()
+            }
+            _ => Vec::new(),
         }
-        let udp = UdpPacket::new_checked(ip.payload()).ok()?;
-        if udp.dst_port() != DHCP_CLIENT_PORT || udp.src_port() != DHCP_SERVER_PORT {
-            return None;
-        }
-        self.dhcp_reply(source_mac, udp.payload())
+    }
+
+    /// The phone's TCP connection, once it has opened one.
+    pub fn tcp(&self) -> Option<&Connection> {
+        self.tcp.as_ref()
     }
 
     /// The host's DHCP answer for this phone's transaction.
@@ -372,7 +406,17 @@ impl Phone {
                     server_mac,
                 };
                 self.retry = None;
-                None
+                // With an address, the phone connects to the host.
+                let options = self.options.tcp.clone()?;
+                let endpoints = Endpoints {
+                    phone_mac: self.options.address,
+                    phone: offered,
+                    host_mac: server_mac,
+                    host: server,
+                };
+                let (connection, syn) = Connection::open(endpoints, &options);
+                self.tcp = Some(connection);
+                Some(syn)
             }
             (DhcpMessageType::Nak, Dhcp::Requesting { .. }) => {
                 self.dhcp = Dhcp::Discovering;

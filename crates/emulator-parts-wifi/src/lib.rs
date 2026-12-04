@@ -2,6 +2,7 @@
 //! Device behavior consumes only SDIO transactions.
 pub mod mt5931;
 pub mod phone;
+pub mod phone_tcp;
 pub mod sdhci;
 pub mod virtual_network;
 pub mod wpa2;

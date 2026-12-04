@@ -1240,7 +1240,8 @@ fn beacon(access_point: &AccessPoint, destination: [u8; 6], control: u16) -> Vec
 mod tests {
     use super::*;
     use smoltcp::wire::{
-        DhcpMessageType, DhcpPacket, DhcpRepr, EthernetAddress, Ipv4Address, Ipv4Packet, UdpPacket,
+        DhcpMessageType, DhcpPacket, DhcpRepr, EthernetAddress, IpProtocol, Ipv4Address,
+        Ipv4Packet, TcpPacket, TcpSeqNumber, UdpPacket,
     };
 
     fn access_point() -> AccessPoint {
@@ -1357,7 +1358,10 @@ mod tests {
     /// An endpoint with a phone whose host serves FUJIFILM-X100T-0000.
     fn hosting_with_phone() -> Endpoint {
         let mut options = options();
-        options.phone = Some(PhoneOptions { address: PHONE });
+        options.phone = Some(PhoneOptions {
+            address: PHONE,
+            tcp: None,
+        });
         let mut e = Endpoint::new(Some(&options));
         e.commit(Change::InterruptEnable(0xffffff0f));
         let ssid = b"FUJIFILM-X100T-0000";
@@ -1579,6 +1583,148 @@ mod tests {
         assert_eq!(&reply[14 + 14..14 + 18], &[192, 168, 106, 2]);
     }
 
+    /// A TCP segment from the host (192.168.0.1:55740) to the phone.
+    fn host_segment(
+        syn: bool,
+        fin: bool,
+        rst: bool,
+        sequence: u32,
+        ack: u32,
+        data: &[u8],
+    ) -> Vec<u8> {
+        let (host, phone) = ([192, 168, 0, 1], [192, 168, 106, 2]);
+        let mut payload = vec![0u8; 20 + data.len()];
+        {
+            let mut tcp = TcpPacket::new_unchecked(&mut payload[..]);
+            tcp.set_src_port(55740);
+            tcp.set_dst_port(49152);
+            tcp.set_seq_number(TcpSeqNumber(sequence as i32));
+            tcp.set_ack_number(TcpSeqNumber(ack as i32));
+            tcp.set_header_len(20);
+            tcp.set_syn(syn);
+            tcp.set_ack(true);
+            tcp.set_fin(fin);
+            tcp.set_rst(rst);
+            tcp.set_window_len(8192);
+            tcp.payload_mut().copy_from_slice(data);
+            tcp.fill_checksum(
+                &crate::virtual_network::ipv4(host),
+                &crate::virtual_network::ipv4(phone),
+            );
+        }
+        crate::virtual_network::ipv4_frame(&HOSTED, PHONE, host, phone, IpProtocol::Tcp, &payload)
+    }
+
+    /// The TCP segment in a frame from the phone: flags, sequence, ack, data.
+    fn phone_segment(frame: &[u8]) -> (bool, bool, u32, u32, Vec<u8>) {
+        let ip = Ipv4Packet::new_checked(&frame[14..]).unwrap();
+        assert_eq!(ip.next_header(), IpProtocol::Tcp);
+        let tcp = TcpPacket::new_checked(ip.payload()).unwrap();
+        assert_eq!((tcp.src_port(), tcp.dst_port()), (49152, 55740));
+        (
+            tcp.syn(),
+            tcp.ack(),
+            tcp.seq_number().0 as u32,
+            tcp.ack_number().0 as u32,
+            tcp.payload().to_vec(),
+        )
+    }
+
+    /// A phone with a lease whose next frame is its SYN to the host.
+    fn phone_connecting(send: &[u8]) -> (Endpoint, u64) {
+        let mut options = options();
+        options.phone = Some(PhoneOptions {
+            address: PHONE,
+            tcp: Some(crate::phone_tcp::TcpOptions {
+                port: 55740,
+                send: send.to_vec(),
+            }),
+        });
+        let mut e = Endpoint::new(Some(&options));
+        e.commit(Change::InterruptEnable(0xffffff0f));
+        let ssid = b"FUJIFILM-X100T-0000";
+        accept(&mut e, 0x15, 1, &[1, 1, 0xe0, 0]);
+        accept(&mut e, 0x16, 2, &hosted_bss_info(ssid, HOSTED));
+        let mut beacon = vec![1, 1, 100, 0, 0x01, 0x04];
+        let elements = [&[0u8, ssid.len() as u8][..], ssid].concat();
+        beacon.extend_from_slice(&(elements.len() as u16).to_le_bytes());
+        beacon.extend_from_slice(&elements);
+        accept(&mut e, 0x1c, 3, &beacon);
+        let mut now = 1_000;
+        phone_frame(&mut e, &mut now);
+        transmit(&mut e, 3, &to_phone(0x00b0, &[0, 0, 2, 0, 0, 0]));
+        read_rx1(&mut e);
+        phone_frame(&mut e, &mut now);
+        transmit(
+            &mut e,
+            3,
+            &to_phone(0x0010, &[0x21, 0x04, 0, 0, 0x01, 0xc0]),
+        );
+        read_rx1(&mut e);
+        phone_frame(&mut e, &mut now); // DISCOVER
+        let transaction = u32::from_be_bytes(PHONE[2..6].try_into().unwrap());
+        transmit_hosted(&mut e, &dhcp_answer(DhcpMessageType::Offer, transaction));
+        phone_frame(&mut e, &mut now); // REQUEST
+        transmit_hosted(&mut e, &dhcp_answer(DhcpMessageType::Ack, transaction));
+        (e, now)
+    }
+
+    #[test]
+    fn phone_connects_sends_and_keeps_what_the_host_answers() {
+        let request = b"init request";
+        let (mut e, mut now) = phone_connecting(request);
+        let (_, _, syn) = phone_frame(&mut e, &mut now);
+        let (is_syn, _, sequence, _, data) = phone_segment(&syn);
+        assert!(is_syn && data.is_empty());
+
+        transmit_hosted(
+            &mut e,
+            &host_segment(true, false, false, 7_000, sequence.wrapping_add(1), &[]),
+        );
+        assert!(!e.poll_host(now));
+        now = e.next_host_poll(now).unwrap();
+        assert!(e.poll_host(now));
+        let (_, _, ack) = (0, 0, read_rx1(&mut e));
+        let ack = phone_segment(&ack[12..usize::from(u16::from_le_bytes([ack[0], ack[1]]))]);
+        assert_eq!((ack.0, ack.1, ack.3), (false, true, 7_001));
+        let sent = read_rx1(&mut e);
+        let sent = phone_segment(&sent[12..usize::from(u16::from_le_bytes([sent[0], sent[1]]))]);
+        assert_eq!(sent.4, request);
+
+        transmit_hosted(
+            &mut e,
+            &host_segment(
+                false,
+                true,
+                false,
+                7_001,
+                sent.2.wrapping_add(request.len() as u32),
+                b"ack",
+            ),
+        );
+        let (_, _, fin_ack) = phone_frame(&mut e, &mut now);
+        assert_eq!(
+            phone_segment(&fin_ack).3,
+            7_001 + 3 + 1,
+            "data and FIN acknowledged"
+        );
+        let tcp = &e.fingerprint()["phone"]["tcp"];
+        assert_eq!(tcp["state"], "Closed");
+        assert_eq!(tcp["received_head"], "61636b");
+    }
+
+    #[test]
+    fn phone_records_a_refused_connection() {
+        let (mut e, mut now) = phone_connecting(b"");
+        let (_, _, syn) = phone_frame(&mut e, &mut now);
+        let sequence = phone_segment(&syn).2;
+        transmit_hosted(
+            &mut e,
+            &host_segment(false, false, true, 0, sequence.wrapping_add(1), &[]),
+        );
+        assert_eq!(e.fingerprint()["phone"]["tcp"]["state"], "Reset");
+    }
+
     #[test]
     fn phone_leaves_other_management_frames_to_the_station() {
         let mut e = hosting_with_phone();
@@ -1597,6 +1743,7 @@ mod tests {
         let mut options = options();
         options.phone = Some(PhoneOptions {
             address: options.mac_address,
+            tcp: None,
         });
         assert!(options.validate().is_err());
     }
