@@ -677,6 +677,7 @@ mod tests {
                         mac_address: [2, 0, 0, 0, 0, 1],
                         access_point: None,
                         capability_reply: None,
+                        phone: None,
                     }),
                 })
                 .unwrap(),

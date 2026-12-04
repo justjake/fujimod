@@ -2,6 +2,7 @@
 //! Protocol references are in README.md. The endpoint has no RF peers unless
 //! an access point is configured, and it consumes only register and FIFO
 //! transactions.
+use crate::phone::{Phone, PhoneOptions};
 use crate::virtual_network::{AccessPoint, Network};
 use crate::wpa2::{self, Authenticator, Phase};
 use serde::{Deserialize, Serialize};
@@ -24,6 +25,14 @@ const READ_CLEAR_MASK: u32 = 0x7;
 const TICKS_PER_MILLISECOND: u64 = 12_000;
 /// How often an open host TCP stream is polled for new data: 10 ms.
 const HOST_POLL_TICKS: u64 = 120_000;
+/// Board time between a hosted network's first beacon content and the
+/// phone's authentication request: the host finishes its AP setup first.
+const PHONE_JOIN_TICKS: u64 = 500 * TICKS_PER_MILLISECOND;
+/// Station-record index of a received frame from a station the host has no
+/// record for yet.
+const NO_STATION_RECORD: u8 = 0xff;
+/// Set on a response frame's kind for a sender without a station record.
+const FROM_UNRECORDED: u8 = 0x80;
 /// Function-1 block size stock configures before any HIF transfer.
 const SDIO_BLOCK_BYTES: usize = 512;
 
@@ -36,6 +45,9 @@ pub struct Options {
     /// Explicit boot capability body. Absence refuses command 0x80.
     #[serde(default)]
     pub capability_reply: Option<[u8; 20]>,
+    /// A phone that joins the access point the host serves.
+    #[serde(default)]
+    pub phone: Option<PhoneOptions>,
 }
 
 impl Options {
@@ -45,6 +57,9 @@ impl Options {
         }
         if let Some(access_point) = &self.access_point {
             access_point.validate()?;
+        }
+        if let Some(phone) = &self.phone {
+            phone.validate(self.mac_address)?;
         }
         Ok(())
     }
@@ -100,6 +115,8 @@ pub struct Endpoint {
     station: Station,
     #[serde(default)]
     networks: [Bss; NETWORKS],
+    #[serde(default)]
+    phone: Option<Phone>,
     #[serde(default)]
     wpa2: Option<Authenticator>,
     /// A keyed exchange has failed; refuse further station traffic until the
@@ -188,6 +205,9 @@ impl Endpoint {
             mac_address: options.map_or([0; 6], |options| options.mac_address),
             access_point: options.and_then(|options| options.access_point.clone()),
             capability_reply: options.and_then(|options| options.capability_reply),
+            phone: options
+                .and_then(|options| options.phone.clone())
+                .map(Phone::new),
             ..Self::default()
         }
     }
@@ -205,6 +225,7 @@ impl Endpoint {
             "rx0": self.rx0.iter().map(|packet| fujimod_emulator_devices::state::bytes(packet)).collect::<Vec<_>>(),
             "rx1": self.rx1.iter().map(|packet| fujimod_emulator_devices::state::bytes(packet)).collect::<Vec<_>>(),
             "networks": self.networks,
+            "phone": self.phone.as_ref().map(Phone::fingerprint),
             "station": {"bssid": self.station.bssid,
                 "address": self.station.address, "selector": self.station.selector,
                 "associated": self.station.associated},
@@ -395,8 +416,9 @@ impl Endpoint {
     /// Host replies arrive while the guest is blocked in a receive, so the
     /// device needs its own deadline instead of waiting for an RX read.
     pub fn poll_host(&mut self, now: u64) -> bool {
+        let phoned = self.poll_phone(now);
         if now < self.next_poll || !self.network.has_connections() {
-            return false;
+            return phoned;
         }
         self.next_poll = now.saturating_add(HOST_POLL_TICKS);
         // Stock lists the receive batch through the request-flag window and
@@ -412,17 +434,33 @@ impl Endpoint {
 
     /// The board time at which the next host poll is due.
     pub fn next_host_poll(&self, now: u64) -> Option<u64> {
-        if !self.network.has_connections() {
-            return None;
-        }
-        Some(if self.next_poll > now {
-            self.next_poll
-        } else {
-            now
-        })
+        let phone = self.phone.as_ref().and_then(|phone| phone.deadline(now));
+        let network = self
+            .network
+            .has_connections()
+            .then(|| self.next_poll.max(now));
+        phone.into_iter().chain(network).min()
+    }
+
+    /// Advance the phone to `now`; true when it sent a frame.
+    fn poll_phone(&mut self, now: u64) -> bool {
+        let Some(frame) = self
+            .phone
+            .as_mut()
+            .and_then(|phone| phone.poll(now, PHONE_JOIN_TICKS))
+        else {
+            return false;
+        };
+        self.push_frame_from(3, &frame, NO_STATION_RECORD);
+        true
     }
 
     fn push_frame(&mut self, kind: u8, frame: &[u8]) {
+        self.push_frame_from(kind, frame, self.station.selector);
+    }
+
+    /// Queue a received frame whose sender has station record `record`.
+    fn push_frame_from(&mut self, kind: u8, frame: &[u8], record: u8) {
         if self.rx1.len() >= 16 {
             return;
         }
@@ -430,7 +468,7 @@ impl Endpoint {
         let mut packet = vec![0u8; 12 + frame.len()];
         packet[..2].copy_from_slice(&length.to_le_bytes());
         packet[2] = kind;
-        packet[8] = self.station.selector;
+        packet[8] = record;
         packet[9] = self.access_point.as_ref().map_or(0, |ap| ap.rcpi);
         packet[12..].copy_from_slice(frame);
         let padded = packet.len().div_ceil(4) * 4;
@@ -632,6 +670,16 @@ impl Endpoint {
     }
 
     fn management(&mut self, frame: &[u8]) -> Vec<(u8, Vec<u8>)> {
+        if let Some(replies) = self
+            .phone
+            .as_mut()
+            .and_then(|phone| phone.management(frame))
+        {
+            return replies
+                .into_iter()
+                .map(|frame| (3 | FROM_UNRECORDED, frame))
+                .collect();
+        }
         let Some(access_point) = self.access_point.clone() else {
             return Vec::new();
         };
@@ -770,6 +818,9 @@ impl Endpoint {
                 let network = &mut self.networks[usize::from(body[0])];
                 network.active = body[1] != 0;
                 if !network.active {
+                    if let (Some(phone), Some(bssid)) = (self.phone.as_mut(), network.bssid) {
+                        phone.network_ended(bssid);
+                    }
                     *network = Bss::default();
                 }
                 events.push(Self::command_result(cid, sequence));
@@ -797,7 +848,13 @@ impl Endpoint {
                         body.len()
                     ));
                 }
-                self.networks[usize::from(body[0])].beacon = Some(body[8..8 + length].to_vec());
+                let network = &mut self.networks[usize::from(body[0])];
+                network.beacon = Some(body[8..8 + length].to_vec());
+                if let (true, Some(phone), Some(bssid)) =
+                    (network.hosting(), self.phone.as_mut(), network.bssid)
+                {
+                    phone.network_hosted(bssid, &network.ssid);
+                }
                 events.push(Self::command_result(cid, sequence));
             }
             0x17 if body.len() == 40 => {
@@ -1030,7 +1087,11 @@ impl Endpoint {
                 }
                 self.interrupt_status |= 1;
                 for (kind, frame) in frames {
-                    self.push_frame(kind, &frame);
+                    if kind & FROM_UNRECORDED != 0 {
+                        self.push_frame_from(kind & !FROM_UNRECORDED, &frame, NO_STATION_RECORD);
+                    } else {
+                        self.push_frame(kind, &frame);
+                    }
                 }
                 for event in events {
                     self.push_event(event);
@@ -1144,6 +1205,7 @@ mod tests {
             mac_address: [2, 3, 4, 5, 6, 7],
             access_point: Some(access_point()),
             capability_reply: None,
+            phone: None,
         }
     }
 
@@ -1227,6 +1289,120 @@ mod tests {
         accept(&mut e, 0x15, 4, &[1, 0, 0xe1, 0]);
         assert!(!e.networks[1].hosting());
         assert!(e.networks[1].ssid.is_empty());
+    }
+
+    const PHONE: [u8; 6] = [0x02, 0x50, 0x48, 0x4f, 0x4e, 0x45];
+    const HOSTED: [u8; 6] = [0x00, 0x08, 0x22, 0x52, 0xf3, 0x00];
+
+    /// An endpoint with a phone whose host serves FUJIFILM-X100T-0000.
+    fn hosting_with_phone() -> Endpoint {
+        let mut options = options();
+        options.phone = Some(PhoneOptions { address: PHONE });
+        let mut e = Endpoint::new(Some(&options));
+        e.commit(Change::InterruptEnable(0xffffff0f));
+        let ssid = b"FUJIFILM-X100T-0000";
+        accept(&mut e, 0x15, 1, &[1, 1, 0xe0, 0]);
+        accept(&mut e, 0x16, 2, &hosted_bss_info(ssid, HOSTED));
+        let mut beacon = vec![1, 1, 100, 0, 0x01, 0x04];
+        let elements = [&[0u8, ssid.len() as u8][..], ssid].concat();
+        beacon.extend_from_slice(&(elements.len() as u16).to_le_bytes());
+        beacon.extend_from_slice(&elements);
+        accept(&mut e, 0x1c, 3, &beacon);
+        e
+    }
+
+    /// The host's management frame to the phone.
+    fn to_phone(subtype: u16, body: &[u8]) -> Vec<u8> {
+        let mut frame = vec![0u8; 24];
+        frame[..2].copy_from_slice(&subtype.to_le_bytes());
+        frame[4..10].copy_from_slice(&PHONE);
+        frame[10..16].copy_from_slice(&HOSTED);
+        frame[16..22].copy_from_slice(&HOSTED);
+        frame.extend_from_slice(body);
+        frame
+    }
+
+    /// A received frame: its station-record index and the 802.11 frame.
+    fn received_frame(e: &mut Endpoint) -> (u8, Vec<u8>) {
+        let packet = read_rx1(e);
+        let length = usize::from(u16::from_le_bytes([packet[0], packet[1]]));
+        assert_eq!(packet[2], 3, "a management frame");
+        (packet[8], packet[12..length].to_vec())
+    }
+
+    #[test]
+    fn phone_joins_the_hosted_network() {
+        let mut e = hosting_with_phone();
+        let start = e.next_host_poll(1_000).unwrap();
+        assert_eq!(start, 1_000, "the phone times its join from its first poll");
+        assert!(!e.poll_host(start));
+        let due = e.next_host_poll(start).unwrap();
+        assert_eq!(due, start + PHONE_JOIN_TICKS);
+        assert!(e.poll_host(due));
+        let (record, request) = received_frame(&mut e);
+        assert_eq!(record, NO_STATION_RECORD);
+        assert_eq!(u16::from_le_bytes([request[0], request[1]]), 0x00b0);
+        assert_eq!(
+            (&request[4..10], &request[10..16]),
+            (&HOSTED[..], &PHONE[..])
+        );
+        assert_eq!(
+            &request[24..30],
+            &[0, 0, 1, 0, 0, 0],
+            "open system, transaction 1"
+        );
+
+        transmit(&mut e, 3, &to_phone(0x00b0, &[0, 0, 2, 0, 0, 0]));
+        let (record, request) = received_frame(&mut e);
+        read_rx1(&mut e); // TX done
+        assert_eq!(record, NO_STATION_RECORD);
+        assert_eq!(u16::from_le_bytes([request[0], request[1]]), 0x0000);
+        let ssid = b"FUJIFILM-X100T-0000";
+        assert_eq!(
+            &request[28..30 + ssid.len()],
+            &[&[0u8, ssid.len() as u8][..], ssid].concat()[..]
+        );
+
+        transmit(
+            &mut e,
+            3,
+            &to_phone(0x0010, &[0x21, 0x04, 0, 0, 0x01, 0xc0]),
+        );
+        assert_eq!(
+            e.fingerprint()["phone"]["phase"],
+            serde_json::json!({"Associated": {"aid": 1}})
+        );
+
+        transmit(&mut e, 3, &to_phone(0x00c0, &[3, 0]));
+        assert_eq!(
+            e.fingerprint()["phone"]["phase"],
+            serde_json::json!({"Refused": {"subtype": 0xc0, "code": 3}})
+        );
+    }
+
+    #[test]
+    fn phone_leaves_other_management_frames_to_the_station() {
+        let mut e = hosting_with_phone();
+        let mut frame = to_phone(0x00b0, &[0, 0, 2, 0, 0, 0]);
+        frame[4..10].copy_from_slice(&[0x02, 0, 0, 0, 0, 9]);
+        transmit(&mut e, 3, &frame);
+        assert_eq!(
+            e.fingerprint()["phone"]["phase"],
+            serde_json::json!({"Waiting": {"due": null}})
+        );
+        assert_eq!(
+            e.station.address, None,
+            "not this station's access point either"
+        );
+    }
+
+    #[test]
+    fn phone_address_must_differ_from_the_host() {
+        let mut options = options();
+        options.phone = Some(PhoneOptions {
+            address: options.mac_address,
+        });
+        assert!(options.validate().is_err());
     }
 
     #[test]
