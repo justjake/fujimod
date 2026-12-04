@@ -77,11 +77,14 @@ fn board(policy: ExecutionPolicy, due: Option<u64>) -> (Board, usize) {
     let shared_memory = cpu_memory::Memory::default().shared();
     let cpus = (0..2)
         .map(|core| {
-            let cpu = worker::spawn(worker::Config {
-                translation_cache_size_bytes: 1024 * 1024,
-                options: Default::default(),
-                memory: shared_memory.clone(),
-            })
+            let cpu = worker::spawn(
+                core as usize,
+                worker::Config {
+                    translation_cache_size_bytes: 1024 * 1024,
+                    options: Default::default(),
+                    memory: shared_memory.clone(),
+                },
+            )
             .unwrap();
             unsafe {
                 cpu.map_physical(
@@ -173,13 +176,16 @@ fn domain_board() -> Board {
     use crate::board::{domain, memory::Memory, mprofile};
     use fujimod_emulator_cpu::Model;
 
-    let peer = worker::spawn(worker::Config {
-        translation_cache_size_bytes: 1024 * 1024,
-        options: Default::default(),
-        memory: cpu_memory::Memory::default().shared(),
-    })
+    let peer = worker::spawn(
+        0,
+        worker::Config {
+            translation_cache_size_bytes: 1024 * 1024,
+            options: Default::default(),
+            memory: cpu_memory::Memory::default().shared(),
+        },
+    )
     .unwrap();
-    let m4 = worker::spawn_mprofile_backend(|| {
+    let m4 = worker::spawn_mprofile_backend(1, || {
         Ok(Box::new(fujimod_emulator_cpu_dynarmic::Core::new(
             Model::CortexM4,
         )?))
@@ -595,11 +601,14 @@ fn rendezvous_board() -> Board {
     let shared_memory = cpu_memory::Memory::default().shared();
     let cpus = (0..3)
         .map(|core| {
-            let cpu = worker::spawn(worker::Config {
-                translation_cache_size_bytes: 1024 * 1024,
-                options: Default::default(),
-                memory: shared_memory.clone(),
-            })
+            let cpu = worker::spawn(
+                core as usize,
+                worker::Config {
+                    translation_cache_size_bytes: 1024 * 1024,
+                    options: Default::default(),
+                    memory: shared_memory.clone(),
+                },
+            )
             .unwrap();
             unsafe {
                 cpu.map_physical(
