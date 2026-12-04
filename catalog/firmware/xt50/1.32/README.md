@@ -756,3 +756,13 @@ runs. Its earlier baseline failures are recorded above. Final-build stock
 X-T5 4.31 and X100VI 1.31 startup checks reach their language screens in three
 and five guest seconds respectively, with no strict failures or frontier.
 Those checks validate startup and diagnostic export, not capture on those bodies.
+
+### Movie audio input
+
+The X-T50 run declares synthetic silence at 48 kHz for both XP5 audio serial
+interfaces. This enables the shared serial-audio and DMA models when the stock
+DRIVE menu enters its Movie selection. Without an audio input, the default
+reset-only interface refuses the format-register read at `0xff91c00c`.
+The sample rate is an explicit model input, not a measured X-T50 clock rate.
+This configuration alone does not qualify Movie standby, recording or audio
+on a physical camera.
