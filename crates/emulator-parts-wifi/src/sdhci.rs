@@ -33,6 +33,10 @@ struct Request {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     fifo_address: Option<u32>,
 }
+/// Blocks one CMD53 may move through the host's staging buffer.
+const SCRATCH_BLOCKS: usize = 32;
+const SCRATCH_BYTES: usize = SCRATCH_BLOCKS * 512;
+
 pub struct SdioHost {
     base: u64,
     name: &'static str,
@@ -44,7 +48,7 @@ pub struct SdioHost {
     response: [u8; 16],
     state: State,
     request: Option<Request>,
-    scratch: [u8; 2560],
+    scratch: [u8; SCRATCH_BYTES],
     buffered_io: bool,
 }
 impl SdioHost {
@@ -75,7 +79,7 @@ impl SdioHost {
             response: [0; 16],
             state: State::Idle,
             request: None,
-            scratch: [0; 2560],
+            scratch: [0; SCRATCH_BYTES],
             buffered_io: false,
         })
     }
@@ -198,7 +202,7 @@ impl SdioHost {
                     || !pio && word != expected
                     || block
                         && (count == 0
-                            || count > 5
+                            || count as usize > SCRATCH_BLOCKS
                             || block_size != 512
                             || self.regs.get(6) as u32 != count
                             || self.module.block_size() != 512)
@@ -236,11 +240,13 @@ impl SdioHost {
                     // The SDMA buffer boundary (block size bits 12-14) pauses a
                     // transfer with a DMA interrupt; the driver resumes it at the
                     // next boundary. X100T 1.11 stages up to 2560 bytes across a
-                    // 4 KiB boundary (0x18e5e40) with that interrupt enabled. The
+                    // 4 KiB boundary (0x18e5e40) with that interrupt enabled, and
+                    // 15-block (7680-byte) transmits once a smartphone client
+                    // selects remote mode. The
                     // buffer is contiguous, so it is moved in one transfer: the
                     // same memory effect, without the pause interrupt (declared).
                     if address_dma & 31 != 0
-                        || quantity > 2560
+                        || quantity > SCRATCH_BYTES
                         || physical + quantity as u64 > self.options.ram_bytes
                         || self.regs.get(0x28) & 0x18 != 0
                     {
@@ -526,7 +532,7 @@ impl SdioHost {
     }
 }
 impl Device for SdioHost {
-    fujimod_emulator_devices::checkpoint_fields!(module:WifiModule,clocks:Clocks,regs:Registers,response:[u8;16],state:State,request:Option<Request>,#[serde(with="fujimod_emulator_devices::checkpoint::array")] scratch:[u8;2560]);
+    fujimod_emulator_devices::checkpoint_fields!(module:WifiModule,clocks:Clocks,regs:Registers,response:[u8;16],state:State,request:Option<Request>,#[serde(with="fujimod_emulator_devices::checkpoint::array")] scratch:[u8;SCRATCH_BYTES]);
 
     fn fingerprint(&self) -> Result<serde_json::Value, String> {
         Ok(

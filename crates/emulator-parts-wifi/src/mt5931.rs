@@ -571,9 +571,7 @@ impl Endpoint {
         // so the stock driver's TCP segments arrive as the HIF packet plus
         // whatever the block extent holds beyond it; those tail bytes are not
         // part of the packet.
-        let block_padded = quantity >= SDIO_BLOCK_BYTES
-            && quantity.is_multiple_of(SDIO_BLOCK_BYTES)
-            && quantity - length < SDIO_BLOCK_BYTES;
+        let block_padded = block_extent(quantity) && quantity - length < SDIO_BLOCK_BYTES;
         if quantity > length + 3 && !block_padded {
             // Stock can put several word-aligned Ethernet packets in one
             // byte-mode transfer. Validate the whole batch before delivering
@@ -589,7 +587,12 @@ impl Endpoint {
                 frames.push(&rest[..length]);
                 rest = &rest[padded..];
             }
-            if !rest.is_empty() || frames.len() < 2 {
+            // A multi-block CMD53 ends on a block: what follows the last
+            // packet inside that block is block extent, not a packet.
+            // X100T 1.11 sends five 1530-byte packets in 15 blocks once a
+            // smartphone client selects remote mode.
+            let extent = block_extent(quantity) && rest.len() < SDIO_BLOCK_BYTES;
+            if (!rest.is_empty() && !extent) || frames.len() < 2 {
                 return Err(format!(
                     "MT5931 unsupported HIF packet length {length}/{quantity}"
                 ));
@@ -1163,6 +1166,11 @@ impl Endpoint {
             }
         }
     }
+}
+
+/// Whether a transfer of `quantity` bytes is whole SDIO blocks.
+fn block_extent(quantity: usize) -> bool {
+    quantity >= SDIO_BLOCK_BYTES && quantity.is_multiple_of(SDIO_BLOCK_BYTES)
 }
 
 fn tx_packet_length(packet: &[u8]) -> usize {
@@ -2220,6 +2228,27 @@ mod tests {
         assert!(e.transfer(0x2c, true, &dirty, 1536).is_ok());
         // More than one block of tail means the length field is wrong.
         assert!(e.transfer(0x2c, true, &packet, 2048).is_err());
+    }
+
+    #[test]
+    fn block_mode_batch_may_end_inside_its_last_block() {
+        let mut e = endpoint();
+        // Five 1530-byte data packets (1532 with word padding) in 15 blocks.
+        let mut batch = vec![0u8; 15 * SDIO_BLOCK_BYTES];
+        for index in 0..5 {
+            let start = index * 1532;
+            batch[start..start + 2].copy_from_slice(&1530u16.to_le_bytes());
+            batch[start + 3] = 1 << 2;
+            batch[start + 4] = 14;
+            batch[start + 12] = index as u8 + 1;
+        }
+        let (_, change) = e.transfer(0x28, true, &batch, batch.len()).unwrap();
+        e.commit(change.unwrap());
+        assert_eq!(e.commands, 5, "each packet completes");
+        // A batch that leaves a whole block unused is not block extent.
+        let mut short = vec![0u8; 16 * SDIO_BLOCK_BYTES];
+        short[..15 * SDIO_BLOCK_BYTES].copy_from_slice(&batch);
+        assert!(e.transfer(0x28, true, &short, short.len()).is_err());
     }
 
     #[test]
