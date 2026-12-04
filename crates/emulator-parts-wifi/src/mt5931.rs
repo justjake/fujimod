@@ -31,6 +31,8 @@ const PHONE_JOIN_TICKS: u64 = 500 * TICKS_PER_MILLISECOND;
 /// Station-record index of a received frame from a station the host has no
 /// record for.
 const NO_STATION_RECORD: u8 = 0xff;
+/// Packets the receive FIFO the phone's frames arrive through holds.
+const RX_QUEUE_PACKETS: usize = 16;
 /// Board time a phone takes to answer a frame the host transmitted to it.
 const PHONE_REPLY_TICKS: u64 = TICKS_PER_MILLISECOND;
 /// Board time a phone waits before it repeats an unanswered DHCP message.
@@ -461,10 +463,10 @@ impl Endpoint {
 
     /// Advance the phone to `now`; true when it sent a frame.
     fn poll_phone(&mut self, now: u64) -> bool {
-        let frames = self
-            .phone
-            .as_mut()
-            .map_or_else(Vec::new, |phone| phone.poll(now, PHONE_DHCP_RETRY_TICKS));
+        let capacity = RX_QUEUE_PACKETS.saturating_sub(self.rx1.len());
+        let frames = self.phone.as_mut().map_or_else(Vec::new, |phone| {
+            phone.poll(now, PHONE_DHCP_RETRY_TICKS, HOST_POLL_TICKS, capacity)
+        });
         for (kind, frame) in &frames {
             self.push_hosted_frame(*kind, frame);
         }
@@ -1361,6 +1363,7 @@ mod tests {
         options.phone = Some(PhoneOptions {
             address: PHONE,
             tcp: None,
+            bridge: Vec::new(),
         });
         let mut e = Endpoint::new(Some(&options));
         e.commit(Change::InterruptEnable(0xffffff0f));
@@ -1639,7 +1642,13 @@ mod tests {
                 port: 55740,
                 send: send.to_vec(),
             }),
+            bridge: Vec::new(),
         });
+        phone_connecting_with(options)
+    }
+
+    /// A phone with `options` that has taken its lease.
+    fn phone_connecting_with(options: Options) -> (Endpoint, u64) {
         let mut e = Endpoint::new(Some(&options));
         e.commit(Change::InterruptEnable(0xffffff0f));
         let ssid = b"FUJIFILM-X100T-0000";
@@ -1708,9 +1717,102 @@ mod tests {
             7_001 + 3 + 1,
             "data and FIN acknowledged"
         );
-        let tcp = &e.fingerprint()["phone"]["tcp"];
+        let tcp = &e.fingerprint()["phone"]["tcp"][0];
         assert_eq!(tcp["state"], "Closed");
         assert_eq!(tcp["received_head"], "61636b");
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn phone_bridges_a_native_client_to_the_host() {
+        use std::io::{Read, Write};
+        // A free loopback port for the bridge.
+        let port = std::net::TcpListener::bind(("127.0.0.1", 0))
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let mut options = options();
+        options.phone = Some(PhoneOptions {
+            address: PHONE,
+            tcp: None,
+            bridge: vec![crate::phone_tcp::BridgeOptions {
+                host_port: port,
+                camera_port: 55740,
+            }],
+        });
+        let (mut e, mut now) = phone_connecting_with(options);
+        // The first bridge poll binds the listener.
+        e.poll_host(now);
+        let mut client = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        client
+            .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+            .unwrap();
+        let syn = (0..200)
+            .find_map(|_| {
+                now += HOST_POLL_TICKS;
+                e.poll_host(now);
+                if e.rx1.is_empty() {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                    return None;
+                }
+                let packet = read_rx1(&mut e);
+                Some(packet[12..usize::from(u16::from_le_bytes([packet[0], packet[1]]))].to_vec())
+            })
+            .expect("the phone opens a connection for the client");
+        let ip = Ipv4Packet::new_checked(&syn[14..]).unwrap();
+        let tcp = TcpPacket::new_checked(ip.payload()).unwrap();
+        assert!(tcp.syn());
+        assert_eq!(tcp.dst_port(), 55740);
+        let (local, sequence) = (tcp.src_port(), tcp.seq_number().0 as u32);
+
+        let segment = |syn: bool, fin: bool, sequence: u32, ack: u32, data: &[u8]| {
+            let mut frame = host_segment(syn, fin, false, sequence, ack, data);
+            // host_segment addresses port 49152; this connection's port may differ.
+            let start = 14 + 20;
+            frame[start + 2..start + 4].copy_from_slice(&local.to_be_bytes());
+            let mut ip = Ipv4Packet::new_unchecked(&mut frame[14..]);
+            let (src, dst) = (ip.src_addr(), ip.dst_addr());
+            let mut tcp = TcpPacket::new_unchecked(ip.payload_mut());
+            tcp.fill_checksum(&src.into(), &dst.into());
+            frame
+        };
+        transmit_hosted(
+            &mut e,
+            &segment(true, false, 9_000, sequence.wrapping_add(1), &[]),
+        );
+        client.write_all(b"hello camera").unwrap();
+        let mut sent = Vec::new();
+        for _ in 0..200 {
+            now += HOST_POLL_TICKS;
+            e.poll_host(now);
+            while !e.rx1.is_empty() {
+                let packet = read_rx1(&mut e);
+                let frame = &packet[12..usize::from(u16::from_le_bytes([packet[0], packet[1]]))];
+                let ip = Ipv4Packet::new_checked(&frame[14..]).unwrap();
+                sent.extend_from_slice(TcpPacket::new_checked(ip.payload()).unwrap().payload());
+            }
+            if sent.len() >= 12 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(sent, b"hello camera");
+
+        transmit_hosted(
+            &mut e,
+            &segment(
+                false,
+                false,
+                9_001,
+                sequence.wrapping_add(1 + 12),
+                b"hello phone",
+            ),
+        );
+        let mut answer = [0u8; 11];
+        client.read_exact(&mut answer).unwrap();
+        assert_eq!(&answer, b"hello phone");
+        assert_eq!(e.fingerprint()["phone"]["tcp"][0]["bridged"], true);
     }
 
     #[test]
@@ -1722,7 +1824,7 @@ mod tests {
             &mut e,
             &host_segment(false, false, true, 0, sequence.wrapping_add(1), &[]),
         );
-        assert_eq!(e.fingerprint()["phone"]["tcp"]["state"], "Reset");
+        assert_eq!(e.fingerprint()["phone"]["tcp"][0]["state"], "Reset");
     }
 
     #[test]
@@ -1744,6 +1846,7 @@ mod tests {
         options.phone = Some(PhoneOptions {
             address: options.mac_address,
             tcp: None,
+            bridge: Vec::new(),
         });
         assert!(options.validate().is_err());
     }

@@ -8,7 +8,9 @@
 //! DHCP server and answers ARP for it, then opens the TCP connection the run
 //! gives it. It consumes only what the host transmits and the board time,
 //! never host state.
-use crate::phone_tcp::{Connection, Endpoints, TcpOptions};
+use crate::phone_tcp::{
+    BridgeOptions, Connection, Endpoints, FIRST_LOCAL_PORT, Listener, TcpOptions,
+};
 use crate::virtual_network::{ethernet_frame, udp_frame};
 use serde::{Deserialize, Serialize};
 use smoltcp::wire::{
@@ -48,6 +50,9 @@ pub struct PhoneOptions {
     /// address.
     #[serde(default)]
     pub tcp: Option<TcpOptions>,
+    /// Loopback ports whose native clients the phone carries to host ports.
+    #[serde(default)]
+    pub bridge: Vec<BridgeOptions>,
 }
 
 impl PhoneOptions {
@@ -97,7 +102,7 @@ pub enum Dhcp {
     },
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct Phone {
     options: PhoneOptions,
     phase: Phase,
@@ -118,8 +123,15 @@ pub struct Phone {
     retry: Option<u64>,
     #[serde(default)]
     attempts: u8,
+    /// TCP connections: the run's, then one per bridged client.
     #[serde(default)]
-    tcp: Option<Connection>,
+    connections: Vec<Connection>,
+    /// One listener per bridge, bound on first use.
+    #[serde(skip)]
+    listeners: Vec<Listener>,
+    /// The board time the phone next looks at its bridges.
+    #[serde(default)]
+    bridge_due: u64,
 }
 
 impl Phone {
@@ -136,7 +148,9 @@ impl Phone {
             dhcp: Dhcp::Unconfigured,
             retry: None,
             attempts: 0,
-            tcp: None,
+            connections: Vec::new(),
+            listeners: Vec::new(),
+            bridge_due: 0,
         }
     }
 
@@ -152,7 +166,8 @@ impl Phone {
             "ssid": String::from_utf8_lossy(&self.ssid),
             "dhcp": self.dhcp,
             "dhcp_attempts": self.attempts,
-            "tcp": self.tcp.as_ref().map(Connection::fingerprint),
+            "tcp": self.connections.iter().map(Connection::fingerprint).collect::<Vec<_>>(),
+            "bridge_failed": self.listeners.iter().any(Listener::failed),
         })
     }
 
@@ -180,7 +195,7 @@ impl Phone {
             self.outbox.clear();
             self.due = None;
             self.retry = None;
-            self.tcp = None;
+            self.connections.clear();
         }
     }
 
@@ -194,14 +209,30 @@ impl Phone {
     /// a DHCP message to repeat.
     pub fn deadline(&self, now: u64) -> Option<u64> {
         let send = (!self.outbox.is_empty()).then(|| self.due.unwrap_or(now).max(now));
+        let bridge = (self.address().is_some() && !self.options.bridge.is_empty())
+            .then(|| self.bridge_due.max(now));
         send.into_iter()
             .chain(self.retry.map(|retry| retry.max(now)))
+            .chain(bridge)
             .min()
     }
 
-    /// Advance to `now`: the outbox, frames with their kinds, once it is
-    /// due. An unanswered DHCP message repeats every `retry_delay` ticks.
-    pub fn poll(&mut self, now: u64, retry_delay: u64) -> Vec<(u8, Vec<u8>)> {
+    /// Advance to `now`: at most `capacity` frames from the outbox, with
+    /// their kinds, once it is due. An unanswered DHCP message repeats every
+    /// `retry_delay` ticks; bridges are looked at every `bridge_interval`.
+    pub fn poll(
+        &mut self,
+        now: u64,
+        retry_delay: u64,
+        bridge_interval: u64,
+        capacity: usize,
+    ) -> Vec<(u8, Vec<u8>)> {
+        if now >= self.bridge_due && self.address().is_some() && !self.options.bridge.is_empty() {
+            self.bridge_due = now.saturating_add(bridge_interval);
+            for frame in self.bridge() {
+                self.send(DATA, frame, 0);
+            }
+        }
         if self.retry.is_some_and(|retry| now >= retry) {
             self.retry = None;
             if let Some(message) = self.dhcp_pending() {
@@ -217,6 +248,14 @@ impl Phone {
                 Vec::new()
             }
             Some(due) if now >= due => {
+                if capacity < self.outbox.len() {
+                    // The chip's receive queue is full: the rest goes out
+                    // with a later poll, in order.
+                    let rest = self.outbox.split_off(capacity);
+                    let frames = std::mem::replace(&mut self.outbox, rest);
+                    self.due = Some(now.saturating_add(bridge_interval.max(1)));
+                    return frames;
+                }
                 self.due = None;
                 let frames = std::mem::take(&mut self.outbox);
                 if matches!(self.dhcp, Dhcp::Discovering | Dhcp::Requesting { .. }) {
@@ -358,22 +397,66 @@ impl Phone {
                     .collect()
             }
             IpProtocol::Tcp if Some(ip.dst_addr().octets()) == self.address() => {
-                let (Some(connection), Ok(tcp)) =
-                    (self.tcp.as_mut(), TcpPacket::new_checked(ip.payload()))
-                else {
+                let Ok(tcp) = TcpPacket::new_checked(ip.payload()) else {
                     return Vec::new();
                 };
-                connection
-                    .receive(tcp.src_port(), tcp.dst_port(), &tcp)
+                self.connections
+                    .iter_mut()
+                    .find_map(|connection| connection.receive(tcp.src_port(), tcp.dst_port(), &tcp))
                     .unwrap_or_default()
             }
             _ => Vec::new(),
         }
     }
 
-    /// The phone's TCP connection, once it has opened one.
-    pub fn tcp(&self) -> Option<&Connection> {
-        self.tcp.as_ref()
+    /// The phone's TCP connections.
+    pub fn connections(&self) -> &[Connection] {
+        &self.connections
+    }
+
+    /// New bridged clients' SYNs, then every connection's pending segments.
+    fn bridge(&mut self) -> Vec<Vec<u8>> {
+        let Some(endpoints) = self.endpoints() else {
+            return Vec::new();
+        };
+        self.listeners
+            .resize_with(self.options.bridge.len(), Listener::default);
+        let mut frames = Vec::new();
+        for (index, bridge) in self.options.bridge.iter().enumerate() {
+            while let Some(stream) = self.listeners[index].accept(bridge.host_port) {
+                let local_port = FIRST_LOCAL_PORT.wrapping_add(self.connections.len() as u16);
+                let (connection, syn) = Connection::open(
+                    endpoints,
+                    bridge.camera_port,
+                    local_port,
+                    Vec::new(),
+                    Some(stream),
+                );
+                self.connections.push(connection);
+                frames.push(syn);
+            }
+        }
+        for connection in &mut self.connections {
+            frames.extend(connection.pump());
+        }
+        frames
+    }
+
+    /// The phone's and the host's addresses, once the phone is bound.
+    fn endpoints(&self) -> Option<Endpoints> {
+        match self.dhcp {
+            Dhcp::Bound {
+                address,
+                server,
+                server_mac,
+            } => Some(Endpoints {
+                phone_mac: self.options.address,
+                phone: address,
+                host_mac: server_mac,
+                host: server,
+            }),
+            _ => None,
+        }
     }
 
     /// The host's DHCP answer for this phone's transaction.
@@ -406,16 +489,16 @@ impl Phone {
                     server_mac,
                 };
                 self.retry = None;
-                // With an address, the phone connects to the host.
+                // With an address, the phone opens the run's connection.
                 let options = self.options.tcp.clone()?;
-                let endpoints = Endpoints {
-                    phone_mac: self.options.address,
-                    phone: offered,
-                    host_mac: server_mac,
-                    host: server,
-                };
-                let (connection, syn) = Connection::open(endpoints, &options);
-                self.tcp = Some(connection);
+                let (connection, syn) = Connection::open(
+                    self.endpoints()?,
+                    options.port,
+                    FIRST_LOCAL_PORT,
+                    options.send,
+                    None,
+                );
+                self.connections.push(connection);
                 Some(syn)
             }
             (DhcpMessageType::Nak, Dhcp::Requesting { .. }) => {
