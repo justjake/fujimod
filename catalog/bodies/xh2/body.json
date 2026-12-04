@@ -68,7 +68,49 @@
           "kind": "clock",
           "part_id": "power-controller",
           "seconds": 845151906,
-          "valid": true
+          "valid": true,
+          "registers": [
+            {
+              "register": 3,
+              "value": 668
+            },
+            {
+              "register": 4,
+              "value": 0
+            },
+            {
+              "register": 5,
+              "value": 0
+            },
+            {
+              "register": 14,
+              "value": 1
+            },
+            {
+              "register": 47,
+              "value": 1800
+            },
+            {
+              "register": 48,
+              "value": 1565
+            },
+            {
+              "register": 49,
+              "value": 20823
+            },
+            {
+              "register": 50,
+              "value": 2963
+            },
+            {
+              "register": 64,
+              "value": 0
+            },
+            {
+              "register": 72,
+              "value": 17
+            }
+          ]
         },
         {
           "kind": "bis_revision",
