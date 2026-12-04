@@ -117,6 +117,11 @@ struct CountingDial {
     /// arrive as edges: a multiple of [`FRONT_EDGES`] is front detents, any
     /// other count is rear detents (see `ladders::CountingDial`).
     front: Option<i32>,
+    /// With a shared-register dial, the pads that carry the controller's
+    /// interrupt output (see [`DIAL_IRQ_PAD`]).
+    pins: Option<SharedPins>,
+    /// Local test switches, read once when the dial is built (see [`DialTestSwitches`]).
+    switches: DialTestSwitches,
 }
 /// Edges per front-dial detent on a register shared with the rear dial.
 pub const FRONT_EDGES: i32 = 64;
@@ -125,6 +130,48 @@ pub const FRONT_EDGES: i32 = 64;
 /// register 0x41 only while it is set (gate 0x13cbfb8 on the 0x0e copy at
 /// 0x2058a24, refreshed by 0x13cc4cc).
 const DIAL_FLAG: (u8, u16) = (0x0e, 1 << 12);
+/// The pad that stands in for the controller's interrupt output, active low. The X-H2 5.33
+/// registers 0x13cecc0 for logical interrupt 0xbb (0x13cfd38; descriptor 0x18e3e30 + 0xbb * 16
+/// = [0x79, 0xc0, 3, 0] = INTID 121); the handler invalidates cache group 1 of the register
+/// reader 0x13cf154, which holds 0x0e, 0x40 and 0x41 (table 0x1c4f280). Without it the guest
+/// serves 0x41 from the cache after startup and never sees a turn. The real pad behind INTID
+/// 121 is NOT established; port 18 pin 5 is a stand-in that the XP5 GPIO block routes to 121
+/// and the X-H2 body connects (`power-controller-interrupt`). 19.15 was used first, but 5.33
+/// names 0x13000f in its pin tables (0x18fbe78 and others) and the camera stopped after a
+/// turn; no 5.33 code or table names 18.5.
+pub const DIAL_IRQ_PAD: (usize, usize) = (18, 5);
+/// Local test switches for the X-H2 dial interrupt, from the environment.
+#[derive(Clone, Copy, Default)]
+struct DialTestSwitches {
+    /// `FUJIMOD_XH2_DIAL41_BITS=0x4000` ORs extra bits into the dial register's answer. The
+    /// 5.33 power-status handler tests reg 0x41 bit 14 (0x207766f bit 6) on the bit-12 path
+    /// (0x13d1398); its meaning is NOT established.
+    extra_bits: u16,
+    /// `FUJIMOD_XH2_NO_DIAL_FLAG=1` raises only the interrupt on a turn, without 0x0e bit 12,
+    /// which the 5.33 power-status handler 0x13d1290 also tests (0x13d1374).
+    no_flag: bool,
+}
+impl DialTestSwitches {
+    fn from_env() -> Self {
+        Self {
+            extra_bits: std::env::var("FUJIMOD_XH2_DIAL41_BITS")
+                .ok()
+                .and_then(|v| u16::from_str_radix(v.trim().trim_start_matches("0x"), 16).ok())
+                .unwrap_or(0),
+            no_flag: std::env::var_os("FUJIMOD_XH2_NO_DIAL_FLAG").is_some(),
+        }
+    }
+}
+impl CountingDial {
+    /// Drive the stand-in interrupt pad: low raises INTID 121, high releases it.
+    fn drive_interrupt(&self, low: bool) {
+        if let Some(pins) = &self.pins {
+            pins.lock()
+                .expect("GPIO pins poisoned")
+                .set_input(DIAL_IRQ_PAD.0, DIAL_IRQ_PAD.1, !low);
+        }
+    }
+}
 /// Bound of detents the host may queue ahead of the guest's reads.
 const COUNT_LIMIT: i32 = 1 << 16;
 impl Endpoint for CountingDial {
@@ -139,6 +186,10 @@ impl Endpoint for CountingDial {
     }
     fn transfer(&mut self, frame: fujimod_emulator_parts_io::serial::Frame, now_ns: u64) -> u16 {
         let command = frame.word as u8;
+        // The guest is talking to the controller again: the interrupt has been taken.
+        if self.inner.transfer_position() == 0 {
+            self.drive_interrupt(false);
+        }
         if self.inner.transfer_position() == 0
             && command & 0x80 == 0
             && command & 0x7f == self.register
@@ -156,6 +207,7 @@ impl Endpoint for CountingDial {
                     self.inner.set_register(register, flags);
                 }
             }
+            value |= self.switches.extra_bits;
             self.inner.set_register(self.register, value);
         }
         self.inner.transfer(frame, now_ns)
@@ -215,9 +267,12 @@ impl Endpoint for CountingDial {
             _ => self.count += steps,
         }
         if self.front.is_some() && steps != 0 {
-            let (register, bit) = DIAL_FLAG;
-            let flags = self.inner.register(register) | bit;
-            self.inner.set_register(register, flags);
+            if !self.switches.no_flag {
+                let (register, bit) = DIAL_FLAG;
+                let flags = self.inner.register(register) | bit;
+                self.inner.set_register(register, flags);
+            }
+            self.drive_interrupt(true);
         }
         Ok(())
     }
@@ -407,6 +462,12 @@ fn endpoint(
                     register,
                     count: 0,
                     front: front.then_some(0),
+                    pins: if front { pins.clone() } else { None },
+                    switches: if front {
+                        DialTestSwitches::from_env()
+                    } else {
+                        DialTestSwitches::default()
+                    },
                 }),
                 None => Box::new(part),
             };
@@ -585,6 +646,29 @@ mod tests {
         // Rear +2 in bits 3..0, front -1 in bits 7..4; that read empties both counts.
         assert_eq!(read(endpoint.as_mut(), 0x41), 0xf2);
         assert_eq!(read(endpoint.as_mut(), flag_register) & flag, 0);
+    }
+
+    #[test]
+    fn a_shared_register_dial_turn_pulls_its_interrupt_pad_low_until_the_next_transfer() {
+        use fujimod_emulator_devices::xp5::pins::Pins;
+        let pins = Pins::shared();
+        let mut endpoint = endpoint(
+            Part::PowerController {
+                registers: Default::default(),
+                rtc_seconds: 0,
+                rtc_valid: true,
+                programmer: None,
+            },
+            Some((0x41, true)),
+            Some(pins.clone()),
+        )
+        .unwrap();
+        let level = || pins.lock().unwrap().level(DIAL_IRQ_PAD.0, DIAL_IRQ_PAD.1);
+        assert_eq!(level(), 1);
+        endpoint.count_steps(1).unwrap();
+        assert_eq!(level(), 0);
+        assert_eq!(read(endpoint.as_mut(), 0x41), 0x1);
+        assert_eq!(level(), 1);
     }
 
     #[test]
