@@ -101,6 +101,8 @@ struct Context {
 /// write watch's.
 pub(super) struct ReadWatch {
     notes: Rc<RefCell<Notes>>,
+    /// Boxed so each hook's data pointer stays valid while the vector grows.
+    #[allow(clippy::vec_box)]
     _contexts: Vec<Box<Context>>,
 }
 
