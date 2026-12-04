@@ -1072,6 +1072,8 @@ impl Graph {
         }
         #[cfg(not(target_os = "emscripten"))]
         if let Some(gic) = shared_gic {
+            board.state.borrow_mut().gic_guest_accessed = Some(gic.guest_accessed());
+            gic.set_owner_wakeup(board.run_wakeup.clone());
             for (core, cpu) in board.cpus.iter().enumerate() {
                 if cpu.model() == Model::ArmV8A
                     && let Some(port) = gic.register_port(core)

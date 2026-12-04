@@ -123,6 +123,7 @@ impl State {
             waiting_event,
             events,
             window_events: _,
+            gic_guest_accessed: _,
             pins,
             interrupt_delivery,
             instructions,
