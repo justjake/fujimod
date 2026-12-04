@@ -31,6 +31,48 @@ impl Keyframe {
         Ok((header.runtime.timeline.now(), header.runtime.instructions))
     }
 
+    /// Rebind a portable archive to a board of another execution engine:
+    /// replace processor states, in board order, with forms that engine reads,
+    /// and take the receiving board's hook wiring and exclusive monitors,
+    /// which follow its engine.
+    /// Everything else is carried as saved and validated on import.
+    pub fn for_engine(
+        encoded: &Encoded,
+        states: &[Option<std::sync::Arc<[u8]>>],
+        receiver: &Board,
+    ) -> Result<Encoded, String> {
+        let mut header = Self::portable_header(encoded)?;
+        if states.len() != header.processors {
+            return Err("replacement processor state count differs".into());
+        }
+        header.hooks = receiver
+            .hook_wiring()
+            .iter()
+            .map(|(core, _)| *core)
+            .collect();
+        let mut blobs = encoded.blobs().to_vec();
+        for (blob, state) in blobs.iter_mut().zip(states) {
+            if let Some(state) = state {
+                *blob = state.clone();
+            }
+        }
+        // Engines register different exclusive-monitor owners. No reservation
+        // survives the switch: the receiver's monitors start empty, and a
+        // store-exclusive pending across it fails and is retried by the guest.
+        let exclusive = receiver
+            .state
+            .try_borrow()
+            .map_err(|_| "engine switch requires a stopped board")?
+            .exclusive
+            .lock()
+            .map_err(|_| "exclusive monitors poisoned")?
+            .export_checkpoint();
+        blobs[header.processors] = exclusive.into();
+        Ok(Encoded::encode(KIND, &header)?
+            .with_blobs(blobs)
+            .with_children(encoded.children().to_vec()))
+    }
+
     pub fn portable_policy(encoded: &Encoded) -> Result<ExecutionPolicy, String> {
         Ok(Self::portable_header(encoded)?.runtime.execution_policy)
     }
@@ -122,7 +164,29 @@ impl Board {
             || header.next_core >= n
             || header.quantum == Some(0)
         {
-            return Err("snapshot processor/execution wiring differs".into());
+            let hooks = self
+                .hook_wiring()
+                .iter()
+                .map(|(core, _)| *core)
+                .collect::<Vec<_>>();
+            let part = if header.processors != n || encoded.blobs().len() != n + 1 {
+                "processors"
+            } else if encoded.children().len() != 2 + usize::from(state.domain.is_some()) {
+                "device domain"
+            } else if header.hooks != hooks {
+                "hooks"
+            } else if header.mmio != self.mmio {
+                "MMIO views"
+            } else if header.observations != self.observation_topology() {
+                "observations"
+            } else if header.isolated_core.is_some() || header.quantum == Some(0) {
+                "scheduler"
+            } else {
+                "interrupt controllers"
+            };
+            return Err(format!(
+                "snapshot processor/execution wiring differs ({part})"
+            ));
         }
         let saved = &header.runtime;
         if [
