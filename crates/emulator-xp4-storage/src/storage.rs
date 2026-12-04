@@ -1376,6 +1376,16 @@ struct SpiExchange {
     width: u64,
     bits: u32,
     word_ticks: u64,
+    #[serde(default, skip_serializing_if = "is_false")]
+    timed: bool,
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    progress: u64,
+}
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+fn is_zero_u64(value: &u64) -> bool {
+    *value == 0
 }
 impl SpiExchange {
     /// Tick at which the last word has shifted.
@@ -1677,6 +1687,7 @@ impl DmaController {
             return Err("XP4 SPI DMA transmit and receive transfer widths differ".into());
         }
         let bytes = u64::from(c.regs[0x10 / 4]) + 1;
+        let timed = peer.timed()?;
         let exchange = peer.begin(now, bytes, width)?;
         let x = SpiExchange {
             receive,
@@ -1686,14 +1697,21 @@ impl DmaController {
             width,
             bits: exchange.bits,
             word_ticks: exchange.word_ticks,
+            timed,
+            progress: 0,
         };
         if x.end() != Some(exchange.end) || u64::from(exchange.bits.div_ceil(8)) != width {
             let _ = peer.finish(now, exchange.end);
             return Err("XP4 SPI DMA exchange timing differs from the controller's".into());
         }
         for m in [n, receive] {
-            self.channels[m].due = Some(exchange.end);
-            cx.schedule(exchange.end, m as u64);
+            let due = if x.timed {
+                now + x.word_ticks
+            } else {
+                exchange.end
+            };
+            self.channels[m].due = Some(due);
+            cx.schedule(due, m as u64);
         }
         let c = &mut self.channels[n];
         c.regs[0x28 / 4] = value;
@@ -1717,6 +1735,29 @@ impl DmaController {
         ));
         Ok(())
     }
+    /// Shift and record one word; callers decide when RX becomes visible.
+    fn shift_spi_word(
+        cx: &mut Cx<'_>,
+        peer: &dyn crate::serial_link::SerialPeer,
+        register: u64,
+        bits: u32,
+        tx: &[u8],
+        tick: u64,
+    ) -> Result<[u8; 2], String> {
+        let value = tx.iter().rev().fold(0u16, |v, &b| v << 8 | u16::from(b));
+        let received = peer.shift(value, tick)?;
+        cx.record(Record::new(
+            "XP4 SPI DMA word",
+            [
+                ("data_register", Field::int(register)),
+                ("tx", Field::int(value)),
+                ("rx", Field::int(received)),
+                ("bits", Field::int(bits)),
+                ("tick", Field::int(tick)),
+            ],
+        ));
+        Ok(received.to_le_bytes())
+    }
     /// The last word of the exchange through `register` has shifted.
     fn complete_spi(&mut self, cx: &mut Cx<'_>, register: u64) -> Result<(), String> {
         let x = *self
@@ -1731,26 +1772,51 @@ impl DmaController {
             .ok_or("XP4 SPI DMA controller is not declared")?;
         let width = x.width as usize;
         let size = x.words as usize * width;
-        let tx = cx.ram_bytes(u64::from(self.channels[x.transmit].regs[0x14 / 4]), size)?;
-        let mut rx = Vec::with_capacity(size);
-        for (index, word) in tx.chunks_exact(width).enumerate() {
-            let value = word.iter().rev().fold(0u16, |v, &b| v << 8 | u16::from(b));
-            let tick = x.start + (index as u64 + 1) * x.word_ticks;
-            let received = peer.shift(value, tick)?;
-            rx.extend_from_slice(&received.to_le_bytes()[..width]);
-            cx.record(Record::new(
-                "XP4 SPI DMA word",
-                [
-                    ("data_register", Field::int(register)),
-                    ("tx", Field::int(value)),
-                    ("rx", Field::int(received)),
-                    ("bits", Field::int(x.bits)),
-                    ("tick", Field::int(tick)),
-                ],
-            ));
+        if x.timed {
+            peer.verify(crate::serial_link::TransferProgress {
+                start: x.start,
+                end,
+                width: x.width,
+                words: x.words,
+                completed: x.progress,
+            })?;
+            let tick = x.start + (x.progress + 1) * x.word_ticks;
+            if cx.now() != tick {
+                return Err("XP4 SPI DMA missed timed word".into());
+            }
+            let offset = x.progress * x.width;
+            let tx = cx.ram_bytes(
+                u64::from(self.channels[x.transmit].regs[0x14 / 4]) + offset,
+                width,
+            )?;
+            let received = Self::shift_spi_word(cx, peer.as_ref(), register, x.bits, &tx, tick)?;
+            cx.ram_write(
+                u64::from(self.channels[x.receive].regs[0x18 / 4]) + offset,
+                &received[..width],
+            )?;
+            let next = x.progress + 1;
+            self.spi.get_mut(&register).unwrap().progress = next;
+            if next < x.words {
+                let due = tick + x.word_ticks;
+                for n in [x.transmit, x.receive] {
+                    self.channels[n].due = Some(due);
+                    cx.schedule(due, n as u64);
+                }
+                return Ok(());
+            }
+            peer.finish(x.start, end)?;
+        } else {
+            let tx = cx.ram_bytes(u64::from(self.channels[x.transmit].regs[0x14 / 4]), size)?;
+            let mut rx = Vec::with_capacity(size);
+            for (index, word) in tx.chunks_exact(width).enumerate() {
+                let tick = x.start + (index as u64 + 1) * x.word_ticks;
+                let received =
+                    Self::shift_spi_word(cx, peer.as_ref(), register, x.bits, word, tick)?;
+                rx.extend_from_slice(&received[..width]);
+            }
+            cx.ram_write(u64::from(self.channels[x.receive].regs[0x18 / 4]), &rx)?;
+            peer.finish(x.start, end)?;
         }
-        cx.ram_write(u64::from(self.channels[x.receive].regs[0x18 / 4]), &rx)?;
-        peer.finish(x.start, end)?;
         self.spi.remove(&register);
         for n in [x.transmit, x.receive] {
             let c = &mut self.channels[n];
@@ -4980,6 +5046,98 @@ mod tests {
         write(&mut dma, &mut host, 0, DMA + 0x28, 0x10000001, 0);
         dma.advance(&mut Cx::new(&mut host, 0, 0, 0));
         assert_eq!(dma.next_deadline(100), Some(118));
+    }
+    #[test]
+    fn default_spi_exchange_serializes_for_the_old_strict_reader() {
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct OldExchange {
+            receive: usize,
+            transmit: usize,
+            start: u64,
+            words: u64,
+            width: u64,
+            bits: u32,
+            word_ticks: u64,
+        }
+        let x = SpiExchange {
+            receive: 5,
+            transmit: 6,
+            start: 100,
+            words: 4,
+            width: 1,
+            bits: 8,
+            word_ticks: 288,
+            timed: false,
+            progress: 0,
+        };
+        let v = serde_json::to_value(x).unwrap();
+        assert!(v.get("timed").is_none());
+        assert!(v.get("progress").is_none());
+        let old: OldExchange = serde_json::from_value(v.clone()).unwrap();
+        assert_eq!(
+            (
+                old.receive,
+                old.transmit,
+                old.start,
+                old.words,
+                old.width,
+                old.bits,
+                old.word_ticks
+            ),
+            (5, 6, 100, 4, 1, 8, 288)
+        );
+        let mut timed = x;
+        timed.timed = true;
+        timed.progress = 1;
+        assert!(
+            serde_json::from_value::<OldExchange>(serde_json::to_value(timed).unwrap()).is_err()
+        );
+        let decoded: SpiExchange = serde_json::from_value(v).unwrap();
+        assert!(!decoded.timed);
+        assert_eq!(decoded.progress, 0);
+    }
+    #[test]
+    fn spi_timed_checkpoint_next_due_and_invalid_progress() {
+        let (mut dma, _, mut host) = spi_dma();
+        spi_channel(&mut dma, &mut host, 5, false, 4, 0x400);
+        spi_channel(&mut dma, &mut host, 6, true, 4, 0x300);
+        assert_eq!(start_spi_channel(&mut dma, &mut host, 5), None);
+        assert_eq!(start_spi_channel(&mut dma, &mut host, 6), None);
+        let legacy = dma.save();
+        let key = SPI2_DATA.to_string();
+        let (mut other, _, _) = spi_dma();
+        let mut old = legacy.clone();
+        old["spi_exchanges"][&key]
+            .as_object_mut()
+            .unwrap()
+            .remove("timed");
+        old["spi_exchanges"][&key]
+            .as_object_mut()
+            .unwrap()
+            .remove("progress");
+        other.restore(&old).unwrap();
+        let mut good = legacy.clone();
+        let start = good["spi_exchanges"][&key]["start"].as_u64().unwrap();
+        let ticks = good["spi_exchanges"][&key]["word_ticks"].as_u64().unwrap();
+        good["spi_exchanges"][&key]["timed"] = json!(true);
+        good["spi_exchanges"][&key]["progress"] = json!(1);
+        good["channels"][5]["next"] = json!(start + 2 * ticks);
+        good["channels"][6]["next"] = json!(start + 2 * ticks);
+        other.restore(&good).unwrap();
+        for (pointer, value) in [
+            (format!("/spi_exchanges/{key}/progress"), json!(4)),
+            ("/channels/5/next".into(), json!(start + 3 * ticks)),
+            (format!("/spi_exchanges/{key}/start"), json!(u64::MAX)),
+            (format!("/spi_exchanges/{key}/word_ticks"), json!(u64::MAX)),
+        ] {
+            let mut bad = good.clone();
+            *bad.pointer_mut(&pointer).unwrap() = value;
+            assert!(other.restore(&bad).is_err(), "{pointer}");
+        }
+        let mut invalid_legacy = legacy.clone();
+        invalid_legacy["spi_exchanges"][&key]["progress"] = json!(1);
+        assert!(other.restore(&invalid_legacy).is_err());
     }
     #[test]
     fn a_running_spi_exchange_survives_a_checkpoint_bound_to_its_wiring() {
