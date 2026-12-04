@@ -1873,6 +1873,7 @@ class ConstructionModelVariant27(TypedDict, total=False):
 
 
 class ConstructionModelVariant28(TypedDict, total=False):
+    clock_gate: NotRequired[str | None]
     kind: Required[Literal["nand"]]
     medium: Required[str]
 
