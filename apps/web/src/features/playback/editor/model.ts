@@ -1341,7 +1341,7 @@ export function rawGridFor(s: UnifiedState): RawItem[][] {
   return [...base, ['createAll']];
 }
 /** THIS FRAME, for a shot opened from playback: the frame, its versions,
- * + NEW, REVERT TO AS SHOT, then how its JPEGs are written. */
+ * NEW VERSION, REVERT TO AS SHOT, then how its JPEGs are written. */
 export const FRAME_GRID: RawItem[][] = [
   ['strip'],
   ['version'],
