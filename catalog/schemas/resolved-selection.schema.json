@@ -16682,6 +16682,13 @@
           "minimum": 0,
           "type": "integer"
         },
+        "geometry": {
+          "description": "Geometry words a driver without part identification sets from fixed\nroutines, in place of `part`; empty when the contract does not\nestablish them.",
+          "items": {
+            "$ref": "#/$defs/FlashReaderGeometry"
+          },
+          "type": "array"
+        },
         "nand": {
           "anyOf": [
             {
@@ -16693,6 +16700,28 @@
           ],
           "description": "Parallel NAND page ABI, absent for memory-window readers."
         },
+        "part": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FlashReaderPart"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Driver word naming the flash part the driver identified, absent when\nthe contract does not establish it."
+        },
+        "scratch": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FlashReaderScratch"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Driver RAM the stock reader uses beside the caller's destination,\nabsent when the contract does not establish it."
+        },
         "symbol": {
           "description": "Symbol used to link the payload.",
           "type": "string"
@@ -16701,6 +16730,91 @@
       "required": [
         "symbol",
         "alignment"
+      ],
+      "type": "object"
+    },
+    "FlashReaderGeometry": {
+      "additionalProperties": false,
+      "description": "A driver geometry word and every value its fixed routine can return.",
+      "properties": {
+        "address": {
+          "description": "CPU address of the word.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "description": "Role of the word: page, subsector or sector size.",
+          "type": "string"
+        },
+        "values": {
+          "description": "The values the routine that sets it can return, ascending.",
+          "items": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "address",
+        "values"
+      ],
+      "type": "object"
+    },
+    "FlashReaderPart": {
+      "additionalProperties": false,
+      "description": "The driver word holding the active flash part descriptor. The driver's\nidentification stores one of `descriptors` there, chosen by the part it\nfinds.",
+      "properties": {
+        "address": {
+          "description": "CPU address of the word.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "descriptors": {
+          "description": "CPU addresses of the part descriptors the identification stores, ascending.",
+          "items": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "address",
+        "descriptors"
+      ],
+      "type": "object"
+    },
+    "FlashReaderScratch": {
+      "additionalProperties": false,
+      "description": "Driver RAM a stock reader reads, writes and stages data in. The staging\nbuffer is located at run time through two words of the driver state.",
+      "properties": {
+        "pointer": {
+          "description": "Word in `state` holding the staging buffer's CPU address.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "size": {
+          "description": "Word in `state` holding the staging buffer's size in bytes.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "state": {
+          "$ref": "#/$defs/FlashRange",
+          "description": "Driver state the reader path uses."
+        }
+      },
+      "required": [
+        "state",
+        "pointer",
+        "size"
       ],
       "type": "object"
     },
