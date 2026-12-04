@@ -1396,6 +1396,7 @@ impl SpiExchange {
     }
 }
 pub struct DmaController {
+    panel: Option<crate::dotlcd::Shared>,
     receiver: Option<crate::tx_receiver::SharedReceiver>,
     /// Declared synchronous serial controllers by data register.
     serial: Option<crate::serial_link::SerialLinks>,
@@ -1419,6 +1420,7 @@ pub struct DmaController {
 impl DmaController {
     pub fn new(port: Shared, routes: [u32; 16]) -> Self {
         Self {
+            panel: None,
             receiver: None,
             serial: None,
             spi: BTreeMap::new(),
@@ -1545,6 +1547,7 @@ impl DmaController {
             return Err("Invalid explicit standalone XP4 DMA profiles or IRQ routes".into());
         }
         Ok(Self {
+            panel: None,
             receiver: None,
             serial: None,
             spi: BTreeMap::new(),
@@ -1559,6 +1562,10 @@ impl DmaController {
             linked: Vec::new(),
             microphone_frames: 0,
         })
+    }
+    pub fn with_panel(mut self, panel: crate::dotlcd::Shared) -> Self {
+        self.panel = Some(panel);
+        self
     }
     pub fn with_receiver(mut self, receiver: crate::tx_receiver::SharedReceiver) -> Self {
         self.receiver = Some(receiver);
@@ -1892,6 +1899,19 @@ impl DmaController {
         let src = u64::from(c.regs[0x14 / 4]);
         let dst = u64::from(c.regs[0x18 / 4]);
         let write = (FLASH..FLASH + FLASH_SIZE).contains(&dst);
+        if dst == crate::dotlcd::FIFO
+            && let Some(panel) = &self.panel
+        {
+            let panel = panel.lock().unwrap();
+            let mux = self
+                .mux
+                .get(&(0xfff4a500 + (n / 2) as u64 * 4))
+                .copied()
+                .unwrap_or(0);
+            let request = (mux >> ((n % 2) * 8)) & 63;
+            return (request == 21 && panel.armed)
+                .then_some(c.submitted_at.max(panel.armed_at).max(self.mux_changed[n]));
+        }
         if !(FLASH..FLASH + FLASH_SIZE).contains(&src) && !write {
             if c.regs[0x20 / 4] & 4 != 0
                 && !self.paced(n)
@@ -2089,6 +2109,11 @@ impl DmaController {
                     c.submitted = true;
                     c.submitted_at = cx.now();
                 } else if value & 0x10000000 == 0 {
+                    if u64::from(c.regs[0x18 / 4]) == crate::dotlcd::FIFO
+                        && let Some(panel) = &self.panel
+                    {
+                        panel.lock().unwrap().cancel(c.submitted)?;
+                    }
                     c.submitted = false;
                     c.due = None;
                     c.regs[0x30 / 4] &= !0x10000;
@@ -2130,7 +2155,21 @@ impl DmaController {
         if sink && !size.is_multiple_of(1usize << ((c.regs[0x20 / 4] >> 16) & 3)) {
             return Err("XP4 DMA count is not a multiple of transfer width".into());
         }
-        if c.regs[0x20 / 4] & 4 != 0 && !program && !sink && self.receiver.is_none() {
+        let panel = self.panel.as_ref().filter(|_| dst == crate::dotlcd::FIFO);
+        if panel.is_some_and(|p| size != p.lock().unwrap().transfer_bytes())
+            || panel.is_some()
+                && (c.regs[0x1c / 4] != 0x20000
+                    || c.regs[0x20 / 4] != 0x20004
+                    || (FLASH..FLASH + FLASH_SIZE).contains(&src))
+        {
+            return Err("Unsupported dot-LCD DMA geometry".into());
+        }
+        if c.regs[0x20 / 4] & 4 != 0
+            && !program
+            && !sink
+            && panel.is_none()
+            && self.receiver.is_none()
+        {
             return Err("XP4 fixed-destination DMA is not modeled".into());
         }
         // A declared linked channel's head block narrower than its source
@@ -2174,7 +2213,9 @@ impl DmaController {
         } else {
             cx.ram_bytes(src, size)?
         };
-        if sink {
+        if let Some(panel) = panel {
+            panel.lock().unwrap().accept(&data, src, completed_at)?;
+        } else if sink {
             // The samples leave the chip.
         } else if !program && c.regs[0x20 / 4] & 4 != 0 {
             if c.regs[0x1c / 4] != 0x20000 || c.regs[0x20 / 4] != 0x20004 || !size.is_multiple_of(4)
@@ -4147,6 +4188,116 @@ mod tests {
         }
     }
     #[test]
+    fn panel_fifo_requires_request_21_and_hashes_guest_ram_before_irq90() {
+        use crate::dotlcd::{Config, DotLcd, FIFO};
+        use sha2::{Digest, Sha256};
+
+        for (transfer_bytes, stalled) in [(256u32, false), (512, false), (256, true)] {
+            let port = port(
+                vec![],
+                0x20,
+                Geometry {
+                    erase_bytes: 4096,
+                    page_bytes: 256,
+                    erase_ticks: 8,
+                    page_ticks: 8,
+                },
+            )
+            .unwrap();
+            let mut panel = DotLcd::new(Config {
+                transfer_bytes,
+                delay_ticks: 64,
+                never_complete: stalled,
+                force_error: false,
+            })
+            .unwrap();
+            let mut dma = DmaController::new(port, [207; 16]).with_panel(panel.shared.clone());
+            let mut host = ram_host();
+            host.ram = (0..0x6000).map(|i| (i % 251) as u8).collect();
+            write(&mut panel, &mut host, 0, 0xfff30020, 0, 0);
+            write(&mut panel, &mut host, 0, 0xfff300a0, 64, 0);
+            for (offset, value) in [
+                (0x10, u64::from(transfer_bytes - 1)),
+                (0x14, 0x1000),
+                (0x18, FIFO),
+                (0x1c, 0x20000),
+                (0x20, 0x20004),
+                (0x28, 0x10201011),
+            ] {
+                write(&mut dma, &mut host, 1, DMA + offset, value, 0);
+            }
+            assert_eq!(dma.next_deadline(host.now), None);
+            write(&mut dma, &mut host, 1, 0xfff4a500, 0x10015, 0);
+            dma.advance(&mut Cx::new(&mut host, 0, 0, 1));
+            host.now = dma.channels[0].due.unwrap();
+            event(&mut dma, &mut host, 1, 0);
+            let state = panel.save();
+            assert_eq!(state["bytes"], transfer_bytes);
+            assert_eq!(state["source"], 0x1000);
+            assert_eq!(
+                state["sha256"],
+                format!(
+                    "{:x}",
+                    Sha256::digest(&host.ram[0x1000..0x1000 + transfer_bytes as usize])
+                )
+            );
+            assert!(!host.irqs.contains(&(90, true)));
+            host.now += 64;
+            event(&mut panel, &mut host, 0, 1);
+            assert_eq!(host.irqs.contains(&(90, true)), !stalled);
+            assert_eq!(panel.save()["status"], u32::from(!stalled));
+            if !stalled {
+                write(&mut panel, &mut host, 0, 0xfff3002c, 1, 0);
+                assert_eq!(host.irqs.last(), Some(&(90, false)));
+            }
+        }
+    }
+
+    #[test]
+    fn panel_dma_rejects_mismatched_declared_length() {
+        use crate::dotlcd::{Config, DotLcd, FIFO};
+        let port = port(
+            vec![],
+            0x20,
+            Geometry {
+                erase_bytes: 4096,
+                page_bytes: 256,
+                erase_ticks: 8,
+                page_ticks: 8,
+            },
+        )
+        .unwrap();
+        let mut panel = DotLcd::new(Config {
+            transfer_bytes: 256,
+            delay_ticks: 64,
+            never_complete: false,
+            force_error: false,
+        })
+        .unwrap();
+        let mut dma = DmaController::new(port, [207; 16]).with_panel(panel.shared.clone());
+        let mut host = ram_host();
+        host.ram = vec![0; 0x2000];
+        write(&mut panel, &mut host, 0, 0xfff30020, 0, 0);
+        for (offset, value) in [
+            (0x10, 511),
+            (0x14, 0x1000),
+            (0x18, FIFO),
+            (0x1c, 0x20000),
+            (0x20, 0x20004),
+            (0x28, 0x10201011),
+        ] {
+            write(&mut dma, &mut host, 1, DMA + offset, value, 0);
+        }
+        write(&mut dma, &mut host, 1, 0xfff4a500, 0x10015, 0);
+        dma.advance(&mut Cx::new(&mut host, 0, 0, 1));
+        host.now = dma.channels[0].due.unwrap();
+        let mut cx = Cx::new(&mut host, 0, 0, 1);
+        dma.event(&mut cx, 0);
+        assert_eq!(cx.refusal(), Some("Unsupported dot-LCD DMA geometry"));
+        assert_eq!(panel.save()["bytes"], 0);
+    }
+
+    #[test]
     fn standalone_original_sixteen_channel_initialization_has_no_transfer_or_irq() {
         let mut dma = standalone();
         let mut host = ram_host();
@@ -5018,7 +5169,16 @@ mod tests {
     fn channels_off_a_declared_data_register_keep_the_plain_engine() {
         // Same programming against an undeclared register: the plain engine
         // runs its timing and refuses the unmodeled fixed destination.
-        let (mut dma, peer, mut host) = spi_dma();
+        let (dma, peer, mut host) = spi_dma();
+        let mut panel = crate::dotlcd::DotLcd::new(crate::dotlcd::Config {
+            transfer_bytes: 256,
+            delay_ticks: 64,
+            never_complete: false,
+            force_error: false,
+        })
+        .unwrap();
+        write(&mut panel, &mut host, 0, 0xfff30020, 0, 0);
+        let mut dma = dma.with_panel(panel.shared.clone());
         for (offset, value) in [
             (0x10, 3),
             (0x14, 0x300),
