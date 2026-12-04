@@ -211,6 +211,7 @@ fn extension(
     match body {
         "xt5" => xt5_extension(options),
         "x100vi" => x100vi_extension(options),
+        "xe5" => xe5_extension(options),
         "xh2" => xh2_extension(options),
         "xh2s" => xh2s_extension(options, adc_sample(inputs, 3)?),
         "xs20" => xs20_extension(options, adc_sample(inputs, 8)?),
@@ -530,6 +531,26 @@ direction. Both pads idle low.",
         "Scanner codes 0x82/0x83 (UI 0x46/0x47) read GPIO 5.8 and 13.5; cfg3805 bit 2 sets the \
 direction. Both pads idle low.",
     ));
+    Ok(())
+}
+
+/// Basis of the X-E5 focus mode selector bands.
+const XE5_FOCUS_BASIS: &str = "X-E5 1.12 focus mode switch: ADC 9 against the factory page tag pairs \
+callback 0x1523bd0 reads for scanner rows 90, 88, 89 (physical 0x56 S, 0x57 C, 0x58 M). A camera \
+held the selector at S (ADC 2816), C (4095) and M (3324), each inside the band of its key.";
+
+fn xe5_extension(options: &mut ladders::Options) -> Result<(), String> {
+    options.dials = vec![ladders::PositionDial {
+        name: "focus".into(),
+        aliases: vec!["af".into()],
+        channel: 9,
+        positions: positions(&[
+            ("S", &["AF-S"], 2618, 3066, false),
+            ("C", &["AF-C"], 3751, 4095, false),
+            ("M", &["MF"], 3067, 3750, false),
+        ]),
+        basis: XE5_FOCUS_BASIS.into(),
+    }];
     Ok(())
 }
 
@@ -922,6 +943,7 @@ fn extension_ids(
             ],
             &[("mode", "mode_dial")],
         ),
+        "xe5" => (&[], &[("focus", "focus_mode_selector")]),
         _ => (&[], &[]),
     }
 }
@@ -1311,6 +1333,21 @@ mod tests {
         assert!(pins.contains(&(15, 6, false)));
         assert!(pins.contains(&(15, 7, false)));
         assert!(!pins.contains(&(0, 13, false)) && !pins.contains(&(0, 14, false)));
+    }
+
+    #[test]
+    fn xe5_focus_mode_selector_is_a_position_dial_on_adc_9() {
+        let options = ladders(&ResolvedConfiguration::bundled("xe5-112").unwrap())
+            .unwrap()
+            .unwrap();
+        let focus = options.dials.iter().find(|dial| dial.name == "focus").unwrap();
+        assert_eq!(focus.channel, 9);
+        let labels: Vec<&str> = focus.positions.iter().map(|position| position.label.as_str()).collect();
+        assert_eq!(labels, ["S", "C", "M"]);
+        for position in &focus.positions {
+            assert!((position.band_low..=position.band_high).contains(&position.sample));
+        }
+        assert!(extension_ids("xe5").1.contains(&("focus", "focus_mode_selector")));
     }
 
     #[test]
