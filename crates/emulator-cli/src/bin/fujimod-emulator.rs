@@ -35,7 +35,8 @@ firmware_files names them.\n\
 ACTIONS is a list of timed inputs (catalog/schemas/emulator-actions.generated.schema.json), each\n\
 {\"at_ms\": MS} and one of press ({control, hold_ms}), hold ({control}), release ({control}),\n\
 set ({control, position}), gpio ({port, pin, high}), poke ({address, value}),\n\
-power_input ({register, value}), hdmi ({connected: true}), picture (a picture spec, as\n\
+power_input ({register, value}), hdmi ({connected: true}), adc ({channel, sample}),\n\
+picture (a picture spec, as\n\
 the description's picture), picture_ev (stops) or picture_focus (N, N% or none).\n\
 Each of CAMERA and ACTIONS is a file path, - for standard input (one of them at most), or inline\n\
 JSON (an argument starting with { or [). Relative paths inside resolve from that file's directory,\n\
@@ -402,6 +403,8 @@ struct Actions {
     pictures: Vec<(u64, SceneAction)>,
     /// `TIME_MS:REGISTER=VALUE`.
     power: Vec<String>,
+    /// `(at_ms, channel, sample)`.
+    adcs: Vec<(u64, u8, u16)>,
     hdmi_at_ms: Option<u64>,
 }
 
@@ -437,6 +440,7 @@ impl Actions {
                 ActionInput::PowerInput(power) => built
                     .power
                     .push(format!("{at}:{}={}", power.register, power.value)),
+                ActionInput::Adc(adc) => built.adcs.push((at, adc.channel, adc.sample)),
                 ActionInput::Picture(picture) => built
                     .pictures
                     .push((at, SceneAction::Picture(picture.clone()))),
@@ -474,6 +478,7 @@ impl Actions {
         timed_writes: bool,
         power: bool,
         timed_pictures: bool,
+        adc: bool,
     ) -> Result<(), String> {
         if !self.positions.is_empty() {
             return Err(format!("set actions need an XP5 run, not {generation}"));
@@ -494,6 +499,11 @@ impl Actions {
         {
             return Err(format!(
                 "timed gpio and poke actions need an XP5 run; {generation} applies them at 0 ms"
+            ));
+        }
+        if !adc && !self.adcs.is_empty() {
+            return Err(format!(
+                "adc actions need an application-profile run, not {generation}"
             ));
         }
         if !timed_pictures && self.pictures.iter().any(|picture| picture.0 != 0) {
@@ -828,7 +838,9 @@ fn run_exr2(mut boot_options: Boot) -> Result<Outcome, String> {
             ("save_card", run.save_card.is_some()),
         ],
     )?;
-    boot_options.actions.refuse("EXR II", false, false, false)?;
+    boot_options
+        .actions
+        .refuse("EXR II", false, false, false, false)?;
     if boot_options.cards.sd_card_2.is_some() {
         return Err("an EXR II body has one SD card slot".into());
     }
@@ -1031,7 +1043,9 @@ fn run_xp5(boot_options: Boot) -> Result<Outcome, String> {
             ("save_card", run_options.save_card.is_some()),
         ],
     )?;
-    boot_options.actions.refuse("XP5", true, false, true)?;
+    boot_options
+        .actions
+        .refuse("XP5", true, false, true, false)?;
     if boot_options.camera.nand_image.is_some() {
         return Err("camera.nand_image does not apply to XP5 runs".into());
     }
@@ -1127,7 +1141,7 @@ fn run_application(mut options: Boot) -> Result<Outcome, String> {
     )?;
     options
         .actions
-        .refuse("application-profile", false, true, true)?;
+        .refuse("application-profile", false, true, true, true)?;
     let resolved = options.resolved.clone();
     let card = Boot::card(&options.cards.first());
     if !card.present || card.write_protected {
@@ -1166,6 +1180,16 @@ fn run_application(mut options: Boot) -> Result<Outcome, String> {
         .as_deref()
         .map(boot::host::read_scene)
         .transpose()?;
+    let mut adc_events = {
+        let mut scheduled = options.actions.adcs.clone();
+        scheduled.sort_by_key(|event| event.0);
+        std::collections::VecDeque::from(
+            scheduled
+                .into_iter()
+                .map(|(at, channel, sample)| (Duration::from_millis(at), channel, sample))
+                .collect::<Vec<_>>(),
+        )
+    };
     let mut keys = boot::host::parse_keys(
         options.actions.keys().as_deref(),
         options.actions.taps().as_deref(),
@@ -1265,6 +1289,16 @@ fn run_application(mut options: Boot) -> Result<Outcome, String> {
             board.board.power_input(input.register, input.value)?;
             power_inputs.pop_front();
         }
+        let mut next_adc = None;
+        while let Some(&(delay, channel, sample)) = adc_events.front() {
+            let at = deadline(delay);
+            if at > now {
+                next_adc = Some(at);
+                break;
+            }
+            board.board.adc_input(channel, sample)?;
+            adc_events.pop_front();
+        }
         let next_patch = patches.advance(&board.board, now, start, board.ticks_per_second)?;
         if let Some(loaded) = &mut loaded_mod {
             loaded.advance(&board.board, now, &stubbed)?;
@@ -1298,6 +1332,7 @@ fn run_application(mut options: Boot) -> Result<Outcome, String> {
             .chain(next_key)
             .chain(next_power)
             .chain(next_picture)
+            .chain(next_adc)
             .min())
     })?;
     if let Some(directory) = &output {
@@ -1721,15 +1756,19 @@ mod tests {
             .unwrap();
             Actions::from_list(&list.0).unwrap()
         };
-        assert!(actions(0).refuse("EXR II", false, false, false).is_ok());
+        assert!(
+            actions(0)
+                .refuse("EXR II", false, false, false, false)
+                .is_ok()
+        );
         let error = actions(10)
-            .refuse("EXR II", false, false, false)
+            .refuse("EXR II", false, false, false, false)
             .unwrap_err();
         assert!(
             error.contains("timed picture, picture_ev and picture_focus actions"),
             "{error}"
         );
-        assert!(actions(10).refuse("XP5", true, false, true).is_ok());
+        assert!(actions(10).refuse("XP5", true, false, true, false).is_ok());
     }
 
     #[test]
@@ -1743,6 +1782,7 @@ mod tests {
             {"at_ms": 0, "gpio": {"port": 1, "pin": 2, "high": true}},
             {"at_ms": 10, "poke": {"address": 4096, "value": 7}},
             {"at_ms": 22300, "power_input": {"register": 0, "value": 33920}},
+            {"at_ms": 300, "adc": {"channel": 1, "sample": 100}},
             {"at_ms": 500, "hdmi": {"connected": true}},
             {"at_ms": 0, "picture": "bars"},
             {"at_ms": 4000, "picture": "card.bmp"},
@@ -1757,6 +1797,7 @@ mod tests {
         assert_eq!(actions.gpio, [(0, 1, 2, true)]);
         assert_eq!(actions.pokes, [(10, 4096, 7)]);
         assert_eq!(actions.power, ["22300:0=33920"]);
+        assert_eq!(actions.adcs, [(300, 1, 100)]);
         assert_eq!(actions.hdmi_at_ms, Some(500));
         assert_eq!(
             actions.pictures,
@@ -1772,10 +1813,25 @@ mod tests {
         assert_eq!(edges.len(), 6);
         assert!(
             actions
-                .refuse("EXR II", false, false, false)
+                .refuse("EXR II", false, false, false, false)
                 .err()
                 .unwrap()
                 .contains("XP5")
+        );
+        let adc: fujimod_camera::Actions = serde_json::from_value(serde_json::json!([
+            {"at_ms": 0, "adc": {"channel": 2, "sample": 840}}
+        ]))
+        .unwrap();
+        let adc = Actions::from_list(&adc.0).unwrap();
+        assert!(
+            adc.refuse("XP5", true, false, true, false)
+                .err()
+                .unwrap()
+                .contains("adc")
+        );
+        assert!(
+            adc.refuse("application-profile", false, true, true, true)
+                .is_ok()
         );
         let misaligned: fujimod_camera::Actions = serde_json::from_value(serde_json::json!([
             {"at_ms": 0, "poke": {"address": 2, "value": 1}}
