@@ -376,6 +376,7 @@ fn profile() -> FirmwareCard {
             drive_map: 0x6200,
             ui_address: 0x6300,
             normal_ui: 3,
+            ui_mode_bytes: 4,
             open: 4,
             read: 5,
             write: 6,
@@ -803,6 +804,54 @@ fn short_write_closes_and_releases_but_uncertain_callback_fences() {
                 assert_eq!(camera.lock().unwrap().word(SLOT), 0x9000)
             }
         }
+    })
+}
+
+#[test]
+fn a_one_byte_mode_ignores_the_rest_of_its_word() {
+    block_on(async {
+        // The X-T4 REC word is 0x10303: the mode is byte 0, byte 1 and the
+        // upper half belong to other state.
+        let mut narrow = profile();
+        let Mechanism::StockSdk(sdk) = &mut narrow.mechanism else {
+            panic!()
+        };
+        sdk.ui_mode_bytes = 1;
+        narrow.validate().unwrap();
+        for (word, narrow_ok, wide_ok) in [
+            (0x10303, true, false),
+            (0x0303, true, false),
+            (0x10309, false, false),
+            (3, true, true),
+        ] {
+            for (card, expected) in [(&narrow, narrow_ok), (&profile(), wide_ok)] {
+                let camera = camera();
+                camera.lock().unwrap().put(0x6300, word);
+                let mut session = peer_session(Endpoint(camera.clone()), 8192, None)
+                    .await
+                    .unwrap();
+                let result = execute(
+                    &mut session,
+                    limits(),
+                    card,
+                    Request::Read {
+                        path: "A:\\OLD.BIN".into(),
+                        max_bytes: 1,
+                    },
+                )
+                .await;
+                let refused = result
+                    .err()
+                    .is_some_and(|e| e.to_string().contains("normal REC"));
+                assert_eq!(!refused, expected, "word {word:#x}");
+            }
+        }
+        let mut invalid = narrow.clone();
+        let Mechanism::StockSdk(sdk) = &mut invalid.mechanism else {
+            panic!()
+        };
+        sdk.ui_mode_bytes = 3;
+        assert!(invalid.validate().is_err());
     })
 }
 
