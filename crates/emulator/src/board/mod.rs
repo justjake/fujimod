@@ -43,6 +43,8 @@ mod observe;
 #[cfg(not(target_os = "emscripten"))]
 mod parallel_bus;
 mod poll_loops;
+#[cfg(test)]
+mod poll_tests;
 pub mod preservation;
 #[cfg(test)]
 mod preservation_tests;
@@ -5212,7 +5214,11 @@ impl State {
                     _ => {
                         let mut read = |address: u64| {
                             let mut word = [0; 4];
-                            cpu.read_memory(address, &mut word)
+                            // The prover follows guest PCs, including alternate
+                            // branch paths. Physical bytes at those addresses
+                            // may belong to unrelated code; readable data also
+                            // does not imply permission to fetch an instruction.
+                            cpu.read_virtual(address, Access::Fetch, &mut word)
                                 .ok()
                                 .map(|()| u32::from_le_bytes(word))
                         };

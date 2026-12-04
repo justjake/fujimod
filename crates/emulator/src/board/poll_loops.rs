@@ -44,6 +44,9 @@ pub(super) struct Poll {
     /// Architectural general registers, SP and PSTATE/CPSR at the last read.
     pub registers: Option<PollRegisters>,
     /// The result of `round_is_pure` for a round length and a link register.
+    /// This belongs only to the current CPU run: `sync_poll_loops` drops the
+    /// candidate before every run, whose budget ends at device/DMA deadlines
+    /// and peer turns. Architectural exits and observed stores also drop it.
     pub proven: Option<(u64, u64, bool)>,
 }
 
