@@ -1454,7 +1454,7 @@ mod tests {
     fn command_history_keeps_recent_commands_and_power_offs() {
         let mut e = endpoint();
         for sequence in 0..COMMAND_HISTORY as u8 + 2 {
-            let packet = command(0x15, true, sequence, &[6, 1, 0, 0]);
+            let packet = command(0x15, true, sequence, &[1, 1, 0, 0]);
             transfer(&mut e, 0x2c, true, &packet, packet.len());
             read_rx1(&mut e);
         }
