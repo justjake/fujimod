@@ -6,6 +6,7 @@ use fujimod_emulator_cpu::{Access, Cpu, Hook, HookRange, Model, Register, arm64}
 use serde::{Deserialize, Serialize};
 use std::{
     cell::{Cell, RefCell},
+    collections::{HashMap, HashSet},
     ffi::c_void,
     rc::{Rc, Weak},
 };
@@ -239,6 +240,16 @@ struct Guard {
     cpu: Weak<dyn Cpu>,
     pause: Rc<Cell<bool>>,
     options: CheckedOptions,
+    /// O(1) indexes over `options.stop_addresses`, `options.observe_addresses`,
+    /// and `options.stubs` for the per-instruction hook hot path.
+    stop_set: HashSet<u64>,
+    observe_set: HashSet<u64>,
+    stub_index: HashMap<u64, usize>,
+    /// Cached `SCTLR_EL1.M` bit. Initialized from the entry translation state
+    /// and updated whenever an admitted `MSR SCTLR_EL1` runs, so flat calls
+    /// avoid reading four system registers plus `PSTATE` on every instruction
+    /// and memory transfer.
+    mmu_enabled: Cell<bool>,
     /// Identity-mapped MMIO windows served by the board's interrupt
     /// controller. Transfers into these windows are admitted even though
     /// they are not declared RAM; the board serves them on the MMIO path.
@@ -381,7 +392,7 @@ fn tlbi_selects_a_valid_operand(op1: u32, crm: u32, op2: u32) -> bool {
     mask & (1 << op2) != 0
 }
 
-/// Barriers, event hints and `NOP` that need no model in this harness.
+/// Barriers, event hints, `XPACLRI` and `NOP` that need no model in this harness.
 ///
 /// A barrier only orders accesses against other observers. This harness runs
 /// one core, keeps no caches and no store buffer, and retires each store before
@@ -389,12 +400,13 @@ fn tlbi_selects_a_valid_operand(op1: u32, crm: u32, op2: u32) -> bool {
 /// `DSB` and `DMB` accept the defined shareability/load/store options. `SSBB`
 /// and `PSSBB` occupy `DSB` options 0 and 4; `ISB` accepts only option `0xf`.
 /// The supplied images use `dsb sy`, `dsb ish`, `dsb ishst`, `dmb sy` and
-/// `dmb ish`. `SEV`
-/// signals an event to other cores, and no second core here can be waiting.
-/// `NOP` names no state. Hints that would suspend the core (`WFI`, `WFE`) and
-/// hint-space words with no such justification stay refused.
+/// `dmb ish`. `SEV` signals an event to other cores, and no second core here
+/// can be waiting. `XPACLRI` (`HINT #7`, `0xd503_20ff`) executes as `NOP` on
+/// ARMv8.0-A cores without `FEAT_PAuth`. `NOP` names no state. Hints that would
+/// suspend the core (`WFI`, `WFE`) and hint-space words with no such
+/// justification stay refused.
 fn is_barrier_or_hint(word: u32) -> bool {
-    if word == 0xd503_201f || word == 0xd503_209f {
+    if word == 0xd503_201f || word == 0xd503_209f || word == 0xd503_20ff {
         return true;
     }
     // Mask only the option field: the low byte distinguishes DSB, DMB and ISB.
@@ -407,6 +419,26 @@ fn is_barrier_or_hint(word: u32) -> bool {
         return standard;
     }
     word == 0xd503_3fdf
+}
+
+/// True for an ARMv8-A memory-prefetch hint (`PRFM` immediate, literal, or
+/// register offset, and `PRFUM` unscaled immediate).
+///
+/// Architecturally, prefetch instructions are pure memory-system hints: they
+/// perform no observable load or store and never generate synchronous memory
+/// faults, even for unmapped or unaligned addresses. Without modeled caches
+/// they retire as no-ops. Unallocated `option` values in `PRFM` (register) and
+/// unallocated writeback/unprivileged forms stay refused.
+fn is_prefetch_hint(word: u32) -> bool {
+    // PRFM (unsigned immediate): 11 111 0 01 10 imm12 Rn Rt.
+    word & 0xffc0_0000 == 0xf980_0000
+        // PRFM (literal): 11 011 0 00 imm19 Rt.
+        || word & 0xff00_0000 == 0xd800_0000
+        // PRFUM (unscaled immediate): 11 111 0 00 10 0 imm9 00 Rn Rt.
+        || word & 0xffe0_0c00 == 0xf880_0000
+        // PRFM (register): 11 111 0 00 10 1 Rm option S 10 Rn Rt;
+        // only option in {010 (UXTW), 011 (LSL), 110 (SXTW), 111 (SXTX)} is allocated.
+        || (word & 0xffe0_0c00 == 0xf8a0_0800 && matches!((word >> 13) & 7, 2 | 3 | 6 | 7))
 }
 
 /// True for an architectural cache or TLB maintenance operation.
@@ -585,7 +617,7 @@ impl Guard {
     fn instruction(&self, pc: u64, size: u32) -> Result<(), String> {
         let cpu = self.cpu.upgrade().ok_or("Routine CPU disappeared")?;
         self.finish_system_read(&*cpu)?;
-        if self.options.stop_addresses.contains(&pc) {
+        if self.stop_set.contains(&pc) {
             self.observed.borrow_mut().stopped_at = Some(pc);
             return self.pause(&*cpu);
         }
@@ -605,7 +637,7 @@ impl Guard {
                 "Instruction fetch outside declared code range at {pc:#x}"
             ));
         }
-        if self.options.observe_addresses.contains(&pc) {
+        if self.observe_set.contains(&pc) {
             if self.observed.borrow().observations.len() >= self.options.observer_limit {
                 return Err("Observer limit reached before instruction".into());
             }
@@ -615,7 +647,7 @@ impl Guard {
                 .observations
                 .push(RegisterObservation { pc, registers });
         }
-        if let Some(index) = self.options.stubs.iter().position(|s| s.address == pc) {
+        if let Some(&index) = self.stub_index.get(&pc) {
             self.observed.borrow_mut().stub = Some(index);
             return self.pause(&*cpu);
         }
@@ -817,6 +849,11 @@ impl Guard {
             return self.pause(&*cpu);
         }
         if word & 0x0a00_0000 == 0x0800_0000 {
+            // Memory-prefetch hints perform no architectural load or store and
+            // never fault; without modeled caches they retire as no-ops.
+            if is_prefetch_hint(word) {
+                return Ok(());
+            }
             // Exclusives are emulated by this guard with a single-threaded
             // monitor; the CPU never executes them. Pair forms and exclusive
             // access to device windows stay refused.
@@ -990,6 +1027,9 @@ impl Guard {
     /// A backend ignores table-register writes issued while it is stepping, so
     /// the outer loop applies them between runs and before the next fetch.
     fn defer_backend_write(&self, encoding: u16, name: &str, value: u64) {
+        if name == "SCTLR_EL1" {
+            self.mmu_enabled.set(value & 1 != 0);
+        }
         if matches!(
             name,
             "TTBR0_EL1" | "TTBR1_EL1" | "TCR_EL1" | "MAIR_EL1" | "SCTLR_EL1"
@@ -1021,6 +1061,9 @@ impl Guard {
     /// Resolve a guest address to the physical address this guard validates and
     /// accesses. With translation off the address is unchanged.
     fn physical(&self, cpu: &dyn Cpu, address: u64, access: Access) -> Result<u64, String> {
+        if !self.mmu_enabled.get() {
+            return Ok(address);
+        }
         let state = self.translation_state(cpu)?;
         if state.sctlr & 1 == 0 {
             return Ok(address);
@@ -1342,10 +1385,25 @@ pub fn checked_call_with(
             *value,
         )?;
     }
+    let stop_set = options.stop_addresses.iter().copied().collect();
+    let observe_set = options.observe_addresses.iter().copied().collect();
+    let mut stub_index = HashMap::with_capacity(options.stubs.len());
+    for (index, stub) in options.stubs.iter().enumerate() {
+        stub_index.entry(stub.address).or_insert(index);
+    }
+    let mmu_enabled = Cell::new(
+        system_state
+            .get(&0xc080)
+            .is_some_and(|value| value & 1 != 0),
+    );
     let mut guard = Box::new(Guard {
         cpu: Rc::downgrade(&board.cpus[0]),
         pause: board.host_pause.clone(),
         options,
+        stop_set,
+        observe_set,
+        stub_index,
+        mmu_enabled,
         system_state: RefCell::new(system_state),
         interrupt_windows: board.interrupt_windows(),
         observed: RefCell::new(Observed::default()),
@@ -3254,5 +3312,107 @@ mod tests {
                 .unwrap()
                 .contains("eret refuses a non-AArch64 SPSR_EL3 mode")
         );
+    }
+    #[test]
+    fn prefetch_hint_admission_matches_armv8_encodings() {
+        for word in [
+            0xf980_0020, // prfm pldl1keep, [x1]
+            0xf980_2020, // prfm pldl1keep, [x1, #64]
+            0xd800_0000, // prfm pldl1keep, #0 (literal)
+            0xf89f_8020, // prfum pldl1keep, [x1, #-8]
+            0xf8a2_4820, // prfm pldl1keep, [x1, w2, uxtw] (option 2)
+            0xf8a2_7820, // prfm pldl1keep, [x1, x2, lsl #3] (option 3)
+            0xf8a2_c820, // prfm pldl1keep, [x1, w2, sxtw] (option 6)
+            0xf8a2_e820, // prfm pldl1keep, [x1, x2, sxtx] (option 7)
+        ] {
+            assert!(is_prefetch_hint(word), "{word:#010x}");
+        }
+        for word in [
+            0xf8a2_1820, // prfm register unallocated option 0
+            0xf8a2_3820, // prfm register unallocated option 1
+            0xf8a2_9820, // prfm register unallocated option 4
+            0xf8a2_b820, // prfm register unallocated option 5
+            0xf880_0420, // unallocated post-index prefetch
+            0xf880_0820, // unallocated unprivileged prefetch
+            0xf880_0c20, // unallocated pre-index prefetch
+            0xf940_0020, // ldr x0, [x1]
+            0xf900_0020, // str x0, [x1]
+            0x5800_0000, // ldr x0, #0 (literal)
+            0x9800_0000, // ldrsw x0, #0 (literal)
+        ] {
+            assert!(!is_prefetch_hint(word), "{word:#010x}");
+        }
+    }
+    #[test]
+    fn prefetch_hints_retire_without_faulting_on_unmapped_addresses() {
+        // Execute all four PRFM/PRFUM forms against an unmapped base address.
+        let mut b = board(&[
+            0xf980_0020, // prfm pldl1keep, [x1]
+            0xf89f_8020, // prfum pldl1keep, [x1, #-8]
+            0xf8a2_7820, // prfm pldl1keep, [x1, x2, lsl #3]
+            0xd800_0000, // prfm pldl1keep, #0
+            0xd65f_03c0, // ret
+        ]);
+        let mut o = options();
+        o.executable = vec![(0x1000, 0x1014)];
+        o.arguments = vec![7, 0xdead_beef_0000, 4];
+        let r = checked_call(&mut b, o).unwrap();
+        assert!(r.returned, "{:?}", r.failure);
+        assert_eq!(r.instructions, 5);
+        assert_eq!(r.return_value, Some(7));
+        assert!(r.stores.is_empty());
+    }
+    #[test]
+    fn xpaclri_retires_as_nop_without_pauth() {
+        assert!(is_barrier_or_hint(0xd503_20ff));
+        let mut b = board(&[
+            0xd503_20ff, // xpaclri (HINT #7)
+            0x9100_0400, // add x0, x0, #1
+            0xd65f_03c0, // ret
+        ]);
+        let mut o = options();
+        let return_address = o.return_address;
+        o.arguments = vec![41];
+        let r = checked_call(&mut b, o).unwrap();
+        assert!(r.returned, "{:?}", r.failure);
+        assert_eq!(r.instructions, 3);
+        assert_eq!(r.return_value, Some(42));
+        assert_eq!(r.registers["x30"], return_address);
+    }
+    #[test]
+    fn mmu_toggle_updates_cached_translation_fast_path() {
+        // Start flat, enable translation to store via DATA_VA -> DATA_PA, then
+        // disable translation and read back directly from DATA_PA.
+        let mut b = translated_board(&[
+            0xd280_0020, // movz x0, #1
+            0xd518_1000, // msr sctlr_el1, x0
+            0xd503_3fdf, // isb
+            0xd2a0_0041, // movz x1, #0x2, lsl #16 (DATA_VA)
+            0xd297_dde2, // movz x2, #0xbeef
+            0xf900_0022, // str x2, [x1]
+            0xd518_101f, // msr sctlr_el1, xzr
+            0xd503_3fdf, // isb
+            0xd28e_0003, // movz x3, #0x7000 (DATA_PA)
+            0xf940_0060, // ldr x0, [x3]
+            0xd65f_03c0, // ret
+        ]);
+        let mut o = translated_options();
+        o.system_values = vec![
+            ("SCTLR_EL1".into(), 0),
+            ("TTBR0_EL1".into(), 0x1000),
+            ("TCR_EL1".into(), 0x20),
+            ("MAIR_EL1".into(), 0x4400),
+        ];
+        o.executable = vec![(CODE, CODE + 0x40)];
+        o.readable = vec![
+            (CODE, CODE + 0x40),
+            (DATA_PA, DATA_PA + 0x10),
+            (32768, 40960),
+        ];
+        let r = checked_call(&mut b, o).unwrap();
+        assert!(r.returned, "{:?}", r.failure);
+        assert_eq!(r.return_value, Some(0xbeef));
+        assert_eq!(r.stores.len(), 1);
+        assert_eq!(r.stores[0].address, DATA_PA);
     }
 }
