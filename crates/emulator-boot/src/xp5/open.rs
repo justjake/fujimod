@@ -460,6 +460,19 @@ fn caller_ram_declares(ram: &[super::manifest::RamRegion], base: u64, bytes: u64
         .any(|region| region.base == base && region.size == bytes)
 }
 
+/// Add a ROM start's RAM regions to the manifest's. A region the manifest already declares with
+/// the same extent (the X-E5's upper DDR PHY register ranges) is backed once, not mapped twice.
+fn merge_start_ram(
+    ram: &mut Vec<super::manifest::RamRegion>,
+    start: Vec<super::manifest::RamRegion>,
+) {
+    for region in start {
+        if !caller_ram_declares(ram, region.base, region.size) {
+            ram.push(region);
+        }
+    }
+}
+
 /// Set `registers` (hex address -> value) on a power-controller part, keeping every register it
 /// already holds at another address. Addresses compare by value: `"0x1f"` and `"1f"` are the same.
 fn merge_power_registers(part: &mut toml::Table, registers: &toml::Value) -> Result<(), String> {
@@ -549,7 +562,7 @@ fn rom_boot_state(state: &BootState, rom: &RomStart) -> Result<BootState, String
         }
     };
     windows.extend(fragment.device);
-    state.ram.extend(fragment.ram);
+    merge_start_ram(&mut state.ram, fragment.ram);
     for window in windows {
         // A bring-up stub page the manifest already owns (the X-T5's memory-controller pages
         // 0xfaf27000 and 0xfaf37000) keeps the manifest's registers and gains the ROM-start
@@ -1528,6 +1541,38 @@ mod tests {
         assert!(caller_ram_declares(&ram, 0xff80_0000, 0x4_0000));
         assert!(!caller_ram_declares(&ram, 0xff80_0000, 0x3_c000));
         assert!(!caller_ram_declares(&ram, 0xfff0_0000, 0x1_0000));
+    }
+
+    #[test]
+    fn every_rom_start_ram_region_fits_each_firmware_manifest() {
+        let start = super::super::rom_start::Fragment::bundled().unwrap().ram;
+        for firmware in [
+            "x100vi-131",
+            "xe5-112",
+            "xh2-530",
+            "xh2s-730",
+            "xm5-130",
+            "xt5-431",
+        ] {
+            let mut ram = super::super::manifest::BootState::for_firmware(firmware, None)
+                .unwrap()
+                .ram;
+            let declared = ram.len();
+            merge_start_ram(&mut ram, start.clone());
+            // A start region is new or repeats a manifest region exactly; a partial overlap
+            // would refuse the run (the X-E5 ROM start did, from 2026-12-02).
+            for region in &ram[declared..] {
+                let end = region.base + region.size;
+                assert!(
+                    ram[..declared]
+                        .iter()
+                        .all(|other| end <= other.base || other.base + other.size <= region.base),
+                    "{firmware}: ROM-start RAM {:#x}+{:#x} partly overlaps the manifest",
+                    region.base,
+                    region.size
+                );
+            }
+        }
     }
 
     #[test]
