@@ -167,7 +167,7 @@
                   }
                 },
                 {
-                  "edge": "rising",
+                  "edge": "both",
                   "outputs": [
                     {
                       "Core": {
@@ -187,7 +187,7 @@
                     {
                       "Core": {
                         "core": 0,
-                        "line": 17
+                        "line": 14
                       }
                     }
                   ],
@@ -197,6 +197,22 @@
                   }
                 }
               ]
+            }
+          },
+          {
+            "boot_entries": [
+              "rom",
+              "loader"
+            ],
+            "dependencies": [
+              "serial_gpio"
+            ],
+            "name": "acquisition_contacts",
+            "windows": [],
+            "model": {
+              "kind": "contact-cam",
+              "gpio": "serial_gpio",
+              "release": "shutter_release"
             }
           },
           {
@@ -850,6 +866,7 @@
               "channels": "image_outputs",
               "frames": "live_image",
               "irq": 44,
+              "memory_outputs": "capture_32_memory_outputs",
               "routes": "imaging_routes"
             }
           },
@@ -875,6 +892,25 @@
               "channels": "image_outputs",
               "frames": "live_image",
               "irq": 45,
+              "memory_outputs": "capture_32_memory_outputs",
+              "routes": "imaging_routes"
+            }
+          },
+          {
+            "boot_entries": [
+              "rom",
+              "loader"
+            ],
+            "dependencies": [],
+            "name": "face_detector",
+            "windows": [
+              {
+                "base": 4294000640,
+                "size": 4096
+              }
+            ],
+            "model": {
+              "kind": "face-detector",
               "routes": "imaging_routes"
             }
           },
@@ -896,6 +932,8 @@
             "model": {
               "kind": "image-input",
               "edges": "capture_13_phase_edges",
+              "memory_outputs": "capture_32_memory_outputs",
+              "parameters": "capture_16_parameters",
               "phase_irqs": [
                 {
                   "core": 0,
@@ -917,7 +955,15 @@
               "readback_irq": {
                 "core": 0,
                 "line": 38
-              }
+              },
+              "comparator_outputs": [
+                "shutter_release",
+                null,
+                null,
+                null,
+                null,
+                null
+              ]
             }
           },
           {
@@ -1058,6 +1104,72 @@
                 "irq0",
                 "irq1"
               ]
+            }
+          },
+          {
+            "boot_entries": [
+              "rom",
+              "loader"
+            ],
+            "dependencies": [
+              "irq0",
+              "irq1"
+            ],
+            "name": "image_scaler",
+            "windows": [
+              {
+                "base": 4294209536,
+                "size": 132
+              }
+            ],
+            "model": {
+              "kind": "scaler",
+              "irq": {
+                "core": 0,
+                "line": 67
+              }
+            }
+          },
+          {
+            "boot_entries": [
+              "rom",
+              "loader"
+            ],
+            "dependencies": [],
+            "name": "window_analysis",
+            "windows": [
+              {
+                "base": 4294189056,
+                "size": 2112
+              }
+            ],
+            "model": {
+              "kind": "window-analysis",
+              "routes": "imaging_routes"
+            }
+          },
+          {
+            "boot_entries": [
+              "rom",
+              "loader"
+            ],
+            "dependencies": [
+              "irq0",
+              "irq1"
+            ],
+            "name": "image_combination",
+            "windows": [
+              {
+                "base": 4294213632,
+                "size": 1280
+              }
+            ],
+            "model": {
+              "kind": "image-combination",
+              "irq": {
+                "core": 0,
+                "line": 68
+              }
             }
           },
           {
@@ -1599,6 +1711,166 @@
               "rom",
               "loader"
             ],
+            "dependencies": [],
+            "name": "peripheral_26_prefilter",
+            "windows": [
+              {
+                "base": 4294025216,
+                "size": 560
+              }
+            ],
+            "model": {
+              "kind": "prefilter",
+              "irq": {
+                "core": 0,
+                "line": 49
+              }
+            }
+          },
+          {
+            "boot_entries": [
+              "rom",
+              "loader"
+            ],
+            "dependencies": [],
+            "name": "peripheral_27_raw_statistics",
+            "windows": [
+              {
+                "base": 4294033408,
+                "size": 4096
+              }
+            ],
+            "model": {
+              "kind": "raw-statistics",
+              "irq": {
+                "core": 0,
+                "line": 50
+              }
+            }
+          },
+          {
+            "boot_entries": [
+              "rom",
+              "loader"
+            ],
+            "dependencies": [],
+            "name": "peripheral_28_still_processor",
+            "windows": [
+              {
+                "base": 4294115328,
+                "size": 56
+              },
+              {
+                "base": 4294115508,
+                "size": 72
+              },
+              {
+                "base": 4294115584,
+                "size": 4096
+              },
+              {
+                "base": 4294120448,
+                "size": 14336
+              },
+              {
+                "base": 4294148096,
+                "size": 96
+              },
+              {
+                "base": 4294180864,
+                "size": 256
+              },
+              {
+                "base": 4294184960,
+                "size": 4096
+              },
+              {
+                "base": 4294197248,
+                "size": 8320
+              },
+              {
+                "base": 4294205584,
+                "size": 112
+              }
+            ],
+            "model": {
+              "kind": "still-processor",
+              "irq": {
+                "core": 0,
+                "line": 61
+              }
+            }
+          },
+          {
+            "boot_entries": [
+              "rom",
+              "loader"
+            ],
+            "dependencies": [],
+            "name": "peripheral_29_warp",
+            "windows": [
+              {
+                "base": 4294332416,
+                "size": 332
+              }
+            ],
+            "model": {
+              "kind": "warp",
+              "irq": {
+                "core": 0,
+                "line": 74
+              },
+              "stream": "capture_29_stream"
+            }
+          },
+          {
+            "boot_entries": [
+              "rom",
+              "loader"
+            ],
+            "dependencies": [],
+            "name": "peripheral_31_jpeg_encoder",
+            "windows": [
+              {
+                "base": 4294320128,
+                "size": 300
+              }
+            ],
+            "model": {
+              "kind": "jpeg-encoder",
+              "irq": {
+                "core": 0,
+                "line": 77
+              },
+              "stream": "capture_29_stream"
+            }
+          },
+          {
+            "boot_entries": [
+              "rom",
+              "loader"
+            ],
+            "dependencies": [],
+            "name": "peripheral_33_jpeg_decoder",
+            "windows": [
+              {
+                "base": 4294324224,
+                "size": 300
+              }
+            ],
+            "model": {
+              "kind": "jpeg-decoder",
+              "irq": {
+                "core": 0,
+                "line": 76
+              }
+            }
+          },
+          {
+            "boot_entries": [
+              "rom",
+              "loader"
+            ],
             "dependencies": [
               "serial_gpio"
             ],
@@ -1759,66 +2031,23 @@
         "wires": {
           "capture_13_phase_edges": "phase-edges",
           "capture_16_parameters": "parameters",
+          "capture_29_stream": "stream",
+          "capture_32_memory_outputs": "memory-outputs",
           "display_output_hold": {
             "logic-level": false
           },
           "image_outputs": "output-channels",
           "imaging_routes": "irq-routes",
           "release": "software-pulse",
+          "shutter_release": {
+            "logic-level": false
+          },
           "usb_cable": {
             "logic-level": false
           }
         }
       },
       "native_device_inputs": {
-        "acquisition_contacts": {
-          "kind": "contact-actuator",
-          "contacts": [
-            {
-              "port": 0,
-              "pin": 9
-            },
-            {
-              "port": 0,
-              "pin": 6
-            }
-          ],
-          "drive": [
-            {
-              "port": 1,
-              "pin": 1
-            },
-            {
-              "port": 1,
-              "pin": 2
-            }
-          ],
-          "initial_position": 0,
-          "positions": [
-            {
-              "contacts": [
-                true,
-                true
-              ],
-              "drive": 0
-            },
-            {
-              "contacts": [
-                false,
-                false
-              ],
-              "drive": 1
-            },
-            {
-              "contacts": [
-                true,
-                true
-              ],
-              "drive": 3
-            }
-          ],
-          "settle_ticks": 3000
-        },
         "adc": {
           "kind": "adc",
           "conversion_ticks": 4,
@@ -1898,6 +2127,10 @@
           "phase_ticks": 120000,
           "rest_phase": 3
         },
+        "face_detector": {
+          "kind": "face-detector",
+          "mode": "configuration"
+        },
         "graphics": {
           "kind": "vector-gpu",
           "ram_bytes": 536870912,
@@ -1922,6 +2155,15 @@
           "connected": false,
           "edid": []
         },
+        "image_combination": {
+          "kind": "image-combination",
+          "reset_ticks": 16,
+          "arithmetic": "packed_image_unmeasured",
+          "clock": {
+            "kind": "throughput",
+            "bytes_per_tick": 256
+          }
+        },
         "image_output_0": {
           "kind": "output-channel",
           "stop_ticks": 2,
@@ -1941,6 +2183,10 @@
           },
           "geometry": "skip_incomplete",
           "diagnostic_reads": true
+        },
+        "image_scaler": {
+          "kind": "scaler",
+          "completion_ticks": 2
         },
         "irq0": {
           "kind": "exr2-interrupt-controller",
@@ -1984,7 +2230,8 @@
               "first_delay_ticks": null
             },
             "secondary": true,
-            "companion_secondary": true
+            "companion_secondary": true,
+            "gate_start_edges": true
           },
           "sensor_period_ticks": null,
           "raw_dma_ticks": 1000,
@@ -2046,6 +2293,73 @@
           "kind": "formatter",
           "latch_delay": 2
         },
+        "peripheral_26_prefilter": {
+          "kind": "prefilter",
+          "completion_ticks": 1000,
+          "reset_ticks": 16
+        },
+        "peripheral_27_raw_statistics": {
+          "kind": "raw-statistics",
+          "completion_ticks": 1000,
+          "reset_ticks": 16
+        },
+        "peripheral_28_still_processor": {
+          "kind": "still-processor",
+          "completion_ticks": 1000,
+          "cfa": [
+            0,
+            2,
+            1,
+            2,
+            0,
+            1,
+            1,
+            1,
+            0,
+            1,
+            1,
+            2,
+            1,
+            1,
+            2,
+            1,
+            1,
+            0,
+            2,
+            0,
+            1,
+            0,
+            2,
+            1,
+            1,
+            1,
+            2,
+            1,
+            1,
+            0,
+            1,
+            1,
+            0,
+            1,
+            1,
+            2
+          ]
+        },
+        "peripheral_29_warp": {
+          "kind": "warp",
+          "completion_ticks": 1000,
+          "stop_ticks": 16
+        },
+        "peripheral_31_jpeg_encoder": {
+          "kind": "jpeg-encoder",
+          "completion_ticks": 1000,
+          "reset_ticks": 2
+        },
+        "peripheral_33_jpeg_decoder": {
+          "kind": "jpeg-decoder",
+          "completion_ticks": 1000,
+          "reset_ticks": 2
+        },
         "power_peripherals": {
           "kind": "power",
           "transfer_ticks": 4,
@@ -2090,7 +2404,8 @@
           ],
           "quadrature": false,
           "initial_phase": 0,
-          "capture_channel": null
+          "capture_channel": null,
+          "counts_per_tick": 2
         },
         "release": {
           "kind": "core-release",
@@ -2189,6 +2504,11 @@
         "usb": {
           "kind": "usb",
           "endpoints": null
+        },
+        "window_analysis": {
+          "kind": "window-analysis",
+          "arithmetic": "y16_gradients_and_local_tracking",
+          "ticks_per_window": 1000
         }
       },
       "mcu": {
@@ -2198,6 +2518,9 @@
       },
       "ticks_per_second": 12000000,
       "attachments": {
+        "contact_cams": [
+          "xe2s-acquisition-contacts"
+        ],
         "serial_part": [
           "banked-lens"
         ]
@@ -2923,6 +3246,9 @@
               }
             ],
             "mode_change_frames": 2,
+            "synced_modes": [
+              44
+            ],
             "saturation_lux_seconds": 1.0,
             "curtains": {
               "first_output": 0,
@@ -3421,7 +3747,8 @@
   "parts": [
     "sd-card",
     "banked-lens",
-    "x70-image-sensor"
+    "x70-image-sensor",
+    "xe2s-acquisition-contacts"
   ],
   "wiring": [
     {
