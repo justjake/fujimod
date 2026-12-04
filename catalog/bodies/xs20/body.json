@@ -70,21 +70,6 @@
             0
           ],
           "idle_high": false
-        },
-        {
-          "kind": "motion",
-          "part_id": "lsm6ds",
-          "temperature": 0,
-          "angular_rate": [
-            0,
-            0,
-            0
-          ],
-          "acceleration": [
-            0,
-            0,
-            0
-          ]
         }
       ],
       "timings": []
@@ -114,27 +99,15 @@
       },
       {
         "part_id": "bis-configuration",
-        "controller_id": "serial",
-        "connection_id": "bis-configuration-serial-bus",
-        "select_connection_id": "bis-configuration-serial-select"
-      },
-      {
-        "part_id": "lsm6ds",
-        "controller_id": "serial",
-        "connection_id": "lsm6ds-serial-bus",
-        "select_connection_id": "lsm6ds-serial-select"
+        "controller_id": "spi7",
+        "connection_id": "bis-configuration-spi7-bus",
+        "select_connection_id": "bis-configuration-spi7-select"
       },
       {
         "part_id": "serial-command-8-mode3",
         "controller_id": "spi7",
         "connection_id": "serial-command-8-mode3-spi7-bus",
         "select_connection_id": "serial-command-8-mode3-spi7-select"
-      },
-      {
-        "part_id": "unidentified-serial-device",
-        "controller_id": "spi7",
-        "connection_id": "unidentified-serial-device-spi7-bus",
-        "select_connection_id": "unidentified-serial-device-spi7-select"
       },
       {
         "part_id": "serial-command-16-read",
@@ -259,33 +232,17 @@
       ]
     },
     {
-      "id": "bis-configuration-serial-bus",
+      "id": "bis-configuration-spi7-bus",
       "kind": "control"
     },
     {
-      "id": "bis-configuration-serial-select",
+      "id": "bis-configuration-spi7-select",
       "kind": "control",
       "signals": [
         {
           "kind": "gpio",
-          "port": 11,
-          "pin": 5,
-          "active_level": false
-        }
-      ]
-    },
-    {
-      "id": "lsm6ds-serial-bus",
-      "kind": "control"
-    },
-    {
-      "id": "lsm6ds-serial-select",
-      "kind": "control",
-      "signals": [
-        {
-          "kind": "gpio",
-          "port": 11,
-          "pin": 3,
+          "port": 15,
+          "pin": 12,
           "active_level": false
         }
       ]
@@ -312,22 +269,6 @@
           "kind": "gpio",
           "port": 15,
           "pin": 13,
-          "active_level": false
-        }
-      ]
-    },
-    {
-      "id": "unidentified-serial-device-spi7-bus",
-      "kind": "control"
-    },
-    {
-      "id": "unidentified-serial-device-spi7-select",
-      "kind": "control",
-      "signals": [
-        {
-          "kind": "gpio",
-          "port": 15,
-          "pin": 12,
           "active_level": false
         }
       ]
@@ -552,7 +493,6 @@
     "power-controller",
     "xs20-serial-nor",
     "bis-configuration",
-    "lsm6ds",
     "xs20-image-sensor",
     "serial-command-8-mode3",
     "unidentified-serial-device",
