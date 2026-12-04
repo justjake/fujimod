@@ -1240,6 +1240,7 @@ fn common_open_checks_generation_before_loading_startup_files() {
         execution_policy: fujimod_emulator_cpu::ExecutionPolicy::Exact,
         camera_settings: Default::default(),
         flash_seeds: Vec::new(),
+        handover: None,
     });
     assert_eq!(
         open(resolved, inputs).err().unwrap(),
