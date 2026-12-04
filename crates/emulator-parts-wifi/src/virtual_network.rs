@@ -110,6 +110,10 @@ pub struct AccessPoint {
     pub wpa2_passphrase: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ntp: Option<Ntp>,
+    /// A PC at `host` that registers the camera for PC AUTO SAVE and accepts
+    /// its imports.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pc: Option<crate::pc::PcOptions>,
 }
 
 impl AccessPoint {
@@ -301,6 +305,10 @@ pub struct Network {
     polls: u64,
     dns_questions: u64,
     ntp_requests: u64,
+    pc: crate::pc::Pc,
+    /// The station's latest IPv4 packets: protocol, destination and, for
+    /// TCP and UDP, ports and TCP flags.
+    recent: std::collections::VecDeque<String>,
 }
 
 impl Network {
@@ -313,6 +321,8 @@ impl Network {
             "polls": self.polls,
             "dns_questions": self.dns_questions,
             "ntp_requests": self.ntp_requests,
+            "pc": self.pc.fingerprint(),
+            "recent": self.recent,
         })
     }
 
@@ -345,7 +355,7 @@ impl Network {
     /// Poll host-side TCP streams and produce any newly available frames.
     pub fn poll(&mut self, ap: &AccessPoint, now_ms: u64) -> Vec<Vec<u8>> {
         self.polls = self.polls.saturating_add(1);
-        let mut frames = Vec::new();
+        let mut frames = self.pc.poll(now_ms);
         let guest_mac = self.guest_mac.unwrap_or([0xff; 6]);
         let mut index = 0;
         while index < self.connections.len() {
@@ -367,11 +377,11 @@ impl Network {
 
     /// Whether a host TCP connection is still relaying data.
     pub fn has_connections(&self) -> bool {
-        !self.connections.is_empty()
+        !self.connections.is_empty() || self.pc.waiting()
     }
 
     pub fn next_poll_ms(&self) -> Option<u64> {
-        (!self.connections.is_empty()).then_some(1)
+        self.has_connections().then_some(1)
     }
 
     fn receive_arp(&mut self, ap: &AccessPoint, payload: &[u8]) -> Vec<Vec<u8>> {
@@ -412,6 +422,11 @@ impl Network {
         let source = ip.src_addr().octets();
         let destination = ip.dst_addr().octets();
         let payload = ip.payload();
+        if self.recent.len() == RECENT_PACKETS {
+            self.recent.pop_front();
+        }
+        self.recent
+            .push_back(packet_summary(ip.next_header(), destination, payload));
         match ip.next_header() {
             IpProtocol::Udp => self.receive_udp(ap, source, destination, payload, now_ms),
             IpProtocol::Tcp => self.receive_tcp(ap, source, destination, payload, now_ms),
@@ -445,6 +460,15 @@ impl Network {
             && destination == ntp.address
         {
             return self.receive_ntp(ap, ntp, source, destination, source_port, payload, now_ms);
+        }
+        if let Some(options) = &ap.pc
+            && (destination_port == crate::pc::REGISTER_PORT
+                || destination_port == crate::pc::IMPORT_PORT)
+        {
+            let camera = (self.guest_mac.unwrap_or([0xff; 6]), source);
+            return self
+                .pc
+                .datagram(options, (ap.bssid, ap.host), camera, payload);
         }
         Vec::new()
     }
@@ -683,6 +707,16 @@ impl Network {
         let Ok(tcp) = TcpPacket::new_checked(payload) else {
             return Vec::new();
         };
+        if ap.pc.is_some()
+            && destination == ap.host
+            && let Some(frames) = self.pc.segment(
+                (ap.bssid, ap.host),
+                (self.guest_mac.unwrap_or([0xff; 6]), source),
+                &tcp,
+            )
+        {
+            return frames;
+        }
         if destination != ap.host || tcp.dst_port() != ap.host_port || ap.local_port == 0 {
             return Vec::new();
         }
@@ -1080,6 +1114,39 @@ fn ntp_timestamp(seconds: u64, milliseconds: u32) -> [u8; 8] {
     value.to_be_bytes()
 }
 
+/// IPv4 packets from the station the network keeps as summaries.
+const RECENT_PACKETS: usize = 16;
+
+/// A packet's protocol, destination, ports and TCP flags.
+fn packet_summary(protocol: IpProtocol, destination: [u8; 4], payload: &[u8]) -> String {
+    let [a, b, c, d] = destination;
+    match protocol {
+        IpProtocol::Tcp => match TcpPacket::new_checked(payload) {
+            Ok(tcp) => format!(
+                "tcp {a}.{b}.{c}.{d}:{} from {}{}{}{}{} {}B",
+                tcp.dst_port(),
+                tcp.src_port(),
+                if tcp.syn() { " SYN" } else { "" },
+                if tcp.ack() { " ACK" } else { "" },
+                if tcp.fin() { " FIN" } else { "" },
+                if tcp.rst() { " RST" } else { "" },
+                tcp.payload().len()
+            ),
+            Err(_) => format!("tcp {a}.{b}.{c}.{d} malformed"),
+        },
+        IpProtocol::Udp => match UdpPacket::new_checked(payload) {
+            Ok(udp) => format!(
+                "udp {a}.{b}.{c}.{d}:{} from {} {}B",
+                udp.dst_port(),
+                udp.src_port(),
+                udp.payload().len()
+            ),
+            Err(_) => format!("udp {a}.{b}.{c}.{d} malformed"),
+        },
+        other => format!("{other} {a}.{b}.{c}.{d}"),
+    }
+}
+
 pub(crate) fn ethernet_frame(
     destination: &[u8; 6],
     source: &[u8; 6],
@@ -1224,6 +1291,7 @@ mod tests {
             local_port: 8080,
             wpa2_passphrase: None,
             ntp: None,
+            pc: None,
         }
     }
 

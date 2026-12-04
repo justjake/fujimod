@@ -223,8 +223,11 @@ impl Connection {
             if segment.fin() {
                 self.host_next = self.host_next.wrapping_add(1);
                 self.state = State::Closed;
-                if let Some(stream) = self.stream.as_mut() {
-                    shutdown_write(stream);
+                match self.stream.as_mut() {
+                    Some(stream) => shutdown_write(stream),
+                    // A scripted connection has nothing more to say once the
+                    // host has closed: it closes too, as a client does.
+                    None => self.client_closed = true,
                 }
             }
             replies.push(self.segment(Flags::ACK, &[]));

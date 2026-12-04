@@ -1268,6 +1268,7 @@ mod tests {
             local_port: 8080,
             wpa2_passphrase: None,
             ntp: None,
+            pc: None,
         }
     }
 
