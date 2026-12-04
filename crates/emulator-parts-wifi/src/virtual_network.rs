@@ -1585,6 +1585,70 @@ mod tests {
     }
 
     #[test]
+    fn pc_answers_discover_with_notify_and_register_with_its_folder() {
+        let pc_mac = [2, 0x50, 0x43, 0, 0, 2];
+        let mut ap = ap();
+        ap.pc = Some(crate::pc::PcOptions {
+            name: "FUJIMOD-PC".into(),
+            mac: pc_mac,
+        });
+        let mut network = Network::default();
+        // X100T 1.11's DISCOVER for registration, as a real camera sends it.
+        let discover = b"DISCOVER * HTTP/1.1\r\nMX:3\r\nHOST:192.168.4.255:$\r\nDSCADDR:192.168.4.100\r\nSERVICE:PCAUTOSAVE/1.0\r\n";
+        let datagram = udp_frame(
+            &[0xff; 6],
+            &[2, 0, 0, 0, 0, 2],
+            [192, 168, 4, 100],
+            [192, 168, 4, 255],
+            52491,
+            51542,
+            discover,
+        );
+        assert!(
+            network.receive(&ap, &datagram, 0).is_empty(),
+            "the PC answers later"
+        );
+        assert!(network.has_connections());
+        assert!(network.poll(&ap, 0).is_empty());
+        assert!(network.poll(&ap, 99).is_empty());
+        let syn = network.poll(&ap, 100);
+        assert_eq!(syn.len(), 1);
+        assert_eq!(&syn[0][..6], &[2, 0, 0, 0, 0, 2], "to the camera");
+        assert_eq!(&syn[0][6..12], &pc_mac, "from the PC's own address");
+        let ip = Ipv4Packet::new_checked(&syn[0][14..]).unwrap();
+        let tcp = TcpPacket::new_checked(ip.payload()).unwrap();
+        assert!(tcp.syn() && !tcp.ack());
+        assert_eq!(tcp.dst_port(), 51540);
+
+        // The camera's REGISTER to the PC's 51542.
+        let syn_ack = network.receive(
+            &ap,
+            &tcp_packet(9432, 51542, 1000, 0, (true, false, false, false), &[]),
+            200,
+        );
+        assert_eq!(syn_ack.len(), 1);
+        let request = b"REGISTER * HTTP/1.1\r\nHOST:203.0.113.10:51542\r\nDSCNAME:FUJIFILM-X100T\r\nDSCMODEL:X100T\r\n";
+        let replies = network.receive(
+            &ap,
+            &tcp_packet(9432, 51542, 1001, 0, (false, true, false, false), request),
+            300,
+        );
+        assert_eq!(replies.len(), 3, "ACK, the answer and FIN");
+        let ip = Ipv4Packet::new_checked(&replies[1][14..]).unwrap();
+        let answer = TcpPacket::new_checked(ip.payload()).unwrap();
+        assert_eq!(
+            answer.payload(),
+            b"HTTP/1.1 200 OK\r\nFOLDER: guest\r\nServiceName: PCAUTOSAVE/1.0\r\n"
+        );
+        let ip = Ipv4Packet::new_checked(&replies[2][14..]).unwrap();
+        assert!(TcpPacket::new_checked(ip.payload()).unwrap().fin());
+        assert_eq!(
+            network.fingerprint()["pc"]["requests"],
+            serde_json::json!(["REGISTER * HTTP/1.1"])
+        );
+    }
+
+    #[test]
     fn tcp_relay_reaches_a_local_listener_and_returns_a_segment() {
         use std::net::TcpListener;
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
