@@ -5,6 +5,7 @@ pub mod adc;
 pub mod blocks;
 pub mod board;
 pub mod boot;
+pub mod capture;
 #[cfg(test)]
 mod checkpoint_tests;
 pub mod clocks;

@@ -2193,6 +2193,34 @@ mod tests {
     }
 
     #[test]
+    fn the_dram_doorbell_command_answers_the_status_word_the_driver_polls() {
+        // X-Pro2 5.11 driver 0x00b2a964 stores 0x01000800 to +0xe4 through the word
+        // accessor 0x5aa2c and spins on the word load 0x5aa74 of +0xe8 until bits 5..0
+        // read 0x1f or 0x1b. While the read answers 0 the priority-6 task never yields.
+        let mut block = Block::new(0xfff0f000, 0x1000, vec![(0x14c, 8)], None)
+            .unwrap()
+            .with_commands(vec![Command {
+                word: 0xe4,
+                value: 0x0100_0800,
+                status: 0xe8,
+                mask: 0x3f,
+                state: 0x1f,
+            }])
+            .unwrap();
+        let mut h = TestHost::new();
+        let base = 0xfff0f000;
+        assert_eq!(read(&mut block, &mut h, base + 0xe8), 0);
+        // Only the declared command answers; the other +0xe4 value the guest writes
+        // (0x01000be0, seen from a different driver) is unmodeled.
+        write(&mut block, &mut h, base + 0xe4, 0x0100_0be0);
+        assert_eq!(read(&mut block, &mut h, base + 0xe8), 0);
+        write(&mut block, &mut h, base + 0xe4, 0x0100_0800);
+        assert_eq!(read(&mut block, &mut h, base + 0xe8), 0x1f);
+        assert_eq!(read(&mut block, &mut h, base + 0xe4), 0x0100_0800);
+        assert_eq!(read(&mut block, &mut h, base + 0x14c), 8);
+    }
+
+    #[test]
     fn the_audio_window_reads_the_blocks_words_and_accepts_stores() {
         use fujimod_emulator_ip_arm::pl330::Source;
         let words = Published::default();
