@@ -466,7 +466,7 @@ fn gated_store_hooks_see_stores_only_while_a_reservation_is_live() {
 #[test]
 fn a_worker_services_dynarmic_batch_observations_on_its_owner_thread() {
     let owner = std::thread::current().id();
-    let cpu = fujimod_emulator_cpu_unicorn::worker::spawn_mprofile_backend(move || {
+    let cpu = fujimod_emulator_cpu_unicorn::worker::spawn_mprofile_backend(0, move || {
         assert_ne!(std::thread::current().id(), owner);
         Ok(Box::new(Core::new(Model::CortexM4)?))
     })

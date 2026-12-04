@@ -33,6 +33,12 @@ installed translation gets one line, `HOSTSTART SIZE guest_<pc>`, so Samply
 attributes samples inside generated code to the guest address that generated
 them.
 
+Dynarmic cores write perf's jitdump when `FUJIMOD_JITDUMP_DIR` names a
+directory: one timed record per emitted block, kept across code cache clears,
+in `jit-PID.dump`. Record with `perf record -k mono`, then
+`perf inject --jit` gives each sample the block that held its address at the
+time. CPU worker threads are named `cpu<core index>-<model>`.
+
 The reference workload, `controls/hero/ev_dial` with a saved card and clock,
 is 1,853,033,658 guest instructions and 159,279,534 virtual ticks. Core 0
 makes 293,421 engine calls and core 1 273,143; core 0 translates 93,380 blocks
