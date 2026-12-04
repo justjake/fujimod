@@ -31,8 +31,8 @@ pub use library::{
 };
 pub use open::{
     BootCache, BootHolds, Card, CardContents, CardFile, Cards, FirmwareInput, Flash, KeptMedia,
-    LoaderImage, OpenError, Opened, Plan, PowerOn, Request, Start, directory_files, open,
-    open_unbooted, plan, remote_facts, remote_options, settings_camera,
+    LoaderImage, OpenError, Opened, Plan, PowerOn, Request, RomRead, Start, directory_files, open,
+    open_unbooted, plan, remote_facts, remote_options, rom_read, settings_camera,
 };
 pub use state::{AUTOSTART, BOOT_CACHE, DEFAULT_STATE, SD_CARDS, STATE_ENV, StateDir};
 
