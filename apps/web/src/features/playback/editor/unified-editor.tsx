@@ -23,6 +23,8 @@ import {
 import { NumberPad } from '../../../design/numberpad';
 import { AnchoredFlyOut, FlyOut, PickerList, flyOutListHeight } from '../../../design/picker';
 import { Card, KeyHint } from '../../../design/screen';
+import { LegendBar } from '../../../design/kit/pieces';
+import type { Legend } from '../../../design/kit/terms';
 import { GUIDES, GuideArt } from './guides';
 import {
   ANGLE_MAX,
@@ -92,8 +94,7 @@ import {
   type RawItem,
   FRAME_GRID,
   revertToAsShot,
-  frameActions,
-  runFrameAction,
+  openFrameActions,
   copyChoice,
   copySources,
   enterSection,
@@ -118,9 +119,7 @@ import {
   settingValueName,
   stateRaws,
   stateSavedRecipes,
-  applyCustomSlot,
   copyFromSource,
-  saveToCustomSlot,
   updateCardFilm,
   visibleTopSections,
   type ChoiceSetting,
@@ -147,6 +146,7 @@ import {
   ShiftGrid,
 } from './overlays';
 import { Picture, clampPreviewPan, previewTransformMetrics, shotOf, useHistogram } from './picture';
+import { besideRow, versionName } from './sheets';
 
 /* ---- Constants ------------------------------------------------------------------- */
 
@@ -962,7 +962,7 @@ function stateCustomControls(
     get saved() {
       return stateSavedRecipes(s());
     },
-    apply: (slot) => update(applyCustomSlot(s(), slot)),
+    apply: (slot) => update({ ...s(), ask: { kind: 'apply', slot, at: 1 } }),
     saveTo: () =>
       update({
         ...s(),
@@ -979,6 +979,25 @@ function stateCustomControls(
 /** ANGLE's value beside its scale: room for "−44.5°". */
 const ANGLE_READOUT = 76;
 export const angleName = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v)}°`;
+
+/** POSITION and SIZE's keys, as the legend along the screen's foot names them. */
+function cropAdjustLegend(s: UnifiedState): Legend {
+  const free = ASPECTS.find((a) => a.id === s.shotCrop?.aspect)?.ratio === null;
+  if (s.cropAdjust === 'size')
+    return [
+      { cap: 'up-down', label: 'HEIGHT' },
+      { cap: 'left-right', label: 'WIDTH' },
+      { cap: 'ok', label: 'MOVE' },
+      { cap: 'back', label: 'DONE' },
+    ];
+  return [
+    { cap: 'up-down', label: 'MOVE' },
+    { cap: 'rear', label: free ? 'WIDTH' : 'SIZE' },
+    { cap: 'front', label: free ? 'HEIGHT' : 'ANGLE' },
+    { cap: 'ok', label: 'RESIZE' },
+    { cap: 'back', label: 'DONE' },
+  ];
+}
 
 /* ---- Main Unified Editor --------------------------------------------------------- */
 
@@ -1538,9 +1557,7 @@ export function UnifiedEditor(props: {
         );
     }
   };
-  /** A version's name: a frame's first version is AS SHOT. */
-  const versionLabel = (index: number) =>
-    index === 0 && s().frame ? 'AS SHOT' : (s().versions?.[index]?.label ?? 'AS SHOT');
+  const versionLabel = (index: number) => versionName(s(), index);
   /** The versions, ◀▶ to choose one. */
   const versionRow = () => (
     <div
@@ -2008,7 +2025,7 @@ export function UnifiedEditor(props: {
                     top: `${topHudY()}px`,
                   }}
                 >
-                  <KeyHint glyph="A" label={s().slot || s().recipeName} />
+                  <KeyHint glyph="A" label={s().frame ? '' : s().slot || s().recipeName} />
                 </div>
                 <div
                   class="absolute right-[10px]"
@@ -2225,16 +2242,14 @@ export function UnifiedEditor(props: {
                             update({ ...s(), focus: { kind: 'raw', item: 'strip' } })
                           }
                           onClick={() =>
-                            update({
-                              ...s(),
-                              focus: { kind: 'raw', item: 'strip' },
-                              picker: { kind: 'frame-actions', at: 0 },
-                            })
+                            update(
+                              openFrameActions({ ...s(), focus: { kind: 'raw', item: 'strip' } }),
+                            )
                           }
                         >
                           <div class="flex min-w-0 grow flex-col gap-[2px]">
                             <span class="truncate text-[18px] leading-none font-semibold text-white">
-                              {`${frame().name} · ${versionLabel(s().activeVersion ?? 0)}`}
+                              {`${frame().name} · ${versionName(s(), s().activeVersion ?? 0)}`}
                             </span>
                             <span class="truncate text-[13px] leading-none text-white/60 tabular-nums">
                               {frame().info}
@@ -3109,6 +3124,14 @@ export function UnifiedEditor(props: {
                 shot={shotOf(s())}
                 set={(c) => update({ ...s(), shotCrop: c })}
               />
+              <div class="absolute inset-x-0 bottom-0">
+                <LegendBar
+                  legend={cropAdjustLegend(s())}
+                  send={(key) => {
+                    if (key === 'ok' || key === 'back') update(press(s(), key));
+                  }}
+                />
+              </div>
             </div>
           )}
         </Show>
@@ -3163,6 +3186,7 @@ export function UnifiedEditor(props: {
         <Show
           when={
             !s().wbShift.open &&
+            !s().cropAdjust &&
             !s().picker &&
             !s().keyboard &&
             !s().pad &&
@@ -3301,17 +3325,15 @@ export function UnifiedEditor(props: {
       {/* SETTING CONTROL: the camera's menu as a sheet over the editor */}
       <SettingControlSheet s={s()} update={update} flush={flush()} />
 
-      {/* Pickers (copy-source, open recipe, compare B, RAW option, setting list) */}
-      <Show when={s().picker}>
+      {/* Pickers (copy-source, open recipe, compare B, RAW option, setting list);
+          the frame's actions, SAVE TO and COPY FROM FRAME are sheets. */}
+      <Show when={besideRow(s())}>
         {(picker) => {
           const p = () => picker();
           const anchor = () => {
             const q = p();
             if (q.kind === 'copy') return `copy-${q.tool}`;
             if (q.kind === 'open-recipe') return 'open-recipe';
-            if (q.kind === 'save-to') return 'custom-saveto';
-            if (q.kind === 'copy-frame') return 'custom-copyframe';
-            if (q.kind === 'frame-actions') return 'raw-frame';
             if (q.kind === 'compare') return 'compare';
             if (q.kind === 'raw-option') return `raw-${q.index}`;
             if (q.kind === 'auto-update') return `${q.of}-auto`;
@@ -3345,16 +3367,6 @@ export function UnifiedEditor(props: {
               ).map((label) => ({ label }));
             if (q.kind === 'open-recipe')
               return stateSavedRecipes(untrack(s)).map((r) => ({ label: `${r.slot} ${r.name}` }));
-            if (q.kind === 'save-to')
-              return CUSTOM_SLOTS.map((slot) => ({
-                label: `${slot}  ${stateSavedRecipes(untrack(s)).find((r) => r.slot === slot)?.name ?? ''}`,
-              }));
-            if (q.kind === 'copy-frame')
-              return (untrack(s).copySources ?? []).map((c) => ({
-                label: `${c.name}  ${c.recipeName}`,
-              }));
-            if (q.kind === 'frame-actions')
-              return frameActions(untrack(s)).map((row) => ({ label: row.label, dim: row.dim }));
             if (q.kind === 'compare')
               return [{ label: 'SAVED' }, ...BASES.map((b) => ({ label: b.name }))];
             if (q.kind === 'raw-option')
@@ -3441,12 +3453,6 @@ export function UnifiedEditor(props: {
                         filmId: entry.id,
                         film: cloneFilm(entry.film),
                       });
-                    } else if (q.kind === 'save-to') {
-                      update(saveToCustomSlot(s(), CUSTOM_SLOTS[idx]));
-                    } else if (q.kind === 'copy-frame') {
-                      update(copyFromSource(s(), idx));
-                    } else if (q.kind === 'frame-actions') {
-                      update(runFrameAction(s(), frameActions(s())[idx]));
                     } else if (q.kind === 'compare') {
                       update({
                         ...s(),

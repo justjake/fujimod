@@ -1426,6 +1426,8 @@ export type FrameAction =
 export interface FrameActionRow {
   action: FrameAction;
   label: string;
+  /** At the row's right: how many frames the action reaches. */
+  detail?: string;
   dim: boolean;
 }
 
@@ -1438,9 +1440,8 @@ export function frameActions(s: UnifiedState): FrameActionRow[] {
     { action: { id: 'as-shot' }, label: 'BACK TO AS SHOT', dim: at === 0 },
     {
       action: { id: 'group' },
-      label: group
-        ? `COPY EDIT TO GROUP  ${group} FRAME${group === 1 ? '' : 'S'}`
-        : 'COPY EDIT TO GROUP',
+      label: 'COPY EDIT TO GROUP',
+      detail: group ? `${group} FRAME${group === 1 ? '' : 'S'}` : undefined,
       dim: !group,
     },
   ];
@@ -1453,6 +1454,15 @@ export function frameActions(s: UnifiedState): FrameActionRow[] {
       });
   });
   return rows;
+}
+
+/** The frame's actions, the focus on the first that has something to do;
+ * with nothing to do, none has it. */
+export function openFrameActions(s: UnifiedState): UnifiedState {
+  return {
+    ...s,
+    picker: { kind: 'frame-actions', at: frameActions(s).findIndex((r) => !r.dim) },
+  };
 }
 
 /** EDIT FROM: the version being edited takes another version's look. */
@@ -1673,6 +1683,9 @@ export interface UnifiedState {
   keyboard: Typing | null;
   switchModal: FilmSwitchModalState | null;
   reflectModal: { focus: number } | null;
+  /** APPLY C3? or SAVE TO C3?, asked before a custom setting changes the
+   * shot or is replaced; `at` is the answer in focus. */
+  ask?: CustomQuestion | null;
   /** The share code on screen, for the recipe or the film. */
   qr: 'recipe' | 'film' | null;
 
@@ -1744,6 +1757,39 @@ function withLook(
     recipeName: look.recipeName,
     slot: look.slot,
   };
+}
+
+export interface CustomQuestion {
+  kind: 'apply' | 'save';
+  slot: CustomSlot;
+  at: number;
+}
+
+/** The question's words and answers; the last answer, CANCEL, is the safe one. */
+export function customQuestion(s: UnifiedState, q: CustomQuestion) {
+  const shot = s.frame?.name ?? '';
+  const held = stateSavedRecipes(s).find((r) => r.slot === q.slot);
+  if (q.kind === 'apply')
+    return {
+      title: `APPLY ${q.slot}?`,
+      message: `${held?.name ?? ''}\nTO ${shot}`,
+      answers: [{ label: 'APPLY' }, { label: 'CANCEL' }],
+      safe: 1,
+    };
+  return {
+    title: `SAVE TO ${q.slot}?`,
+    message: held ? `REPLACES ${held.name}` : shot,
+    answers: [{ label: 'SAVE', destroys: Boolean(held) }, { label: 'CANCEL' }],
+    safe: 1,
+  };
+}
+
+/** A question's answer given: APPLY or SAVE acts, CANCEL leaves the shot as it was. */
+export function answerCustomQuestion(s: UnifiedState, at: number): UnifiedState {
+  const q = s.ask;
+  const closed = { ...s, ask: null };
+  if (!q || at !== 0) return closed;
+  return q.kind === 'apply' ? applyCustomSlot(closed, q.slot) : saveToCustomSlot(closed, q.slot);
 }
 
 /** The custom setting saved in a slot, applied to the shot. */
@@ -2649,6 +2695,18 @@ export function press(s: UnifiedState, key: CameraKey): UnifiedState {
     return s;
   }
 
+  /* APPLY C3? and SAVE TO C3?: BACK gives the safe answer. */
+  if (s.ask) {
+    const n = customQuestion(s, s.ask).answers.length;
+    if (key === 'up' || key === 'left' || key === 'dial-')
+      return { ...s, ask: { ...s.ask, at: Math.max(0, s.ask.at - 1) } };
+    if (key === 'down' || key === 'right' || key === 'dial+')
+      return { ...s, ask: { ...s.ask, at: Math.min(n - 1, s.ask.at + 1) } };
+    if (key === 'ok') return answerCustomQuestion(s, s.ask.at);
+    if (key === 'back') return answerCustomQuestion(s, customQuestion(s, s.ask).safe);
+    return s;
+  }
+
   /* Pickers. */
   if (s.picker) {
     const p = s.picker;
@@ -2680,6 +2738,16 @@ export function press(s: UnifiedState, key: CameraKey): UnifiedState {
                                   | ChoiceSetting
                                   | undefined
                               )?.choices.length ?? 0);
+    if (p.kind === 'frame-actions') {
+      /* Actions with nothing to do are dim and the focus passes over them. */
+      const by = pickerStep(1, 3, key, 1);
+      if (by !== undefined) {
+        const rows = frameActions(s);
+        let at = p.at + by - 1;
+        while (at >= 0 && at < rows.length && rows[at].dim) at += by - 1;
+        return at >= 0 && at < rows.length ? { ...s, picker: { ...p, at } } : s;
+      }
+    }
     const at = pickerStep(p.at, count, key, 1);
     if (at !== undefined) return { ...s, picker: { ...p, at } };
     if (key === 'back') return { ...s, picker: null };
@@ -2702,9 +2770,13 @@ export function press(s: UnifiedState, key: CameraKey): UnifiedState {
           film: cloneFilm(entry.film),
         };
       }
-      if (p.kind === 'save-to') return saveToCustomSlot(s, CUSTOM_SLOTS[p.at]);
+      if (p.kind === 'save-to')
+        return { ...s, picker: null, ask: { kind: 'save', slot: CUSTOM_SLOTS[p.at], at: 1 } };
       if (p.kind === 'copy-frame') return copyFromSource(s, p.at);
-      if (p.kind === 'frame-actions') return runFrameAction(s, frameActions(s)[p.at]);
+      if (p.kind === 'frame-actions') {
+        const row = frameActions(s)[p.at];
+        return row && !row.dim ? runFrameAction(s, row) : s;
+      }
       if (p.kind === 'compare') {
         return {
           ...s,
@@ -2922,7 +2994,7 @@ export function press(s: UnifiedState, key: CameraKey): UnifiedState {
     if (f.item === 'strip') {
       /* A shot opened from playback names itself here; its editor opens
          the edit's actions from the row. */
-      if (s.frame) return key === 'ok' ? { ...s, picker: { kind: 'frame-actions', at: 0 } } : s;
+      if (s.frame) return key === 'ok' ? openFrameActions(s) : s;
       if (key === 'ok') return { ...s, focus: { kind: 'raw', item: 'create' } };
       return switchRawFrame(s, s.crop + step);
     }
@@ -2976,7 +3048,10 @@ export function press(s: UnifiedState, key: CameraKey): UnifiedState {
         return { ...s, qr: 'recipe' };
       default:
         if (!s.versioned) return s;
-        if (isCustomSlot(f.item)) return applyCustomSlot(s, f.item);
+        if (isCustomSlot(f.item))
+          return stateSavedRecipes(s).some((r) => r.slot === f.item)
+            ? { ...s, ask: { kind: 'apply', slot: f.item, at: 1 } }
+            : s;
         if (f.item === 'saveto') {
           return {
             ...s,
