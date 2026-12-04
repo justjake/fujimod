@@ -420,6 +420,7 @@ impl Engines {
             let tracker = ram.code_tracker.clone();
             return Ok(Box::new(
                 fujimod_emulator_cpu_unicorn::worker::spawn_external_window_aprofile(
+                    core_index,
                     memory.shared(),
                     move |pins, pause| {
                         Ok(Box::new(
@@ -480,6 +481,7 @@ impl Engines {
                         let unreported_writes = !ram.all_code_writers_report;
                         return Ok(Box::new(
                             fujimod_emulator_cpu_unicorn::worker::spawn_external_window_aprofile_for_model(
+                                core_index,
                                 Model::CortexA7,
                                 memory.shared(),
                                 move |pins, pause| {
@@ -497,13 +499,17 @@ impl Engines {
                         ));
                     }
                     return Ok(Box::new(
-                        fujimod_emulator_cpu_unicorn::worker::spawn_mprofile_backend(move || {
-                            let cpu = fujimod_emulator_cpu_dynarmic::Core::new_with_code_tracker(
-                                model, tracker,
-                            )?;
-                            cpu.enable_parallel_ram(domain, sole_code_translator);
-                            Ok(Box::new(cpu))
-                        })?,
+                        fujimod_emulator_cpu_unicorn::worker::spawn_mprofile_backend(
+                            core_index,
+                            move || {
+                                let cpu =
+                                    fujimod_emulator_cpu_dynarmic::Core::new_with_code_tracker(
+                                        model, tracker,
+                                    )?;
+                                cpu.enable_parallel_ram(domain, sole_code_translator);
+                                Ok(Box::new(cpu))
+                            },
+                        )?,
                     ));
                 }
                 let tracker = ram.code_tracker.clone();
@@ -516,16 +522,20 @@ impl Engines {
                     // the M4 exists there, so both are built on one worker.
                     // The tracker is shared, so this stays a reporting writer.
                     return Ok(Box::new(
-                        fujimod_emulator_cpu_unicorn::worker::spawn_mprofile_backend(move || {
-                            let cpu = fujimod_emulator_cpu_dynarmic::Core::new_with_code_tracker(
-                                Model::CortexM4,
-                                tracker,
-                            )?;
-                            if unreported_writes {
-                                cpu.enable_unreported_writes();
-                            }
-                            Ok(Box::new(cpu))
-                        })?,
+                        fujimod_emulator_cpu_unicorn::worker::spawn_mprofile_backend(
+                            core_index,
+                            move || {
+                                let cpu =
+                                    fujimod_emulator_cpu_dynarmic::Core::new_with_code_tracker(
+                                        Model::CortexM4,
+                                        tracker,
+                                    )?;
+                                if unreported_writes {
+                                    cpu.enable_unreported_writes();
+                                }
+                                Ok(Box::new(cpu))
+                            },
+                        )?,
                     ));
                 }
                 let cpu =
@@ -560,6 +570,7 @@ impl Engines {
         if options.parallel_window_ticks.is_some() {
             return Ok(Box::new(
                 fujimod_emulator_cpu_unicorn::worker::spawn_window_aprofile(
+                    core_index,
                     translation_cache_size_bytes,
                     memory.shared(),
                     ram.code_tracker.clone(),
@@ -572,12 +583,14 @@ impl Engines {
             match model {
                 Model::CortexM4 => {
                     return Ok(Box::new(worker::spawn_mprofile(
+                        core_index,
                         translation_cache_size_bytes,
                         true,
                     )?));
                 }
                 Model::ArmV8A => {
                     return Ok(Box::new(worker::spawn_aprofile(
+                        core_index,
                         translation_cache_size_bytes,
                         memory.shared(),
                     )?));
