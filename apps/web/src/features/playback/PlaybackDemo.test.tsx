@@ -166,12 +166,12 @@ test('Q opens the editor on THIS FRAME in the editor’s own theme; PLAY keeps i
   const frameRow = () => host.querySelector('[data-anchor="raw-frame"]')?.textContent ?? '';
 
   try {
-    // Q on 100-0378 opens the editor on THIS FRAME, in BLACK beside FUJI DARK
+    // Q on 100-0378 opens the editor on THIS FRAME, in BLACK beside playback's BLACK
     press('q');
     const edHost = host.querySelector('.pb-editor-host');
-    expect(edHost?.className).not.toContain('theme-fuji');
+    expect(edHost?.className).not.toContain('k-theme-playback');
     expect(edHost?.querySelector('.k-theme-black')).toBeTruthy();
-    expect(host.querySelector('.pb-screen')?.className).toContain('k-theme-playback-fuji');
+    expect(host.querySelector('.pb-screen')?.className).toContain('k-theme-playback-black');
     expect(frameRow()).toContain('100-0378 · AS SHOT');
     for (const row of [
       'THIS FRAME AND VARIANTS',
@@ -186,9 +186,9 @@ test('Q opens the editor on THIS FRAME in the editor’s own theme; PLAY keeps i
     expect(host.querySelector('.pb-ed-verbar')).toBeNull();
     expect(host.querySelector('[data-anchor="setting-exposure"]')).toBeTruthy();
 
-    // GLASS beside PLAYBACK GLASS
+    // The GLASS style draws the editor in GLASS too
     const glassBtn = [...host.querySelectorAll<HTMLButtonElement>('.pb-opts button')].find(
-      (b) => b.textContent === 'Glass',
+      (b) => b.textContent === 'GLASS',
     );
     glassBtn?.click();
     flush();
@@ -407,7 +407,7 @@ test('Add to group (ingroup) mode creates EDIT stack on standalone still, append
   expect(engine.st.view).toBe('qpage');
   engine.press('fr');
   expect(engine.st.view).toBe('actions');
-  // Navigate down to GO TO ORIGINAL (RATING=0, PROTECT=1, RAW CONVERSION=2, GO TO ORIGINAL=3)
+  // Navigate down to GO TO ORIGINAL (RATING=0, PROTECT=1, EDIT=2, GO TO ORIGINAL=3)
   engine.press('down');
   engine.press('down');
   engine.press('down');

@@ -108,9 +108,8 @@ const LAYOUT_OPTIONS: readonly { readonly v: LayoutMode; readonly label: string 
 
 /** The theme names a URL's ?theme= may use besides the theme ids. */
 const THEME_ALIASES: Readonly<Record<string, PlaybackThemeId>> = {
-  fuji: 'playback-fuji',
-  default: 'playback',
-  focal: 'playback',
+  black: 'playback-black',
+  embossed: 'playback-embossed',
   glass: 'playback-glass',
 };
 
@@ -120,8 +119,8 @@ const urlTheme = (name: string): PlaybackThemeId | undefined =>
 /** The editor takes the editor's own look: its theme beside each playback
  * theme, in PLAY COLOR. */
 const EDITOR_THEMES: Readonly<Record<PlaybackThemeId, EditorThemeId>> = {
-  playback: 'embossed',
-  'playback-fuji': 'black',
+  'playback-embossed': 'embossed',
+  'playback-black': 'black',
   'playback-glass': 'glass',
 };
 
@@ -1150,7 +1149,7 @@ export function PlaybackDemo() {
         tourCleanup = restoreStart;
         scrollToScene('iv', 'Scrolling to the 8-frame sunset interval stack…');
         key(950, 'ok', 'Press MENU/OK on any stack or photo for Playback Actions.');
-        key(1700, 'down', 'Step down through Protect, RAW Conversion, and Load Recipe…');
+        key(1700, 'down', 'Step down through Protect, Edit, and Load Recipe…');
         key(550, 'down');
         key(550, 'down');
         key(1400, 'ok', 'Open LOAD RECIPE TO SHOOT to save Velvia Sunset to any C1–C7 slot.');
@@ -1334,32 +1333,32 @@ export function PlaybackDemo() {
         });
         step(2100, () => {
           engine.setOption('hudStyle', prevHud);
-          setTourCaption('Custom Settings Editor — Fuji dark theme.');
-          engine.setOption('theme', 'playback-fuji');
+          setTourCaption('Custom Settings Editor — BLACK.');
+          engine.setOption('theme', 'playback-black');
           pressKey('q', true, true);
         });
         step(2300, () => {
-          setTourCaption('Custom Settings Editor — Focal theme.');
-          engine.setOption('theme', 'playback');
+          setTourCaption('Custom Settings Editor — EMBOSSED.');
+          engine.setOption('theme', 'playback-embossed');
         });
         step(2300, () => {
-          setTourCaption('Custom Settings Editor — Glass theme (OpenVG alpha + hairlines).');
+          setTourCaption('Custom Settings Editor — GLASS.');
           engine.setOption('theme', 'playback-glass');
         });
         step(2400, () => {
           closeEditor();
         });
         step(1000, () => {
-          setTourCaption('Library grid — Fuji dark theme.');
-          engine.setOption('theme', 'playback-fuji');
+          setTourCaption('Library grid — BLACK.');
+          engine.setOption('theme', 'playback-black');
           pressKey('rl', true, true);
         });
         step(2300, () => {
-          setTourCaption('Library grid — Focal theme.');
-          engine.setOption('theme', 'playback');
+          setTourCaption('Library grid — EMBOSSED.');
+          engine.setOption('theme', 'playback-embossed');
         });
         step(2300, () => {
-          setTourCaption('Library grid — Glass theme.');
+          setTourCaption('Library grid — GLASS.');
           engine.setOption('theme', 'playback-glass');
         });
         step(2500, () => {

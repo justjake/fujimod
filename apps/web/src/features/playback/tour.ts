@@ -210,9 +210,9 @@ export const TOUR_STEPS: readonly TourStep[] = [
     id: 'styles',
     title: 'Themes & HUD',
     prompt: () =>
-      'Try Fuji dark, Focal, and Glass themes below — they style both Playback and the Custom Settings Editor.',
+      'Try the BLACK, EMBOSSED and GLASS styles below — they style both Playback and the Custom Settings Editor.',
     targets: () => [],
-    done: (s) => s.options.theme !== 'playback-fuji' || s.options.hudStyle !== 'soft',
+    done: (s) => s.options.theme !== 'playback-black' || s.options.hudStyle !== 'soft',
   },
 ];
 
