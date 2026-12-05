@@ -1,4 +1,7 @@
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 const PROFILE_GENERATE: &str = "FUJIMOD_UNICORN_GCC_PROFILE_GENERATE";
 const PROFILE_USE: &str = "FUJIMOD_UNICORN_GCC_PROFILE_USE";
@@ -118,7 +121,21 @@ fn main() {
 
     let target_env = std::env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
     let use_legacy_archive = target_env != "msvc";
-    let mut config = cmake::Config::new(&source);
+    let staged = PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("unicorn-source");
+    let status = Command::new(std::env::var_os("CMAKE").unwrap_or_else(|| "cmake".into()))
+        .arg(format!("-DSOURCE_DIR={}", source.display()))
+        .arg(format!("-DOUTPUT_DIR={}", staged.display()))
+        .args(["-P", "../stage-source.cmake"])
+        .status()
+        .expect("stage the pinned Unicorn source");
+    assert!(
+        status.success(),
+        "could not stage the pinned Unicorn source"
+    );
+    println!("cargo:rerun-if-changed=../stage-source.cmake");
+    println!("cargo:rerun-if-changed=../patches/translated-code-backing.patch");
+
+    let mut config = cmake::Config::new(&staged);
     config
         // A compiler-path change makes CMake discard its cache and rerun
         // configuration without our -D options. Start fresh so the selected
