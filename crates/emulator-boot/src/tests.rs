@@ -615,6 +615,7 @@ fn shipped_preparation_opens_the_same_board_as_selected_files() {
                 sd_card_transfer_ticks: None,
                 card_layout: None,
                 card_initialization_fault: None,
+                data_cache_checked: Vec::new(),
             },
             Mode::Strict,
         )
@@ -663,6 +664,7 @@ fn restart_payload_reconstructs_the_rom_board_after_wake() {
             sd_card_transfer_ticks: None,
             card_layout: None,
             card_initialization_fault: None,
+            data_cache_checked: Vec::new(),
         },
         Mode::Strict,
     )

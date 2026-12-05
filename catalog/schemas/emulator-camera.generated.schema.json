@@ -132,6 +132,29 @@
       ],
       "type": "object"
     },
+    "DataCacheRange": {
+      "additionalProperties": false,
+      "description": "A physical RAM range: `size` bytes from `address`.",
+      "properties": {
+        "address": {
+          "description": "First byte of the range.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "size": {
+          "description": "Length in bytes; at least one.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "address",
+        "size"
+      ],
+      "type": "object"
+    },
     "ExecutionPolicyName": {
       "description": "A CPU execution policy.",
       "oneOf": [
@@ -313,6 +336,13 @@
         }
       ],
       "description": "The card in the CFexpress Type B slot, on a body that has one."
+    },
+    "data_cache_checked": {
+      "description": "Physical RAM ranges whose accesses the processors' data-cache model\nfollows, so a stale or dirty line exposed through the uncached alias of\nthat memory is refused. Omitted, nothing is checked (every load and\nstore of a checked range takes a slow path). A checked camera runs the\nUnicorn CPU backend, boots without the boot cache, and is EXR II only.",
+      "items": {
+        "$ref": "#/$defs/DataCacheRange"
+      },
+      "type": "array"
     },
     "date": {
       "description": "The camera clock at power-on, `YYYY-MM-DDTHH:MM:SS` local time.",

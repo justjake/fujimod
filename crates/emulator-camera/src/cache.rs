@@ -465,6 +465,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_checked_run_never_selects_dynarmic_for_the_exact_policy() {
+        let library = Library::without_directory().unwrap();
+        let mut request = Request::new("x70", crate::FirmwareChoice::Named("x70-110".into()));
+        let backend = |request: &Request| {
+            fujimod_emulator_boot::cpu_backend(&crate::plan(&library, request).unwrap().resolved)
+        };
+        // Exact runs prefer Dynarmic where the host has it; the check needs
+        // the Unicorn data-cache model.
+        request.data_cache_checked = vec![(0x39_0000, 0x60_0000)];
+        assert_eq!(backend(&request), RunCpuBackend::Unicorn);
+    }
+
+    #[test]
     fn boot_cache_slots_distinguish_cpu_backends() {
         let state = StateDir::at("state");
         let library = Library::without_directory().unwrap();
