@@ -48,7 +48,9 @@ Run flags: --seconds N (guest time), --wall-seconds N (host time), --instruction
 --mod MANIFEST...,\n\
 --patch FILE, --stub NAME@ADDR=VALUE..., --discovery, --cpu-backend unicorn|dynarmic, and for XP5\n\
 --manifest FILE, --watch-pcs ADDR[,ADDR...], --watch-writes ADDR:LEN[,...], --dump ADDR:LEN[;...],\n\
---hash ADDR:LEN[;...].\n\
+--hash ADDR:LEN[;...], --handover-cache DIR [--handover-cache-max BYTES] (an XP5 Hypervisor start\n\
+that enters at EL3 saves the board its EL3 stages reach on Unicorn and reuses it when this\n\
+executable and every input match; 4 GiB by default).\n\
 --gui opens the desktop window connected to the session.\n\
 boot prints a JSON report; it exits 0 at REC (EXR II, XP5) or at the end of the run, 2 at a stopped\n\
 frontier.\n\n\
@@ -149,6 +151,11 @@ struct RunFlags {
     dump: Option<String>,
     hash: Option<String>,
     cpu_backend: Option<String>,
+    /// `--handover-cache`: where a Hypervisor start above EL1 saves and reuses the board its
+    /// EL3 stages reach on Unicorn. Off when absent.
+    handover_cache: Option<String>,
+    /// `--handover-cache-max`: the bound on that directory's saves, in bytes.
+    handover_cache_max: Option<u64>,
     /// `--picture`: the camera's picture, in place of the description's.
     picture: Option<String>,
     /// `--picture-ev`: the picture's brightness in stops, in place of the description's.
@@ -172,7 +179,7 @@ enum Command {
 }
 
 /// Flags that take a value; `--gui` and `--discovery` are switches.
-const VALUED: [&str; 27] = [
+const VALUED: [&str; 29] = [
     "--camera",
     "--actions",
     "--picture",
@@ -200,6 +207,8 @@ const VALUED: [&str; 27] = [
     "--dump",
     "--hash",
     "--cpu-backend",
+    "--handover-cache",
+    "--handover-cache-max",
 ];
 
 fn parse_command(args: impl Iterator<Item = OsString>) -> Result<Option<Command>, String> {
@@ -343,6 +352,11 @@ fn parse_command(args: impl Iterator<Item = OsString>) -> Result<Option<Command>
     run.dump = take("--dump");
     run.hash = take("--hash");
     run.cpu_backend = take("--cpu-backend");
+    run.handover_cache = take("--handover-cache");
+    run.handover_cache_max = number("--handover-cache-max", take("--handover-cache-max"))?;
+    if run.handover_cache_max.is_some() && run.handover_cache.is_none() {
+        return Err("--handover-cache-max requires --handover-cache".into());
+    }
     let arguments = Arguments {
         camera,
         actions,
@@ -1037,6 +1051,24 @@ fn run_exr2(mut boot_options: Boot) -> Result<Outcome, String> {
     })
 }
 
+/// The handover cache `--handover-cache` names, keyed by this executable's own bytes.
+fn handover_cache(
+    boot_options: &Boot,
+    run_options: &RunFlags,
+) -> Result<Option<xp5::HandoverCache>, String> {
+    let Some(directory) = boot_options.path(&run_options.handover_cache) else {
+        return Ok(None);
+    };
+    let executable = std::env::current_exe().map_err(|error| error.to_string())?;
+    let native = xp5::NativeIdentity::executable_file(&executable)?;
+    xp5::HandoverCache::new(
+        directory,
+        run_options.handover_cache_max.unwrap_or(4 << 30),
+        native,
+    )
+    .map(Some)
+}
+
 fn run_xp5(boot_options: Boot) -> Result<Outcome, String> {
     let run_options = boot_options.run.clone();
     boot_options.refuse_run(
@@ -1099,6 +1131,7 @@ fn run_xp5(boot_options: Boot) -> Result<Outcome, String> {
         seconds: Boot::duration(run_options.seconds, "seconds")?,
         instruction_limit: run_options.instruction_limit,
         wall_seconds: Boot::duration(run_options.wall_seconds, "wall_seconds")?,
+        handover_cache: handover_cache(&boot_options, &run_options)?,
         status_every: Boot::duration(run_options.status_every, "status_every")?
             .unwrap_or(Duration::from_secs(5)),
         execution_policy,
@@ -1623,6 +1656,32 @@ mod tests {
         );
         assert_eq!(boot.run.mods, ["a", "b"]);
         assert!(boot.run.discovery);
+        // The handover cache is off unless named, and its bound needs a directory.
+        assert_eq!(boot.run.handover_cache, None);
+        let cached = arguments(
+            parse_command(args(&[
+                "boot",
+                "--camera",
+                "a.json",
+                "--handover-cache",
+                "saves",
+                "--handover-cache-max",
+                "1048576",
+            ]))
+            .unwrap(),
+        );
+        assert_eq!(cached.run.handover_cache.as_deref(), Some("saves"));
+        assert_eq!(cached.run.handover_cache_max, Some(1 << 20));
+        assert!(
+            parse_command(args(&[
+                "boot",
+                "--camera",
+                "a.json",
+                "--handover-cache-max",
+                "1048576",
+            ]))
+            .is_err()
+        );
         assert!(parse_command(args(&["boot", "--camera", "a", "--seconds", "-1"])).is_err());
         assert!(parse_command(args(&["boot", "--camera", "a", "--trace-limit", "3"])).is_err());
         assert!(

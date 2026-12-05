@@ -3,6 +3,12 @@ use super::*;
 const MAGIC: &[u8; 8] = b"FMHVF002";
 const FIXED_LENGTH: usize = 8 + 35 * 8 + 32 * 16 + SYSTEM.len() * 10 + 2 + 40;
 const MODEL_LIMIT: usize = 4096;
+/// MIDR_EL1, read to identify the source core.
+const MIDR: u16 = 0xc000;
+/// AFSR0_EL1, AFSR1_EL1 and AMAIR_EL1: registers this engine restores that the
+/// portable form does not carry, because a Cortex-A53 implements them as RES0.
+const A53_RES0: [u16; 3] = [0xc288, 0xc289, 0xc518];
+
 impl Registers {
     pub fn export(&self) -> Result<Vec<u8>, String> {
         if self
@@ -110,18 +116,36 @@ impl Registers {
         core[ffi::FPSR as usize] = u64::from(state.fpsr());
         core[ffi::PSTATE as usize] = pstate;
         let selected = if pstate & 1 != 0 { 0xe208 } else { 0xc208 };
+        let midr = state.system_register(MIDR).unwrap_or(0);
+        let cortex_a53 = midr >> 24 == 0x41 && (midr >> 4) & 0xfff == 0xd03;
         let system = SYSTEM
             .iter()
             .map(|&id| {
                 let value = if id == selected {
-                    state.sp()
+                    Some(state.sp())
                 } else {
-                    state.system_register(id).unwrap_or(0)
+                    state.system_register(id).or_else(|| {
+                        // A Cortex-A53 implements these as RES0 (Cortex-A53
+                        // TRM, AArch64 register summary), so zero is the
+                        // source core's value, not a guess.
+                        (cortex_a53 && A53_RES0.contains(&id)).then_some(0)
+                    })
                 };
-                (id, value)
+                value.map(|value| (id, value)).ok_or_else(|| {
+                    if A53_RES0.contains(&id) {
+                        format!(
+                            "portable ARMv8-A snapshot lacks {id:#x}, RES0 only on a \
+                             Cortex-A53, and its MIDR is {midr:#x}"
+                        )
+                    } else {
+                        format!("portable ARMv8-A snapshot lacks system register {id:#x}")
+                    }
+                })
             })
-            .collect();
-        let (irq, fiq) = state.interrupt_pins().unwrap_or((false, false));
+            .collect::<Result<_, String>>()?;
+        let (irq, fiq) = state
+            .interrupt_pins()
+            .ok_or("portable ARMv8-A snapshot lacks its interrupt pin levels")?;
         let mut none = b"FJEXCL01".to_vec();
         none.resize(40, 0);
         let saved = Self {
@@ -293,5 +317,40 @@ mod tests {
         // Above EL1, or with single-step state, the core does not install.
         assert!(Registers::import(&portable(0x3cd, None)).is_err());
         assert!(Registers::import(&portable(0x3c5 | 1 << 21, None)).is_err());
+    }
+
+    fn edited(edit: impl FnOnce(&mut serde_json::Value)) -> Vec<u8> {
+        let bytes = portable(0x3c5, None);
+        let magic = fujimod_emulator_cpu::arm64::checkpoint::PORTABLE_MAGIC.len();
+        let mut value: serde_json::Value = serde_json::from_slice(&bytes[magic..]).unwrap();
+        edit(&mut value["state"]);
+        let mut bytes = bytes[..magic].to_vec();
+        bytes.extend(serde_json::to_vec(&value).unwrap());
+        bytes
+    }
+
+    #[test]
+    fn a_portable_core_never_fills_unknown_state_with_zero() {
+        // Every register HVF restores is carried, except the three a Cortex-A53
+        // implements as RES0; nothing else may be invented.
+        use fujimod_emulator_cpu::arm64::checkpoint::SYSTEM as PORTABLE_SYSTEM;
+        for id in SYSTEM {
+            assert!(
+                PORTABLE_SYSTEM.contains(id) || A53_RES0.contains(id),
+                "{id:#x} is neither carried nor RES0"
+            );
+        }
+        // Unknown interrupt pin levels refuse instead of reading as low.
+        let error = Registers::import(&edited(|state| {
+            state.as_object_mut().unwrap().remove("interrupt_pins");
+        }))
+        .err()
+        .unwrap();
+        assert!(error.contains("interrupt"), "{error}");
+        // The RES0 registers are zero only for a Cortex-A53; another core refuses.
+        let error = Registers::import(&edited(|state| state["midr"] = 0x410f_d070u32.into()))
+            .err()
+            .unwrap();
+        assert!(error.contains("Cortex-A53"), "{error}");
     }
 }

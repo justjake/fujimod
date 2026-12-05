@@ -761,6 +761,7 @@ pub(crate) fn open_from(
     loader_cards: &[super::loader_card::LoaderCard],
     profile: Option<&super::profile::Placed>,
     flash_seeds: &[(u64, std::path::PathBuf)],
+    handover: Option<super::Handover>,
 ) -> Result<Opened, String> {
     let mask_rom = rom.is_some_and(|start| matches!(start.entry, Entry::MaskRom(_)));
     let rom_state;
@@ -893,6 +894,15 @@ pub(crate) fn open_from(
                     // with an SGI, so the reset stage's worker loop has a core to run on.
                     start.released = true;
                     primary = false;
+                }
+            }
+            if handover == Some(super::Handover::Target) {
+                // The Hypervisor engine holds EL0/EL1 only. The core's real state arrives
+                // from the Unicorn session before this board runs.
+                for (register, value) in &mut start.registers {
+                    if *register == Register::Pstate {
+                        *value = rom_start::HANDOVER_PLACEHOLDER_PSTATE;
+                    }
                 }
             }
             start.registers.extend(affinity.map(|v| (mpidr, v)));
@@ -1378,6 +1388,8 @@ pub(crate) fn open_from(
         aprofile,
         images,
         scene,
+        windows_as: (handover == Some(super::Handover::Source))
+            .then_some(fujimod_catalog_configuration::RunEngine::Hypervisor),
     })?;
     session.board.set_report_tick_rate(ticks_per_second);
     if let Some((options, names)) = panel {

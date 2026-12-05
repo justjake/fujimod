@@ -155,7 +155,11 @@ pub struct Run {
     /// Optional additional instructions across all processors.
     pub instruction_limit: Option<u64>,
     /// Stop after this much host time, whatever the guest budgets have reached.
+    /// A start that hands over from Unicorn counts its EL3 stages against it.
     pub wall_seconds: Option<Duration>,
+    /// Save and reuse the board a Hypervisor start reaches after its EL3 stages.
+    /// `None` runs those stages every time.
+    pub handover_cache: Option<super::HandoverCache>,
     pub status_every: Duration,
     pub execution_policy: ExecutionPolicy,
     /// Directory for the run's records (display frames, board state, dumps).
@@ -203,6 +207,7 @@ impl Run {
             seconds: None,
             instruction_limit: None,
             wall_seconds: None,
+            handover_cache: None,
             status_every: Duration::from_secs(30),
             execution_policy,
             output,
@@ -320,10 +325,12 @@ impl RunHost {
             seconds: limit,
             instruction_limit,
             wall_seconds,
+            handover_cache,
             status_every,
             execution_policy: policy,
             output: run_directory,
         } = run;
+        let deadline = wall_seconds.and_then(|wall| wall_start.checked_add(wall));
         let mode = if discovery {
             fujimod_emulator::board::bus::Mode::Discovery
         } else {
@@ -409,6 +416,7 @@ impl RunHost {
             quantum: quantum_override.or_else(|| interactive_quantum(policy)),
             camera_settings,
             flash_seeds: flash_image.into_iter().map(|path| (0, path)).collect(),
+            handover: None,
         };
         let snapshot = load_snapshot
             .as_deref()
@@ -426,13 +434,24 @@ impl RunHost {
         {
             configuration.override_cpu_backend(snapshot.cpu_backend()?)?;
         }
+        // A Hypervisor start that enters at EL3 runs those stages on Unicorn first.
+        let (camera, origin) = if snapshot.is_none() && super::handover::needed(&configuration) {
+            let (camera, origin) =
+                super::handover::open(&configuration, request, deadline, handover_cache.as_ref())?;
+            (camera, Some(origin))
+        } else {
+            (
+                crate::open(configuration.clone(), crate::StartupInputs::Xp5(request))?,
+                None,
+            )
+        };
         let crate::Camera {
             mut session,
             ticks_per_second,
             quantum,
             xp5: Some(facts),
             ..
-        } = crate::open(configuration.clone(), crate::StartupInputs::Xp5(request))?
+        } = camera
         else {
             return Err("XP5 startup returned another processor generation".into());
         };
@@ -495,7 +514,10 @@ impl RunHost {
         for (address, value) in untimed_pokes {
             poke_word(&session.board, address, value)?;
         }
-        let start = session.board.now();
+        // A handed-over run counts its guest time and budgets from power-on.
+        let start = origin
+            .as_ref()
+            .map_or_else(|| session.board.now(), |(tick, _)| *tick);
         let mut phase = super::phase::PhaseRecorder::open(
             &run_directory,
             wall_start,
@@ -557,9 +579,22 @@ impl RunHost {
         let signal = interrupted.clone();
         ctrlc::set_handler(move || signal.store(true, Ordering::Release))
             .map_err(|error| error.to_string())?;
-        let limits =
-            crate::host::Limits::new(&session, instruction_limit, limit, ticks_per_second)?
-                .with_wall(wall_seconds);
+        let limits = match &origin {
+            // A handed-over run's host deadline counts from the start of the
+            // run, its EL3 stages included.
+            Some((tick, counts)) => crate::host::Limits {
+                wall: deadline,
+                ..crate::host::Limits::from_boundary(
+                    *tick,
+                    counts,
+                    instruction_limit,
+                    limit,
+                    ticks_per_second,
+                )?
+            },
+            None => crate::host::Limits::new(&session, instruction_limit, limit, ticks_per_second)?
+                .with_wall(wall_seconds),
+        };
         let rec_observer = (!discovery && configuration.reference.rec_readiness.is_some())
             .then(crate::xp5_rec::Observer::default);
         eprintln!(
