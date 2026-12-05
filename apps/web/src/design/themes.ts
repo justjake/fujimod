@@ -8,12 +8,15 @@ export type ThemeId =
   | 'black'
   | 'high-contrast'
   | 'glass'
-  | 'playback'
-  | 'playback-fuji'
+  | 'playback-embossed'
+  | 'playback-black'
   | 'playback-glass';
 
 /** The themes playback's screens are drawn in. */
-export type PlaybackThemeId = Extract<ThemeId, 'playback' | 'playback-fuji' | 'playback-glass'>;
+export type PlaybackThemeId = Extract<
+  ThemeId,
+  'playback-embossed' | 'playback-black' | 'playback-glass'
+>;
 
 /** The themes the editor's theme switch offers. */
 export type EditorThemeId = Exclude<ThemeId, PlaybackThemeId>;
@@ -91,9 +94,10 @@ export const PLAYBACK_TYPEFACE =
   "'Roboto Condensed', 'Arial Narrow', 'Inter Variable', system-ui, sans-serif";
 
 /* Playback's three looks, read by playback.css from a .pb-screen. Its focus
-   is a red bar (3.5 to 4px) on a gray row, drawn over the camera's own
-   plates: the default theme is those plates, FUJI DARK is black with thin
-   hairlines, and GLASS is alpha over the photo with specular edges. */
+   is a red bar (3.5 to 4px) on a lighter row: EMBOSSED raises each row as a
+   plate, as the camera's menus do, BLACK is black with thin hairlines, and
+   GLASS is alpha over the photo with specular edges. PLAYBACK_KIT holds what
+   they share. */
 const PLAYBACK_KIT = {
   screen: '#000',
   page: '#1b1b1b',
@@ -131,6 +135,9 @@ const PLAYBACK_KIT = {
   'section-line': '#2c2c2c',
   'section-ink': '#a0a0a0',
   'row-line': '#2c2c2c',
+  /* A menu row's own plate. */
+  row: 'transparent',
+  'row-edge': 'none',
   'focus-plate': '#3c3c3c',
   'focus-plate-edge': 'none',
   stripe: '4px',
@@ -166,7 +173,32 @@ const PLAYBACK_KIT = {
   'hist-ov-box-edge': 'none',
 };
 
-const PLAYBACK_FUJI_KIT = {
+/* The camera's menu: a flat title band, rows raised as plates (a light line
+   at the top, a dark one at the bottom) and the focused row a lighter plate,
+   with EMBOSSED's measured values. */
+const PLAYBACK_EMBOSSED_KIT = {
+  ...PLAYBACK_KIT,
+  page: '#080808',
+  title: '#1e1e20',
+  'title-rule': 'none',
+  'title-ink': '#b4b4b4',
+  section: '#080808',
+  'section-line': 'transparent',
+  'section-ink': '#9a9a9a',
+  'row-line': '#000',
+  row: '#161616',
+  'row-edge': 'inset 0 1px 0 #282828, inset 0 -2px 0 #000',
+  'focus-plate': '#3a3a3c',
+  'focus-plate-edge': 'inset 0 1px 0 #4a4a4c, inset 0 -2px 0 #000',
+  key: 'linear-gradient(#4a4a4a, #333)',
+  'key-ink': '#eee',
+  'key-line': '0',
+  'key-edge':
+    'inset 0 1px 0 rgb(255 255 255 / 0.22), inset 0 -1px 0 rgb(0 0 0 / 0.7), 0 1px 2px rgb(0 0 0 / 0.8)',
+  'key-radius': '3px',
+};
+
+const PLAYBACK_BLACK_KIT = {
   ...PLAYBACK_KIT,
   screen: '#000',
   page: '#000',
@@ -627,9 +659,9 @@ export const THEMES: Record<ThemeId, Theme> = {
     /* Drawn from its three dials: glassEditor. */
     editor: '',
   },
-  playback: {
-    id: 'playback',
-    name: 'Focal',
+  'playback-embossed': {
+    id: 'playback-embossed',
+    name: 'EMBOSSED',
     rowFocus: 'stripe',
     places: 'rail',
     overPicture: 'shadow',
@@ -637,12 +669,12 @@ export const THEMES: Record<ThemeId, Theme> = {
     square: false,
     accent: '#d0101e',
     typeface: PLAYBACK_TYPEFACE,
-    kit: PLAYBACK_KIT,
+    kit: PLAYBACK_EMBOSSED_KIT,
     editor: '',
   },
-  'playback-fuji': {
-    id: 'playback-fuji',
-    name: 'Fuji dark',
+  'playback-black': {
+    id: 'playback-black',
+    name: 'BLACK',
     rowFocus: 'stripe',
     places: 'rail',
     overPicture: 'shadow',
@@ -650,12 +682,12 @@ export const THEMES: Record<ThemeId, Theme> = {
     square: false,
     accent: '#e01520',
     typeface: PLAYBACK_TYPEFACE,
-    kit: PLAYBACK_FUJI_KIT,
+    kit: PLAYBACK_BLACK_KIT,
     editor: '',
   },
   'playback-glass': {
     id: 'playback-glass',
-    name: 'Glass',
+    name: 'GLASS',
     rowFocus: 'stripe',
     places: 'rail',
     overPicture: 'shadow',
@@ -672,8 +704,8 @@ export const THEME_ORDER: EditorThemeId[] = ['embossed', 'black', 'high-contrast
 
 /** The themes of playback's Display card, in its order. */
 export const PLAYBACK_THEME_ORDER: PlaybackThemeId[] = [
-  'playback-fuji',
-  'playback',
+  'playback-black',
+  'playback-embossed',
   'playback-glass',
 ];
 

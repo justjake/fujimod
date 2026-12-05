@@ -2,7 +2,7 @@
 
 The playback demo (`src/features/playback/`) and the custom settings editor
 (`src/docs/design/custom-settings-editor/`) become one prototype: playback is
-home, and RAW CONVERSION on a frame opens the editor on that frame. Both
+home, and EDIT on a frame opens the editor on that frame. Both
 follow the [interface guidelines](HIG.md); this is how the one kit under them
 is built and the order the work goes in. Neither prototype is the precedent;
 where they differ, the choice below takes the better of the two.

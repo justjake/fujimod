@@ -673,7 +673,7 @@ export class PlaybackEngine {
 
   reset(): void {
     this.stopMovie();
-    this.OPT.theme = 'playback-fuji';
+    this.OPT.theme = 'playback-black';
     this.OPT.layout = 'tabs';
     this.OPT.railHide = false;
     this.OPT.hudStyle = 'soft';
@@ -2164,7 +2164,7 @@ export class PlaybackEngine {
         { label: 'RATING', value: rateVal, cls: rates.length > 1 ? 'muted' : '', a: 'rate' },
         { label: 'PROTECT', value: prot ? 'ON' : 'OFF', a: 'protect', noChev: nc },
         {
-          label: 'RAW CONVERSION',
+          label: 'EDIT',
           value: hasRaw ? key.recipe : 'NO RAW',
           cls: hasRaw ? '' : 'muted',
           a: 'raw',
@@ -2200,7 +2200,7 @@ export class PlaybackEngine {
       { label: 'RATE GROUP', value: rateVal, cls: rates.length > 1 ? 'muted' : '', a: 'rate' },
       { label: 'PROTECT GROUP', value: prot ? 'ON' : 'OFF', a: 'protect', noChev: nc },
       {
-        label: 'RAW CONVERT ALL',
+        label: 'EDIT ALL',
         value: hasRaw ? key.recipe : 'NO RAW',
         cls: hasRaw ? '' : 'muted',
         a: 'raw',
@@ -2257,7 +2257,7 @@ export class PlaybackEngine {
           ]
         : [
             {
-              label: 'RAW CONVERSION',
+              label: 'EDIT',
               value: canRaw ? p.recipe : 'NO RAW',
               cls: canRaw ? '' : 'muted',
               a: 'raw',
