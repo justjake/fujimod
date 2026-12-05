@@ -286,6 +286,12 @@
               "minimum": 0,
               "type": "integer"
             },
+            "ui_mode_bytes": {
+              "description": "Width in bytes of the mode value at `ui_address` (1, 2 or 4); the word\nread there is masked to it, since a narrow mode shares its word with\nother state. Absent means 4.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
             "unlink": {
               "format": "uint32",
               "minimum": 0,

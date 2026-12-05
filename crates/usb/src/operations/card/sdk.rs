@@ -559,7 +559,8 @@ pub(super) async fn prepare<'a, 'p>(mut host: Host<'a>, p: &'p StockSdk) -> Resu
         "Invalid directory layout",
     )?;
     require(
-        host.word(p.ui_address).await? == p.normal_ui,
+        matches!(p.ui_mode_bytes, 1 | 2 | 4)
+            && host.word(p.ui_address).await? & p.ui_mode_mask() == p.normal_ui,
         "Card access requires normal REC",
     )?;
     require(

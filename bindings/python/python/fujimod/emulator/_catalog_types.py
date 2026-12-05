@@ -4470,6 +4470,7 @@ class MechanismVariant1(TypedDict, total=False):
     table_bytes: Required[int]
     table_sha256: Required[str]
     ui_address: Required[int]
+    ui_mode_bytes: NotRequired[int]
     unlink: Required[int]
     value: Required[int]
     write: Required[int]
