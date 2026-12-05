@@ -29,6 +29,21 @@ struct Header<S, D, E> {
 fn polling_enabled() -> bool {
     true
 }
+impl Board {
+    /// Whether any processor holds an exclusive reservation. An engine switch
+    /// refuses while one does.
+    pub fn exclusive_reservation_live(&self) -> Result<bool, String> {
+        Ok(self
+            .state
+            .try_borrow()
+            .map_err(|_| "exclusive monitors require a stopped board")?
+            .exclusive
+            .lock()
+            .map_err(|_| "exclusive monitors poisoned")?
+            .active())
+    }
+}
+
 impl Keyframe {
     /// Read execution counters from a portable archive without attaching it to a board.
     pub fn portable_metadata(encoded: &Encoded) -> Result<(u64, Vec<u64>), String> {
@@ -61,9 +76,21 @@ impl Keyframe {
                 *blob = state.clone();
             }
         }
-        // Engines register different exclusive-monitor owners. No reservation
-        // survives the switch: the receiver's monitors start empty, and a
-        // store-exclusive pending across it fails and is retried by the guest.
+        // Engines register different exclusive-monitor owners, so a reservation
+        // cannot move to the receiver. Refuse rather than drop one: dropping it
+        // would fail a store-exclusive the source engine lets succeed. With
+        // none live, the receiver's empty monitors are equivalent.
+        let source_exclusive = encoded
+            .blobs()
+            .get(header.processors)
+            .ok_or("portable keyframe has no exclusive monitors")?;
+        if fujimod_emulator_cpu::exclusive::Monitors::checkpoint_holds_reservation(
+            source_exclusive,
+        )? {
+            return Err("engine switch refused: an exclusive reservation is live; \
+                 transfer at a boundary without one"
+                .into());
+        }
         let exclusive = receiver
             .state
             .try_borrow()
