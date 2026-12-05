@@ -548,6 +548,10 @@ impl Service {
         self.read_domain(|domain| domain.bus().device_costs(Some(domain.name())))
     }
 
+    pub(super) fn device_states(&self, kind: &str) -> Result<Vec<Value>, String> {
+        self.read_domain(|domain| domain.bus().device_states(kind))
+    }
+
     pub(super) fn runtime_state(&self) -> Value {
         self.read_domain(Domain::runtime_state)
             .unwrap_or_else(|error| serde_json::json!({"error": error}))

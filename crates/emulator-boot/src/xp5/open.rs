@@ -1346,6 +1346,20 @@ pub(crate) fn open_from(
                     levels: [encoder::Levels { low: 0, high: 4095 }; 2],
                 },
             ),
+            QuadratureOutputs::Wheel {
+                channel,
+                low,
+                high,
+                detent,
+            } => (
+                None,
+                encoder::Outputs::Wheel {
+                    channel: usize::from(channel),
+                    low,
+                    high,
+                    detent,
+                },
+            ),
         };
         encoder::Options {
             pins,
@@ -1361,6 +1375,9 @@ pub(crate) fn open_from(
         },
         front: options
             .and_then(|options| options.front_dial.as_ref())
+            .map(encoder),
+        function: options
+            .and_then(|options| options.fn_dial.as_ref())
             .map(encoder),
     };
     let (mut session, mut inputs) = xp5_boot::open(xp5_boot::OpenOptions {

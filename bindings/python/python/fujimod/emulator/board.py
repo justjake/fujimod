@@ -1020,6 +1020,28 @@ class Session:
             raise TypeError("XP5 key must have a name")
         self._native_board().xp5_key(at_ns, key, pressed)
 
+    def xp5_install_mod(
+        self, build: str | PathLike[str], firmware_id: str, firmware_sha256: str
+    ) -> dict[str, object]:
+        """Install a built emulator mod between run slices and return the loader's report.
+
+        The build is a `manifest.json` or the directory holding one, built for this firmware.
+        Its load-ready word must already hold the declared value; the payload is placed and
+        the hook words attached at once, or nothing is written.
+        """
+        if not isinstance(firmware_id, str) or not firmware_id:
+            raise TypeError("XP5 mod install needs a firmware id")
+        if not isinstance(firmware_sha256, str) or len(firmware_sha256) != 64:
+            raise TypeError("XP5 mod install needs the firmware's SHA-256")
+        return cast(
+            "dict[str, object]",
+            json.loads(
+                self._native_board().xp5_install_mod(
+                    fspath(build), firmware_id, firmware_sha256
+                )
+            ),
+        )
+
     def xp5_set_position(self, at_ns: int, dial: str, position: str) -> None:
         """Queue a latched dial or switch position at an absolute guest nanosecond."""
         if type(at_ns) is not int or not 0 <= at_ns < 1 << 64:

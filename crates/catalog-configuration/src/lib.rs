@@ -1078,7 +1078,7 @@ mod tests {
 
     #[test]
     fn xp5_bodies_bundle_sd_card_starts() {
-        for id in ["xe5-112", "xh2s-730"] {
+        for id in ["xe5-112", "xh2s-730", "xs20-330"] {
             let config = RunConfiguration::bundled(id).unwrap();
             let overlay = RunOverlay::bundled(&format!("{id}-sd-card-start")).unwrap();
             overlay.validate(&overlay.id, &config.id).unwrap();

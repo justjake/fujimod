@@ -96,6 +96,7 @@ pub fn ladders(resolved: &ResolvedConfiguration) -> Result<Option<ladders::Optio
         switches: Vec::new(),
         rear_dial: None,
         front_dial: None,
+        fn_dial: None,
         gpio_keys: Vec::new(),
         coupled_contacts: Vec::new(),
     };
@@ -266,8 +267,9 @@ configuration blob after a strict boot."
     }
     // Scanner rows 4 to 15 (physical 44 to 55) read ADC 8. Labels follow the
     // rows' UI events: PROGRAM, SHUTTER, APERTURE, MANUAL, C1 to C3, then the
-    // C4, FILTER and MOVIE events. AUTO (event 12292) and Vlog (event 12305)
-    // are assigned by elimination.
+    // C4, FILTER and MOVIE events. AUTO (event 12292) and Vlog (event 12305) were assigned by
+    // elimination and then confirmed on the shooting screen of a strict boot (the AUTO icon and
+    // the Vlog movie screen); F did not change the screen within 2 guest seconds.
     let mut mode = positions(&[
         ("AUTO", &[], 100, 460, false),
         ("Vlog", &[], 461, 767, false),
@@ -288,6 +290,72 @@ configuration blob after a strict boot."
     {
         position.sample = initial_mode;
     }
+    // The front dial is the two ADC channels 1 and 2 as a Gray-code pair: stepping channel 1
+    // first reaches the key handler as physical 43 (CMD2_R) and channel 2 first as 42
+    // (CMD2_L), observed on a strict boot. The firmware delivers a step only when the pair
+    // lands on an even state (both channels equal), so one detent is two Gray edges from the
+    // rest phase 3; single edges alternated between a step and nothing. Pairs at edge periods
+    // from 10 ms to 200 ms all decode the same way.
+    options.front_dial = Some(ladders::QuadratureDial {
+        outputs: ladders::QuadratureOutputs::Adc { channels: [1, 2] },
+        rest_phase: 3,
+        edge_period_ms: 50,
+        edges_per_step: -2,
+        basis: "X-S20 3.30 front dial: ADC 1 and 2 stepped as a Gray pair reach the key handler as physical 43 and 42 (events 70 and 69) once per two edges, on phases 0 and 3, at periods from 10 ms to 200 ms."
+            .into(),
+    });
+    // The rear dial is ADC channel 3 alone, read as a wheel. The firmware sums the change
+    // between samples and delivers one step each time the sum passes about 238 counts
+    // (carrying the remainder, steps spaced 237.7 counts apart on average over a 32-count
+    // walk), physical 40 (CMD_LEFT) for a rise and 41 (CMD_RIGHT) for a fall; 256-count
+    // detents drifted ahead and gave a double step about every 13 presses. The ring is 3840
+    // counts around, so a jump from 3840 to the lowest detent is one rise, and levels 0 and
+    // 4095 are ignored. The model steps 240 counts per detent over 240 to 3840 (16 detents),
+    // wrapping.
+    options.rear_dial = Some(ladders::CommandDial::Quadrature(ladders::QuadratureDial {
+        outputs: ladders::QuadratureOutputs::Wheel {
+            channel: 3,
+            low: 240,
+            high: 4080,
+            detent: 240,
+        },
+        rest_phase: 3,
+        edge_period_ms: 40,
+        edges_per_step: -1,
+        basis: "X-S20 3.30 rear dial: ADC 3 read as a wheel; steps of 240 counts reach the key handler as physical 40 (rise) and 41 (fall) around a 3840-count ring, and levels 0 and 4095 are ignored (strict boot sweeps of ADC 3)."
+            .into(),
+    }));
+    // The Fn dial is ADC channel 9, read the same way as the rear dial. Dial record 0 of the
+    // poller 0x0140ae04 (records at 0x01c456f0) reports physical 38 (rise) and 39 (fall)
+    // through descriptor 0x01c45590: ADC 9 in 16 bands, the layout of the rear dial's
+    // descriptor 0x01c453b0 on ADC 3. A strict boot delivered physical 38 when ADC 9 moved
+    // by whole steps.
+    options.fn_dial = Some(ladders::QuadratureDial {
+        outputs: ladders::QuadratureOutputs::Wheel {
+            channel: 9,
+            low: 240,
+            high: 4080,
+            detent: 240,
+        },
+        rest_phase: 3,
+        edge_period_ms: 40,
+        edges_per_step: -1,
+        basis: "X-S20 3.30 Fn dial: dial record 0 of the poller 0x0140ae04 reports physical 38 (rise) and 39 (fall) from ADC 9 through a 16-band descriptor laid out like the rear dial's on ADC 3; wheel parameters as the rear dial."
+            .into(),
+    });
+    // Row 0 (physical 12, UI POWER) reads ((byte [0x01c44931] ^ 4) >> 2) & 1, byte 1 of the
+    // two-byte value the power-controller query 0x013d7808(0) fills into 0x01c44930: held while
+    // register 0x00 bit 10 is clear, the X-H2's decode. A strict boot confirms it: OFF
+    // releases the POWER key (physical 12) at the key handler and ON presses it.
+    options.switches = vec![ladders::RegisterSwitch {
+        name: "power".into(),
+        register: 0x00,
+        bit: 10,
+        set: "OFF".into(),
+        clear: "ON".into(),
+        basis: "X-S20 3.30 scanner row 0 (physical 12, UI POWER) reader 0x01407698 reads ((byte [0x01c44931] ^ 4) >> 2) & 1; the byte comes from the power-controller query 0x013d7808(0) into 0x01c44930, so register 0x00 bit 10 as on the X-H2."
+            .into(),
+    }];
     options.dials.push(ladders::PositionDial {
         name: "mode".into(),
         aliases: vec!["mode_dial".into()],
@@ -327,6 +395,14 @@ configuration blob after a strict boot."
             5,
             8,
             "row 22 (K_Q), physical 17, source 0x50008, GPIO 5.8",
+        ),
+        // Which lever position pulls the pad low is not in the code; the row
+        // reports POP while it is low, so the model holds it low while raised.
+        gpio(
+            Key::FlashPopUp,
+            0,
+            8,
+            "row 45, physical 58, event 22 (POP), GPIO 0.8",
         ),
     ];
     Ok(())
@@ -819,8 +895,9 @@ fn extension_ids(
                 (Key::Iso, "iso_button", "ISO button"),
                 (Key::Fn1, "fn_button", "Fn button"),
                 (Key::Quick, "q_button", "Q button"),
+                (Key::FlashPopUp, "flash_pop_up_lever", "Flash pop-up lever"),
             ],
-            &[("mode", "mode_dial")],
+            &[("mode", "mode_dial"), ("power", "on_off_switch")],
         ),
         "xt5" => (
             &[
@@ -986,6 +1063,7 @@ pub fn panel_names(resolved: &ResolvedConfiguration) -> Result<crate::panel::Nam
         eye_sensor,
         rear_dial: dial("rear_command_dial")?,
         front_dial: dial("front_command_dial")?,
+        fn_dial: dial("fn_dial")?,
     })
 }
 
@@ -1201,10 +1279,29 @@ mod tests {
         assert_eq!(rung(Key::Delete), (2635, 3094, 2864));
         assert_eq!(rung(Key::AeLock), (2117, 2343, 2230));
         assert_eq!(rung(Key::AfOn), (0, 893, 446));
+        assert_eq!(options.front_dial.as_ref().unwrap().edges_per_step, -2);
+        assert!(matches!(
+            options.fn_dial.as_ref().unwrap().outputs,
+            ladders::QuadratureOutputs::Wheel { channel: 9, .. }
+        ));
+        let Some(ladders::CommandDial::Quadrature(rear)) = &options.rear_dial else {
+            panic!("the X-S20 rear dial is a wheel on ADC 3");
+        };
+        assert_eq!(
+            rear.outputs,
+            ladders::QuadratureOutputs::Wheel {
+                channel: 3,
+                low: 240,
+                high: 4080,
+                detent: 240
+            }
+        );
+        assert_eq!(options.switches.len(), 1);
         assert_eq!(rung(Key::StickPush), (2394, 3459, 2926));
         let names = panel_names(&ResolvedConfiguration::bundled("xs20-330").unwrap()).unwrap();
         assert!(names.shutter.is_some());
         assert_eq!(names.positions["mode"].0, "mode_dial");
+        assert_eq!(names.positions["power"].0, "on_off_switch");
         assert_eq!(names.keys[&Key::Iso].0, "iso_button");
         assert_eq!(rung(Key::StickDownLeft), (2221, 2605, 2413));
         let mode = options
@@ -1226,7 +1323,8 @@ mod tests {
                 (Key::MovieRecord, 0, 13, false),
                 (Key::Iso, 0, 14, false),
                 (Key::Fn1, 5, 7, false),
-                (Key::Quick, 5, 8, false)
+                (Key::Quick, 5, 8, false),
+                (Key::FlashPopUp, 0, 8, false),
             ]
         );
     }
