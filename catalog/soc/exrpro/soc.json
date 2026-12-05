@@ -1,0 +1,209 @@
+{
+  "$schema": "https://fujimod.com/schemas/soc.schema.json",
+  "schema": 1,
+  "id": "exrpro",
+  "architecture": "arm32",
+  "processors": [
+    {
+      "id": "core0",
+      "model": "cortex-r5f",
+      "released": true,
+      "registers": [
+        {
+          "register": "pc",
+          "value": 0
+        },
+        {
+          "register": "pstate",
+          "value": 1073742291
+        }
+      ],
+      "rprofile": {
+        "cp14_identity": 16387,
+        "atcm": {
+          "bytes": 8192,
+          "reset_address": 4294934529
+        },
+        "btcm": {
+          "bytes": 0,
+          "reset_address": 0
+        }
+      },
+      "evidence": [
+        {
+          "kind": "located",
+          "firmware_ids": [
+            "xpro1-382"
+          ],
+          "addresses": [
+            {
+              "firmware_id": "xpro1-382",
+              "address": 18372,
+              "space": "code"
+            }
+          ]
+        },
+        {
+          "kind": "stand-in"
+        }
+      ]
+    },
+    {
+      "id": "core1",
+      "model": "cortex-r5f",
+      "released": false,
+      "registers": [
+        {
+          "register": "pc",
+          "value": 4294901760
+        },
+        {
+          "register": "pstate",
+          "value": 1073742291
+        }
+      ],
+      "rprofile": {
+        "cp14_identity": 20483,
+        "atcm": {
+          "bytes": 8192,
+          "reset_address": 4294934529
+        },
+        "btcm": {
+          "bytes": 0,
+          "reset_address": 0
+        }
+      },
+      "evidence": [
+        {
+          "kind": "located",
+          "firmware_ids": [
+            "xpro1-382"
+          ],
+          "addresses": [
+            {
+              "firmware_id": "xpro1-382",
+              "address": 18372,
+              "space": "code"
+            }
+          ]
+        },
+        {
+          "kind": "stand-in"
+        }
+      ]
+    }
+  ],
+  "memory_regions": [
+    {
+      "id": "dram",
+      "base": 0,
+      "size": {
+        "kind": "body_dram"
+      },
+      "kind": "dram"
+    },
+    {
+      "id": "boot-rom",
+      "base": 2147483648,
+      "size": {
+        "kind": "bytes",
+        "bytes": 16384
+      },
+      "kind": "rom"
+    },
+    {
+      "id": "system-sram",
+      "base": 4293918720,
+      "size": {
+        "kind": "bytes",
+        "bytes": 4096
+      },
+      "kind": "sram"
+    }
+  ],
+  "mappings": [
+    {
+      "id": "dram-core0",
+      "core": "core0",
+      "address": 0,
+      "physical": 0,
+      "size": {
+        "kind": "body_dram"
+      },
+      "permissions": 7
+    },
+    {
+      "id": "uncached-core0",
+      "core": "core0",
+      "address": 1073741824,
+      "physical": 0,
+      "size": {
+        "kind": "body_dram"
+      },
+      "permissions": 7
+    },
+    {
+      "id": "system-sram-core0",
+      "core": "core0",
+      "address": 4293918720,
+      "physical": 4293918720,
+      "size": {
+        "kind": "bytes",
+        "bytes": 4096
+      },
+      "permissions": 7
+    },
+    {
+      "id": "dram-core1",
+      "core": "core1",
+      "address": 0,
+      "physical": 0,
+      "size": {
+        "kind": "body_dram"
+      },
+      "permissions": 7
+    },
+    {
+      "id": "uncached-core1",
+      "core": "core1",
+      "address": 1073741824,
+      "physical": 0,
+      "size": {
+        "kind": "body_dram"
+      },
+      "permissions": 7
+    },
+    {
+      "id": "system-sram-core1",
+      "core": "core1",
+      "address": 4293918720,
+      "physical": 4293918720,
+      "size": {
+        "kind": "bytes",
+        "bytes": 4096
+      },
+      "permissions": 7
+    }
+  ],
+  "dma_mappings": [
+    {
+      "id": "dram",
+      "address": 0,
+      "physical": 0,
+      "size": {
+        "kind": "body_dram"
+      },
+      "permissions": 3
+    },
+    {
+      "id": "uncached",
+      "address": 1073741824,
+      "physical": 0,
+      "size": {
+        "kind": "body_dram"
+      },
+      "permissions": 3
+    }
+  ],
+  "reset": {}
+}
