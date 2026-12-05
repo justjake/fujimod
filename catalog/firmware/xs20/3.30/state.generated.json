@@ -14,7 +14,7 @@
       "name": "boot-rom",
       "address": 4290772992,
       "size": 262144,
-      "constant": true
+      "constant": false
     }
   ]
 }
