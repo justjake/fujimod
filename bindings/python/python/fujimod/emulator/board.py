@@ -245,6 +245,7 @@ class Board:
         preferred_languages: Sequence[str] = (),
         camera: str | PathLike[str] | None = None,
         access_point: Mapping[str, object] | None = None,
+        phone: Mapping[str, object] | None = None,
         capability_reply: Sequence[int] | None = None,
         camera_settings: Mapping[str, str] | None = None,
         flash_seeds: Sequence[tuple[int, str | PathLike[str]]] = (),
@@ -291,6 +292,10 @@ class Board:
         channel, RCPI, gateway, DNS servers, DNS name, TCP destination, host
         loopback port and optional NTP server. Absence leaves the endpoint
         without an RF peer.
+
+        ``phone`` is a virtual phone (its station ``address``) that joins the
+        access point the camera serves, as a phone joins it for a companion
+        app. Absence leaves no phone.
 
         ``capability_reply`` is an explicit 20-byte MT5931 capability body,
         needed before stock Wi-Fi initialization accepts command 0x80. It is a
@@ -347,6 +352,11 @@ class Board:
             if not isinstance(access_point, Mapping):
                 raise TypeError("access_point must be a mapping or None")
             access_point_text = json.dumps(dict(access_point))
+        phone_text = None
+        if phone is not None:
+            if not isinstance(phone, Mapping):
+                raise TypeError("phone must be a mapping or None")
+            phone_text = json.dumps(dict(phone))
         capability = None
         if capability_reply is not None:
             if isinstance(capability_reply, (str, bytes)):
@@ -391,6 +401,7 @@ class Board:
             preferred_languages=list(preferred_languages),
             camera=camera,
             access_point=access_point_text,
+            phone=phone_text,
             capability_reply=capability,
             camera_settings=selected_settings,
             flash_seeds=list(flash_seeds),

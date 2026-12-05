@@ -887,6 +887,7 @@ fn run_exr2(mut boot_options: Boot) -> Result<Outcome, String> {
         camera,
         access_point: None,
         capability_reply: None,
+        phone: None,
         sd_card_transfer_ticks: first.transfer_ticks,
         card_layout: first.layout.clone(),
         card_initialization_fault: first.initialization_fault.clone(),

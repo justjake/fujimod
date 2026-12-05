@@ -31,6 +31,8 @@ pub struct Inputs {
     pub camera: Option<PathBuf>,
     /// One virtual access point for the MT5931 endpoint, as JSON text.
     pub access_point: Option<String>,
+    /// A virtual phone that joins the camera's access point, as JSON text.
+    pub phone: Option<String>,
     /// Explicit 20-byte MT5931 capability fixture.
     pub capability_reply: Option<Vec<u8>>,
     /// Named camera settings of the user profile an XP5 loader start boots with.
