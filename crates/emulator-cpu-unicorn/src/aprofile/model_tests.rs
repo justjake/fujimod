@@ -552,3 +552,23 @@ fn a_modeled_core_reports_its_model_for_a_portable_engine_transfer() {
     let bytes = Portable::new(state, Some(model)).unwrap().encode().unwrap();
     assert!(Portable::decode(&bytes).unwrap().unwrap().model().is_some());
 }
+
+#[test]
+fn a_stopped_core_reports_its_interrupt_levels_for_a_portable_engine_transfer() {
+    use fujimod_emulator_cpu::arm64::checkpoint::State;
+    let cpu = cpu();
+    assert_eq!(cpu.interrupt_levels().unwrap(), Some((false, false)));
+    cpu.set_interrupt(Interrupt::Irq, true).unwrap();
+    assert_eq!(cpu.interrupt_levels().unwrap(), Some((true, false)));
+    // The levels travel with the core instead of being unknown to the receiver.
+    assert_eq!(
+        State::capture(&cpu).unwrap().interrupt_pins(),
+        Some((true, false))
+    );
+    cpu.set_interrupt(Interrupt::Irq, false).unwrap();
+    cpu.set_interrupt(Interrupt::Fiq, true).unwrap();
+    assert_eq!(
+        State::capture(&cpu).unwrap().interrupt_pins(),
+        Some((false, true))
+    );
+}
