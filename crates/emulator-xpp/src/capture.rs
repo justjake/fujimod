@@ -241,7 +241,7 @@ impl Device for Channel2 {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use fujimod_emulator_devices::test_host::{TestHost, advance, read, write};
     use fujimod_emulator_ip_arm::pl330::{Pl330, Source, Throughput};
@@ -289,7 +289,7 @@ mod tests {
     /// DMAMOV SAR RAM, DAR the channel's transmit register, CCR 4-byte words,
     /// then `stores` copies of DMALD; DMAWFP; DMASTPS, then DMAFLUSHP; DMAWMB;
     /// DMASEV 0; DMAEND. Two of them are the request the stock program makes.
-    fn program(stores: usize) -> Vec<u8> {
+    pub(crate) fn program(stores: usize) -> Vec<u8> {
         let mut program = vec![0xbc, 0];
         program.extend(0x1000u32.to_le_bytes());
         program.extend([0xbc, 2]);
