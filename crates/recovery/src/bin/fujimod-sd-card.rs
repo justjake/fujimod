@@ -207,6 +207,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             | "sd-boot-v2-sd-card"),
         ) => {
             let mut inputs = args[1..].to_vec();
+            // Local X-H2 boot-speed build: the speed loader in place of the default card loader.
+            if let Some(at) = inputs.iter().position(|arg| arg == "--speed-loader") {
+                if command != "sd-boot-v1-startup" {
+                    return Err("--speed-loader requires sd-boot-v1-startup".into());
+                }
+                inputs.remove(at);
+                fujimod_recovery::use_speed_loader(true);
+            }
             let storage = if command == "sd-boot-v1-sd-card-startup" {
                 if inputs.len() != 4 || inputs.iter().any(|v| v.starts_with("--")) {
                     return Err("Expected FIRMWARE DAT STORAGE_IMAGE NEW_DIRECTORY".into());
