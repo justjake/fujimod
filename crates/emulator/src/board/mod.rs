@@ -44,6 +44,7 @@ mod poll_loops;
 pub mod preservation;
 #[cfg(test)]
 mod preservation_tests;
+pub mod read_watch;
 #[cfg(test)]
 mod restart_tests;
 pub mod run_report;
@@ -686,6 +687,8 @@ pub struct Board {
     watches: Vec<Box<observe::Watch>>,
     /// The CPU hooks of `watches`, in installation order.
     watch_hooks: Vec<observe::WatchHook>,
+    /// The `--watch-reads` observer, when armed.
+    read_watch: Option<read_watch::ReadWatch>,
     /// A watch recorded a first entry since the hooks were last fitted.
     watch_recorded: Rc<Cell<bool>>,
     /// The board instruction count before which recorded watches keep their
@@ -1169,6 +1172,7 @@ impl Board {
             read_set: RefCell::new(None),
             watches: vec![],
             watch_hooks: vec![],
+            read_watch: None,
             watch_recorded: Default::default(),
             watch_prune: Cell::new((0, 1 << 20)),
             entries: Default::default(),
@@ -2291,9 +2295,13 @@ impl Board {
             {
                 return Ok(());
             }
+            // A read watch's hooks reach board state from the thread that runs the load, so its
+            // board runs neither fixed windows nor concurrent cohorts: one processor at a time.
+            let concurrent = self.read_watch.is_none();
             if s.execution_policy == ExecutionPolicy::Interactive
                 && let Some(widths) = self.parallel_window_ticks
                 && self.isolated_core.get().is_none()
+                && concurrent
                 && (until.is_some()
                     || s.timeline.next_event().is_some()
                     || (0..n).any(|core| s.released[core] && !s.waiting[core]))
@@ -2364,6 +2372,7 @@ impl Board {
                     .filter(|&&core| !self.cpus[core].features().asynchronous_runs)
                     .collect::<Vec<_>>();
                 if cores.len() > 1
+                    && concurrent
                     && (inline.is_empty()
                         || inline.len() == 1 && mprofile_batches(&*self.cpus[*inline[0]]))
                 {

@@ -51,6 +51,8 @@ typedef struct DynarmicCallbacks {
     uint64_t (*read)(void*, uint32_t, uint32_t);
     uint32_t (*timed_read32)(void*, uint32_t, uint64_t);
     void (*write)(void*, uint32_t, uint32_t, uint64_t);
+    /* A direct store that completed while the store guard was raised. */
+    void (*observe_write)(void*, uint32_t, uint32_t);
 } DynarmicCallbacks;
 
 typedef struct DynarmicMemoryControl {

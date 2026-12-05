@@ -251,17 +251,15 @@ impl Core {
         // The first fetched halfword occupies the low bits.
         let first = instruction as u16;
         let second = (instruction >> 16) as u16;
-        if cfg!(target_arch = "aarch64")
-            && first == 0xf3ef
+        if first == 0xf3ef
             && second & 0xf000 == 0x8000
             && !matches!((second >> 8) & 15, 13 | 15)
             && matches!(second as u8, 5 | 16)
         {
             return ffi::ThumbBatchInstruction::SystemRead;
         }
-        if cfg!(target_arch = "aarch64")
-            && (matches!(first, 0xb662 | 0xb672)
-                || first & 0xfff0 == 0xf380 && second == 0x8810 && !matches!(first & 15, 13 | 15))
+        if (matches!(first, 0xb662 | 0xb672)
+            || first & 0xfff0 == 0xf380 && second == 0x8810 && !matches!(first & 15, 13 | 15))
         {
             return ffi::ThumbBatchInstruction::PrimaskWrite;
         }
@@ -337,14 +335,24 @@ impl Core {
         };
         let access = if write { Access::Write } else { Access::Read };
         let room = 4096 - (start & 4095);
-        // Native stores are disabled while peer translators can add watches.
-        // Keep a preflighted RAM transfer in its translated block and let
-        // its callbacks report every store. Replaying after any of those
-        // stores would repeat part of the instruction.
+        let inline = shared.inline_page(start).addr();
+        // With concurrent code watches, translated stores to a direct page
+        // (tag 0) are only reported after a racing watch, never aborted, so
+        // a multi-store there cannot stop halfway. Every store to a page
+        // without an inline entry, or with a read-only one (tag 1), takes a
+        // callback.
+        let concurrent = shared.concurrent_code_watches.get();
+        let callback_stores = inline == 0 || inline & 3 == 1;
+        // Native multi-stores are disabled while peer translators can add
+        // watches: a word watched after the first store would abort the
+        // instruction halfway. Keep a preflighted RAM transfer in its
+        // translated block and let its callbacks report every store.
+        // Replaying after any of those stores would repeat part of the
+        // instruction.
         if write
             && len <= room
             && start.is_multiple_of(4)
-            && shared.thumb_native_store_guard.get()
+            && (shared.thumb_native_store_guard.get() || (concurrent && callback_stores))
             && !shared.stores_observed()
             && shared.store_gate.borrow().is_none()
             && shared.window_write_pages.borrow().is_some()
@@ -360,9 +368,9 @@ impl Core {
                 && shared.store_gate.borrow().is_none()
                 && (!shared.parallel_ram.get()
                     || shared.sole_code_translator.get()
-                    || shared.sole_window_processor.get()));
+                    || shared.sole_window_processor.get()
+                    || (concurrent && inline != 0 && inline & 3 == 0)));
         if len <= room && start.is_multiple_of(4) && safe_access {
-            let inline = shared.inline_page(start).addr();
             let native_store = inline & 1 == 0 && !shared.thumb_native_store_guard.get();
             if inline != 0 && (!write || native_store) {
                 return;
@@ -371,7 +379,7 @@ impl Core {
                 shared.native_access(start, len as usize, access)
                 && (!write || !shared.code_tracker.overlaps(pointer, len as usize))
             {
-                if cfg!(target_arch = "aarch64") {
+                if cfg!(any(target_arch = "aarch64", target_arch = "x86_64")) {
                     shared.install_inline_page(start, pointer, access);
                 }
                 return;
