@@ -317,6 +317,8 @@ struct State {
     waiting_event: Vec<bool>,
     events: Vec<bool>,
     window_events: Option<std::sync::Arc<fujimod_emulator_cpu::events::WindowEvents>>,
+    /// Set by window workers' direct interrupt-controller accesses.
+    gic_guest_accessed: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     pins: Vec<(bool, bool)>,
     interrupt_delivery: Vec<bool>,
     instructions: Vec<u64>,
@@ -701,6 +703,9 @@ pub struct Board {
     translation_cache_size_bytes: u32,
     /// Execute-in-place pages, by physical page (`ExecuteInPlace`).
     xip: RefCell<std::collections::BTreeMap<u64, XipPage>>,
+    /// Cores whose window run stopped at a fetch from a device page, with
+    /// the fetch address, for the owner to map after the window.
+    window_fetches: RefCell<Vec<(usize, u64)>>,
     /// Per (core, virtual page), the MMIO binding an execute-in-place page
     /// returns to once its copy is stale. Native maps hold raw pointers.
     xip_bindings: RefCell<std::collections::BTreeMap<(usize, u64), Box<Binding>>>,
@@ -1112,6 +1117,7 @@ impl Board {
             waiting_event: vec![false; n],
             events: vec![false; n],
             window_events: None,
+            gic_guest_accessed: None,
             pins: vec![(false, false); n],
             interrupt_delivery: vec![true; n],
             instructions,
@@ -1179,6 +1185,7 @@ impl Board {
             discovery_stub_contexts: vec![],
             translation_cache_size_bytes: 0,
             xip: RefCell::new(Default::default()),
+            window_fetches: RefCell::new(Vec::new()),
             xip_bindings: RefCell::new(Default::default()),
             cpus: Rc::new(cpus.into_iter().map(Rc::from).collect()),
             state,
@@ -2309,11 +2316,20 @@ impl Board {
                 let entered = s.total_instructions()?;
                 let room = remaining.min(pause_after.unwrap_or(u64::MAX).saturating_sub(entered));
                 let width = self.window_width(&s, widths);
-                let end = s
+                let mut end = s
                     .timeline
                     .now()
                     .saturating_add(width)
                     .min(until.unwrap_or(u64::MAX));
+                // Windows end at the next device event, but no sooner than
+                // MIN ticks (XP4_WINDOW_EVENT_END=MIN, default 20000; 0 keeps
+                // fixed widths), so interrupts are not held to a fixed
+                // window's end.
+                if let Some(min) = window_event_end()
+                    && let Some(event) = s.timeline.next_event()
+                {
+                    end = end.min(event.at.max(s.timeline.now().saturating_add(min)));
+                }
                 let native_time_scale = if end.saturating_sub(s.timeline.now()) > widths.standard {
                     widths.parked_native_time_scale
                 } else {
@@ -4115,9 +4131,33 @@ impl State {
         self.release_state_changed = false;
         Ok(())
     }
+    /// Models that skip no-op line drives re-check them against the
+    /// controller's new state, after the events due before the access.
+    fn interrupt_controller_accessed(&mut self) -> Result<(), String> {
+        if let Some(g) = &self.interrupts
+            && self
+                .bus
+                .interrupt_controller_accessed(self.timeline.now(), &|line| {
+                    g.gic.spi_drive_is_quiet(line as usize)
+                })
+        {
+            self.refresh_deadlines()?;
+        }
+        Ok(())
+    }
+
     fn due(&mut self, cpus: &[Rc<dyn Cpu>]) -> Result<(), String> {
         if self.decoders.pending() {
             return Ok(());
+        }
+        // Window workers reach the interrupt controller directly. Re-check
+        // skipped line drives before any device event consults them.
+        if self
+            .gic_guest_accessed
+            .as_ref()
+            .is_some_and(|flag| flag.swap(false, std::sync::atomic::Ordering::AcqRel))
+        {
+            self.interrupt_controller_accessed()?;
         }
         // Retain a newly created earlier boundary even after its event is
         // consumed. Unfinished peers may catch up only to this cohort's cap.
@@ -4895,17 +4935,7 @@ impl State {
             && let Some(result) = g.access(core, address, size, value)
         {
             let result = result?;
-            // Models that skip no-op line drives re-check them against the
-            // controller's new state, after the events due before the access.
-            if let Some(g) = &self.interrupts
-                && self
-                    .bus
-                    .interrupt_controller_accessed(self.timeline.now(), &|line| {
-                        g.gic.spi_drive_is_quiet(line as usize)
-                    })
-            {
-                self.refresh_deadlines()?;
-            }
+            self.interrupt_controller_accessed()?;
             self.push_pins(cpus)?;
             self.tighten(&*cpus[core], core)?;
             return Ok(result);
@@ -6532,4 +6562,16 @@ unsafe fn write(offset: u64, size: u32, value: u64, data: *mut c_void) {
     unsafe {
         access(data, offset, size, Some(value));
     }
+}
+
+fn window_event_end() -> Option<u64> {
+    static MIN: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
+    *MIN.get_or_init(|| {
+        // Default 20000 ticks; XP4_WINDOW_EVENT_END=0 restores fixed widths.
+        match std::env::var("XP4_WINDOW_EVENT_END").ok().and_then(|v| v.parse().ok()) {
+            Some(0) => None,
+            Some(min) => Some(min),
+            None => Some(20_000),
+        }
+    })
 }
