@@ -1,0 +1,11 @@
+{
+  "$schema": "https://fujimod.com/schemas/part.schema.json",
+  "schema": 1,
+  "id": "icm42688",
+  "model": {
+    "kind": "peripheral",
+    "interface": {
+      "kind": "icm42688-configuration-registers"
+    }
+  }
+}
