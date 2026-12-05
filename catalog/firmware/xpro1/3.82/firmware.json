@@ -1,0 +1,37 @@
+{
+  "$schema": "https://fujimod.com/schemas/firmware.schema.json",
+  "schema": 1,
+  "id": "xpro1-382",
+  "body_id": "xpro1",
+  "version": "3.82",
+  "update": {
+    "size": 38274200,
+    "sha256": "709e26f6dd77e922660010628fb20937b269be871b188b8810eb2cb4d5d33236"
+  },
+  "boot_rom": {
+    "content": {
+      "size": 16384,
+      "sha256": "7dc7e332a90802d9069d54be4487df0cc731820c9942692245e9ce5a5cec31d7"
+    },
+    "address": 2147483648
+  },
+  "installation": {
+    "flash_offset": 604,
+    "image_sections": [
+      {
+        "name": "stream-0010025c",
+        "address": 7815168,
+        "size": 2443712,
+        "sha256": "be5e61a562270c12e9c90fc98ea1ec2c262d7da3f5c40504c15a4eb512964c19",
+        "native_flash_offset": 1048576
+      },
+      {
+        "name": "stream-0024025c",
+        "address": 14740608,
+        "size": 4045568,
+        "sha256": "76d474a607a1a6c95bb69b7f82a6d7d8599dedd2a7b7de6d17f1cfe5fe5844a8",
+        "native_flash_offset": 2359296
+      }
+    ]
+  }
+}
