@@ -12,7 +12,7 @@
 //! still refused. A transmit word only produces a completion when its pair
 //! arrives, `completion_ticks` after the second; that delay is a declared
 //! bracketed test value, not measured hardware timing.
-use fujimod_emulator_devices::{checkpoint::Checkpoint, Cx, Device};
+use fujimod_emulator_devices::{Cx, Device};
 use fujimod_emulator_ip_arm::pl330;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -46,19 +46,24 @@ pub struct Transmit {
 }
 impl pl330::Source for Transmit {
     fn contains(&self, address: u64, len: usize) -> bool {
-        address == self.word && (4..=12).contains(&len) && len % 4 == 0
+        address == self.word && (4..=12).contains(&len) && len.is_multiple_of(4)
     }
     fn read(&self, _: u64, _: usize) -> Result<Vec<u8>, String> {
         Err("X-Pro2 channel-2 data port is write-only".into())
     }
-    fn writable(&self) -> bool { true }
+    fn writable(&self) -> bool {
+        true
+    }
     fn write(&self, address: u64, bytes: &[u8]) -> Result<(), String> {
         if !self.contains(address, bytes.len()) {
             return Err("Invalid X-Pro2 channel-2 data-port write".into());
         }
         // A bus-master burst of N words is N transmit words; the guest's stock
         // program brings exactly two, one request.
-        let mut held = self.words.lock().map_err(|_| "X-Pro2 channel-2 port lock poisoned")?;
+        let mut held = self
+            .words
+            .lock()
+            .map_err(|_| "X-Pro2 channel-2 port lock poisoned")?;
         *held = held
             .checked_add(u64::try_from(bytes.len() / 4).map_err(|_| "word count overflow")?)
             .ok_or("X-Pro2 channel-2 word count overflow")?;
@@ -133,22 +138,31 @@ impl Channel2 {
             return Err("X-Pro2 channel-2 completion requires nonzero ticks".into());
         }
         if !declared.base.is_multiple_of(0x1000) || declared.channel >= 5 {
-            return Err("X-Pro2 channel-2 endpoint needs a page-aligned bank and channel 0-4".into());
+            return Err(
+                "X-Pro2 channel-2 endpoint needs a page-aligned bank and channel 0-4".into(),
+            );
         }
         let word = declared.base + u64::from(declared.channel) * Self::CHANNEL_STRIDE + 4;
-        let port = Arc::new(Transmit { word, words: Arc::new(Mutex::new(0)) });
-        Ok((Self {
-            base: declared.base,
-            transmit_status: u64::from(declared.channel) * Self::CHANNEL_STRIDE + 0xc,
-            irq: declared.irq,
-            completion_ticks: declared.completion_ticks,
-            port: (*port).clone(),
-            state: BankState::default(),
-        }, port))
+        let port = Arc::new(Transmit {
+            word,
+            words: Arc::new(Mutex::new(0)),
+        });
+        Ok((
+            Self {
+                base: declared.base,
+                transmit_status: u64::from(declared.channel) * Self::CHANNEL_STRIDE + 0xc,
+                irq: declared.irq,
+                completion_ticks: declared.completion_ticks,
+                port: (*port).clone(),
+                state: BankState::default(),
+            },
+            port,
+        ))
     }
     fn offset(&self, address: u64, size: u8) -> Option<u64> {
         (size == 4 && address & 3 == 0)
-            .then(|| address.checked_sub(self.base)).flatten()
+            .then(|| address.checked_sub(self.base))
+            .flatten()
             .filter(|offset| *offset < Self::WINDOW)
     }
     fn status(&self, offset: u64) -> u32 {
@@ -158,14 +172,21 @@ impl Channel2 {
         cx.set_irq(self.irq, self.status(self.transmit_status) & 1 != 0);
     }
     fn take_words(&self) -> Result<u64, String> {
-        let mut words = self.port.words.lock().map_err(|_| "X-Pro2 channel-2 port lock poisoned")?;
+        let mut words = self
+            .port
+            .words
+            .lock()
+            .map_err(|_| "X-Pro2 channel-2 port lock poisoned")?;
         Ok(std::mem::take(&mut *words))
     }
     fn check(&self, state: &BankState) -> Result<(), String> {
         let _ = self;
         if state.completions.windows(2).any(|pair| pair[0] > pair[1])
             || state.pending > 1
-            || !state.registers.keys().all(|offset| Self::word(*offset).is_some())
+            || !state
+                .registers
+                .keys()
+                .all(|offset| Self::word(*offset).is_some())
         {
             return Err("Invalid X-Pro2 channel-2 checkpoint".into());
         }
@@ -173,7 +194,9 @@ impl Channel2 {
     }
 }
 impl Device for Channel2 {
-    fn name(&self) -> &'static str { "xpro2-channel-2" }
+    fn name(&self) -> &'static str {
+        "xpro2-channel-2"
+    }
     fn read(&mut self, cx: &mut Cx<'_>, address: u64, size: u8) -> u64 {
         let Some(offset) = self.offset(address, size) else {
             cx.unmodeled();
@@ -182,12 +205,19 @@ impl Device for Channel2 {
         match Self::word(offset) {
             Some(Word::Status) => u64::from(self.status(offset)),
             Some(Word::Stored) => u64::from(self.status(offset)),
-            None => { cx.unmodeled(); 0 }
+            None => {
+                cx.unmodeled();
+                0
+            }
         }
     }
     fn write(&mut self, cx: &mut Cx<'_>, address: u64, size: u8, value: u64) {
-        let Some(offset) = self.offset(address, size) else { return cx.unmodeled() };
-        let Ok(value) = u32::try_from(value) else { return cx.unmodeled() };
+        let Some(offset) = self.offset(address, size) else {
+            return cx.unmodeled();
+        };
+        let Ok(value) = u32::try_from(value) else {
+            return cx.unmodeled();
+        };
         match Self::word(offset) {
             // Write-one-to-clear on the observed bits: the acknowledgement the
             // discovery trace recorded the driver performing.
@@ -196,7 +226,9 @@ impl Device for Channel2 {
                 self.state.registers.insert(offset, cleared);
                 self.update_irq(cx);
             }
-            Some(Word::Stored) => { self.state.registers.insert(offset, value); }
+            Some(Word::Stored) => {
+                self.state.registers.insert(offset, value);
+            }
             None => cx.unmodeled(),
         }
     }
@@ -213,7 +245,10 @@ impl Device for Channel2 {
             };
             self.state.completions.push(deadline);
         }
-        let complete = self.state.completions.partition_point(|deadline| *deadline <= cx.now());
+        let complete = self
+            .state
+            .completions
+            .partition_point(|deadline| *deadline <= cx.now());
         if complete != 0 {
             self.state.completions.drain(..complete);
             let next = self.status(self.transmit_status) | 1;
@@ -232,7 +267,8 @@ impl Device for Channel2 {
         serde_json::to_value(&self.state).unwrap_or(serde_json::Value::Null)
     }
     fn restore(&mut self, value: &serde_json::Value) -> Result<(), String> {
-        let state: BankState = serde_json::from_value(value.clone()).map_err(|error| error.to_string())?;
+        let state: BankState =
+            serde_json::from_value(value.clone()).map_err(|error| error.to_string())?;
         self.check(&state)?;
         self.state = state;
         Ok(())
@@ -309,12 +345,7 @@ mod tests {
     /// until its stores have arrived, and report the tick the last one landed
     /// on. The controller publishes no deadline of its own: a guest polls its
     /// status, so the test steps ticks.
-    fn run_stores(
-        h: &mut TestHost,
-        dma: &mut Pl330,
-        port: &Transmit,
-        expected: u64,
-    ) -> u64 {
+    fn run_stores(h: &mut TestHost, dma: &mut Pl330, port: &Transmit, expected: u64) -> u64 {
         // The start bit ran the program until the engine parked, and each tick
         // the runtime delivers the wake-up the engine scheduled for its thread.
         let mut now = h.now;
@@ -332,12 +363,18 @@ mod tests {
             // Let the program finish: the guest's own sequence signals an event
             // and ends after the stores.
             if dma.save()["threads"][0]["running"] == serde_json::Value::Bool(false) {
-                return landed.unwrap_or_else(|| panic!(
-                    "the transfer ended without storing its {expected} words: {}",
-                    dma.save()
-                ));
+                return landed.unwrap_or_else(|| {
+                    panic!(
+                        "the transfer ended without storing its {expected} words: {}",
+                        dma.save()
+                    )
+                });
             }
-            assert!(now < 60, "the transfer never stored its {expected} words: {}", dma.save());
+            assert!(
+                now < 60,
+                "the transfer never stored its {expected} words: {}",
+                dma.save()
+            );
         }
     }
 
@@ -351,7 +388,10 @@ mod tests {
         write(dma, h, DMA + 0xd04, 0);
         h.now = 5;
         let started = run_stores(h, dma, &device.port, u64::try_from(stores).unwrap());
-        assert!(started > 5, "a paced transfer takes ticks, it is not instantaneous");
+        assert!(
+            started > 5,
+            "a paced transfer takes ticks, it is not instantaneous"
+        );
         started
     }
 
@@ -363,16 +403,34 @@ mod tests {
         let (mut device, port) = Channel2::new(&declared(100)).unwrap();
         let mut h = host();
         assert_eq!(port.word, WORD);
-        assert!(port.write(WORD + 4, &[0; 4]).is_err(), "the neighbouring channel");
-        assert!(port.write(WORD, &[0; 3]).is_err(), "a register-sized access");
+        assert!(
+            port.write(WORD + 4, &[0; 4]).is_err(),
+            "the neighbouring channel"
+        );
+        assert!(
+            port.write(WORD, &[0; 3]).is_err(),
+            "a register-sized access"
+        );
         assert_eq!(device.next_deadline(10), None, "nothing is pending");
 
         port.write(WORD, &[1, 2, 3, 4]).unwrap();
-        assert_eq!(device.next_deadline(10), Some(10), "the word is served at once");
+        assert_eq!(
+            device.next_deadline(10),
+            Some(10),
+            "the word is served at once"
+        );
         advance(&mut device, &mut h, 10);
-        assert_eq!(read(&mut device, &mut h, STATUS), 0, "one word is no request");
+        assert_eq!(
+            read(&mut device, &mut h, STATUS),
+            0,
+            "one word is no request"
+        );
         assert!(!level(&h), "and no line");
-        assert_eq!(device.next_deadline(11), None, "it waits instead of timing out");
+        assert_eq!(
+            device.next_deadline(11),
+            None,
+            "it waits instead of timing out"
+        );
 
         port.write(WORD, &[5, 6, 7, 8]).unwrap();
         advance(&mut device, &mut h, 11);
@@ -432,11 +490,23 @@ mod tests {
     fn one_pl330_store_leaves_the_bank_waiting() {
         let (mut h, mut dma, mut device) = rig();
         let started = start(&mut h, &mut dma, &device, 1);
-        assert_eq!(*device.port.words.lock().unwrap(), 1, "one store is one word");
+        assert_eq!(
+            *device.port.words.lock().unwrap(),
+            1,
+            "one store is one word"
+        );
         advance(&mut device, &mut h, started);
-        assert_eq!(read(&mut device, &mut h, STATUS), 0, "one word is no request");
+        assert_eq!(
+            read(&mut device, &mut h, STATUS),
+            0,
+            "one word is no request"
+        );
         assert!(!level(&h));
-        assert_eq!(device.next_deadline(started + 1), None, "it waits, it does not time out");
+        assert_eq!(
+            device.next_deadline(started + 1),
+            None,
+            "it waits, it does not time out"
+        );
         let port = device.port.clone();
         port.write(WORD, &[0x55, 0x66, 0x77, 0x88]).unwrap();
         advance(&mut device, &mut h, started + 1);
@@ -445,7 +515,7 @@ mod tests {
 
     #[test]
     fn a_declaration_needs_a_page_a_channel_and_a_delay() {
-        for mut declaration in [
+        for declaration in [
             {
                 let mut d = declared(100);
                 d.base = 0xfff2_f004;

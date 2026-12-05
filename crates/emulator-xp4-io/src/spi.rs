@@ -271,10 +271,10 @@ impl Spi {
                 "XP4 SPI DMA exchange differs between the DMA engine and the controller".into(),
             );
         }
-        if let Some(progress) = self.timed_progress {
-            if progress.words != progress.completed {
-                return Err("XP4 SPI DMA unfinished timed exchange".into());
-            }
+        if let Some(progress) = self.timed_progress
+            && progress.words != progress.completed
+        {
+            return Err("XP4 SPI DMA unfinished timed exchange".into());
         }
         self.exchange = None;
         self.timed_progress = None;

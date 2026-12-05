@@ -1501,7 +1501,12 @@ pub fn panel_names(resolved: &ResolvedConfiguration) -> Result<crate::panel::Nam
         .map(|&(model, id)| Ok((model.to_owned(), (id.to_owned(), label(id)?))))
         .collect::<Result<_, String>>()?;
     let shutter = match controls.controls.get("shutter_button") {
-        Some(control) if matches!(body.as_str(), "xt5" | "x100vi" | "xh2" | "xs20" | "xe5" | "xm5") => {
+        Some(control)
+            if matches!(
+                body.as_str(),
+                "xt5" | "x100vi" | "xh2" | "xs20" | "xe5" | "xm5"
+            ) =>
+        {
             Some((
                 ("shutter_button".to_owned(), control.name.clone()),
                 // S1 (half press) on GPIO 0.0 and S2 on 0.1, both active low.
@@ -1981,14 +1986,26 @@ mod tests {
         let options = ladders(&ResolvedConfiguration::bundled("xe5-112").unwrap())
             .unwrap()
             .unwrap();
-        let focus = options.dials.iter().find(|dial| dial.name == "focus").unwrap();
+        let focus = options
+            .dials
+            .iter()
+            .find(|dial| dial.name == "focus")
+            .unwrap();
         assert_eq!(focus.channel, 9);
-        let labels: Vec<&str> = focus.positions.iter().map(|position| position.label.as_str()).collect();
+        let labels: Vec<&str> = focus
+            .positions
+            .iter()
+            .map(|position| position.label.as_str())
+            .collect();
         assert_eq!(labels, ["S", "C", "M"]);
         for position in &focus.positions {
             assert!((position.band_low..=position.band_high).contains(&position.sample));
         }
-        assert!(extension_ids("xe5").1.contains(&("focus", "focus_mode_selector")));
+        assert!(
+            extension_ids("xe5")
+                .1
+                .contains(&("focus", "focus_mode_selector"))
+        );
     }
 
     #[test]

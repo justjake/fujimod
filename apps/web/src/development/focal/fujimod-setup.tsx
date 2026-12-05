@@ -53,13 +53,7 @@ export type ColorRow = 'rec' | 'setup' | 'play';
 export type Colors = Record<ColorRow, string>;
 export const DEFAULT_COLORS: Colors = { rec: '#b91000', setup: '#0068d8', play: '#008c32' };
 
-export type SetupTarget =
-  | 'wifi'
-  | 'updates'
-  | 'change'
-  | 'backup'
-  | ColorRow
-  | 'background';
+export type SetupTarget = 'wifi' | 'updates' | 'change' | 'backup' | ColorRow | 'background';
 
 export type SetupPopup =
   | { kind: 'swatch'; row: ColorRow; cursor: number }

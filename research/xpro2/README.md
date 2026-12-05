@@ -4,7 +4,6 @@ This directory preserves a reproducible X-Pro2 emulation experiment and the
 information needed to continue it. It is a research contribution, not an
 installable camera modification or a completed port to today's runtime APIs.
 
-
 The [storage and shutter update](storage/README.md) documents the latest X-Pro2
 5.11 experiments and how to reproduce the DATE FOLDERS probe.
 
@@ -25,14 +24,14 @@ the upstream patch on the reader's machine, not redistributed here.
 
 ## Features developed in the laboratory
 
-| Feature | Observed result |
-| --- | --- |
-| **FujiMods** | Last SETUP folder; earlier experiments called it F1. |
-| Menu opacity | 25–100%; saved through the preference service. |
-| Indicator opacity | 0–100%; independently saved. |
-| Menu themes | Five selections; preference persistence exercised. |
-| Framing guidelines | Ten selections, including off, grids, HD, golden ratio, four spirals and dynamic symmetry. |
-| Reference-ROM dual boot | Original NOR path A and modified SD path B in the declared emulator. |
+| Feature                 | Observed result                                                                            |
+| ----------------------- | ------------------------------------------------------------------------------------------ |
+| **FujiMods**            | Last SETUP folder; earlier experiments called it F1.                                       |
+| Menu opacity            | 25–100%; saved through the preference service.                                             |
+| Indicator opacity       | 0–100%; independently saved.                                                               |
+| Menu themes             | Five selections; preference persistence exercised.                                         |
+| Framing guidelines      | Ten selections, including off, grids, HD, golden ratio, four spirals and dynamic symmetry. |
+| Reference-ROM dual boot | Original NOR path A and modified SD path B in the declared emulator.                       |
 
 The original six connection settings remain in the reused SETUP group 72.
 AF-S speed, phase-AF accuracy and energy use have **not** been improved or measured

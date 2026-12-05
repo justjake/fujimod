@@ -20,9 +20,7 @@ impl Board {
             // that file larger than any earlier X-Processor Pro card. The
             // board itself accepts any asset its declared DRAM covers.
             if bytes.as_bytes().len() > 1 << 30 {
-                return Err(PyValueError::new_err(
-                    "X-Processor Pro asset exceeds 1 GiB",
-                ));
+                return Err(PyValueError::new_err("X-Processor Pro asset exceeds 1 GiB"));
             }
             loaded.insert(name.extract::<String>()?, bytes.as_bytes().to_vec());
         }

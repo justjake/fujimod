@@ -635,7 +635,10 @@ mod mirror_tests {
         m.set_value_checked(false);
         assert!(!m.begin_write_watch_window().is_empty() || m.reservation(a).is_none());
         m.load(a, 0x6000, 4);
-        assert!(m.reservation(a).is_none(), "unwatched page still fails without CAS");
+        assert!(
+            m.reservation(a).is_none(),
+            "unwatched page still fails without CAS"
+        );
     }
     #[test]
     fn the_mirror_follows_reservations_and_restores() {
