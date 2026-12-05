@@ -1759,6 +1759,12 @@ pub trait Cpu {
     fn interrupt_pins(&self) -> Option<Arc<InterruptPins>> {
         None
     }
+    /// The IRQ and FIQ input levels of a stopped processor, or `None` when the
+    /// backend does not know them. A backend that keeps its levels privately
+    /// reports them here so they can move to another engine.
+    fn interrupt_levels(&self) -> Result<Option<(bool, bool)>, String> {
+        Ok(self.interrupt_pins().map(|pins| pins.levels()))
+    }
     fn set_interrupt(&self, _line: Interrupt, _asserted: bool) -> Result<(), String> {
         Err("this backend does not expose architectural interrupt inputs".into())
     }

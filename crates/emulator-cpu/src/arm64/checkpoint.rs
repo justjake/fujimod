@@ -192,7 +192,7 @@ impl State {
             vectors: array((0..32u8).map(|index| vector(cpu, index)))?,
             system: array(SYSTEM.iter().map(|&encoding| scalar(cpu, system(encoding))))?,
             extra_system: BTreeMap::new(),
-            interrupt_pins: cpu.interrupt_pins().map(|pins| pins.levels()),
+            interrupt_pins: cpu.interrupt_levels()?,
         })
     }
     pub fn validate(&self, cpu: &dyn Cpu) -> Result<(), String> {
