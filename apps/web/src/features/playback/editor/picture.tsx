@@ -95,15 +95,18 @@ export function source(shot: Shot): Promise<Source> {
   return promise;
 }
 
-/** Render a developed 720x480 JPEG data URL for exporting back to Playback. */
+/** Render a developed 720x480 JPEG data URL for exporting back to Playback:
+ * the frame developed, then cut by its crop and fitted to the 720 by 480
+ * frame over black, as the editor shows it. */
 export async function developFrameToDataUrl(
   film: Film,
   recipe: RecipeValues,
   filmOnly: boolean,
-  crop: number,
+  frameNo: number,
   frame?: RawFrame,
+  crop?: Crop,
 ): Promise<string> {
-  const raw = frame ?? (crop > 0 ? RAWS[crop - 1] : undefined);
+  const raw = frame ?? (frameNo > 0 ? RAWS[frameNo - 1] : undefined);
   const src = await source(raw ? shotOfFrame(raw) : { photo: PHOTO, zoom: 1, x: 0.5, y: 0.5 });
   const canvas = document.createElement('canvas');
   canvas.width = W;
@@ -114,11 +117,42 @@ export async function developFrameToDataUrl(
   develop(film, recipe, filmOnly, src, out);
   context.putImageData(out, 0, 0);
   drawOverlays(context, recipe, filmOnly);
+  const shown = crop && !isFullFrame(crop) ? cropped(canvas, crop) : canvas;
   try {
-    return canvas.toDataURL('image/jpeg', 0.92);
+    return shown.toDataURL('image/jpeg', 0.92);
   } catch {
     return frame?.src ?? PHOTO;
   }
+}
+
+/** The developed frame as its crop shows it: the same geometry as Cropped,
+ * drawn onto a black 720 by 480 canvas. */
+function cropped(full: HTMLCanvasElement, crop: Crop): HTMLCanvasElement {
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const context = canvas.getContext('2d');
+  if (!context) return full;
+  const g = cropView(crop, W, H);
+  context.fillStyle = '#000';
+  context.fillRect(0, 0, W, H);
+  /* The window: centered, turned and mirrored about its center. */
+  context.translate(W / 2, H / 2);
+  context.rotate((crop.turns * Math.PI) / 2);
+  context.scale(crop.flip ? -1 : 1, 1);
+  context.translate(-g.w / 2, -g.h / 2);
+  context.beginPath();
+  context.rect(0, 0, g.w, g.h);
+  context.clip();
+  /* The photo's frame in it: moved, scaled and straightened about the
+     frame's center. */
+  context.translate(W / 2 + g.tx, H / 2 + g.ty);
+  context.scale(g.k, g.k);
+  context.rotate((crop.angle * Math.PI) / 180);
+  context.translate(-W / 2, -H / 2);
+  context.imageSmoothingQuality = 'high';
+  context.drawImage(full, 0, 0);
+  return canvas;
 }
 
 const NEUTRAL_LUT = (() => {
