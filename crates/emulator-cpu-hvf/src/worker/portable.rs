@@ -37,6 +37,9 @@ impl Registers {
         Ok(out)
     }
     pub fn import(bytes: &[u8]) -> Result<Self, String> {
+        if let Some(portable) = arm64::checkpoint::Portable::decode(bytes)? {
+            return Self::from_portable(&portable);
+        }
         if bytes.len() < FIXED_LENGTH + 4 || &bytes[..8] != MAGIC {
             return Err("invalid HVF CPU snapshot schema/extent".into());
         }
@@ -84,6 +87,50 @@ impl Registers {
             interrupts,
             exclusive,
             model,
+        };
+        saved.validate_model(saved.model.as_ref().map(|model| model.config()))?;
+        Ok(saved)
+    }
+    /// Install a core another engine stopped at EL0 or EL1. Adapted from
+    /// justjake/fujimod#1147 (635e404bc5). Registers this engine keeps that the
+    /// portable form does not carry (AFSR0/1, AMAIR) read as zero, the stack
+    /// PSTATE.SPSel selects is the captured SP, the explicit model travels as
+    /// captured, and no exclusive reservation survives the switch. The receiving
+    /// processor's model configuration and affinity are checked on restore.
+    fn from_portable(portable: &arm64::checkpoint::Portable) -> Result<Self, String> {
+        let state = portable.state();
+        let pstate = u64::from(state.pstate());
+        if pstate & (1 << 21) != 0 {
+            return Err("portable ARMv8-A snapshot contains single-step state".into());
+        }
+        let mut core = [0; 35];
+        core[..31].copy_from_slice(state.registers());
+        core[ffi::PC as usize] = state.pc();
+        core[ffi::FPCR as usize] = u64::from(state.fpcr());
+        core[ffi::FPSR as usize] = u64::from(state.fpsr());
+        core[ffi::PSTATE as usize] = pstate;
+        let selected = if pstate & 1 != 0 { 0xe208 } else { 0xc208 };
+        let system = SYSTEM
+            .iter()
+            .map(|&id| {
+                let value = if id == selected {
+                    state.sp()
+                } else {
+                    state.system_register(id).unwrap_or(0)
+                };
+                (id, value)
+            })
+            .collect();
+        let (irq, fiq) = state.interrupt_pins().unwrap_or((false, false));
+        let mut none = b"FJEXCL01".to_vec();
+        none.resize(40, 0);
+        let saved = Self {
+            core,
+            vectors: *state.vectors(),
+            system,
+            interrupts: [irq, fiq],
+            exclusive: exclusive::Saved::from_bytes(&none)?,
+            model: portable.model().cloned(),
         };
         saved.validate_model(saved.model.as_ref().map(|model| model.config()))?;
         Ok(saved)
@@ -177,5 +224,74 @@ mod tests {
         let mut bad = bytes;
         bad[8 + ffi::PSTATE as usize * 8 + 2] |= 1 << 5;
         assert!(Registers::import(&bad).is_err());
+    }
+    // Adapted from justjake/fujimod#1147 (635e404bc5), with the explicit model carried.
+    fn portable(pstate: u32, model: Option<arm64::cortex_a53::State>) -> Vec<u8> {
+        use fujimod_emulator_cpu::arm64::checkpoint::SYSTEM as PORTABLE_SYSTEM;
+        let system: Vec<u64> = PORTABLE_SYSTEM
+            .iter()
+            .map(|&id| match (id, &model) {
+                (0xc080, Some(model)) => model.sctlr(),
+                (0xd000, Some(model)) => model.clone().access(0xd000, None).unwrap().unwrap(),
+                _ => u64::from(id) << 8,
+            })
+            .collect();
+        let state = serde_json::json!({
+            "midr": 0x410f_d034u32,
+            "pstate": pstate,
+            "registers": (0..31u64).map(|i| i + 100).collect::<Vec<_>>(),
+            "sp": 0xaa000,
+            "pc": 0x5847c,
+            "fpcr": 0,
+            "fpsr": 0x10,
+            "vectors": (0..32u8).map(|i| vec![i; 16]).collect::<Vec<_>>(),
+            "system": system,
+            "interrupt_pins": [true, false],
+        });
+        let mut bytes = fujimod_emulator_cpu::arm64::checkpoint::PORTABLE_MAGIC.to_vec();
+        bytes.extend(
+            serde_json::to_vec(&serde_json::json!({"state": state, "model": model})).unwrap(),
+        );
+        bytes
+    }
+    #[test]
+    fn a_portable_core_from_another_engine_installs_with_its_stack_and_model() {
+        use arm64::cortex_a53::{CSSELR_EL1, Config, State};
+        let mut model =
+            State::with_affinity(Config::reference(), 0x30d0_1805, 0x8000_0001).unwrap();
+        model.access(CSSELR_EL1, Some(2)).unwrap();
+        // EL1h: the captured SP is SP_EL1; SP_EL0 keeps its own value.
+        let registers = Registers::import(&portable(0x3c5, Some(model.clone()))).unwrap();
+        assert_eq!(registers.core[0], 100);
+        assert_eq!(registers.core[ffi::PC as usize], 0x5847c);
+        assert_eq!(registers.core[ffi::PSTATE as usize], 0x3c5);
+        let value = |id| registers.system.iter().find(|(r, _)| *r == id).unwrap().1;
+        assert_eq!(value(0xe208), 0xaa000);
+        assert_eq!(value(0xc208), 0xc208 << 8);
+        // Registers HVF keeps that the portable form does not carry read as zero.
+        assert_eq!((value(0xc288), value(0xc289), value(0xc518)), (0, 0, 0));
+        assert_eq!(registers.interrupts, [true, false]);
+        assert_eq!(registers.model, Some(model.clone()));
+        registers.validate_model(Some(Config::reference())).unwrap();
+        registers.validate_affinity(Some(0x8000_0001)).unwrap();
+        // The receiver's own configuration still decides: a different model refuses.
+        let mut other = Config::reference();
+        other.l2.sets = 512;
+        assert!(registers.validate_model(Some(other)).is_err());
+        assert!(registers.validate_model(None).is_err());
+        // The result exports and reimports as this engine's own format.
+        let native = registers.export().unwrap();
+        assert!(native.starts_with(MAGIC));
+        assert_eq!(Registers::import(&native).unwrap().model, Some(model));
+        // An unmodeled EL1t core stays unmodeled; its captured SP is SP_EL0.
+        let plain = Registers::import(&portable(0x3c4, None)).unwrap();
+        assert_eq!(plain.model, None);
+        assert_eq!(
+            plain.system.iter().find(|(r, _)| *r == 0xc208).unwrap().1,
+            0xaa000
+        );
+        // Above EL1, or with single-step state, the core does not install.
+        assert!(Registers::import(&portable(0x3cd, None)).is_err());
+        assert!(Registers::import(&portable(0x3c5 | 1 << 21, None)).is_err());
     }
 }

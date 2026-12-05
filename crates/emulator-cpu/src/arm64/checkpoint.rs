@@ -66,9 +66,97 @@ fn array<T, const N: usize>(
         .map_err(|_| "CPU snapshot array length differs".into())
 }
 
+/// Prefix of [`Portable::encode`]. Adapted from justjake/fujimod#1147, whose
+/// `FMA64ST1` carried the core alone; this envelope also carries the explicit
+/// Cortex-A53 cache/control model so a modeled core keeps it across engines.
+pub const PORTABLE_MAGIC: &[u8; 8] = b"FMA64ST2";
+const SCTLR: u16 = 0xc080;
+const CSSELR: u16 = 0xd000;
+
+/// A stopped EL0/EL1 core as any engine that implements ARMv8-A EL0/EL1 can
+/// install it. Engines own their native snapshot formats; this one exists so an
+/// engine switch never parses another engine's format. No exclusive
+/// reservation is carried: a store-exclusive pending across the switch fails.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Portable {
+    state: State,
+    model: Option<super::cortex_a53::State>,
+}
+
+impl Portable {
+    /// Pair a captured core with its explicit model, refusing state above EL1
+    /// and a model that disagrees with the captured SCTLR or cache selector.
+    pub fn new(state: State, model: Option<super::cortex_a53::State>) -> Result<Self, String> {
+        let portable = Self { state, model };
+        portable.validate()?;
+        Ok(portable)
+    }
+    fn validate(&self) -> Result<(), String> {
+        check_level(self.state.pstate)?;
+        let Some(model) = &self.model else {
+            return Ok(());
+        };
+        model.validate()?;
+        if self.state.pstate & 0xc != 0x4 {
+            return Err("portable Cortex-A53 model requires AArch64 EL1 state".into());
+        }
+        let mut model = model.clone();
+        for encoding in [SCTLR, CSSELR] {
+            if model.access(encoding, None)? != self.state.system_register(encoding) {
+                return Err(format!(
+                    "portable Cortex-A53 model {encoding:#06x} differs from the captured register"
+                ));
+            }
+        }
+        Ok(())
+    }
+    pub fn state(&self) -> &State {
+        &self.state
+    }
+    pub fn model(&self) -> Option<&super::cortex_a53::State> {
+        self.model.as_ref()
+    }
+    pub fn encode(&self) -> Result<Vec<u8>, String> {
+        self.validate()?;
+        let mut bytes = PORTABLE_MAGIC.to_vec();
+        serde_json::to_writer(&mut bytes, self).map_err(|error| error.to_string())?;
+        Ok(bytes)
+    }
+    /// Decode [`Portable::encode`] bytes; `None` for another engine's format.
+    pub fn decode(bytes: &[u8]) -> Result<Option<Self>, String> {
+        let Some(json) = bytes.strip_prefix(PORTABLE_MAGIC.as_slice()) else {
+            return Ok(None);
+        };
+        let portable: Self = serde_json::from_slice(json)
+            .map_err(|error| format!("portable ARMv8-A snapshot: {error}"))?;
+        portable.validate()?;
+        Ok(Some(portable))
+    }
+}
+
 impl State {
     pub fn pstate(&self) -> u32 {
         self.pstate
+    }
+    pub fn registers(&self) -> &[u64; 31] {
+        &self.registers
+    }
+    /// The stack pointer PSTATE.SPSel selects.
+    pub fn sp(&self) -> u64 {
+        self.sp
+    }
+    pub fn pc(&self) -> u64 {
+        self.pc
+    }
+    pub fn fpcr(&self) -> u32 {
+        self.fpcr
+    }
+    pub fn fpsr(&self) -> u32 {
+        self.fpsr
+    }
+    pub fn vectors(&self) -> &[[u8; 16]; 32] {
+        &self.vectors
     }
 
     /// Inspect saved architectural state without reading or restoring a CPU.
@@ -187,5 +275,96 @@ mod tests {
         assert_eq!(state.system_register(0xc281), Some(0x1234));
         assert_eq!(state.system_register(0xd807), None);
         assert_eq!(state, before);
+    }
+
+    // Portable engine transfer, adapted from justjake/fujimod#1147 (635e404bc5).
+    fn el1_state(sctlr: u64, csselr: u64) -> State {
+        let mut system = std::array::from_fn(|index| 0x1000 + index as u64);
+        system[SYSTEM.iter().position(|&id| id == 0xc080).unwrap()] = sctlr;
+        system[SYSTEM.iter().position(|&id| id == 0xd000).unwrap()] = csselr;
+        State {
+            midr: 0x410f_d034,
+            pstate: 0x3c5,
+            registers: std::array::from_fn(|i| (i as u64) << 40 | 0x1234),
+            sp: 0xaa000,
+            pc: 0x5847c,
+            fpcr: 0,
+            fpsr: 0x10,
+            vectors: std::array::from_fn(|i| [i as u8; 16]),
+            system,
+            extra_system: BTreeMap::new(),
+            interrupt_pins: Some((true, false)),
+        }
+    }
+
+    fn model(selector: u64) -> crate::arm64::cortex_a53::State {
+        use crate::arm64::cortex_a53::{CSSELR_EL1, Config, State};
+        let mut model =
+            State::with_affinity(Config::reference(), 0x30d0_1805, 0x8000_0001).unwrap();
+        model.access(CSSELR_EL1, Some(selector)).unwrap();
+        model
+    }
+
+    #[test]
+    fn portable_core_roundtrips_with_its_model_and_ignores_other_formats() {
+        let model = model(2);
+        let state = el1_state(model.sctlr(), 2);
+        let portable = Portable::new(state.clone(), Some(model.clone())).unwrap();
+        let bytes = portable.encode().unwrap();
+        assert!(bytes.starts_with(PORTABLE_MAGIC));
+        let decoded = Portable::decode(&bytes).unwrap().unwrap();
+        assert_eq!((decoded.state(), decoded.model()), (&state, Some(&model)));
+        assert_eq!(Portable::decode(b"FMHVF002").unwrap(), None);
+        let unmodeled = Portable::new(state.clone(), None)
+            .unwrap()
+            .encode()
+            .unwrap();
+        assert_eq!(Portable::decode(&unmodeled).unwrap().unwrap().model(), None);
+        assert_eq!(state.sp(), 0xaa000);
+        assert_eq!(state.pc(), 0x5847c);
+        assert_eq!(state.registers()[1], 1 << 40 | 0x1234);
+        assert_eq!((state.fpcr(), state.fpsr()), (0, 0x10));
+        assert_eq!(state.vectors()[3], [3; 16]);
+    }
+
+    #[test]
+    fn portable_core_refuses_levels_above_el1_on_encode_and_decode() {
+        for pstate in [0x3c9, 0x3cd] {
+            let mut state = el1_state(0x30d0_1805, 0);
+            state.pstate = pstate;
+            assert!(Portable::new(state.clone(), None).is_err());
+            let mut forged = PORTABLE_MAGIC.to_vec();
+            serde_json::to_writer(
+                &mut forged,
+                &serde_json::json!({"state": state, "model": null}),
+            )
+            .unwrap();
+            assert!(Portable::decode(&forged).is_err());
+        }
+    }
+
+    #[test]
+    fn portable_model_must_agree_with_the_carried_registers() {
+        let model = model(1);
+        // SCTLR differs from the model's.
+        assert!(Portable::new(el1_state(model.sctlr() ^ 4, 1), Some(model.clone())).is_err());
+        // CSSELR differs from the model's selector.
+        assert!(Portable::new(el1_state(model.sctlr(), 2), Some(model.clone())).is_err());
+        // The modeled cache/control registers are an EL1 contract.
+        let mut el0 = el1_state(model.sctlr(), 1);
+        el0.pstate = 0x3c0;
+        assert!(Portable::new(el0, Some(model.clone())).is_err());
+        // A forged noncanonical model is refused, as are unknown fields.
+        let state = el1_state(model.sctlr(), 1);
+        let mut value = serde_json::json!({"state": state, "model": model});
+        value["model"]["mpidr"] = 0x1u64.into();
+        let mut forged = PORTABLE_MAGIC.to_vec();
+        serde_json::to_writer(&mut forged, &value).unwrap();
+        assert!(Portable::decode(&forged).is_err());
+        let mut value = serde_json::json!({"state": state, "model": null, "exclusive": 1});
+        value["state"]["pc"] = 4.into();
+        let mut forged = PORTABLE_MAGIC.to_vec();
+        serde_json::to_writer(&mut forged, &value).unwrap();
+        assert!(Portable::decode(&forged).is_err());
     }
 }

@@ -533,3 +533,22 @@ fn modeled_cache_geometry_drives_the_complete_set_way_loop() {
     cpu.read_memory(0x3000, &mut bytes).unwrap();
     assert_eq!(u64::from_le_bytes(bytes), 512);
 }
+
+#[test]
+fn a_modeled_core_reports_its_model_for_a_portable_engine_transfer() {
+    use fujimod_emulator_cpu::arm64::checkpoint::{Portable, State};
+    let plain = cpu();
+    assert_eq!(plain.aarch64_model_state().unwrap(), None);
+    let cpu = cpu();
+    cpu.configure_aarch64_model(Config::reference()).unwrap();
+    cpu.write_register(system(0xd000), &2u64.to_le_bytes())
+        .unwrap();
+    let model = cpu.aarch64_model_state().unwrap().unwrap();
+    assert_eq!(model.config(), Config::reference());
+    let mut probe = model.clone();
+    assert_eq!(probe.access(0xd000, None).unwrap(), Some(2));
+    // The captured registers and the model agree, so the core can travel.
+    let state = State::capture(&cpu).unwrap();
+    let bytes = Portable::new(state, Some(model)).unwrap().encode().unwrap();
+    assert!(Portable::decode(&bytes).unwrap().unwrap().model().is_some());
+}

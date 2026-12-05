@@ -612,6 +612,14 @@ impl Cpu for Core {
         self.aarch64_model.set(Some(config));
         Ok(())
     }
+    fn aarch64_model_state(&self) -> Result<Option<arm64::cortex_a53::State>, String> {
+        // The model state lives with the vCPU worker; this engine receives
+        // portable cores but does not hand them to another engine.
+        if self.aarch64_model.get().is_some() {
+            return Err("HVF does not export its AArch64 model state to another engine".into());
+        }
+        Ok(None)
+    }
     fn set_execution_policy(&self, policy: ExecutionPolicy) -> Result<(), String> {
         if self.running.get() {
             return Err("execution policy requires a stopped processor".into());
