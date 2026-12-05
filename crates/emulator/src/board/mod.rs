@@ -52,6 +52,7 @@ mod schedule;
 mod schedule_tests;
 #[cfg(test)]
 mod settle_access_tests;
+mod spin_wait;
 mod state;
 #[cfg(test)]
 mod store_hook_tests;
@@ -362,6 +363,8 @@ struct State {
     run_entries: Vec<u64>,
     // Host-only: poll loop fast-forward of AArch64 processors.
     polls: poll_loops::Polls,
+    // Host-only: AArch64 processors held in a proven RAM spin.
+    spins: spin_wait::Spins,
     // Host-only: lets an instruction observer skip interrupt bookkeeping
     // that provably has nothing to do.
     settled: Settled,
@@ -561,14 +564,16 @@ struct StoreHookNeed {
     watching: bool,
     /// A framework reservation is live at the run's start.
     reserved: bool,
+    /// A peer is held in a spin on RAM this core's stores may change.
+    spinning: bool,
 }
 impl StoreHookNeed {
     fn installed(self) -> bool {
-        self.concurrent_reservations || self.watching || self.reserved
+        self.concurrent_reservations || self.watching || self.reserved || self.spinning
     }
     /// A store has work only while a reservation is live.
     fn clears_reservations_only(self) -> bool {
-        self.concurrent_reservations && !self.watching && !self.reserved
+        self.concurrent_reservations && !self.watching && !self.reserved && !self.spinning
     }
 }
 
@@ -1141,6 +1146,7 @@ impl Board {
             blocks: (0..n).map(|_| None).collect(),
             run_entries: vec![0; n],
             polls: poll_loops::Polls::new(n),
+            spins: spin_wait::Spins::new(n),
             settled: Settled::new(),
             active_slice: None,
             parallel: None,
@@ -1694,6 +1700,8 @@ impl Board {
             state.timeline.now(),
         );
         self.physical_memory
+            .note_spin_transfer(address, bytes.len());
+        self.physical_memory
             .write_host(&self.cpus, &state.exclusive, address, bytes)
     }
     /// Select, while every processor is stopped, the memory decoding in which
@@ -2111,6 +2119,8 @@ impl Board {
         }
         result
     }
+    /// Run ordered slices or concurrent windows; no processor stays held in
+    /// a spin past the run.
     fn run_inner(
         &mut self,
         until: Option<u64>,
@@ -2128,6 +2138,8 @@ impl Board {
             run_timing.begin(timeline.now(), instructions);
         }
         let result = self.execute(until, instruction_limit, pause_after, quantum);
+        let settled = self.state.borrow_mut().spin_settle(&self.cpus);
+        let result = result.and(settled);
         {
             let State {
                 run_timing,
@@ -2380,6 +2392,7 @@ impl Board {
                         until.unwrap_or(u64::MAX),
                     )?;
                     let instruction_limit = room.min(cap).min(usize::MAX as u64);
+                    s.spin_settle(&self.cpus)?;
                     drop(s);
                     self.interactive_window(&cores, instruction_limit, quantum, wait_domain)?;
                     completed_slice = None;
@@ -2458,6 +2471,26 @@ impl Board {
             if budget == 0 {
                 return Err("scheduler made no progress at a device deadline".into());
             }
+            // A processor held in a proven spin, or owing the entries of a
+            // walk out of one, has them accounted instead of run.
+            let budget = match s.spin_turn(&self.cpus, core, budget as u64)? {
+                spin_wait::Turn::Run(budget) => budget as usize,
+                spin_wait::Turn::Done => {
+                    self.slice_left
+                        .set(slice.room(s.instructions[core]) as usize);
+                    completed_slice = None;
+                    if s.execution_policy == ExecutionPolicy::Interactive
+                        || self.slice_left.get() == 0
+                        || s.waiting[core]
+                        || !s.released[core]
+                    {
+                        completed_slice = Some(core);
+                        self.next_core.set((core + 1) % n);
+                        self.slice_left.set(0);
+                    }
+                    continue;
+                }
+            };
             let slice_started = std::time::Instant::now();
             s.accounted[core] = 0;
             if self.cpus[core].model() == fujimod_emulator_cpu::Model::CortexM4
@@ -2786,6 +2819,8 @@ impl Board {
                 self.next_core.set((core + 1) % n);
                 self.slice_left.set(0);
             }
+            drop(s);
+            self.spin_hold(core, entered >= budget as u64)?;
         }
     }
     /// Install or remove a processor's on-demand board store hook before it
@@ -2823,6 +2858,7 @@ impl Board {
                     && concurrent_monitor,
                 watching,
                 reserved,
+                spinning: s.spins.any_held(),
             };
             let gated = need.clears_reservations_only();
             self.bindings[core]
@@ -5628,6 +5664,7 @@ impl Host for Services<'_> {
         }
         self.memory
             .watch_transfer(write_watch::WriteSource::Dma, address, bytes, tick);
+        self.memory.note_spin_transfer(address, bytes.len());
         let owner = self
             .active_core
             .filter(|&core| self.code_run.keeps_shadow(core) && self.mprofile[core].is_some());
@@ -6319,6 +6356,14 @@ unsafe fn written(
                 state.polls.last[b.core] = None;
                 let address =
                     cpus[b.core].translate(address, fujimod_emulator_cpu::Access::Write)?;
+                // A store to RAM a held peer spins on walks that peer again.
+                let ram = match &state.mprofile[b.core] {
+                    Some(profile) => profile.lock().physical(address, size).ok(),
+                    None => Some(address),
+                };
+                if let Some(ram) = ram {
+                    state.spin_store(&cpus, b.core, ram, size)?;
+                }
                 let explicit_write_watch_overlap = state.memory.watching_writes()
                     && write_watch::observe_store(
                         &state,
