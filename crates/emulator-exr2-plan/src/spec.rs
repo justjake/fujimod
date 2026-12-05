@@ -541,6 +541,10 @@ pub enum Model {
         options: serde_json::Value,
         irq: fujimod_emulator_devices::exr2::irq_routes::Irq,
     },
+    /// EXR Pro JPEG codec page and its DMA page; options carry both bases and both interrupts.
+    ExrProJpeg {
+        options: serde_json::Value,
+    },
     Block11000 {
         options: serde_json::Value,
     },
@@ -632,6 +636,7 @@ impl Model {
             Model::ImageTransfer { .. } => "image-transfer",
             Model::JpegEncoder { .. } => "jpeg-encoder",
             Model::JpegDecoder { .. } => "jpeg-decoder",
+            Model::ExrProJpeg { .. } => "exr-pro-jpeg",
             Model::Block11000 { .. } => "block11000",
             Model::FaceDetector { .. } => "face-detector",
             Model::FaceResults { .. } => "face-results",
