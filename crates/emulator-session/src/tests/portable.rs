@@ -253,6 +253,54 @@ fn incompatible_session_or_corrupt_archive_is_refused_without_changing_live_stat
     assert_eq!(target.complete_state().unwrap(), before);
 }
 
+// Engine rebinding, adapted from justjake/fujimod#1147 (635e404bc5).
+#[test]
+fn a_checkpoint_rebinds_to_a_session_that_differs_only_in_its_engine() {
+    let definition = |engine: &str| {
+        serde_json::json!({
+            "engine": engine,
+            "inputs": {"update": {"size": 8, "sha256": "1111111111111111111111111111111111111111111111111111111111111111"}},
+            "execution": {"processors": [{"model": "test-core"}]},
+            "devices": {"nodes": [{"id": "timer", "kind": "timer"}]},
+            "scene": {"images": []}
+        })
+    };
+    let (encoded, before) = {
+        let mut source = session();
+        source.definition = definition("unicorn");
+        source.board.run_for_instructions(13, 17).unwrap();
+        let encoded = source
+            .checkpoint(None)
+            .unwrap()
+            .export_checkpoint()
+            .unwrap();
+        (encoded, source.complete_state().unwrap())
+    };
+    let mut receiver = session();
+    receiver.definition = definition("hypervisor");
+    assert!(
+        receiver.import_checkpoint(&encoded).is_err(),
+        "the saved engine differs"
+    );
+    let rebound = crate::checkpoint::Snapshot::rebind_engine(&encoded, &receiver, &[None]).unwrap();
+    assert_eq!(
+        crate::checkpoint::Snapshot::definition(&rebound).unwrap(),
+        receiver.definition
+    );
+    let point = receiver.import_checkpoint(&rebound).unwrap();
+    receiver.restore(&point).unwrap();
+    let mut after = receiver.complete_state().unwrap();
+    after.definition["engine"] = before.definition["engine"].clone();
+    assert_eq!(after, before);
+    // Only the engine is rebound; any other definition difference still refuses.
+    let mut other = session();
+    other.definition = definition("hypervisor");
+    other.definition["devices"]["nodes"][0]["kind"] = serde_json::json!("other");
+    let rebound = crate::checkpoint::Snapshot::rebind_engine(&encoded, &other, &[None]).unwrap();
+    assert!(other.import_checkpoint(&rebound).is_err());
+    assert!(crate::checkpoint::Snapshot::rebind_engine(&encoded, &other, &[None, None]).is_err());
+}
+
 #[test]
 fn serialized_checkpoint_resumes_a_fresh_session_and_checks_image_and_graph_identity() {
     let definition = serde_json::json!({

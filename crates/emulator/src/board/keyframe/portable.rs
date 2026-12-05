@@ -38,9 +38,9 @@ impl Keyframe {
 
     /// Rebind a portable archive to a board of another execution engine:
     /// replace processor states, in board order, with forms that engine reads,
-    /// and take the receiving board's hook wiring and exclusive monitors,
-    /// which follow its engine.
-    /// Everything else is carried as saved and validated on import.
+    /// and take the receiving board's hook wiring and exclusive monitors, which
+    /// follow its engine. Everything else is carried as saved and validated on
+    /// import. Adapted from justjake/fujimod#1147 (635e404bc5).
     pub fn for_engine(
         encoded: &Encoded,
         states: &[Option<std::sync::Arc<[u8]>>],
@@ -179,13 +179,17 @@ impl Board {
                 "processors"
             } else if encoded.children().len() != 2 + usize::from(state.domain.is_some()) {
                 "device domain"
-            } else if header.hooks != hooks {
+            } else if self.parallel_window_ticks.is_none() && header.hooks != hooks {
                 "hooks"
             } else if header.mmio != self.mmio {
                 "MMIO views"
             } else if header.observations != self.observation_topology() {
                 "observations"
-            } else if header.isolated_core.is_some() || header.quantum == Some(0) {
+            } else if n == 0
+                || header.next_core >= n
+                || header.isolated_core.is_some()
+                || header.quantum == Some(0)
+            {
                 "scheduler"
             } else {
                 "interrupt controllers"

@@ -1289,6 +1289,13 @@ pub trait Cpu {
     fn configure_aarch64_model(&self, _config: arm64::cortex_a53::Config) -> Result<(), String> {
         Err("processor backend does not support the explicit AArch64 cache/control model".into())
     }
+    /// The configured AArch64 cache/control model's current state, for moving a
+    /// stopped core to another engine. `None` means no model is configured. A
+    /// backend that supports the model but cannot read it back must refuse,
+    /// never report `None`.
+    fn aarch64_model_state(&self) -> Result<Option<arm64::cortex_a53::State>, String> {
+        Ok(None)
+    }
     /// How many hooks are installed on this processor, when the backend
     /// installs each one natively. An owner uses it to see observers it did
     /// not install itself.

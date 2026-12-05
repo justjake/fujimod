@@ -140,6 +140,10 @@ impl Cpu for Core {
         *e.aarch64_model.borrow_mut() = Some(model);
         Ok(())
     }
+    fn aarch64_model_state(&self) -> Result<Option<arm64::cortex_a53::State>, String> {
+        self.execution.memory.require_stopped()?;
+        Ok(self.execution.aarch64_model.borrow().clone())
+    }
     fn read_register(&self, register: Register, out: &mut [u8]) -> Result<usize, String> {
         if let Register::Arm64System(system) = register {
             let encoding = system.encoding()?;
