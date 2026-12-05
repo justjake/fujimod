@@ -1812,7 +1812,9 @@ export function UnifiedEditor(props: {
     !s().qr &&
     !s().control &&
     !s().switchModal &&
-    !s().reflectModal;
+    !s().reflectModal &&
+    /* While CROP shows the frame, a touch on the picture moves or sizes it. */
+    !(cropShown() && s().shotCrop);
 
   return (
     <div
@@ -3135,10 +3137,11 @@ export function UnifiedEditor(props: {
 
         {props.over}
 
-        {/* POSITION and SIZE: the whole screen is the frame and its crop. */}
+        {/* POSITION and SIZE: the whole screen is the frame and its crop,
+            over the column's raised parts too. */}
         <Show when={s().cropAdjust ? s().shotCrop : undefined}>
           {(shotCrop) => (
-            <div class="absolute inset-0 bg-black">
+            <div class="absolute inset-0 z-[25] bg-black">
               <CropStage
                 crop={shotCrop()}
                 guide={GUIDES[cropGuideOf(s())].id}

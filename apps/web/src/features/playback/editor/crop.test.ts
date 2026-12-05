@@ -30,7 +30,11 @@ test('a crop never leaves the photo: moves stop at the edge, scaling and straigh
   const square = withAspect(FULL_CROP, '1:1');
   /* A square on a 3:2 photo moves sideways but not up. */
   expect(moved(square, 0.1, 0).x).toBeCloseTo(0.6, 5);
-  expect(moved(square, 0, 0.1)).toEqual(square);
+  expect(moved(square, 0, 0.1).y).toBeCloseTo(square.y, 4);
+  /* A drag past an edge goes up to it and keeps the move along it. */
+  const past = moved(square, 0.5, 0.1);
+  expect(past.x).toBeCloseTo(0.5 + (1 - square.w) / 2, 4);
+  expect(past.y).toBeCloseTo(square.y, 4);
   expect(scaled(square, 2)).toEqual(square);
   const smaller = scaled(square, 0.5);
   expect(smaller.w).toBeCloseTo(square.w / 2, 5);

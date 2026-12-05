@@ -180,9 +180,23 @@ export const turned = (crop: Crop, by: 1 | -1): Crop => ({
   turns: ((crop.turns + by + 4) % 4) as Crop['turns'],
 });
 
+/** The crop moved by `dx` and `dy`, each as far as the photo allows: it
+ * stops at an edge and still slides along it. */
 export function moved(crop: Crop, dx: number, dy: number): Crop {
-  const next = { ...crop, x: crop.x + dx, y: crop.y + dy };
-  return inside(next) ? next : crop;
+  if (!inside(crop)) return crop;
+  const along = (from: Crop, ax: number, ay: number): Crop => {
+    const at = (t: number) => ({ ...from, x: from.x + ax * t, y: from.y + ay * t });
+    if (inside(at(1))) return at(1);
+    let lo = 0;
+    let hi = 1;
+    for (let i = 0; i < 24; i++) {
+      const mid = (lo + hi) / 2;
+      if (inside(at(mid))) lo = mid;
+      else hi = mid;
+    }
+    return at(lo);
+  };
+  return along(along(crop, dx, 0), 0, dy);
 }
 
 export function straightened(crop: Crop, angle: number): Crop {
