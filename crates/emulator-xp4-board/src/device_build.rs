@@ -31,6 +31,7 @@ pub(crate) fn build(
         storage_strict_backing,
         storage_erased_ranges,
         standalone_dma,
+        xp4_dotlcd,
         storage_dma_routes,
         spi_inputs,
         control_requests,
@@ -54,7 +55,7 @@ pub(crate) fn build(
         xpp_display_outputs,
         xpp_imaging_control,
         xpp_reset_gates,
-        xpp_sd,
+        mut xpp_sd_hosts,
         xpp_i2c,
         xpp_dram,
         xpp_power,
@@ -145,6 +146,9 @@ pub(crate) fn build(
         }
         None => None,
     };
+    if xp4_dotlcd.is_some() && storage_jedec.is_none() {
+        return Err("Dot-LCD requires the XP4 storage DMA".into());
+    }
     if standalone_dma.is_some() && (storage_jedec.is_some() || xpp_storage.is_some()) {
         return Err("Standalone XP4 DMA cannot be combined with a storage controller".into());
     }
@@ -209,6 +213,7 @@ pub(crate) fn build(
             storage_erased_ranges,
             storage_dma_audio,
             storage_dma_linked,
+            xp4_dotlcd,
         )?;
         Some(devices)
     } else if let Some(storage) = xpp_storage {
@@ -343,11 +348,29 @@ pub(crate) fn build(
             None => None,
         }
     };
-    // Card files go on the first host's card.
+    // SD card files go to the primary host.
     let mut card_files = Some(card_files);
-    if let Some(sd) = xpp_sd {
-        let card_files = card_files.take().unwrap_or_default();
+    let xpp_primary = 0xfff92000;
+    if !xpp_sd_hosts.is_empty()
+        && card_files.as_ref().is_some_and(|files| !files.is_empty())
+        && !xpp_sd_hosts
+            .iter()
+            .any(|host| host.options.base == xpp_primary)
+    {
+        return Err("SD card files require the primary X-Processor Pro SD host".into());
+    }
+    xpp_sd_hosts.sort_by_key(|host| host.options.base);
+    let mut sd_reset_channels = std::collections::BTreeSet::new();
+    for sd in xpp_sd_hosts {
+        let files = if sd.options.base == xpp_primary {
+            card_files.take().unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         let reset = match (sd.reset_channel, &reset_gates) {
+            (Some(channel), _) if !sd_reset_channels.insert(channel) => {
+                return Err("Duplicate X-Processor Pro SD reset channel".into());
+            }
             (Some(channel), Some(lines)) => Some(
                 lines
                     .get(channel)
@@ -361,7 +384,7 @@ pub(crate) fn build(
         };
         devices
             .get_or_insert_with(devices::Devices::empty)
-            .xpp_sd(sd, reset, &card_files)?;
+            .xpp_sd(sd, reset, &files)?;
     }
     let mut card_media = card_media;
     if card_media.iter().any(|(index, _)| *index >= sd_hosts.len()) {
@@ -463,6 +486,14 @@ pub(crate) fn build(
         }
         use fujimod_emulator_xpp::serial::Peer;
         let peer = match (&sub_cpu, &battery_gauge) {
+            (Some((sub_port, _)), Some((gauge_port, _)))
+                if *sub_port == base && *gauge_port == base =>
+            {
+                Peer::RegistersAndFrames {
+                    registers: sub_cpu.take().map(|(_, r)| r).unwrap_or_default(),
+                    frames: battery_gauge.take().map(|(_, r)| r).unwrap_or_default(),
+                }
+            }
             (Some((port, _)), _) if *port == base => {
                 Peer::Registers(sub_cpu.take().map(|(_, r)| r).unwrap_or_default())
             }
@@ -473,7 +504,7 @@ pub(crate) fn build(
             _ => Peer::None,
         };
         let clock = match peer {
-            Peer::Registers(_) => sub_cpu_clock.take(),
+            Peer::Registers(_) | Peer::RegistersAndFrames { .. } => sub_cpu_clock.take(),
             _ => None,
         };
         let mut replies = BTreeMap::new();
@@ -544,9 +575,17 @@ pub(crate) fn build(
         return Err("movdc_packed10 needs a declared MOVDC output".to_owned());
     }
     if let Some((base, irq)) = dmp {
+        use fujimod_emulator_ip_dmp::smaph::PixmapReadback;
+
+        // XPP scanout consumes B,G,R,A pixmaps. XP4 uses A,B,G,R words.
+        let readback = if has_xpp_storage || boot_wiring.is_some() {
+            PixmapReadback::RotatesChannels
+        } else {
+            PixmapReadback::PreservesWords
+        };
         devices
             .get_or_insert_with(devices::Devices::empty)
-            .dmp(base, irq)?;
+            .dmp(base, irq, readback)?;
     }
     for (base, pixel_ticks, first, second, layout, video, overlay) in lcdc {
         devices.get_or_insert_with(devices::Devices::empty).lcdc(

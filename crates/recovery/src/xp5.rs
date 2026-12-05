@@ -13,6 +13,17 @@ pub use handoff_result::HandoffRange;
 mod template {
     include!(concat!(env!("OUT_DIR"), "/xp5_sd_loader.rs"));
 }
+/// The default card build with the boot-speed options (X-H2 SD boot speed). Its options
+/// stay off in what this crate writes; `fujimod-sd-card --speed-loader` only swaps the loader.
+#[allow(dead_code)]
+mod speed_template {
+    include!(concat!(env!("OUT_DIR"), "/xp5_speed_loader.rs"));
+}
+static SPEED_LOADER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Use the speed build in place of the default card loader for the startups that take it.
+pub fn use_speed_loader(on: bool) {
+    SPEED_LOADER.store(on, std::sync::atomic::Ordering::Relaxed);
+}
 /// The card-resident setup hooks of this build are never installed, so their offsets go unused.
 #[allow(dead_code)]
 mod flash_template {
@@ -23,6 +34,12 @@ mod flash_template {
 #[allow(dead_code)]
 mod xe5_template {
     include!(concat!(env!("OUT_DIR"), "/xp5_xe5_loader.rs"));
+}
+
+// The layout also lists entry points that only card-resident setup uses.
+#[allow(dead_code)]
+mod xm5_template {
+    include!(concat!(env!("OUT_DIR"), "/xp5_xm5_loader.rs"));
 }
 
 struct DiagnosticTables {
@@ -49,7 +66,8 @@ struct Loader {
     sd_board: usize,
     board_layout: BoardLayout,
     diagnostics: Option<DiagnosticTables>,
-    sd_secondary_release: usize,
+    /// Offset of the secondary-core release list, for a build that has one.
+    sd_secondary_release: Option<usize>,
     boot_ready: usize,
     boot_zero_gate: usize,
     externals: &'static [(usize, u32, &'static str)],
@@ -89,7 +107,7 @@ const CARD: Loader = Loader {
         host_variants: template::SETUP_SD_HOST_VARIANTS,
         handoff_ranges: template::SETUP_SD_HANDOFF_RANGES,
     }),
-    sd_secondary_release: template::SETUP_SD_SECONDARY_RELEASE,
+    sd_secondary_release: Some(template::SETUP_SD_SECONDARY_RELEASE),
     boot_ready: template::A64_BOOT_READY,
     boot_zero_gate: template::A64_BOOT_ZERO_GATE,
     externals: template::EXTERNALS,
@@ -110,10 +128,56 @@ const XE5: Loader = Loader {
     sd_board: xe5_template::SETUP_SD_BOARD,
     board_layout: xe5_template::BOARD_LAYOUT,
     diagnostics: None,
-    sd_secondary_release: xe5_template::SETUP_SD_SECONDARY_RELEASE,
+    sd_secondary_release: Some(xe5_template::SETUP_SD_SECONDARY_RELEASE),
     boot_ready: xe5_template::A64_BOOT_READY,
     boot_zero_gate: xe5_template::A64_BOOT_ZERO_GATE,
     externals: xe5_template::EXTERNALS,
+    internal_flash_binding: None,
+};
+const XM5: Loader = Loader {
+    image: xm5_template::IMAGE,
+    prelude_stack_max: xm5_template::PRELUDE_STACK_MAX,
+    setup_entry: xm5_template::XP5_SETUP_ENTRY,
+    setup_configuration: xm5_template::XP5_SETUP_CONFIGURATION,
+    setup_return_branch: xm5_template::XP5_SETUP_RETURN_BRANCH,
+    setup_stack: xm5_template::XP5_SETUP_STACK,
+    setup_stack_top: xm5_template::XP5_SETUP_STACK_TOP,
+    sd_initialize: xm5_template::SETUP_SD_INITIALIZE,
+    sd_request: xm5_template::SETUP_SD_REQUEST,
+    request_abi: xm5_template::REQUEST_ABI,
+    sd_progress: xm5_template::SETUP_SD_PROGRESS,
+    sd_board: xm5_template::SETUP_SD_BOARD,
+    board_layout: xm5_template::BOARD_LAYOUT,
+    diagnostics: None,
+    sd_secondary_release: None,
+    boot_ready: xm5_template::A64_BOOT_READY,
+    boot_zero_gate: xm5_template::A64_BOOT_ZERO_GATE,
+    externals: xm5_template::EXTERNALS,
+    internal_flash_binding: None,
+};
+const CARD_SPEED: Loader = Loader {
+    image: speed_template::IMAGE,
+    prelude_stack_max: speed_template::PRELUDE_STACK_MAX,
+    setup_entry: speed_template::XP5_SETUP_ENTRY,
+    setup_configuration: speed_template::XP5_SETUP_CONFIGURATION,
+    setup_return_branch: speed_template::XP5_SETUP_RETURN_BRANCH,
+    setup_stack: speed_template::XP5_SETUP_STACK,
+    setup_stack_top: speed_template::XP5_SETUP_STACK_TOP,
+    sd_initialize: speed_template::SETUP_SD_INITIALIZE,
+    sd_request: speed_template::SETUP_SD_REQUEST,
+    request_abi: speed_template::REQUEST_ABI,
+    sd_progress: speed_template::SETUP_SD_PROGRESS,
+    sd_board: speed_template::SETUP_SD_BOARD,
+    board_layout: speed_template::BOARD_LAYOUT,
+    diagnostics: Some(DiagnosticTables {
+        host_prelude: speed_template::SETUP_SD_HOST_PRELUDE,
+        host_variants: speed_template::SETUP_SD_HOST_VARIANTS,
+        handoff_ranges: speed_template::SETUP_SD_HANDOFF_RANGES,
+    }),
+    sd_secondary_release: Some(speed_template::SETUP_SD_SECONDARY_RELEASE),
+    boot_ready: speed_template::A64_BOOT_READY,
+    boot_zero_gate: speed_template::A64_BOOT_ZERO_GATE,
+    externals: speed_template::EXTERNALS,
     internal_flash_binding: None,
 };
 const INTERNAL_FLASH: Loader = Loader {
@@ -135,7 +199,7 @@ const INTERNAL_FLASH: Loader = Loader {
         host_variants: flash_template::SETUP_SD_HOST_VARIANTS,
         handoff_ranges: flash_template::SETUP_SD_HANDOFF_RANGES,
     }),
-    sd_secondary_release: flash_template::SETUP_SD_SECONDARY_RELEASE,
+    sd_secondary_release: Some(flash_template::SETUP_SD_SECONDARY_RELEASE),
     boot_ready: flash_template::A64_BOOT_READY,
     boot_zero_gate: flash_template::A64_BOOT_ZERO_GATE,
     externals: flash_template::EXTERNALS,
@@ -292,6 +356,7 @@ pub enum CardLoader {
     #[default]
     Standard,
     Xe5,
+    Xm5,
 }
 
 impl CardLoader {
@@ -361,19 +426,29 @@ pub struct Setup {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum BoardLayout {
     HostOnly,
+    With32Operations,
     WithOperations,
 }
 
 const BOARD_HEADER_BYTES: usize = 16;
 const BOARD_OPERATIONS: usize = 48;
 const BOARD_OPERATION_BYTES: usize = 24;
-const BOARD_FULL_BYTES: usize = BOARD_HEADER_BYTES + BOARD_OPERATIONS * BOARD_OPERATION_BYTES;
 
 impl BoardLayout {
     const fn bytes(self) -> usize {
         match self {
             Self::HostOnly => BOARD_HEADER_BYTES,
-            Self::WithOperations => BOARD_FULL_BYTES,
+            Self::With32Operations | Self::WithOperations => {
+                BOARD_HEADER_BYTES + self.operations() * BOARD_OPERATION_BYTES
+            }
+        }
+    }
+
+    const fn operations(self) -> usize {
+        match self {
+            Self::HostOnly => 0,
+            Self::With32Operations => 32,
+            Self::WithOperations => BOARD_OPERATIONS,
         }
     }
 
@@ -382,9 +457,9 @@ impl BoardLayout {
             board.timeout_setting <= 14 && mmio(board.host),
             "Invalid XP5 SD binding",
         )?;
-        if self == Self::WithOperations {
+        if self != Self::HostOnly {
             require(
-                board.operations.len() <= BOARD_OPERATIONS,
+                board.operations.len() <= self.operations(),
                 "Invalid XP5 SD binding",
             )?;
             for op in &board.operations {
@@ -399,7 +474,7 @@ impl BoardLayout {
         put(program, at + 8, u32::from(board.timeout_setting))?;
         match self {
             Self::HostOnly => put(program, at + 12, 0),
-            Self::WithOperations => {
+            Self::With32Operations | Self::WithOperations => {
                 put(program, at + 12, board.operations.len() as u32)?;
                 for (n, op) in board.operations.iter().enumerate() {
                     let slot = at + BOARD_HEADER_BYTES + n * BOARD_OPERATION_BYTES;
@@ -416,9 +491,7 @@ impl BoardLayout {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum RequestAbi {
-    /// No bundled loader uses it since the X-E5 moved to ABI 3; the packager
-    /// still binds it for a loader built with the sequential reader.
-    #[allow(dead_code)]
+    /// The X-M5 loader reads sequentially.
     Sequential = 1,
     ZeroRuns = 3,
 }
@@ -1133,6 +1206,11 @@ fn package_inner(
     )?;
     let prefix = setup.verify(inverted)?;
     let loader = match (setup.card_loader, internal_flash.is_some()) {
+        (CardLoader::Standard, false)
+            if SPEED_LOADER.load(std::sync::atomic::Ordering::Relaxed) =>
+        {
+            &CARD_SPEED
+        }
         (CardLoader::Standard, false) => &CARD,
         (CardLoader::Standard, true) => &INTERNAL_FLASH,
         (CardLoader::Xe5, false) => {
@@ -1141,6 +1219,18 @@ fn package_inner(
                 "The X-E5 loader does not support card-resident setup or a stock-selector startup",
             )?;
             &XE5
+        }
+        (CardLoader::Xm5, false) => {
+            require(
+                setup.card_boot.is_none() && stock_selector.is_none(),
+                "The X-M5 loader does not support card-resident setup or a stock-selector startup",
+            )?;
+            &XM5
+        }
+        (CardLoader::Xm5, true) => {
+            return Err(image::Error::Invalid(
+                "The X-M5 loader does not support the internal-flash startup binding".into(),
+            ));
         }
         (CardLoader::Xe5, true) => {
             return Err(image::Error::Invalid(
@@ -1411,7 +1501,6 @@ fn package_inner(
                 "The XP5 loader has no diagnostic tables",
             )?;
         }
-        let release = loader.sd_secondary_release;
         require(
             setup.secondary_release.is_empty()
                 || (setup.card_boot.is_none()
@@ -1422,15 +1511,22 @@ fn package_inner(
                         .all(|core| (1..=3).contains(core))),
             "Invalid XP5 secondary release",
         )?;
-        require(
-            extent(&program, release, 8)?.iter().all(|v| *v == 0),
-            "XP5 secondary release template changed",
-        )?;
-        let targets = setup
-            .secondary_release
-            .iter()
-            .fold(0u64, |mask, core| mask | 1 << core);
-        put64(&mut program, release, targets)?;
+        if let Some(release) = loader.sd_secondary_release {
+            require(
+                extent(&program, release, 8)?.iter().all(|v| *v == 0),
+                "XP5 secondary release template changed",
+            )?;
+            let targets = setup
+                .secondary_release
+                .iter()
+                .fold(0u64, |mask, core| mask | 1 << core);
+            put64(&mut program, release, targets)?;
+        } else {
+            require(
+                setup.secondary_release.is_empty(),
+                "The XP5 loader has no secondary release list",
+            )?;
+        }
         let request = loader.sd_request;
         loader.request_abi.bind(
             &mut program,
@@ -1521,6 +1617,65 @@ fn package_inner(
 mod tests {
     use super::*;
     use card_boot::Payload;
+    #[test]
+    fn xm5_loader_fits_and_binds_its_request() {
+        let (data, mut setup, ram) = fixture();
+        setup.card_loader = CardLoader::Xm5;
+        setup.extension_alignment = ExtensionAlignment::Page4KiB;
+        let window = extension_window(
+            setup.base,
+            setup.base + 0x2c000,
+            setup.base + 0x30d00,
+            setup.extension_alignment,
+        );
+        assert!(XM5.image.len() as u64 + 0x800 <= window.end - window.start);
+        let build = |setup: &Setup| {
+            package(
+                &data,
+                setup,
+                Some(ram.clone()),
+                0,
+                StartupStop::Continue,
+                false,
+            )
+        };
+        let files = build(&setup).unwrap();
+        let stage = &files[0].bytes;
+        let at = 0x9000 + XM5.sd_request;
+        let expected = [
+            1u64,
+            ram.len() as u64,
+            crate::xp4::crc32(&ram).into(),
+            100,
+            100000,
+        ]
+        .map(u64::to_le_bytes);
+        assert_eq!(&stage[at..at + 40], expected.as_flattened());
+        // An empty segment table (ABI 1) reads the whole image.
+        let segments = 0x9000 + xm5_template::SETUP_SD_SEGMENTS;
+        assert_eq!(stage[segments..segments + 8], 1u64.to_le_bytes());
+        assert!(stage[segments + 8..segments + 792].iter().all(|v| *v == 0));
+
+        setup.secondary_release = vec![1];
+        assert!(build(&setup).is_err());
+        setup.secondary_release.clear();
+        setup.board.operations = vec![
+            Operation {
+                address: 0,
+                mask: 0,
+                value: 0,
+                kind: 2,
+            };
+            32
+        ];
+        assert!(build(&setup).is_ok());
+        setup
+            .board
+            .operations
+            .push(setup.board.operations[0].clone());
+        assert!(build(&setup).is_err());
+    }
+
     #[test]
     fn xe5_loader_fits_and_binds_its_request() {
         let (data, mut setup, ram) = fixture();
@@ -1620,8 +1775,8 @@ mod tests {
         );
 
         // Full board layout binds operations and checks all 1,168 bytes.
-        let mut full = vec![0u8; BOARD_FULL_BYTES + 8];
-        full[BOARD_FULL_BYTES..].fill(0xcd);
+        let mut full = vec![0u8; BoardLayout::WithOperations.bytes() + 8];
+        full[BoardLayout::WithOperations.bytes()..].fill(0xcd);
         BoardLayout::WithOperations
             .bind(&mut full, 0, &board)
             .unwrap();
@@ -1631,10 +1786,10 @@ mod tests {
             0xff906000
         );
         assert_eq!(word(&full, 28).unwrap(), 1);
-        assert_eq!(&full[BOARD_FULL_BYTES..], &[0xcd; 8]);
+        assert_eq!(&full[BoardLayout::WithOperations.bytes()..], &[0xcd; 8]);
 
-        let mut dirty_full = vec![0u8; BOARD_FULL_BYTES];
-        dirty_full[BOARD_FULL_BYTES - 1] = 1;
+        let mut dirty_full = vec![0u8; BoardLayout::WithOperations.bytes()];
+        dirty_full[BoardLayout::WithOperations.bytes() - 1] = 1;
         assert!(
             BoardLayout::WithOperations
                 .bind(&mut dirty_full, 0, &board)
@@ -1664,10 +1819,12 @@ mod tests {
         );
         let expected_count = match XE5.board_layout {
             BoardLayout::HostOnly => 0,
-            BoardLayout::WithOperations => setup.board.operations.len() as u32,
+            BoardLayout::With32Operations | BoardLayout::WithOperations => {
+                setup.board.operations.len() as u32
+            }
         };
         assert_eq!(word(stage, board_at + 12).unwrap(), expected_count);
-        let release_at = 0x9000 + XE5.sd_secondary_release;
+        let release_at = 0x9000 + XE5.sd_secondary_release.unwrap();
         assert_eq!(word(stage, release_at).unwrap(), 0xe);
         assert_eq!(word(stage, release_at + 4).unwrap(), 0);
 
@@ -2446,10 +2603,10 @@ mod tests {
         let mut ranges = vec![
             loader.setup_configuration..loader.setup_configuration + 216,
             loader.sd_board..loader.sd_board + loader.board_layout.bytes(),
-            loader.sd_secondary_release..loader.sd_secondary_release + 8,
             loader.sd_request..loader.sd_request + loader.request_abi.bytes(),
             loader.setup_return_branch..loader.setup_return_branch + 4,
         ];
+        ranges.extend(loader.sd_secondary_release.map(|at| at..at + 8));
         if let Some(tables) = &loader.diagnostics {
             ranges.extend([
                 tables.host_prelude..tables.host_prelude + 8 + 16 * 24,

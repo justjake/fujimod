@@ -99,6 +99,8 @@ pub struct Definition {
     #[serde(default)]
     pub standalone_dma: Option<StandaloneDma>,
     #[serde(default)]
+    pub xp4_dotlcd: Option<fujimod_emulator_xp4_storage::dotlcd::Config>,
+    #[serde(default)]
     pub storage_dma_routes: Vec<u32>,
     #[serde(default)]
     pub spi_inputs: Vec<(u64, bool)>,
@@ -167,8 +169,9 @@ pub struct Definition {
     /// X-Processor Pro reset and gate controls base.
     #[serde(default)]
     pub xpp_reset_gates: Option<u64>,
+    /// X-Processor Pro SD hosts selected by the body SD card inputs.
     #[serde(default)]
-    pub xpp_sd: Option<XppSd>,
+    pub xpp_sd_hosts: Vec<XppSd>,
     /// X-Processor Pro DesignWare I2C buses with their declared parts.
     #[serde(default)]
     pub xpp_i2c: Vec<XppI2c>,
@@ -861,6 +864,12 @@ pub struct XppStorage {
     pub dma_irq_routes: Vec<u32>,
     pub dma_setup_ticks: u64,
     pub dma_bytes_per_tick: u64,
+    /// Declared endpoint for X-Pro2's peripheral-channel-2 data port: the bank
+    /// the driver polls and acknowledges plus the PL330 destination its DMA
+    /// program stores to. Absent keeps the page and the port unmapped, and a
+    /// boot that reaches either refuses.
+    #[serde(default)]
+    pub xpro2_channel2: Option<fujimod_emulator_xpp::capture::Options>,
     /// Interrupt line of the controller status.
     #[serde(default)]
     pub irq: Option<u32>,

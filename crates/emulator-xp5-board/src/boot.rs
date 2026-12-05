@@ -1362,8 +1362,16 @@ fn serial_endpoints(
                     array(block.iter().map(|v| i64::from(*v)).collect()),
                 );
             }
-            PeripheralPart::Lsm6dsConfigurationRegisters => {
-                kind(&mut row, "lsm6ds-configuration-registers");
+            PeripheralPart::Lsm6dsConfigurationRegisters
+            | PeripheralPart::Icm42688ConfigurationRegisters => {
+                kind(
+                    &mut row,
+                    if matches!(interface, PeripheralPart::Lsm6dsConfigurationRegisters) {
+                        "lsm6ds-configuration-registers"
+                    } else {
+                        "icm42688-configuration-registers"
+                    },
+                );
                 let Some(Input::Motion {
                     temperature,
                     angular_rate,
@@ -1910,7 +1918,11 @@ fn block_window(
             options.insert("completion_us".into(), integer(1000));
             "imaging-resize"
         }
-        BlockDevice::ImagingPaf { .. } => "imaging-paf",
+        BlockDevice::ImagingPaf { .. } => {
+            // A PAF run completes with interrupt 195 after this time (imaging_paf notes).
+            options.insert("completion_us".into(), integer(1000));
+            "imaging-paf"
+        }
         BlockDevice::ImagingPreview {
             focus_statistics, ..
         } => {
@@ -1953,8 +1965,11 @@ fn block_window(
             "imaging-resz"
         }
         BlockDevice::InputCapture {
-            transmit_requests, ..
+            channels,
+            transmit_requests,
+            ..
         } => {
+            options.insert("channels".into(), integer(u64::from(*channels)));
             if !transmit_requests.is_empty() {
                 options.insert(
                     "dma_transmit".into(),
@@ -2316,13 +2331,15 @@ fn block_window(
                                 read_gate,
                                 standby_gate,
                                 fast_readout,
+                                generator_timing,
                                 ..
                             },
-                    } => Some((read_gate, standby_gate, fast_readout)),
+                    } => Some((read_gate, standby_gate, fast_readout, generator_timing)),
                     _ => None,
                 })
                 .collect();
-            let [(read_gate, standby_gate, fast_readout)] = sensors.as_slice() else {
+            let [(read_gate, standby_gate, fast_readout, generator_timing)] = sensors.as_slice()
+            else {
                 return Err(format!(
                     "block {}: body {} installs {} image-sensor parts; the sensor command \
                      interface needs exactly one",
@@ -2345,6 +2362,17 @@ fn block_window(
                     integer(u64::from(readout.readout)),
                 );
                 options.insert("frame_timing_line_ns".into(), integer(readout.line_ns));
+            }
+            if let Some(timing) = generator_timing {
+                options.insert(
+                    "generator_timing_readout".into(),
+                    integer(u64::from(timing.readout)),
+                );
+                options.insert(
+                    "generator_timing_shutter".into(),
+                    integer(u64::from(timing.shutter_register)),
+                );
+                options.insert("generator_timing_clock_hz".into(), integer(timing.clock_hz));
             }
             "imaging-sensor"
         }
@@ -2630,12 +2658,14 @@ impl fujimod_emulator_devices::parts::pins::Pins for DialPads {
 /// Session node names of the command dials' encoders.
 pub const REAR_DIAL_NODE: &str = "rear-dial";
 pub const FRONT_DIAL_NODE: &str = "front-dial";
+pub const FN_DIAL_NODE: &str = "fn-dial";
 
-/// The encoders of a body's quadrature command dials.
+/// The encoders of a body's quadrature command and Fn dials.
 #[derive(Default)]
 pub struct Dials {
     pub rear: Option<fujimod_emulator_parts_controls::encoder::Options>,
     pub front: Option<fujimod_emulator_parts_controls::encoder::Options>,
+    pub function: Option<fujimod_emulator_parts_controls::encoder::Options>,
 }
 
 pub fn assemble_devices(
@@ -2678,14 +2708,18 @@ fn assemble_devices_with_domains(
     let mut encoders = Vec::new();
     let mut gpio_sources = Vec::new();
     let mut adc_sources = Vec::new();
-    for (name, options) in [(REAR_DIAL_NODE, dials.rear), (FRONT_DIAL_NODE, dials.front)] {
+    for (name, options) in [
+        (REAR_DIAL_NODE, dials.rear),
+        (FRONT_DIAL_NODE, dials.front),
+        (FN_DIAL_NODE, dials.function),
+    ] {
         let Some(options) = options else { continue };
         let (outputs, sources) = match &options.outputs {
             Outputs::Gpio => (
                 OutputWiring::Gpio(Box::new(DialPads(resources.pins.clone()))),
                 &mut gpio_sources,
             ),
-            Outputs::Adc { .. } => (
+            Outputs::Adc { .. } | Outputs::Wheel { .. } => (
                 OutputWiring::Adc(
                     resources
                         .adc_samples
@@ -2879,7 +2913,12 @@ pub fn open(
     let a64 = match a64_setting.as_deref() {
         Ok("1") => true,
         Ok("0") => false,
-        _ => cfg!(target_os = "linux") && !hvf && factory::dynarmic_a64_available(),
+        _ => {
+            cfg!(target_os = "linux")
+                && !hvf
+                && factory::dynarmic_a64_available()
+                && options.processors.aprofile_starts_below_el3()
+        }
     };
     let window_setting = std::env::var("FUJIMOD_XP5_PARALLEL_WINDOWS");
     let parallel_windows = options.mode == Mode::Strict
@@ -3390,6 +3429,18 @@ mod image_sensor_tests {
         assert_eq!(options.get("read_gate"), Some(&gate(0x51, 8)));
         assert_eq!(options.get("standby_gate"), Some(&gate(0, 1)));
         assert!(!options.contains_key("frame_timing_readout"));
+        // The X-S20's X-Trans CMOS 4 drives fast AF (reg 0x01 = 17) from the timing generator.
+        let options = sensor(&ResolvedConfiguration::bundled("xs20-330").unwrap()).unwrap();
+        assert_eq!(options.get("read_gate"), Some(&gate(0x51, 8)));
+        assert_eq!(options.get("standby_gate"), Some(&gate(0, 1)));
+        assert_eq!(
+            (
+                options["generator_timing_readout"].as_integer(),
+                options["generator_timing_shutter"].as_integer(),
+                options["generator_timing_clock_hz"].as_integer(),
+            ),
+            (Some(17), Some(24), Some(72_000_000))
+        );
     }
 
     #[test]
@@ -3553,6 +3604,10 @@ mod gpio_feedback_tests {
     fn a_body_card_slot_wires_its_hosts_card_detect_pad() {
         assert_eq!(
             sd_detect(&resolved("xe5-112")).unwrap(),
+            serde_json::json!({"port": 11, "pin": 12, "active_high": false})
+        );
+        assert_eq!(
+            sd_detect(&resolved("xs20-330")).unwrap(),
             serde_json::json!({"port": 11, "pin": 12, "active_high": false})
         );
         // A body that declares no slot leaves the host without a detect pad.

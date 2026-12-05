@@ -29,15 +29,31 @@
 //! lag_shift` per sample frame, at least one count) and reads back as `center - position`,
 //! clamped to 16 bits. The command is the rest position from the wiring plus,
 //! when `drive_channels` is declared, `drive_gain` times each axis coil's PWM
-//! drive: the extended timer channel's second compare minus its first (X-T5
-//! 4.31: period 1744, first compare 872, so 872 is zero drive). This is a
-//! spring-like stage: a constant coil drive holds a constant displacement.
+//! drive: the extended timer channel's compare in force (its fourth word, the
+//! one the companion rewrites on every servo tick) minus half its period, so a
+//! 50 % duty is zero drive and the sign is the direction of the coil current.
+//! The third word is not a zero reference: the companion writes it only while
+//! the channel is stopped, with the same value as the fourth (half the period
+//! at PWM setup; the duty of that moment when it changes the PWM period, which
+//! the X100VI companion does with the servo running), and it stays stale
+//! between such writes. X-T5 4.31 sets up period 1744 and both words 872, so
+//! there 872 is zero drive either way. This is a spring-like stage: a constant
+//! coil drive holds a constant displacement.
+//!
+//! `drive_gain` has a floor the stage does not choose. The X100VI 1.31 companion
+//! subtracts from every raw sample a filtered term proportional to that axis's own
+//! coil drive before it uses the sample as a position: on the order of 9 raw counts
+//! per PWM count on the two shift axes and 5 on the rotation axis at rest with the
+//! default stabilizer parameters. To that firmware the stage moves by `drive_gain`
+//! minus that term per PWM count, so a smaller `drive_gain` reads as a stage that
+//! moves the wrong way.
 use fujimod_emulator_devices::bus::InterruptLine;
 use fujimod_emulator_devices::checkpoint::Checkpoint;
 use fujimod_emulator_devices::{
     Cx, Device,
     dma::{self, Direction},
 };
+use fujimod_emulator_ip::socionext::input_capture::Bank;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
@@ -84,7 +100,7 @@ pub struct SequencerOptions {
     /// Extended-timer general channel whose PWM drives each axis's coil.
     #[serde(default)]
     pub drive_channels: Option<[u8; 3]>,
-    /// Commanded displacement (raw counts) per PWM count of drive, per axis.
+    /// Commanded displacement (raw counts) per PWM count of drive from a 50 % duty, per axis.
     #[serde(default)]
     pub drive_gain: [i32; 3],
     /// Host-time saving scenario: after this many sample frames the sensor stops
@@ -178,18 +194,25 @@ impl Sequencer {
             pwm,
         })
     }
-    /// The coil drive of an axis in PWM counts: the second compare minus the first.
-    fn drive(&self, axis: usize) -> i64 {
+    /// The coil drive of an axis in half PWM counts: twice the compare in force minus
+    /// the period, so a 50 % duty is zero drive whatever the period (an odd period has
+    /// its zero between two counts).
+    fn drive_halves(&self, axis: usize) -> i64 {
         match (&self.options.drive_channels, &self.pwm) {
             (Some(channels), Some(pwm)) => {
                 let words = pwm.lock().unwrap()[usize::from(channels[axis])];
-                words[3] as i64 - words[2] as i64
+                2 * words[3] as i64 - words[1] as i64
             }
             _ => 0,
         }
     }
+    /// The coil drive of an axis in whole PWM counts from a 50 % duty, towards zero.
+    fn drive(&self, axis: usize) -> i64 {
+        self.drive_halves(axis) / 2
+    }
     fn command(&self, axis: usize) -> i32 {
-        (self.options.rest[axis] as i64 + self.options.drive_gain[axis] as i64 * self.drive(axis))
+        (self.options.rest[axis] as i64
+            + self.options.drive_gain[axis] as i64 * self.drive_halves(axis) / 2)
             .clamp(-0x8000, 0x8000) as i32
     }
     /// What the stage is being told to do now, for a stopped-board observation: each axis's
@@ -320,48 +343,33 @@ struct Channel {
     interrupt: InterruptLine,
 }
 
-/// Bank control word; the firmware addresses bits 0..7 of it by single-bit
-/// read-modify-write. The model stores and returns them without attaching any effect.
-const CONTROL: u64 = 0xa0;
-const CONTROL_BITS: u32 = 0xff;
-
 pub struct InputCapture {
-    base: u64,
-    channels: u64,
-    /// +0xa0. Reset value zero is assumed, like the per-channel words.
-    control: u32,
+    bank: Bank,
     sequencer: Option<Channel>,
 }
 impl InputCapture {
-    pub fn new(base: u64) -> Result<Self, String> {
-        let channels = Self::channel_count(base)?;
+    pub fn new(base: u64, channels: u8) -> Result<Self, String> {
         Ok(Self {
-            base,
-            channels,
-            control: 0,
+            bank: Bank::new(base, channels)?,
             sequencer: None,
         })
-    }
-    pub fn channel_count(base: u64) -> Result<u64, String> {
-        match base {
-            0xff928000 => Ok(5),
-            0xff929000 => Ok(3),
-            _ => Err("invalid input-capture bank".into()),
-        }
     }
     /// A bank whose `options.channel` runs the position-sensor sequencer on companion `core`.
     pub fn with_sequencer(
         base: u64,
+        channels: u8,
         options: SequencerOptions,
         core: usize,
         pwm: Option<crate::timer::PwmOutputs>,
     ) -> Result<Self, String> {
-        let channels = Self::channel_count(base)?;
-        let engine = Arc::new(Mutex::new(Sequencer::new(options.clone(), channels, pwm)?));
+        let bank = Bank::new(base, channels)?;
+        let engine = Arc::new(Mutex::new(Sequencer::new(
+            options.clone(),
+            channels.into(),
+            pwm,
+        )?));
         Ok(Self {
-            base,
-            channels,
-            control: 0,
+            bank,
             sequencer: Some(Channel {
                 interrupt: InterruptLine::Core {
                     core,
@@ -383,20 +391,8 @@ impl InputCapture {
     }
     fn sequencer_offset(&self, address: u64) -> Option<u64> {
         let s = self.sequencer.as_ref()?;
-        let offset = address.wrapping_sub(self.base);
-        (offset / 0x20 == u64::from(s.options.channel)).then_some(offset % 0x20)
-    }
-    fn readable(&self, address: u64, size: u8) -> bool {
-        let offset = address.wrapping_sub(self.base);
-        size == 4
-            && (offset == CONTROL
-                || offset / 0x20 < self.channels && matches!(offset % 0x20, 0 | 4 | 0xc | 0x10))
-    }
-    fn validate_control(control: u32) -> Result<(), String> {
-        if control & !CONTROL_BITS != 0 {
-            return Err("input-capture control has bits above 7".into());
-        }
-        Ok(())
+        let (channel, offset) = self.bank.channel_register(address)?;
+        (channel == s.options.channel).then_some(offset)
     }
     fn publish(&self, cx: &mut Cx<'_>) {
         let Some(s) = &self.sequencer else { return };
@@ -413,27 +409,34 @@ impl InputCapture {
 }
 impl Device for InputCapture {
     fn checkpoint(&self) -> Result<Checkpoint, String> {
-        match &self.sequencer {
-            None => Checkpoint::encode(self.name(), &self.control),
+        let checkpoint = match &self.sequencer {
+            None => Checkpoint::encode(self.name(), &())?,
             Some(s) => {
                 let e = s
                     .engine
                     .lock()
                     .map_err(|_| "input-capture sequencer poisoned")?;
-                Checkpoint::encode(self.name(), &(&s.options, &e.state, self.control))
+                Checkpoint::encode(self.name(), &(&s.options, &e.state))?
             }
-        }
+        };
+        Ok(checkpoint.with_children(vec![self.bank.checkpoint()?]))
     }
     fn validate_checkpoint(&self, saved: &Checkpoint) -> Result<(), String> {
+        let [bank] = saved.children() else {
+            return Err("input-capture checkpoint requires one bank".into());
+        };
+        if !saved.blobs().is_empty() {
+            return Err("input-capture checkpoint has unexpected blobs".into());
+        }
+        self.bank.validate_checkpoint(bank)?;
         match &self.sequencer {
-            None => Self::validate_control(saved.decode(self.name())?),
+            None => saved.decode(self.name()),
             Some(s) => {
-                let (options, state, control): (SequencerOptions, SequencerState, u32) =
+                let (options, state): (SequencerOptions, SequencerState) =
                     saved.decode(self.name())?;
                 if options != s.options {
                     return Err("input-capture sequencer wiring differs".into());
                 }
-                Self::validate_control(control)?;
                 s.engine
                     .lock()
                     .map_err(|_| "input-capture sequencer poisoned")?
@@ -443,30 +446,25 @@ impl Device for InputCapture {
     }
     fn restore_checkpoint(&mut self, saved: &Checkpoint) -> Result<(), String> {
         self.validate_checkpoint(saved)?;
-        match &self.sequencer {
-            None => self.control = saved.decode(self.name())?,
-            Some(s) => {
-                let (_, state, control): (SequencerOptions, SequencerState, u32) =
-                    saved.decode(self.name())?;
-                s.engine
-                    .lock()
-                    .map_err(|_| "input-capture sequencer poisoned")?
-                    .state = state;
-                self.control = control;
-            }
+        if let Some(s) = &self.sequencer {
+            let (_, state): (SequencerOptions, SequencerState) = saved.decode(self.name())?;
+            s.engine
+                .lock()
+                .map_err(|_| "input-capture sequencer poisoned")?
+                .state = state;
         }
-        Ok(())
+        self.bank.restore_checkpoint(&saved.children()[0])
     }
     fn name(&self) -> &'static str {
         "input-capture"
     }
     fn read(&mut self, cx: &mut Cx<'_>, address: u64, size: u8) -> u64 {
-        if !self.readable(address, size) {
+        let Some(idle) = self.bank.read_word(address, size) else {
             cx.unmodeled();
             return 0;
-        }
-        if address.wrapping_sub(self.base) == CONTROL {
-            return u64::from(self.control);
+        };
+        if self.bank.channel_register(address).is_none() {
+            return u64::from(idle);
         }
         self.publish(cx);
         let value = match (self.sequencer_offset(address), &self.sequencer) {
@@ -481,28 +479,19 @@ impl Device for InputCapture {
                     .pop_front()
                     .unwrap_or(0),
             ),
-            _ => 0,
+            _ => u64::from(idle),
         };
         self.publish(cx);
         value
     }
     fn write(&mut self, cx: &mut Cx<'_>, address: u64, size: u8, value: u64) {
-        let offset = address.wrapping_sub(self.base);
-        if size == 4 && offset == CONTROL && value & !u64::from(CONTROL_BITS) == 0 {
-            self.control = value as u32;
-            return;
-        }
-        if size != 4 || offset / 0x20 >= self.channels {
+        if !self.bank.write_word(address, size, value) {
             cx.unmodeled();
-            return;
         }
-        match offset % 0x20 {
-            0 if value == 0 => {}
-            // Status acknowledge: the capture FIFO, not this write, clears the line.
-            0xc if value & !0x10001 == 0 => {}
-            _ => cx.unmodeled(),
+        if size == 4 && self.bank.channel_register(address).is_some() {
+            // The capture FIFO, not a status acknowledgment, clears the line.
+            self.publish(cx);
         }
-        self.publish(cx);
     }
     fn advance(&mut self, cx: &mut Cx<'_>) {
         self.publish(cx);
@@ -513,14 +502,14 @@ impl Device for InputCapture {
             .and_then(|s| s.engine.lock().unwrap().next())
     }
     fn pollable(&self, address: u64, size: u8) -> bool {
-        self.readable(address, size) && self.sequencer_offset(address) != Some(0x10)
+        self.bank.read_word(address, size).is_some() && self.sequencer_offset(address) != Some(0x10)
     }
     fn save(&self) -> serde_json::Value {
         match &self.sequencer {
-            None => serde_json::json!({"control": self.control}),
+            None => serde_json::json!({"control": self.bank.control()}),
             Some(s) => {
                 let e = s.engine.lock().unwrap();
-                serde_json::json!({"options": s.options, "state": e.state, "control": self.control})
+                serde_json::json!({"options": s.options, "state": e.state, "control": self.bank.control()})
             }
         }
     }
@@ -539,8 +528,7 @@ impl Device for InputCapture {
             .and_then(serde_json::Value::as_u64)
             .and_then(|control| u32::try_from(control).ok())
             .ok_or("invalid input-capture state")?;
-        Self::validate_control(control)?;
-        self.control = control;
+        self.bank.restore_control(control)?;
         match &self.sequencer {
             None => Ok(()),
             Some(s) => {
@@ -565,14 +553,15 @@ mod tests {
     use super::*;
     use fujimod_emulator_devices::dma::Port;
     use fujimod_emulator_devices::test_host::recording::RecordingHost;
+    use fujimod_emulator_ip::socionext::input_capture::CONTROL;
     #[test]
     fn bank_bounds_idle_readback_and_active_capture_refusal() {
         let mut host = RecordingHost::default();
         for (base, channels) in [(0xff928000, 5), (0xff929000, 3)] {
-            let mut capture = InputCapture::new(base).unwrap();
+            let mut capture = InputCapture::new(base, channels).unwrap();
             for channel in 0..channels {
                 let mut cx = Cx::new(&mut host, 4, 0, 0);
-                let at = base + channel * 0x20;
+                let at = base + u64::from(channel) * 0x20;
                 capture.write(&mut cx, at, 4, 0);
                 capture.write(&mut cx, at + 0xc, 4, 0x10001);
                 for offset in [0, 4, 0xc, 0x10] {
@@ -582,7 +571,7 @@ mod tests {
             }
             let mut cx = Cx::new(&mut host, 0, 0, 0);
             // Bank 0's first word past its channels is the control word.
-            capture.read(&mut cx, base + channels * 0x20 + 4, 4);
+            capture.read(&mut cx, base + u64::from(channels) * 0x20 + 4, 4);
             assert!(cx.is_unmodeled());
             let mut cx = Cx::new(&mut host, 0, 0, 0);
             capture.write(&mut cx, base, 4, 1);
@@ -600,8 +589,8 @@ mod tests {
     #[test]
     fn bank_control_bits_read_back_and_checkpoint() {
         let mut host = RecordingHost::default();
-        for base in [0xff928000, 0xff929000] {
-            let mut capture = InputCapture::new(base).unwrap();
+        for (base, channels) in [(0xff928000, 5), (0xff929000, 3)] {
+            let mut capture = InputCapture::new(base, channels).unwrap();
             let control = base + CONTROL;
             let mut cx = Cx::new(&mut host, 0, 0, 0);
             assert_eq!(capture.read(&mut cx, control, 4), 0);
@@ -619,7 +608,7 @@ mod tests {
             assert!(!cx.is_unmodeled());
 
             let saved = capture.checkpoint().unwrap();
-            let mut restored = InputCapture::new(base).unwrap();
+            let mut restored = InputCapture::new(base, channels).unwrap();
             restored.restore_checkpoint(&saved).unwrap();
             assert_eq!(restored.read(&mut cx, control, 4), 1);
             assert_eq!(capture.save(), serde_json::json!({ "control": 1 }));
@@ -703,7 +692,8 @@ mod tests {
     #[test]
     fn table_yields_two_captures_with_three_centered_samples() {
         let mut host = RecordingHost::default();
-        let mut capture = InputCapture::with_sequencer(BASE, options([0; 3], 2), 4, None).unwrap();
+        let mut capture =
+            InputCapture::with_sequencer(BASE, 5, options([0; 3], 2), 4, None).unwrap();
         let port = capture.transmit_port(2);
         stream(&port, 100);
         assert_eq!(capture.next_deadline(100), Some(1100));
@@ -800,7 +790,9 @@ mod tests {
             let second = sequencer.state.ready.pop_front().unwrap();
             [(first >> 16) as u16, first as u16, second as u16]
         };
-        // Zero drive: second compare equals the first.
+        // No period yet: no drive.
+        assert_eq!(frame(&mut sequencer), [0x8000; 3]);
+        // Zero drive: the compare in force is half the period.
         for n in [0, 2, 4] {
             pwm.lock().unwrap()[n] = [0, 1744, 872, 872];
         }
@@ -816,6 +808,19 @@ mod tests {
         assert_eq!(
             sequencer.stage(),
             serde_json::json!({"drive": [10, -10, 871], "command": [160, 80, 3484]})
+        );
+        // A new period moves zero drive to its half; the third word, last written while
+        // the channel was stopped, is no reference (here it holds a saturated old duty).
+        pwm.lock().unwrap()[2] = [242, 1449, 1448, 724];
+        pwm.lock().unwrap()[4] = [483, 1449, 0, 725];
+        pwm.lock().unwrap()[0] = [1449, 1449, 292, 1448];
+        assert_eq!(
+            frame(&mut sequencer),
+            [0x8000 + 8, 0x8000 + 4, 0x8000 - 2894]
+        );
+        assert_eq!(
+            sequencer.stage(),
+            serde_json::json!({"drive": [0, 0, 723], "command": [-8, -4, 2894]})
         );
     }
 
@@ -849,24 +854,48 @@ mod tests {
     #[test]
     fn checkpoint_round_trips_in_flight_and_ready_captures() {
         let mut host = RecordingHost::default();
-        let mut capture = InputCapture::with_sequencer(BASE, options([0; 3], 2), 4, None).unwrap();
+        let mut capture =
+            InputCapture::with_sequencer(BASE, 5, options([0; 3], 2), 4, None).unwrap();
         stream(&capture.transmit_port(2), 0);
         host.now = 1000;
         capture.advance(&mut Cx::new(&mut host, 4, 0, 0));
         stream(&capture.transmit_port(2), 1000);
         let saved = capture.checkpoint().unwrap();
-        let mut fresh = InputCapture::with_sequencer(BASE, options([0; 3], 2), 4, None).unwrap();
+        let mut fresh = InputCapture::with_sequencer(BASE, 5, options([0; 3], 2), 4, None).unwrap();
         fresh.restore_checkpoint(&saved).unwrap();
         assert_eq!(fresh.checkpoint().unwrap(), saved);
         assert_eq!(fresh.next_deadline(1000), Some(2000));
-        let other = InputCapture::with_sequencer(BASE, options([1, 0, 0], 2), 4, None).unwrap();
+        let other = InputCapture::with_sequencer(BASE, 5, options([1, 0, 0], 2), 4, None).unwrap();
         assert!(other.validate_checkpoint(&saved).is_err());
         assert!(
-            InputCapture::new(BASE)
+            InputCapture::new(BASE, 5)
                 .unwrap()
                 .validate_checkpoint(&saved)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn checkpoint_requires_the_same_bank_geometry_with_or_without_a_sequencer() {
+        for sequencer in [false, true] {
+            let bank = |base, channels| {
+                if sequencer {
+                    InputCapture::with_sequencer(base, channels, options([0; 3], 2), 4, None)
+                } else {
+                    InputCapture::new(base, channels)
+                }
+                .unwrap()
+            };
+            let saved = bank(BASE, 5).checkpoint().unwrap();
+            assert!(bank(BASE, 5).validate_checkpoint(&saved).is_ok());
+            for (base, channels) in [(BASE + 0x1000, 5), (BASE, 3)] {
+                let mut different = bank(base, channels);
+                assert_eq!(
+                    different.restore_checkpoint(&saved).unwrap_err(),
+                    "input-capture checkpoint wiring differs"
+                );
+            }
+        }
     }
 
     #[test]
@@ -897,7 +926,7 @@ mod tests {
             .is_err()
         );
         assert!(
-            InputCapture::new(BASE)
+            InputCapture::new(BASE, 5)
                 .unwrap()
                 .transmit_port(2)
                 .lock()

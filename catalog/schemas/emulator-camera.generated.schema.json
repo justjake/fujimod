@@ -187,6 +187,16 @@
       ],
       "type": "object"
     },
+    "RunAudioInputProfile": {
+      "description": "External PCM supplied by the selected run, independent of guest execution.",
+      "oneOf": [
+        {
+          "const": "declared-silent-stereo-pcm48000",
+          "description": "Constant zero, 48 kHz, stereo signed 16-bit PCM.",
+          "type": "string"
+        }
+      ]
+    },
     "RunFaceResultProfile": {
       "description": "Closed selection of external face detector results.",
       "enum": [
@@ -274,12 +284,31 @@
   "additionalProperties": false,
   "description": "One camera to open.",
   "properties": {
+    "access_point": {
+      "additionalProperties": true,
+      "description": "A virtual MT5931 access point and its attached network, using the\noptions validated by the Wi-Fi model.",
+      "type": [
+        "object",
+        "null"
+      ]
+    },
     "application_plan": {
       "description": "Host path of the application startup plan an X-Processor 4 or\nX-Processor Pro firmware starts from.",
       "type": [
         "string",
         "null"
       ]
+    },
+    "audio_input_profile": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/RunAudioInputProfile"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Microphone input the guest's audio receive channel reads:\n`declared-silent-stereo-pcm48000`."
     },
     "body": {
       "description": "Catalog body identity, for example `xh2s`.",
@@ -382,6 +411,15 @@
         "null"
       ]
     },
+    "image_work_data_ticks": {
+      "description": "Virtual ticks of one image output DMA, in place of the body's timing.",
+      "format": "uint64",
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
     "loader_image": {
       "anyOf": [
         {
@@ -426,6 +464,15 @@
       "description": "The lens position at which the picture is in focus: `N` in lens units,\nor `N%` of the lens travel from its low end. A position outside the\ntravel cannot be reached, which is how a run asks for an autofocus\nfailure. Omitted, the picture is in focus at every lens position. It\ncan be changed while the camera runs.",
       "type": [
         "string",
+        "null"
+      ]
+    },
+    "raw_readback_ticks": {
+      "description": "Virtual ticks of one RAW readback, in place of the body's still\nreadout timing; movie readout reads a smaller frame.",
+      "format": "uint64",
+      "minimum": 0,
+      "type": [
+        "integer",
         "null"
       ]
     },

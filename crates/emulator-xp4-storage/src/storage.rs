@@ -1376,6 +1376,16 @@ struct SpiExchange {
     width: u64,
     bits: u32,
     word_ticks: u64,
+    #[serde(default, skip_serializing_if = "is_false")]
+    timed: bool,
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    progress: u64,
+}
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+fn is_zero_u64(value: &u64) -> bool {
+    *value == 0
 }
 impl SpiExchange {
     /// Tick at which the last word has shifted.
@@ -1386,6 +1396,7 @@ impl SpiExchange {
     }
 }
 pub struct DmaController {
+    panel: Option<crate::dotlcd::Shared>,
     receiver: Option<crate::tx_receiver::SharedReceiver>,
     /// Declared synchronous serial controllers by data register.
     serial: Option<crate::serial_link::SerialLinks>,
@@ -1409,6 +1420,7 @@ pub struct DmaController {
 impl DmaController {
     pub fn new(port: Shared, routes: [u32; 16]) -> Self {
         Self {
+            panel: None,
             receiver: None,
             serial: None,
             spi: BTreeMap::new(),
@@ -1535,6 +1547,7 @@ impl DmaController {
             return Err("Invalid explicit standalone XP4 DMA profiles or IRQ routes".into());
         }
         Ok(Self {
+            panel: None,
             receiver: None,
             serial: None,
             spi: BTreeMap::new(),
@@ -1549,6 +1562,10 @@ impl DmaController {
             linked: Vec::new(),
             microphone_frames: 0,
         })
+    }
+    pub fn with_panel(mut self, panel: crate::dotlcd::Shared) -> Self {
+        self.panel = Some(panel);
+        self
     }
     pub fn with_receiver(mut self, receiver: crate::tx_receiver::SharedReceiver) -> Self {
         self.receiver = Some(receiver);
@@ -1677,6 +1694,7 @@ impl DmaController {
             return Err("XP4 SPI DMA transmit and receive transfer widths differ".into());
         }
         let bytes = u64::from(c.regs[0x10 / 4]) + 1;
+        let timed = peer.timed()?;
         let exchange = peer.begin(now, bytes, width)?;
         let x = SpiExchange {
             receive,
@@ -1686,14 +1704,21 @@ impl DmaController {
             width,
             bits: exchange.bits,
             word_ticks: exchange.word_ticks,
+            timed,
+            progress: 0,
         };
         if x.end() != Some(exchange.end) || u64::from(exchange.bits.div_ceil(8)) != width {
             let _ = peer.finish(now, exchange.end);
             return Err("XP4 SPI DMA exchange timing differs from the controller's".into());
         }
         for m in [n, receive] {
-            self.channels[m].due = Some(exchange.end);
-            cx.schedule(exchange.end, m as u64);
+            let due = if x.timed {
+                now + x.word_ticks
+            } else {
+                exchange.end
+            };
+            self.channels[m].due = Some(due);
+            cx.schedule(due, m as u64);
         }
         let c = &mut self.channels[n];
         c.regs[0x28 / 4] = value;
@@ -1717,6 +1742,29 @@ impl DmaController {
         ));
         Ok(())
     }
+    /// Shift and record one word; callers decide when RX becomes visible.
+    fn shift_spi_word(
+        cx: &mut Cx<'_>,
+        peer: &dyn crate::serial_link::SerialPeer,
+        register: u64,
+        bits: u32,
+        tx: &[u8],
+        tick: u64,
+    ) -> Result<[u8; 2], String> {
+        let value = tx.iter().rev().fold(0u16, |v, &b| v << 8 | u16::from(b));
+        let received = peer.shift(value, tick)?;
+        cx.record(Record::new(
+            "XP4 SPI DMA word",
+            [
+                ("data_register", Field::int(register)),
+                ("tx", Field::int(value)),
+                ("rx", Field::int(received)),
+                ("bits", Field::int(bits)),
+                ("tick", Field::int(tick)),
+            ],
+        ));
+        Ok(received.to_le_bytes())
+    }
     /// The last word of the exchange through `register` has shifted.
     fn complete_spi(&mut self, cx: &mut Cx<'_>, register: u64) -> Result<(), String> {
         let x = *self
@@ -1731,26 +1779,51 @@ impl DmaController {
             .ok_or("XP4 SPI DMA controller is not declared")?;
         let width = x.width as usize;
         let size = x.words as usize * width;
-        let tx = cx.ram_bytes(u64::from(self.channels[x.transmit].regs[0x14 / 4]), size)?;
-        let mut rx = Vec::with_capacity(size);
-        for (index, word) in tx.chunks_exact(width).enumerate() {
-            let value = word.iter().rev().fold(0u16, |v, &b| v << 8 | u16::from(b));
-            let tick = x.start + (index as u64 + 1) * x.word_ticks;
-            let received = peer.shift(value, tick)?;
-            rx.extend_from_slice(&received.to_le_bytes()[..width]);
-            cx.record(Record::new(
-                "XP4 SPI DMA word",
-                [
-                    ("data_register", Field::int(register)),
-                    ("tx", Field::int(value)),
-                    ("rx", Field::int(received)),
-                    ("bits", Field::int(x.bits)),
-                    ("tick", Field::int(tick)),
-                ],
-            ));
+        if x.timed {
+            peer.verify(crate::serial_link::TransferProgress {
+                start: x.start,
+                end,
+                width: x.width,
+                words: x.words,
+                completed: x.progress,
+            })?;
+            let tick = x.start + (x.progress + 1) * x.word_ticks;
+            if cx.now() != tick {
+                return Err("XP4 SPI DMA missed timed word".into());
+            }
+            let offset = x.progress * x.width;
+            let tx = cx.ram_bytes(
+                u64::from(self.channels[x.transmit].regs[0x14 / 4]) + offset,
+                width,
+            )?;
+            let received = Self::shift_spi_word(cx, peer.as_ref(), register, x.bits, &tx, tick)?;
+            cx.ram_write(
+                u64::from(self.channels[x.receive].regs[0x18 / 4]) + offset,
+                &received[..width],
+            )?;
+            let next = x.progress + 1;
+            self.spi.get_mut(&register).unwrap().progress = next;
+            if next < x.words {
+                let due = tick + x.word_ticks;
+                for n in [x.transmit, x.receive] {
+                    self.channels[n].due = Some(due);
+                    cx.schedule(due, n as u64);
+                }
+                return Ok(());
+            }
+            peer.finish(x.start, end)?;
+        } else {
+            let tx = cx.ram_bytes(u64::from(self.channels[x.transmit].regs[0x14 / 4]), size)?;
+            let mut rx = Vec::with_capacity(size);
+            for (index, word) in tx.chunks_exact(width).enumerate() {
+                let tick = x.start + (index as u64 + 1) * x.word_ticks;
+                let received =
+                    Self::shift_spi_word(cx, peer.as_ref(), register, x.bits, word, tick)?;
+                rx.extend_from_slice(&received[..width]);
+            }
+            cx.ram_write(u64::from(self.channels[x.receive].regs[0x18 / 4]), &rx)?;
+            peer.finish(x.start, end)?;
         }
-        cx.ram_write(u64::from(self.channels[x.receive].regs[0x18 / 4]), &rx)?;
-        peer.finish(x.start, end)?;
         self.spi.remove(&register);
         for n in [x.transmit, x.receive] {
             let c = &mut self.channels[n];
@@ -1826,6 +1899,19 @@ impl DmaController {
         let src = u64::from(c.regs[0x14 / 4]);
         let dst = u64::from(c.regs[0x18 / 4]);
         let write = (FLASH..FLASH + FLASH_SIZE).contains(&dst);
+        if dst == crate::dotlcd::FIFO
+            && let Some(panel) = &self.panel
+        {
+            let panel = panel.lock().unwrap();
+            let mux = self
+                .mux
+                .get(&(0xfff4a500 + (n / 2) as u64 * 4))
+                .copied()
+                .unwrap_or(0);
+            let request = (mux >> ((n % 2) * 8)) & 63;
+            return (request == 21 && panel.armed)
+                .then_some(c.submitted_at.max(panel.armed_at).max(self.mux_changed[n]));
+        }
         if !(FLASH..FLASH + FLASH_SIZE).contains(&src) && !write {
             if c.regs[0x20 / 4] & 4 != 0
                 && !self.paced(n)
@@ -2023,6 +2109,11 @@ impl DmaController {
                     c.submitted = true;
                     c.submitted_at = cx.now();
                 } else if value & 0x10000000 == 0 {
+                    if u64::from(c.regs[0x18 / 4]) == crate::dotlcd::FIFO
+                        && let Some(panel) = &self.panel
+                    {
+                        panel.lock().unwrap().cancel(c.submitted)?;
+                    }
                     c.submitted = false;
                     c.due = None;
                     c.regs[0x30 / 4] &= !0x10000;
@@ -2064,7 +2155,21 @@ impl DmaController {
         if sink && !size.is_multiple_of(1usize << ((c.regs[0x20 / 4] >> 16) & 3)) {
             return Err("XP4 DMA count is not a multiple of transfer width".into());
         }
-        if c.regs[0x20 / 4] & 4 != 0 && !program && !sink && self.receiver.is_none() {
+        let panel = self.panel.as_ref().filter(|_| dst == crate::dotlcd::FIFO);
+        if panel.is_some_and(|p| size != p.lock().unwrap().transfer_bytes())
+            || panel.is_some()
+                && (c.regs[0x1c / 4] != 0x20000
+                    || c.regs[0x20 / 4] != 0x20004
+                    || (FLASH..FLASH + FLASH_SIZE).contains(&src))
+        {
+            return Err("Unsupported dot-LCD DMA geometry".into());
+        }
+        if c.regs[0x20 / 4] & 4 != 0
+            && !program
+            && !sink
+            && panel.is_none()
+            && self.receiver.is_none()
+        {
             return Err("XP4 fixed-destination DMA is not modeled".into());
         }
         // A declared linked channel's head block narrower than its source
@@ -2108,7 +2213,9 @@ impl DmaController {
         } else {
             cx.ram_bytes(src, size)?
         };
-        if sink {
+        if let Some(panel) = panel {
+            panel.lock().unwrap().accept(&data, src, completed_at)?;
+        } else if sink {
             // The samples leave the chip.
         } else if !program && c.regs[0x20 / 4] & 4 != 0 {
             if c.regs[0x1c / 4] != 0x20000 || c.regs[0x20 / 4] != 0x20004 || !size.is_multiple_of(4)
@@ -4081,6 +4188,116 @@ mod tests {
         }
     }
     #[test]
+    fn panel_fifo_requires_request_21_and_hashes_guest_ram_before_irq90() {
+        use crate::dotlcd::{Config, DotLcd, FIFO};
+        use sha2::{Digest, Sha256};
+
+        for (transfer_bytes, stalled) in [(256u32, false), (512, false), (256, true)] {
+            let port = port(
+                vec![],
+                0x20,
+                Geometry {
+                    erase_bytes: 4096,
+                    page_bytes: 256,
+                    erase_ticks: 8,
+                    page_ticks: 8,
+                },
+            )
+            .unwrap();
+            let mut panel = DotLcd::new(Config {
+                transfer_bytes,
+                delay_ticks: 64,
+                never_complete: stalled,
+                force_error: false,
+            })
+            .unwrap();
+            let mut dma = DmaController::new(port, [207; 16]).with_panel(panel.shared.clone());
+            let mut host = ram_host();
+            host.ram = (0..0x6000).map(|i| (i % 251) as u8).collect();
+            write(&mut panel, &mut host, 0, 0xfff30020, 0, 0);
+            write(&mut panel, &mut host, 0, 0xfff300a0, 64, 0);
+            for (offset, value) in [
+                (0x10, u64::from(transfer_bytes - 1)),
+                (0x14, 0x1000),
+                (0x18, FIFO),
+                (0x1c, 0x20000),
+                (0x20, 0x20004),
+                (0x28, 0x10201011),
+            ] {
+                write(&mut dma, &mut host, 1, DMA + offset, value, 0);
+            }
+            assert_eq!(dma.next_deadline(host.now), None);
+            write(&mut dma, &mut host, 1, 0xfff4a500, 0x10015, 0);
+            dma.advance(&mut Cx::new(&mut host, 0, 0, 1));
+            host.now = dma.channels[0].due.unwrap();
+            event(&mut dma, &mut host, 1, 0);
+            let state = panel.save();
+            assert_eq!(state["bytes"], transfer_bytes);
+            assert_eq!(state["source"], 0x1000);
+            assert_eq!(
+                state["sha256"],
+                format!(
+                    "{:x}",
+                    Sha256::digest(&host.ram[0x1000..0x1000 + transfer_bytes as usize])
+                )
+            );
+            assert!(!host.irqs.contains(&(90, true)));
+            host.now += 64;
+            event(&mut panel, &mut host, 0, 1);
+            assert_eq!(host.irqs.contains(&(90, true)), !stalled);
+            assert_eq!(panel.save()["status"], u32::from(!stalled));
+            if !stalled {
+                write(&mut panel, &mut host, 0, 0xfff3002c, 1, 0);
+                assert_eq!(host.irqs.last(), Some(&(90, false)));
+            }
+        }
+    }
+
+    #[test]
+    fn panel_dma_rejects_mismatched_declared_length() {
+        use crate::dotlcd::{Config, DotLcd, FIFO};
+        let port = port(
+            vec![],
+            0x20,
+            Geometry {
+                erase_bytes: 4096,
+                page_bytes: 256,
+                erase_ticks: 8,
+                page_ticks: 8,
+            },
+        )
+        .unwrap();
+        let mut panel = DotLcd::new(Config {
+            transfer_bytes: 256,
+            delay_ticks: 64,
+            never_complete: false,
+            force_error: false,
+        })
+        .unwrap();
+        let mut dma = DmaController::new(port, [207; 16]).with_panel(panel.shared.clone());
+        let mut host = ram_host();
+        host.ram = vec![0; 0x2000];
+        write(&mut panel, &mut host, 0, 0xfff30020, 0, 0);
+        for (offset, value) in [
+            (0x10, 511),
+            (0x14, 0x1000),
+            (0x18, FIFO),
+            (0x1c, 0x20000),
+            (0x20, 0x20004),
+            (0x28, 0x10201011),
+        ] {
+            write(&mut dma, &mut host, 1, DMA + offset, value, 0);
+        }
+        write(&mut dma, &mut host, 1, 0xfff4a500, 0x10015, 0);
+        dma.advance(&mut Cx::new(&mut host, 0, 0, 1));
+        host.now = dma.channels[0].due.unwrap();
+        let mut cx = Cx::new(&mut host, 0, 0, 1);
+        dma.event(&mut cx, 0);
+        assert_eq!(cx.refusal(), Some("Unsupported dot-LCD DMA geometry"));
+        assert_eq!(panel.save()["bytes"], 0);
+    }
+
+    #[test]
     fn standalone_original_sixteen_channel_initialization_has_no_transfer_or_irq() {
         let mut dma = standalone();
         let mut host = ram_host();
@@ -4952,7 +5169,16 @@ mod tests {
     fn channels_off_a_declared_data_register_keep_the_plain_engine() {
         // Same programming against an undeclared register: the plain engine
         // runs its timing and refuses the unmodeled fixed destination.
-        let (mut dma, peer, mut host) = spi_dma();
+        let (dma, peer, mut host) = spi_dma();
+        let mut panel = crate::dotlcd::DotLcd::new(crate::dotlcd::Config {
+            transfer_bytes: 256,
+            delay_ticks: 64,
+            never_complete: false,
+            force_error: false,
+        })
+        .unwrap();
+        write(&mut panel, &mut host, 0, 0xfff30020, 0, 0);
+        let mut dma = dma.with_panel(panel.shared.clone());
         for (offset, value) in [
             (0x10, 3),
             (0x14, 0x300),
@@ -4980,6 +5206,98 @@ mod tests {
         write(&mut dma, &mut host, 0, DMA + 0x28, 0x10000001, 0);
         dma.advance(&mut Cx::new(&mut host, 0, 0, 0));
         assert_eq!(dma.next_deadline(100), Some(118));
+    }
+    #[test]
+    fn default_spi_exchange_serializes_for_the_old_strict_reader() {
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct OldExchange {
+            receive: usize,
+            transmit: usize,
+            start: u64,
+            words: u64,
+            width: u64,
+            bits: u32,
+            word_ticks: u64,
+        }
+        let x = SpiExchange {
+            receive: 5,
+            transmit: 6,
+            start: 100,
+            words: 4,
+            width: 1,
+            bits: 8,
+            word_ticks: 288,
+            timed: false,
+            progress: 0,
+        };
+        let v = serde_json::to_value(x).unwrap();
+        assert!(v.get("timed").is_none());
+        assert!(v.get("progress").is_none());
+        let old: OldExchange = serde_json::from_value(v.clone()).unwrap();
+        assert_eq!(
+            (
+                old.receive,
+                old.transmit,
+                old.start,
+                old.words,
+                old.width,
+                old.bits,
+                old.word_ticks
+            ),
+            (5, 6, 100, 4, 1, 8, 288)
+        );
+        let mut timed = x;
+        timed.timed = true;
+        timed.progress = 1;
+        assert!(
+            serde_json::from_value::<OldExchange>(serde_json::to_value(timed).unwrap()).is_err()
+        );
+        let decoded: SpiExchange = serde_json::from_value(v).unwrap();
+        assert!(!decoded.timed);
+        assert_eq!(decoded.progress, 0);
+    }
+    #[test]
+    fn spi_timed_checkpoint_next_due_and_invalid_progress() {
+        let (mut dma, _, mut host) = spi_dma();
+        spi_channel(&mut dma, &mut host, 5, false, 4, 0x400);
+        spi_channel(&mut dma, &mut host, 6, true, 4, 0x300);
+        assert_eq!(start_spi_channel(&mut dma, &mut host, 5), None);
+        assert_eq!(start_spi_channel(&mut dma, &mut host, 6), None);
+        let legacy = dma.save();
+        let key = SPI2_DATA.to_string();
+        let (mut other, _, _) = spi_dma();
+        let mut old = legacy.clone();
+        old["spi_exchanges"][&key]
+            .as_object_mut()
+            .unwrap()
+            .remove("timed");
+        old["spi_exchanges"][&key]
+            .as_object_mut()
+            .unwrap()
+            .remove("progress");
+        other.restore(&old).unwrap();
+        let mut good = legacy.clone();
+        let start = good["spi_exchanges"][&key]["start"].as_u64().unwrap();
+        let ticks = good["spi_exchanges"][&key]["word_ticks"].as_u64().unwrap();
+        good["spi_exchanges"][&key]["timed"] = json!(true);
+        good["spi_exchanges"][&key]["progress"] = json!(1);
+        good["channels"][5]["next"] = json!(start + 2 * ticks);
+        good["channels"][6]["next"] = json!(start + 2 * ticks);
+        other.restore(&good).unwrap();
+        for (pointer, value) in [
+            (format!("/spi_exchanges/{key}/progress"), json!(4)),
+            ("/channels/5/next".into(), json!(start + 3 * ticks)),
+            (format!("/spi_exchanges/{key}/start"), json!(u64::MAX)),
+            (format!("/spi_exchanges/{key}/word_ticks"), json!(u64::MAX)),
+        ] {
+            let mut bad = good.clone();
+            *bad.pointer_mut(&pointer).unwrap() = value;
+            assert!(other.restore(&bad).is_err(), "{pointer}");
+        }
+        let mut invalid_legacy = legacy.clone();
+        invalid_legacy["spi_exchanges"][&key]["progress"] = json!(1);
+        assert!(other.restore(&invalid_legacy).is_err());
     }
     #[test]
     fn a_running_spi_exchange_survives_a_checkpoint_bound_to_its_wiring() {

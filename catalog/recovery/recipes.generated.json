@@ -8711,8 +8711,24 @@
     "xp5": null,
     "cold_start": null,
     "file_api": null,
-    "sd_boot_combination": null,
-    "firmware_update": null,
+    "sd_boot_combination": {
+      "usb": false,
+      "hold": [
+        {
+          "id": "rear_command_dial.press"
+        },
+        {
+          "id": "fn1_button"
+        }
+      ]
+    },
+    "firmware_update": {
+      "hold": [
+        {
+          "id": "disp_back_button"
+        }
+      ]
+    },
     "updater": null,
     "missing": [
       "located SD startup facts: Error: Invalid(\"No unique rooted nine-word section table with bounded overlay banks\")"
@@ -10390,7 +10406,16 @@
     },
     "cold_start": null,
     "file_api": null,
-    "sd_boot_combination": null,
+    "sd_boot_combination": {
+      "hold": [
+        {
+          "id": "front_command_dial.press"
+        },
+        {
+          "id": "rear_command_dial.press"
+        }
+      ]
+    },
     "firmware_update": null,
     "updater": {
       "public_version": [
@@ -15190,7 +15215,17 @@
       "banks": {
         "copies": [],
         "edits": []
-      }
+      },
+      "extension_alignment": "4_kib",
+      "card_loader": "xm5",
+      "preloaded_ram_edits": [
+        {
+          "address": 8660,
+          "old": 4043310111,
+          "new": 4043309087,
+          "what": "Match the preloaded selector at the secondary-core park comparison"
+        }
+      ]
     },
     "cold_start": null,
     "file_api": null,

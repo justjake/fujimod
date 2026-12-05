@@ -19,7 +19,7 @@ use fujimod_catalog_configuration::{RunCpuBackend, RunEngine, RunInputs};
 use fujimod_catalog_controls::{BootCombination, BootMode, PhysicalControls};
 use fujimod_catalog_remote::{Facts, Selection};
 use fujimod_catalog_resolution::ResolvedConfiguration;
-use fujimod_catalog_run_inputs::RunFaceResultProfile;
+use fujimod_catalog_run_inputs::{RunAudioInputProfile, RunFaceResultProfile};
 use fujimod_emulator_boot::{self as boot, BootRomUse, Camera, CardLayout, StartupPath};
 use fujimod_emulator_cpu::ExecutionPolicy;
 use fujimod_emulator_devices::parts::{nand::Nand, sd_card::Card as CardMedium};
@@ -263,6 +263,13 @@ pub struct Request {
     /// External face detector results, in place of the run's passive face
     /// bank: a declared result the guest's own detector start consumes.
     pub face_result_profile: Option<RunFaceResultProfile>,
+    /// Microphone input for the guest's audio receive channel, in place of a
+    /// transmit-only audio channel.
+    pub audio_input_profile: Option<RunAudioInputProfile>,
+    /// Virtual ticks of one RAW readback, in place of the body's timing.
+    pub raw_readback_ticks: Option<u64>,
+    /// Virtual ticks of one image output DMA, in place of the body's timing.
+    pub image_work_data_ticks: Option<u64>,
     /// Named camera settings, such as `language: en`, written through the
     /// firmware's settings record before the first instruction.
     pub settings: BTreeMap<String, String>,
@@ -277,6 +284,8 @@ pub struct Request {
     pub picture_ev: Option<f64>,
     /// Where the picture is in focus. `None`: at every lens position.
     pub picture_focus: Option<fujimod_emulator_session::SceneFocus>,
+    /// A virtual access point attached to the run's MT5931 endpoint.
+    pub access_point: Option<serde_json::Map<String, serde_json::Value>>,
     /// Internal flash and SD card kept from an earlier open, for a power-on.
     pub kept: KeptMedia,
 }
@@ -301,12 +310,16 @@ impl Request {
             run_to_rec: true,
             nand_image: None,
             face_result_profile: None,
+            audio_input_profile: None,
+            raw_readback_ticks: None,
+            image_work_data_ticks: None,
             settings: BTreeMap::new(),
             clock_seconds_2000: None,
             scene: None,
             picture: None,
             picture_ev: None,
             picture_focus: None,
+            access_point: None,
             kept: KeptMedia::default(),
         }
     }
@@ -598,6 +611,24 @@ pub fn plan(library: &Library, request: &Request) -> Result<Plan, OpenError> {
         })?;
         preset.factory_options.face_result_profile = Some(profile);
     }
+    if let Some(profile) = request.audio_input_profile.clone() {
+        let preset = resolved.configuration.preset.as_mut().ok_or_else(|| {
+            refuse("an audio input profile needs a run configuration with a preset".into())
+        })?;
+        preset.factory_options.audio_input_profile = Some(profile);
+    }
+    if let Some(ticks) = request.raw_readback_ticks {
+        let preset = resolved.configuration.preset.as_mut().ok_or_else(|| {
+            refuse("a RAW readback timing needs a run configuration with a preset".into())
+        })?;
+        preset.factory_options.raw_readback_ticks = Some(ticks);
+    }
+    if let Some(ticks) = request.image_work_data_ticks {
+        let preset = resolved.configuration.preset.as_mut().ok_or_else(|| {
+            refuse("an image output timing needs a run configuration with a preset".into())
+        })?;
+        preset.factory_options.image_work_data_ticks = Some(ticks);
+    }
     if path == StartupPath::Exr2 && !request.settings.is_empty() {
         let settings = match resolved.inputs.as_mut() {
             Some(RunInputs::Exr2(inputs)) => inputs.settings.as_mut(),
@@ -617,6 +648,11 @@ pub fn plan(library: &Library, request: &Request) -> Result<Plan, OpenError> {
     if request.clock_seconds_2000.is_some() && path != StartupPath::Exr2 {
         return Err(refuse(format!(
             "the {processor} camera clock is not modeled yet"
+        )));
+    }
+    if request.access_point.is_some() && path != StartupPath::Exr2 {
+        return Err(refuse(format!(
+            "a virtual MT5931 access point is unavailable for {processor}"
         )));
     }
     if request.scene.is_some() && path == StartupPath::Application {
@@ -900,12 +936,8 @@ pub(crate) fn construct(
         }
         None => RunEngine::Unicorn,
     };
-    let read_rom = match boot_rom {
-        BootRomUse::Required => true,
-        BootRomUse::Optional => resolved.reference.firmware.boot_rom.is_some(),
-        BootRomUse::Unused => false,
-    };
-    let files = firmware_files(library, &firmware, &request.files, read_rom)?;
+    let rom = rom_read(boot_rom, resolved.reference.firmware.boot_rom.is_some());
+    let files = firmware_files(library, &firmware, &request.files, rom)?;
     let camera_directory = settings_camera(library, &resolved)?;
     let first = request.cards.first();
     // EXR II formats its card after the board opens, so the open puts the
@@ -958,6 +990,7 @@ pub(crate) fn construct(
             },
             clock_seconds_2000: request.clock_seconds_2000,
             scene: request.scene.clone(),
+            access_point: request.access_point.clone().map(serde_json::Value::Object),
         },
     )
     .map_err(refuse)?;
@@ -1030,29 +1063,64 @@ pub(crate) fn construct(
     })
 }
 
+/// Whether a start reads the boot ROM file, and whether it can start without one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RomRead {
+    /// The start does not read the boot ROM.
+    Skip,
+    /// The start runs the boot ROM when the caller names one or the library
+    /// holds it, and a catalog hand-off otherwise.
+    WhenAvailable,
+    /// The start runs the boot ROM, so a missing file refuses the open.
+    Required,
+}
+
+/// How a start reads the boot ROM file, given its use of the ROM and whether
+/// the catalog declares one for the firmware. A declared record alone does not
+/// make an optional ROM required: the start runs the ROM when a file is given
+/// and its catalog hand-off otherwise.
+pub fn rom_read(boot_rom: BootRomUse, declared: bool) -> RomRead {
+    match boot_rom {
+        BootRomUse::Required => RomRead::Required,
+        BootRomUse::Optional if declared => RomRead::WhenAvailable,
+        BootRomUse::Optional | BootRomUse::Unused => RomRead::Skip,
+    }
+}
+
+/// The boot ROM file a caller-named input contributes to a start.
+fn named_rom<'a>(
+    rom: RomRead,
+    named: Option<&'a Path>,
+    firmware: &str,
+) -> Result<Option<&'a Path>, OpenError> {
+    match (rom, named) {
+        (RomRead::Required | RomRead::WhenAvailable, Some(path)) => Ok(Some(path)),
+        (RomRead::Required, None) => Err(OpenError::at(
+            Stage::BootRom,
+            format!("firmware {firmware} starts from the boot ROM; name its file"),
+        )),
+        (RomRead::WhenAvailable, None) | (RomRead::Skip, _) => Ok(None),
+    }
+}
+
 /// The catalog-named files a request's firmware resolves to, hashed once.
 fn firmware_files(
     library: &Library,
     firmware: &str,
     input: &FirmwareInput,
-    boot_rom: bool,
+    rom: RomRead,
 ) -> Result<FirmwareFiles, OpenError> {
     match input {
-        FirmwareInput::Library => Ok(library.files(firmware, boot_rom)?),
+        FirmwareInput::Library => Ok(match rom {
+            RomRead::Skip => library.files(firmware, false)?,
+            RomRead::WhenAvailable => library.files_with_available_rom(firmware)?,
+            RomRead::Required => library.files(firmware, true)?,
+        }),
         FirmwareInput::Files {
             update,
             boot_rom: named,
         } => {
-            let rom = match (boot_rom, named) {
-                (true, Some(path)) => Some(path.as_path()),
-                (true, None) => {
-                    return Err(OpenError::at(
-                        Stage::BootRom,
-                        format!("firmware {firmware} starts from the boot ROM; name its file"),
-                    ));
-                }
-                (false, _) => None,
-            };
+            let rom = named_rom(rom, named.as_deref(), firmware)?;
             Ok(library.files_from(firmware, update, rom)?)
         }
     }
@@ -1434,4 +1502,35 @@ pub fn remote_options(
         frame_counter_kind: "display-timing".into(),
         frame_counter_pointer: "/0/banks/1/frames".into(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_declared_boot_rom_does_not_make_an_optional_one_required() {
+        assert_eq!(rom_read(BootRomUse::Optional, true), RomRead::WhenAvailable);
+        assert_eq!(rom_read(BootRomUse::Optional, false), RomRead::Skip);
+        assert_eq!(rom_read(BootRomUse::Required, false), RomRead::Required);
+        assert_eq!(rom_read(BootRomUse::Required, true), RomRead::Required);
+        assert_eq!(rom_read(BootRomUse::Unused, true), RomRead::Skip);
+    }
+
+    #[test]
+    fn an_optional_boot_rom_starts_without_a_file_and_a_required_one_refuses() {
+        let file = Path::new("rom.bin");
+        assert_eq!(named_rom(RomRead::WhenAvailable, None, "fw").unwrap(), None);
+        assert_eq!(
+            named_rom(RomRead::WhenAvailable, Some(file), "fw").unwrap(),
+            Some(file)
+        );
+        assert_eq!(
+            named_rom(RomRead::Required, Some(file), "fw").unwrap(),
+            Some(file)
+        );
+        assert_eq!(named_rom(RomRead::Skip, Some(file), "fw").unwrap(), None);
+        let refused = named_rom(RomRead::Required, None, "fw").unwrap_err();
+        assert!(refused.detail.contains("name its file"), "{refused:?}");
+    }
 }

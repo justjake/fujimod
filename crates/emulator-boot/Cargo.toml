@@ -54,7 +54,7 @@ fujimod-recording.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 sha2.workspace = true
-ruzstd = "0.9.1"
+zrip = { version = "0.8.32", default-features = false, features = ["std", "simd"] }
 tsify.workspace = true
 serde-wasm-bindgen.workspace = true
 wasm-bindgen.workspace = true

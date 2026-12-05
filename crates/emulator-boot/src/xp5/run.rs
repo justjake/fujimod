@@ -110,6 +110,8 @@ pub struct Run {
     pub watch_pcs: Option<String>,
     /// Physical ranges `ADDR:LEN[,ADDR:LEN...]` whose writes are logged to stderr.
     pub watch_writes: Option<String>,
+    /// Processor address ranges `ADDR:LEN[,ADDR:LEN...]` whose loads are logged to stderr.
+    pub watch_reads: Option<String>,
     pub pc_trace: Option<crate::TraceOutput>,
     pub screenshot: Option<PathBuf>,
     pub dump: Option<String>,
@@ -176,6 +178,7 @@ impl Run {
             manifest: None,
             watch_pcs: None,
             watch_writes: None,
+            watch_reads: None,
             pc_trace: None,
             screenshot: None,
             dump: None,
@@ -273,6 +276,7 @@ pub struct RunHost {
     timed_pictures: VecDeque<(u64, u64, fujimod_emulator_session::SceneChange)>,
     watch_pcs: Vec<u64>,
     watch_writes: Vec<(u64, u64)>,
+    watch_reads: Vec<(u64, u64)>,
     watch_after: Option<(u64, u64)>,
     frames: Vec<Frame>,
     latest_frame: Option<Frame>,
@@ -292,6 +296,7 @@ impl RunHost {
             manifest,
             watch_pcs,
             watch_writes,
+            watch_reads,
             pc_trace,
             screenshot,
             dump,
@@ -342,6 +347,10 @@ impl RunHost {
         let watch_writes = parse_ranges(
             "--watch-writes",
             &watch_writes.unwrap_or_default().replace(',', ";"),
+        )?;
+        let watch_reads = parse_ranges(
+            "--watch-reads",
+            &watch_reads.unwrap_or_default().replace(',', ";"),
         )?;
         let dumps = parse_dumps(dump.as_deref().unwrap_or_default())?;
         let hashes = parse_ranges("--hash", hash.as_deref().unwrap_or_default())?;
@@ -452,6 +461,7 @@ impl RunHost {
         if watch_after_ms.is_none() {
             session.board.watch_pcs(&watch_pcs)?;
             session.board.watch_writes(&watch_writes)?;
+            session.board.watch_reads(&watch_reads)?;
         }
         let trace = pc_trace
             .as_ref()
@@ -602,6 +612,7 @@ impl RunHost {
             timed_pictures,
             watch_pcs,
             watch_writes,
+            watch_reads,
             watch_after,
             frames: Vec::new(),
             latest_frame: None,
@@ -639,6 +650,7 @@ impl RunHost {
             timed_pictures,
             watch_pcs,
             watch_writes,
+            watch_reads,
             watch_after,
             policy,
             phase,
@@ -689,6 +701,7 @@ impl RunHost {
             *watch_after = None;
             session.board.watch_pcs(watch_pcs)?;
             session.board.watch_writes(watch_writes)?;
+            session.board.watch_reads(watch_reads)?;
             eprintln!("FUJIMOD XP5 watch-pcs armed at {after_ms} ms (tick {now})");
         }
         // Stop the slice at the next scheduled host action, so it applies at its guest time.
@@ -712,6 +725,7 @@ impl RunHost {
             println!("{line}");
         }
         print_write_notes(&session.board, *ticks_per_second);
+        print_read_notes(&session.board, *ticks_per_second);
         let window_frames = session.board.take_frames();
         if !window_frames.is_empty()
             && let Some(observer) = rec_observer
@@ -875,6 +889,7 @@ impl RunHost {
             outcome.as_ref().err().map(String::as_str),
         );
         print_write_notes(&session.board, ticks_per_second);
+        print_read_notes(&session.board, ticks_per_second);
         let trace_write = pc_trace.map_or(Ok(()), |(output, trace)| output.write(trace));
         let snapshot_write = save_snapshot
             .as_ref()
@@ -1005,6 +1020,17 @@ fn parse_ranges(option: &str, spec: &str) -> Result<Vec<(u64, u64)>, String> {
         .collect()
 }
 
+/// Print the `--watch-reads` notes recorded since the last call.
+fn print_read_notes(board: &fujimod_emulator::board::Board, ticks_per_second: u64) {
+    let (notes, dropped) = board.take_read_notes();
+    for note in notes {
+        eprintln!("FUJIMOD XP5 read: {}", note.line(ticks_per_second));
+    }
+    if dropped > 0 {
+        eprintln!("FUJIMOD XP5 read: {dropped} more watched reads were not recorded (note bound)");
+    }
+}
+
 /// Print the `--watch-writes` notes recorded since the last call.
 fn print_write_notes(board: &fujimod_emulator::board::Board, ticks_per_second: u64) {
     let (notes, dropped) = board.take_write_notes();
@@ -1096,6 +1122,8 @@ mod tests {
             ("FRONT_PUSH", Key::FrontPush),
             ("REAR+", Key::RearPlus),
             ("FRONT-", Key::FrontMinus),
+            ("FN_DIAL+", Key::FnDialPlus),
+            ("FN_DIAL-", Key::FnDialMinus),
         ] {
             assert_eq!(Key::parse(name), Ok(key), "{name}");
         }

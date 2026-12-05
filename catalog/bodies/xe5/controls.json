@@ -43,6 +43,16 @@
     ]
   },
   "boot": {
+    "sd": {
+      "hold": [
+        {
+          "id": "front_command_dial.press"
+        },
+        {
+          "id": "rear_command_dial.press"
+        }
+      ]
+    },
     "firmware_update": {
       "hold": [
         {
@@ -115,10 +125,39 @@
       "short_name": "CMD",
       "assignable": true,
       "pushable": true,
+      "positions": [
+        {
+          "id": "toward-lens",
+          "label": "toward the lens"
+        },
+        {
+          "id": "toward-grip",
+          "label": "toward the grip"
+        }
+      ],
       "default_function": "Pull toward the grip: SURROUND VIEW; pull and hold toward the grip: ASPECT RATIO; pull toward the lens: DIGITAL TELE-CONV.; pull and hold toward the lens: FS RECIPE.",
       "mechanical": false,
       "behavior": {
-        "kind": "lever"
+        "kind": "lever",
+        "positions": [
+          {
+            "id": "toward-lens",
+            "key": {
+              "kind": "debug_key",
+              "name": "ND"
+            },
+            "asserted": true
+          },
+          {
+            "id": "toward-grip",
+            "key": {
+              "kind": "debug_key",
+              "name": "EVF_OVF"
+            },
+            "asserted": true
+          }
+        ],
+        "momentary": true
       }
     },
     "diopter_adjustment_control": {
@@ -806,6 +845,13 @@
           "band_high": 3750,
           "sample": 3408,
           "basis": "Band 3067..3750, halfwords of the factory configuration page read through the stock tag reader 0x15b5a64 (tags 0x38c3 low, 0x38c1 high); callback 0x1523c94 accepts this band for the DISP_B key alone; the other bands it accepts are shared with a neighboring key, so they are combined presses. The sample is the band midpoint."
+        },
+        {
+          "control_id": "focus_stick",
+          "band_low": 0,
+          "band_high": 1700,
+          "sample": 850,
+          "basis": "Band 0..1700, halfwords of the factory configuration page read through the stock tag reader 0x15b5a64 (tags 0x38ab low, 0x38a9 high); callback 0x1523c94 accepts this band for the 8DIR_PUSH key alone. The sample is the band midpoint."
         }
       ]
     },
@@ -823,6 +869,13 @@
           "band_high": 3750,
           "sample": 3408,
           "basis": "Band 3067..3750, halfwords of the factory configuration page read through the stock tag reader 0x15b5a64 (tags 0x387f low, 0x387d high); callback 0x15240b8 accepts this band for the FUNCTION key. The sample is the band midpoint."
+        },
+        {
+          "control_id": "bluetooth_button",
+          "band_low": 2102,
+          "band_high": 3066,
+          "sample": 2584,
+          "basis": "Band 2102..3066, halfwords of the factory configuration page read through the stock tag reader 0x15b5a64 (tags 0x387b low, 0x3879 high); callback 0x15240b8 accepts this band for physical key 0x55 (event 107), observed in the emulator to open the Bluetooth menu on hold. The sample is the band midpoint."
         }
       ]
     },

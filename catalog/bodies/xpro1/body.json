@@ -1,0 +1,13 @@
+{
+  "$schema": "https://fujimod.com/schemas/body.schema.json",
+  "schema": 1,
+  "id": "xpro1",
+  "soc_id": "exrpro",
+  "dram_bytes": 268435456,
+  "storage_slots": [
+    {
+      "id": "sd_card",
+      "basis": "X-Pro1 specifications: one SD card slot (SD, SDHC, SDXC)."
+    }
+  ]
+}

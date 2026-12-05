@@ -130,13 +130,7 @@ pub fn decode(bytes: Vec<u8>) -> Result<Vec<u8>, String> {
     if !bytes.starts_with(&ZSTD_MAGIC) {
         return Ok(bytes);
     }
-    let mut decoder = ruzstd::decoding::StreamingDecoder::new(bytes.as_slice())
-        .map_err(|error| format!("zstd frame: {error}"))?;
-    let mut decoded = Vec::new();
-    decoder
-        .read_to_end(&mut decoded)
-        .map_err(|error| format!("zstd frame: {error}"))?;
-    Ok(decoded)
+    zrip::decompress(&bytes).map_err(|error| format!("zstd frame: {error}"))
 }
 
 #[cfg(test)]

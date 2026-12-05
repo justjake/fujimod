@@ -61,9 +61,7 @@ pub struct Nor {
     #[serde(default)]
     pub array: Option<flash::Array>,
 }
-/// A serial port's peer: none, an idle receive line (nothing attached), a
-/// register file (the X-T20 sub-CPU) or a byte-frame device with 16-bit
-/// registers (the battery gauge).
+/// The serial port's wired peers or idle receive line.
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Peer {
@@ -75,6 +73,9 @@ pub enum Peer {
         registers: Vec<(u8, u8)>,
         #[serde(default)]
         clock: Option<serial::Clock>,
+        /// Byte-frame registers when a battery gauge shares the controller.
+        #[serde(default)]
+        frames: Option<Vec<(u8, u16)>>,
     },
     Frames {
         registers: Vec<(u8, u16)>,
@@ -231,6 +232,11 @@ pub enum Model {
         base: u64,
         routes: Vec<(usize, usize)>,
     },
+    /// A disabled capture bank with no active transmit or capture engine.
+    InputCapture {
+        base: u64,
+        channels: u8,
+    },
     SerialConfiguration {
         base: u64,
     },
@@ -347,6 +353,9 @@ pub enum Model {
         set_bits: Vec<(u64, u32)>,
         clear_bits: Vec<(u64, u32)>,
         scanout: Option<(usize, u64)>,
+        /// Page bases inside the window that the display timing banks own.
+        #[serde(default)]
+        holes: Vec<u64>,
     },
     DisplayFrames {
         irqs: Vec<u32>,
@@ -435,6 +444,10 @@ pub enum Model {
         bytes_per_tick: u64,
         transfer_ticks: u64,
         nor: Vec<Nor>,
+        /// The body's declared input-capture bank, whose transmit port joins
+        /// this PL330's destinations. Absent keeps the bank page unmapped.
+        #[serde(default)]
+        capture: Option<crate::capture::Options>,
     },
 }
 pub struct Built {
@@ -478,6 +491,32 @@ impl Built {
             recording_frames: Default::default(),
         })
     }
+}
+
+/// The display output window less the 4 KiB pages another node owns.
+fn output_windows(base: u64, size: u64, mut holes: Vec<u64>) -> Result<Vec<Mapping>, String> {
+    holes.sort_unstable();
+    let mut windows = Vec::new();
+    let mut at = base;
+    for hole in holes {
+        if hole & 0xfff != 0 || hole < at || hole + 0x1000 > base + size {
+            return Err("Invalid display output hole".into());
+        }
+        if hole > at {
+            windows.push(Mapping {
+                base: at,
+                size: hole - at,
+            });
+        }
+        at = hole + 0x1000;
+    }
+    if at < base + size {
+        windows.push(Mapping {
+            base: at,
+            size: base + size - at,
+        });
+    }
+    Ok(windows)
 }
 /// Drive a named application GPIO bank through its modeled external pins.
 pub fn gpio_input(
@@ -947,6 +986,10 @@ pub fn build(
                     scheduled: None,
                 }),
             )?,
+            Model::InputCapture { base, channels } => {
+                use fujimod_emulator_ip::socionext::input_capture::{Bank, WINDOW};
+                devices.register(base, WINDOW, Box::new(Bank::new(base, channels)?))?
+            }
             Model::SerialConfiguration { base } => devices.register(
                 base,
                 serial::REGISTERS,
@@ -960,6 +1003,7 @@ pub fn build(
                     Peer::Registers {
                         registers,
                         clock: c,
+                        frames,
                     } => {
                         clock = c;
                         let mut values = vec![0; serial::PEER_REGISTERS];
@@ -969,7 +1013,13 @@ pub fn build(
                                 .ok_or("X-Processor Pro serial peer register out of range")? =
                                 value;
                         }
-                        serial::Peer::Registers(values)
+                        match frames {
+                            Some(frames) => serial::Peer::RegistersAndFrames {
+                                registers: values,
+                                frames: frames.into_iter().collect(),
+                            },
+                            None => serial::Peer::Registers(values),
+                        }
                     }
                     Peer::Frames { registers } => {
                         serial::Peer::Frames(registers.into_iter().collect())
@@ -1332,6 +1382,7 @@ pub fn build(
                 set_bits,
                 clear_bits,
                 scanout,
+                holes,
             } => {
                 let output = display::Output::new(
                     base,
@@ -1344,7 +1395,7 @@ pub fn build(
                     Some(ticks) => output.with_handshake(ticks)?,
                     None => output,
                 };
-                devices.register(base, size, Box::new(output))?
+                devices.register_windows(output_windows(base, size, holes)?, Box::new(output))?
             }
             Model::DisplayFrames {
                 irqs,
@@ -1520,13 +1571,16 @@ pub fn build(
                     None,
                 )),
             )?,
+            // An X-T20 2.11's OSD planes hold the renderer's RGBA8 words
+            // unchanged (memory bytes A,B,G,R, straight alpha; camera read
+            // 2026-12-03). The packed 16-bit formats keep their rotation.
             Model::Renderer { base, irq } => devices.register(
                 base,
                 0x3000,
                 Box::new(fujimod_emulator_ip_dmp::smaph::Renderer::new(
                     base,
                     irq,
-                    fujimod_emulator_ip_dmp::smaph::PixmapReadback::RotatesChannels,
+                    fujimod_emulator_ip_dmp::smaph::PixmapReadback::PreservesRgba8Words,
                 )?),
             )?,
             Model::Shutter {
@@ -1563,6 +1617,7 @@ pub fn build(
                 bytes_per_tick,
                 transfer_ticks,
                 nor,
+                capture,
             } => {
                 let bytes = assets
                     .get(&asset)
@@ -1621,6 +1676,15 @@ pub fn build(
                         .iter()
                         .map(|link| Arc::new(link.clone()) as Arc<dyn pl330::Source>),
                 );
+                if let Some(declared) = &capture {
+                    let (bank, port) = crate::capture::Channel2::new(declared)?;
+                    sources.push(port);
+                    devices.register(
+                        declared.base,
+                        crate::capture::Channel2::WINDOW,
+                        Box::new(bank),
+                    )?;
+                }
                 let engine = pl330::Pl330::new(
                     dma,
                     irq_routes,
@@ -2054,5 +2118,16 @@ mod tests {
             scheduled: None,
         };
         assert!(miswired.restore_checkpoint(&saved).is_err());
+    }
+
+    #[test]
+    fn display_output_windows_leave_timing_pages_to_their_owner() {
+        let base = 0xfff6_4000;
+        let windows = output_windows(base, 0x3000, vec![0xfff6_5000]).unwrap();
+        let spans: Vec<_> = windows.iter().map(|w| (w.base, w.size)).collect();
+        assert_eq!(spans, [(base, 0x1000), (0xfff6_6000, 0x1000)]);
+        assert_eq!(output_windows(base, 0x3000, vec![]).unwrap().len(), 1);
+        assert!(output_windows(base, 0x3000, vec![0xfff6_5800]).is_err());
+        assert!(output_windows(base, 0x3000, vec![0xfff6_7000]).is_err());
     }
 }

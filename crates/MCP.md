@@ -318,8 +318,6 @@ implemented tool against X70 1.10:
   blocks that only ran with the press.
 - A camera opened from a checkpoint file adopted the saved camera's
   control wiring and accepted presses.
-- A FujiMod SD card booted to REC, showed its welcome sheet after eight
-  guest seconds, and DISP/BACK dismissed it.
 
 ## Next
 

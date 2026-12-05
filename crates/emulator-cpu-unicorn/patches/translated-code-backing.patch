@@ -1,0 +1,51 @@
+diff --git a/qemu/accel/tcg/translate-all.c b/qemu/accel/tcg/translate-all.c
+--- a/qemu/accel/tcg/translate-all.c
++++ b/qemu/accel/tcg/translate-all.c
+@@ -1922,6 +1922,7 @@
+     CPUArchState *env = cpu->env_ptr;
+     TranslationBlock *tb, *existing_tb;
+     tb_page_addr_t phys_pc, phys_page2;
++    void *host_pc, *host_page2 = NULL;
+     target_ulong virt_page2;
+     tcg_insn_unit *gen_code_buf;
+     int gen_code_size, search_size, max_insns;
+@@ -1935,7 +1936,7 @@
+ #ifdef HAVE_PTHREAD_JIT_PROTECT
+     tb_exec_unlock(cpu->uc);
+ #endif
+-    phys_pc = get_page_addr_code(env, pc);
++    phys_pc = get_page_addr_code_hostp(env, pc, &host_pc);
+
+     if (phys_pc == -1) {
+         /* Generate a temporary TB; do not cache */
+@@ -2065,7 +2066,7 @@
+     virt_page2 = (pc + tb->size - 1) & TARGET_PAGE_MASK;
+     phys_page2 = -1;
+     if ((pc & TARGET_PAGE_MASK) != virt_page2) {
+-        phys_page2 = get_page_addr_code(env, virt_page2);
++        phys_page2 = get_page_addr_code_hostp(env, virt_page2, &host_page2);
+     }
+
+     /* Undoes tlb_set_dirty in notdirty_write. */
+@@ -2091,17 +2092,19 @@
+         return existing_tb;
+     }
+     tcg_tb_insert(tcg_ctx, tb);
++    /* A replaced RAM alias can give the same backing multiple QEMU offsets.
++       Track the executable host bytes obtained from the fetch translation. */
+     if (uc->embedder_backing_translated && phys_pc != (tb_page_addr_t)-1) {
+         size_t first = MIN(tb->size, TARGET_PAGE_SIZE - (pc & ~TARGET_PAGE_MASK));
+         bool new_watch = false;
+         JIT_CALLBACK_GUARD_VAR(new_watch, uc->embedder_backing_translated(
+             uc->embedder_code_tracking_user,
+-            qemu_map_ram_ptr(uc, NULL, phys_pc), first));
++            host_pc, first));
+         if (phys_page2 != (tb_page_addr_t)-1) {
+             bool second_watch = false;
+             JIT_CALLBACK_GUARD_VAR(second_watch, uc->embedder_backing_translated(
+                 uc->embedder_code_tracking_user,
+-                qemu_map_ram_ptr(uc, NULL, phys_page2), tb->size - first));
++                host_page2, tb->size - first));
+             new_watch |= second_watch;
+         }
+         if (new_watch) {

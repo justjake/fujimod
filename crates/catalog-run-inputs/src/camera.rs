@@ -89,6 +89,10 @@ pub struct CameraDescription {
     /// can be changed while the camera runs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picture_focus: Option<String>,
+    /// A virtual MT5931 access point and its attached network, using the
+    /// options validated by the Wi-Fi model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access_point: Option<serde_json::Map<String, serde_json::Value>>,
     /// Scheduler engine: `unicorn` or `hypervisor`. Omitted, the run's engine.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub engine: Option<String>,
@@ -125,6 +129,17 @@ pub struct CameraDescription {
     /// `empty`, `box64x20` or `box172x120`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub face_result_profile: Option<crate::RunFaceResultProfile>,
+    /// Microphone input the guest's audio receive channel reads:
+    /// `declared-silent-stereo-pcm48000`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_input_profile: Option<crate::RunAudioInputProfile>,
+    /// Virtual ticks of one RAW readback, in place of the body's still
+    /// readout timing; movie readout reads a smaller frame.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raw_readback_ticks: Option<u64>,
+    /// Virtual ticks of one image output DMA, in place of the body's timing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_work_data_ticks: Option<u64>,
     /// Catalog overlays of the firmware's run configuration.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub overlays: Vec<String>,
@@ -325,6 +340,8 @@ pub enum ActionInput {
     Poke(MemoryWord),
     /// Move a declared input word of the power peer.
     PowerInput(PowerWord),
+    /// Set an ADC channel's sample, as the body's converter reads it.
+    Adc(AdcSample),
     /// Connect an HDMI sink to the body's HDMI connector.
     Hdmi(HdmiSink),
     /// Change the picture the camera sees, in the forms of the camera
@@ -395,6 +412,17 @@ pub struct MemoryWord {
 pub struct PowerWord {
     pub register: u8,
     pub value: u16,
+}
+
+/// An ADC channel and the sample it reads until the next change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct AdcSample {
+    /// The body's ADC channel.
+    pub channel: u8,
+    /// The sample the channel reads until the next change.
+    pub sample: u16,
 }
 
 /// An HDMI sink on the body's connector.

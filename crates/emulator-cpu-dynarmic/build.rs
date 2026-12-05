@@ -16,7 +16,7 @@ fn main() {
         "initialize the pinned Dynarmic source and its dependencies with git submodule update --init --recursive"
     );
     let mut build = cmake::Config::new(".");
-    let a64 = cfg!(feature = "a64-system") && arch == "aarch64";
+    let a64 = cfg!(feature = "a64-system");
     build.define("FUJIMOD_DYNARMIC_A64", if a64 { "ON" } else { "OFF" });
     if let Ok(boost_root) = std::env::var("BOOST_ROOT") {
         build.define("BOOST_ROOT", boost_root);

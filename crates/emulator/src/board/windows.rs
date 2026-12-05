@@ -339,7 +339,9 @@ impl Board {
                 #[cfg(not(target_os = "emscripten"))]
                 isolate_clocked_polls,
             ) {
-                Ok(true) if !self.host_pause.get() => continue,
+                Ok(true) if !self.host_pause.get() && self.window_fetches.borrow().is_empty() => {
+                    continue;
+                }
                 result => break result,
             }
         };
@@ -366,7 +368,8 @@ impl Board {
         state.active_slice = None;
         state.code_run = RunCode::Unknown;
         state.settled.clear();
-        let interrupted = result.is_err() || self.host_pause.get();
+        let interrupted =
+            result.is_err() || self.host_pause.get() || !self.window_fetches.borrow().is_empty();
         let end = if interrupted {
             epoch.frontier()?.min(end)
         } else {
@@ -422,8 +425,23 @@ impl Board {
         #[cfg(not(target_os = "emscripten"))]
         interrupt_delivery?;
         settlement?;
+        drop(state);
+        self.map_window_fetches()?;
         self.count_fixed_window(started);
         Ok(WindowPass::Done)
+    }
+
+    /// Map the device pages that workers faulted fetching from in the window
+    /// just settled (`execute_in_place`); the cores retry the fetch in the next.
+    fn map_window_fetches(&self) -> Result<(), String> {
+        for (core, pc) in std::mem::take(&mut *self.window_fetches.borrow_mut()) {
+            if !self.execute_in_place(core, pc)? {
+                return Err(format!(
+                    "CPU{core} at {pc:#x}: instruction fetch from a page no device executes"
+                ));
+            }
+        }
+        Ok(())
     }
 
     fn count_fixed_window(&self, started: Instant) {
@@ -738,6 +756,23 @@ impl Board {
         let mut poll_admitted = false;
         loop {
             let generation = self.run_wakeup.generation();
+            if !stopping
+                && !boundary_change
+                && failure.is_none()
+                && start.is_none()
+                && turns.is_none()
+                && runs.iter().any(Option::is_some)
+            {
+                for core in 0..self.cpus.len() {
+                    if completed[core]
+                        && runs[core].is_none()
+                        && is_window_aprofile(self.cpus[core].model())
+                        && self.wake_window_sleeper(core)?
+                    {
+                        completed[core] = false;
+                    }
+                }
+            }
             let should_stop = boundary_change || failure.is_some() || {
                 let state = self.state.borrow();
                 self.host_pause.get()
@@ -823,7 +858,24 @@ impl Board {
                             continue;
                         }
                     }
+                    // A fetch from a device page that may offer execution
+                    // (serial-flash XIP) is mapped by the owner between
+                    // windows, with every worker parked and the devices back.
+                    let device_fetch = matches!(
+                        &result,
+                        Err(ExecutionError::Memory {
+                            fault: fujimod_emulator_cpu::Fault::FetchProtected
+                                | fujimod_emulator_cpu::Fault::FetchUnmapped,
+                            ..
+                        })
+                    );
                     let result = state.sync(cpu, core).and_then(|()| match result {
+                        Err(ExecutionError::Memory { .. }) if device_fetch => {
+                            self.window_fetches
+                                .borrow_mut()
+                                .push((core, scalar(cpu, Register::Pc)?));
+                            Ok(())
+                        }
                         Err(ExecutionError::InvalidInstruction(_))
                             if cpu.model() == Model::CortexA7
                                 && fujimod_emulator_cpu::armv7a::enter_disabled_vfp(cpu)? =>
@@ -857,6 +909,10 @@ impl Board {
                     });
                     if let Err(error) = result {
                         failure.get_or_insert(error);
+                    }
+                    if device_fetch {
+                        boundary_change = true;
+                        continue;
                     }
                     if failure.is_none() && !stopping && is_window_aprofile(cpu.model()) {
                         if cpu.model() == Model::ArmV8A
@@ -979,13 +1035,49 @@ impl Board {
                 if poll_admitted {
                     self.window_services.admit_clocked_polls(None);
                 }
+                // The owner's own error explains a worker's generic
+                // "owner callback failed", so it comes first.
                 let error = self.state.borrow_mut().error.take();
-                return failure.or(error).map_or(Ok(boundary_change), Err);
+                return error.or(failure).map_or(Ok(boundary_change), Err);
             }
             if !made_progress && !poll_for_window_progress(&self.run_wakeup, generation) {
                 self.run_wakeup.wait_for_change(generation);
             }
         }
+    }
+}
+
+impl Board {
+    /// A core asleep in WFI whose interrupt pins are now high wakes inside
+    /// the window, at the furthest peer's clock, instead of at its end.
+    fn wake_window_sleeper(&self, core: usize) -> Result<bool, String> {
+        let mut state = self.state.borrow_mut();
+        let state = &mut *state;
+        if !state.released[core]
+            || !state.waiting[core]
+            || state.waiting_event[core]
+            || state.parked_until_sgi[core]
+        {
+            return Ok(false);
+        }
+        let Some(g) = &state.interrupts else {
+            return Ok(false);
+        };
+        let pins = g.gic.pins(core)?;
+        if !(pins.0 || pins.1) {
+            return Ok(false);
+        }
+        let cpu = &self.cpus[core];
+        if cpu.features().architectural_exits {
+            cpu.set_interrupt(fujimod_emulator_cpu::Interrupt::Irq, pins.0)?;
+            cpu.set_interrupt(fujimod_emulator_cpu::Interrupt::Fiq, pins.1)?;
+        }
+        state.pins[core] = pins;
+        state.waiting[core] = false;
+        state.events[core] = true;
+        let epoch = state.parallel.as_mut().ok_or("no window epoch")?;
+        epoch.catch_up(core)?;
+        Ok(epoch.room(core) > 0)
     }
 }
 
@@ -1036,6 +1128,18 @@ impl State {
         {
             return result.map(|(word, _)| word);
         }
+        // Device events due by the accessor's tick (a command that completes
+        // a few ticks after it starts) fire before the access, as between
+        // ordered slices; otherwise a poll sees the device frozen at the
+        // window's start until the window ends.
+        if tick > self.timeline.now()
+            && let Some(end) = self.parallel.as_ref().and_then(|epoch| epoch.fixed_end)
+        {
+            self.advance_devices(cpus, tick.min(end))?;
+        }
+        // A core behind device time accesses at device time: devices never
+        // see an accessor tick before the timeline's.
+        let tick = tick.max(self.timeline.now());
         let pc = scalar(&*cpus[core], Register::Pc)?;
         self.memory_access = value.is_some();
         let result = self.with_host_at(cpus, Some((core, tick)), |bus, host| {
@@ -1246,6 +1350,37 @@ mod tests {
         assert_eq!(report.devices[0].base, Some(PORT));
         assert_eq!(report.devices[0].accesses, 1);
         assert_eq!(report.devices[0].samples, 1);
+    }
+
+    /// A board with an armed read watch runs its processors one at a time: its hooks read board
+    /// state, so they must not run on concurrent window workers.
+    #[test]
+    fn read_watch_keeps_interactive_windows_serial() {
+        let load_board = |watch: bool| {
+            let mut board = fixed_window_board(Bus::new(bus::Mode::Strict));
+            for (core, address, data) in [(0, 0x4000, 0x5000), (1, 0x4100, 0x5004)] {
+                // ldr w2,[x3]; wfi
+                let bytes: Vec<_> = [0xb940_0062u32, 0xd503_207f]
+                    .iter()
+                    .flat_map(|word| word.to_le_bytes())
+                    .collect();
+                board.write_physical(address, &bytes).unwrap();
+                set(board.cpu(core).unwrap(), Register::X(3), data).unwrap();
+            }
+            if watch {
+                board.watch_reads(&[(0x5000, 8)]).unwrap();
+            }
+            board.run_until(100, 8).unwrap();
+            board
+        };
+        assert_eq!(load_board(false).interactive_window_count(), 1);
+        let board = load_board(true);
+        assert_eq!(board.interactive_window_count(), 0);
+        let (notes, dropped) = board.take_read_notes();
+        assert_eq!(dropped, 0);
+        let mut seen: Vec<_> = notes.iter().map(|n| (n.core, n.address, n.size)).collect();
+        seen.sort_unstable();
+        assert_eq!(seen, [(0, 0x5000, 4), (1, 0x5004, 4)]);
     }
 
     #[test]

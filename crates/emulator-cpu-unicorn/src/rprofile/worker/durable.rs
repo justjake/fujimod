@@ -49,7 +49,7 @@ impl WorkerLoop {
 mod tests {
     use super::*;
     fn processor() -> CpuWorker {
-        let cpu = spawn(Config {
+        let cpu = spawn(0, Config {
             translation_cache_size_bytes: 1 << 20,
             options: core::Options {
                 cp14_identity: 7,

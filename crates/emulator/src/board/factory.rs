@@ -263,11 +263,14 @@ pub fn validate_engine(
 }
 
 pub(super) struct Engines {
-    #[cfg(all(
-        target_arch = "aarch64",
-        any(
-            all(target_os = "linux", feature = "dynarmic"),
-            all(target_os = "macos", feature = "dynarmic-a64")
+    #[cfg(any(
+        all(target_arch = "x86_64", target_os = "linux", feature = "dynarmic"),
+        all(
+            target_arch = "aarch64",
+            any(
+                all(target_os = "linux", feature = "dynarmic"),
+                all(target_os = "macos", feature = "dynarmic-a64")
+            )
         )
     ))]
     a64_cluster: Option<fujimod_emulator_cpu_dynarmic::a64::Cluster>,
@@ -363,11 +366,14 @@ impl Engines {
             return Err("Hypervisor engine requires macOS ARM64".into());
         }
         Ok(Self {
-            #[cfg(all(
-                target_arch = "aarch64",
-                any(
-                    all(target_os = "linux", feature = "dynarmic"),
-                    all(target_os = "macos", feature = "dynarmic-a64")
+            #[cfg(any(
+                all(target_arch = "x86_64", target_os = "linux", feature = "dynarmic"),
+                all(
+                    target_arch = "aarch64",
+                    any(
+                        all(target_os = "linux", feature = "dynarmic"),
+                        all(target_os = "macos", feature = "dynarmic-a64")
+                    )
                 )
             ))]
             a64_cluster: options.dynarmic_a64.then(|| {
@@ -399,11 +405,14 @@ impl Engines {
         _owns_domain: bool,
     ) -> Result<Box<dyn Cpu>, String> {
         let model = processor.model;
-        #[cfg(all(
-            target_arch = "aarch64",
-            any(
-                all(target_os = "linux", feature = "dynarmic"),
-                all(target_os = "macos", feature = "dynarmic-a64")
+        #[cfg(any(
+            all(target_arch = "x86_64", target_os = "linux", feature = "dynarmic"),
+            all(
+                target_arch = "aarch64",
+                any(
+                    all(target_os = "linux", feature = "dynarmic"),
+                    all(target_os = "macos", feature = "dynarmic-a64")
+                )
             )
         ))]
         if let Some(cluster) = self.a64_cluster.as_ref().filter(|_| model == Model::ArmV8A) {
@@ -411,6 +420,7 @@ impl Engines {
             let tracker = ram.code_tracker.clone();
             return Ok(Box::new(
                 fujimod_emulator_cpu_unicorn::worker::spawn_external_window_aprofile(
+                    core_index,
                     memory.shared(),
                     move |pins, pause| {
                         Ok(Box::new(
@@ -471,6 +481,7 @@ impl Engines {
                         let unreported_writes = !ram.all_code_writers_report;
                         return Ok(Box::new(
                             fujimod_emulator_cpu_unicorn::worker::spawn_external_window_aprofile_for_model(
+                                core_index,
                                 Model::CortexA7,
                                 memory.shared(),
                                 move |pins, pause| {
@@ -488,13 +499,17 @@ impl Engines {
                         ));
                     }
                     return Ok(Box::new(
-                        fujimod_emulator_cpu_unicorn::worker::spawn_mprofile_backend(move || {
-                            let cpu = fujimod_emulator_cpu_dynarmic::Core::new_with_code_tracker(
-                                model, tracker,
-                            )?;
-                            cpu.enable_parallel_ram(domain, sole_code_translator);
-                            Ok(Box::new(cpu))
-                        })?,
+                        fujimod_emulator_cpu_unicorn::worker::spawn_mprofile_backend(
+                            core_index,
+                            move || {
+                                let cpu =
+                                    fujimod_emulator_cpu_dynarmic::Core::new_with_code_tracker(
+                                        model, tracker,
+                                    )?;
+                                cpu.enable_parallel_ram(domain, sole_code_translator);
+                                Ok(Box::new(cpu))
+                            },
+                        )?,
                     ));
                 }
                 let tracker = ram.code_tracker.clone();
@@ -507,16 +522,20 @@ impl Engines {
                     // the M4 exists there, so both are built on one worker.
                     // The tracker is shared, so this stays a reporting writer.
                     return Ok(Box::new(
-                        fujimod_emulator_cpu_unicorn::worker::spawn_mprofile_backend(move || {
-                            let cpu = fujimod_emulator_cpu_dynarmic::Core::new_with_code_tracker(
-                                Model::CortexM4,
-                                tracker,
-                            )?;
-                            if unreported_writes {
-                                cpu.enable_unreported_writes();
-                            }
-                            Ok(Box::new(cpu))
-                        })?,
+                        fujimod_emulator_cpu_unicorn::worker::spawn_mprofile_backend(
+                            core_index,
+                            move || {
+                                let cpu =
+                                    fujimod_emulator_cpu_dynarmic::Core::new_with_code_tracker(
+                                        Model::CortexM4,
+                                        tracker,
+                                    )?;
+                                if unreported_writes {
+                                    cpu.enable_unreported_writes();
+                                }
+                                Ok(Box::new(cpu))
+                            },
+                        )?,
                     ));
                 }
                 let cpu =
@@ -551,6 +570,7 @@ impl Engines {
         if options.parallel_window_ticks.is_some() {
             return Ok(Box::new(
                 fujimod_emulator_cpu_unicorn::worker::spawn_window_aprofile(
+                    core_index,
                     translation_cache_size_bytes,
                     memory.shared(),
                     ram.code_tracker.clone(),
@@ -563,12 +583,14 @@ impl Engines {
             match model {
                 Model::CortexM4 => {
                     return Ok(Box::new(worker::spawn_mprofile(
+                        core_index,
                         translation_cache_size_bytes,
                         true,
                     )?));
                 }
                 Model::ArmV8A => {
                     return Ok(Box::new(worker::spawn_aprofile(
+                        core_index,
                         translation_cache_size_bytes,
                         memory.shared(),
                     )?));
@@ -589,6 +611,13 @@ impl Engines {
             || model == Model::CortexA7 && std::env::var_os("FUJIMOD_A7_PER_INSTRUCTION").is_none()
         {
             let core = fujimod_emulator_cpu_unicorn::aprofile::Core::new(raw, memory.clone())?;
+            // AArch64 exclusives use the board monitor, so the scheduler can
+            // end a slice after a store-exclusive succeeds.
+            let core = if model == Model::ArmV8A {
+                core.with_board_exclusives(false)?
+            } else {
+                core
+            };
             if let Some(domain) = coherence {
                 core.set_coherence(Some(domain))?;
             }
@@ -632,13 +661,21 @@ pub const fn dynarmic_available() -> bool {
     ))
 }
 
-/// ARM64 Linux builds with Dynarmic include A64 system execution.
+/// Linux builds with Dynarmic include A64 system execution, as do macOS ARM64
+/// builds with dynarmic-a64.
 pub const fn dynarmic_a64_available() -> bool {
-    cfg!(all(
-        target_arch = "aarch64",
-        any(
-            all(target_os = "linux", feature = "dynarmic"),
-            all(target_os = "macos", feature = "dynarmic-a64")
+    cfg!(any(
+        all(
+            target_arch = "x86_64",
+            target_os = "linux",
+            feature = "dynarmic"
+        ),
+        all(
+            target_arch = "aarch64",
+            any(
+                all(target_os = "linux", feature = "dynarmic"),
+                all(target_os = "macos", feature = "dynarmic-a64")
+            )
         )
     ))
 }
@@ -657,6 +694,20 @@ impl Graph {
                 Model::CortexA7 => processor.cpu_backend == RunCpuBackend::Dynarmic,
                 Model::CortexM4 => processor.cpu_backend == RunCpuBackend::Dynarmic,
                 _ => false,
+            })
+    }
+
+    /// Whether every A-profile core starts below EL3. The Dynarmic A64
+    /// backend has no EL3, so a board started there keeps Unicorn's A53s.
+    pub fn aprofile_starts_below_el3(&self) -> bool {
+        self.processors
+            .iter()
+            .filter(|processor| processor.model == Model::ArmV8A)
+            .all(|processor| {
+                processor
+                    .registers
+                    .iter()
+                    .all(|&(register, value)| register != Register::Pstate || value >> 2 & 3 != 3)
             })
     }
 
@@ -1072,6 +1123,8 @@ impl Graph {
         }
         #[cfg(not(target_os = "emscripten"))]
         if let Some(gic) = shared_gic {
+            board.state.borrow_mut().gic_guest_accessed = Some(gic.guest_accessed());
+            gic.set_owner_wakeup(board.run_wakeup.clone());
             for (core, cpu) in board.cpus.iter().enumerate() {
                 if cpu.model() == Model::ArmV8A
                     && let Some(port) = gic.register_port(core)
@@ -1185,6 +1238,15 @@ mod peripheral_page_tests {
                 },
             ],
         }
+    }
+    #[test]
+    fn an_el3_start_is_not_below_el3() {
+        let mut graph = graph();
+        assert!(graph.aprofile_starts_below_el3());
+        graph.processors[0].registers = vec![(Register::Pstate, 0x3c5)];
+        assert!(graph.aprofile_starts_below_el3());
+        graph.processors[0].registers = vec![(Register::Pstate, 0x3cd)];
+        assert!(!graph.aprofile_starts_below_el3());
     }
     #[test]
     fn sparse_registers_share_a_native_page() {

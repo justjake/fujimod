@@ -2159,11 +2159,18 @@
               "format": "uint64",
               "minimum": 0,
               "type": "integer"
+            },
+            "update_offset": {
+              "description": "Offset of the vendor update port before the SDHCI bank.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
             }
           },
           "required": [
             "model",
             "register_offset",
+            "update_offset",
             "reset_channel",
             "transfer_ticks",
             "clock_ticks",
@@ -3212,11 +3219,18 @@
         },
         {
           "additionalProperties": false,
-          "description": "Input-capture channel.",
+          "description": "Input-capture bank.",
           "properties": {
             "basis": {
               "description": "Declared basis.",
               "type": "string"
+            },
+            "channels": {
+              "description": "Number of 0x20-byte channels in this bank.",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
             },
             "model": {
               "const": "input_capture",
@@ -3232,6 +3246,7 @@
           },
           "required": [
             "model",
+            "channels",
             "basis"
           ],
           "type": "object"
@@ -6261,6 +6276,13 @@
           "additionalProperties": false,
           "description": "nand hardware.",
           "properties": {
+            "clock_gate": {
+              "description": "Clock block whose NAND enable (FFF88030 bit 0x800) must be set for\nregister access.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "kind": {
               "const": "nand",
               "type": "string"
@@ -7157,12 +7179,20 @@
           "type": "string"
         },
         "positions": {
-          "description": "`[position, f-number]` rows.",
+          "description": "`[position, f-number]` rows: a motor step position and its f-number.",
           "items": {
-            "items": {
-              "format": "double",
-              "type": "number"
-            },
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "format": "int64",
+                "type": "integer"
+              },
+              {
+                "format": "double",
+                "type": "number"
+              }
+            ],
             "type": "array"
           },
           "type": "array"
@@ -11398,6 +11428,17 @@
             "null"
           ]
         },
+        "capture": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResetCapture"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Declared input-capture bank of a X-Processor Pro peripheral channel."
+        },
         "countdown_dials": {
           "anyOf": [
             {
@@ -11590,17 +11631,6 @@
             }
           ],
           "description": "Declared processed frame input."
-        },
-        "sd_card": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ResetSdCardInput"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Declared SD card in the slot at power-on."
         },
         "sd_cards": {
           "description": "Declared SD cards in the slots of the SD hosts at power-on.",
@@ -14090,6 +14120,54 @@
       "required": [
         "basis",
         "radiance"
+      ],
+      "type": "object"
+    },
+    "ResetCapture": {
+      "additionalProperties": false,
+      "description": "Declared input-capture bank: the page the driver polls and acknowledges,\nthe channel its peripheral program transmits to, and how long a request\nwaits for its answer.",
+      "properties": {
+        "base": {
+          "description": "Register base of the bank page.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "basis": {
+          "description": "Declared basis.",
+          "type": "string"
+        },
+        "channel": {
+          "description": "Channel whose transmit register the DMA program stores to.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "completion_ticks": {
+          "description": "Guest ticks a request waits for its answer. Declared, not measured.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "irq": {
+          "description": "Interrupt line the bank's status output drives.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "timing": {
+          "description": "Declared timing qualification.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "base",
+        "channel",
+        "irq",
+        "completion_ticks",
+        "timing",
+        "basis"
       ],
       "type": "object"
     },

@@ -185,6 +185,13 @@ class Board:
                 raise ValueError("engine must be 'unicorn' or 'hypervisor'")
             if definition.mode not in ("strict", "discovery"):
                 raise ValueError("mode must be 'strict' or 'discovery'")
+            if definition.translation_cache_size_bytes is not None and (
+                type(definition.translation_cache_size_bytes) is not int
+                or not (1 << 20) <= definition.translation_cache_size_bytes < (1 << 32)
+            ):
+                raise ValueError(
+                    "translation_cache_size_bytes must be an integer between 1 MiB and 4 GiB"
+                )
         if isinstance(definition, Xp4Definition):
             if any(image.core is not None for image, _ in images):
                 raise ValueError("XP4 input images require physical addresses")
@@ -214,6 +221,7 @@ class Board:
                 execution_mode=definition.mode,
                 continue_refusals=definition.continue_refusals,
                 engine=definition.engine,
+                translation_cache_size_bytes=definition.translation_cache_size_bytes,
             )
         try:
             for image, data in images:
@@ -245,6 +253,7 @@ class Board:
         preferred_languages: Sequence[str] = (),
         camera: str | PathLike[str] | None = None,
         access_point: Mapping[str, object] | None = None,
+        phone: Mapping[str, object] | None = None,
         capability_reply: Sequence[int] | None = None,
         camera_settings: Mapping[str, str] | None = None,
         flash_seeds: Sequence[tuple[int, str | PathLike[str]]] = (),
@@ -291,6 +300,10 @@ class Board:
         channel, RCPI, gateway, DNS servers, DNS name, TCP destination, host
         loopback port and optional NTP server. Absence leaves the endpoint
         without an RF peer.
+
+        ``phone`` is a virtual phone (its station ``address``) that joins the
+        access point the camera serves, as a phone joins it for a companion
+        app. Absence leaves no phone.
 
         ``capability_reply`` is an explicit 20-byte MT5931 capability body,
         needed before stock Wi-Fi initialization accepts command 0x80. It is a
@@ -347,6 +360,11 @@ class Board:
             if not isinstance(access_point, Mapping):
                 raise TypeError("access_point must be a mapping or None")
             access_point_text = json.dumps(dict(access_point))
+        phone_text = None
+        if phone is not None:
+            if not isinstance(phone, Mapping):
+                raise TypeError("phone must be a mapping or None")
+            phone_text = json.dumps(dict(phone))
         capability = None
         if capability_reply is not None:
             if isinstance(capability_reply, (str, bytes)):
@@ -391,6 +409,7 @@ class Board:
             preferred_languages=list(preferred_languages),
             camera=camera,
             access_point=access_point_text,
+            phone=phone_text,
             capability_reply=capability,
             camera_settings=selected_settings,
             flash_seeds=list(flash_seeds),
@@ -429,6 +448,7 @@ class Board:
         picture: str | PathLike[str] | None = None,
         picture_ev: float | None = None,
         picture_focus: str | None = None,
+        access_point: Mapping[str, object] | None = None,
         engine: Literal["unicorn", "hypervisor"] | None = None,
         execution_policy: ExecutionPolicy | None = None,
         boot: Literal["stock", "sd-card", "autostart"] | None = None,
@@ -439,6 +459,9 @@ class Board:
         firmware_files: Mapping[str, object] | None = None,
         application_plan: str | PathLike[str] | None = None,
         face_result_profile: Literal["empty", "box64x20", "box172x120"] | None = None,
+        audio_input_profile: Literal["declared-silent-stereo-pcm48000"] | None = None,
+        raw_readback_ticks: int | None = None,
+        image_work_data_ticks: int | None = None,
         overlays: Sequence[str] = (),
         run_to_rec: bool | None = None,
         boot_cache: bool | None = None,
@@ -462,6 +485,8 @@ class Board:
         reference, and `picture_focus` the lens position at which it is in
         focus (`N` lens units or `N%` of the travel); `set_scene_ev` and
         `set_scene_focus` change them later.
+        `access_point` configures the virtual network of a modeled MT5931
+        Wi-Fi endpoint, using the same mapping as `from_inputs`.
         Each card (`sd_card`, `sd_card_2`, `cfexpress_card`) is a mapping of
         `present`, `write_protected` and one of `files` (card path to
         `{"source": path}` or `{"bytes": data}`), `directory` or `image`,
@@ -487,6 +512,10 @@ class Board:
                     "settings must map nonempty setting names to nonempty value names"
                 )
             request["settings"] = dict(settings)
+        if access_point is not None:
+            if not isinstance(access_point, Mapping):
+                raise TypeError("access_point must be a mapping")
+            request["access_point"] = dict(access_point)
         for slot, card in (
             ("sd_card", sd_card),
             ("sd_card_2", sd_card_2),
@@ -510,6 +539,7 @@ class Board:
             ("boot", boot),
             ("hold", hold),
             ("face_result_profile", face_result_profile),
+            ("audio_input_profile", audio_input_profile),
         ):
             if text is not None:
                 if type(text) is not str:
@@ -563,6 +593,14 @@ class Board:
                 if type(flag) is not bool:
                     raise TypeError(f"{name} must be a bool")
                 request[name] = flag
+        for name, ticks in (
+            ("raw_readback_ticks", raw_readback_ticks),
+            ("image_work_data_ticks", image_work_data_ticks),
+        ):
+            if ticks is not None:
+                if type(ticks) is not int or ticks < 1:
+                    raise TypeError(f"{name} must be a positive int")
+                request[name] = ticks
         native = _native.Board.open_camera(json.dumps(request))
         quantum = native.boot_quantum
         if type(quantum) is not int or quantum < 1:

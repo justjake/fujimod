@@ -3015,11 +3015,18 @@
               "format": "uint64",
               "minimum": 0,
               "type": "integer"
+            },
+            "update_offset": {
+              "description": "Offset of the vendor update port before the SDHCI bank.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
             }
           },
           "required": [
             "model",
             "register_offset",
+            "update_offset",
             "reset_channel",
             "transfer_ticks",
             "clock_ticks",
@@ -4068,11 +4075,18 @@
         },
         {
           "additionalProperties": false,
-          "description": "Input-capture channel.",
+          "description": "Input-capture bank.",
           "properties": {
             "basis": {
               "description": "Declared basis.",
               "type": "string"
+            },
+            "channels": {
+              "description": "Number of 0x20-byte channels in this bank.",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
             },
             "model": {
               "const": "input_capture",
@@ -4088,6 +4102,7 @@
           },
           "required": [
             "model",
+            "channels",
             "basis"
           ],
           "type": "object"
@@ -8237,6 +8252,13 @@
           "additionalProperties": false,
           "description": "nand hardware.",
           "properties": {
+            "clock_gate": {
+              "description": "Clock block whose NAND enable (FFF88030 bit 0x800) must be set for\nregister access.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "kind": {
               "const": "nand",
               "type": "string"
@@ -9133,12 +9155,20 @@
           "type": "string"
         },
         "positions": {
-          "description": "`[position, f-number]` rows.",
+          "description": "`[position, f-number]` rows: a motor step position and its f-number.",
           "items": {
-            "items": {
-              "format": "double",
-              "type": "number"
-            },
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "format": "int64",
+                "type": "integer"
+              },
+              {
+                "format": "double",
+                "type": "number"
+              }
+            ],
             "type": "array"
           },
           "type": "array"
@@ -16808,6 +16838,28 @@
           ],
           "description": "Parallel NAND page ABI, absent for memory-window readers."
         },
+        "part": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FlashReaderPart"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Driver word naming the flash part the driver identified, absent when\nthe contract does not establish it."
+        },
+        "scratch": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FlashReaderScratch"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Driver RAM the stock reader uses beside the caller's destination,\nabsent when the contract does not establish it."
+        },
         "symbol": {
           "description": "Symbol used to link the payload.",
           "type": "string"
@@ -16816,6 +16868,60 @@
       "required": [
         "symbol",
         "alignment"
+      ],
+      "type": "object"
+    },
+    "FlashReaderPart": {
+      "additionalProperties": false,
+      "description": "The driver word holding the active flash part descriptor. The driver's\nidentification stores one of `descriptors` there, chosen by the part it\nfinds.",
+      "properties": {
+        "address": {
+          "description": "CPU address of the word.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "descriptors": {
+          "description": "CPU addresses of the part descriptors the identification stores, ascending.",
+          "items": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "address",
+        "descriptors"
+      ],
+      "type": "object"
+    },
+    "FlashReaderScratch": {
+      "additionalProperties": false,
+      "description": "Driver RAM a stock reader reads, writes and stages data in. The staging\nbuffer is located at run time through two words of the driver state.",
+      "properties": {
+        "pointer": {
+          "description": "Word in `state` holding the staging buffer's CPU address.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "size": {
+          "description": "Word in `state` holding the staging buffer's size in bytes.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "state": {
+          "$ref": "#/$defs/FlashRange",
+          "description": "Driver state the reader path uses."
+        }
+      },
+      "required": [
+        "state",
+        "pointer",
+        "size"
       ],
       "type": "object"
     },
@@ -19035,6 +19141,17 @@
             "null"
           ]
         },
+        "capture": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResetCapture"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Declared input-capture bank of a X-Processor Pro peripheral channel."
+        },
         "countdown_dials": {
           "anyOf": [
             {
@@ -19227,17 +19344,6 @@
             }
           ],
           "description": "Declared processed frame input."
-        },
-        "sd_card": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ResetSdCardInput"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Declared SD card in the slot at power-on."
         },
         "sd_cards": {
           "description": "Declared SD cards in the slots of the SD hosts at power-on.",
@@ -21297,6 +21403,12 @@
               "type": "string"
             },
             "ui_address": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "ui_mode_bytes": {
+              "description": "Width in bytes of the mode value at `ui_address` (1, 2 or 4); the word\nread there is masked to it, since a narrow mode shares its word with\nother state. Absent means 4.",
               "format": "uint32",
               "minimum": 0,
               "type": "integer"
@@ -24049,6 +24161,17 @@
               ],
               "description": "A readout whose frame length follows the sensor's frame-length register, when\ndecoded."
             },
+            "generator_timing": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SensorGeneratorTiming"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A readout whose frame length follows the sensor command block's timing generator\n(+0x194 lines, +0x198 clocks per line), when decoded."
+            },
             "kind": {
               "const": "image-sensor",
               "type": "string"
@@ -24320,6 +24443,20 @@
           "properties": {
             "kind": {
               "const": "lsm6ds-configuration-registers",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "ICM-42688 configuration-register protocol.",
+          "properties": {
+            "kind": {
+              "const": "icm42688-configuration-registers",
               "type": "string"
             }
           },
@@ -27089,6 +27226,54 @@
       "required": [
         "basis",
         "radiance"
+      ],
+      "type": "object"
+    },
+    "ResetCapture": {
+      "additionalProperties": false,
+      "description": "Declared input-capture bank: the page the driver polls and acknowledges,\nthe channel its peripheral program transmits to, and how long a request\nwaits for its answer.",
+      "properties": {
+        "base": {
+          "description": "Register base of the bank page.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "basis": {
+          "description": "Declared basis.",
+          "type": "string"
+        },
+        "channel": {
+          "description": "Channel whose transmit register the DMA program stores to.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "completion_ticks": {
+          "description": "Guest ticks a request waits for its answer. Declared, not measured.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "irq": {
+          "description": "Interrupt line the bank's status output drives.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "timing": {
+          "description": "Declared timing qualification.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "base",
+        "channel",
+        "irq",
+        "completion_ticks",
+        "timing",
+        "basis"
       ],
       "type": "object"
     },
@@ -35665,6 +35850,38 @@
       "required": [
         "readout",
         "line_ns"
+      ],
+      "type": "object"
+    },
+    "SensorGeneratorTiming": {
+      "additionalProperties": false,
+      "description": "Frame timing driven by the sensor command block's timing generator (+0x194 lines, +0x198\nclocks per line) in one decoded readout (register 0x01).",
+      "properties": {
+        "clock_hz": {
+          "description": "Sensor timing-generator clock frequency in Hz.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "readout": {
+          "description": "Value of sensor register 0x01 that selects the timed readout.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "shutter_register": {
+          "description": "Sensor register holding the low byte of the shutter line (the next register holds the high\nbyte); values 0 and 1 mark a mechanically shuttered still readout.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "readout",
+        "shutter_register",
+        "clock_hz"
       ],
       "type": "object"
     },

@@ -463,6 +463,8 @@ pub enum BlockDevice {
     XppSd {
         /// Offset of the SDHCI bank inside the window.
         register_offset: u64,
+        /// Offset of the vendor update port before the SDHCI bank.
+        update_offset: u64,
         /// SD channel of the reset-gate line.
         reset_channel: u64,
         /// Ticks for one transfer.
@@ -772,8 +774,10 @@ pub enum BlockDevice {
         /// Declared basis.
         basis: String,
     },
-    /// Input-capture channel.
+    /// Input-capture bank.
     InputCapture {
+        /// Number of 0x20-byte channels in this bank.
+        channels: u8,
         /// DMA request lines wired to capture channels' transmit registers.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         transmit_requests: Vec<CaptureTransmit>,

@@ -486,6 +486,10 @@ pub enum PeripheralPart {
         /// decoded.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         fast_readout: Option<SensorFastReadout>,
+        /// A readout whose frame length follows the sensor command block's timing generator
+        /// (+0x194 lines, +0x198 clocks per line), when decoded.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        generator_timing: Option<SensorGeneratorTiming>,
         /// How these facts were established.
         basis: String,
     },
@@ -544,6 +548,8 @@ pub enum PeripheralPart {
     BisConfigurationRegisters,
     /// LSM6DS configuration-register protocol.
     Lsm6dsConfigurationRegisters,
+    /// ICM-42688 configuration-register protocol.
+    Icm42688ConfigurationRegisters,
     /// Serial register file addressed by a command word, of unknown function.
     SerialCommandRegisters {
         /// Word width, 8 or 16 bits.
@@ -661,6 +667,27 @@ pub struct SensorFastReadout {
     pub readout: u8,
     /// Length of one line of that readout.
     pub line_ns: u64,
+}
+
+/// Frame timing driven by the sensor command block's timing generator (+0x194 lines, +0x198
+/// clocks per line) in one decoded readout (register 0x01).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(deny_unknown_fields))]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct SensorGeneratorTiming {
+    /// Value of sensor register 0x01 that selects the timed readout.
+    pub readout: u8,
+    /// Sensor register holding the low byte of the shutter line (the next register holds the high
+    /// byte); values 0 and 1 mark a mechanically shuttered still readout.
+    pub shutter_register: u16,
+    /// Sensor timing-generator clock frequency in Hz.
+    pub clock_hz: u64,
 }
 
 /// One register range a power controller answers.

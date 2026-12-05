@@ -123,6 +123,7 @@ impl State {
             waiting_event,
             events,
             window_events: _,
+            gic_guest_accessed: _,
             pins,
             interrupt_delivery,
             instructions,
@@ -153,6 +154,10 @@ impl State {
             blocks: _,
             run_entries: _,
             polls: _,
+            // Host-only: every run ends with no processor held in a spin;
+            // entries a walk out of a spin executed past the run's end are
+            // accounted at the processor's next turn.
+            spins: _,
             settled: _,
             active_slice: _,
             code_write_deferred: _,

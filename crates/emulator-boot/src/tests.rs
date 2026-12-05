@@ -612,6 +612,7 @@ fn shipped_preparation_opens_the_same_board_as_selected_files() {
                 camera: Some(reference_camera()),
                 access_point: None,
                 capability_reply: None,
+                phone: None,
                 sd_card_transfer_ticks: None,
                 card_layout: None,
                 card_initialization_fault: None,
@@ -660,6 +661,7 @@ fn restart_payload_reconstructs_the_rom_board_after_wake() {
             camera: Some(reference_camera()),
             access_point: None,
             capability_reply: None,
+            phone: None,
             sd_card_transfer_ticks: None,
             card_layout: None,
             card_initialization_fault: None,
@@ -1295,6 +1297,32 @@ fn exr2_construction_connects_the_declared_sensor_to_a_physical_scene() {
 }
 
 #[test]
+fn exr2_construction_connects_the_x100t_leaf_shutter_sensor() {
+    let prepared = prepare("x100t-111", &[]).unwrap();
+    let sensor = exr2::SENSOR_FRAMES;
+    assert_eq!(prepared.scene["sensors"][sensor]["pixels"], "rgb24");
+    let nodes = prepared.devices_value["nodes"].as_array().unwrap();
+    let kind = |kind: &str| {
+        nodes
+            .iter()
+            .find(|node| node["model"]["kind"] == kind)
+            .unwrap()
+    };
+    let input = &kind("image-input")["model"];
+    assert_eq!(input["options"]["clock"]["source"]["kind"], "sensor");
+    assert_eq!(input["sensor"]["frames"], sensor);
+    let controls = &input["sensor"]["controls"];
+    assert_eq!(controls["kind"], "xtrans16");
+    // A fixed 23 mm lens projects the scene; a leaf shutter has no curtains.
+    assert_eq!(controls["projection"]["focal_length_mm"], 23.0);
+    assert!(controls["options"]["curtains"].is_null());
+    assert_eq!(
+        kind("external-frames")["model"]["radiometric"]["frames"],
+        sensor
+    );
+}
+
+#[test]
 fn exr2_construction_declares_the_xe2s_still_chain() {
     let prepared = prepare("xe2s-111", &[]).unwrap();
     let readback = &model(&prepared, "peripheral_13_image_input")["memory_outputs"];
@@ -1345,10 +1373,64 @@ fn exr2_construction_declares_the_xe2s_still_chain() {
 }
 
 #[test]
+fn exr2_construction_declares_the_xe2_still_chain() {
+    let prepared = prepare("xe2-411", &[]).unwrap();
+    let readback = &model(&prepared, "peripheral_13_image_input")["memory_outputs"];
+    for output in ["image_output_0", "image_output_1"] {
+        assert_eq!(&model(&prepared, output)["memory_outputs"], readback);
+    }
+    let stream = &model(&prepared, "peripheral_29_warp")["stream"];
+    assert_eq!(
+        &model(&prepared, "peripheral_31_jpeg_encoder")["stream"],
+        stream
+    );
+    let wires = &prepared.devices_value["wires"];
+    assert_eq!(wires[readback.as_str().unwrap()], "memory-outputs");
+    assert_eq!(wires[stream.as_str().unwrap()], "stream");
+    for (name, line) in [
+        ("peripheral_26_prefilter", 49),
+        ("peripheral_27_raw_statistics", 50),
+        ("peripheral_28_still_processor", 61),
+        ("image_combination", 68),
+    ] {
+        assert_eq!(model(&prepared, name)["irq"]["line"], line, "{name}");
+    }
+    assert_eq!(
+        model(&prepared, "peripheral_28_still_processor")["options"]["cfa"],
+        model(&prepared, "peripheral_13_image_input")["options"]["cfa"]
+    );
+    // The X-E2 shares the X-E2S's shutter contacts, so its charge cam takes
+    // the same attached part and is released by comparator 0.
+    let cam = model(&prepared, "acquisition_contacts");
+    assert_eq!(cam["kind"], "contact-cam");
+    assert_eq!(cam["options"]["initial_run_ticks"], 525_000);
+    assert_eq!(cam["options"]["release_ticks"], 75_000);
+    let release = cam["release"].as_str().unwrap();
+    assert_eq!(
+        model(&prepared, "peripheral_13_image_input")["comparator_outputs"][0],
+        release
+    );
+    assert_eq!(wires[release], json!({"logic-level": false}));
+    // The still-prep drive mode 0x2c keeps sync, as on the X-E2S.
+    let input = model(&prepared, "peripheral_13_image_input");
+    assert_eq!(input["options"]["clock"]["gate_start_edges"], true);
+    assert_eq!(
+        input["sensor"]["controls"]["options"]["synced_modes"],
+        json!([0x2c])
+    );
+}
+
+#[test]
 fn exr2_construction_answers_its_face_detector_with_declared_results() {
+    for firmware in ["xe2-411", "xe2s-111"] {
+        face_results(firmware);
+    }
+}
+
+fn face_results(firmware: &str) {
     use fujimod_catalog_run_inputs::RunFaceResultProfile;
     let face = |profile: Option<RunFaceResultProfile>| {
-        let mut resolved = ResolvedConfiguration::bundled("xe2s-111").unwrap();
+        let mut resolved = ResolvedConfiguration::bundled(firmware).unwrap();
         resolved
             .configuration
             .preset
@@ -1371,4 +1453,66 @@ fn exr2_construction_answers_its_face_detector_with_declared_results() {
         (&boxed["kind"], &boxed["profile"]),
         (&json!("face-results"), &json!("box64x20"))
     );
+}
+
+#[test]
+fn exr2_construction_receives_the_declared_microphone_input() {
+    use fujimod_catalog_run_inputs::RunAudioInputProfile;
+    let audio = |profile: Option<RunAudioInputProfile>| {
+        let mut resolved = ResolvedConfiguration::bundled("xe2s-111").unwrap();
+        resolved
+            .configuration
+            .preset
+            .as_mut()
+            .unwrap()
+            .factory_options
+            .audio_input_profile = profile;
+        model(&prepared(resolved).unwrap(), "serial_audio_transmitter").clone()
+    };
+    let stills = audio(None);
+    assert_eq!(stills["kind"], "serial-audio-transmitter");
+    let movie = audio(Some(RunAudioInputProfile::DeclaredSilentStereoPcm48000));
+    assert_eq!(movie["kind"], "serial-audio-duplex");
+    assert_eq!(movie["routes"], stills["routes"]);
+    assert_eq!(movie["options"]["transmit"], stills["options"]);
+    assert_eq!(movie["options"]["sinks"], json!([true, true]));
+    assert_eq!(
+        (
+            &movie["options"]["receive"]["sample_rate"],
+            &movie["options"]["receive"]["sample"]
+        ),
+        (&json!(48_000), &json!(0))
+    );
+}
+
+#[test]
+fn exr2_construction_takes_declared_movie_readout_timings() {
+    let mut resolved = ResolvedConfiguration::bundled("xe2s-111").unwrap();
+    resolved
+        .configuration
+        .preset
+        .as_mut()
+        .unwrap()
+        .factory_options
+        .raw_readback_ticks = Some(100_000);
+    let stills = prepared(resolved.clone()).unwrap();
+    assert_eq!(
+        model(&stills, "image_output_0")["options"]["clock"]["ticks"],
+        400_000
+    );
+    resolved
+        .configuration
+        .preset
+        .as_mut()
+        .unwrap()
+        .factory_options
+        .image_work_data_ticks = Some(100_000);
+    let timed = prepared(resolved).unwrap();
+    assert_eq!(
+        model(&timed, "peripheral_13_image_input")["options"]["readback_ticks"],
+        100_000
+    );
+    for bank in ["image_output_0", "image_output_1"] {
+        assert_eq!(model(&timed, bank)["options"]["clock"]["ticks"], 100_000);
+    }
 }

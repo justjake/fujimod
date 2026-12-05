@@ -100,6 +100,22 @@ impl Epoch {
         self.limit = self.limit.min(event_budget.min(until_budget));
         Ok(())
     }
+    /// Move a core that slept through part of a fixed window up to the
+    /// furthest clock among its peers, so its next run starts when it woke.
+    pub(super) fn catch_up(&mut self, core: usize) -> Result<(), String> {
+        let mut target = 0;
+        for peer in 0..self.progress.len() {
+            if peer != core {
+                target = target.max(self.clock(peer)?.now);
+            }
+        }
+        let clock = self.clock(core)?;
+        if target > clock.now {
+            let skip = clock.ratio.budget(clock.now, clock.phase, target)?;
+            self.progress[core] = self.progress[core].saturating_add(skip);
+        }
+        Ok(())
+    }
     pub(super) fn room(&self, core: usize) -> u64 {
         self.fixed_clocks
             .as_ref()
@@ -355,8 +371,15 @@ impl Board {
                 continue;
             }
             let (blocks, _thumb_slice) = if let Some(core) = mprofile {
-                let room = self.state.borrow().parallel.as_ref().unwrap().room(core);
-                self.prepare_mprofile_segment(core, room)?
+                // Block mode drops the run's instruction limit, so the block
+                // runner carries the turn's bound: the M-profile core must
+                // not run ahead of a peer whose host thread is descheduled.
+                let turn = self.state.borrow().parallel.as_ref().unwrap().turn(
+                    cores,
+                    core,
+                    quantum as u64,
+                );
+                self.prepare_mprofile_segment(core, turn)?
             } else {
                 (false, None)
             };
