@@ -159,7 +159,11 @@ pub struct Run {
     /// Optional additional instructions across all processors.
     pub instruction_limit: Option<u64>,
     /// Stop after this much host time, whatever the guest budgets have reached.
+    /// A start that hands over from Unicorn counts its EL3 stages against it.
     pub wall_seconds: Option<Duration>,
+    /// Save and reuse the board a Hypervisor start reaches after its EL3 stages.
+    /// `None` runs those stages every time.
+    pub handover_cache: Option<super::HandoverCache>,
     pub status_every: Duration,
     pub execution_policy: ExecutionPolicy,
     /// Directory for the run's records (display frames, board state, dumps).
@@ -209,6 +213,7 @@ impl Run {
             seconds: None,
             instruction_limit: None,
             wall_seconds: None,
+            handover_cache: None,
             status_every: Duration::from_secs(30),
             execution_policy,
             output,
@@ -329,10 +334,12 @@ impl RunHost {
             seconds: limit,
             instruction_limit,
             wall_seconds,
+            handover_cache,
             status_every,
             execution_policy: policy,
             output: run_directory,
         } = run;
+        let deadline = wall_seconds.and_then(|wall| wall_start.checked_add(wall));
         let mode = if discovery {
             fujimod_emulator::board::bus::Mode::Discovery
         } else {
@@ -441,16 +448,10 @@ impl RunHost {
             configuration.override_cpu_backend(snapshot.cpu_backend()?)?;
         }
         // A Hypervisor start that enters at EL3 runs those stages on Unicorn first.
-        let engines = super::handover::engines(&configuration).filter(|_| snapshot.is_none());
-        let (camera, origin) = if let Some(engines) = engines {
-            let handed = super::handover::open(
-                &configuration,
-                request,
-                engines,
-                wall_seconds,
-                handover_cache.as_ref(),
-            )?;
-            (handed.camera, Some((handed.origin, handed.deadline)))
+        let (camera, origin) = if snapshot.is_none() && super::handover::needed(&configuration) {
+            let (camera, origin) =
+                super::handover::open(&configuration, request, deadline, handover_cache.as_ref())?;
+            (camera, Some(origin))
         } else {
             (
                 crate::open(configuration.clone(), crate::StartupInputs::Xp5(request))?,
@@ -530,7 +531,7 @@ impl RunHost {
         // A handed-over run counts its guest time and budgets from power-on.
         let start = origin
             .as_ref()
-            .map_or_else(|| session.board.now(), |((tick, _), _)| *tick);
+            .map_or_else(|| session.board.now(), |(tick, _)| *tick);
         let mut phase = super::phase::PhaseRecorder::open(
             &run_directory,
             wall_start,
@@ -593,18 +594,18 @@ impl RunHost {
         ctrlc::set_handler(move || signal.store(true, Ordering::Release))
             .map_err(|error| error.to_string())?;
         let limits = match &origin {
-            // The EL3 stages already spent part of the wall budget.
-            Some(((tick, counts), deadline)) => {
-                let mut limits = crate::host::Limits::from_boundary(
+            // A handed-over run's host deadline counts from the start of the
+            // run, its EL3 stages included.
+            Some((tick, counts)) => crate::host::Limits {
+                wall: deadline,
+                ..crate::host::Limits::from_boundary(
                     *tick,
                     counts,
                     instruction_limit,
                     limit,
                     ticks_per_second,
-                )?;
-                limits.wall = *deadline;
-                limits
-            }
+                )?
+            },
             None => crate::host::Limits::new(&session, instruction_limit, limit, ticks_per_second)?
                 .with_wall(wall_seconds),
         };

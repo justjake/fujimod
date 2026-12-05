@@ -2879,10 +2879,57 @@ pub struct OpenOptions {
     pub aprofile: Vec<(usize, aprofile::Config)>,
     pub images: Vec<MemoryImage>,
     pub scene: Option<Value>,
-    /// Lay out scheduler windows and device domains as this engine would,
-    /// instead of `engine`. A board that hands its state to a board of
-    /// another engine needs that board's device graph.
+    /// Lay out device domains as a board of this engine would, instead of
+    /// `engine`. A board that hands its state to a board of another engine
+    /// needs that board's device graph.
     pub windows_as: Option<RunEngine>,
+}
+
+/// How an XP5 board schedules its processors and devices.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Layout {
+    a64: bool,
+    parallel_windows: bool,
+    device_domains: bool,
+}
+
+impl Layout {
+    /// `a64_setting` and `window_setting` are the caller's explicit choices,
+    /// if any. A handover source (`windows_as`) runs unwindowed without
+    /// Dynarmic but builds the device domains its receiving engine's board has.
+    /// Adapted from justjake/fujimod#1147 (0c00899710).
+    #[allow(clippy::too_many_arguments)]
+    fn choose(
+        engine: RunEngine,
+        windows_as: Option<RunEngine>,
+        mode: Mode,
+        policy: fujimod_emulator_cpu::ExecutionPolicy,
+        a64_setting: Option<bool>,
+        window_setting: Option<bool>,
+        supports_parallel_windows: bool,
+        dynarmic_a64_available: bool,
+        starts_below_el3: bool,
+    ) -> Self {
+        let hvf = engine == RunEngine::Hypervisor;
+        let a64 = windows_as.is_none()
+            && a64_setting.unwrap_or(
+                cfg!(target_os = "linux") && !hvf && dynarmic_a64_available && starts_below_el3,
+            );
+        let windows_for = |hvf: bool| {
+            mode == Mode::Strict
+                && policy == fujimod_emulator_cpu::ExecutionPolicy::Interactive
+                && window_setting.unwrap_or((hvf || a64) && supports_parallel_windows)
+        };
+        let parallel_windows = windows_as.is_none() && windows_for(hvf);
+        let device_domains = !windows_as.map_or(parallel_windows, |receiver| {
+            windows_for(receiver == RunEngine::Hypervisor)
+        });
+        Self {
+            a64,
+            parallel_windows,
+            device_domains,
+        }
+    }
 }
 
 fn validate_images(graph: &factory::Graph, images: &[MemoryImage]) -> Result<(), String> {
@@ -2943,34 +2990,28 @@ pub fn open(
     let mut factory_options =
         factory::Options::new(options.engine).with_execution_options(options.execution_options);
     let hvf = options.engine == RunEngine::Hypervisor;
-    let a64_setting = std::env::var("FUJIMOD_XP5_DYNARMIC_A64");
-    let a64 = options.windows_as.is_none()
-        && match a64_setting.as_deref() {
-            Ok("1") => true,
-            Ok("0") => false,
-            _ => {
-                cfg!(target_os = "linux")
-                    && !hvf
-                    && factory::dynarmic_a64_available()
-                    && options.processors.aprofile_starts_below_el3()
-            }
-        };
-    let window_setting = std::env::var("FUJIMOD_XP5_PARALLEL_WINDOWS");
-    let windows_for = |hvf: bool| {
-        options.mode == Mode::Strict
-            && policy == fujimod_emulator_cpu::ExecutionPolicy::Interactive
-            && match window_setting.as_deref() {
-                Ok("1") => true,
-                Ok("0") => false,
-                _ => (hvf || a64) && options.processors.supports_parallel_windows(),
-            }
+    let setting = |value: Result<String, std::env::VarError>| match value.as_deref() {
+        Ok("1") => Some(true),
+        Ok("0") => Some(false),
+        _ => None,
     };
-    let parallel_windows = options.windows_as.is_none() && windows_for(hvf);
-    // Device domains follow the board this one hands its state to: a windowed
-    // board has none, so a handover source runs without them too.
-    let device_domains = !options.windows_as.map_or(parallel_windows, |engine| {
-        windows_for(engine == RunEngine::Hypervisor)
-    });
+    let a64_setting = std::env::var("FUJIMOD_XP5_DYNARMIC_A64");
+    let window_setting = std::env::var("FUJIMOD_XP5_PARALLEL_WINDOWS");
+    let Layout {
+        a64,
+        parallel_windows,
+        device_domains,
+    } = Layout::choose(
+        options.engine,
+        options.windows_as,
+        options.mode,
+        policy,
+        setting(a64_setting),
+        setting(window_setting),
+        options.processors.supports_parallel_windows(),
+        factory::dynarmic_a64_available(),
+        options.processors.aprofile_starts_below_el3(),
+    );
     if parallel_windows {
         let ticks_per_second = options
             .aprofile
@@ -3865,5 +3906,71 @@ mod tests {
         for backend in [RunCpuBackend::Unicorn, RunCpuBackend::Dynarmic] {
             assert_eq!(companion_backend(Some(backend)), backend);
         }
+    }
+}
+
+#[cfg(test)]
+mod handover_layout_tests {
+    use super::{Layout, Mode, RunEngine};
+
+    // Engine handover layout, adapted from justjake/fujimod#1147 (0c00899710).
+    #[test]
+    fn a_handover_source_lays_out_its_device_graph_as_the_receiving_engine_does() {
+        use fujimod_emulator_cpu::ExecutionPolicy::{Exact, Interactive};
+        let layout = |engine, windows_as, policy| {
+            Layout::choose(
+                engine,
+                windows_as,
+                Mode::Strict,
+                policy,
+                None,
+                None,
+                true,
+                false,
+                true,
+            )
+        };
+        // An Interactive Hypervisor board runs fixed windows without device domains.
+        let target = layout(RunEngine::Hypervisor, None, Interactive);
+        assert!(target.parallel_windows && !target.device_domains);
+        // Its Unicorn source has the same device graph but runs unwindowed, without Dynarmic.
+        let source = layout(RunEngine::Unicorn, Some(RunEngine::Hypervisor), Interactive);
+        assert_eq!(source.device_domains, target.device_domains);
+        assert!(!source.parallel_windows && !source.a64);
+        // Explicit windows apply to the receiver, never to its EL3 source.
+        let forced_source = Layout::choose(
+            RunEngine::Unicorn,
+            Some(RunEngine::Hypervisor),
+            Mode::Strict,
+            Interactive,
+            None,
+            Some(true),
+            true,
+            false,
+            true,
+        );
+        assert!(!forced_source.parallel_windows && !forced_source.a64);
+        assert_eq!(forced_source.device_domains, target.device_domains);
+        // An ordinary Unicorn board keeps its domains; an Exact board of either engine does too.
+        assert!(layout(RunEngine::Unicorn, None, Interactive).device_domains);
+        for engine in [RunEngine::Unicorn, RunEngine::Hypervisor] {
+            let exact = layout(engine, None, Exact);
+            assert!(!exact.parallel_windows && exact.device_domains);
+        }
+        let exact_source = layout(RunEngine::Unicorn, Some(RunEngine::Hypervisor), Exact);
+        assert!(exact_source.device_domains && !exact_source.parallel_windows);
+        // The caller's explicit window choice still applies to the board that would be windowed.
+        let forced = Layout::choose(
+            RunEngine::Hypervisor,
+            None,
+            Mode::Strict,
+            Interactive,
+            None,
+            Some(false),
+            true,
+            false,
+            true,
+        );
+        assert!(!forced.parallel_windows && forced.device_domains);
     }
 }

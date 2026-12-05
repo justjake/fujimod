@@ -46,9 +46,32 @@ fn a_portable_keyframe_rebinds_processor_states_and_monitors_to_a_receiver() {
         .unwrap()
         .export_checkpoint();
     assert_eq!(&*rebound.blobs()[2], exclusive.as_slice());
+    let boundary = source.complete_state().unwrap();
+    assert!(
+        source
+            .inspect_device::<PendingDma, _>(0, |d| Ok(d.due.is_some()))
+            .unwrap(),
+        "the transfer must cross a pending device deadline"
+    );
     let imported = receiver.import_keyframe(&rebound).unwrap();
     receiver.restore_keyframe(&imported).unwrap();
     assert_eq!(receiver.instruction_counts(), counts);
+    // RAM, clock, instruction counts, interrupt state, scheduled events and
+    // device deadlines all arrive, and both boards continue identically.
+    assert_eq!(receiver.complete_state().unwrap(), boundary);
+    source.run_until(120, 17).unwrap();
+    receiver.run_until(120, 17).unwrap();
+    assert_eq!(
+        receiver.complete_state().unwrap(),
+        source.complete_state().unwrap()
+    );
+    assert_eq!(
+        receiver
+            .inspect_device::<PendingDma, _>(0, |d| Ok(d.completions.clone()))
+            .unwrap()
+            .len(),
+        2
+    );
     // The replacement count must match the processors, and a replaced state is
     // what the receiver imports.
     assert!(Keyframe::for_engine(&encoded, &[None], &receiver).is_err());
@@ -58,6 +81,29 @@ fn a_portable_keyframe_rebinds_processor_states_and_monitors_to_a_receiver() {
     assert_eq!(replaced.blobs()[0], garbage);
     assert_eq!(replaced.blobs()[1], encoded.blobs()[1]);
     assert!(board().import_keyframe(&replaced).is_err());
+}
+
+#[test]
+fn a_portable_keyframe_refuses_a_live_exclusive_reservation() {
+    // The receiver's monitors cannot hold the source engine's reservation, so a
+    // transfer across a load-exclusive would change whether the guest's next
+    // store-exclusive succeeds. It refuses instead.
+    let mut source = board();
+    let receiver = board();
+    source.run_until(13, 17).unwrap();
+    {
+        let state = source.state.borrow();
+        let mut monitors = state.exclusive.lock().unwrap();
+        let owner = monitors.register(64).unwrap();
+        monitors.load(owner, 0x1000, 8);
+    }
+    assert!(source.exclusive_reservation_live().unwrap());
+    assert!(!receiver.exclusive_reservation_live().unwrap());
+    let encoded = source.checkpoint(None).unwrap().export().unwrap();
+    let error = Keyframe::for_engine(&encoded, &[None, None], &receiver)
+        .err()
+        .unwrap();
+    assert!(error.contains("exclusive reservation"), "{error}");
 }
 
 #[derive(Default, Serialize, Deserialize)]
