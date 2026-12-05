@@ -315,10 +315,9 @@
           "id": "stock/focus",
           "label": "Focus",
           "stage": "stock",
-          "result": "partial",
-          "passed": 3,
-          "total": 4,
-          "detail": "3 of 4"
+          "result": "pass",
+          "passed": 1,
+          "total": 1
         },
         {
           "id": "stock/lens",
@@ -350,10 +349,9 @@
           "id": "stock/playback-movie",
           "label": "Playback movie",
           "stage": "stock",
-          "result": "partial",
+          "result": "pass",
           "passed": 1,
-          "total": 4,
-          "detail": "1 of 4"
+          "total": 1
         },
         {
           "id": "stock/develop-raw",
@@ -2089,8 +2087,8 @@
       "total": 34
     },
     "focus": {
-      "result": "partial",
-      "passed": 3,
+      "result": "pass",
+      "passed": 4,
       "total": 4
     },
     "lens": {
@@ -2109,8 +2107,8 @@
       "total": 4
     },
     "playback-movie": {
-      "result": "partial",
-      "passed": 1,
+      "result": "pass",
+      "passed": 4,
       "total": 4
     },
     "develop-raw": {
