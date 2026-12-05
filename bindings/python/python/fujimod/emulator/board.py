@@ -262,6 +262,9 @@ class Board:
         execution_policy: ExecutionPolicy | None = None,
         unicorn_workers: bool | None = None,
         poll_loops: bool | None = None,
+        handover: bool = False,
+        handover_cache: str | PathLike[str] | None = None,
+        handover_cache_max: int | None = None,
         manifest: str | PathLike[str] | None = None,
         application_plan: str | PathLike[str] | None = None,
         discovery: bool = False,
@@ -289,6 +292,12 @@ class Board:
         ``unicorn_workers`` and ``poll_loops`` select per-board XP5 execution
         options, defaulting to False and True respectively. They never read
         process environment settings.
+        ``handover=True`` runs an XP5 Hypervisor ROM, SD-card or setup start
+        through its EL3 stages on Unicorn before returning the board at EL1.
+        Guest time and instruction counts include those stages. An explicit
+        ``handover_cache`` directory reuses that boundary; its key includes
+        the loaded native extension's SHA-256. ``handover_cache_max`` bounds
+        the cache bytes (default 4 GiB). With no directory, no cache is used.
         ``nand`` and
         ``settings`` supply optional persistent storage inputs. No file path
         is inferred from the selected configuration.
@@ -325,6 +334,22 @@ class Board:
         "en"}``. The profile is built from the update file and the firmware's
         catalog settings layout; absence boots the flash as installed.
         """
+        if type(handover) is not bool:
+            raise TypeError("handover must be bool")
+        if handover_cache_max is not None:
+            if handover_cache is None:
+                raise ValueError("handover_cache_max requires handover_cache")
+            if (
+                type(handover_cache_max) is not int
+                or not 0 < handover_cache_max < 1 << 64
+            ):
+                raise ValueError(
+                    "handover_cache_max must be a positive unsigned 64-bit integer"
+                )
+        if handover_cache is not None:
+            if not handover:
+                raise ValueError("handover_cache requires handover=True")
+            handover_cache = cls._input_path(handover_cache, "handover_cache")
         for name, value in (
             ("unicorn_workers", unicorn_workers),
             ("poll_loops", poll_loops),
@@ -432,6 +457,9 @@ class Board:
             execution_policy=execution_policy,
             unicorn_workers=unicorn_workers,
             poll_loops=poll_loops,
+            handover=handover,
+            handover_cache=handover_cache,
+            handover_cache_max=handover_cache_max,
             manifest=manifest,
             application_plan=application_plan,
             discovery=discovery,

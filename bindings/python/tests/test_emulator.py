@@ -354,6 +354,9 @@ def test_board_from_inputs_forwards_catalog_boot_options(
             "discovery": False,
             "quantum": None,
             "instruction_rate": None,
+            "handover": False,
+            "handover_cache": None,
+            "handover_cache_max": None,
         }
     ]
     board.close()
@@ -381,6 +384,84 @@ def test_board_execution_options_require_actual_booleans(value: object) -> None:
             configuration_id="xt5-431-rec",
             update="missing.dat",
             poll_loops=cast(bool, value),
+        )
+
+
+def test_board_handover_cache_is_explicit(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[dict[str, object]] = []
+
+    class NativeBoard:
+        instructions = [0]
+        boot_quantum = 64
+
+        @classmethod
+        def from_inputs(cls, **options: object) -> NativeBoard:
+            calls.append(options)
+            return cls()
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(board_module, "_native", SimpleNamespace(Board=NativeBoard))
+    Board.from_inputs(
+        configuration_id="x100vi-131",
+        update="update.dat",
+        handover=True,
+        handover_cache="saves",
+        handover_cache_max=1 << 20,
+    ).close()
+    assert calls[0]["handover_cache"] == "saves"
+    assert calls[0]["handover_cache_max"] == 1 << 20
+    assert calls[0]["handover"] is True
+    Board.from_inputs(
+        configuration_id="x100vi-131", update="update.dat", handover=True
+    ).close()
+    assert calls[1]["handover_cache"] is None
+    with pytest.raises(ValueError, match="handover_cache requires handover"):
+        Board.from_inputs(
+            configuration_id="x100vi-131", update="update.dat", handover_cache="saves"
+        )
+    with pytest.raises(ValueError, match="handover_cache_max requires handover_cache"):
+        Board.from_inputs(
+            configuration_id="x100vi-131", update="update.dat", handover_cache_max=1
+        )
+    for value in (0, True, 1.5, 1 << 64):
+        with pytest.raises(
+            (TypeError, ValueError), match="handover_cache_max must be a positive"
+        ):
+            Board.from_inputs(
+                configuration_id="x100vi-131",
+                update="update.dat",
+                handover=True,
+                handover_cache="saves",
+                handover_cache_max=cast(int, value),
+            )
+
+
+def test_native_handover_cache_requires_an_xp5_run() -> None:
+    with pytest.raises(native.NativeError, match="handover requires an XP5"):
+        native.Board.from_inputs(
+            configuration_id="x70-110-rec", update="missing.dat", handover=True
+        )
+
+
+@pytest.mark.parametrize("value", [None, 0, 1, "false"])
+def test_board_handover_requires_an_actual_boolean(value: object) -> None:
+    with pytest.raises(TypeError, match="handover must be bool"):
+        Board.from_inputs(
+            configuration_id="xt50-132",
+            update="missing.dat",
+            handover=cast(bool, value),
+        )
+
+
+def test_native_handover_requires_a_hypervisor_el3_start() -> None:
+    with pytest.raises(native.NativeError, match="handover requires a Hypervisor"):
+        native.Board.from_inputs(
+            configuration_id="xt50-132",
+            update="missing.dat",
+            engine="unicorn",
+            handover=True,
         )
 
 

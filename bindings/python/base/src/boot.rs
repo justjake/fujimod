@@ -6,6 +6,13 @@ use fujimod_emulator_session::Session;
 use pyo3::{exceptions::PyRuntimeError, prelude::*};
 use std::{path::PathBuf, sync::OnceLock};
 
+/// Explicit cache inputs, including the extension actually loaded by Python.
+pub struct HandoverCache {
+    pub directory: PathBuf,
+    pub max_bytes: u64,
+    pub native_module: PathBuf,
+}
+
 /// Caller-selected files and settings for one catalog run.
 pub struct Inputs {
     pub configuration_id: String,
@@ -23,6 +30,8 @@ pub struct Inputs {
     pub execution_policy: Option<ExecutionPolicy>,
     pub unicorn_workers: Option<bool>,
     pub poll_loops: Option<bool>,
+    pub handover: bool,
+    pub handover_cache: Option<HandoverCache>,
     pub manifest: Option<PathBuf>,
     pub application_plan: Option<PathBuf>,
     pub discovery: bool,
@@ -57,7 +66,7 @@ pub enum Opened {
 pub trait Boot: Sync {
     /// The prepared run document as JSON.
     fn prepare(&self, configuration_id: &str, overlays: &[String]) -> Result<String, String>;
-    /// An unexecuted session for the run.
+    /// An unexecuted session, or an EL1 session after an explicitly requested handover.
     fn open(&self, inputs: Inputs) -> Result<Opened, String>;
     /// Run to REC and return the boot report as JSON.
     fn to_rec(&self, session: &mut Session, limit: u64) -> Result<String, String>;
