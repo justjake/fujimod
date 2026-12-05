@@ -98,12 +98,17 @@ impl Board {
         if header.processors != n
             || encoded.blobs().len() != n + 1
             || encoded.children().len() != 2 + usize::from(state.domain.is_some())
-            || header.hooks
-                != self
-                    .hook_wiring()
-                    .iter()
-                    .map(|(core, _)| *core)
-                    .collect::<Vec<_>>()
+            // A board with parallel windows wires its processors' hooks
+            // differently (window workers); the import takes this board's own
+            // wiring, so a keyframe from an ordered board of the same
+            // definition carries over into Interactive windows.
+            || (self.parallel_window_ticks.is_none()
+                && header.hooks
+                    != self
+                        .hook_wiring()
+                        .iter()
+                        .map(|(core, _)| *core)
+                        .collect::<Vec<_>>())
             || header.mmio != self.mmio
             || header.controllers
                 != state

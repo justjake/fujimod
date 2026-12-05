@@ -31,7 +31,13 @@ pub struct Lcdc {
     /// memory only: equal rows compose to the same image, so it is reused,
     /// whichever buffer they were read from.
     input: Option<(u32, u32, Vec<Snapshot>)>,
+    /// Host only: consecutive captures whose registers did not decode. With
+    /// concurrent processors a capture can fall between two writes of one
+    /// update (a torn update); that frame keeps the last image, and only a
+    /// state that persists over `TORN_LIMIT` captures is an error.
+    torn: u32,
 }
+const TORN_LIMIT: u32 = 8;
 impl Lcdc {
     pub fn new(
         base: u64,
@@ -61,6 +67,7 @@ impl Lcdc {
                 timing: None,
             },
             input: None,
+            torn: 0,
         })
     }
     fn r(&self, offset: usize) -> u32 {
@@ -132,7 +139,18 @@ impl Lcdc {
         if !self.layouts.any() {
             return Ok(());
         }
-        let Some(output) = fujimod_framebuffer_xp4::decode(&self.state.regs, self.layouts)? else {
+        let decoded = match fujimod_framebuffer_xp4::decode(&self.state.regs, self.layouts) {
+            Ok(decoded) => {
+                self.torn = 0;
+                decoded
+            }
+            Err(_) if self.torn < TORN_LIMIT => {
+                self.torn += 1;
+                return Ok(());
+            }
+            Err(error) => return Err(error),
+        };
+        let Some(output) = decoded else {
             return self.status(cx, false, 0, None, 0);
         };
         let (width, height) = (output.width, output.height);
