@@ -54,6 +54,7 @@ fn model(small: bool) -> NandController {
         Options {
             erase_ticks: 64,
             base: BASE,
+            completion_line: 80,
         },
         Nand::new(
             fujimod_emulator_devices::parts::nand::Options {
@@ -384,6 +385,7 @@ fn register_base_is_an_option_and_must_be_page_aligned() {
         Options {
             erase_ticks: 64,
             base: 0xfff46000,
+            completion_line: 80,
         },
         medium(),
     )
@@ -408,7 +410,8 @@ fn register_base_is_an_option_and_must_be_page_aligned() {
         NandController::new(
             Options {
                 erase_ticks: 64,
-                base: 0xfff46004
+                base: 0xfff46004,
+                completion_line: 80,
             },
             medium()
         )
@@ -442,4 +445,58 @@ fn rom_dma_reads_two_sectors_without_touching_the_rest_of_the_page() {
     h.ram.ram_read(0x1000, &mut output).unwrap();
     assert_eq!(&output[..1024], &[255; 1024]);
     assert_eq!(&output[1024..], &[0x55; 1024]);
+}
+
+#[test]
+fn the_start_bit_clears_on_completion_so_a_two_step_start_runs_one_command() {
+    // The EXR boot ROM writes (command & 0xf7f7e000) | bits, then the same value with bit 23 set.
+    let mut m = model(false);
+    let mut h = TestHost::new();
+    for (o, v) in [
+        (0, 1),
+        (0x1c, 0x300004),
+        (0x884, 0x10001),
+        (0x8a0, 0x401000),
+        (0x8a4, 0x1000),
+        (0x8a8, 0x100000),
+        (8, 0x8013b3),
+    ] {
+        write(&mut m, &mut h, o, v);
+    }
+    assert_eq!(read(&mut m, &mut h, 8) & 0x800000, 0x800000);
+    tick(&mut m, &mut h, 4);
+    assert_eq!(read(&mut m, &mut h, 8), 0x13b3);
+    write(&mut m, &mut h, 0x8a4, 0x2000);
+    let staged = (read(&mut m, &mut h, 8) & 0xf7f7e000) | 0x13b3;
+    write(&mut m, &mut h, 8, staged);
+    assert_eq!(m.save()["jobs_started"], 1);
+    write(&mut m, &mut h, 8, staged | 0x800000);
+    assert_eq!(m.save()["jobs_started"], 2);
+    tick(&mut m, &mut h, 8);
+    assert_eq!(&h.ram.bytes[0x2000..0x2800], &[255; 2048]);
+}
+
+#[test]
+fn the_completion_line_is_an_option() {
+    let mut m = NandController::new(
+        Options {
+            erase_ticks: 64,
+            base: BASE,
+            completion_line: 0x39,
+        },
+        medium(),
+    )
+    .unwrap();
+    let mut h = TestHost::new();
+    for (o, v) in [
+        (0, 1),
+        (0x54, 8),
+        (0x1c, 0x300000),
+        (0x20, 0x200),
+        (8, 0x800001),
+    ] {
+        write(&mut m, &mut h, o, v);
+    }
+    tick(&mut m, &mut h, 2);
+    assert_eq!(h.irqs, [(0, 0x39)]);
 }
