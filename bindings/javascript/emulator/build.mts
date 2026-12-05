@@ -294,7 +294,7 @@ export function buildPlan(selected: BuildOptions, source: NodeJS.ProcessEnv): Bu
     'emcmake',
     'cmake',
     '-S',
-    join(root, '../../crates/emulator-cpu-unicorn/vendor/unicorn'),
+    join(out, 'unicorn-source'),
     '-B',
     unicorn,
     '-G',
@@ -503,6 +503,17 @@ export function build(selected: BuildOptions) {
   const plan = buildPlan(selected, process.env);
   const out = resolve(selected.out);
   mkdirSync(out, { recursive: true });
+  const unicornRoot = join(root, '../../crates/emulator-cpu-unicorn');
+  run(
+    [
+      'cmake',
+      `-DSOURCE_DIR=${join(unicornRoot, 'vendor/unicorn')}`,
+      `-DOUTPUT_DIR=${join(out, 'unicorn-source')}`,
+      '-P',
+      join(unicornRoot, 'stage-source.cmake'),
+    ],
+    plan.env,
+  );
   const cache = join(out, 'unicorn/CMakeCache.txt');
   if (!unicornCacheMatches(cache, plan)) {
     rmSync(join(out, 'unicorn'), { recursive: true, force: true });
@@ -648,6 +659,9 @@ export function build(selected: BuildOptions) {
     simd128: { rust: selected.rustSimd128, c: selected.cSimd128 },
     unicorn_commit: capture(['git', 'rev-parse', 'HEAD'], vendor).trim(),
     unicorn_dirty: false,
+    unicorn_patch_sha256: hash(
+      readFileSync(join(unicornRoot, 'patches/translated-code-backing.patch')),
+    ),
     unicorn_tci_sha256: hash(readFileSync(join(vendor, 'qemu/tcg/tci.c'))),
   };
   const cameraMap = join(out, 'camera.map');
