@@ -91,7 +91,7 @@ fn take_fallback_wait(
     Ok(Some(value))
 }
 
-/// Remove `--ram-overlay FILE` from the arguments (only the XP5 startup commands take it).
+/// Remove `--ram-overlay FILE` from the arguments (only the startup commands take it).
 fn take_ram_overlay(
     args: &mut Vec<String>,
     allowed: bool,
