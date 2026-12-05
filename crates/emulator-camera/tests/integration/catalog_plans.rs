@@ -26,6 +26,8 @@ const NO_DEVICE_LIST: &str = "has no device list yet";
 const NO_XP5_INPUTS: &str = "declares no XP5 startup inputs yet";
 const NO_DRAM: &str = "declares no DRAM address space";
 const PLAN: &str = "starts from an application startup plan";
+/// The firmware record has no start fact yet (EXR Processor Pro has no shared startup path).
+const NO_START: &str = "declares no start";
 
 /// Every bundled firmware and what its plan reaches.
 const EXPECTED: &[(&str, Expected)] = &[
@@ -57,6 +59,7 @@ const EXPECTED: &[(&str, Expected)] = &[
     ("xm1-120", Started(Exr2)),
     ("xm1-150", Rec(Exr2)),
     ("xm5-130", Started(Xp5)),
+    ("xpro1-382", Gap(NO_START)),
     ("xpro3-200", Gap(PLAN)),
     ("xq1-121", Started(Exr2)),
     ("xq2-101", Started(Exr2)),
