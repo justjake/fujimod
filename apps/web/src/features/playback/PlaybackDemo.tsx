@@ -467,18 +467,20 @@ export function PlaybackDemo() {
       slot,
       summary,
     });
-    void developFrameToDataUrl(ed.film, ed.recipe, ed.filmOnly, ed.crop, frame).then((dataUrl) => {
-      engine.applyPhotoVersion(saved ?? sourcePhoto, {
-        versions,
-        activeVersion: activeIdx,
-        dataUrl,
-        recipeName,
-        film,
-        slot,
-        summary,
-        silent: true,
-      });
-    });
+    void developFrameToDataUrl(ed.film, ed.recipe, ed.filmOnly, ed.crop, frame, ed.shotCrop).then(
+      (dataUrl) => {
+        engine.applyPhotoVersion(saved ?? sourcePhoto, {
+          versions,
+          activeVersion: activeIdx,
+          dataUrl,
+          recipeName,
+          film,
+          slot,
+          summary,
+          silent: true,
+        });
+      },
+    );
   };
 
   const closeEditor = () => {
@@ -598,16 +600,18 @@ export function PlaybackDemo() {
     const film = editorFilmSim(ed);
     const summary = summarizeDevelopedRecipe(ed);
     const slot = ed.slot;
-    void developFrameToDataUrl(ed.film, ed.recipe, ed.filmOnly, ed.crop, frame).then((dataUrl) => {
-      const created = engine.addDevelopedPhoto(sourcePhoto, {
-        dataUrl,
-        recipeName,
-        film,
-        slot,
-        summary,
-      });
-      flashEditorToast(`CREATED DSCF${String(created.no).padStart(4, '0')}.JPG · ADDED TO CARD`);
-    });
+    void developFrameToDataUrl(ed.film, ed.recipe, ed.filmOnly, ed.crop, frame, ed.shotCrop).then(
+      (dataUrl) => {
+        const created = engine.addDevelopedPhoto(sourcePhoto, {
+          dataUrl,
+          recipeName,
+          film,
+          slot,
+          summary,
+        });
+        flashEditorToast(`CREATED DSCF${String(created.no).padStart(4, '0')}.JPG · ADDED TO CARD`);
+      },
+    );
   };
 
   const handleCreateBatch = (ed: UnifiedState, frames: RawFrame[], label: string) => {
@@ -629,7 +633,14 @@ export function PlaybackDemo() {
           editorSourcePhotos.find((p) => p.no === frame.photoNo) ??
           editorSourcePhotos[i] ??
           engine.st.photo;
-        const dataUrl = await developFrameToDataUrl(ed.film, ed.recipe, ed.filmOnly, i + 1, frame);
+        const dataUrl = await developFrameToDataUrl(
+          ed.film,
+          ed.recipe,
+          ed.filmOnly,
+          i + 1,
+          frame,
+          ed.shotCrop,
+        );
         if (ed.versioned && sourcePhoto) {
           const baseVers = toPhotoEditVersions(
             frame.versions ?? ed.versions ?? [],
