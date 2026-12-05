@@ -858,6 +858,62 @@ pub(crate) fn package_internal_flash(
     )
 }
 
+/// The full-image startup of a recipe that also carries a card-resident setup (X100VI 1.31), on
+/// the default card loader: the installed flash stays attached and live, the prelude sets up and
+/// scans it as stage one does, and the card supplies the RAM image only. The card-resident setup
+/// tables, namespace and unit cache are not used, so no unit storage image is involved. The image
+/// keeps the preloaded selector; the recipe's `internal_flash_ram_edits` (the reset-stage words a
+/// preloaded start needs on this body, each checked against the image) are applied before the
+/// length and CRC are taken. Like the other preloaded startups on the default loader, it holds and
+/// gates no core while it reads: once the CRC has matched it wakes the parked cores 1 to 3 with
+/// Group 0 SGI 0, the cores whose interrupt frames the card-resident setup names. `stop` is the
+/// card startup's diagnostic stop.
+pub(crate) fn package_flash_attached(
+    inverted: &[u8],
+    setup: &Setup,
+    ram: Vec<u8>,
+    success_hold_units: u64,
+    stop: StartupStop,
+) -> Result<Vec<File>> {
+    let mut setup = setup.clone();
+    let frames = setup
+        .card_boot
+        .take()
+        .map(|card| card.secondary_sgi)
+        .ok_or_else(|| {
+            image::Error::Invalid(
+                "The flash-attached startup needs the parked cores' interrupt frames, which                  the recipe's card-resident setup names"
+                    .into(),
+            )
+        })?;
+    require(
+        valid_secondary_sgi(&frames)
+            && setup.stock_selector.is_none()
+            && setup.secondary_release.is_empty()
+            && setup.preloaded_ram_edits.is_empty()
+            && setup.card_loader == CardLoader::Standard,
+        "The flash-attached startup needs the standard loader, three redistributor frames and          no other preloaded edits or release",
+    )?;
+    // The redistributors of cores 1 to 3, in order: their Aff0 is the core number.
+    setup.secondary_release = vec![1, 2, 3];
+    setup.preloaded_ram_edits = std::mem::take(&mut setup.internal_flash_ram_edits);
+    setup.banks = Banks {
+        copies: Vec::new(),
+        edits: Vec::new(),
+    };
+    package_inner(
+        inverted,
+        &setup,
+        Some(ram),
+        success_hold_units,
+        stop,
+        true,
+        None,
+        None,
+        None,
+    )
+}
+
 /// The recipe's stock-selector startup (`Setup::stock_selector`): the card loader, with the
 /// prelude's installed-flash setup and scan as in stage one and without the card start's setup
 /// tables in SRAM, and a RAM image changed after the reset-copy comparison. The preloaded
@@ -2243,6 +2299,73 @@ mod tests {
         assert_eq!(flag(&bare[0].bytes, template::XP5_SETUP_CONFIGURATION), 0);
     }
 
+    #[test]
+    fn the_flash_attached_startup_is_the_default_loader_with_the_recipes_edits_and_a_core_release() {
+        let (data, s, ram) = fixture();
+        let mut setup = with_frames(s.clone());
+        setup.internal_flash_ram_edits = vec![image::Edit {
+            address: 0x100,
+            old: 0xffff_ffff,
+            new: 0x1400_0068,
+            what: "branch to the retained-metadata path".into(),
+        }];
+        let files =
+            package_flash_attached(&data, &setup, ram.clone(), 0, StartupStop::Continue).unwrap();
+        assert_eq!(
+            files.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(),
+            ["marble_init.bin", "ffboot.bin"]
+        );
+        // The recipe's edit is in the image and in the CRC the loader checks; nothing else is.
+        let mut expected = ram.clone();
+        put(&mut expected, 0x100, 0x1400_0068).unwrap();
+        assert_eq!(files[1].bytes, expected);
+        let marble = &files[0].bytes;
+        let request = 0xc000 + template::SETUP_SD_REQUEST;
+        assert_eq!(
+            word(marble, request + 16).unwrap(),
+            crate::xp4::crc32(&expected)
+        );
+        // The default loader: its image first, the installed flash prepared, the parked cores 1 to
+        // 3 released after the CRC, and no internal-flash binding, setup tables or unit cache.
+        assert_eq!(&marble[0xc000..0xc000 + 64], &template::IMAGE[..64]);
+        let word64 = |at: usize| u64::from_le_bytes(marble[at..at + 8].try_into().unwrap());
+        assert_eq!(word64(0xc000 + template::XP5_SETUP_CONFIGURATION + 200), 1);
+        assert_eq!(word64(0xc000 + template::SETUP_SD_SECONDARY_RELEASE), 0xe);
+        assert!(marble.len() < 0x20000);
+        // It needs the card-resident setup's frames, and nothing else that releases or edits.
+        assert!(
+            package_flash_attached(&data, &s, ram.clone(), 0, StartupStop::Continue).is_err()
+        );
+        let mut released = setup.clone();
+        released.secondary_release = vec![1];
+        assert!(
+            package_flash_attached(&data, &released, ram.clone(), 0, StartupStop::Continue)
+                .is_err()
+        );
+        let mut preloaded = setup.clone();
+        preloaded.preloaded_ram_edits = setup.internal_flash_ram_edits.clone();
+        assert!(
+            package_flash_attached(&data, &preloaded, ram.clone(), 0, StartupStop::Continue)
+                .is_err()
+        );
+        let mut skewed = setup.clone();
+        skewed.card_boot.as_mut().unwrap().secondary_sgi[1] += 0x20000;
+        assert!(
+            package_flash_attached(&data, &skewed, ram.clone(), 0, StartupStop::Continue).is_err()
+        );
+        // An edit that does not match the image is refused and writes nothing.
+        let mut wrong = setup.clone();
+        wrong.internal_flash_ram_edits[0].old = 1;
+        assert!(
+            package_flash_attached(&data, &wrong, ram.clone(), 0, StartupStop::Continue).is_err()
+        );
+        // The diagnostic stops work on it.
+        let stopped =
+            package_flash_attached(&data, &setup, ram, 0, StartupStop::AfterCrc).unwrap();
+        assert_ne!(stopped[0].bytes, files[0].bytes);
+        assert_eq!(stopped[1].bytes, files[1].bytes);
+    }
+
     /// A recipe that names a stock-selector startup, and a RAM image with data after the reset
     /// stage (the fixture's image is the reset stage alone).
     fn stock_selector_fixture() -> (Vec<u8>, Setup, Vec<u8>) {
@@ -2584,6 +2707,24 @@ mod tests {
         let mut stage_one = recipe.clone();
         stage_one.generation = crate::Generation::Xp4;
         assert!(stage_one.build_boot_files(&update, options).is_err());
+        // The same recipe's startup on the default loader: without a unit storage image it is
+        // refused until the installed flash is declared in use; then the card holds the image only.
+        assert!(
+            recipe
+                .build_startup_with_options(&update, StartupOptions::default())
+                .is_err()
+        );
+        let attached = StartupOptions {
+            prepare_installed_flash: true,
+            ..StartupOptions::default()
+        };
+        let boot = recipe.build_boot_files(&update, attached).unwrap();
+        assert_eq!(names(&boot), ["marble_init.bin", "ffboot.bin"]);
+        assert!(
+            recipe
+                .build_startup_with_storage(&update, &[0; 8], attached)
+                .is_err()
+        );
     }
 
     /// Every word of the internal-flash loader the packager may touch: the words of every build

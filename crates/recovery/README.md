@@ -210,6 +210,20 @@ optional runtime binding initializes the card and serves checked descriptor
 reads from that namespace; it uses the card’s retained training data and
 does not initialize the serial NOR controller.
 
+A recipe that carries a card-resident setup (X100VI 1.31) also builds a full-image startup on the
+default card loader, with the installed flash attached and no unit storage image:
+`sd-boot-v1-startup FIRMWARE DAT NEW_DIRECTORY --prepare-installed-flash` (and the diagnostic checks
+with the same option) writes `marble_init.bin`, `ffboot.bin` and the unchanged update, which the
+camera never reads at startup and which belongs in no card directory. The prelude sets up and scans
+the installed flash as stage one does, and the card-resident setup tables, namespace and unit cache
+are not used. The image keeps the preloaded selector and takes the recipe's `internal_flash_ram_edits`
+(each old word checked, covered by the CRC the loader checks); `--ram-patches` adds checked changes
+on top. This loader holds and gates no core while it reads; after the CRC matches it wakes the parked
+cores 1 to 3 with Group 0 SGI 0, the cores whose interrupt frames the card-resident setup names and
+which must be three redistributors one `0x20000` stride apart. The same file set is built without the
+unit storage image by `sd-boot-v1-ram-startup`, whose loader instead holds and gates the cores and
+can continue from the installed flash after a failed load.
+
 A recipe whose body does not boot the preloaded reset stage names a **stock-selector startup**
 (`xp5.stock_selector`, `xp5::StockSelector`), and `sd-boot-v1-startup` and `Recipe::build_startup`
 then build that one (X-T5 4.31). The installed flash stays attached and the image keeps the
