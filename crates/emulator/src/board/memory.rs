@@ -109,6 +109,8 @@ pub struct Memory {
         RefCell<Option<std::rc::Weak<RefCell<super::preservation::PreservationRecords>>>>,
     /// Passive `--watch-writes` ranges and notes; outside checkpoints and board state.
     pub(super) write_watch: RefCell<Option<super::write_watch::Watch>>,
+    /// DMA and host writes into RAM a held processor spins on; host-only.
+    pub(super) spin_watch: super::spin_wait::DmaWatch,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Checkpoint {

@@ -11,6 +11,7 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
 pub mod a32_round;
 pub mod a64_round;
+pub mod a64_spin;
 pub mod arm;
 pub mod arm64;
 pub mod armv7a;
