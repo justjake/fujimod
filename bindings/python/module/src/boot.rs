@@ -54,6 +54,7 @@ impl Boot for CatalogBoot {
                 || inputs.settings.is_some()
                 || inputs.camera.is_some()
                 || inputs.access_point.is_some()
+                || inputs.phone.is_some()
                 || inputs.capability_reply.is_some()
                 || inputs.clock_seconds_2000.is_some()
                 || !inputs.preferred_languages.is_empty()
@@ -99,6 +100,7 @@ impl Boot for CatalogBoot {
                 || !inputs.preferred_languages.is_empty()
                 || inputs.camera.is_some()
                 || inputs.access_point.is_some()
+                || inputs.phone.is_some()
                 || inputs.capability_reply.is_some()
             {
                 return Err("EXR II startup settings do not apply to XP5".into());
@@ -173,6 +175,12 @@ impl Boot for CatalogBoot {
             .map(serde_json::from_str)
             .transpose()
             .map_err(|error| format!("virtual access point JSON: {error}"))?;
+        let phone = inputs
+            .phone
+            .as_deref()
+            .map(serde_json::from_str)
+            .transpose()
+            .map_err(|error| format!("virtual phone JSON: {error}"))?;
         let capability_reply = inputs
             .capability_reply
             .as_deref()
@@ -190,6 +198,7 @@ impl Boot for CatalogBoot {
             preferred_languages: inputs.preferred_languages,
             camera: inputs.camera,
             access_point,
+            phone,
             capability_reply,
             sd_card_transfer_ticks: None,
             card_layout: None,

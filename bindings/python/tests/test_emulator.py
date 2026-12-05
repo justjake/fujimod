@@ -260,6 +260,7 @@ def test_board_from_inputs_forwards_overlay_ids_and_flash_seeds(
             "preferred_languages": [],
             "camera": None,
             "access_point": None,
+            "phone": None,
             "capability_reply": None,
             "camera_settings": {},
             "flash_seeds": [(0x4000, "seed.dat")],
