@@ -14,6 +14,8 @@ use fujimod_emulator_devices::{
     graphics::scanout::Frame,
 };
 use std::collections::HashMap;
+/// Worker-device locks spin briefly before parking (parking_lot).
+type DeviceLock<T> = fujimod_emulator_cpu::exclusive::SpinMutex<T>;
 use std::ffi::c_void;
 use std::sync::{
     Arc, Mutex, OnceLock, RwLock,
@@ -29,7 +31,7 @@ pub(super) type DmaWrite = (u64, u64, Vec<u8>);
 /// while every CPU is stopped and recovers it before observing the bus.
 pub(super) struct DeviceSlot {
     pub(super) board: Model,
-    pub(super) worker: Arc<Mutex<WorkerDevice>>,
+    pub(super) worker: Arc<DeviceLock<WorkerDevice>>,
 }
 pub(super) struct WorkerDevice {
     model: Model,
@@ -41,7 +43,7 @@ impl DeviceSlot {
     pub(super) fn new(model: Box<dyn Device>, measure_accesses: bool) -> Self {
         Self {
             board: Some(model),
-            worker: Arc::new(Mutex::new(WorkerDevice {
+            worker: Arc::new(DeviceLock::new(WorkerDevice {
                 model: None,
                 touched: false,
                 access_cost: AccessCost::default(),
@@ -84,7 +86,7 @@ impl std::ops::DerefMut for DeviceSlot {
 pub(super) struct Route {
     pub(super) mapping: Mapping,
     pub(super) id: usize,
-    pub(super) target: Arc<Mutex<WorkerDevice>>,
+    pub(super) target: Arc<DeviceLock<WorkerDevice>>,
 }
 #[derive(Default)]
 pub(super) struct WindowServices {
