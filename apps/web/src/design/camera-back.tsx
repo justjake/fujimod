@@ -1,6 +1,6 @@
-/* A body's rear controls under a prototype, drawn with the emulator's own
-   control faces and arranged by the body's device panel. Each control a
-   prototype answers sends that prototype's key; the rest are left out. */
+/* A prototype's rear controls, drawn with the emulator's own control faces and
+   arranged by a device panel. Each control a prototype answers sends that
+   prototype's key; the rest are left out. */
 import { For, Match, Show, Switch } from 'solid-js';
 import type { JSX } from '@solidjs/web';
 import type { PhysicalControls } from 'fujimod';
@@ -21,7 +21,9 @@ export interface Binding<K extends string> {
 interface BackProps<K extends string> {
   /** The device panel's nodes for the body's back. */
   layout: readonly ControlNode[];
-  controls: PhysicalControls;
+  /** The body's catalog controls, which name and mark them; without them, each
+   * control is named by what the panel prints on it. */
+  controls?: PhysicalControls;
   /** Panel input ids (`selector.up`, `delete_button`) to what they send. */
   bindings: Readonly<Record<string, Binding<K>>>;
   send: (key: K) => void;
@@ -75,13 +77,16 @@ function bound(node: ControlNode, bindings: Readonly<Record<string, unknown>>): 
   return (node.children ?? []).some((child) => bound(child, bindings));
 }
 
-const controlName = (controls: PhysicalControls, id: string) =>
-  controls.controls[id.split('.')[0]!]?.name ?? id;
+/** A control's name: the catalog's, else what the panel prints on it. */
+const controlName = (controls: PhysicalControls | undefined, id: string, printed?: string) =>
+  controls?.controls[id.split('.')[0]!]?.name ?? printed ?? id;
 
 /** One key of a rocker or pad, pressing the control its slot binds. */
 function SlotKey<K extends string>(
   props: BackProps<K> & {
     slots: Record<string, string>;
+    /** What the cluster prints, such as REAR DIAL. */
+    printed?: string;
     action: string;
     class: string;
     children: JSX.Element;
@@ -100,7 +105,7 @@ function SlotKey<K extends string>(
       {(bound) => (
         <Press
           binding={bound()}
-          label={`${controlName(props.controls, id()!)} ${props.action}`}
+          label={`${controlName(props.controls, id()!, props.printed)} ${props.action}`}
           class={props.class}
           send={props.send}
           mark={props.mark}
@@ -113,18 +118,25 @@ function SlotKey<K extends string>(
 }
 
 function BackNode<K extends string>(props: BackProps<K> & { node: ControlNode }) {
-  const label = (id: string) => controlName(props.controls, id);
+  const label = (id: string) =>
+    controlName(props.controls, id, props.node.face?.join(' ') ?? props.node.icon);
   /* Two dials look alike; each says which it is. */
   const caption = () => {
     if (props.node.caption) return props.node.caption;
     if (props.node.kind !== 'command') return undefined;
     const id = props.node.bindings?.center?.split('.')[0];
-    return id ? props.controls.controls[id]?.short_name : undefined;
+    return id ? props.controls?.controls[id]?.short_name : undefined;
   };
   const renderKey =
     (slots: Record<string, string>) =>
     (action: string, className: string, content: JSX.Element) => (
-      <SlotKey {...props} slots={slots} action={action} class={className}>
+      <SlotKey
+        {...props}
+        slots={slots}
+        printed={caption() ?? props.node.face?.join(' ')}
+        action={action}
+        class={className}
+      >
         {content}
       </SlotKey>
     );

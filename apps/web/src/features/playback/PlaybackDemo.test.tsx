@@ -601,8 +601,8 @@ test('Guided tour moves on to the next unfinished step after leaving a finished 
     press('down');
     // Closing the strip leaves step 1, so the bar shows step 2 and its target
     expect(title()).toBe('Side-by-side compare');
-    // AF-L has no key on the back; the legend and keyboard reach it
-    expect(host.querySelector('.camera-back .tour-target')).toBeNull();
+    // Step 2's target is the AF-L key on the back
+    expect(host.querySelector('.camera-back .tour-target')?.getAttribute('data-key')).toBe('afl');
     // Entering the Library out of order shows that step, not the stale step 2 prompt
     press('rl');
     expect(title()).toBe('Library & Calendar');
