@@ -482,6 +482,39 @@ struct FastReadHit {
     reads: Box<[FastMmioRead]>,
 }
 
+/// A window worker at WFE takes a latched event, polling up to
+/// `XP4_WFE_SPIN_US` (default 20; 60 once missed a shutter press) for one before it leaves to the owner.
+fn wfe_consume(events: &events::WindowEvents, core: usize) -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ON.get_or_init(|| std::env::var("XP4_WFE_CONSUME").map_or(true, |v| v != "0")) {
+        return false;
+    }
+    if events.try_consume(core) {
+        return true;
+    }
+    static SPIN: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    let spin = *SPIN.get_or_init(|| {
+        std::env::var("XP4_WFE_SPIN_US")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(20)
+    });
+    if spin == 0 {
+        return false;
+    }
+    let until = std::time::Instant::now() + std::time::Duration::from_micros(spin);
+    loop {
+        for _ in 0..64 {
+            if events.try_consume(core) {
+                return true;
+            }
+            std::hint::spin_loop();
+        }
+        if !events.active() || std::time::Instant::now() >= until {
+            return false;
+        }
+    }
+}
 struct CoreShared {
     thumb_only: bool,
     thumb_observe_stores: Cell<bool>,
@@ -489,6 +522,12 @@ struct CoreShared {
     /// The JIT's shared store guard: raised by `store_gate`'s monitors while a
     /// reservation is live, so native stores reach the store hooks again.
     store_guard: std::sync::Arc<std::sync::atomic::AtomicU8>,
+    /// The value the last load-exclusive read, for value-checked store-conditionals.
+    exclusive_value: Cell<u64>,
+    /// Inside value-checked windows each core keeps its own
+    /// reservation and never takes the shared monitor lock.
+    local_exclusive: Cell<bool>,
+    local_reservation: Cell<Option<(u64, usize)>>,
     /// Raised by `CodeTracker` only when a brand-new backing page becomes watched.
     /// Used as the JIT store guard on Cortex-A7 during `window_write_pages`, where
     /// exclusive reservations are already protected per-page via `direct_pages`.
@@ -509,6 +548,8 @@ struct CoreShared {
     inline_devices: RefCell<Vec<InlineDevice>>,
     parallel_ram: Cell<bool>,
     parallel_domain: RefCell<Option<exclusive::Shared>>,
+    /// The domain's lock-free reservation ranges, refreshed per window.
+    reservation_mirror: RefCell<Option<Arc<exclusive::ReservationMirror>>>,
     sole_code_translator: Cell<bool>,
     /// Peers may register code watches while this Thumb core runs: they raise
     /// `code_watch_guard`, which translated stores check before and after
@@ -651,6 +692,7 @@ impl CoreShared {
     }
 
     fn clear_reservation(&self) -> Result<(), String> {
+        self.local_reservation.set(None);
         if let Some(context) = self.exclusive.borrow().as_ref() {
             context
                 .monitors
@@ -772,6 +814,15 @@ impl CoreShared {
                     && self.window_write_pages.borrow().is_none()
                     && self.store_gate.borrow().is_some()
                     && self.store_guard.load(Ordering::Acquire) == 0)
+            {
+                return;
+            }
+            // No live reservation overlaps this store: nothing to invalidate.
+            if self
+                .reservation_mirror
+                .borrow()
+                .as_ref()
+                .is_some_and(|mirror| !mirror.may_overlap(canonical, size))
             {
                 return;
             }
@@ -1194,10 +1245,13 @@ impl CoreShared {
         let Some(domain) = domain.as_ref() else {
             return Ok(false);
         };
-        let next = domain
-            .lock()
-            .map_err(|_| "exclusive monitors poisoned")?
-            .start_unwatched_stores()?;
+        let next = {
+            let mut monitor = domain.lock().map_err(|_| "exclusive monitors poisoned")?;
+            self.reservation_mirror
+                .replace(Some(monitor.reservation_mirror()));
+            self.local_exclusive.set(monitor.cas_stores());
+            monitor.start_unwatched_stores()?
+        };
         let mut cached = self.window_write_pages.borrow_mut();
         let same = match (&*cached, &next) {
             (Some(old), Some(new)) => Arc::ptr_eq(old, new),
@@ -2972,6 +3026,9 @@ impl Core {
             thumb_observe_stores: Cell::new(false),
             thumb_native_store_guard: Cell::new(false),
             store_guard: Default::default(),
+            exclusive_value: Cell::new(0),
+            local_exclusive: Cell::new(false),
+            local_reservation: Cell::new(None),
             code_watch_guard: Default::default(),
             store_gate: RefCell::new(None),
             thumb_transfer_rejected: Cell::new(false),
@@ -2984,6 +3041,7 @@ impl Core {
             inline_devices: RefCell::default(),
             parallel_ram: Cell::new(false),
             parallel_domain: RefCell::default(),
+            reservation_mirror: RefCell::default(),
             sole_code_translator: Cell::new(false),
             concurrent_code_watches: Cell::new(false),
             sole_window_processor: Cell::new(false),
@@ -3514,6 +3572,11 @@ impl Core {
         if shared.thumb_only || shared.has_observed_backings.get() {
             return false;
         }
+        let local = shared.parallel_ram.get() && shared.local_exclusive.get();
+        if local && word == armv7a::CLREX {
+            shared.local_reservation.set(None);
+            return true;
+        }
         let Some(context) = shared.exclusive.borrow().clone() else {
             return false;
         };
@@ -3548,6 +3611,32 @@ impl Core {
             return false;
         };
         let parallel = shared.parallel_ram.get();
+        if local {
+            if load {
+                let mut bytes = [0u8; 4];
+                unsafe { shared.load_ram(pointer, &mut bytes[..size]) };
+                let value = u32::from_le_bytes(bytes);
+                shared.local_reservation.set(Some((canonical, size)));
+                shared.exclusive_value.set(u64::from(value));
+                unsafe { *out_result = value };
+            } else {
+                let success = shared.local_reservation.take() == Some((canonical, size))
+                    && unsafe {
+                        memory::cas_shared(
+                            pointer,
+                            size,
+                            shared.exclusive_value.get(),
+                            u64::from(rt_val),
+                        )
+                    };
+                if success {
+                    shared.code_tracker.note_possible_write(pointer, size);
+                    shared.mark_backing_write(pointer, size);
+                }
+                unsafe { *out_result = u32::from(!success) };
+            }
+            return true;
+        }
         if load {
             let mut bytes = [0u8; 4];
             let active = {
@@ -3559,6 +3648,7 @@ impl Core {
                 monitors.active()
             };
             unsafe { *out_result = u32::from_le_bytes(bytes) };
+            shared.exclusive_value.set(u64::from(u32::from_le_bytes(bytes)));
             shared.apply_exclusive_stores(active);
         } else {
             let bytes = rt_val.to_le_bytes();
@@ -3566,9 +3656,20 @@ impl Core {
                 let Ok(mut monitors) = context.monitors.lock() else {
                     return false;
                 };
-                let success = monitors.store(context.owner, canonical, size);
+                let cas = parallel && monitors.cas_stores();
+                let success = monitors.store(context.owner, canonical, size)
+                    && (!cas
+                        || unsafe {
+                            memory::cas_shared(
+                                pointer,
+                                size,
+                                shared.exclusive_value.get(),
+                                u64::from(rt_val),
+                            )
+                        });
                 if success {
-                    if parallel {
+                    if cas {
+                    } else if parallel {
                         unsafe { memory::write_shared(pointer, &bytes[..size]) };
                     } else {
                         unsafe {
@@ -3638,6 +3739,11 @@ impl Core {
         cpsr: u32,
         context: &BoardExclusive,
     ) -> Result<Option<armv7a::DataAbort>, String> {
+        let local = self.shared.parallel_ram.get() && self.shared.local_exclusive.get();
+        if local && word == armv7a::CLREX {
+            self.shared.local_reservation.set(None);
+            return Ok(None);
+        }
         if word == armv7a::CLREX {
             let active = {
                 let mut monitors = context
@@ -3685,6 +3791,36 @@ impl Core {
                 self.shared.native_page(address, size, access)
         {
             let parallel = self.shared.parallel_ram.get();
+            if local && load {
+                let mut bytes = [0u8; 8];
+                unsafe { self.shared.load_ram(pointer, &mut bytes[..size]) };
+                let value = u64::from_le_bytes(bytes);
+                self.shared.local_reservation.set(Some((canonical, size)));
+                self.shared.exclusive_value.set(value);
+                unsafe {
+                    ffi::dynarmic_set_reg(self.inst, rd, value as u32);
+                    if size == 8 {
+                        ffi::dynarmic_set_reg(self.inst, rd + 1, (value >> 32) as u32);
+                    }
+                }
+                return Ok(None);
+            }
+            if local {
+                let mut value = u64::from(unsafe { ffi::dynarmic_get_reg(self.inst, rt) });
+                if size == 8 {
+                    value |= u64::from(unsafe { ffi::dynarmic_get_reg(self.inst, rt + 1) }) << 32;
+                }
+                let success = self.shared.local_reservation.take() == Some((canonical, size))
+                    && unsafe {
+                        memory::cas_shared(pointer, size, self.shared.exclusive_value.get(), value)
+                    };
+                if success {
+                    self.shared.code_tracker.note_possible_write(pointer, size);
+                    self.shared.mark_backing_write(pointer, size);
+                }
+                unsafe { ffi::dynarmic_set_reg(self.inst, rd, u32::from(!success)) };
+                return Ok(None);
+            }
             if load {
                 let mut bytes = [0u8; 8];
                 let active = {
@@ -3697,6 +3833,7 @@ impl Core {
                     monitors.active()
                 };
                 let value = u64::from_le_bytes(bytes);
+                self.shared.exclusive_value.set(value);
                 unsafe {
                     ffi::dynarmic_set_reg(self.inst, rd, value as u32);
                     if size == 8 {
@@ -3716,9 +3853,20 @@ impl Core {
                         .monitors
                         .lock()
                         .map_err(|_| "exclusive monitors poisoned")?;
-                    let success = monitors.store(context.owner, canonical, size);
+                    let cas = parallel && monitors.cas_stores();
+                    let success = monitors.store(context.owner, canonical, size)
+                        && (!cas
+                            || unsafe {
+                                memory::cas_shared(
+                                    pointer,
+                                    size,
+                                    self.shared.exclusive_value.get(),
+                                    value,
+                                )
+                            });
                     if success {
-                        if parallel {
+                        if cas {
+                        } else if parallel {
                             unsafe { memory::write_shared(pointer, &bytes[..size]) };
                         } else {
                             unsafe {
@@ -4664,6 +4812,25 @@ impl Cpu for Core {
                     replay = true;
                 } else if native_exit == ffi::DynarmicExitReason::Replay {
                     replay = true;
+                } else if native_exit == ffi::DynarmicExitReason::Sev
+                    && self
+                        .window_events
+                        .borrow()
+                        .as_ref()
+                        .is_some_and(|(events, _)| events.active() && events.try_send(None))
+                {
+                    // No processor sleeps in WFE: latch the event for every
+                    // core and keep running, as the stepped path does.
+                    continue;
+                } else if native_exit == ffi::DynarmicExitReason::Wfe
+                    && self
+                        .window_events
+                        .borrow()
+                        .as_ref()
+                        .is_some_and(|(events, core)| events.active() && wfe_consume(events, *core))
+                {
+                    // An event is latched for this core: WFE completes at once.
+                    continue;
                 } else if native_exit != ffi::DynarmicExitReason::Timeout {
                     break native_exit;
                 } else if remaining() != 0 {
@@ -4795,7 +4962,17 @@ impl Cpu for Core {
                     continue;
                 }
                 match word & 0x0fff_ffff {
-                    0x0320_f002 => return Ok(Exit::Hint(Hint::WaitForEvent)),
+                    0x0320_f002 => {
+                        if self
+                            .window_events
+                            .borrow()
+                            .as_ref()
+                            .is_some_and(|(ev, core)| ev.active() && wfe_consume(ev, *core))
+                        {
+                            continue;
+                        }
+                        return Ok(Exit::Hint(Hint::WaitForEvent));
+                    }
                     0x0320_f003 => return Ok(Exit::Hint(Hint::WaitForInterrupt)),
                     0x0320_f004 => {
                         if self

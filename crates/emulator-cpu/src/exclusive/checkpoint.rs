@@ -102,7 +102,10 @@ impl Monitors {
             live: cores.values().any(|slot| slot.reservation.is_some()),
             cores,
             store_guards: Vec::new(),
+            mirror: Default::default(),
             window_writes: Default::default(),
+            cas_values: Default::default(),
+            value_checked: false,
         })
     }
 }

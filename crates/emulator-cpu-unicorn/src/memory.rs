@@ -158,7 +158,7 @@ impl Default for SharedMemory {
         Self {
             state: Arc::new(Mutex::new(State::default())),
             code_pages: Arc::default(),
-            monitors: Arc::new(Mutex::new(exclusive::Monitors::default())),
+            monitors: Arc::new(exclusive::SpinMutex::new(exclusive::Monitors::default())),
             window_write_watches: Arc::default(),
             data_lines: Arc::default(),
         }
@@ -190,8 +190,12 @@ impl SharedMemory {
         let pages = self
             .monitors
             .lock()
-            .map_err(|_| "exclusive monitors poisoned")?
-            .begin_write_watch_window();
+            .map_err(|_| "exclusive monitors poisoned")
+            .map(|mut monitors| {
+                // Unit tests here exercise the page watches.
+                monitors.set_value_checked(exclusive::exclusive_cas() && !cfg!(test));
+                monitors.begin_write_watch_window()
+            })?;
         let State {
             bindings,
             views,
