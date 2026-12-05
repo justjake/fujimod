@@ -3464,6 +3464,70 @@ mod dram_tests {
 }
 
 #[cfg(test)]
+mod movdc_stop_tests {
+    use super::device_windows;
+    use fujimod_catalog_resolution::ResolvedConfiguration;
+
+    fn stops(resolved: &ResolvedConfiguration) -> Vec<(String, bool)> {
+        device_windows(resolved, &super::catalog_dram(resolved))
+            .unwrap()
+            .into_iter()
+            .filter(|window| window.kind == "movdc")
+            .map(|window| {
+                let stop = window
+                    .options
+                    .get("stop_at_frame_end")
+                    .and_then(toml::Value::as_bool);
+                (format!("{:#x}", window.base), stop == Some(true))
+            })
+            .collect()
+    }
+
+    /// Only the MOVDC blocks a body lists in `frame_end_stop_blocks` stop at the frame end.
+    #[test]
+    fn only_listed_movdc_blocks_stop_at_the_frame_end() {
+        let mut resolved = ResolvedConfiguration::bundled("xt5-431").unwrap();
+        let unlisted = stops(&resolved);
+        assert!(!unlisted.is_empty() && unlisted.iter().all(|(_, stop)| !stop));
+        let hardware = resolved
+            .reference
+            .body
+            .hardware
+            .as_mut()
+            .expect("X-T5 body hardware");
+        hardware.frame_end_stop_blocks = vec!["movdc1".into()];
+        let movdc1 = resolved
+            .reference
+            .soc
+            .blocks
+            .iter()
+            .find(|block| block.id == "movdc1")
+            .unwrap()
+            .base;
+        for (base, stop) in stops(&resolved) {
+            assert_eq!(stop, base == format!("{movdc1:#x}"), "{base}");
+        }
+    }
+
+    /// The X-T50 stops live-view channels 0 and 1 by clearing the start bit when it leaves
+    /// Movie standby, then waits for their last frames; channel 2 was not seen stopping.
+    #[test]
+    fn the_xt50_stops_movdc0_and_movdc1_at_the_frame_end() {
+        let resolved = ResolvedConfiguration::bundled("xt50-132").unwrap();
+        let base = |id: &str| {
+            let block = resolved.reference.soc.blocks.iter().find(|block| block.id == id).unwrap();
+            format!("{:#x}", block.base)
+        };
+        let expected = [(base("movdc0"), true), (base("movdc1"), true), (base("movdc2"), false)];
+        let mut actual = stops(&resolved);
+        actual.sort();
+        let mut expected = expected.to_vec();
+        expected.sort();
+        assert_eq!(actual, expected);
+    }
+}
+
+#[cfg(test)]
 mod image_sensor_tests {
     use super::device_windows;
     use fujimod_catalog_resolution::ResolvedConfiguration;

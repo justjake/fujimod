@@ -213,9 +213,8 @@ impl Work {
     }
     /// MOVDC: a write that clears +04 bit 0 while a frame is in progress lets that frame
     /// finish (its output, cause bit 0 and the interrupt at the frame end) and starts no next
-    /// one, instead of dropping it. X-H2 5.33 VIEW MODE to EVF ONLY: the movdc task (0x4c) stops
-    /// the channel this way and stays in state 3 (stopping) until that last frame is reported;
-    /// with the frame dropped it never answers 0x1633 and the EVF never starts.
+    /// one, instead of dropping it. A movdc task that stops a channel this way waits for that
+    /// last frame before it reports the channel stopped.
     pub fn with_stop_at_frame_end(mut self) -> Self {
         self.stop_at_frame_end = true;
         self
@@ -707,8 +706,8 @@ impl Device for Work {
                             cx.fail(e);
                         }
                     } else if self.kind == Kind::Movdc && self.stop_at_frame_end {
-                        // Stop at the frame end: the frame in progress completes (output and
-                        // cause bit 0) and no next frame starts (`advance`).
+                        // The frame in progress completes at its deadline (output and cause
+                        // bit 0) and `advance` starts no next frame while bit 0 stays clear.
                     } else {
                         self.cancel_frame();
                     }
@@ -854,8 +853,32 @@ mod tests {
         assert_eq!(work.next_deadline(host.now), None);
         assert_eq!(work.save()["state"]["frames"], 1);
     }
+    /// By default, clearing +04 bit 0 while a frame is in progress drops that frame: no
+    /// output, no cause bit, no interrupt and no next frame.
     #[test]
-    fn movdc_stop_at_frame_end_delivers_one_last_frame() {
+    fn movdc_stop_drops_the_frame_in_progress_by_default() {
+        let mut work = Work::movdc(BASE, 1000, 128).unwrap();
+        let mut host = RecordingHost {
+            ram_base: 0x1_0000_0100,
+            ram: vec![0x55; 160],
+            ..Default::default()
+        };
+        setup(&mut work, &mut host, 0xb);
+        let token = work.save()["state"]["frame_generation"].as_u64().unwrap() | (1 << 63);
+        host.now = 500_000;
+        work.write(&mut Cx::new(&mut host, 0, 0, 0), BASE + 4, 4, 0);
+        assert_eq!(work.next_deadline(host.now), None);
+        host.now = 1_000_000;
+        work.event(&mut Cx::new(&mut host, 0, 0, 0), token);
+        assert!(host.ram.iter().all(|v| *v == 0x55));
+        assert!(!host.irqs.contains(&(171, true)));
+        assert_eq!(work.save()["state"]["frames"], 0);
+        assert_eq!(work.save()["state"]["pending"], 0);
+    }
+    /// With stop at frame end, clearing +04 bit 0 while a frame is in progress lets that frame
+    /// finish at its deadline (output, cause bit 0, the interrupt) and starts no next one.
+    #[test]
+    fn movdc_stop_at_frame_end_completes_the_frame_in_progress_and_starts_no_next() {
         let mut work = Work::movdc(BASE, 1000, 128)
             .unwrap()
             .with_stop_at_frame_end();
@@ -865,17 +888,51 @@ mod tests {
             ..Default::default()
         };
         setup(&mut work, &mut host, 0xb);
+        let token = work.save()["state"]["frame_generation"].as_u64().unwrap() | (1 << 63);
+        host.now = 500_000;
         work.write(&mut Cx::new(&mut host, 0, 0, 0), BASE + 4, 4, 0);
-        assert_eq!(work.next_deadline(0), Some(1_000_000));
-
+        assert_eq!(work.next_deadline(host.now), Some(1_000_000));
+        assert!(!host.irqs.contains(&(171, true)));
         host.now = 1_000_000;
-        work.advance(&mut Cx::new(&mut host, 0, 0, 0));
-        assert_eq!(work.save()["state"]["frames"], 1);
-        assert_eq!(&host.ram[16..32], &[128; 16]);
+        work.event(&mut Cx::new(&mut host, 0, 0, 0), token);
+        for y in 0..4 {
+            assert_eq!(&host.ram[16 + y * 24..16 + y * 24 + 16], &[128; 16]);
+        }
         assert!(host.irqs.contains(&(171, true)));
+        assert_eq!(work.save()["state"]["frames"], 1);
+        assert_eq!(work.save()["state"]["pending"], 1);
         assert_eq!(work.next_deadline(host.now), None);
+        // No next frame: a later deadline token produces nothing.
+        host.ram.fill(0x55);
+        host.now = 9_000_000;
+        work.event(&mut Cx::new(&mut host, 0, 0, 0), token);
+        assert!(host.ram.iter().all(|v| *v == 0x55));
+        assert_eq!(work.save()["state"]["frames"], 1);
     }
-
+    /// With stop at frame end, setting +04 bit 0 again before the finishing frame ends keeps the
+    /// channel running: the frame completes and the next one is scheduled.
+    #[test]
+    fn movdc_stop_at_frame_end_restarted_before_the_frame_end_keeps_running() {
+        let mut work = Work::movdc(BASE, 1000, 128)
+            .unwrap()
+            .with_stop_at_frame_end();
+        let mut host = RecordingHost {
+            ram_base: 0x1_0000_0100,
+            ram: vec![0x55; 160],
+            ..Default::default()
+        };
+        setup(&mut work, &mut host, 0xb);
+        let token = work.save()["state"]["frame_generation"].as_u64().unwrap() | (1 << 63);
+        host.now = 400_000;
+        work.write(&mut Cx::new(&mut host, 0, 0, 0), BASE + 4, 4, 0);
+        host.now = 600_000;
+        work.write(&mut Cx::new(&mut host, 0, 0, 0), BASE + 4, 4, 1);
+        assert_eq!(work.next_deadline(host.now), Some(1_000_000));
+        host.now = 1_000_000;
+        work.event(&mut Cx::new(&mut host, 0, 0, 0), token);
+        assert_eq!(work.save()["state"]["frames"], 1);
+        assert_eq!(work.next_deadline(host.now), Some(2_000_000));
+    }
     /// The two-plane output latches its addresses at the frame start: addresses written while
     /// a frame is in progress are the next frame's. A checkpoint without a latch (taken before
     /// the latch existed) takes the addresses at the frame end, and so does the packed output.

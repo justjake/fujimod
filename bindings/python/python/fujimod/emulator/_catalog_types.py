@@ -936,6 +936,9 @@ class BlockDeviceVariant8(TypedDict, total=False):
     command_ticks: Required[int]
     model: Required[Literal["sensor_command"]]
     reset_ticks: NotRequired[int | None]
+    unit_irq: NotRequired[int | None]
+    unit_reset_ticks: NotRequired[int | None]
+    unit_sequence_ticks: NotRequired[int | None]
 
 
 class BlockDeviceVariant80(TypedDict, total=False):
