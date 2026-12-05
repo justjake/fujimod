@@ -363,3 +363,12 @@ fn boot_files_are_an_allowlist_and_never_the_update() {
         assert!(boot_files_only(bad, "FPUPDATE.DAT").is_err());
     }
 }
+#[test]
+fn ram_overlays_apply_to_the_whole_image_generations_only() {
+    for generation in [Generation::Exr, Generation::ExrPro, Generation::Xp5] {
+        assert!(generation.takes_ram_overlay(), "{generation:?}");
+    }
+    for generation in [Generation::Exr2, Generation::Xpp, Generation::Xp4] {
+        assert!(!generation.takes_ram_overlay(), "{generation:?}");
+    }
+}
