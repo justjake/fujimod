@@ -284,6 +284,7 @@ impl<T: Device> Device for Connected<T> {
     }
 }
 
+
 pub struct Devices {
     models: Vec<Option<Box<dyn Device>>>,
     windows: Vec<(u64, u64, usize)>,
@@ -1783,6 +1784,19 @@ impl Devices {
             aperture.clone(),
             nor,
         )?;
+        let (channel2, channel2_port) = match storage
+            .xpro2_channel2
+            .as_ref()
+            .map(fujimod_emulator_xpp::capture::Channel2::new)
+            .transpose()?
+        {
+            Some((channel2, port)) => (Some(channel2), Some(port)),
+            None => (None, None),
+        };
+        let mut windows = windows;
+        if let Some(port) = channel2_port {
+            windows.push(port);
+        }
         let dma = fujimod_emulator_ip_arm::pl330::Pl330::new(
             storage.dma,
             storage.dma_irq_routes,
@@ -1794,14 +1808,14 @@ impl Devices {
                 bytes_per_tick: storage.dma_bytes_per_tick,
             },
         )?;
-        let ranges = [
-            (
-                storage.flash_controller,
-                storage.flash_controller + flash::REGISTERS,
-            ),
+        let mut ranges = vec![
+            (storage.flash_controller, storage.flash_controller + flash::REGISTERS),
             (aperture.base(), aperture.base() + aperture.size()),
             (storage.dma, storage.dma + 0x1000),
         ];
+        if let Some(declared) = storage.xpro2_channel2.as_ref() {
+            ranges.push((declared.base, declared.base + fujimod_emulator_xpp::capture::Channel2::WINDOW));
+        }
         if ranges
             .iter()
             .any(|&(a, b)| self.windows.iter().any(|&(lo, hi, _)| a < hi && lo < b))
@@ -1814,6 +1828,11 @@ impl Devices {
         self.windows.push((ranges[0].0, ranges[0].1, id));
         self.windows.push((ranges[1].0, ranges[1].1, id));
         self.windows.push((ranges[2].0, ranges[2].1, id + 1));
+        if let Some(channel2) = channel2 {
+            let channel2_id = self.models.len();
+            self.models.push(Some(Box::new(channel2)));
+            self.windows.push((ranges[3].0, ranges[3].1, channel2_id));
+        }
         Ok(())
     }
     /// One X-Processor Pro serial port with its declared peer.
@@ -2380,6 +2399,7 @@ impl Devices {
         self.windows.iter().map(|&(lo, hi, _)| (lo, hi)).collect()
     }
 }
+
 
 #[cfg(test)]
 mod io_group_admission_tests {

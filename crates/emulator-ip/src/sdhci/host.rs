@@ -675,6 +675,7 @@ impl SdHost {
                 13 => 0x0d1a0000,
                 16 => 0x101a0000,
                 18 => 0x123a0037,
+                24 => 0x183a0000,
                 25 => 0x193a0027,
                 55 => 0x371a0000,
                 6 => 0x063a0011,
@@ -685,8 +686,11 @@ impl SdHost {
             self.options.protocol == Protocol::Sdhc && matches!(word, 0x113a0010 | 0x113a0011);
         // CMD6 also reads its 64-byte status through the data port: the X-T3
         // fast SD card read sends 0x063a0010 on the X-Processor 4 host.
+        // CMD24 (0x183a0000) is the single-sector PIO write the November
+        // 2026 X-Pro2 SD-card bench sent repeatedly, back to back, on the
+        // camera's own bank (lab bench, LOG.BIN writeout).
         let pio = !rom
-            && (matches!(word, 0x193a0026 | 0x123a0036)
+            && (matches!(word, 0x193a0026 | 0x183a0000 | 0x123a0036)
                 || word == 0x063a0010 && !app
                 || single && word & 1 == 0);
         // CMD7 with RCA 0 deselects every card and none answers it, so a
@@ -869,29 +873,31 @@ impl SdHost {
                 request.payload = Payload::Metadata { bytes, len: 64 };
                 ![1, 0x80fffff1].contains(&argument) || self.regs.get(4) & 0xfff != 64
             }
-            17 | 18 | 25 => {
-                let count = if command == 17 {
+            17 | 24 | 18 | 25 => {
+                // CMD24 addresses one block; its transfer never reads the
+                // block count register (Physical Layer 2.3.3.3).
+                let count = if command == 17 || command == 24 {
                     1
                 } else {
                     let count = self.regs.get(6);
                     if count == 0 { 65536 } else { count as u32 }
                 };
                 self.card.range(argument, count)?;
-                request.payload = if command == 25 {
+                request.payload = if command == 25 || command == 24 {
                     Payload::Write(argument)
                 } else {
                     Payload::Read(argument)
                 };
                 request.quantity = count as usize * 512;
                 if pio || rom && word as u16 == 0x10 {
-                    request.transfer = if command == 25 {
+                    request.transfer = if command == 25 || command == 24 {
                         Transfer::PioWrite
                     } else {
                         Transfer::PioRead
                     };
                 }
                 self.block_length != 512
-                    || command == 25 && self.contacts.protected()
+                    || (command == 25 || command == 24) && self.contacts.protected()
                     || rom && self.regs.get(6) != 1
                     || (rom || single) && ![0x10, 0x11].contains(&(word as u16))
             }
@@ -3099,6 +3105,45 @@ mod tests {
         assert!(!m.busy());
         assert_eq!(read(&mut m, &mut h, 0x30, 2) & 2, 2);
         assert_eq!(read(&mut m, &mut h, 0x24, 4) & 3, 0);
+    }
+    /// The single-sector PIO write word 0x183a0000 is what the November
+    /// 2026 X-Pro2 SD-card bench sent to the camera's bank repeatedly, back
+    /// to back (lab bench LOG.BIN writeout): one block, no stop
+    /// transmission, and the block count register plays no role.
+    #[test]
+    fn cmd24_pio_single_write_lands_and_quiesces() {
+        let mut m = host(Protocol::Application);
+        m.options.write_busy_ticks = 500;
+        let mut h = Ram::new(0x10000);
+        setup(&mut m, &mut h);
+        m.state = State::Transfer;
+        write(&mut m, &mut h, 4, 2, 512);
+        write(&mut m, &mut h, 6, 2, 0); // CMD24 ignores the block count
+        command(&mut m, &mut h, 0x183a0000, 6);
+        due(&mut m, &mut h);
+        for _ in 0..128 {
+            write(&mut m, &mut h, 0x20, 4, 0xdeadbeef);
+        }
+        due(&mut m, &mut h);
+        let written = h.now;
+        assert_eq!(&m.card.sector(6).unwrap()[..4], &[0xef, 0xbe, 0xad, 0xde]);
+        assert!(m.busy());
+        due(&mut m, &mut h);
+        assert_eq!(h.now, written + 500);
+        assert!(!m.busy());
+        assert_eq!(read(&mut m, &mut h, 0x30, 2) & 2, 2);
+        assert_eq!(read(&mut m, &mut h, 0x24, 4) & 3, 0);
+        // Back-to-back: the next sector's write starts once transfer
+        // complete is acknowledged, the way the bench wrote its records.
+        write(&mut m, &mut h, 0x30, 2, 0xffff);
+        command(&mut m, &mut h, 0x183a0000, 7);
+        due(&mut m, &mut h);
+        for _ in 0..128 {
+            write(&mut m, &mut h, 0x20, 4, 0x12345678);
+        }
+        due(&mut m, &mut h);
+        due(&mut m, &mut h);
+        assert_eq!(&m.card.sector(7).unwrap()[..4], &[0x78, 0x56, 0x34, 0x12]);
     }
     /// The card timing model draws its own programming busy, so a host
     /// declares either it or a fixed busy period.

@@ -3,6 +3,197 @@
   "schema": 1,
   "id": "xpro2",
   "soc_id": "xpp",
+  "dram_bytes": 1073741824,
+  "hardware": {
+    "board": {
+      "block_overrides": [
+        {
+          "block_id": "block-fff93000",
+          "device": {
+            "model": "register_block",
+            "idle_bits": [],
+            "basis": "Second SD host register page of X-Processor Pro on X-Pro2 5.11: a strict boot (configuration xpro2-511, overlay xpro2-511-rec, storage profile) refuses a 2-byte read of 0xfff93128 at 16,238,335 instructions, while X-T20 2.11 never touches this page at all. The firmware literal at guest 0x000b0884 holds 0xfff93000, and the routine entered at guest 0x00b99e48 - reached after emmc_wmmc_sd_init, which programs the declared host 0xfff38000 and its job structure at 0xfff38800 - reloads it through the descriptor table at 0x01a8c080, adds 0x128, reads that register and caches the pointer in the job structure at +4. No register bit, poll, interrupt or data move is located, so the page declares no idle bits, no fixed words, no job and no frames: reads return zero, the value the discovery profile already supplied, and the access is answered.",
+            "order": 1000
+          }
+        }
+      ],
+      "dram_basis": "Synthetic 1 GiB backing for bounded kernel-entry discovery, the population of the sibling X-T20. Installed DRAM population and pin wiring are not asserted."
+    },
+    "reset_inputs": {
+      "adc_input": {
+        "basis": "Synthetic mid-scale readings, including the ten channels supplied in the handoff. Channel 2 is 699, not mid-scale: this firmware decodes cached channel 2 as the pack voltage, treats codes below 591 as critically low and codes at or above 807 as no pack installed, so the previous mid-scale 512 made the stock policy cut the supply hold at tick 399,134,262. 699 is the midpoint of the image's own present-and-healthy window and is still a synthetic value, not an X-Pro2 measurement.",
+        "samples": [
+          512,
+          512,
+          699,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512
+        ]
+      },
+      "capture": {
+        "base": 4294111232,
+        "channel": 2,
+        "irq": 90,
+        "completion_ticks": 145,
+        "timing": "145 guest ticks between an admitted request and its answer is the first declared delay that kept the acquisition worker submitting. It is a test value, not measured hardware latency.",
+        "basis": "Input-capture bank the X-Pro2 5.11 acquisition worker submits through. The worker at guest 0x00bcadac stores two words to the channel-2 transmit register 0xfff2f044 through the PL330, polls the status word at 0xfff2f04c and clears bits 0 and 16 by writing them back. With the bank absent a strict boot refuses 0xfff2f04c; with a bank that admits the transfer and never answers, the worker submits once, its callback at guest 0x00bcabbc never runs and progress stops; with the answer delivered it submitted 32 times in the same window. The page and the channel come from the addresses the guest itself uses; the 0xa0 bank control word and the other channels stay unread, so no claim is made about them."
+      },
+      "flash_aperture": {
+        "basis": "Synthetic installed image derived from the update, with erased backing past its extent. No NOR capture or identified part.",
+        "contents": "registered-update",
+        "nor": {
+          "basis": "Synthetic Micron-compatible register endpoint on the chip select used by the firmware command port. Reset state, page size and latencies are model inputs, not X-Pro2 measurements.",
+          "chip_select": 0,
+          "enhanced_volatile_reset": 255,
+          "erase_ticks": 512,
+          "page_bytes": 256,
+          "page_ticks": 512,
+          "register_write_ticks": 512
+        }
+      },
+      "gpio_input": {
+        "basis": "Synthetic zero reset levels, not validated button or sensor levels.",
+        "levels": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "pll_input": {
+        "basis": "Synthetic inherited XPP clock scenario for kernel entry.",
+        "running": [
+          0,
+          3
+        ]
+      },
+      "sd_card": {
+        "basis": "Synthetic blank 4 GiB SDHC backing for the shared controller model; no camera slot routing is asserted.",
+        "format": {
+          "filesystem": "fat32",
+          "label": "CAMERA",
+          "partition_start": 2048,
+          "sectors_per_cluster": 64
+        },
+        "high_speed": false,
+        "rca": 1,
+        "sectors": 8388608
+      },
+      "dram_refresh": {
+        "basis": "Synthetic reset level.",
+        "level": 0
+      },
+      "kernel_unit": "kernel",
+      "loader_handoff": {
+        "address": 109608,
+        "basis": "Bounded kernel-entry scenario, not captured RAM. GPIO words and power-on cause are synthetic zero, settings profile is absent, ADC channels are mid-scale, and the NOR selector uses the default branch. Unmodeled fields are zero. The ROM and first-stage loader do not run. ADC channel 2 is a declared pack code, not mid-scale: this firmware reads cached channel 2 as pack voltage, decodes codes below 591 as critically low and codes at or above 807 as no pack installed, so the earlier mid-scale 512 made the stock power policy release the supply hold at tick 399,134,262 before any scanout. 699 is the midpoint of the image's own present-and-healthy window and remains synthetic, not an X-Pro2 measurement.",
+        "fill": 0,
+        "size": 1472,
+        "words": [
+          {
+            "name": "Synthetic ADC channel 0",
+            "offset": 392,
+            "value": 512
+          },
+          {
+            "name": "Synthetic ADC channel 1",
+            "offset": 396,
+            "value": 512
+          },
+          {
+            "name": "ADC channel 2 declared pack code (midpoint of this image's 591..806 window)",
+            "offset": 400,
+            "value": 699
+          },
+          {
+            "name": "Synthetic ADC channel 3",
+            "offset": 404,
+            "value": 512
+          },
+          {
+            "name": "Synthetic ADC channel 4",
+            "offset": 408,
+            "value": 512
+          },
+          {
+            "name": "Synthetic ADC channel 5",
+            "offset": 412,
+            "value": 512
+          },
+          {
+            "name": "Synthetic ADC channel 6",
+            "offset": 416,
+            "value": 512
+          },
+          {
+            "name": "Synthetic ADC channel 7",
+            "offset": 420,
+            "value": 512
+          },
+          {
+            "name": "Synthetic ADC channel 8",
+            "offset": 424,
+            "value": 512
+          },
+          {
+            "name": "Synthetic ADC channel 9",
+            "offset": 428,
+            "value": 512
+          },
+          {
+            "name": "Loader buffer initializer halfwords",
+            "offset": 452,
+            "value": 98304
+          }
+        ],
+        "section_table": true
+      },
+      "usb_cable": {
+        "basis": "Borrowed discovery input from xt20-discovery, not measured on an X-Pro2. The X-Pro2 5.11 declares the same DesignWare USB3 device controller as the other X-Processor Pro bodies (register block at 0xffd00000, interrupt 82), so its map must be declared with a cable input; the X-Pro2 VBUS pad is not yet independently located. The pad is inert until a host connects a cable, which no published X-Pro2 run does. X-T20 basis: Declared input. VBUS of the USB port is GPIO bank 1 pin 14 (0xc4e138(0x1000e), 0x1527d94), 1 = cable: the USB driver task polls it every 25 ms (message 0x1433, 0x152e334) and after 16 equal polls posts 0x142f (connected) or 0x1430 (removed) through 0x152d82c. The X-T20's Micro-B port is USB 2.0, so a host negotiates high speed; the driver also programs DCFG for high speed (0x20000).",
+        "vbus_bank": 1,
+        "vbus_pin": 14,
+        "speed": "high"
+      },
+      "sub_cpu": {
+        "basis": "Borrowed discovery input from xt20-discovery, not measured on an X-Pro2. The X-Pro2 5.11 firmware has the same path: the profile-header validator is 0xb9a814 (X-T20 0xcdd670), its serial-port-2 read of the 16 header registers is 0xb97ea4 (0xcdad80) and the checksum check 0xb98048 (0xcdaf24), each with the same arguments and stack table. X-T20 basis: Declared discovery input. Segment 5 reaches the sub-CPU through 16-bit words on serial port 2 (0xc6fb10, 0xc6fbb4; register table 0xed6a0c): bits 14..8 name the register, bit 15 writes the low byte, and the word read back from +0x60 (0xc4b964) carries the register value. Register 0x60 is the power-on cause; 0x10 is the normal start the camera reported (loader handoff word power_on_cause). Registers 0x50-0x5f hold the 16-byte settings header that 0xcdd670 validates; a selected user profile places its header there (profile_header); otherwise they read zero, so the firmware loads its defaults and writes the stock header back. Unlisted registers read zero; the register file is not measured beyond these reads.",
+        "port": 4294090752,
+        "registers": [
+          {
+            "name": "power_on_cause",
+            "register": 96,
+            "value": 16
+          }
+        ],
+        "profile_header": 80,
+        "clock": {
+          "basis": "Declared input. The sub-CPU keeps the calendar as seconds since 2000-01-01 00:00 in registers 0x41..0x44 (register-table rows 9..12 of 0xed6a0c), least significant byte first: 0xc70058 reads the four bytes until the low byte reads the same twice, and 0xc75800 converts the count (0xce7230). 0xc700c0 sets the clock: it writes 0 to register 0x45 (row 13), the four bytes, 1 to 0x45 and 0 to 0x46. No code reads 0x45, so it is taken as the run/hold control. The count is not measured on the camera; 846555480 is 2026-10-29 02:18, the local time of the s1 reference capture. Device time runs at 48 MHz.",
+          "first": 65,
+          "hold": 69,
+          "seconds": 846555480,
+          "ticks_per_second": 48000000
+        }
+      }
+    }
+  },
   "storage_slots": [
     {
       "id": "sd_card",
@@ -13,6 +204,22 @@
       "id": "sd_card_2",
       "label": "2",
       "basis": "X-Pro2 specifications: two SD card slots, slot 1 UHS-II and slot 2 UHS-I."
+    }
+  ],
+  "connections": [
+    {
+      "id": "flash-storage",
+      "kind": "control"
+    }
+  ],
+  "parts": [
+    "xpro2-flash"
+  ],
+  "wiring": [
+    {
+      "source_id": "flash-controller",
+      "target_id": "xpro2-flash",
+      "signal": "storage"
     }
   ]
 }

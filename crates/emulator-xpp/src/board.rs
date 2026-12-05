@@ -435,6 +435,10 @@ pub enum Model {
         bytes_per_tick: u64,
         transfer_ticks: u64,
         nor: Vec<Nor>,
+        /// The body's declared input-capture bank, whose transmit port joins
+        /// this PL330's destinations. Absent keeps the bank page unmapped.
+        #[serde(default)]
+        capture: Option<crate::capture::Options>,
     },
 }
 pub struct Built {
@@ -1520,13 +1524,16 @@ pub fn build(
                     None,
                 )),
             )?,
+            // An X-T20 2.11's OSD planes hold the renderer's RGBA8 words
+            // unchanged (memory bytes A,B,G,R, straight alpha; camera read
+            // 2026-12-03). The packed 16-bit formats keep their rotation.
             Model::Renderer { base, irq } => devices.register(
                 base,
                 0x3000,
                 Box::new(fujimod_emulator_ip_dmp::smaph::Renderer::new(
                     base,
                     irq,
-                    fujimod_emulator_ip_dmp::smaph::PixmapReadback::RotatesChannels,
+                    fujimod_emulator_ip_dmp::smaph::PixmapReadback::PreservesRgba8Words,
                 )?),
             )?,
             Model::Shutter {
@@ -1563,6 +1570,7 @@ pub fn build(
                 bytes_per_tick,
                 transfer_ticks,
                 nor,
+                capture,
             } => {
                 let bytes = assets
                     .get(&asset)
@@ -1621,6 +1629,15 @@ pub fn build(
                         .iter()
                         .map(|link| Arc::new(link.clone()) as Arc<dyn pl330::Source>),
                 );
+                if let Some(declared) = &capture {
+                    let (bank, port) = crate::capture::Channel2::new(declared)?;
+                    sources.push(port);
+                    devices.register(
+                        declared.base,
+                        crate::capture::Channel2::WINDOW,
+                        Box::new(bank),
+                    )?;
+                }
                 let engine = pl330::Pl330::new(
                     dma,
                     irq_routes,

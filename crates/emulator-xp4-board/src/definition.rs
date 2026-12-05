@@ -861,6 +861,12 @@ pub struct XppStorage {
     pub dma_irq_routes: Vec<u32>,
     pub dma_setup_ticks: u64,
     pub dma_bytes_per_tick: u64,
+    /// Declared endpoint for X-Pro2's peripheral-channel-2 data port: the bank
+    /// the driver polls and acknowledges plus the PL330 destination its DMA
+    /// program stores to. Absent keeps the page and the port unmapped, and a
+    /// boot that reaches either refuses.
+    #[serde(default)]
+    pub xpro2_channel2: Option<fujimod_emulator_xpp::capture::Options>,
     /// Interrupt line of the controller status.
     #[serde(default)]
     pub irq: Option<u32>,
