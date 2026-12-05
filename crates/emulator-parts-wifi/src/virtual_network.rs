@@ -110,6 +110,10 @@ pub struct AccessPoint {
     pub wpa2_passphrase: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ntp: Option<Ntp>,
+    /// A PC at `host` that registers the camera for PC AUTO SAVE and accepts
+    /// its imports.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pc: Option<crate::pc::PcOptions>,
 }
 
 impl AccessPoint {
@@ -301,6 +305,10 @@ pub struct Network {
     polls: u64,
     dns_questions: u64,
     ntp_requests: u64,
+    pc: crate::pc::Pc,
+    /// The station's latest IPv4 packets: protocol, destination and, for
+    /// TCP and UDP, ports and TCP flags.
+    recent: std::collections::VecDeque<String>,
 }
 
 impl Network {
@@ -313,6 +321,8 @@ impl Network {
             "polls": self.polls,
             "dns_questions": self.dns_questions,
             "ntp_requests": self.ntp_requests,
+            "pc": self.pc.fingerprint(),
+            "recent": self.recent,
         })
     }
 
@@ -334,7 +344,20 @@ impl Network {
             self.guest_mac = Some(source.0);
         }
         match ethernet.ethertype() {
-            smoltcp::wire::EthernetProtocol::Arp => self.receive_arp(ap, ethernet.payload()),
+            smoltcp::wire::EthernetProtocol::Arp => {
+                let arp = ethernet.payload();
+                if arp.len() >= 28 {
+                    if self.recent.len() == RECENT_PACKETS {
+                        self.recent.pop_front();
+                    }
+                    let [a, b, c, d] = [arp[24], arp[25], arp[26], arp[27]];
+                    self.recent.push_back(format!(
+                        "arp {} {a}.{b}.{c}.{d}",
+                        u16::from_be_bytes([arp[6], arp[7]])
+                    ));
+                }
+                self.receive_arp(ap, arp)
+            }
             smoltcp::wire::EthernetProtocol::Ipv4 => {
                 self.receive_ipv4(ap, ethernet.payload(), now_ms)
             }
@@ -345,7 +368,10 @@ impl Network {
     /// Poll host-side TCP streams and produce any newly available frames.
     pub fn poll(&mut self, ap: &AccessPoint, now_ms: u64) -> Vec<Vec<u8>> {
         self.polls = self.polls.saturating_add(1);
-        let mut frames = Vec::new();
+        let mut frames = match &ap.pc {
+            Some(pc) => self.pc.poll(pc, (pc.mac, ap.host), now_ms),
+            None => Vec::new(),
+        };
         let guest_mac = self.guest_mac.unwrap_or([0xff; 6]);
         let mut index = 0;
         while index < self.connections.len() {
@@ -367,11 +393,11 @@ impl Network {
 
     /// Whether a host TCP connection is still relaying data.
     pub fn has_connections(&self) -> bool {
-        !self.connections.is_empty()
+        !self.connections.is_empty() || self.pc.waiting()
     }
 
     pub fn next_poll_ms(&self) -> Option<u64> {
-        (!self.connections.is_empty()).then_some(1)
+        self.has_connections().then_some(1)
     }
 
     fn receive_arp(&mut self, ap: &AccessPoint, payload: &[u8]) -> Vec<Vec<u8>> {
@@ -398,11 +424,16 @@ impl Network {
         reply[4] = 6;
         reply[5] = 4;
         reply[6..8].copy_from_slice(&2u16.to_be_bytes());
-        reply[8..14].copy_from_slice(&ap.bssid);
+        // The PC answers for the host address with its own hardware address.
+        let mac = match &ap.pc {
+            Some(pc) if target == ap.host => pc.mac,
+            _ => ap.bssid,
+        };
+        reply[8..14].copy_from_slice(&mac);
         reply[14..18].copy_from_slice(&target);
         reply[18..24].copy_from_slice(&sender_mac);
         reply[24..28].copy_from_slice(&payload[14..18]);
-        vec![ethernet_frame(&sender_mac, &ap.bssid, 0x0806, &reply)]
+        vec![ethernet_frame(&sender_mac, &mac, 0x0806, &reply)]
     }
 
     fn receive_ipv4(&mut self, ap: &AccessPoint, payload: &[u8], now_ms: u64) -> Vec<Vec<u8>> {
@@ -412,6 +443,11 @@ impl Network {
         let source = ip.src_addr().octets();
         let destination = ip.dst_addr().octets();
         let payload = ip.payload();
+        if self.recent.len() == RECENT_PACKETS {
+            self.recent.pop_front();
+        }
+        self.recent
+            .push_back(packet_summary(ip.next_header(), destination, payload));
         match ip.next_header() {
             IpProtocol::Udp => self.receive_udp(ap, source, destination, payload, now_ms),
             IpProtocol::Tcp => self.receive_tcp(ap, source, destination, payload, now_ms),
@@ -445,6 +481,15 @@ impl Network {
             && destination == ntp.address
         {
             return self.receive_ntp(ap, ntp, source, destination, source_port, payload, now_ms);
+        }
+        if let Some(options) = &ap.pc
+            && (destination_port == crate::pc::REGISTER_PORT
+                || destination_port == crate::pc::IMPORT_PORT)
+        {
+            let camera = (self.guest_mac.unwrap_or([0xff; 6]), source);
+            return self
+                .pc
+                .datagram(options, (options.mac, ap.host), camera, payload);
         }
         Vec::new()
     }
@@ -683,6 +728,16 @@ impl Network {
         let Ok(tcp) = TcpPacket::new_checked(payload) else {
             return Vec::new();
         };
+        if let Some(pc) = &ap.pc
+            && destination == ap.host
+            && let Some(frames) = self.pc.segment(
+                (pc.mac, ap.host),
+                (self.guest_mac.unwrap_or([0xff; 6]), source),
+                &tcp,
+            )
+        {
+            return frames;
+        }
         if destination != ap.host || tcp.dst_port() != ap.host_port || ap.local_port == 0 {
             return Vec::new();
         }
@@ -1020,7 +1075,7 @@ fn poll_connection(
     false
 }
 
-fn ipv4(address: [u8; 4]) -> IpAddress {
+pub(crate) fn ipv4(address: [u8; 4]) -> IpAddress {
     IpAddress::Ipv4(Ipv4Address::new(
         address[0], address[1], address[2], address[3],
     ))
@@ -1080,7 +1135,40 @@ fn ntp_timestamp(seconds: u64, milliseconds: u32) -> [u8; 8] {
     value.to_be_bytes()
 }
 
-fn ethernet_frame(
+/// IPv4 packets from the station the network keeps as summaries.
+const RECENT_PACKETS: usize = 16;
+
+/// A packet's protocol, destination, ports and TCP flags.
+fn packet_summary(protocol: IpProtocol, destination: [u8; 4], payload: &[u8]) -> String {
+    let [a, b, c, d] = destination;
+    match protocol {
+        IpProtocol::Tcp => match TcpPacket::new_checked(payload) {
+            Ok(tcp) => format!(
+                "tcp {a}.{b}.{c}.{d}:{} from {}{}{}{}{} {}B",
+                tcp.dst_port(),
+                tcp.src_port(),
+                if tcp.syn() { " SYN" } else { "" },
+                if tcp.ack() { " ACK" } else { "" },
+                if tcp.fin() { " FIN" } else { "" },
+                if tcp.rst() { " RST" } else { "" },
+                tcp.payload().len()
+            ),
+            Err(_) => format!("tcp {a}.{b}.{c}.{d} malformed"),
+        },
+        IpProtocol::Udp => match UdpPacket::new_checked(payload) {
+            Ok(udp) => format!(
+                "udp {a}.{b}.{c}.{d}:{} from {} {}B",
+                udp.dst_port(),
+                udp.src_port(),
+                udp.payload().len()
+            ),
+            Err(_) => format!("udp {a}.{b}.{c}.{d} malformed"),
+        },
+        other => format!("{other} {a}.{b}.{c}.{d}"),
+    }
+}
+
+pub(crate) fn ethernet_frame(
     destination: &[u8; 6],
     source: &[u8; 6],
     ethertype: u16,
@@ -1094,7 +1182,7 @@ fn ethernet_frame(
     frame
 }
 
-fn ipv4_frame(
+pub(crate) fn ipv4_frame(
     source_mac: &[u8; 6],
     destination_mac: [u8; 6],
     source: [u8; 4],
@@ -1125,7 +1213,7 @@ fn ipv4_frame(
     ethernet_frame(&destination_mac, source_mac, 0x0800, &ip)
 }
 
-fn udp_frame(
+pub(crate) fn udp_frame(
     destination_mac: &[u8; 6],
     source_mac: &[u8; 6],
     source: [u8; 4],
@@ -1224,6 +1312,7 @@ mod tests {
             local_port: 8080,
             wpa2_passphrase: None,
             ntp: None,
+            pc: None,
         }
     }
 
@@ -1496,6 +1585,71 @@ mod tests {
             packet.fill_checksum();
         }
         ethernet_frame(&[2, 0, 0, 0, 0, 1], &[2, 0, 0, 0, 0, 2], 0x0800, &ip)
+    }
+
+    #[test]
+    fn pc_answers_discover_with_notify_and_register_with_its_folder() {
+        let pc_mac = [2, 0x50, 0x43, 0, 0, 2];
+        let mut ap = ap();
+        ap.pc = Some(crate::pc::PcOptions {
+            name: "FUJIMOD-PC".into(),
+            mac: pc_mac,
+            bridge: Vec::new(),
+        });
+        let mut network = Network::default();
+        // X100T 1.11's DISCOVER for registration, as a real camera sends it.
+        let discover = b"DISCOVER * HTTP/1.1\r\nMX:3\r\nHOST:192.168.4.255:$\r\nDSCADDR:192.168.4.100\r\nSERVICE:PCAUTOSAVE/1.0\r\n";
+        let datagram = udp_frame(
+            &[0xff; 6],
+            &[2, 0, 0, 0, 0, 2],
+            [192, 168, 4, 100],
+            [192, 168, 4, 255],
+            52491,
+            51542,
+            discover,
+        );
+        assert!(
+            network.receive(&ap, &datagram, 0).is_empty(),
+            "the PC answers later"
+        );
+        assert!(network.has_connections());
+        assert!(network.poll(&ap, 0).is_empty());
+        assert!(network.poll(&ap, 99).is_empty());
+        let syn = network.poll(&ap, 100);
+        assert_eq!(syn.len(), 1);
+        assert_eq!(&syn[0][..6], &[2, 0, 0, 0, 0, 2], "to the camera");
+        assert_eq!(&syn[0][6..12], &pc_mac, "from the PC's own address");
+        let ip = Ipv4Packet::new_checked(&syn[0][14..]).unwrap();
+        let tcp = TcpPacket::new_checked(ip.payload()).unwrap();
+        assert!(tcp.syn() && !tcp.ack());
+        assert_eq!(tcp.dst_port(), 51540);
+
+        // The camera's REGISTER to the PC's 51542.
+        let syn_ack = network.receive(
+            &ap,
+            &tcp_packet(9432, 51542, 1000, 0, (true, false, false, false), &[]),
+            200,
+        );
+        assert_eq!(syn_ack.len(), 1);
+        let request = b"REGISTER * HTTP/1.1\r\nHOST:203.0.113.10:51542\r\nDSCNAME:FUJIFILM-X100T\r\nDSCMODEL:X100T\r\n";
+        let replies = network.receive(
+            &ap,
+            &tcp_packet(9432, 51542, 1001, 0, (false, true, false, false), request),
+            300,
+        );
+        assert_eq!(replies.len(), 3, "ACK, the answer and FIN");
+        let ip = Ipv4Packet::new_checked(&replies[1][14..]).unwrap();
+        let answer = TcpPacket::new_checked(ip.payload()).unwrap();
+        assert_eq!(
+            answer.payload(),
+            b"HTTP/1.1 200 OK\r\nFOLDER: guest\r\nServiceName: PCAUTOSAVE/1.0\r\n"
+        );
+        let ip = Ipv4Packet::new_checked(&replies[2][14..]).unwrap();
+        assert!(TcpPacket::new_checked(ip.payload()).unwrap().fin());
+        assert_eq!(
+            network.fingerprint()["pc"]["requests"],
+            serde_json::json!(["REGISTER * HTTP/1.1"])
+        );
     }
 
     #[test]

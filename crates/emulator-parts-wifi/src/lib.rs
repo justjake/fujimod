@@ -1,6 +1,9 @@
 //! One-function SDIO module with enumeration, ROM download and MT5931 HIF.
 //! Device behavior consumes only SDIO transactions.
 pub mod mt5931;
+pub mod pc;
+pub mod phone;
+pub mod phone_tcp;
 pub mod sdhci;
 pub mod virtual_network;
 pub mod wpa2;

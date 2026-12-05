@@ -107,6 +107,9 @@ pub struct Options {
     /// One virtual access point for the MT5931 endpoint, as its serialized
     /// device option. Absence leaves the endpoint without an RF peer.
     pub access_point: Option<Value>,
+    /// A virtual phone that joins the access point the camera serves, as
+    /// its serialized MT5931 option. Absence leaves no phone.
+    pub phone: Option<Value>,
     /// Explicit 20-byte MT5931 capability fixture for a run that exercises
     /// stock Wi-Fi initialization. Absence refuses the capability query.
     pub capability_reply: Option<[u8; 20]>,
@@ -1099,6 +1102,7 @@ pub fn open_request(
                     camera: request.camera,
                     access_point: None,
                     capability_reply: None,
+                    phone: None,
                     sd_card_transfer_ticks: request.sd_card_transfer_ticks,
                     card_layout: request.card_layout.clone(),
                     card_initialization_fault: request.card_initialization_fault.clone(),
@@ -1327,8 +1331,8 @@ fn open_exr2(
     mode: Mode,
 ) -> Result<Session, String> {
     let mut prepared = prepared(resolved)?;
-    if options.access_point.is_some() || options.capability_reply.is_some() {
-        prepared.set_mt5931(options.access_point, options.capability_reply)?;
+    if options.access_point.is_some() || options.capability_reply.is_some() || options.phone.is_some() {
+        prepared.set_mt5931(options.access_point, options.capability_reply, options.phone)?;
     }
     if let Some(ticks) = options.sd_card_transfer_ticks {
         prepared.set_sd_card_transfer_ticks(ticks)?;
@@ -1447,6 +1451,7 @@ impl Prepared {
         &mut self,
         access_point: Option<Value>,
         capability_reply: Option<[u8; 20]>,
+        phone: Option<Value>,
     ) -> Result<(), String> {
         let nodes = self
             .devices_value
@@ -1472,6 +1477,9 @@ impl Prepared {
         }
         if let Some(capability_reply) = capability_reply {
             mt5931.insert("capability_reply".into(), json!(capability_reply));
+        }
+        if let Some(phone) = phone {
+            mt5931.insert("phone".into(), phone);
         }
         Ok(())
     }
