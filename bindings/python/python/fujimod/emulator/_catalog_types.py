@@ -935,6 +935,9 @@ class BlockDeviceVariant8(TypedDict, total=False):
     command_ticks: Required[int]
     model: Required[Literal["sensor_command"]]
     reset_ticks: NotRequired[int | None]
+    unit_irq: NotRequired[int | None]
+    unit_reset_ticks: NotRequired[int | None]
+    unit_sequence_ticks: NotRequired[int | None]
 
 
 class BlockDeviceVariant80(TypedDict, total=False):
@@ -1171,6 +1174,7 @@ class BodyHardware(TypedDict, total=False):
     bus_byte_times: NotRequired[list[RunBusByteTime]]
     bus_drain: NotRequired[list[BusDrain]]
     card_slots: NotRequired[list[CardSlotWiring]]
+    frame_end_stop_blocks: NotRequired[list[str]]
     gpio_feedback: NotRequired[list[GpioFeedback]]
     idle_status_blocks: NotRequired[list[str]]
     inputs: NotRequired[RunInputs | None]
