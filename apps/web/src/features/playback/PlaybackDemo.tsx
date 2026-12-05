@@ -49,9 +49,7 @@ import {
   type ExitPromptAction,
 } from './editor-bridge';
 import { CameraBack, type Binding } from '../../design/camera-back';
-import * as x70 from '../../../devices/x70';
-import x70Controls from '../../../../../catalog/bodies/x70/controls.json';
-import type { PhysicalControls } from 'fujimod';
+import type { ControlNode } from '@fujimod/emulator-ui/ui/layout';
 import { PlaybackEngine } from './engine';
 import { followTour, hintSlotKey, TOUR_STEPS, type TourStepId } from './tour';
 import {
@@ -190,24 +188,97 @@ const ORDER_OPTIONS: readonly { readonly v: OrderMode; readonly label: string }[
   { v: 'TOP', label: 'Top' },
 ];
 
-/** The X70's back, and what each of its controls sends here. The front dial
- * and AF-L have no key on the back; the legend and keyboard reach them. */
-const BACK = x70.panel.layout.filter((node) => node.className === 'back');
+const key = (id: string, face: string[]): ControlNode => ({
+  kind: 'control',
+  id,
+  variant: 'key',
+  face,
+});
+
+/** Every control playback answers: both dials, AF-L and AE-L, Q and Fn, the
+ * pad, PLAY, ERASE and DISP/BACK. */
+const BACK: readonly ControlNode[] = [
+  {
+    kind: 'grid',
+    className: 'back',
+    children: [
+      {
+        kind: 'column',
+        className: 'dials',
+        children: [
+          {
+            kind: 'command',
+            caption: 'FRONT DIAL',
+            bindings: { left: 'front_dial.decrease', right: 'front_dial.increase' },
+          },
+          {
+            kind: 'row',
+            className: 'pair',
+            children: [key('af_lock', ['AF-L']), key('ae_lock', ['AE-L'])],
+          },
+          {
+            kind: 'row',
+            className: 'pair',
+            children: [key('q', ['Q']), key('fn', ['Fn'])],
+          },
+          {
+            kind: 'row',
+            className: 'pair',
+            children: [
+              { kind: 'control', id: 'play', variant: 'key', icon: 'playback' },
+              { kind: 'control', id: 'erase', variant: 'key', icon: 'delete' },
+            ],
+          },
+        ],
+      },
+      {
+        kind: 'column',
+        className: 'pad',
+        children: [
+          {
+            kind: 'command',
+            caption: 'REAR DIAL',
+            bindings: {
+              left: 'rear_dial.decrease',
+              center: 'rear_dial.press',
+              right: 'rear_dial.increase',
+            },
+          },
+          {
+            kind: 'dpad',
+            face: ['MENU', 'OK'],
+            bindings: {
+              up: 'selector.up',
+              down: 'selector.down',
+              left: 'selector.left',
+              right: 'selector.right',
+              center: 'menu_ok',
+            },
+          },
+          key('disp_back', ['DISP', 'BACK']),
+        ],
+      },
+    ],
+  },
+];
 const BINDINGS: Readonly<Record<string, Binding<KeyCode>>> = {
+  'front_dial.decrease': { key: 'fl' },
+  'front_dial.increase': { key: 'fr' },
+  'rear_dial.decrease': { key: 'rl' },
+  'rear_dial.increase': { key: 'rr' },
+  'rear_dial.press': { key: 'rp' },
   'selector.up': { key: 'up' },
   'selector.down': { key: 'down' },
   'selector.left': { key: 'left' },
   'selector.right': { key: 'right' },
-  menu_ok_button: { key: 'ok' },
-  'command_control.decrease': { key: 'rl' },
-  'command_control.increase': { key: 'rr' },
-  'command_control.press': { key: 'rp' },
-  disp_back_button: { key: 'back' },
-  playback_button: { key: 'play' },
-  delete_button: { key: 'erase', hold: 'eraseLong' },
-  quick_menu_button: { key: 'q', hold: 'qLong' },
-  af_ae_lock_button: { key: 'ael' },
-  wifi_button: { key: 'fn' },
+  menu_ok: { key: 'ok' },
+  af_lock: { key: 'afl' },
+  ae_lock: { key: 'ael' },
+  q: { key: 'q', hold: 'qLong' },
+  fn: { key: 'fn' },
+  play: { key: 'play' },
+  erase: { key: 'erase', hold: 'eraseLong' },
+  disp_back: { key: 'back' },
 };
 
 export function PlaybackDemo() {
@@ -1575,7 +1646,6 @@ export function PlaybackDemo() {
         <div class="pb-back" role="group" aria-label="Camera controls">
           <CameraBack
             layout={BACK}
-            controls={x70Controls as PhysicalControls}
             bindings={BINDINGS}
             mark={(k) => ctlClass('', k) || undefined}
             send={sendBackKey}
