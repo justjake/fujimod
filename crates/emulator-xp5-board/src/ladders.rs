@@ -236,7 +236,8 @@ pub struct Options {
     pub fn_dial: Option<QuadratureDial>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub gpio_keys: Vec<GpioKey>,
-    /// Holding the first key also closes the second key's contact on another wire.
+    /// Holding the first key also closes the second key's contact on another wire: a rung on
+    /// another ladder, or a GPIO key's pad.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub coupled_contacts: Vec<(Key, Key)>,
 }
@@ -428,7 +429,14 @@ impl Options {
                     .find(|ladder| ladder.rungs.iter().any(|rung| rung.key == key))
                     .map(|ladder| ladder.wire)
             };
-            if !matches!((wire(key), wire(contact)), (Some(a), Some(b)) if a != b)
+            // The contact is a rung on another ladder wire, or a GPIO key's pad.
+            let contact_on_gpio = self.gpio_keys.iter().any(|gpio| gpio.key == contact);
+            let distinct = match (wire(key), wire(contact)) {
+                (Some(a), Some(b)) => a != b && !contact_on_gpio,
+                (Some(_), None) => contact_on_gpio,
+                _ => false,
+            };
+            if !distinct
                 || !links.insert((key, contact))
                 || self
                     .coupled_contacts
