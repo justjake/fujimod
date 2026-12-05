@@ -22,6 +22,7 @@ use image::{File, Packaging, Plan, Result, require};
 use serde::{Deserialize, Serialize};
 pub use xp4::{ColdStart, FileApi, SdCardRead, Setup, sd_card_fast_read::PackedStage};
 pub use xp5::handoff_result as xp5_handoff_result;
+pub use xp5::use_speed_loader;
 pub use xp5::{
     Board as SdBoard, CardLoader as Xp5CardLoader, CodeProof as Xp5CodeProof,
     ExtensionAlignment as Xp5ExtensionAlignment, Flash as Xp5Flash,
