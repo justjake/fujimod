@@ -659,16 +659,52 @@ mod tests {
         assert_eq!(h.images[3].sequence, 3);
         assert_eq!(h.images[3].rgba, h.images[0].rgba);
     }
+    /// Run the LCDC to the end of its next capture phase; any refusal.
+    fn next_capture(d: &mut Lcdc, h: &mut Clock) -> Option<String> {
+        loop {
+            let capturing = d.state.phase == 1;
+            h.now = d.next_deadline(h.now).expect("a running output");
+            let mut cx = Cx::new(h, 0, 0, 0);
+            d.advance(&mut cx);
+            if let Some(refusal) = cx.take_refusal() {
+                return Some(refusal);
+            }
+            if capturing {
+                return None;
+            }
+        }
+    }
+    /// Registers that do not decode keep the last image for `TORN_LIMIT`
+    /// captures (a torn update) and refuse at the next; none publishes.
+    fn refusal_after_torn_captures(d: &mut Lcdc, h: &mut Clock) -> String {
+        let images = h.images.len();
+        for capture in 0..TORN_LIMIT {
+            assert_eq!(next_capture(d, h), None, "capture {capture}");
+        }
+        let refusal = next_capture(d, h).expect("a persistent decode error refuses");
+        assert_eq!(h.images.len(), images);
+        refusal
+    }
+    #[test]
+    fn a_torn_update_keeps_the_last_image_and_a_completed_one_resumes() {
+        let (mut d, mut h) = picture();
+        assert_eq!(next_capture(&mut d, &mut h), None);
+        assert_eq!(h.images.len(), 1);
+        write(&mut d, &mut h, 0, 0x50, 0x20002);
+        assert_eq!(next_capture(&mut d, &mut h), None);
+        assert_eq!(h.images.len(), 1);
+        write(&mut d, &mut h, 0, 0x50, 0x10002);
+        assert_eq!(next_capture(&mut d, &mut h), None);
+        assert_eq!(h.images.len(), 2);
+        assert_eq!(d.torn, 0);
+    }
     #[test]
     fn unknown_layers_and_picture_modes_refuse() {
         for (offset, value) in [(0x50, 0x20002), (0x4c, 32), (8, 0x12000), (0x54, 0)] {
             let (mut d, mut h) = picture();
             write(&mut d, &mut h, 0, offset, value);
-            h.now = 80;
-            let mut cx = Cx::new(&mut h, 0, 0, 0);
-            d.advance(&mut cx);
-            assert!(cx.refusal().is_some(), "offset {offset:x}");
-            assert!(h.images.is_empty());
+            refusal_after_torn_captures(&mut d, &mut h);
+            assert!(h.images.is_empty(), "offset {offset:x}");
         }
     }
     #[test]
@@ -714,10 +750,7 @@ mod tests {
         assert_eq!(d.next_deadline(h.now), Some(192));
         // An unsupported packing bit must fail without publishing an image.
         write(&mut d, &mut h, 0, 0x16c, 0x10002);
-        h.now = 240;
-        let mut cx = Cx::new(&mut h, 0, 0, 0);
-        d.advance(&mut cx);
-        assert!(cx.refusal().unwrap().contains("packing"));
+        assert!(refusal_after_torn_captures(&mut d, &mut h).contains("packing"));
         assert_eq!(h.images.len(), 2);
     }
     /// The picture fixture with a white 2x1 overlay at x 2, y 1 enabled.
@@ -746,9 +779,7 @@ mod tests {
     #[test]
     fn overlay_plane_composes_below_the_picture_and_refuses_undeclared() {
         let (mut d, mut h) = overlay(false);
-        let mut cx = Cx::new(&mut h, 0, 0, 0);
-        d.advance(&mut cx);
-        assert!(cx.refusal().unwrap().contains("overlay"));
+        assert!(refusal_after_torn_captures(&mut d, &mut h).contains("overlay"));
         assert!(h.images.is_empty());
         let (mut d, mut h) = overlay(true);
         d.advance(&mut Cx::new(&mut h, 0, 0, 0));

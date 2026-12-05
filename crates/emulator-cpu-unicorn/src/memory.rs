@@ -192,8 +192,10 @@ impl SharedMemory {
             .lock()
             .map_err(|_| "exclusive monitors poisoned")
             .map(|mut monitors| {
-                // Unit tests here exercise the page watches.
-                monitors.set_value_checked(exclusive::exclusive_cas() && !cfg!(test));
+                // Parallel windows check store-conditionals by value,
+                // QEMU-style (ABA passes); unit tests here exercise the
+                // page watches instead.
+                monitors.set_value_checked(!cfg!(test));
                 monitors.begin_write_watch_window()
             })?;
         let State {

@@ -1620,6 +1620,8 @@ mod tests {
         /// Report encodings that only one engine retires.
         one_sided: bool,
         limit: usize,
+        /// Print each instruction word before it runs.
+        trace: bool,
     }
 
     struct Outcome {
@@ -1640,6 +1642,7 @@ mod tests {
                 fpsr: false,
                 one_sided: false,
                 limit: 400,
+                trace: false,
             }
         }
     }
@@ -1666,41 +1669,15 @@ mod tests {
         assert!(outcome.mismatches.is_empty(), "{:#?}", outcome.mismatches);
     }
 
-    /// Explores further: A64_DIFF_SEED, A64_DIFF_COUNT, A64_DIFF_LOADS=1 (the
-    /// load and store draw), A64_DIFF_WORDS (a file of hex words, first
-    /// column) with A64_DIFF_REPEAT, A64_DIFF_MEMORY=1, A64_DIFF_FPSR=1 and
-    /// A64_DIFF_LIMIT. Reports one-sided retirement too.
+    /// Explores further than the tests above and reports one-sided
+    /// retirement too. To explore, edit the options here: the seed, count and
+    /// draw, `words` to replay with `repeat`, `memory`, `fpsr`, `limit` and
+    /// `trace`.
     #[test]
     #[ignore = "exploration"]
     fn simd_and_fp_instructions_match_unicorn() {
-        fn var<T: std::str::FromStr>(name: &str) -> Option<T> {
-            std::env::var(name).ok().and_then(|s| s.parse().ok())
-        }
-        let draw = if var::<u8>("A64_DIFF_LOADS") == Some(1) {
-            Draw::LoadsAndStores
-        } else {
-            Draw::DataProcessing
-        };
-        let mut options = Differential::new(
-            var("A64_DIFF_SEED").unwrap_or(0x9e37_79b9_7f4a_7c15),
-            var("A64_DIFF_COUNT").unwrap_or(20_000),
-            draw,
-        );
-        options.words = std::env::var("A64_DIFF_WORDS")
-            .map(|path| {
-                std::fs::read_to_string(path)
-                    .unwrap()
-                    .lines()
-                    .filter_map(|line| line.split_whitespace().next())
-                    .filter_map(|word| u32::from_str_radix(word, 16).ok())
-                    .collect()
-            })
-            .unwrap_or_default();
-        options.repeat = var("A64_DIFF_REPEAT").unwrap_or(1);
-        options.memory |= var::<u8>("A64_DIFF_MEMORY") == Some(1);
-        options.fpsr = var::<u8>("A64_DIFF_FPSR") == Some(1);
+        let mut options = Differential::new(0x9e37_79b9_7f4a_7c15, 20_000, Draw::DataProcessing);
         options.one_sided = true;
-        options.limit = var("A64_DIFF_LIMIT").unwrap_or(400);
         let outcome = differential(&options);
         eprintln!(
             "executed {}, one-sided {}",
@@ -1895,7 +1872,7 @@ mod tests {
                 cpu.write_register(Register::Pc, &address.to_le_bytes())
                     .unwrap();
             }
-            if std::env::var_os("A64_DIFF_TRACE").is_some() {
+            if options.trace {
                 eprintln!("run {word:#010x}");
             }
             let dyn_exit = core.run(Run {
