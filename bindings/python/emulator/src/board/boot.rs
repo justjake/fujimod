@@ -75,8 +75,9 @@ fn declared_power_on_ram_fill(definition: &serde_json::Value) -> Option<u8> {
 #[pymethods]
 impl Board {
     #[staticmethod]
-    #[pyo3(signature=(*, configuration_id, update, boot_rom=None, card_image=None, card_files=Vec::new(), second_card_image=None, second_card_files=Vec::new(), scene=None, overlays=Vec::new(), nand=None, settings=None, clock_seconds_2000=None, preferred_languages=Vec::new(), camera=None, access_point=None, phone=None, capability_reply=None, camera_settings=std::collections::BTreeMap::new(), flash_seeds=Vec::new(), engine=None, cpu_backend=None, execution_policy=None, unicorn_workers=None, poll_loops=None, manifest=None, application_plan=None, discovery=false, quantum=None, instruction_rate=None))]
+    #[pyo3(signature=(*, configuration_id, update, boot_rom=None, card_image=None, card_files=Vec::new(), second_card_image=None, second_card_files=Vec::new(), scene=None, overlays=Vec::new(), nand=None, settings=None, clock_seconds_2000=None, preferred_languages=Vec::new(), camera=None, access_point=None, phone=None, capability_reply=None, camera_settings=std::collections::BTreeMap::new(), flash_seeds=Vec::new(), engine=None, cpu_backend=None, execution_policy=None, unicorn_workers=None, poll_loops=None, handover=false, handover_cache=None, handover_cache_max=None, manifest=None, application_plan=None, discovery=false, quantum=None, instruction_rate=None))]
     fn from_inputs(
+        py: Python<'_>,
         configuration_id: String,
         update: PathBuf,
         boot_rom: Option<PathBuf>,
@@ -101,6 +102,9 @@ impl Board {
         execution_policy: Option<&str>,
         unicorn_workers: Option<bool>,
         poll_loops: Option<bool>,
+        handover: bool,
+        handover_cache: Option<PathBuf>,
+        handover_cache_max: Option<u64>,
         manifest: Option<PathBuf>,
         application_plan: Option<PathBuf>,
         discovery: bool,
@@ -111,6 +115,33 @@ impl Board {
             .map(fujimod_emulator_cpu::ExecutionPolicy::parse)
             .transpose()
             .map_err(error)?;
+        if handover_cache_max.is_some() && handover_cache.is_none() {
+            return Err(error("handover_cache_max requires handover_cache".into()));
+        }
+        let handover_cache = match handover_cache {
+            Some(directory) => {
+                if !handover {
+                    return Err(error("handover_cache requires handover=True".into()));
+                }
+                let max_bytes = handover_cache_max.unwrap_or(4 << 30);
+                if max_bytes == 0 || directory.as_os_str().is_empty() {
+                    return Err(error(
+                        "handover cache requires a directory and positive size bound".into(),
+                    ));
+                }
+                // The extension, not the interpreter executable, identifies this build.
+                let native_module = py
+                    .import("fujimod._native")?
+                    .getattr("__file__")?
+                    .extract()?;
+                Some(fujimod_python_base::boot::HandoverCache {
+                    directory,
+                    max_bytes,
+                    native_module,
+                })
+            }
+            None => None,
+        };
         let opened = boot()?
             .open(Inputs {
                 configuration_id,
@@ -137,6 +168,8 @@ impl Board {
                 execution_policy,
                 unicorn_workers,
                 poll_loops,
+                handover,
+                handover_cache,
                 manifest,
                 application_plan,
                 discovery,
