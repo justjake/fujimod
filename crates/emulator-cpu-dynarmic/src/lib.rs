@@ -482,27 +482,17 @@ struct FastReadHit {
     reads: Box<[FastMmioRead]>,
 }
 
-/// A window worker at WFE takes a latched event, polling up to
-/// `XP4_WFE_SPIN_US` (default 20; 60 once missed a shutter press) for one before it leaves to the owner.
+/// How long a window worker at WFE polls for a latched event before it
+/// leaves to the owner. 60 µs once missed a shutter press.
+const WFE_SPIN: std::time::Duration = std::time::Duration::from_micros(20);
+
+/// A window worker at WFE takes a latched event, polling up to `WFE_SPIN`
+/// for one before it leaves to the owner.
 fn wfe_consume(events: &events::WindowEvents, core: usize) -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if !*ON.get_or_init(|| std::env::var("XP4_WFE_CONSUME").map_or(true, |v| v != "0")) {
-        return false;
-    }
     if events.try_consume(core) {
         return true;
     }
-    static SPIN: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
-    let spin = *SPIN.get_or_init(|| {
-        std::env::var("XP4_WFE_SPIN_US")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(20)
-    });
-    if spin == 0 {
-        return false;
-    }
-    let until = std::time::Instant::now() + std::time::Duration::from_micros(spin);
+    let until = std::time::Instant::now() + WFE_SPIN;
     loop {
         for _ in 0..64 {
             if events.try_consume(core) {

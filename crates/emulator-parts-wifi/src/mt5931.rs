@@ -2,9 +2,9 @@
 //! Protocol references are in README.md. The endpoint has no RF peers unless
 //! an access point is configured, and it consumes only register and FIFO
 //! transactions.
-use crate::phone::{Phone, PhoneOptions};
-use crate::virtual_network::{AccessPoint, Network};
 use crate::wpa2::{self, Authenticator, Phase};
+use fujimod_emulator_parts_wifi_network::phone::{Phone, PhoneOptions};
+use fujimod_emulator_parts_wifi_network::virtual_network::{AccessPoint, Network};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 
@@ -477,7 +477,7 @@ impl Endpoint {
     /// transmitter address of a management frame, the Ethernet source of a
     /// data frame.
     fn sender_record(&self, kind: u8, frame: &[u8]) -> u8 {
-        let sender = if kind == crate::phone::DATA {
+        let sender = if kind == fujimod_emulator_parts_wifi_network::phone::DATA {
             6..12
         } else {
             10..16
@@ -1249,10 +1249,50 @@ fn beacon(access_point: &AccessPoint, destination: [u8; 6], control: u16) -> Vec
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fujimod_emulator_parts_wifi_network::{phone_tcp, virtual_network};
     use smoltcp::wire::{
         DhcpMessageType, DhcpPacket, DhcpRepr, EthernetAddress, IpProtocol, Ipv4Address,
         Ipv4Packet, TcpPacket, TcpSeqNumber, UdpPacket,
     };
+
+    /// The DHCP discover a station with this address broadcasts.
+    fn dhcp_discover(mac: [u8; 6]) -> Vec<u8> {
+        let repr = DhcpRepr {
+            message_type: DhcpMessageType::Discover,
+            transaction_id: 0x12345678,
+            secs: 0,
+            client_hardware_address: EthernetAddress(mac),
+            client_ip: Ipv4Address::UNSPECIFIED,
+            your_ip: Ipv4Address::UNSPECIFIED,
+            server_ip: Ipv4Address::UNSPECIFIED,
+            router: None,
+            subnet_mask: None,
+            relay_agent_ip: Ipv4Address::UNSPECIFIED,
+            broadcast: true,
+            requested_ip: None,
+            client_identifier: None,
+            server_identifier: None,
+            parameter_request_list: None,
+            dns_servers: None,
+            max_size: None,
+            lease_duration: None,
+            renew_duration: None,
+            rebind_duration: None,
+            additional_options: &[],
+        };
+        let mut payload = vec![0u8; repr.buffer_len()];
+        let mut packet = DhcpPacket::new_unchecked(&mut payload[..]);
+        repr.emit(&mut packet).unwrap();
+        virtual_network::udp_frame(
+            &[255; 6],
+            &mac,
+            [0; 4],
+            [255, 255, 255, 255],
+            68,
+            67,
+            &payload,
+        )
+    }
 
     fn access_point() -> AccessPoint {
         AccessPoint {
@@ -1521,7 +1561,7 @@ mod tests {
         let mut payload = vec![0u8; repr.buffer_len()];
         repr.emit(&mut DhcpPacket::new_unchecked(&mut payload[..]))
             .unwrap();
-        crate::virtual_network::udp_frame(
+        virtual_network::udp_frame(
             &[0xff; 6],
             &HOSTED,
             [192, 168, 0, 1],
@@ -1584,7 +1624,7 @@ mod tests {
         arp.extend_from_slice(&[192, 168, 106, 2]);
         transmit_hosted(
             &mut e,
-            &crate::virtual_network::ethernet_frame(&[0xff; 6], &HOSTED, 0x0806, &arp),
+            &virtual_network::ethernet_frame(&[0xff; 6], &HOSTED, 0x0806, &arp),
         );
         let (_, _, reply) = phone_frame(&mut e, &mut now);
         assert_eq!(&reply[..6], &HOSTED);
@@ -1618,12 +1658,9 @@ mod tests {
             tcp.set_rst(rst);
             tcp.set_window_len(8192);
             tcp.payload_mut().copy_from_slice(data);
-            tcp.fill_checksum(
-                &crate::virtual_network::ipv4(host),
-                &crate::virtual_network::ipv4(phone),
-            );
+            tcp.fill_checksum(&virtual_network::ipv4(host), &virtual_network::ipv4(phone));
         }
-        crate::virtual_network::ipv4_frame(&HOSTED, PHONE, host, phone, IpProtocol::Tcp, &payload)
+        virtual_network::ipv4_frame(&HOSTED, PHONE, host, phone, IpProtocol::Tcp, &payload)
     }
 
     /// The TCP segment in a frame from the phone: flags, sequence, ack, data.
@@ -1646,7 +1683,7 @@ mod tests {
         let mut options = options();
         options.phone = Some(PhoneOptions {
             address: PHONE,
-            tcp: Some(crate::phone_tcp::TcpOptions {
+            tcp: Some(phone_tcp::TcpOptions {
                 port: 55740,
                 send: send.to_vec(),
             }),
@@ -1744,7 +1781,7 @@ mod tests {
         options.phone = Some(PhoneOptions {
             address: PHONE,
             tcp: None,
-            bridge: vec![crate::phone_tcp::BridgeOptions {
+            bridge: vec![phone_tcp::BridgeOptions {
                 host_port: port,
                 camera_port: 55740,
             }],
@@ -1998,7 +2035,7 @@ mod tests {
         assert!(e.station.associated);
         assert_eq!(read_rx1(&mut e)[4], EVENT_TX_DONE);
 
-        let dhcp = crate::virtual_network::test_dhcp_discover(station);
+        let dhcp = dhcp_discover(station);
         transmit(&mut e, 0, &dhcp);
         let reply = read_rx1(&mut e);
         assert_eq!(reply[2], 0);
@@ -2065,7 +2102,7 @@ mod tests {
         while !e.rx1.is_empty() {
             read_rx1(&mut e);
         }
-        let dhcp = crate::virtual_network::test_dhcp_discover(station);
+        let dhcp = dhcp_discover(station);
         transmit(&mut e, 0, &dhcp);
         assert!(e.rx1.iter().all(|packet| packet[4] == EVENT_TX_DONE));
         assert!(e.network.lease().is_none());

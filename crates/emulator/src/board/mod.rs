@@ -2334,13 +2334,14 @@ impl Board {
                     .saturating_add(width)
                     .min(until.unwrap_or(u64::MAX));
                 // Windows end at the next device event, but no sooner than
-                // MIN ticks (XP4_WINDOW_EVENT_END=MIN, default 20000; 0 keeps
-                // fixed widths), so interrupts are not held to a fixed
-                // window's end.
-                if let Some(min) = window_event_end()
-                    && let Some(event) = s.timeline.next_event()
-                {
-                    end = end.min(event.at.max(s.timeline.now().saturating_add(min)));
+                // WINDOW_EVENT_END_MIN ticks, so interrupts are not held to a
+                // fixed window's end.
+                if let Some(event) = s.timeline.next_event() {
+                    end = end.min(
+                        event
+                            .at
+                            .max(s.timeline.now().saturating_add(WINDOW_EVENT_END_MIN)),
+                    );
                 }
                 let native_time_scale = if end.saturating_sub(s.timeline.now()) > widths.standard {
                     widths.parked_native_time_scale
@@ -6609,17 +6610,6 @@ unsafe fn write(offset: u64, size: u32, value: u64, data: *mut c_void) {
     }
 }
 
-fn window_event_end() -> Option<u64> {
-    static MIN: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
-    *MIN.get_or_init(|| {
-        // Default 20000 ticks; XP4_WINDOW_EVENT_END=0 restores fixed widths.
-        match std::env::var("XP4_WINDOW_EVENT_END")
-            .ok()
-            .and_then(|v| v.parse().ok())
-        {
-            Some(0) => None,
-            Some(min) => Some(min),
-            None => Some(20_000),
-        }
-    })
-}
+/// The fewest ticks a parallel window runs before it ends at the next device
+/// event.
+const WINDOW_EVENT_END_MIN: u64 = 20_000;

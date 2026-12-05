@@ -2744,7 +2744,7 @@ dependencies = [
  "fujimod-emulator-exr2-plan",
  "fujimod-emulator-exr2-resources",
  "fujimod-emulator-parts-controls",
- "fujimod-emulator-parts-io",
+ "fujimod-emulator-parts-usb",
  "fujimod-workspace-hack",
  "serde",
  "serde_json",
@@ -3095,7 +3095,7 @@ dependencies = [
  "fujimod-emulator-ip-dmp",
  "fujimod-emulator-models",
  "fujimod-emulator-parts-controls",
- "fujimod-emulator-parts-io",
+ "fujimod-emulator-parts-usb",
  "fujimod-emulator-preparation",
  "fujimod-emulator-session",
  "fujimod-emulator-storage",
@@ -3154,14 +3154,10 @@ dependencies = [
 name = "fujimod-emulator-parts-io"
 version = "0.1.0"
 dependencies = [
- "ciborium",
  "fujimod-emulator-devices",
  "fujimod-workspace-hack",
  "serde",
- "serde-wasm-bindgen",
  "serde_json",
- "tsify",
- "wasm-bindgen",
 ]
 
 [[package]]
@@ -3191,6 +3187,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "fujimod-emulator-parts-usb"
+version = "0.1.0"
+dependencies = [
+ "ciborium",
+ "fujimod-emulator-devices",
+ "fujimod-workspace-hack",
+ "serde",
+ "serde-wasm-bindgen",
+ "serde_json",
+ "tsify",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "fujimod-emulator-parts-wifi"
 version = "0.1.0"
 dependencies = [
@@ -3198,12 +3208,24 @@ dependencies = [
  "ciborium",
  "fujimod-emulator-devices",
  "fujimod-emulator-ip",
+ "fujimod-emulator-parts-wifi-network",
  "fujimod-workspace-hack",
  "hmac 0.13.0",
  "pbkdf2",
  "serde",
  "serde_json",
  "sha1 0.11.0",
+ "smoltcp",
+]
+
+[[package]]
+name = "fujimod-emulator-parts-wifi-network"
+version = "0.1.0"
+dependencies = [
+ "fujimod-emulator-devices",
+ "fujimod-workspace-hack",
+ "serde",
+ "serde_json",
  "smoltcp",
 ]
 

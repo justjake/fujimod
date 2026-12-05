@@ -7,6 +7,9 @@ use std::sync::{
     atomic::{AtomicU8, AtomicU64, Ordering},
 };
 
+/// Rounds a contended [`SpinMutex::lock`] spins before it blocks.
+const LOCK_SPIN: u32 = 2000;
+
 /// Mutex for very short critical sections, contended by parallel-window
 /// workers: `parking_lot`'s adaptive lock spins briefly, yields, then parks, so
 /// it neither sleeps in the kernel at once (pthread) nor spins on a preempted
@@ -34,9 +37,9 @@ impl<T> SpinMutex<T> {
             return Ok(SpinGuard { guard });
         }
         // Hold times are a few hundred nanoseconds, so spin on the
-        // CPU for a while (XP4_LOCK_SPIN rounds) before parking_lot's own
+        // CPU for a while (LOCK_SPIN rounds) before parking_lot's own
         // short spin, OS yields and parking.
-        for _ in 0..lock_spin() {
+        for _ in 0..LOCK_SPIN {
             std::hint::spin_loop();
             if !self.inner.is_locked()
                 && let Some(guard) = self.inner.try_lock()
@@ -326,7 +329,7 @@ impl Monitors {
         requested
     }
 
-    /// Inside a window with XP4_EXCLUSIVE_CAS, a store-conditional succeeds
+    /// Inside a value-checked window, a store-conditional succeeds
     /// only if its reservation holds and memory still has the value the
     /// load-exclusive read (compare-and-swap; ABA passes). Plain stores then
     /// need no watch, so every page stays on the native store path.
@@ -689,21 +692,4 @@ mod spin_mutex_tests {
         }
         assert_eq!(*counter.lock().unwrap(), 400_000);
     }
-}
-
-/// Parallel windows check store-conditionals by value, QEMU-style
-/// (ABA passes); XP4_EXCLUSIVE_CAS=0 restores page write watches.
-pub fn exclusive_cas() -> bool {
-    static CAS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *CAS.get_or_init(|| std::env::var("XP4_EXCLUSIVE_CAS").map_or(true, |v| v != "0"))
-}
-
-fn lock_spin() -> u32 {
-    static SPIN: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
-    *SPIN.get_or_init(|| {
-        std::env::var("XP4_LOCK_SPIN")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(2000)
-    })
 }

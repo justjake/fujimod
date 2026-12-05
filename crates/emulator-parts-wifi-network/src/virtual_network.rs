@@ -1020,7 +1020,8 @@ fn poll_connection(
     false
 }
 
-pub(crate) fn ipv4(address: [u8; 4]) -> IpAddress {
+/// An IPv4 address in smoltcp's form.
+pub fn ipv4(address: [u8; 4]) -> IpAddress {
     IpAddress::Ipv4(Ipv4Address::new(
         address[0], address[1], address[2], address[3],
     ))
@@ -1080,7 +1081,8 @@ fn ntp_timestamp(seconds: u64, milliseconds: u32) -> [u8; 8] {
     value.to_be_bytes()
 }
 
-pub(crate) fn ethernet_frame(
+/// An Ethernet II frame carrying `payload`.
+pub fn ethernet_frame(
     destination: &[u8; 6],
     source: &[u8; 6],
     ethertype: u16,
@@ -1094,7 +1096,8 @@ pub(crate) fn ethernet_frame(
     frame
 }
 
-pub(crate) fn ipv4_frame(
+/// An IPv4 packet, with its header checksum, in an Ethernet frame.
+pub fn ipv4_frame(
     source_mac: &[u8; 6],
     destination_mac: [u8; 6],
     source: [u8; 4],
@@ -1125,7 +1128,8 @@ pub(crate) fn ipv4_frame(
     ethernet_frame(&destination_mac, source_mac, 0x0800, &ip)
 }
 
-pub(crate) fn udp_frame(
+/// A UDP datagram in an IPv4 packet in an Ethernet frame, with checksums.
+pub fn udp_frame(
     destination_mac: &[u8; 6],
     source_mac: &[u8; 6],
     source: [u8; 4],
@@ -1165,45 +1169,6 @@ pub(crate) fn udp_frame(
         packet.fill_checksum();
     }
     ethernet_frame(destination_mac, source_mac, 0x0800, &ip)
-}
-
-#[cfg(test)]
-pub(crate) fn test_dhcp_discover(mac: [u8; 6]) -> Vec<u8> {
-    let repr = DhcpRepr {
-        message_type: DhcpMessageType::Discover,
-        transaction_id: 0x12345678,
-        secs: 0,
-        client_hardware_address: EthernetAddress(mac),
-        client_ip: Ipv4Address::UNSPECIFIED,
-        your_ip: Ipv4Address::UNSPECIFIED,
-        server_ip: Ipv4Address::UNSPECIFIED,
-        router: None,
-        subnet_mask: None,
-        relay_agent_ip: Ipv4Address::UNSPECIFIED,
-        broadcast: true,
-        requested_ip: None,
-        client_identifier: None,
-        server_identifier: None,
-        parameter_request_list: None,
-        dns_servers: None,
-        max_size: None,
-        lease_duration: None,
-        renew_duration: None,
-        rebind_duration: None,
-        additional_options: &[],
-    };
-    let mut payload = vec![0u8; repr.buffer_len()];
-    let mut packet = DhcpPacket::new_unchecked(&mut payload[..]);
-    repr.emit(&mut packet).unwrap();
-    udp_frame(
-        &[255; 6],
-        &mac,
-        [0; 4],
-        [255, 255, 255, 255],
-        68,
-        67,
-        &payload,
-    )
 }
 
 #[cfg(test)]
