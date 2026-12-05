@@ -1,0 +1,18 @@
+{
+  "$schema": "https://fujimod.com/schemas/firmware.schema.json",
+  "schema": 1,
+  "id": "xpro1-382",
+  "body_id": "xpro1",
+  "version": "3.82",
+  "update": {
+    "size": 38274200,
+    "sha256": "709e26f6dd77e922660010628fb20937b269be871b188b8810eb2cb4d5d33236"
+  },
+  "boot_rom": {
+    "content": {
+      "size": 16384,
+      "sha256": "7dc7e332a90802d9069d54be4487df0cc731820c9942692245e9ce5a5cec31d7"
+    },
+    "address": 2147483648
+  }
+}
