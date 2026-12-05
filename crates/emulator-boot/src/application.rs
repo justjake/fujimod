@@ -335,7 +335,8 @@ impl Board {
                 let node = session
                     .node("xp4-adc")
                     .or_else(|_| session.node("xpp-adc"))
-                    .map_err(|_| "XP4 ADC inputs are not wired")?;
+                    .or_else(|_| session.node("adc"))
+                    .map_err(|_| "application ADC inputs are not wired")?;
                 session
                     .board
                     .edit_capability::<dyn AnalogInputs, _>(node, |adc| {

@@ -58,7 +58,6 @@ impl Boot for CatalogBoot {
                 || inputs.capability_reply.is_some()
                 || inputs.clock_seconds_2000.is_some()
                 || !inputs.preferred_languages.is_empty()
-                || !inputs.camera_settings.is_empty()
             {
                 return Err("application-profile inputs belong in the startup plan".into());
             }
@@ -73,7 +72,7 @@ impl Boot for CatalogBoot {
                 card_image: inputs.card_image,
                 card_files: card_files(inputs.card_files),
                 second_card: None,
-                camera_settings: Default::default(),
+                camera_settings: inputs.camera_settings,
             };
             let mut camera = boot::open(resolved, boot::StartupInputs::Application(startup))?;
             if let Some(path) = inputs.scene {
