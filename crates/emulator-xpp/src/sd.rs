@@ -100,7 +100,18 @@ impl Controller {
             capabilities_1: None,
             initialized_by_boot_rom: false,
             supply: None,
-            write_busy_ticks: 0,
+            // The card holds DAT0 busy while it programs a written block, and
+            // the controller keeps command and data inhibit asserted through
+            // that window: on the November 2026 X-Pro2 bench a single-block
+            // write's transfer complete had still not arrived after 100,000
+            // status polls (lab bench notes; sdhci host test
+            // pio_write_completes_after_the_card_programming_busy). A card
+            // timing model draws its own window, so only the flat window is
+            // set here; without it the XPP bank would complete writes
+            // synchronously and a caller that issues its next command
+            // immediately - the failure the v8c physical run showed - would
+            // see an idle controller no real card ever gives it.
+            write_busy_ticks: if options.latency.is_some() { 0 } else { 500 },
             retained_registers: vec![],
         };
         let host = if let Some(irq) = irq {
@@ -536,6 +547,114 @@ mod tests {
             assert_eq!(read(&mut d, &mut h, registers + 0x30) & 2, 2);
         }
     }
+    /// Hardware fact (November 2026 X-Pro2 bench and the 2026-11-11 X-H2
+    /// observation in the sdhci host tests): after a written block's data
+    /// reaches the FIFO the card holds DAT0 busy while it programs, the
+    /// controller keeps command and data inhibit asserted, transfer complete
+    /// follows the busy period, and a new command issued inside the window
+    /// corrupts the firmware's SD traffic (the physical v8c run showed it as
+    /// a boot card error). The XPP wrapper therefore draws a programming
+    /// window; this pins the shape: FIFO accepted, inhibit still asserted,
+    /// transfer complete absent, the next command refused until the window
+    /// has passed, idle and complete after it.
+    #[test]
+    fn card_programming_busy_gates_commands_after_a_pio_write() {
+        let base = 0xfff92100;
+        let registers = base + 0x100;
+        let card = Card::new(CardOptions {
+            sectors: 0x800000,
+            max_dirty_sectors: 64,
+        })
+        .unwrap();
+        let options = Options {
+            base,
+            register_offset: 0x100,
+            transfer_ticks: 10,
+            clock_ticks: 2,
+            reset_ticks: 3,
+            rca: 1,
+            ram_bytes: 0x10000,
+            high_speed: false,
+            ram_banks: vec![],
+            latency: None,
+        };
+        let mut d = Controller::new(options, card, Contacts::new(true, false), None).unwrap();
+        let mut h = TestHost::new();
+        write(&mut d, &mut h, base, 1);
+        advance(&mut d, &mut h, 3);
+        write(&mut d, &mut h, registers + 0x2c, 0x3f03);
+        advance(&mut d, &mut h, 8);
+        write(&mut d, &mut h, registers + 0x2c, 0x3f07);
+        write(&mut d, &mut h, registers + 0x28, 0xf00);
+        write(&mut d, &mut h, registers + 0x34, 0xffffffff);
+        // Commands retire after the card's response window, well past the
+        // model's transfer ticks; advance until the completion interrupt, as
+        // the stock driver's status-poll loop does.
+        let command = |d: &mut Controller, h: &mut TestHost, word, arg| {
+            write(d, h, registers + 0x30, 0xffffffff);
+            write(d, h, registers + 8, arg);
+            write(d, h, registers + 12, word);
+            for _ in 0..40 {
+                let now = h.now + 10;
+                advance(d, h, now);
+                if read(d, h, registers + 0x30) & 1 != 0 {
+                    break;
+                }
+            }
+            assert_ne!(read(d, h, registers + 0x30) & 1, 0);
+            write(d, h, registers + 0x30, 0xffffffff);
+            advance(d, h, h.now + 10); // the buffer-ready transition
+        };
+        for (word, arg) in [
+            (0, 0),
+            (0x081a0000, 0x1aa),
+            (0x371a0000, 0),
+            (0x29020000, 0x40100000),
+            (0x02090000, 0),
+            (0x031a0000, 0),
+            (0x071b0000, 0x10600),
+            (0x101a0000, 512),
+            (0x371a0000, 0x10600),
+            (0x061a0000, 2),
+        ] {
+            command(&mut d, &mut h, word, arg);
+        }
+        write(&mut d, &mut h, registers + 4, 0x10200);
+        command(&mut d, &mut h, 0x183a0000, 7); // CMD24 single-block write
+        let pushed = h.now;
+        for i in 0..128 {
+            write(&mut d, &mut h, registers + 0x20, 0x5a5a0000 + i);
+        }
+        advance(&mut d, &mut h, pushed + 1);
+        assert_eq!(
+            read(&mut d, &mut h, registers + 0x24) & 3,
+            3,
+            "inhibit during programming"
+        );
+        assert_eq!(
+            read(&mut d, &mut h, registers + 0x30) & 2,
+            0,
+            "no transfer complete yet"
+        );
+        let mut cx = h.cx();
+        d.write(&mut cx, registers + 12, 4, 0x113a0010); // the next command, issued early
+        let refusal = cx
+            .refusal()
+            .expect("a command inside the programming window is refused");
+        assert!(
+            refusal.contains("CMD24") || refusal.contains("idle"),
+            "{refusal}"
+        );
+        advance(&mut d, &mut h, pushed + 20); // the block-complete transition
+        advance(&mut d, &mut h, pushed + 600); // past the 500-tick programming window
+        assert_eq!(
+            read(&mut d, &mut h, registers + 0x30) & 2,
+            2,
+            "transfer complete follows busy"
+        );
+        assert_eq!(read(&mut d, &mut h, registers + 0x24) & 3, 0);
+    }
+
     #[test]
     fn vendor_words_read_back_and_a_reset_pulse_clears_the_sdhci_bank() {
         let base = 0xfff92000;
