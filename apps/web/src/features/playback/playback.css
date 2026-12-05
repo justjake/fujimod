@@ -383,7 +383,9 @@
   outline-offset: 2px;
 }
 
-.playback-page button:active {
+/* The camera back's pad keys are rotated wedges; a press must not replace
+   their rotation. */
+.playback-page button:active:not(.camera-back *) {
   transform: translateY(1px);
 }
 
