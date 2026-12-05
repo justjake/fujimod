@@ -404,6 +404,7 @@ impl RunHost {
             quantum: quantum_override.or_else(|| interactive_quantum(policy)),
             camera_settings,
             flash_seeds: Vec::new(),
+            handover: None,
         };
         let snapshot = load_snapshot
             .as_deref()
@@ -421,13 +422,23 @@ impl RunHost {
         {
             configuration.override_cpu_backend(snapshot.cpu_backend()?)?;
         }
+        // A Hypervisor start that enters at EL3 runs those stages on Unicorn first.
+        let (camera, origin) = if snapshot.is_none() && super::handover::needed(&configuration) {
+            let handed = super::handover::open(&configuration, request, wall_seconds)?;
+            (handed.camera, Some((handed.origin, handed.deadline)))
+        } else {
+            (
+                crate::open(configuration.clone(), crate::StartupInputs::Xp5(request))?,
+                None,
+            )
+        };
         let crate::Camera {
             mut session,
             ticks_per_second,
             quantum,
             xp5: Some(facts),
             ..
-        } = crate::open(configuration.clone(), crate::StartupInputs::Xp5(request))?
+        } = camera
         else {
             return Err("XP5 startup returned another processor generation".into());
         };
@@ -490,7 +501,10 @@ impl RunHost {
         for (address, value) in untimed_pokes {
             poke_word(&session.board, address, value)?;
         }
-        let start = session.board.now();
+        // A handed-over run counts its guest time and budgets from power-on.
+        let start = origin
+            .as_ref()
+            .map_or_else(|| session.board.now(), |((tick, _), _)| *tick);
         let mut phase = super::phase::PhaseRecorder::open(
             &run_directory,
             wall_start,
@@ -552,9 +566,22 @@ impl RunHost {
         let signal = interrupted.clone();
         ctrlc::set_handler(move || signal.store(true, Ordering::Release))
             .map_err(|error| error.to_string())?;
-        let limits =
-            crate::host::Limits::new(&session, instruction_limit, limit, ticks_per_second)?
-                .with_wall(wall_seconds);
+        let limits = match &origin {
+            // The EL3 stages already spent part of the wall budget.
+            Some(((tick, counts), deadline)) => {
+                let mut limits = crate::host::Limits::from_boundary(
+                    *tick,
+                    counts,
+                    instruction_limit,
+                    limit,
+                    ticks_per_second,
+                )?;
+                limits.wall = *deadline;
+                limits
+            }
+            None => crate::host::Limits::new(&session, instruction_limit, limit, ticks_per_second)?
+                .with_wall(wall_seconds),
+        };
         let rec_observer = (!discovery && configuration.reference.rec_readiness.is_some())
             .then(crate::xp5_rec::Observer::default);
         eprintln!(

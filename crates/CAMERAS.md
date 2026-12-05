@@ -131,6 +131,8 @@ named by `FUJIMOD_STATE_DIR`, or `/tmp/fujimod` when unset:
 - `sd-cards/<release>/<firmware>/`: downloaded release SD cards.
 - `autostart/<firmware>/<sd-card-key>.flash`: kept autostart flash.
 - `boot-cache/`: saved boots.
+- `handover-cache/<firmware>/`: Hypervisor ROM, SD card and setup starts saved
+  where their EL3 stages end on Unicorn (see below).
 
 Everything in it can be made again: a release SD card downloads again and an
 autostart installs again.
@@ -153,6 +155,28 @@ it restores into a freshly built session that still reports REC.
 - Any open can skip the cache: MCP `boot_cache: false`, CLI
   `"boot_cache": false`, the desktop launcher's Boot from scratch.
 - Tests of the cache itself use a scratch state directory under `/tmp`.
+
+## Handover cache
+
+A Hypervisor run (`boot` with engine `hypervisor`) that starts from the boot
+ROM, an SD card or setup runs its EL3 stages on Unicorn and hands the board to
+the Hypervisor engine once every A53 is at EL1. That handover is saved as a
+portable session checkpoint, already rebound to the Hypervisor engine, in
+`handover-cache/<firmware>/v1-<key>.handover.zst`. A later run with the same
+key opens the Hypervisor session and restores the save instead of running
+the EL3 stages (an X-H2 5.33 SD card start skips about a minute of Unicorn).
+
+- The key hashes the resolved configuration, the bytes of every file the run
+  names (update, boot ROM, manifest, card image and files, scene, flash
+  seeds), the card options, the board mode, policy and quantum, the camera
+  settings, every `FUJIMOD_*` and `XT5_*` environment variable except the
+  state directory, library and cache bounds, and the executable's own bytes.
+- A save is used only when it imports into the new session, whose definition
+  must equal the saved one; one that does not restore is deleted and the EL3
+  stages run again.
+- `FUJIMOD_HANDOVER_CACHE=0` turns it off. It holds at most
+  `FUJIMOD_HANDOVER_CACHE_MAX` bytes (4 GiB by default), least recently used
+  saves going first.
 
 ## Callers
 

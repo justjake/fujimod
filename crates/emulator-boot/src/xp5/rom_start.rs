@@ -29,6 +29,9 @@ const MAX_CARD_FILE_BYTES: u64 = 512 << 20;
 
 /// AArch64 reset state of a core in the ROM: EL3h, D/A/I/F masked.
 pub(crate) const ROM_PSTATE: u64 = 0x3cd;
+/// Reset state of a Hypervisor core that waits for a Unicorn session's state:
+/// EL1h, D/A/I/F masked. The handover replaces it before the board runs.
+pub(crate) const HANDOVER_PLACEHOLDER_PSTATE: u64 = 0x3c5;
 
 /// `0xff90e000` bits 2:1 both zero select the SD file path.
 /// Bit 0 then picks direct (1) or page-cache (0) serial flash. How the body's dial chord maps to
@@ -146,6 +149,12 @@ impl Handoff {
             "xh2-530" => Some(
                 toml::from_str(include_str!(
                     "../../../../catalog/firmware/xh2/5.30/xp5-boot/card-handoff.toml"
+                ))
+                .map_err(|error| format!("card-handoff.toml: {error}")),
+            ),
+            "xh2-533" => Some(
+                toml::from_str(include_str!(
+                    "../../../../catalog/firmware/xh2/5.33/xp5-boot/card-handoff.toml"
                 ))
                 .map_err(|error| format!("card-handoff.toml: {error}")),
             ),
@@ -376,6 +385,19 @@ mod tests {
         extents.sort_unstable();
         assert!(extents.windows(2).all(|pair| pair[0].1 <= pair[1].0));
         assert!(Handoff::for_firmware("x100vi-131").is_none());
+    }
+
+    #[test]
+    fn the_xh2_533_card_handoff_is_5_30_s_with_the_controller_status_byte() {
+        let h530 = Handoff::for_firmware("xh2-530").unwrap().unwrap();
+        let h533 = Handoff::for_firmware("xh2-533").unwrap().unwrap();
+        // Same stage entry, stack, slot and power-controller setup as 5.30.
+        assert_eq!((h533.pc, h533.sp, h533.slot), (h530.pc, h530.sp, h530.slot));
+        assert_eq!(
+            h533.power_controller_registers,
+            h530.power_controller_registers
+        );
+        assert_eq!(h533.device.len(), h530.device.len());
     }
 
     #[test]

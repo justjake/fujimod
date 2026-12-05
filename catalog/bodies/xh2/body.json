@@ -68,7 +68,49 @@
           "kind": "clock",
           "part_id": "power-controller",
           "seconds": 845151906,
-          "valid": true
+          "valid": true,
+          "registers": [
+            {
+              "register": 3,
+              "value": 668
+            },
+            {
+              "register": 4,
+              "value": 0
+            },
+            {
+              "register": 5,
+              "value": 0
+            },
+            {
+              "register": 14,
+              "value": 1
+            },
+            {
+              "register": 47,
+              "value": 1800
+            },
+            {
+              "register": 48,
+              "value": 1565
+            },
+            {
+              "register": 49,
+              "value": 20823
+            },
+            {
+              "register": 50,
+              "value": 2963
+            },
+            {
+              "register": 64,
+              "value": 0
+            },
+            {
+              "register": 72,
+              "value": 17
+            }
+          ]
         },
         {
           "kind": "bis_revision",
@@ -125,6 +167,14 @@
     ],
     "unobserved_interrupt_blocks": [
       "spi5"
+    ],
+    "frame_end_stop_blocks": [
+      "movdc0",
+      "movdc1",
+      "movdc2"
+    ],
+    "idle_status_blocks": [
+      "input"
     ],
     "sd_clock_steps": [
       {
@@ -464,13 +514,41 @@
     "xt5-stabilizer-stage",
     "serial-command-16",
     "serial-command-8",
-    "x-trans-5-hr-image-sensor"
+    "x-trans-5-hr-image-sensor-xh2",
+    "fuel-gauge",
+    "tmd2772",
+    "control-bus-device-66",
+    "control-bus-device-68"
   ],
   "wiring": [
     {
       "source_id": "flash",
       "target_id": "xh2-serial-nor",
       "signal": "storage"
+    },
+    {
+      "source_id": "i2c1",
+      "target_id": "fuel-gauge",
+      "signal": "serial_data",
+      "address": 54
+    },
+    {
+      "source_id": "i2c1",
+      "target_id": "tmd2772",
+      "signal": "serial_data",
+      "address": 57
+    },
+    {
+      "source_id": "i2c1",
+      "target_id": "control-bus-device-66",
+      "signal": "serial_data",
+      "address": 102
+    },
+    {
+      "source_id": "i2c1",
+      "target_id": "control-bus-device-68",
+      "signal": "serial_data",
+      "address": 104
     }
   ]
 }

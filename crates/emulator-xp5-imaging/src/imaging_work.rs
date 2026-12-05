@@ -145,6 +145,8 @@ pub struct Work {
     retain_words: bool,
     /// MOVDC: the sensor exposure that scales the host scene ([`Work::with_exposure`]).
     exposure: Option<fujimod_emulator_imaging::exposure::ExposureHandle>,
+    /// MOVDC: clearing the start bit finishes the frame in progress ([`Work::with_stop_at_frame_end`]).
+    stop_at_frame_end: bool,
 }
 impl Work {
     pub fn reset(base: u64) -> Result<Self, String> {
@@ -160,6 +162,7 @@ impl Work {
             source_luma: None,
             retain_words: false,
             exposure: None,
+            stop_at_frame_end: false,
         })
     }
     pub fn movdc(base: u64, period_us: u64, luma: u8) -> Result<Self, String> {
@@ -188,6 +191,7 @@ impl Work {
             source_luma: luma,
             retain_words: false,
             exposure: None,
+            stop_at_frame_end: false,
         })
     }
     /// Let every aligned word of the window that has no modeled meaning read back its last
@@ -205,6 +209,15 @@ impl Work {
         exposure: fujimod_emulator_imaging::exposure::ExposureHandle,
     ) -> Self {
         self.exposure = Some(exposure);
+        self
+    }
+    /// MOVDC: a write that clears +04 bit 0 while a frame is in progress lets that frame
+    /// finish (its output, cause bit 0 and the interrupt at the frame end) and starts no next
+    /// one, instead of dropping it. X-H2 5.33 VIEW MODE to EVF ONLY: the movdc task (0x4c) stops
+    /// the channel this way and stays in state 3 (stopping) until that last frame is reported;
+    /// with the frame dropped it never answers 0x1633 and the EVF never starts.
+    pub fn with_stop_at_frame_end(mut self) -> Self {
+        self.stop_at_frame_end = true;
         self
     }
     fn retained(&self, size: u8, o: u64) -> bool {
@@ -693,6 +706,9 @@ impl Device for Work {
                         if let Err(e) = self.arm(cx) {
                             cx.fail(e);
                         }
+                    } else if self.kind == Kind::Movdc && self.stop_at_frame_end {
+                        // Stop at the frame end: the frame in progress completes (output and
+                        // cause bit 0) and no next frame starts (`advance`).
                     } else {
                         self.cancel_frame();
                     }

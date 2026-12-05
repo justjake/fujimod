@@ -1118,6 +1118,7 @@ pub fn open_request(
             quantum: None,
             camera_settings: request.camera_settings,
             flash_seeds: Vec::new(),
+            handover: None,
         }),
         StartupPath::Application => {
             if let Some(slot) = cards.keys().find(|slot| !matches!(slot, 1 | 2)) {

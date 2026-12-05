@@ -6,6 +6,7 @@
 //! sd-cards/<release>/<firmware>/     downloaded release SD cards
 //! autostart/<firmware>/<key>.flash   kept autostart internal flash
 //! boot-cache/                        saved boots
+//! handover-cache/<firmware>/         Hypervisor starts saved after their EL3 stages
 //! ```
 //!
 //! Everything in it can be made again.

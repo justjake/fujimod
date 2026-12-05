@@ -7,6 +7,8 @@
 mod card_image;
 mod display_output;
 pub mod firmware;
+mod handover;
+mod handover_cache;
 mod loader_card;
 mod manifest;
 mod open;
@@ -23,6 +25,7 @@ use fujimod_emulator::board::bus::Mode;
 use std::{collections::BTreeMap, path::PathBuf};
 
 /// Explicit files and settings needed to construct an XP5 session.
+#[derive(Clone)]
 pub struct Startup {
     pub update: crate::FirmwareFile,
     pub manifest: Option<PathBuf>,
@@ -40,6 +43,21 @@ pub struct Startup {
     pub camera_settings: BTreeMap<String, String>,
     /// Byte offsets and files to overlay on the installed flash at startup.
     pub flash_seeds: Vec<(u64, PathBuf)>,
+    /// This session's part in an engine handover, if any.
+    pub handover: Option<Handover>,
+}
+
+/// A session's part in a start whose EL3 stages run on Unicorn and whose
+/// EL1 operating system continues on the Hypervisor engine, which runs guest
+/// EL0/EL1 only.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Handover {
+    /// Runs the boot ROM and card stages on Unicorn, with the scheduler windows
+    /// and device graph of the Hypervisor board that will receive its state.
+    Source,
+    /// The Hypervisor board that receives it. Its A53 reset state is an EL1
+    /// placeholder; the handed-over state replaces it before anything runs.
+    Target,
 }
 
 /// The device windows a default boot of `configuration_id` builds from the catalog, as JSON.
@@ -92,6 +110,7 @@ pub(super) fn open_startup(
         quantum: quantum_override,
         camera_settings,
         flash_seeds,
+        handover,
     } = startup;
     if let Some(slot) = cards.keys().find(|slot| !matches!(slot, 1 | 2)) {
         return Err(format!("XP5 bodies have SD card slots 1 and 2, not {slot}"));
@@ -228,6 +247,7 @@ pub(super) fn open_startup(
         &loader,
         profile.as_ref(),
         &flash_seeds,
+        handover,
     )?;
     let card_write_back = loader
         .into_iter()

@@ -356,6 +356,17 @@ fn xh2_extension(options: &mut ladders::Options) -> Result<(), String> {
         rung(Key::StickDownRight, 1689, 1929),
         rung(Key::StickDownLeft, 2220, 2605),
     ]);
+    // Every tilt also closes the lever's common contact on GPIO 15.6 (the StickPush pad below).
+    // X-H2 5.33 lever poll 0x14028a8 (ADC 14 cached at 0x2078af4 by 0x1401f30 in the same pass,
+    // pad read through 0x14026fc = 0x138331c(0xf0006) == 0): a band with the contact closed goes
+    // to state 2 (0x1402bf8), a band without it to state 3 (0x1403164), the contact alone to state
+    // 5. The lever rows (0x2a/0x2c/0x30/0x2b/0x2e/0x29/0x2f/0x2d, reader 0x1400ba4) report a
+    // direction only in state 2 and the push (0x28) only in state 5, so a tilt that leaves the pad
+    // open is never reported.
+    let tilts: Vec<Key> = lever.rungs.iter().map(|rung| rung.key).collect();
+    options
+        .coupled_contacts
+        .extend(tilts.into_iter().map(|key| (key, Key::StickPush)));
     // Mode dial: scanner rows for physical 49..61 read ADC 3 against
     // configuration halfwords 14072..14122 (UI MMOD_P .. FILTER).
     options.dials = vec![ladders::PositionDial {
@@ -379,23 +390,47 @@ fn xh2_extension(options: &mut ladders::Options) -> Result<(), String> {
         ]),
         basis: XH2_BANDS.into(),
     }];
-    options.rear_dial = Some(ladders::CommandDial::Counting(ladders::CountingDial {
-        register: 0x41,
-        front_high_nibble: true,
-        basis: "X-H2 5.30 dial handler 0x140b880 reads power-controller register 0x41 through \
-0x13d812c/0x13d8034 (command id << 24 | ~id, checksummed reply; table 0x1c51280 marks 0x41 as a \
-counter, cleared on read): bits 2..0 count and bit 3 sign the rear dial (CMD_LEFT/RIGHT, physical \
-0x99/0x9a), bits 6..4 and bit 7 the front dial (CMD2_L/R, 0x9c/0x9d)."
-            .into(),
-    }));
+    // The body's command dials are the encoder scanner's (0x1404d78 in 5.33, table 0x1c50fd0,
+    // dials 0 and 1 of the code map 0x14025e0). Power-controller register 0x41 is NOT them: the
+    // 5.33 handler 0x14028a8 reports its counts as dials 2 and 3 (physical 0x99/0x9a and
+    // 0x9c/0x9d) and reads it only while 0x0e bit 12 is set (gate 0x13cedd8), the bit with which
+    // the controller reports the vertical battery grip; with it set the power poll 0x13d1290
+    // takes the grip's power path (0x13d1378), and the grip's batteries are absent.
+    let dial = |outputs, edges_per_step, basis: &str| ladders::QuadratureDial {
+        outputs,
+        rest_phase: 3,
+        edge_period_ms: 50,
+        edges_per_step,
+        basis: basis.into(),
+    };
+    options.rear_dial = Some(ladders::CommandDial::Quadrature(dial(
+        ladders::QuadratureOutputs::Gpio {
+            pins: [Pin { port: 9, pin: 12 }, Pin { port: 9, pin: 13 }],
+        },
+        4,
+        "X-H2 5.33 encoder scanner 0x1404d78, rows 0x8b/0x8c (table 0x1c50fd0, descriptor \
+0x1c50f40): sampler 0x1405890 mode 0 reads phase = GPIO 9.12 << 1 | GPIO 9.13 (pin words 0x9000c, \
+0x9000d at 0x1c50fc0; the same words sit at 0x1c52fc0 in 5.30 and 0x1c39b38 in 5.20). Transition \
+table 0x1c50f98 reports only on reaching phase 0: from 2 physical 0x8c, from 1 physical 0x8b, so \
+phase 3 to 2 to 0 to 1 to 3 is one 0x8c detent.",
+    )));
+    options.front_dial = Some(dial(
+        ladders::QuadratureOutputs::Adc { channels: [1, 2] },
+        -1,
+        "X-H2 5.33 encoder scanner 0x1404d78, rows 0x8d/0x8e (descriptor 0x1c50e68): sampler \
+0x1405890 mode 1 reads phase = (ADC1 > 2048) << 1 | (ADC2 > 2048) (channels and thresholds at \
+0x1c50f08, 0x1c50f38). Transition table 0x1c50ed8 reports every edge; phase 3 to 1 is physical \
+0x8e.",
+    ));
     options.gpio_keys = vec![
         ladders::GpioKey {
             key: Key::StickPush,
             pin: Pin { port: 15, pin: 6 },
             active_high: false,
-            basis: "X-H2 5.30 focus-lever decoder 0x140b6f8 reads GPIO 15.6 through 0x140b6d4 \
-(0x138331c(0xf0006)); while it reads low the lever state machine 0x140b880 reports the push (state 5, \
-physical 0x28) and ignores directions. Pressed = low."
+            basis: "X-H2 focus-lever common contact: the lever poll (5.30 0x140b6f8, 5.33 \
+0x14028a8) reads GPIO 15.6 through 0x138331c(0xf0006). Low with ADC 14 centred is the push (state \
+5, physical 0x28); low with an ADC 14 band is that tilt (state 2). Every tilt closes it too \
+(coupled contacts). Pressed = low."
                 .into(),
         },
         ladders::GpioKey {
@@ -1311,6 +1346,42 @@ mod tests {
         assert!(pins.contains(&(15, 6, false)));
         assert!(pins.contains(&(15, 7, false)));
         assert!(!pins.contains(&(0, 13, false)) && !pins.contains(&(0, 14, false)));
+    }
+
+    #[test]
+    fn xh2_command_dials_are_the_body_encoders_not_the_grip_register() {
+        // Every X-H2 release keeps the encoder tables (5.20, 5.30, 5.33): the dials never
+        // go through power-controller register 0x41, whose reads need 0x0e bit 12 (the
+        // vertical grip) and send the power poll down the grip's battery path.
+        for firmware in ["xh2-530", "xh2-533"] {
+            let options = ladders(&ResolvedConfiguration::bundled(firmware).unwrap())
+                .unwrap()
+                .unwrap();
+            let Some(ladders::CommandDial::Quadrature(rear)) = &options.rear_dial else {
+                panic!("{firmware}: the rear dial is not the GPIO encoder");
+            };
+            assert_eq!(
+                rear.outputs,
+                ladders::QuadratureOutputs::Gpio {
+                    pins: [Pin { port: 9, pin: 12 }, Pin { port: 9, pin: 13 }]
+                }
+            );
+            // One detent is the full cycle 3, 2, 0, 1, 3 (physical 0x8c on reaching 0).
+            assert_eq!((rear.rest_phase, rear.edges_per_step), (3, 4));
+            let front = options.front_dial.as_ref().expect("front encoder");
+            assert_eq!(
+                front.outputs,
+                ladders::QuadratureOutputs::Adc { channels: [1, 2] }
+            );
+            // The front table reports each edge; 3 to 1 is physical 0x8e.
+            assert_eq!((front.rest_phase, front.edges_per_step), (3, -1));
+            // Neither encoder shares a pad or channel with a key.
+            assert!(options.gpio_keys.iter().all(|key| key.pin.port != 9));
+            assert!(options.ladders.iter().all(|ladder| !matches!(
+                ladder.wire,
+                ladders::Wire::Adc { channel: 1 | 2 }
+            )));
+        }
     }
 
     #[test]

@@ -356,18 +356,34 @@ pub fn compile(
     for key in &options.gpio_keys {
         let (id, label) = named(&names.keys, key.key)?;
         controls.push(button(id, label));
+        // Keys that also close this pad (coupled contacts): the pad is active while any of the
+        // circuit's keys is held.
+        let mut ids = vec![id.clone()];
+        for &(source, _) in options
+            .coupled_contacts
+            .iter()
+            .filter(|(_, contact)| *contact == key.key)
+        {
+            ids.push(named(&names.keys, source)?.0.clone());
+        }
+        let cases = (0u32..1 << ids.len())
+            .map(|held| Case {
+                positions: (0..ids.len())
+                    .map(|i| if held & (1 << i) != 0 { PRESSED } else { RELEASED }.into())
+                    .collect(),
+                signals: vec![gpio(
+                    key.pin,
+                    if held != 0 {
+                        key.active_high
+                    } else {
+                        !key.active_high
+                    },
+                )],
+            })
+            .collect();
         circuits.push(Circuit {
-            controls: vec![id.clone()],
-            cases: vec![
-                Case {
-                    positions: vec![RELEASED.into()],
-                    signals: vec![gpio(key.pin, !key.active_high)],
-                },
-                Case {
-                    positions: vec![PRESSED.into()],
-                    signals: vec![gpio(key.pin, key.active_high)],
-                },
-            ],
+            controls: ids,
+            cases,
         });
     }
     if let Some(((id, label), [half, full])) = &names.shutter {
@@ -950,8 +966,8 @@ mod tests {
             adc: "adc".into(),
             gpio: "gpio".into(),
             power: ("spi".into(), 0),
-            rear_dial: None,
-            front_dial: None,
+            rear_dial: Some("rear-dial".into()),
+            front_dial: Some("front-dial".into()),
         };
         let panel = compile(
             &options,
@@ -1000,8 +1016,35 @@ mod tests {
         let full = half.transition("shutter_button", "full").unwrap();
         let signals = full.signals().unwrap();
         assert!(signals.contains(&pad(0, false)) && signals.contains(&pad(1, false)));
-        // Both command dials share the power controller's register 0x41; the
-        // front dial's detents arrive as multiples of FRONT_EDGES.
+        // The focus lever: every tilt presents its ADC 14 band AND closes the common contact on
+        // GPIO 15.6 (the firmware reports a direction only with both); the push closes the
+        // contact with ADC 14 at rest; releasing everything opens it again.
+        let lever = |high| Signal::Gpio {
+            node: "gpio".into(),
+            pin: Pin { port: 15, pin: 6 },
+            high,
+        };
+        assert!(switches.signals().unwrap().contains(&lever(true)));
+        for (id, value) in [
+            ("focus_stick.up", 1568),
+            ("focus_stick.right", 2074),
+            ("focus_stick.left", 2823),
+            ("focus_stick.down", 3380),
+        ] {
+            let tilted = switches.transition(id, "pressed").unwrap();
+            let signals = tilted.signals().unwrap();
+            assert!(signals.contains(&analog(14, value)), "{id}");
+            assert!(signals.contains(&lever(false)), "{id} leaves the lever contact open");
+            let released = tilted.transition(id, "released").unwrap();
+            let signals = released.signals().unwrap();
+            assert!(signals.contains(&analog(14, 4095)) && signals.contains(&lever(true)), "{id}");
+        }
+        let push = switches.transition("focus_stick", "pressed").unwrap();
+        let signals = push.signals().unwrap();
+        assert!(signals.contains(&lever(false)) && signals.contains(&analog(14, 4095)));
+        // The command dials are the body's own encoders (rear GPIO 9.12/9.13,
+        // front ADC 1/2), not the power controller: its register 0x41 holds the
+        // vertical grip's dials, read only while 0x0e bit 12 reports the grip.
         let dials: Vec<_> = panel
             .confirmation
             .interfaces
@@ -1018,12 +1061,8 @@ mod tests {
         assert_eq!(
             dials,
             [
-                ("rear_command_dial", "spi", 1),
-                (
-                    "front_command_dial",
-                    "spi",
-                    crate::board::serial::FRONT_EDGES
-                )
+                ("rear_command_dial", "rear-dial", 4),
+                ("front_command_dial", "front-dial", -1),
             ]
         );
     }

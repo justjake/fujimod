@@ -251,6 +251,7 @@ impl Definition {
             aprofile,
             images: vec![],
             scene: None,
+            windows_as: None,
         })?;
         if let Some(panel) = controls {
             session.install_panel(panel)?;

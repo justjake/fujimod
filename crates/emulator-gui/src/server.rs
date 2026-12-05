@@ -478,6 +478,16 @@ impl Viewer {
             } => (serial, action, args),
         };
         let id = self.controllers[index].id.clone();
+        // Input log (local): every GUI control action with guest time, as a line that can be
+        // replayed into an action list. Grep run.log for "FUJIMOD gui input".
+        if matches!(
+            action.as_str(),
+            "press" | "release" | "rotate" | "set_position" | "touch"
+        ) {
+            let rate = u128::from(run.ticks_per_second().max(1));
+            let t_ms = u128::from(run.session().board.now()) * 1000 / rate;
+            eprintln!("FUJIMOD gui input t_ms={t_ms} {action} {args}");
+        }
         Some(
             command_args(args)
                 .and_then(|args| self.command(run.session_mut(), &id, &action, args))

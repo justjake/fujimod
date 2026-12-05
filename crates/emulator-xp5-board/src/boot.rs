@@ -2302,7 +2302,14 @@ fn block_window(
             "sdhci"
         }
         BlockDevice::Decompressor { .. } => "lz",
-        BlockDevice::Movdc { .. } => "movdc",
+        BlockDevice::Movdc { .. } => {
+            if body_hardware(selection)
+                .is_some_and(|hardware| hardware.frame_end_stop_blocks.contains(&block.id))
+            {
+                options.insert("stop_at_frame_end".into(), toml::Value::Boolean(true));
+            }
+            "movdc"
+        }
         BlockDevice::SensorCommand { .. } => {
             options.insert("command_latency_us".into(), integer(1));
             // The sensor chip's facts are the body's one image-sensor part.
@@ -2821,6 +2828,10 @@ pub struct OpenOptions {
     pub aprofile: Vec<(usize, aprofile::Config)>,
     pub images: Vec<MemoryImage>,
     pub scene: Option<Value>,
+    /// Lay out scheduler windows and device domains as this engine would,
+    /// instead of `engine`. A board that hands its state to a board of
+    /// another engine needs that board's device graph.
+    pub windows_as: Option<RunEngine>,
 }
 
 fn validate_images(graph: &factory::Graph, images: &[MemoryImage]) -> Result<(), String> {
@@ -2876,19 +2887,28 @@ pub fn open(
     let mut factory_options = factory::Options::new(options.engine);
     let hvf = options.engine == RunEngine::Hypervisor;
     let a64_setting = std::env::var("FUJIMOD_XP5_DYNARMIC_A64");
-    let a64 = match a64_setting.as_deref() {
-        Ok("1") => true,
-        Ok("0") => false,
-        _ => cfg!(target_os = "linux") && !hvf && factory::dynarmic_a64_available(),
-    };
-    let window_setting = std::env::var("FUJIMOD_XP5_PARALLEL_WINDOWS");
-    let parallel_windows = options.mode == Mode::Strict
-        && policy == fujimod_emulator_cpu::ExecutionPolicy::Interactive
-        && match window_setting.as_deref() {
+    let a64 = options.windows_as.is_none()
+        && match a64_setting.as_deref() {
             Ok("1") => true,
             Ok("0") => false,
-            _ => (hvf || a64) && options.processors.supports_parallel_windows(),
+            _ => cfg!(target_os = "linux") && !hvf && factory::dynarmic_a64_available(),
         };
+    let window_setting = std::env::var("FUJIMOD_XP5_PARALLEL_WINDOWS");
+    let windows_for = |hvf: bool| {
+        options.mode == Mode::Strict
+            && policy == fujimod_emulator_cpu::ExecutionPolicy::Interactive
+            && match window_setting.as_deref() {
+                Ok("1") => true,
+                Ok("0") => false,
+                _ => (hvf || a64) && options.processors.supports_parallel_windows(),
+            }
+    };
+    let parallel_windows = windows_for(hvf);
+    // Device domains follow the board this one hands its state to: a windowed
+    // board has none, so a handover source runs without them too.
+    let device_domains = !options.windows_as.map_or(parallel_windows, |engine| {
+        windows_for(engine == RunEngine::Hypervisor)
+    });
     if parallel_windows {
         let ticks_per_second = options
             .aprofile
@@ -2922,7 +2942,7 @@ pub fn open(
         options.dials,
         options.resources,
         options.mode,
-        !parallel_windows,
+        device_domains,
     )?;
     let DeviceAssembly {
         contacts,
@@ -2950,7 +2970,8 @@ pub fn open(
     };
     let mut board = options.processors.build_with_domain(
         factory_options.with_mprofile_domain_worker(
-            !parallel_windows
+            device_domains
+                && !parallel_windows
                 && options.mode == Mode::Strict
                 && policy == fujimod_emulator_cpu::ExecutionPolicy::Interactive,
         ),
@@ -3364,7 +3385,9 @@ mod image_sensor_tests {
         for firmware in ["xt5-431", "xh2-530", "xe5-112", "x100vi-131"] {
             let options = sensor(&ResolvedConfiguration::bundled(firmware).unwrap()).unwrap();
             assert_eq!(options.get("read_gate"), Some(&gate(0x59, 4)), "{firmware}");
-            assert_eq!(options.get("standby_gate"), Some(&gate(0, 1)), "{firmware}");
+            // The X-H2's part has no standby gate (x-trans-5-hr-image-sensor-xh2).
+            let standby = (!firmware.starts_with("xh2")).then(|| gate(0, 1));
+            assert_eq!(options.get("standby_gate"), standby.as_ref(), "{firmware}");
             assert_eq!(
                 (
                     options["frame_timing_readout"].as_integer(),
