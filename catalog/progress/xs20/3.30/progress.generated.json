@@ -289,10 +289,9 @@
           "id": "stock/control-input",
           "label": "Control input",
           "stage": "stock",
-          "result": "partial",
-          "passed": 32,
-          "total": 33,
-          "detail": "32 of 33",
+          "result": "pass",
+          "passed": 1,
+          "total": 1,
           "milestone": true
         },
         {
@@ -325,9 +324,10 @@
           "id": "stock/lens",
           "label": "Lens",
           "stage": "stock",
-          "result": "fail",
-          "passed": 0,
-          "total": 1
+          "result": "partial",
+          "passed": 2,
+          "total": 3,
+          "detail": "2 of 3"
         },
         {
           "id": "stock/film-simulations",
@@ -2084,9 +2084,9 @@
       "total": 2
     },
     "control-input": {
-      "result": "partial",
-      "passed": 32,
-      "total": 33
+      "result": "pass",
+      "passed": 34,
+      "total": 34
     },
     "focus": {
       "result": "partial",
@@ -2094,8 +2094,8 @@
       "total": 4
     },
     "lens": {
-      "result": "fail",
-      "passed": 0,
+      "result": "partial",
+      "passed": 2,
       "total": 3
     },
     "film-simulations": {
