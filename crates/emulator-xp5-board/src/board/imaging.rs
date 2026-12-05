@@ -463,6 +463,15 @@ pub fn register_all(
         } else {
             work
         };
+        // Option `stop_at_frame_end` (MOVDC): clearing the start bit finishes the frame.
+        let work = match w.options.get("stop_at_frame_end") {
+            None => work,
+            Some(value) => match value.as_bool() {
+                Some(true) => work.with_stop_at_frame_end(),
+                Some(false) => work,
+                None => return Err("stop_at_frame_end must be a boolean".into()),
+            },
+        };
         bus.register(w.base, w.size, Box::new(work))?;
     }
     for w in windows.iter().filter(|w| w.kind == "imaging-paf") {

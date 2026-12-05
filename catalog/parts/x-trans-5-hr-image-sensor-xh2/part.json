@@ -1,0 +1,20 @@
+{
+  "$schema": "https://fujimod.com/schemas/part.schema.json",
+  "schema": 1,
+  "id": "x-trans-5-hr-image-sensor-xh2",
+  "model": {
+    "kind": "peripheral",
+    "interface": {
+      "kind": "image-sensor",
+      "read_gate": {
+        "register": 89,
+        "mask": 4
+      },
+      "fast_readout": {
+        "readout": 7,
+        "line_ns": 6000
+      },
+      "basis": "The X-Trans CMOS 5 HR as the X-H2 drives it: the read gate and fast readout of x-trans-5-hr-image-sensor, without its standby gate. X-H2 5.33 VIEW MODE to EVF ONLY switches the sensor mode on the fly (STB3 path 0x30e9230 -> 0x31007e8) and, about 2 s after TG_ACT, writes register 0 = 0x15 together with register 0x1f4 = 5 (register 0 is 0x14 in normal live view and playback). The stock code expects frames to keep coming after that write: with register 0 bit 0 read as standby the sensor stops, imgdc never reports live view started and the EVF stays blank; without the gate imgdc reports it (0x14dd/0x14d2 to task 0x44, live-view state 5) and the EVF comes up. What register 0 bit 0 means in this mode is not decoded; the X-T5, X-E5 and X100VI keep the gate."
+    }
+  }
+}
