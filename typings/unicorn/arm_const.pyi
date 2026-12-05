@@ -1,0 +1,17 @@
+UC_ARM_REG_CPSR: int
+UC_ARM_REG_LR: int
+UC_ARM_REG_PC: int
+UC_ARM_REG_R0: int
+UC_ARM_REG_R1: int
+UC_ARM_REG_R2: int
+UC_ARM_REG_R3: int
+UC_ARM_REG_R4: int
+UC_ARM_REG_R5: int
+UC_ARM_REG_R6: int
+UC_ARM_REG_R7: int
+UC_ARM_REG_R8: int
+UC_ARM_REG_R9: int
+UC_ARM_REG_R10: int
+UC_ARM_REG_R11: int
+UC_ARM_REG_R12: int
+UC_ARM_REG_SP: int
