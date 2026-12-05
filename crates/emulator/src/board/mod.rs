@@ -6613,7 +6613,10 @@ fn window_event_end() -> Option<u64> {
     static MIN: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
     *MIN.get_or_init(|| {
         // Default 20000 ticks; XP4_WINDOW_EVENT_END=0 restores fixed widths.
-        match std::env::var("XP4_WINDOW_EVENT_END").ok().and_then(|v| v.parse().ok()) {
+        match std::env::var("XP4_WINDOW_EVENT_END")
+            .ok()
+            .and_then(|v| v.parse().ok())
+        {
             Some(0) => None,
             Some(min) => Some(min),
             None => Some(20_000),

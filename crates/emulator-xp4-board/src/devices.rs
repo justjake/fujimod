@@ -298,7 +298,6 @@ impl<T: Device> Device for Connected<T> {
     }
 }
 
-
 pub struct Devices {
     models: Vec<Option<Box<dyn Device>>>,
     windows: Vec<(u64, u64, usize)>,
@@ -1852,12 +1851,18 @@ impl Devices {
             },
         )?;
         let mut ranges = vec![
-            (storage.flash_controller, storage.flash_controller + flash::REGISTERS),
+            (
+                storage.flash_controller,
+                storage.flash_controller + flash::REGISTERS,
+            ),
             (aperture.base(), aperture.base() + aperture.size()),
             (storage.dma, storage.dma + 0x1000),
         ];
         if let Some(declared) = storage.xpro2_channel2.as_ref() {
-            ranges.push((declared.base, declared.base + fujimod_emulator_xpp::capture::Channel2::WINDOW));
+            ranges.push((
+                declared.base,
+                declared.base + fujimod_emulator_xpp::capture::Channel2::WINDOW,
+            ));
         }
         if ranges
             .iter()
@@ -2442,7 +2447,6 @@ impl Devices {
         self.windows.iter().map(|&(lo, hi, _)| (lo, hi)).collect()
     }
 }
-
 
 #[cfg(test)]
 mod io_group_admission_tests {

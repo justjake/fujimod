@@ -5,11 +5,11 @@
 Create an ignored input directory outside this source handoff. Obtain files from
 these primary sources; do not commit or publish the downloaded files:
 
-| Input | Source | Required SHA-256 |
-| --- | --- | --- |
-| X-Pro2 5.11 `FWUP0008.DAT` | [Fujifilm support](https://fujifilm-x.com/global/support/download/firmware/cameras/x-pro2/) | `6f9792e53a776ee116732a6df4425b0f5393ad2f53655f573924afe9c61dc54d` |
-| X70 reference `x70-110.fmpatch` | [FujiMod release 0.0.1](https://github.com/justjake/fujimod/releases/download/0.0.1/x70-110.fmpatch) | `ffdf9108f9ec49bd495d01990edbc91ed161f60549feb8ee08c4e483f1c89486` |
-| X-T2 ROM attachment | [Issue #355](https://github.com/justjake/fujimod/issues/355), [attachment](https://github.com/user-attachments/files/34869039/xt2-441-bootrom.zip) | The 64 KiB member hashes to `38682a355f67eccd98989e812ff094e88c44cde1172c3d351c7f29c4c15d0876`; only the first 32 KiB are used. |
+| Input                           | Source                                                                                                                                             | Required SHA-256                                                                                                                |
+| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| X-Pro2 5.11 `FWUP0008.DAT`      | [Fujifilm support](https://fujifilm-x.com/global/support/download/firmware/cameras/x-pro2/)                                                        | `6f9792e53a776ee116732a6df4425b0f5393ad2f53655f573924afe9c61dc54d`                                                              |
+| X70 reference `x70-110.fmpatch` | [FujiMod release 0.0.1](https://github.com/justjake/fujimod/releases/download/0.0.1/x70-110.fmpatch)                                               | `ffdf9108f9ec49bd495d01990edbc91ed161f60549feb8ee08c4e483f1c89486`                                                              |
+| X-T2 ROM attachment             | [Issue #355](https://github.com/justjake/fujimod/issues/355), [attachment](https://github.com/user-attachments/files/34869039/xt2-441-bootrom.zip) | The 64 KiB member hashes to `38682a355f67eccd98989e812ff094e88c44cde1172c3d351c7f29c4c15d0876`; only the first 32 KiB are used. |
 
 The required 32 KiB ROM prefix hashes to
 `632445259ac679bf36281ea3f707b127759e0802bd507ba2b8d5b926492fd59f`.

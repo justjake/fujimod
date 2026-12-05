@@ -40,7 +40,7 @@ pub fn select_xpp_device(source: &[u8], selector: u8) -> Result<Range<usize>> {
     let model = &header.header[..MODEL_END];
     let version = &header.header[MODEL_END..VERSION_END];
     let mut devices = Vec::new();
-    for (index, word_bytes) in source.chunks_exact(4).enumerate() {
+    for (index, word_bytes) in source.as_chunks::<4>().0.iter().enumerate() {
         if word_bytes != &model[..4] {
             continue;
         }

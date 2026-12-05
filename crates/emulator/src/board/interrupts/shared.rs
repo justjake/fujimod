@@ -4,8 +4,8 @@ use fujimod_emulator_devices::gic::{
     InterruptController, ProcessorSecurity, SoftwareInterruptWork,
 };
 use serde_json::Value;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 // An adaptive (parking_lot) lock; window workers contend on it.
 type Mutex<T> = fujimod_emulator_cpu::exclusive::SpinMutex<T>;
 

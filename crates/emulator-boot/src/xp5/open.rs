@@ -474,8 +474,6 @@ fn caller_ram_declares(ram: &[super::manifest::RamRegion], base: u64, bytes: u64
         .any(|region| region.base == base && region.size == bytes)
 }
 
-
-
 /// Set `registers` (hex address -> value) on a power-controller part, keeping every register it
 /// already holds at another address. Addresses compare by value: `"0x1f"` and `"1f"` are the same.
 fn merge_power_registers(part: &mut toml::Table, registers: &toml::Value) -> Result<(), String> {

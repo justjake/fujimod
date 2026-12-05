@@ -7,31 +7,13 @@
       "leadHalf": false,
       "holdTicks": 36000000,
       "shutterKeyEvents": [
-        [
-          2,
-          1
-        ],
-        [
-          3,
-          1
-        ],
-        [
-          3,
-          0
-        ],
-        [
-          2,
-          0
-        ],
-        [
-          2,
-          0
-        ]
+        [2, 1],
+        [3, 1],
+        [3, 0],
+        [2, 0],
+        [2, 0]
       ],
-      "recMessages": [
-        "0x204",
-        "0x207"
-      ],
+      "recMessages": ["0x204", "0x207"],
       "constructorAndMkdirCalls": {
         "0x959144": 0,
         "0x95e72c": 0,
@@ -49,22 +31,10 @@
       "leadHalf": true,
       "holdTicks": 36000000,
       "shutterKeyEvents": [
-        [
-          2,
-          1
-        ],
-        [
-          3,
-          1
-        ],
-        [
-          3,
-          0
-        ],
-        [
-          2,
-          0
-        ]
+        [2, 1],
+        [3, 1],
+        [3, 0],
+        [2, 0]
       ],
       "recMessages": [
         "0x204",

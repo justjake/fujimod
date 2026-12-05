@@ -3648,7 +3648,9 @@ impl Core {
                 monitors.active()
             };
             unsafe { *out_result = u32::from_le_bytes(bytes) };
-            shared.exclusive_value.set(u64::from(u32::from_le_bytes(bytes)));
+            shared
+                .exclusive_value
+                .set(u64::from(u32::from_le_bytes(bytes)));
             shared.apply_exclusive_stores(active);
         } else {
             let bytes = rt_val.to_le_bytes();

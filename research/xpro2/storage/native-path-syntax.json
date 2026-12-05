@@ -14,10 +14,7 @@
     "mounted handle",
     "synthetic DCF index"
   ],
-  "capacityFixtures": [
-    "acquired DCF lock",
-    "released DCF lock"
-  ],
+  "capacityFixtures": ["acquired DCF lock", "released DCF lock"],
   "checks": 59,
   "observations": [
     {
@@ -131,99 +128,63 @@
       "result": 0
     },
     {
-      "date": [
-        26,
-        12,
-        31
-      ],
+      "date": [26, 12, 31],
       "rtcStatus": 0,
       "dateKey": "0x20261231",
       "fatDate": 23967,
       "suffix": "_1231"
     },
     {
-      "date": [
-        27,
-        1,
-        1
-      ],
+      "date": [27, 1, 1],
       "rtcStatus": 0,
       "dateKey": "0x20270101",
       "fatDate": 24097,
       "suffix": "_0101"
     },
     {
-      "date": [
-        26,
-        1,
-        1
-      ],
+      "date": [26, 1, 1],
       "rtcStatus": 0,
       "dateKey": "0x20260101",
       "fatDate": 23585,
       "suffix": "_0101"
     },
     {
-      "date": [
-        24,
-        2,
-        29
-      ],
+      "date": [24, 2, 29],
       "rtcStatus": 0,
       "dateKey": "0x20240229",
       "fatDate": 22621,
       "suffix": "_0229"
     },
     {
-      "date": [
-        0,
-        1,
-        1
-      ],
+      "date": [0, 1, 1],
       "rtcStatus": 0,
       "dateKey": "0x20000101",
       "fatDate": 10273,
       "suffix": "_0101"
     },
     {
-      "date": [
-        107,
-        12,
-        31
-      ],
+      "date": [107, 12, 31],
       "rtcStatus": 0,
       "dateKey": "0x21071231",
       "fatDate": 65439,
       "suffix": "_1231"
     },
     {
-      "date": [
-        100,
-        2,
-        29
-      ],
+      "date": [100, 2, 29],
       "rtcStatus": 0,
       "dateKey": "0x0",
       "fatDate": 0,
       "suffix": null
     },
     {
-      "date": [
-        26,
-        0,
-        1
-      ],
+      "date": [26, 0, 1],
       "rtcStatus": 0,
       "dateKey": "0x0",
       "fatDate": 0,
       "suffix": null
     },
     {
-      "date": [
-        26,
-        10,
-        22
-      ],
+      "date": [26, 10, 22],
       "rtcStatus": 1,
       "dateKey": "0x0",
       "fatDate": 0,
@@ -233,119 +194,77 @@
       "directoryEntry": "0x96d50c",
       "dateKey": "0x20240229",
       "name": "101_0229",
-      "onDiskDateFields": [
-        22621,
-        22621,
-        22621
-      ]
+      "onDiskDateFields": [22621, 22621, 22621]
     },
     {
       "directoryEntry": "0x96d50c",
       "dateKey": "0x20251022",
       "name": "101_1022",
-      "onDiskDateFields": [
-        23382,
-        23382,
-        23382
-      ]
+      "onDiskDateFields": [23382, 23382, 23382]
     },
     {
       "directoryEntry": "0x96d50c",
       "dateKey": "0x20261022",
       "name": "101_1022",
-      "onDiskDateFields": [
-        23894,
-        23894,
-        23894
-      ]
+      "onDiskDateFields": [23894, 23894, 23894]
     },
     {
       "directoryEntry": "0x9ed50c",
       "dateKey": "0x20240229",
       "name": "101_0229",
-      "onDiskDateFields": [
-        22621,
-        22621,
-        22621
-      ]
+      "onDiskDateFields": [22621, 22621, 22621]
     },
     {
       "directoryEntry": "0x9ed50c",
       "dateKey": "0x20251022",
       "name": "101_1022",
-      "onDiskDateFields": [
-        23382,
-        23382,
-        23382
-      ]
+      "onDiskDateFields": [23382, 23382, 23382]
     },
     {
       "directoryEntry": "0x9ed50c",
       "dateKey": "0x20261022",
       "name": "101_1022",
-      "onDiskDateFields": [
-        23894,
-        23894,
-        23894
-      ]
+      "onDiskDateFields": [23894, 23894, 23894]
     },
     {
       "constructor": "0x959144",
       "suffix": null,
-      "scanResult": [
-        101,
-        1000
-      ],
+      "scanResult": [101, 1000],
       "path": "A:\\DCIM\\101_FUJI\\DSCF1001",
       "result": 0
     },
     {
       "constructor": "0x959144",
       "suffix": "_1022",
-      "scanResult": [
-        101,
-        1000
-      ],
+      "scanResult": [101, 1000],
       "path": "A:\\DCIM\\101_1022\\DSCF1001",
       "result": 0
     },
     {
       "constructor": "0x959144",
       "suffix": "_1022",
-      "scanResult": [
-        101,
-        1999
-      ],
+      "scanResult": [101, 1999],
       "path": "A:\\DCIM\\102_1022\\DSCF2001",
       "result": 0
     },
     {
       "constructor": "0x9d9144",
       "suffix": null,
-      "scanResult": [
-        101,
-        1000
-      ],
+      "scanResult": [101, 1000],
       "path": "A:\\DCIM\\101_FUJI\\DSCF1001",
       "result": 0
     },
     {
       "constructor": "0x9d9144",
       "suffix": "_1022",
-      "scanResult": [
-        101,
-        1000
-      ],
+      "scanResult": [101, 1000],
       "path": "A:\\DCIM\\101_1022\\DSCF1001",
       "result": 0
     },
     {
       "constructor": "0x9d9144",
       "suffix": "_1022",
-      "scanResult": [
-        101,
-        1999
-      ],
+      "scanResult": [101, 1999],
       "path": "A:\\DCIM\\102_1022\\DSCF2001",
       "result": 0
     },
@@ -403,12 +322,7 @@
       "maxFolder": 999,
       "result": 6,
       "folder": null,
-      "diagnostics": [
-        [
-          2,
-          81
-        ]
-      ]
+      "diagnostics": [[2, 81]]
     },
     {
       "capacityReader": "0x958af4",
@@ -470,12 +384,7 @@
       "maxFolder": 999,
       "result": 6,
       "folder": null,
-      "diagnostics": [
-        [
-          2,
-          81
-        ]
-      ]
+      "diagnostics": [[2, 81]]
     },
     {
       "capacityReader": "0x9d8af4",

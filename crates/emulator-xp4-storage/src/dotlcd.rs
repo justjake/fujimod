@@ -36,7 +36,7 @@ impl State {
     pub fn new(config: Config) -> Result<Self, String> {
         if config.transfer_bytes == 0
             || config.transfer_bytes > 16 * 1024 * 1024
-            || config.transfer_bytes % 4 != 0
+            || !config.transfer_bytes.is_multiple_of(4)
         {
             return Err("Invalid dot-LCD transfer length".into());
         }
@@ -198,10 +198,10 @@ impl Device for DotLcd {
     }
     fn advance(&mut self, cx: &mut Cx<'_>) {
         let s = self.shared.lock().unwrap();
-        if !s.config.never_complete {
-            if let Some((g, at)) = s.pending {
-                cx.schedule(at, g)
-            }
+        if !s.config.never_complete
+            && let Some((g, at)) = s.pending
+        {
+            cx.schedule(at, g)
         }
     }
     fn event(&mut self, cx: &mut Cx<'_>, token: u64) {

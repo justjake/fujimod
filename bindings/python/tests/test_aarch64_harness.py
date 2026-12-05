@@ -623,6 +623,8 @@ def test_reset_refuses_other_pages_and_callers_not_created_reusable(
         assert not h.resettable
         with pytest.raises(RuntimeError, match="reusable"):
             h.reset(ram_fixture=fixture)
+
+
 def test_prefetch_and_xpaclri_hints_retire_without_faulting() -> None:
     # PRFM PLDL1KEEP,[x1]; PRFUM PLDL1KEEP,[x1,#-8]; XPACLRI; ADD x0,x0,#1; RET.
     code = words(0xF9800020, 0xF89F8020, 0xD50320FF, 0x91000400, 0xD65F03C0)

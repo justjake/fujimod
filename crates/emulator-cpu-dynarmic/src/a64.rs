@@ -372,7 +372,7 @@ impl State {
         Ok(())
     }
 
-    fn monitors(&self) -> Result<std::sync::MutexGuard<'_, exclusive::Monitors>, String> {
+    fn monitors(&self) -> Result<exclusive::SpinGuard<'_, exclusive::Monitors>, String> {
         self.cluster
             .monitors
             .lock()

@@ -42,14 +42,14 @@ functional behavior is not a measurement of a real body or XF lens.
 
 ## Feature implementation map
 
-| Feature | Principal runtime state / implementation |
-| --- | --- |
-| FujiMods folder | Native group 72, page `0x00d3a828`, caption `0x7007`. |
-| Menu/indicator opacity | Properties `0x45a` / `0x45b`, independent settings. |
-| Theme | Property `0x45c`; five selections and bounded color/cache adapters. |
-| Guide | Property `0x109`; owned module `0x000a9000..0x000b9000`, shared native selector. |
-| Preferences | Versioned OPACITY.BIN; save after confirmed selector exit, not every render. |
-| Rename | Text pointer `0x000a961c` points to UTF-16 FujiMods at `0x000a9be0`; code/schema unchanged. |
+| Feature                | Principal runtime state / implementation                                                    |
+| ---------------------- | ------------------------------------------------------------------------------------------- |
+| FujiMods folder        | Native group 72, page `0x00d3a828`, caption `0x7007`.                                       |
+| Menu/indicator opacity | Properties `0x45a` / `0x45b`, independent settings.                                         |
+| Theme                  | Property `0x45c`; five selections and bounded color/cache adapters.                         |
+| Guide                  | Property `0x109`; owned module `0x000a9000..0x000b9000`, shared native selector.            |
+| Preferences            | Versioned OPACITY.BIN; save after confirmed selector exit, not every render.                |
+| Rename                 | Text pointer `0x000a961c` points to UTF-16 FujiMods at `0x000a9be0`; code/schema unchanged. |
 
 Startup stack exclusions are essential. Zero bytes outside recipe regions/BSS
 are not automatically safe allocations: reserve the IRQ/abort/undefined/system/

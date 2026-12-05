@@ -10,44 +10,19 @@
       },
       "opacity-preferences-seed": {
         "kind": "bytes",
-        "bytes": [
-          79,
-          80,
-          65,
-          67,
-          1,
-          0,
-          0,
-          0,
-          25,
-          0,
-          0,
-          0,
-          75,
-          0,
-          0,
-          0
-        ]
+        "bytes": [79, 80, 65, 67, 1, 0, 0, 0, 25, 0, 0, 0, 75, 0, 0, 0]
       }
     },
     "devices": {
       "cpus": [
         {
-          "cache_sizes": [
-            32768,
-            32768,
-            1048576
-          ],
+          "cache_sizes": [32768, 32768, 1048576],
           "configuration_base": 4294901760,
           "cycles_per_tick": 64,
           "mpidr": 2147483648
         },
         {
-          "cache_sizes": [
-            32768,
-            32768,
-            1048576
-          ],
+          "cache_sizes": [32768, 32768, 1048576],
           "configuration_base": 4294901760,
           "cycles_per_tick": 64,
           "mpidr": 2147483649
@@ -65,70 +40,22 @@
             "base": 4294025216,
             "kind": "timer",
             "routes": [
-              [
-                0,
-                48
-              ],
-              [
-                1,
-                49
-              ],
-              [
-                2,
-                50
-              ],
-              [
-                3,
-                51
-              ],
-              [
-                4,
-                52
-              ],
-              [
-                5,
-                53
-              ],
-              [
-                6,
-                54
-              ],
-              [
-                7,
-                55
-              ],
-              [
-                8,
-                56
-              ],
-              [
-                9,
-                57
-              ],
-              [
-                10,
-                58
-              ],
-              [
-                11,
-                59
-              ],
-              [
-                12,
-                60
-              ],
-              [
-                13,
-                61
-              ],
-              [
-                14,
-                62
-              ],
-              [
-                15,
-                63
-              ]
+              [0, 48],
+              [1, 49],
+              [2, 50],
+              [3, 51],
+              [4, 52],
+              [5, 53],
+              [6, 54],
+              [7, 55],
+              [8, 56],
+              [9, 57],
+              [10, 58],
+              [11, 59],
+              [12, 60],
+              [13, 61],
+              [14, 62],
+              [15, 63]
             ]
           },
           "name": "timers"
@@ -136,24 +63,7 @@
         {
           "model": {
             "base": 4293967872,
-            "inputs": [
-              58615,
-              4116,
-              394,
-              559,
-              0,
-              0,
-              16,
-              0,
-              24,
-              0,
-              640,
-              4064,
-              65,
-              633,
-              14,
-              1
-            ],
+            "inputs": [58615, 4116, 394, 559, 0, 0, 16, 0, 24, 0, 640, 4064, 65, 633, 14, 1],
             "kind": "gpio"
           },
           "name": "gpio"
@@ -164,13 +74,7 @@
             "options": {
               "base": 4293963776,
               "lock_ticks": 4800,
-              "running": [
-                0,
-                1,
-                2,
-                3,
-                4
-              ]
+              "running": [0, 1, 2, 3, 4]
             }
           },
           "name": "clocks"
@@ -190,16 +94,7 @@
             "controller": 4294000640,
             "dma": 4294017024,
             "irq": 35,
-            "irq_routes": [
-              207,
-              208,
-              209,
-              210,
-              211,
-              212,
-              213,
-              214
-            ],
+            "irq_routes": [207, 208, 209, 210, 211, 212, 213, 214],
             "kind": "flash",
             "nor": [
               {
@@ -211,9 +106,7 @@
                 "chip_select": 0,
                 "options": {
                   "enhanced_volatile_reset": 255,
-                  "identification": [
-                    32
-                  ],
+                  "identification": [32],
                   "write_ticks": 16
                 }
               }
@@ -246,12 +139,7 @@
                 "ticks_per_second": 48000000
               },
               "kind": "registers",
-              "registers": [
-                [
-                  96,
-                  16
-                ]
-              ]
+              "registers": [[96, 16]]
             }
           },
           "name": "serial2"
@@ -273,22 +161,10 @@
             "peer": {
               "kind": "frames",
               "registers": [
-                [
-                  0,
-                  64848
-                ],
-                [
-                  12,
-                  514
-                ],
-                [
-                  16,
-                  694
-                ],
-                [
-                  84,
-                  1
-                ]
+                [0, 64848],
+                [12, 514],
+                [16, 694],
+                [84, 1]
               ]
             }
           },
@@ -319,20 +195,7 @@
             "base": 4294021120,
             "conversion_ticks": 16,
             "kind": "adc",
-            "samples": [
-              176,
-              600,
-              1014,
-              1022,
-              842,
-              599,
-              59,
-              711,
-              439,
-              1021,
-              372,
-              600
-            ]
+            "samples": [176, 600, 1014, 1022, 842, 599, 59, 711, 439, 1021, 372, 600]
           },
           "name": "adc"
         },
@@ -410,14 +273,8 @@
             "fixed": [],
             "frames": null,
             "idle": [
-              [
-                332,
-                8
-              ],
-              [
-                1556,
-                3801088
-              ]
+              [332, 8],
+              [1556, 3801088]
             ],
             "job": null,
             "kind": "register-block",
@@ -457,12 +314,7 @@
             "commands": [],
             "fixed": [],
             "frames": null,
-            "idle": [
-              [
-                0,
-                1
-              ]
-            ],
+            "idle": [[0, 1]],
             "job": null,
             "kind": "register-block",
             "size": 4096
@@ -594,21 +446,10 @@
             "frames": {
               "irq": 107,
               "period_ticks": 880000,
-              "start": [
-                200,
-                268435456
-              ],
-              "stopped": [
-                216,
-                256
-              ]
+              "start": [200, 268435456],
+              "stopped": [216, 256]
             },
-            "idle": [
-              [
-                0,
-                1
-              ]
-            ],
+            "idle": [[0, 1]],
             "job": null,
             "kind": "register-block",
             "size": 4096
@@ -623,30 +464,15 @@
             "frames": {
               "irq": 108,
               "period_ticks": 880000,
-              "start": [
-                200,
-                268435456
-              ],
-              "stopped": [
-                216,
-                256
-              ]
+              "start": [200, 268435456],
+              "stopped": [216, 256]
             },
-            "idle": [
-              [
-                0,
-                1
-              ]
-            ],
+            "idle": [[0, 1]],
             "job": null,
             "kind": "register-block",
             "live_view_image": {
               "lines": 640,
-              "ycbcr": [
-                16,
-                128,
-                128
-              ],
+              "ycbcr": [16, 128, 128],
               "scene": null,
               "film": null
             },
@@ -658,29 +484,13 @@
           "model": {
             "base": 4294434816,
             "commands": [],
-            "fixed": [
-              [
-                28,
-                16777472
-              ]
-            ],
+            "fixed": [[28, 16777472]],
             "frames": null,
-            "idle": [
-              [
-                0,
-                2147483648
-              ]
-            ],
+            "idle": [[0, 2147483648]],
             "job": {
               "irq": 127,
-              "start": [
-                0,
-                1
-              ],
-              "status": [
-                32,
-                1
-              ],
+              "start": [0, 1],
+              "status": [32, 1],
               "stop": null,
               "ticks": 144000
             },
@@ -696,25 +506,13 @@
             "fixed": [],
             "frames": null,
             "idle": [
-              [
-                0,
-                1
-              ],
-              [
-                64,
-                65537
-              ]
+              [0, 1],
+              [64, 65537]
             ],
             "job": {
               "irq": 128,
-              "start": [
-                4,
-                1
-              ],
-              "status": [
-                68,
-                1
-              ],
+              "start": [4, 1],
+              "status": [68, 1],
               "stop": null,
               "ticks": 880000
             },
@@ -729,23 +527,12 @@
             "commands": [],
             "fixed": [],
             "frames": null,
-            "idle": [
-              [
-                0,
-                1
-              ]
-            ],
+            "idle": [[0, 1]],
             "job": {
               "irq": 130,
-              "start": [
-                4,
-                1
-              ],
+              "start": [4, 1],
               "status": null,
-              "stop": [
-                0,
-                1
-              ],
+              "stop": [0, 1],
               "ticks": 144000
             },
             "kind": "register-block",
@@ -753,16 +540,9 @@
             "work": {
               "color": 4294209536,
               "law": "develop",
-              "phase": [
-                2,
-                2
-              ],
+              "phase": [2, 2],
               "profile": "xpp-declared-xtrans-nearest-fff47-film-relative-wb-422-v1",
-              "white_balance": [
-                734,
-                604,
-                2284
-              ]
+              "white_balance": [734, 604, 2284]
             }
           },
           "name": "block21"
@@ -891,25 +671,13 @@
             "fixed": [],
             "frames": null,
             "idle": [
-              [
-                0,
-                1
-              ],
-              [
-                220,
-                16777472
-              ]
+              [0, 1],
+              [220, 16777472]
             ],
             "job": {
               "irq": 131,
-              "start": [
-                4,
-                1
-              ],
-              "status": [
-                220,
-                1
-              ],
+              "start": [4, 1],
+              "status": [220, 1],
               "stop": null,
               "ticks": 144000
             },
@@ -929,25 +697,13 @@
             "fixed": [],
             "frames": null,
             "idle": [
-              [
-                0,
-                268435456
-              ],
-              [
-                60,
-                1048576
-              ]
+              [0, 268435456],
+              [60, 1048576]
             ],
             "job": {
               "irq": 132,
-              "start": [
-                0,
-                1
-              ],
-              "status": [
-                60,
-                1
-              ],
+              "start": [0, 1],
+              "status": [60, 1],
               "stop": null,
               "ticks": 144000
             },
@@ -963,97 +719,17 @@
               [
                 464,
                 [
-                  641739,
-                  0,
-                  1700693,
-                  0,
-                  150556,
-                  0,
-                  0,
-                  0,
-                  590,
-                  0,
-                  1676,
-                  0,
-                  158,
-                  0,
-                  0,
-                  0,
-                  480,
-                  0,
-                  1461,
-                  0,
-                  137,
-                  0,
-                  0,
-                  0,
-                  508,
-                  0,
-                  1312,
-                  0,
-                  115,
-                  0,
-                  0,
-                  0,
-                  521,
-                  0,
-                  1360,
-                  0,
-                  125,
-                  0,
-                  0,
-                  0,
-                  502,
-                  0,
-                  1369,
-                  0,
-                  120,
-                  0,
-                  0,
-                  0,
-                  632,
-                  0,
-                  1582,
-                  0,
-                  143,
-                  0,
-                  0,
-                  0,
-                  562,
-                  0,
-                  1466,
-                  0,
-                  124,
-                  0,
-                  0,
-                  0,
-                  527,
-                  0,
-                  1405,
-                  0,
-                  113,
-                  0,
-                  0,
-                  0,
-                  0,
-                  0,
-                  365,
-                  0,
-                  0,
-                  0,
-                  0,
-                  0
+                  641739, 0, 1700693, 0, 150556, 0, 0, 0, 590, 0, 1676, 0, 158, 0, 0, 0, 480, 0,
+                  1461, 0, 137, 0, 0, 0, 508, 0, 1312, 0, 115, 0, 0, 0, 521, 0, 1360, 0, 125, 0, 0,
+                  0, 502, 0, 1369, 0, 120, 0, 0, 0, 632, 0, 1582, 0, 143, 0, 0, 0, 562, 0, 1466, 0,
+                  124, 0, 0, 0, 527, 0, 1405, 0, 113, 0, 0, 0, 0, 0, 365, 0, 0, 0, 0, 0
                 ]
               ]
             ],
             "irq": 106,
             "kind": "statistics",
             "period_ticks": 880000,
-            "scene": [
-              144736,
-              383321,
-              33695
-            ]
+            "scene": [144736, 383321, 33695]
           },
           "name": "statistics"
         },
@@ -1199,37 +875,17 @@
         {
           "model": {
             "base": 4294328320,
-            "clear_bits": [
-              [
-                8192,
-                268435456
-              ]
-            ],
+            "clear_bits": [[8192, 268435456]],
             "kind": "display-output",
-            "scanout": [
-              0,
-              800000
-            ],
-            "set_bits": [
-              [
-                0,
-                65536
-              ]
-            ],
+            "scanout": [0, 800000],
+            "set_bits": [[0, 65536]],
             "size": 12288
           },
           "name": "display0"
         },
         {
           "model": {
-            "irqs": [
-              112,
-              113,
-              114,
-              117,
-              118,
-              119
-            ],
+            "irqs": [112, 113, 114, 117, 118, 119],
             "kind": "display-frames",
             "period_ticks": 800000
           },
@@ -1253,14 +909,8 @@
           "model": {
             "base": 4294148096,
             "frame_lines": [
-              [
-                0,
-                102
-              ],
-              [
-                1,
-                100
-              ]
+              [0, 102],
+              [1, 100]
             ],
             "interrupts": 4294152512,
             "kind": "frame-sync",
@@ -1287,12 +937,7 @@
               "base": 4294516736,
               "clock_ticks": 48,
               "high_speed": true,
-              "ram_banks": [
-                [
-                  2147483648,
-                  1073741824
-                ]
-              ],
+              "ram_banks": [[2147483648, 1073741824]],
               "ram_bytes": 1073741824,
               "rca": 1,
               "register_offset": 512,
@@ -1324,16 +969,8 @@
           "model": {
             "kind": "key-lines",
             "lines": [
-              [
-                0,
-                0,
-                0
-              ],
-              [
-                1,
-                0,
-                1
-              ]
+              [0, 0, 0],
+              [1, 0, 1]
             ],
             "poll_ticks": 48000
           },
@@ -1355,12 +992,7 @@
               "base": 4294520832,
               "clock_ticks": 48,
               "high_speed": true,
-              "ram_banks": [
-                [
-                  2147483648,
-                  1073741824
-                ]
-              ],
+              "ram_banks": [[2147483648, 1073741824]],
               "ram_bytes": 1073741824,
               "rca": 1,
               "register_offset": 256,
@@ -1413,10 +1045,7 @@
           "size": 268435456
         }
       ],
-      "instructions_per_tick": [
-        4,
-        1
-      ],
+      "instructions_per_tick": [4, 1],
       "mappings": [
         {
           "address": 0,
@@ -1480,18 +1109,9 @@
           "model": "cortex-a7",
           "mprofile": null,
           "registers": [
-            [
-              "Pc",
-              0
-            ],
-            [
-              "Pstate",
-              211
-            ],
-            [
-              "Sp",
-              134213632
-            ],
+            ["Pc", 0],
+            ["Pstate", 211],
+            ["Sp", 134213632],
             [
               {
                 "Arm32": {
@@ -1524,18 +1144,9 @@
           "model": "cortex-a7",
           "mprofile": null,
           "registers": [
-            [
-              "Pc",
-              840
-            ],
-            [
-              "Pstate",
-              211
-            ],
-            [
-              "Sp",
-              134209536
-            ],
+            ["Pc", 840],
+            ["Pstate", 211],
+            ["Sp", 134209536],
             [
               {
                 "Arm32": {
@@ -1601,10 +1212,7 @@
           "id": "selector.up",
           "label": "Up",
           "kind": "button",
-          "positions": [
-            "released",
-            "pressed"
-          ],
+          "positions": ["released", "pressed"],
           "initial": "released",
           "unavailable": null
         },
@@ -1612,10 +1220,7 @@
           "id": "selector.down",
           "label": "Down",
           "kind": "button",
-          "positions": [
-            "released",
-            "pressed"
-          ],
+          "positions": ["released", "pressed"],
           "initial": "released",
           "unavailable": null
         },
@@ -1623,10 +1228,7 @@
           "id": "selector.left",
           "label": "Left",
           "kind": "button",
-          "positions": [
-            "released",
-            "pressed"
-          ],
+          "positions": ["released", "pressed"],
           "initial": "released",
           "unavailable": null
         },
@@ -1634,10 +1236,7 @@
           "id": "selector.right",
           "label": "Right",
           "kind": "button",
-          "positions": [
-            "released",
-            "pressed"
-          ],
+          "positions": ["released", "pressed"],
           "initial": "released",
           "unavailable": null
         },
@@ -1645,10 +1244,7 @@
           "id": "disp_back_button",
           "label": "DISP/BACK",
           "kind": "button",
-          "positions": [
-            "released",
-            "pressed"
-          ],
+          "positions": ["released", "pressed"],
           "initial": "released",
           "unavailable": null
         },
@@ -1656,10 +1252,7 @@
           "id": "menu_ok_button",
           "label": "MENU/OK",
           "kind": "button",
-          "positions": [
-            "released",
-            "pressed"
-          ],
+          "positions": ["released", "pressed"],
           "initial": "released",
           "unavailable": null
         }
@@ -1676,14 +1269,7 @@
           ],
           "cases": [
             {
-              "positions": [
-                "released",
-                "released",
-                "released",
-                "released",
-                "released",
-                "released"
-              ],
+              "positions": ["released", "released", "released", "released", "released", "released"],
               "signals": [
                 {
                   "kind": "analog",
@@ -1694,14 +1280,7 @@
               ]
             },
             {
-              "positions": [
-                "pressed",
-                "released",
-                "released",
-                "released",
-                "released",
-                "released"
-              ],
+              "positions": ["pressed", "released", "released", "released", "released", "released"],
               "signals": [
                 {
                   "kind": "analog",
@@ -1712,14 +1291,7 @@
               ]
             },
             {
-              "positions": [
-                "released",
-                "pressed",
-                "released",
-                "released",
-                "released",
-                "released"
-              ],
+              "positions": ["released", "pressed", "released", "released", "released", "released"],
               "signals": [
                 {
                   "kind": "analog",
@@ -1730,14 +1302,7 @@
               ]
             },
             {
-              "positions": [
-                "released",
-                "released",
-                "pressed",
-                "released",
-                "released",
-                "released"
-              ],
+              "positions": ["released", "released", "pressed", "released", "released", "released"],
               "signals": [
                 {
                   "kind": "analog",
@@ -1748,14 +1313,7 @@
               ]
             },
             {
-              "positions": [
-                "released",
-                "released",
-                "released",
-                "pressed",
-                "released",
-                "released"
-              ],
+              "positions": ["released", "released", "released", "pressed", "released", "released"],
               "signals": [
                 {
                   "kind": "analog",
@@ -1766,14 +1324,7 @@
               ]
             },
             {
-              "positions": [
-                "released",
-                "released",
-                "released",
-                "released",
-                "pressed",
-                "released"
-              ],
+              "positions": ["released", "released", "released", "released", "pressed", "released"],
               "signals": [
                 {
                   "kind": "analog",
@@ -1784,14 +1335,7 @@
               ]
             },
             {
-              "positions": [
-                "released",
-                "released",
-                "released",
-                "released",
-                "released",
-                "pressed"
-              ],
+              "positions": ["released", "released", "released", "released", "released", "pressed"],
               "signals": [
                 {
                   "kind": "analog",
@@ -1856,21 +1400,14 @@
               "ready": [
                 {
                   "address": 14851328,
-                  "bytes": [
-                    24,
-                    0,
-                    0,
-                    0
-                  ],
+                  "bytes": [24, 0, 0, 0],
                   "pointer": null
                 }
               ],
               "expected": [
                 {
                   "address": 14851349,
-                  "bytes": [
-                    0
-                  ],
+                  "bytes": [0],
                   "pointer": null
                 }
               ]
@@ -1880,21 +1417,14 @@
               "ready": [
                 {
                   "address": 14851328,
-                  "bytes": [
-                    24,
-                    0,
-                    0,
-                    0
-                  ],
+                  "bytes": [24, 0, 0, 0],
                   "pointer": null
                 }
               ],
               "expected": [
                 {
                   "address": 14851349,
-                  "bytes": [
-                    1
-                  ],
+                  "bytes": [1],
                   "pointer": null
                 }
               ]
@@ -1910,21 +1440,14 @@
               "ready": [
                 {
                   "address": 14851356,
-                  "bytes": [
-                    25,
-                    0,
-                    0,
-                    0
-                  ],
+                  "bytes": [25, 0, 0, 0],
                   "pointer": null
                 }
               ],
               "expected": [
                 {
                   "address": 14851377,
-                  "bytes": [
-                    0
-                  ],
+                  "bytes": [0],
                   "pointer": null
                 }
               ]
@@ -1934,21 +1457,14 @@
               "ready": [
                 {
                   "address": 14851356,
-                  "bytes": [
-                    25,
-                    0,
-                    0,
-                    0
-                  ],
+                  "bytes": [25, 0, 0, 0],
                   "pointer": null
                 }
               ],
               "expected": [
                 {
                   "address": 14851377,
-                  "bytes": [
-                    1
-                  ],
+                  "bytes": [1],
                   "pointer": null
                 }
               ]
@@ -1964,21 +1480,14 @@
               "ready": [
                 {
                   "address": 14851384,
-                  "bytes": [
-                    26,
-                    0,
-                    0,
-                    0
-                  ],
+                  "bytes": [26, 0, 0, 0],
                   "pointer": null
                 }
               ],
               "expected": [
                 {
                   "address": 14851405,
-                  "bytes": [
-                    0
-                  ],
+                  "bytes": [0],
                   "pointer": null
                 }
               ]
@@ -1988,21 +1497,14 @@
               "ready": [
                 {
                   "address": 14851384,
-                  "bytes": [
-                    26,
-                    0,
-                    0,
-                    0
-                  ],
+                  "bytes": [26, 0, 0, 0],
                   "pointer": null
                 }
               ],
               "expected": [
                 {
                   "address": 14851405,
-                  "bytes": [
-                    1
-                  ],
+                  "bytes": [1],
                   "pointer": null
                 }
               ]
@@ -2018,21 +1520,14 @@
               "ready": [
                 {
                   "address": 14851412,
-                  "bytes": [
-                    27,
-                    0,
-                    0,
-                    0
-                  ],
+                  "bytes": [27, 0, 0, 0],
                   "pointer": null
                 }
               ],
               "expected": [
                 {
                   "address": 14851433,
-                  "bytes": [
-                    0
-                  ],
+                  "bytes": [0],
                   "pointer": null
                 }
               ]
@@ -2042,21 +1537,14 @@
               "ready": [
                 {
                   "address": 14851412,
-                  "bytes": [
-                    27,
-                    0,
-                    0,
-                    0
-                  ],
+                  "bytes": [27, 0, 0, 0],
                   "pointer": null
                 }
               ],
               "expected": [
                 {
                   "address": 14851433,
-                  "bytes": [
-                    1
-                  ],
+                  "bytes": [1],
                   "pointer": null
                 }
               ]
@@ -2072,21 +1560,14 @@
               "ready": [
                 {
                   "address": 14851496,
-                  "bytes": [
-                    21,
-                    0,
-                    0,
-                    0
-                  ],
+                  "bytes": [21, 0, 0, 0],
                   "pointer": null
                 }
               ],
               "expected": [
                 {
                   "address": 14851517,
-                  "bytes": [
-                    0
-                  ],
+                  "bytes": [0],
                   "pointer": null
                 }
               ]
@@ -2096,21 +1577,14 @@
               "ready": [
                 {
                   "address": 14851496,
-                  "bytes": [
-                    21,
-                    0,
-                    0,
-                    0
-                  ],
+                  "bytes": [21, 0, 0, 0],
                   "pointer": null
                 }
               ],
               "expected": [
                 {
                   "address": 14851517,
-                  "bytes": [
-                    1
-                  ],
+                  "bytes": [1],
                   "pointer": null
                 }
               ]
@@ -2126,21 +1600,14 @@
               "ready": [
                 {
                   "address": 14851580,
-                  "bytes": [
-                    20,
-                    0,
-                    0,
-                    0
-                  ],
+                  "bytes": [20, 0, 0, 0],
                   "pointer": null
                 }
               ],
               "expected": [
                 {
                   "address": 14851601,
-                  "bytes": [
-                    0
-                  ],
+                  "bytes": [0],
                   "pointer": null
                 }
               ]
@@ -2150,21 +1617,14 @@
               "ready": [
                 {
                   "address": 14851580,
-                  "bytes": [
-                    20,
-                    0,
-                    0,
-                    0
-                  ],
+                  "bytes": [20, 0, 0, 0],
                   "pointer": null
                 }
               ],
               "expected": [
                 {
                   "address": 14851601,
-                  "bytes": [
-                    1
-                  ],
+                  "bytes": [1],
                   "pointer": null
                 }
               ]
@@ -2185,10 +1645,7 @@
       }
     },
     "storage": {
-      "cards": [
-        "sd",
-        "sd1"
-      ],
+      "cards": ["sd", "sd1"],
       "nands": []
     }
   },

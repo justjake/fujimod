@@ -1798,7 +1798,11 @@ mod tests {
             error.contains("timed picture, picture_ev and picture_focus actions"),
             "{error}"
         );
-        assert!(actions(10).refuse("XP5", true, false, true, false, true).is_ok());
+        assert!(
+            actions(10)
+                .refuse("XP5", true, false, true, false, true)
+                .is_ok()
+        );
     }
 
     #[test]
@@ -1859,7 +1863,10 @@ mod tests {
                 .unwrap()
                 .contains("adc")
         );
-        assert!(adc.refuse("application-profile", false, true, true, true, false).is_ok());
+        assert!(
+            adc.refuse("application-profile", false, true, true, true, false)
+                .is_ok()
+        );
         let misaligned: fujimod_camera::Actions = serde_json::from_value(serde_json::json!([
             {"at_ms": 0, "poke": {"address": 2, "value": 1}}
         ]))

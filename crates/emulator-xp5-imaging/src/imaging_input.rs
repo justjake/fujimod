@@ -301,12 +301,20 @@ impl Device for Input {
         serde_json::to_value(self).unwrap()
     }
     fn restore(&mut self, value: &Value) -> Result<(), String> {
-        let (retain_words, idle_status, busy_status, cadence) =
-            (self.retain_words, self.idle_status, self.busy_status, self.cadence);
+        let (retain_words, idle_status, busy_status, cadence) = (
+            self.retain_words,
+            self.idle_status,
+            self.busy_status,
+            self.cadence,
+        );
         *self = serde_json::from_value(value.clone())
             .map_err(|e| format!("input engine checkpoint: {e}"))?;
-        (self.retain_words, self.idle_status, self.busy_status, self.cadence) =
-            (retain_words, idle_status, busy_status, cadence);
+        (
+            self.retain_words,
+            self.idle_status,
+            self.busy_status,
+            self.cadence,
+        ) = (retain_words, idle_status, busy_status, cadence);
         Ok(())
     }
 }
