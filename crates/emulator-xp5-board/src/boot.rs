@@ -1362,8 +1362,16 @@ fn serial_endpoints(
                     array(block.iter().map(|v| i64::from(*v)).collect()),
                 );
             }
-            PeripheralPart::Lsm6dsConfigurationRegisters => {
-                kind(&mut row, "lsm6ds-configuration-registers");
+            PeripheralPart::Lsm6dsConfigurationRegisters
+            | PeripheralPart::Icm42688ConfigurationRegisters => {
+                kind(
+                    &mut row,
+                    if matches!(interface, PeripheralPart::Lsm6dsConfigurationRegisters) {
+                        "lsm6ds-configuration-registers"
+                    } else {
+                        "icm42688-configuration-registers"
+                    },
+                );
                 let Some(Input::Motion {
                     temperature,
                     angular_rate,

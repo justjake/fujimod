@@ -548,6 +548,8 @@ pub enum PeripheralPart {
     BisConfigurationRegisters,
     /// LSM6DS configuration-register protocol.
     Lsm6dsConfigurationRegisters,
+    /// ICM-42688 configuration-register protocol.
+    Icm42688ConfigurationRegisters,
     /// Serial register file addressed by a command word, of unknown function.
     SerialCommandRegisters {
         /// Word width, 8 or 16 bits.
