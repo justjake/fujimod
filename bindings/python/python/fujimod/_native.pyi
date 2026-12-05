@@ -77,6 +77,7 @@ class emulator:
             preferred_languages: Sequence[str] = ...,
             camera: str | PathLike[str] | None = None,
             access_point: str | None = None,
+            phone: str | None = None,
             capability_reply: bytes | None = None,
             camera_settings: Mapping[str, str] = ...,
             flash_seeds: Sequence[tuple[int, str | PathLike[str]]] = ...,

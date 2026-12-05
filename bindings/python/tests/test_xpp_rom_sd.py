@@ -191,7 +191,7 @@ def test_rom_loads_card_image_and_reaches_its_terminal_loop() -> None:
 
 
 @pytest.mark.skipif(
-    not (ROM and CARD) or TERMINAL,
+    not (ROM and CARD) or TERMINAL != 0,
     reason="needs FUJIMOD_XPP_ROM and FUJIMOD_XPP_CARD for a firmware startup image",
 )
 def test_rom_loads_firmware_image_through_the_reset_vector() -> None:
