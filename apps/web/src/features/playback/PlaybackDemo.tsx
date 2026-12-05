@@ -1107,57 +1107,52 @@ export function PlaybackDemo() {
           'q',
           'Press Q (just like stock Fuji) to open the Custom Settings Editor on this RAW.',
         );
-        key(1800, 'right', 'Dial Film Simulations live on the actual photo…');
+        key(1800, 'fr', 'Turn the FRONT dial to FILM SIMULATION…');
+        key(600, 'fr');
+        key(600, 'fr');
+        key(1200, 'right', 'Dial Film Simulations live on the actual photo…');
         key(1200, 'right');
-        key(1400, 'down', 'Step down through Light, Color, Detail, and Effects…');
-        key(700, 'down');
-        key(700, 'down');
-        key(1100, 'right', 'Adjust Highlight & Shadow tone in real time.');
+        key(1400, 'fr', 'Turn FRONT on through Light, Color, Detail, and Effects…');
+        key(1100, 'right', 'Adjust exposure in real time.');
         key(1200, 'afl', 'Press AF-L for live A|B split compare against the original.');
         key(1800, 'fr', 'Turn FRONT dial to compare against any base Film Simulation.');
         key(1500, 'afl', 'Press AF-L again to close A|B compare.');
         key(1200, 'ael', 'Press AE-L to hide the panel and inspect the full 720×480 photo…');
         key(1800, 'ael', '…and AE-L again to bring the panel back.');
-        key(
-          1100,
-          'q',
-          'Press Q (or PLAY) to return — edits auto-save seamlessly as V1 (no popup).',
-        );
+        key(1100, 'play', 'Press ▶ to return — edits auto-save seamlessly as V1 (no popup).');
         scrollBackHome(800);
         break;
       case 'crop':
         tourCleanup = restoreStart;
         scrollToScene('iv', 'Scrolling to the sunset interval stack for cropping…');
         key(950, 'q', 'Press Q to open the editor on this RAW.');
-        key(1500, 'up', 'Move up to the CROP section…');
-        key(700, 'up');
-        key(700, 'up');
-        key(900, 'ok', '…and press OK to open it.');
-        key(1100, 'down', 'Pick a shape with ◀ ▶.');
-        key(1000, 'right');
+        key(1500, 'fr', 'Turn the FRONT dial to CROP.');
+        key(1100, 'right', 'Pick a shape with ◀ ▶.');
         key(1000, 'right');
         key(1200, 'down', 'Choose the guideline, then POSITION and SIZE to place the frame.');
+        key(1000, 'right');
         key(900, 'down');
         key(1200, 'ok', 'Press OK to open the whole frame — the pad moves the crop.');
-        key(1400, 'left');
-        key(900, 'left');
+        key(1400, 'up');
+        key(900, 'up');
         key(1100, 'ok', 'OK toggles resizing.');
         key(1200, 'left');
         key(1100, 'back', 'Press DISP/BACK when done.');
-        key(1200, 'q', 'Press Q to return — the crop is saved with the photo.');
+        key(1200, 'play', 'Press ▶ to return — the crop is saved with the photo.');
         scrollBackHome(800);
         break;
       case 'slots':
         tourCleanup = restoreStart;
         scrollToScene('iv', 'Scrolling to the sunset interval stack for custom settings…');
         key(950, 'q', 'Press Q to open the editor on this RAW.');
-        key(1500, 'up', 'Move up to CUSTOM SETTINGS…');
-        key(700, 'up');
-        key(900, 'ok', '…and press OK to open it.');
+        key(1500, 'fr', 'Turn the FRONT dial to CUSTOM SETTINGS.');
+        key(900, 'fr');
         key(1100, 'down', 'Pick a custom setting, C1 to C7, with ▲ ▼.');
+        key(800, 'down');
         key(1200, 'ok', 'Press OK to apply it to the photo as a new variant.');
-        key(1500, 'back', 'Press DISP/BACK when done.');
-        key(1200, 'q', 'Press Q to return — the new variant is saved with the photo.');
+        key(1200, 'up');
+        key(900, 'ok');
+        key(1500, 'play', 'Press ▶ to return — the new variant is saved with the photo.');
         scrollBackHome(800);
         break;
       case 'recipe':
