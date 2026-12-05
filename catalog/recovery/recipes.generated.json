@@ -23535,6 +23535,54 @@
             "mask": 2,
             "value": 2,
             "kind": 4
+          },
+          {
+            "address": 4288356500,
+            "mask": 65393,
+            "value": 16464,
+            "kind": 1
+          },
+          {
+            "address": 4288356500,
+            "mask": 1,
+            "value": 1,
+            "kind": 1
+          },
+          {
+            "address": 4288356448,
+            "mask": 2,
+            "value": 0,
+            "kind": 10
+          },
+          {
+            "address": 4288356472,
+            "mask": 1,
+            "value": 0,
+            "kind": 1
+          },
+          {
+            "address": 0,
+            "mask": 0,
+            "value": 10,
+            "kind": 6
+          },
+          {
+            "address": 4288356908,
+            "mask": 5,
+            "value": 0,
+            "kind": 3
+          },
+          {
+            "address": 4288356476,
+            "mask": 1,
+            "value": 1,
+            "kind": 10
+          },
+          {
+            "address": 4288356926,
+            "mask": 256,
+            "value": 0,
+            "kind": 3
           }
         ]
       },
@@ -23859,6 +23907,18 @@
             "decoded_size": 2093104,
             "sha256": "3dc4518218eff9314c63d7f4747b181bbd8957b02df6e6c32ab50a7c5954e96a"
           },
+          "offset": 721364,
+          "size": 332,
+          "sha256": "770f5b24fb63726b230d98fd4ed9c11f1873d58d87d1f0c5f4cfd75650e9fdf1"
+        },
+        {
+          "source": {
+            "dat_offset": 1311420,
+            "size": 1146426,
+            "compression": "method4",
+            "decoded_size": 2093104,
+            "sha256": "3dc4518218eff9314c63d7f4747b181bbd8957b02df6e6c32ab50a7c5954e96a"
+          },
           "offset": 1567728,
           "size": 24,
           "sha256": "8e527fe8ebacaa9484bdab83625d0c6980d2845d908faab58eb86bd6f4521d7e"
@@ -23958,6 +24018,18 @@
           "offset": 2989160,
           "size": 172,
           "sha256": "553d1fef99844afe1f394e57085510a0a81ca5c437920b73e2a3c48e1b1b187d"
+        },
+        {
+          "source": {
+            "dat_offset": 10224316,
+            "size": 7571664,
+            "compression": "method4",
+            "decoded_size": 27751872,
+            "sha256": "5a32fc0cbf753ca0a246d4d195823541bef72872ec57bd46b295a19839feeb4b"
+          },
+          "offset": 2992096,
+          "size": 332,
+          "sha256": "584b59df84c0f62e45875dc65fbd859847bd1777c82d50ad57118ef2baf45fdf"
         },
         {
           "source": {

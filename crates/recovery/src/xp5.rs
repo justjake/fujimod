@@ -510,7 +510,8 @@ fn mmio_halfword(address: u64) -> bool {
 /// Whether the loader runs `op` as a board operation: 0 writes a word, 1 changes the masked bits
 /// of a word, 2 waits `value` (or the startup delay when 0), 3 changes the masked bits of a
 /// halfword, 4 polls a halfword until its masked bits equal `value`, 5 reads a word, changes its
-/// masked bits and writes it back as a halfword, and 6 waits `value`.
+/// masked bits and writes it back as a halfword, 6 waits `value`, and 10 polls a word until its
+/// masked bits equal `value` (1,000 attempts with a delay between reads).
 fn board_operation(op: &Operation) -> bool {
     match op.kind {
         0 | 1 => mmio(op.address),
@@ -520,6 +521,7 @@ fn board_operation(op: &Operation) -> bool {
         }
         5 => mmio(op.address) && op.mask <= u16::MAX.into() && op.value & !op.mask == 0,
         6 => op.address == 0 && op.mask == 0 && (1..=1000).contains(&op.value),
+        10 => mmio(op.address) && op.mask != 0 && op.value & !op.mask == 0,
         _ => false,
     }
 }
@@ -1137,6 +1139,15 @@ fn package_inner(
         (CardLoader::Standard, true) => &INTERNAL_FLASH,
         (CardLoader::Xe5, false) => {
             require(
+                setup
+                    .board
+                    .operations
+                    .iter()
+                    .chain(&setup.host_prelude)
+                    .all(|op| op.kind != 10),
+                "The X-E5 loader does not support word polls",
+            )?;
+            require(
                 setup.card_boot.is_none() && stock_selector.is_none(),
                 "The X-E5 loader does not support card-resident setup or a stock-selector startup",
             )?;
@@ -1521,6 +1532,34 @@ fn package_inner(
 mod tests {
     use super::*;
     use card_boot::Payload;
+    #[test]
+    fn xe5_loader_refuses_word_poll_operations_it_cannot_execute() {
+        for prelude in [false, true] {
+            let (data, mut setup, ram) = fixture();
+            setup.card_loader = CardLoader::Xe5;
+            setup.extension_alignment = ExtensionAlignment::Page4KiB;
+            let op = Operation {
+                address: 0xff9b207c,
+                mask: 1,
+                value: 1,
+                kind: 10,
+            };
+            if prelude {
+                setup.host_prelude.push(op);
+            } else {
+                setup.board.operations.push(op);
+            }
+            let error = package(&data, &setup, Some(ram), 0, StartupStop::Continue, false)
+                .err()
+                .expect("unsupported word poll must be refused");
+            assert!(
+                error
+                    .to_string()
+                    .contains("X-E5 loader does not support word polls")
+            );
+        }
+    }
+
     #[test]
     fn xe5_loader_fits_and_binds_its_request() {
         let (data, mut setup, ram) = fixture();
@@ -2925,6 +2964,30 @@ mod tests {
         });
         let declared = declare(&setup, 0x2000, 0x1000);
         assert!(package(&data, &declared, Some(ram), 0, StartupStop::Continue, false).is_ok());
+    }
+
+    #[test]
+    fn board_word_poll_checks_width_mask_and_expected_bits() {
+        let mut op = Operation {
+            address: 0xff9b207c,
+            mask: 0x10000,
+            value: 0x10000,
+            kind: 10,
+        };
+        assert!(board_operation(&op));
+        op.value = 0;
+        assert!(board_operation(&op));
+        op.address += 2;
+        assert!(!board_operation(&op));
+        op.address = 0xff9b207c;
+        op.mask = 0;
+        assert!(!board_operation(&op));
+        op.mask = 1;
+        op.value = 2;
+        assert!(!board_operation(&op));
+        op.value = 1;
+        op.address = 0x200000;
+        assert!(!board_operation(&op));
     }
 
     #[test]
