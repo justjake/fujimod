@@ -2317,7 +2317,14 @@ fn block_window(
             "sdhci"
         }
         BlockDevice::Decompressor { .. } => "lz",
-        BlockDevice::Movdc { .. } => "movdc",
+        BlockDevice::Movdc { .. } => {
+            if body_hardware(selection)
+                .is_some_and(|hardware| hardware.frame_end_stop_blocks.contains(&block.id))
+            {
+                options.insert("stop_at_frame_end".into(), toml::Value::Boolean(true));
+            }
+            "movdc"
+        }
         BlockDevice::SensorCommand { .. } => {
             options.insert("command_latency_us".into(), integer(1));
             // The sensor chip's facts are the body's one image-sensor part.
@@ -3417,7 +3424,9 @@ mod image_sensor_tests {
         for firmware in ["xt5-431", "xh2-530", "xe5-112", "x100vi-131"] {
             let options = sensor(&ResolvedConfiguration::bundled(firmware).unwrap()).unwrap();
             assert_eq!(options.get("read_gate"), Some(&gate(0x59, 4)), "{firmware}");
-            assert_eq!(options.get("standby_gate"), Some(&gate(0, 1)), "{firmware}");
+            // The X-H2's part has no standby gate (x-trans-5-hr-image-sensor-xh2).
+            let standby = (!firmware.starts_with("xh2")).then(|| gate(0, 1));
+            assert_eq!(options.get("standby_gate"), standby.as_ref(), "{firmware}");
             assert_eq!(
                 (
                     options["frame_timing_readout"].as_integer(),

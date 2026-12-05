@@ -5146,6 +5146,13 @@
           },
           "type": "array"
         },
+        "frame_end_stop_blocks": {
+          "description": "MOVDC blocks that finish the frame in progress when the start bit is cleared (cause bit\n0 at its end, no next frame) instead of dropping it: the stop the firmware's frame count\nwaits for.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "idle_status_blocks": {
           "description": "Imaging input blocks whose word 15 reports idle while their run bit is\nclear: an inferred stand-in the recording task waits for.",
           "items": {

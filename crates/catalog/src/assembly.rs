@@ -51,6 +51,11 @@ pub struct BodyHardware {
     /// clear: an inferred stand-in the recording task waits for.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub idle_status_blocks: Vec<String>,
+    /// MOVDC blocks that finish the frame in progress when the start bit is cleared (cause bit
+    /// 0 at its end, no next frame) instead of dropping it: the stop the firmware's frame count
+    /// waits for.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub frame_end_stop_blocks: Vec<String>,
     /// Serial blocks whose companion interrupt line is unknown and never
     /// observed (no pending-register read); a raised interrupt reaches no input.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
