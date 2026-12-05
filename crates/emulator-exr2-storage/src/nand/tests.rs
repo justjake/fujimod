@@ -443,3 +443,55 @@ fn rom_dma_reads_two_sectors_without_touching_the_rest_of_the_page() {
     assert_eq!(&output[..1024], &[255; 1024]);
     assert_eq!(&output[1024..], &[0x55; 1024]);
 }
+
+#[test]
+fn large_page_pio_sector_reads_step_the_column_by_0x210() {
+    let mut base = vec![255; 4096];
+    for (i, byte) in base[2048..4096].iter_mut().enumerate() {
+        *byte = (i / 512 * 0x40 + i % 64) as u8;
+    }
+    let mut m = NandController::new(
+        Options {
+            erase_ticks: 64,
+            base: BASE,
+        },
+        Nand::new(
+            fujimod_emulator_devices::parts::nand::Options {
+                bytes: 0x40000,
+                page_bytes: 2048,
+                pages_per_block: 64,
+                spare_bytes: 512,
+            },
+            Arc::from(base.clone()),
+            vec![],
+            BTreeMap::new(),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let mut h = TestHost::new();
+    write(&mut m, &mut h, 0, 1);
+    for sector in 0..4u32 {
+        for (o, v) in [
+            (0x1c, 0x300001),
+            (0x20, sector * 0x210),
+            (0x24, 1),
+            (8, 0x8020c3),
+        ] {
+            write(&mut m, &mut h, o, v);
+        }
+        tick(&mut m, &mut h, 2 + 2 * sector as u64 + 2);
+        let start = 2048 + sector as usize * 512;
+        assert_eq!(
+            &m.aperture[..],
+            &base[start..start + 512],
+            "sector {sector}"
+        );
+    }
+    let mut cx = h.cx();
+    for (o, v) in [(0x1c, 0x300001), (0x20, 0x108)] {
+        m.write(&mut cx, BASE + o, 4, v);
+    }
+    m.write(&mut cx, BASE + 8, 4, 0x8020c3);
+    assert!(cx.refusal().is_some());
+}
