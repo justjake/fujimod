@@ -1,4 +1,5 @@
-//! NAND controller (EXR II at FFF52000 by default; the register base is an option). Register-selected PIO/DMA and completion IRQ80 only.
+//! NAND controller (EXR II at FFF52000 by default; the register base is an option). Register-selected PIO/DMA and one
+//! completion IRQ line (80 by default; the line is an option). The start bit (command bit 23) clears on completion.
 //! Data/OOB placement, clean ECC and virtual latency are declared inputs;
 //! opaque update bytes never select commands or authorize completion.
 use fujimod_emulator_devices::parts::nand::Nand;
@@ -16,9 +17,15 @@ pub struct Options {
     pub erase_ticks: u64,
     #[serde(default = "default_base")]
     pub base: u64,
+    /// Core interrupt line raised on completion when completion interrupts are enabled (0x54 bit 3).
+    #[serde(default = "default_completion_line")]
+    pub completion_line: u32,
 }
 fn default_base() -> u64 {
     0xfff52000
+}
+fn default_completion_line() -> u32 {
+    80
 }
 #[derive(Clone, Copy, Serialize, Deserialize)]
 enum Operation {
@@ -549,11 +556,14 @@ impl NandController {
             }
         }
         self.pending = None;
+        // The start bit reads back clear once the command is done, so a read-modify-write that sets the next command's
+        // bits first and its start bit second starts that command once.
+        self.set(8, self.get(8) & !0x800000);
         self.set(4, self.get(4) & !4);
         self.set(0x54, self.get(0x54) | 1);
         self.set(0xc8, 0);
         if self.get(0x54) & 8 != 0 {
-            cx.raise_irq(pending.core, 80)?;
+            cx.raise_irq(pending.core, self.options.completion_line)?;
         }
         Ok(())
     }
