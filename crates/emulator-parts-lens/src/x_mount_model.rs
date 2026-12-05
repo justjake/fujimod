@@ -958,6 +958,10 @@ struct State {
     /// Reported in status until the body reads the aperture-ring value.
     #[serde(default)]
     aperture_ring_changed: bool,
+    /// The focus position of the last focus feedback (0x21) or focus state reply: the
+    /// read-back the body holds, which can lie inside a move that has since ended.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reported_focus: Option<u16>,
     /// Families (and protocol events above 0xffff) already logged.
     logged: BTreeSet<u32>,
 }
@@ -1026,6 +1030,7 @@ impl Unit {
             settings: BTreeMap::new(),
             aperture_ring: None,
             aperture_ring_changed: false,
+            reported_focus: None,
             logged,
         }
     }
@@ -1189,7 +1194,11 @@ impl Unit {
         });
         Some(match family {
             SYNC | IDENTIFICATION | EXTENDED_IDENTIFICATION => 0,
-            FEEDBACK | FOCUS_STATE => self.state.focus.position(now, tpm),
+            FEEDBACK | FOCUS_STATE => {
+                let position = self.state.focus.position(now, tpm);
+                self.state.reported_focus = Some(position);
+                position
+            }
             // The code in the high byte, no fraction, flag clear.
             APERTURE_STATE => (self.state.aperture.position(now, tpm) & 0x3f) << 8,
             // Zoom step 0 (the short end); the lens has no zoom ring model.
@@ -1579,6 +1588,10 @@ impl Port {
         let unit = self.0.lock().unwrap();
         let s = unit.state.focus;
         (s.position(now, unit.timing.ticks_per_ms), s.target)
+    }
+    /// The focus position of the last focus feedback or focus state reply, if any.
+    pub fn reported_focus(&self) -> Option<u16> {
+        self.0.lock().unwrap().state.reported_focus
     }
     /// Lowest and highest focus position (the motor travel), for image models that turn the
     /// position into defocus.
