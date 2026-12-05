@@ -141,6 +141,28 @@ fn header_old_words_power_policy_and_filenames_are_checked() {
     }
 }
 #[test]
+fn alternate_dram_header_requires_xpp_sd_startup() {
+    let recipe = Recipe::bundled("xt5-431").unwrap().unwrap();
+    let options = StartupOptions {
+        alternate_dram_header: true,
+        ..StartupOptions::default()
+    };
+    for error in [
+        recipe.build_startup_with_options(&[], options).unwrap_err(),
+        recipe
+            .build_stage_one_with_options(&[], options)
+            .unwrap_err(),
+        recipe.build_boot_files(&[], options).unwrap_err(),
+    ] {
+        assert!(
+            error
+                .to_string()
+                .contains("requires X-Processor Pro SD startup")
+        );
+    }
+}
+
+#[test]
 fn crc32_matches_the_transfer_polynomial() {
     assert_eq!(xp4::crc32(b"123456789"), 0xcbf43926);
     assert_eq!(xp4::crc32(b""), 0);

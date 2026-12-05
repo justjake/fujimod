@@ -117,6 +117,14 @@ the stock NOR reader and its locks/controller initialization. Program and erase
 paths retain their stock code. This design recovers executable modifications;
 it depends on the installed demand resources matching the selected firmware.
 
+The X-Processor Pro `sd-boot-v1-startup` command uses the recipe's initial
+DDR header by default. Use
+`fujimod-sd-card sd-boot-v1-startup FIRMWARE DAT NEW_DIRECTORY --dram-header alternate`
+to explicitly select the alternate header from an update with a checked
+dual-header copy helper. The packager validates both headers and checks the
+initial header against the recipe before selecting the alternate for
+`ffsys.bin`. This option changes only offline construction of that file.
+
 No runtime ROM file I/O, custom SD/FAT implementation, appended update namespace,
 or second source mirror is installed. The stock boot ROM loads the resident
 image before entry. Both families use rooted section tables and checked source

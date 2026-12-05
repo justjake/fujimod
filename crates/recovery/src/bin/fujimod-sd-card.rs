@@ -157,6 +157,28 @@ fn take_prepare_installed_flash(
     }
 }
 
+/// Remove the explicit alternate DDR header choice from XPP startup arguments.
+fn take_dram_header(
+    args: &mut Vec<String>,
+    command: &str,
+) -> Result<bool, Box<dyn std::error::Error>> {
+    let flag = "--dram-header";
+    let Some(index) = args.iter().position(|arg| arg == flag) else {
+        return Ok(false);
+    };
+    if command != "sd-boot-v1-startup" {
+        return Err("--dram-header requires sd-boot-v1-startup".into());
+    }
+    if args.get(index + 1).is_none_or(|value| value != "alternate") {
+        return Err("--dram-header expects alternate".into());
+    }
+    args.drain(index..index + 2);
+    if args.iter().any(|arg| arg == flag) {
+        return Err("--dram-header was specified twice".into());
+    }
+    Ok(true)
+}
+
 /// The XP5 diagnostic checks: the card startup, stopped where the command names.
 const CHECKS: [&str; 5] = [
     "sd-boot-v1-card-init-check",
@@ -178,8 +200,12 @@ fn startup_stop(command: &str) -> StartupStop {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let args: Vec<_> = env::args().skip(1).collect();
-    match args.first().map(String::as_str) {
+    let mut args = env::args().skip(1);
+    let command = args.next();
+    let mut inputs = args.collect();
+    let alternate_dram_header =
+        take_dram_header(&mut inputs, command.as_deref().unwrap_or_default())?;
+    match command.as_deref() {
         Some("list") => {
             let recipes: Vec<Recipe> = serde_json::from_str(include_str!(concat!(
                 env!("OUT_DIR"),
@@ -206,7 +232,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             | "sd-card-recovery-baseline"
             | "sd-boot-v2-sd-card"),
         ) => {
-            let mut inputs = args[1..].to_vec();
             let storage = if command == "sd-boot-v1-sd-card-startup" {
                 if inputs.len() != 4 || inputs.iter().any(|v| v.starts_with("--")) {
                     return Err("Expected FIRMWARE DAT STORAGE_IMAGE NEW_DIRECTORY".into());
@@ -245,6 +270,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 fallback_wait_seconds,
                 stop: startup_stop(command),
                 prepare_installed_flash,
+                alternate_dram_header,
                 ..hold
             };
             let recipe = Recipe::bundled(firmware)?.ok_or("Missing SD card recipe")?;
@@ -282,7 +308,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         _ => {
             return Err(
-                "Usage: fujimod-sd-card list | sd-card-recovery-build|green-led|sd-boot-v1-startup|sd-boot-v1-stage-one|sd-boot-v1-ram-startup|sd-card-recovery-baseline|sd-boot-v2-sd-card|sd-boot-v1-card-init-check|sd-boot-v1-card-error-check|sd-boot-v1-setup-check|sd-boot-v1-read-check|sd-boot-v1-card-read-check FIRMWARE DAT NEW_DIRECTORY [--success-hold-seconds N | --success-hold-units N] [--fallback-wait-seconds N (sd-boot-v1-ram-startup)] [--ram-overlay FILE (sd-boot-v1-startup, sd-boot-v1-ram-startup)] [--ram-patches FILE (sd-boot-v1-startup)] [--prepare-installed-flash (sd-boot-v1-startup and the checks)] | sd-boot-v1-sd-card-startup FIRMWARE DAT STORAGE_IMAGE NEW_DIRECTORY"
+                "Usage: fujimod-sd-card list | sd-card-recovery-build|green-led|sd-boot-v1-startup|sd-boot-v1-stage-one|sd-boot-v1-ram-startup|sd-card-recovery-baseline|sd-boot-v2-sd-card|sd-boot-v1-card-init-check|sd-boot-v1-card-error-check|sd-boot-v1-setup-check|sd-boot-v1-read-check|sd-boot-v1-card-read-check FIRMWARE DAT NEW_DIRECTORY [--success-hold-seconds N | --success-hold-units N] [--fallback-wait-seconds N (sd-boot-v1-ram-startup)] [--ram-overlay FILE (sd-boot-v1-startup, sd-boot-v1-ram-startup)] [--ram-patches FILE (sd-boot-v1-startup)] [--prepare-installed-flash (sd-boot-v1-startup and the checks)] [--dram-header alternate (X-Processor Pro sd-boot-v1-startup)] | sd-boot-v1-sd-card-startup FIRMWARE DAT STORAGE_IMAGE NEW_DIRECTORY"
                     .into(),
             );
         }
@@ -293,8 +319,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod tests {
     use super::{
-        construction_args, startup_stop, take_fallback_wait, take_prepare_installed_flash,
-        take_ram_overlay, take_ram_patches,
+        construction_args, startup_stop, take_dram_header, take_fallback_wait,
+        take_prepare_installed_flash, take_ram_overlay, take_ram_patches,
     };
     use fujimod_recovery::{StartupOptions, StartupStop};
     fn seconds(n: u32) -> StartupOptions {
@@ -306,6 +332,35 @@ mod tests {
     fn args(values: &[&str]) -> Vec<String> {
         values.iter().map(|s| s.to_string()).collect()
     }
+    #[test]
+    fn alternate_dram_header_is_an_explicit_startup_choice() {
+        let positional = args(&["camera", "update", "output"]);
+        let mut default = positional.clone();
+        assert!(!take_dram_header(&mut default, "sd-boot-v1-startup").unwrap());
+        assert_eq!(default, positional);
+
+        let mut alternate = args(&["camera", "--dram-header", "alternate", "update", "output"]);
+        assert!(take_dram_header(&mut alternate, "sd-boot-v1-startup").unwrap());
+        assert_eq!(alternate, positional);
+
+        for extra in [
+            &["--dram-header"][..],
+            &["--dram-header", "primary"],
+            &["--dram-header", "0x1234"],
+            &["--dram-header", "alternate", "--dram-header", "alternate"],
+        ] {
+            assert!(take_dram_header(&mut args(extra), "sd-boot-v1-startup").is_err());
+        }
+        for command in [
+            "list",
+            "green-led",
+            "sd-boot-v1-stage-one",
+            "sd-card-recovery-build",
+        ] {
+            assert!(take_dram_header(&mut args(&["--dram-header", "alternate"]), command).is_err());
+        }
+    }
+
     #[test]
     fn fallback_wait_is_taken_out_before_the_positional_arguments() {
         let mut values = args(&[
