@@ -2300,7 +2300,8 @@ mod tests {
     }
 
     #[test]
-    fn the_flash_attached_startup_is_the_default_loader_with_the_recipes_edits_and_a_core_release() {
+    fn the_flash_attached_startup_is_the_default_loader_with_the_recipes_edits_and_a_core_release()
+    {
         let (data, s, ram) = fixture();
         let mut setup = with_frames(s.clone());
         setup.internal_flash_ram_edits = vec![image::Edit {
@@ -2333,9 +2334,7 @@ mod tests {
         assert_eq!(word64(0xc000 + template::SETUP_SD_SECONDARY_RELEASE), 0xe);
         assert!(marble.len() < 0x20000);
         // It needs the card-resident setup's frames, and nothing else that releases or edits.
-        assert!(
-            package_flash_attached(&data, &s, ram.clone(), 0, StartupStop::Continue).is_err()
-        );
+        assert!(package_flash_attached(&data, &s, ram.clone(), 0, StartupStop::Continue).is_err());
         let mut released = setup.clone();
         released.secondary_release = vec![1];
         assert!(
@@ -2360,10 +2359,106 @@ mod tests {
             package_flash_attached(&data, &wrong, ram.clone(), 0, StartupStop::Continue).is_err()
         );
         // The diagnostic stops work on it.
-        let stopped =
-            package_flash_attached(&data, &setup, ram, 0, StartupStop::AfterCrc).unwrap();
+        let stopped = package_flash_attached(&data, &setup, ram, 0, StartupStop::AfterCrc).unwrap();
         assert_ne!(stopped[0].bytes, files[0].bytes);
         assert_eq!(stopped[1].bytes, files[1].bytes);
+    }
+
+    #[test]
+    fn the_flash_attached_startup_carries_checked_ram_patches_in_its_crc() {
+        use crate::ram_patch::{RamPatches, WordEdit};
+        // The fixture's image is the reset stage alone; a section's bytes follow it here.
+        let (data, s, mut stock) = fixture();
+        stock.extend(std::iter::repeat_n(0x5a, 0x12000));
+        let mut setup = with_frames(s);
+        setup.internal_flash_ram_edits = vec![image::Edit {
+            address: 0x100,
+            old: 0xffff_ffff,
+            new: 0x1400_0068,
+            what: "branch to the retained-metadata path".into(),
+        }];
+        // Two word edits past the reset stage, each naming the word the image holds there.
+        let old = |at: usize| word(&stock, at).unwrap();
+        let patches = RamPatches {
+            words: vec![
+                WordEdit {
+                    address: 0x1200,
+                    old: old(0x1200),
+                    new: 0x9400_0040,
+                },
+                WordEdit {
+                    address: 0x1300,
+                    old: old(0x1300),
+                    new: 0xd503_3f9f,
+                },
+            ],
+            payloads: vec![],
+        };
+        assert!(patches.words.iter().all(|edit| edit.old != edit.new));
+        let build = |patches: &RamPatches| {
+            let mut ram = stock.clone();
+            patches.apply(&mut ram)?;
+            package_flash_attached(&data, &setup, ram, 0, StartupStop::Continue)
+        };
+        let files = build(&patches).unwrap();
+        // The image is the stock image with the recipe's edit and the two patched words, and the
+        // length and CRC the loader checks are that image's.
+        let mut expected = stock.clone();
+        put(&mut expected, 0x100, 0x1400_0068).unwrap();
+        put(&mut expected, 0x1200, 0x9400_0040).unwrap();
+        put(&mut expected, 0x1300, 0xd503_3f9f).unwrap();
+        assert_eq!(files[1].bytes, expected);
+        let marble = &files[0].bytes;
+        let request = 0xc000 + template::SETUP_SD_REQUEST;
+        assert_eq!(word(marble, request + 8).unwrap() as usize, expected.len());
+        assert_eq!(
+            word(marble, request + 16).unwrap(),
+            crate::xp4::crc32(&expected)
+        );
+        // Against the unpatched startup, the loader file differs in the CRC word alone.
+        let plain =
+            package_flash_attached(&data, &setup, stock.clone(), 0, StartupStop::Continue).unwrap();
+        let differing: Vec<usize> = (0..marble.len())
+            .filter(|&at| marble[at] != plain[0].bytes[at])
+            .map(|at| at & !3)
+            .collect();
+        assert!(!differing.is_empty() && differing.iter().all(|&at| at == request + 16));
+        // Building again gives the same bytes.
+        let again = build(&patches).unwrap();
+        assert_eq!(again.len(), files.len());
+        for (a, b) in again.iter().zip(&files) {
+            assert_eq!((&a.name, &a.bytes), (&b.name, &b.bytes));
+        }
+        // An edit whose old word is not the image's is refused, and the image stays as it was.
+        for at in 0..patches.words.len() {
+            let mut wrong = patches.clone();
+            wrong.words[at].old ^= 1;
+            let mut ram = stock.clone();
+            assert!(wrong.apply(&mut ram).is_err());
+            assert_eq!(ram, stock);
+            assert!(build(&wrong).is_err());
+        }
+        // A patch inside the reset stage is refused: that copy is compared with the installed
+        // flash, and only the recipe's own edits may differ there.
+        let reset = RamPatches {
+            words: vec![WordEdit {
+                address: 0x200,
+                old: old(0x200),
+                new: 0xd503_201f,
+            }],
+            payloads: vec![],
+        };
+        assert!(build(&reset).is_err());
+        // A patch over the word a recipe edit expects makes that edit's own check refuse.
+        let clash = RamPatches {
+            words: vec![WordEdit {
+                address: 0x100,
+                old: 0xffff_ffff,
+                new: 0,
+            }],
+            payloads: vec![],
+        };
+        assert!(build(&clash).is_err());
     }
 
     /// A recipe that names a stock-selector startup, and a RAM image with data after the reset
