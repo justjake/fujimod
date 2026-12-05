@@ -106,7 +106,10 @@ pub struct StockSdk {
     /// Width in bytes of the mode value at `ui_address` (1, 2 or 4); the word
     /// read there is masked to it, since a narrow mode shares its word with
     /// other state. Absent means 4.
-    #[serde(default = "default_ui_mode_bytes", skip_serializing_if = "is_default_ui_mode_bytes")]
+    #[serde(
+        default = "default_ui_mode_bytes",
+        skip_serializing_if = "is_default_ui_mode_bytes"
+    )]
     pub ui_mode_bytes: u32,
     pub open: u32,
     pub read: u32,
