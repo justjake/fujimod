@@ -597,6 +597,10 @@
   padding: 3px 0;
   font: 12px/19px var(--wb-mono);
 }
+.cl-entry {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 19px;
+}
 .cl-empty {
   padding: 16px 12px;
   color: var(--wb-faint);
