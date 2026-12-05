@@ -1,0 +1,141 @@
+{
+  "schema": 1,
+  "image_bytes": 50800,
+  "prelude_stack_max": 80,
+  "symbols": {
+    "xp5_setup_entry": 0,
+    "xp5_setup_configuration": 40368,
+    "xp5_setup_return_branch": 184,
+    "xp5_setup_stack": 48752,
+    "xp5_setup_stack_top": 50800,
+    "setup_sd_initialize": 208,
+    "setup_sd_request": 39896,
+    "setup_sd_progress": 47936,
+    "setup_sd_board_initialize": 13776,
+    "setup_sd_board_host_initialize": 14016,
+    "sd_card_initialize": 16208,
+    "setup_sd_board": 36576,
+    "setup_sd_host_prelude": 38776,
+    "setup_sd_host_variants": 39168,
+    "setup_sd_handoff_ranges": 37744,
+    "setup_sd_secondary_release": 39368,
+    "a64_boot_arrivals": 40352,
+    "setup_sd_host_observation_first": 48560,
+    "setup_sd_host_variant_results": 47888,
+    "xp5_xh2_host_continue": 14128,
+    "xp5_xh2_host_trace": 48576,
+    "a64_boot_ready": 48704,
+    "a64_boot_zero_gate": 33600,
+    "setup_sd_card_boot": 39680,
+    "setup_sd_phy_imem": 7088,
+    "setup_sd_phy_dmem": 7104,
+    "setup_sd_layout_marker": 7120,
+    "setup_sd_flash_info": 7136,
+    "setup_sd_runtime": 40208,
+    "setup_sd_firmware_read": 7168,
+    "setup_sd_training_backup": 7952,
+    "setup_sd_firmware_initialize": 8016,
+    "setup_sd_error_blinks": 12192,
+    "setup_sd_card_error_detail": 12304,
+    "setup_sd_ocr_timeout_reason": 12368,
+    "setup_sd_handoff_values": 47824,
+    "setup_sd_speed": 40248
+  },
+  "externals": [
+    {
+      "offset": 872,
+      "kind": 283,
+      "symbol": "boot_setup_initialize"
+    },
+    {
+      "offset": 9352,
+      "kind": 282,
+      "symbol": "boot_setup_delay"
+    },
+    {
+      "offset": 9548,
+      "kind": 283,
+      "symbol": "boot_setup_delay"
+    },
+    {
+      "offset": 9572,
+      "kind": 283,
+      "symbol": "boot_setup_delay"
+    },
+    {
+      "offset": 9616,
+      "kind": 283,
+      "symbol": "boot_setup_delay"
+    },
+    {
+      "offset": 9636,
+      "kind": 283,
+      "symbol": "boot_setup_delay"
+    },
+    {
+      "offset": 10044,
+      "kind": 283,
+      "symbol": "boot_setup_delay"
+    },
+    {
+      "offset": 10064,
+      "kind": 283,
+      "symbol": "boot_setup_delay"
+    },
+    {
+      "offset": 11944,
+      "kind": 283,
+      "symbol": "boot_setup_delay"
+    },
+    {
+      "offset": 11964,
+      "kind": 283,
+      "symbol": "boot_setup_delay"
+    },
+    {
+      "offset": 11988,
+      "kind": 283,
+      "symbol": "boot_setup_delay"
+    },
+    {
+      "offset": 12048,
+      "kind": 283,
+      "symbol": "boot_setup_delay"
+    },
+    {
+      "offset": 12160,
+      "kind": 283,
+      "symbol": "boot_setup_delay"
+    },
+    {
+      "offset": 12612,
+      "kind": 283,
+      "symbol": "boot_setup_delay"
+    },
+    {
+      "offset": 12628,
+      "kind": 283,
+      "symbol": "boot_setup_delay"
+    },
+    {
+      "offset": 12676,
+      "kind": 283,
+      "symbol": "boot_setup_delay"
+    },
+    {
+      "offset": 12732,
+      "kind": 283,
+      "symbol": "boot_setup_delay"
+    },
+    {
+      "offset": 12748,
+      "kind": 283,
+      "symbol": "boot_setup_delay"
+    },
+    {
+      "offset": 12956,
+      "kind": 283,
+      "symbol": "boot_setup_delay"
+    }
+  ]
+}
