@@ -356,6 +356,17 @@ fn xh2_extension(options: &mut ladders::Options) -> Result<(), String> {
         rung(Key::StickDownRight, 1689, 1929),
         rung(Key::StickDownLeft, 2220, 2605),
     ]);
+    // Every tilt also closes the lever's common contact on GPIO 15.6 (the StickPush pad below).
+    // X-H2 5.33 lever poll 0x14028a8 (ADC 14 cached at 0x2078af4 by 0x1401f30 in the same pass,
+    // pad read through 0x14026fc = 0x138331c(0xf0006) == 0): a band with the contact closed goes
+    // to state 2 (0x1402bf8), a band without it to state 3 (0x1403164), the contact alone to state
+    // 5. The lever rows (0x2a/0x2c/0x30/0x2b/0x2e/0x29/0x2f/0x2d, reader 0x1400ba4) report a
+    // direction only in state 2 and the push (0x28) only in state 5, so a tilt that leaves the pad
+    // open is never reported.
+    let tilts: Vec<Key> = lever.rungs.iter().map(|rung| rung.key).collect();
+    options
+        .coupled_contacts
+        .extend(tilts.into_iter().map(|key| (key, Key::StickPush)));
     // Mode dial: scanner rows for physical 49..61 read ADC 3 against
     // configuration halfwords 14072..14122 (UI MMOD_P .. FILTER).
     options.dials = vec![ladders::PositionDial {
@@ -416,9 +427,10 @@ phase 3 to 2 to 0 to 1 to 3 is one 0x8c detent.",
             key: Key::StickPush,
             pin: Pin { port: 15, pin: 6 },
             active_high: false,
-            basis: "X-H2 5.30 focus-lever decoder 0x140b6f8 reads GPIO 15.6 through 0x140b6d4 \
-(0x138331c(0xf0006)); while it reads low the lever state machine 0x140b880 reports the push (state 5, \
-physical 0x28) and ignores directions. Pressed = low."
+            basis: "X-H2 focus-lever common contact: the lever poll (5.30 0x140b6f8, 5.33 \
+0x14028a8) reads GPIO 15.6 through 0x138331c(0xf0006). Low with ADC 14 centred is the push (state \
+5, physical 0x28); low with an ADC 14 band is that tilt (state 2). Every tilt closes it too \
+(coupled contacts). Pressed = low."
                 .into(),
         },
         ladders::GpioKey {
