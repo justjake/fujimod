@@ -168,6 +168,9 @@
     "unobserved_interrupt_blocks": [
       "spi5"
     ],
+    "idle_status_blocks": [
+      "input"
+    ],
     "sd_clock_steps": [
       {
         "block_id": "sd-host-0",
