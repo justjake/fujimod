@@ -139,6 +139,10 @@
       "spi4",
       "spi5"
     ],
+    "frame_end_stop_blocks": [
+      "movdc0",
+      "movdc1"
+    ],
     "serial_attachments": [
       {
         "part_id": "power-controller",
