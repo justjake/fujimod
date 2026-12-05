@@ -28,6 +28,38 @@ fn polling_choice_is_per_board_and_restored_from_portable_keyframes() {
     );
 }
 
+// Engine rebinding, adapted from justjake/fujimod#1147 (635e404bc5).
+#[test]
+fn a_portable_keyframe_rebinds_processor_states_and_monitors_to_a_receiver() {
+    let mut source = board();
+    let mut receiver = board();
+    source.run_until(13, 17).unwrap();
+    let encoded = source.checkpoint(None).unwrap().export().unwrap();
+    let counts = source.instruction_counts();
+    // Carrying every state as saved is an identity rebind.
+    let rebound = Keyframe::for_engine(&encoded, &[None, None], &receiver).unwrap();
+    let exclusive = receiver
+        .state
+        .borrow()
+        .exclusive
+        .lock()
+        .unwrap()
+        .export_checkpoint();
+    assert_eq!(&*rebound.blobs()[2], exclusive.as_slice());
+    let imported = receiver.import_keyframe(&rebound).unwrap();
+    receiver.restore_keyframe(&imported).unwrap();
+    assert_eq!(receiver.instruction_counts(), counts);
+    // The replacement count must match the processors, and a replaced state is
+    // what the receiver imports.
+    assert!(Keyframe::for_engine(&encoded, &[None], &receiver).is_err());
+    let garbage: std::sync::Arc<[u8]> = std::sync::Arc::from(&b"not a processor state"[..]);
+    let replaced =
+        Keyframe::for_engine(&encoded, &[Some(garbage.clone()), None], &receiver).unwrap();
+    assert_eq!(replaced.blobs()[0], garbage);
+    assert_eq!(replaced.blobs()[1], encoded.blobs()[1]);
+    assert!(board().import_keyframe(&replaced).is_err());
+}
+
 #[derive(Default, Serialize, Deserialize)]
 struct PendingDma {
     due: Option<u64>,
