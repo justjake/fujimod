@@ -5625,11 +5625,8 @@ mod tests {
                 },
             )
             .unwrap();
-            let expected: &[(u32, u32)] = if control == 0 {
-                &[(0x1002, 1), (0x1008, 0)]
-            } else {
-                &[]
-            };
+            // Only the cleared mask is rechecked; CPSID raises it.
+            let expected: &[(u32, u32)] = if control == 0 { &[(0x1008, 0)] } else { &[] };
             assert_eq!(checks, expected);
             assert_eq!(cpu.instruction_progress(), Some(5));
             assert_eq!(cpu.reg(15), 0x100c);

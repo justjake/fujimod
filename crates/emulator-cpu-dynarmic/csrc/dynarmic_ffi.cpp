@@ -705,7 +705,7 @@ bool UserCallbacksImpl::PreCodeReadHook(bool thumb, VAddr pc, IREmitter& ir) {
                 const auto value = wide ? ir.GetRegister(static_cast<Reg>(first & 15))
                                         : ir.Imm32((first >> 4) & 1);
                 const auto next = ir.current_location.AdvancePC(wide ? 4 : 2);
-                // A mask change returns to the observer at the next instruction.
+                // A cleared mask returns to the observer at the next instruction.
                 ir.BranchWritePC(ir.Imm32(next.PC()));
                 ir.CallHostFunction(&UserCallbacksImpl::WritePrimask,
                     ir.Imm64(reinterpret_cast<uintptr_t>(this)), ir.ZeroExtendWordToLong(value),
@@ -902,6 +902,9 @@ void UserCallbacksImpl::WritePrimask(std::uint64_t self, std::uint64_t value, st
     const auto mask = static_cast<std::uint32_t>(value) & 1;
     if (*registers.primask == mask) return;
     *registers.primask = mask;
+    // Raising the mask cannot make an exception deliverable, so only a
+    // cleared mask returns to the observer.
+    if (mask) return;
     callbacks.instance->exit_reason = DYNARMIC_EXIT_REASON_MPROFILE_RECHECK;
     callbacks.instance->jit->HaltExecution(Dynarmic::HaltReason::UserDefined2);
 }
