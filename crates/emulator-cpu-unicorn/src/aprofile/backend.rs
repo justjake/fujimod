@@ -144,6 +144,10 @@ impl Cpu for Core {
         self.execution.memory.require_stopped()?;
         Ok(self.execution.aarch64_model.borrow().clone())
     }
+    fn interrupt_levels(&self) -> Result<Option<(bool, bool)>, String> {
+        self.execution.memory.require_stopped()?;
+        Ok(Some(self.execution.interrupt_levels()))
+    }
     fn read_register(&self, register: Register, out: &mut [u8]) -> Result<usize, String> {
         if let Register::Arm64System(system) = register {
             let encoding = system.encoding()?;
