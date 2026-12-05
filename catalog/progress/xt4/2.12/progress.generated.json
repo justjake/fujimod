@@ -622,7 +622,7 @@
         {
           "id": "mod-build",
           "title": "Every shipped mod built",
-          "result": "not-run"
+          "result": "pass"
         },
         {
           "id": "mod-effect",
@@ -681,9 +681,9 @@
           "id": "mod-build",
           "label": "Every shipped mod built",
           "stage": "mod-build",
-          "result": "not-run",
-          "passed": 0,
-          "total": 0
+          "result": "pass",
+          "passed": 1,
+          "total": 1
         },
         {
           "id": "mod-effect",
@@ -1336,8 +1336,8 @@
           "id": "mod-build/fujimod",
           "label": "fujimod links",
           "stage": "mod-build",
-          "result": "not-run",
-          "passed": 0,
+          "result": "pass",
+          "passed": 1,
           "total": 1,
           "milestone": true
         },
@@ -1426,8 +1426,8 @@
           "id": "mod-build/film-sims",
           "label": "film-sims links",
           "stage": "mod-build",
-          "result": "not-run",
-          "passed": 0,
+          "result": "pass",
+          "passed": 1,
           "total": 1,
           "milestone": true
         },
@@ -1714,8 +1714,8 @@
           "id": "mod-build/hide-films",
           "label": "hide-films links",
           "stage": "mod-build",
-          "result": "not-run",
-          "passed": 0,
+          "result": "pass",
+          "passed": 1,
           "total": 1,
           "milestone": true
         },
@@ -1984,8 +1984,8 @@
           "id": "mod-build/sd-autostart",
           "label": "sd-autostart links",
           "stage": "mod-build",
-          "result": "not-run",
-          "passed": 0,
+          "result": "pass",
+          "passed": 1,
           "total": 1,
           "milestone": true
         }
