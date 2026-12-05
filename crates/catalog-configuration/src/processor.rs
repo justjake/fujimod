@@ -36,6 +36,9 @@ pub struct ProcessorEmulation {
     pub id: String,
     /// CPU model the emulator executes, standing in for an unavailable one.
     pub cpu_model: String,
+    /// Unmeasured execution-model TCM capacity hypothesis, when selected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tcm_capacities: Option<TcmCapacityHypothesis>,
     /// Runtime ABI the CPU model presents to firmware and mods.
     pub runtime_abi: String,
     /// Execution engines implemented for this processor, when restricted.
@@ -68,6 +71,25 @@ pub struct ProcessorEmulation {
     /// Functional completion latencies the emulator gives blocks; none is measured.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub completion_latencies: Vec<BlockLatency>,
+}
+
+/// Unmeasured TCM capacities supplied to an execution model, not silicon facts.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(deny_unknown_fields))]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct TcmCapacityHypothesis {
+    /// Instruction-bank bytes supplied to the model; zero means absent.
+    pub instruction_bytes: u32,
+    /// Data-bank bytes supplied to the model; zero means absent.
+    pub data_bytes: u32,
+    /// Qualification of these unmeasured execution inputs.
+    pub basis: String,
 }
 
 /// A functional completion latency for one block.
@@ -143,6 +165,17 @@ impl ProcessorEmulation {
         }
         if self.board_ticks_per_second == Some(0) {
             return Err("processor emulation board tick rate must be positive".into());
+        }
+        if let Some(tcm) = &self.tcm_capacities {
+            if tcm.basis.trim().is_empty()
+                || [tcm.instruction_bytes, tcm.data_bytes]
+                    .iter()
+                    .any(|bytes| *bytes != 0 && !bytes.is_power_of_two())
+            {
+                return Err(
+                    "TCM hypothesis requires a basis and zero or power-of-two capacities".into(),
+                );
+            }
         }
         for aperture in &self.discovery_mmio {
             if aperture.size == 0

@@ -66,6 +66,34 @@
         "denominator"
       ],
       "type": "object"
+    },
+    "TcmCapacityHypothesis": {
+      "additionalProperties": false,
+      "description": "Unmeasured TCM capacities supplied to an execution model, not silicon facts.",
+      "properties": {
+        "basis": {
+          "description": "Qualification of these unmeasured execution inputs.",
+          "type": "string"
+        },
+        "data_bytes": {
+          "description": "Data-bank bytes supplied to the model; zero means absent.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "instruction_bytes": {
+          "description": "Instruction-bank bytes supplied to the model; zero means absent.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "instruction_bytes",
+        "data_bytes",
+        "basis"
+      ],
+      "type": "object"
     }
   },
   "$id": "https://fujimod.com/schemas/emulator-processor.schema.json",
@@ -173,6 +201,17 @@
       "format": "uint32",
       "minimum": 0,
       "type": "integer"
+    },
+    "tcm_capacities": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/TcmCapacityHypothesis"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Unmeasured execution-model TCM capacity hypothesis, when selected."
     }
   },
   "required": [

@@ -25480,6 +25480,11 @@
       "description": "A processor core model supported by the current catalog.",
       "oneOf": [
         {
+          "const": "arm926ej-s",
+          "description": "ARM926EJ-S ARM9 core (ARMv5TEJ), statically identified in X-A3 firmware.",
+          "type": "string"
+        },
+        {
           "const": "cortex-r5f",
           "description": "Cortex-R5F family processor.",
           "type": "string"

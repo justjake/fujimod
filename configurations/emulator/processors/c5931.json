@@ -2,9 +2,15 @@
   "$schema": "https://fujimod.com/schemas/emulator-processor.schema.json",
   "schema": 1,
   "id": "c5931",
-  "cpu_model": "ARM946E-S compatibility stand-in; physical CPU identity is unmeasured",
-  "runtime_abi": "c5931-arm926-v1",
+  "cpu_model": "arm946e-s",
+  "runtime_abi": "c5931-arm32-v1",
+  "tcm_capacities": {
+    "instruction_bytes": 4096,
+    "data_bytes": 4096,
+    "basis": "Unmeasured 4 KiB ITCM/DTCM execution-capacity hypothesis; not a silicon capacity measurement."
+  },
   "limits": [
-    "Physical CPU identity, TCM capacity and setup, and installed DRAM capacity are unmeasured."
+    "ARM946-compatible execution is an unmeasured stand-in for the statically identified ARM926EJ-S core, not a silicon identity claim.",
+    "Device windows and execution RAM remain owned by the shared C5931 assembly; physical installed DRAM capacity and reset release are not established."
   ]
 }

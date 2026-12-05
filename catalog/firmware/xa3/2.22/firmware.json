@@ -5,11 +5,11 @@
   "body_id": "xa3",
   "version": "2.22",
   "start": {
-    "kind": "rom"
+    "kind": "loader"
   },
   "dram_address_space": {
     "limit_bytes": 536870912,
-    "basis": "UNVERIFIED: declared emulation address window 0x00000000..0x20000000; not a measurement of installed DRAM capacity."
+    "basis": "Declared X-A3 2.22 uncached address window at 0xc0000000, reaching initialized data at 0xc0d8f000 and BSS at 0xc1200000; the 512 MiB address-window declaration is not an installed-capacity measurement."
   },
   "update": {
     "size": 20633088,

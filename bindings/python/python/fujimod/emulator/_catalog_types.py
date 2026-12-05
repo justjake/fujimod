@@ -5382,6 +5382,7 @@ class ProcessorCore(TypedDict, total=False):
 
 
 type ProcessorModel = Literal[
+    "arm926ej-s",
     "cortex-r5f",
     "cortex-a7",
     "cortex-a53",

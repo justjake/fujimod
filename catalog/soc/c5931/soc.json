@@ -6,11 +6,13 @@
   "processors": [
     {
       "id": "core0",
-      "model": "arm946e-s",
-      "released": true,
+      "model": "arm926ej-s",
       "evidence": [
         {
-          "kind": "stand-in"
+          "kind": "inferred",
+          "firmware_ids": [
+            "xa3-222"
+          ]
         }
       ]
     }

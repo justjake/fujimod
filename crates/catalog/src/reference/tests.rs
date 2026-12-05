@@ -53,3 +53,16 @@ fn stable_identities_are_bounded_and_not_paths() {
         assert!(validate_id(identity).is_err(), "{identity}");
     }
 }
+
+#[test]
+fn arm926ej_s_identity_is_distinct_from_the_execution_stand_in() {
+    let encoded = serde_json::to_string(&super::ProcessorModel::Arm926EjS).unwrap();
+    assert_eq!(encoded, "\"arm926ej-s\"");
+    let decoded = serde_json::from_str::<super::ProcessorModel>(&encoded).unwrap();
+    assert_eq!(decoded, super::ProcessorModel::Arm926EjS);
+    assert_ne!(decoded, super::ProcessorModel::Arm946Es);
+    let catalog = super::ReferenceCatalog::bundled().unwrap();
+    let soc = catalog.soc("c5931").unwrap();
+    assert_eq!(soc.processors[0].model, decoded);
+    assert!(soc.memory_regions.is_empty());
+}

@@ -18,17 +18,18 @@ fn every_processor_declares_its_emulation_choices() {
 
     let c5931 = emulation("c5931");
     assert_eq!(c5931.id, "c5931");
-    assert_eq!(
-        c5931.cpu_model,
-        "ARM946E-S compatibility stand-in; physical CPU identity is unmeasured"
-    );
-    assert_eq!(c5931.runtime_abi, "c5931-arm926-v1");
+    assert_eq!(c5931.cpu_model, "arm946e-s");
+    assert_eq!(c5931.runtime_abi, "c5931-arm32-v1");
     assert_eq!(
         c5931.limits,
         [
-            "Physical CPU identity, TCM capacity and setup, and installed DRAM capacity are unmeasured."
+            "ARM946-compatible execution is an unmeasured stand-in for the statically identified ARM926EJ-S core, not a silicon identity claim.",
+            "Device windows and execution RAM remain owned by the shared C5931 assembly; physical installed DRAM capacity and reset release are not established.",
         ]
     );
+    let tcm = c5931.tcm_capacities.unwrap();
+    assert_eq!((tcm.instruction_bytes, tcm.data_bytes), (4096, 4096));
+    assert!(tcm.basis.contains("Unmeasured"));
 }
 
 #[test]
@@ -83,4 +84,23 @@ fn processors_keep_the_choices_their_soc_profiles_held() {
 fn a_processor_without_a_document_is_refused() {
     let error = ProcessorEmulation::bundled("xp3").expect_err("unknown processor");
     assert!(error.contains("unsupported processor emulation"));
+}
+
+#[test]
+fn tcm_hypothesis_requires_a_basis_and_zero_or_power_of_two_capacities() {
+    for (instruction, data, basis, valid) in [
+        (4096, 4096, "unmeasured compatibility input", true),
+        (0, 0, "absent banks control", true),
+        (8192, 4096, "capacity control", true),
+        (3, 4096, "invalid size control", false),
+        (4096, 3, "invalid size control", false),
+        (4096, 4096, " ", false),
+    ] {
+        let mut choices = emulation("c5931");
+        let tcm = choices.tcm_capacities.as_mut().unwrap();
+        tcm.instruction_bytes = instruction;
+        tcm.data_bytes = data;
+        tcm.basis = basis.into();
+        assert_eq!(choices.validate("c5931").is_ok(), valid);
+    }
 }

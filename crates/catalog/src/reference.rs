@@ -744,6 +744,9 @@ pub struct ProcessorCore {
     tsify(hashmap_as_object, missing_as_null)
 )]
 pub enum ProcessorModel {
+    /// ARM926EJ-S ARM9 core (ARMv5TEJ), statically identified in X-A3 firmware.
+    #[serde(rename = "arm926ej-s")]
+    Arm926EjS,
     /// Cortex-R5F family processor.
     CortexR5f,
     /// Cortex-A7 family processor.
