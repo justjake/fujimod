@@ -381,6 +381,22 @@ impl NandController {
             {
                 self.read_job(cx, offset, 512, false, None, false)
             }
+            // Sector-by-sector PIO page read, the counterpart of the PIO program: the column steps 0x210 (512 data
+            // and 16 spare bytes) per sector and the aperture takes that sector's 512 data bytes.
+            0x8020c3
+                if matches!(setup, 0x300000 | 0x300001)
+                    && column.is_multiple_of(0x210)
+                    && column / 0x210 < 4 =>
+            {
+                self.read_job(
+                    cx,
+                    offset + (column / 0x210) as u64 * 512,
+                    512,
+                    false,
+                    None,
+                    false,
+                )
+            }
             0x8013b3 | 0x8033b3 | 0x8023c3 | 0x8023f3
                 if setup & !0x1ff == 0x300000 && column == 0 =>
             {
