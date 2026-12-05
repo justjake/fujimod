@@ -79,6 +79,27 @@ impl WindowEvents {
         }
     }
 
+    /// Called by a running worker at WFE: take this core's pending event if
+    /// one is latched, so the WFE completes without leaving the worker.
+    pub fn try_consume(&self, core: usize) -> bool {
+        let event = 1u64 << core;
+        let mut state = self.state.load(Ordering::Acquire);
+        loop {
+            if state & event == 0 {
+                return false;
+            }
+            match self.state.compare_exchange_weak(
+                state,
+                state & !event,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => return true,
+                Err(actual) => state = actual,
+            }
+        }
+    }
+
     pub fn wake(&self, core: usize) {
         self.state
             .fetch_and(!(1u64 << (32 + core)), Ordering::AcqRel);
@@ -111,6 +132,20 @@ mod tests {
         assert!(!events.wait(1, true));
         assert_eq!(events.finish(), 0b101);
         assert!(!events.active());
+    }
+
+    #[test]
+    fn a_worker_consumes_only_its_own_latched_event() {
+        let events = WindowEvents::new(2).unwrap();
+        events.begin(0);
+        assert!(!events.try_consume(0));
+        assert!(events.try_send(Some(1)));
+        assert!(!events.try_consume(0));
+        assert!(events.try_consume(1));
+        assert!(!events.try_consume(1));
+        assert!(events.try_send(None));
+        assert!(events.try_consume(0));
+        assert_eq!(events.finish(), 0b10);
     }
 
     #[test]

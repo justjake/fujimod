@@ -195,12 +195,20 @@ pub fn execute_exclusive_at(
         cpu.read_virtual(address, access, &mut bytes[..size])?;
         monitors.load(owner, physical, size);
         let value = u64::from_le_bytes(bytes);
+        monitors.note_exclusive_value(owner, value);
         set(arm::CORE[rd], value & 0xffff_ffff)?;
         if size == 8 {
             set(arm::CORE[rd + 1], value >> 32)?;
         }
     } else {
-        let success = monitors.store(owner, physical, size);
+        let mut success = monitors.store(owner, physical, size);
+        if success && monitors.cas_stores() {
+            // Value-checked store-conditional (no write watches): best effort
+            // under the monitor lock; the native engines use a host CAS.
+            let mut now = [0; 8];
+            cpu.read_virtual(address, Access::Read, &mut now[..size])?;
+            success = monitors.exclusive_value(owner) == Some(u64::from_le_bytes(now));
+        }
         if success {
             let mut value = scalar(arm::CORE[rt])? & 0xffff_ffff;
             if size == 8 {
