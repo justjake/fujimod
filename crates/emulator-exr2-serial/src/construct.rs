@@ -68,30 +68,32 @@ fn x_mount_lens(builder: Builder<'_>, model: Model) -> Result<Built, String> {
     } = builder;
     let Model::XMountLens {
         transport,
-        configuration,
-        startup_ticks,
-        busy_ticks,
-        operation_ticks,
         pins,
         gpio,
         controllers: names,
+        lens,
     } = model
     else {
         return Err("constructor called for another model kind".into());
     };
     Ok(Built::Device({
         let transport: crate::serial_dma::Options = decode(transport)?;
-        let configuration: fujimod_emulator_parts_lens::x_mount_link::Configuration =
-            decode(configuration)?;
         let pins: crate::x_mount_connector::Options = decode(pins)?;
+        let lens = lens
+            .map(|lens| -> Result<_, String> {
+                Ok((
+                    decode(lens.configuration)?,
+                    fujimod_emulator_parts_lens::x_mount_lens::Timing {
+                        startup_ticks: lens.startup_ticks,
+                        busy_ticks: lens.busy_ticks,
+                        operation_ticks: lens.operation_ticks,
+                    },
+                ))
+            })
+            .transpose()?;
         let device = crate::x_mount_connector::XMountLens::new(
             transport,
-            configuration,
-            fujimod_emulator_parts_lens::x_mount_lens::Timing {
-                startup_ticks,
-                busy_ticks,
-                operation_ticks,
-            },
+            lens,
             pins,
             resources.pads(&gpio)?,
             controllers(built, names)?,

@@ -48,6 +48,18 @@ pub struct Options {
     /// Electrical sense of the DMA channels' completion outputs.
     #[serde(default)]
     pub completion: peripheral::CompletionLevel,
+    /// The UART these channels also serve, on a SoC where it shares them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uart: Option<UartRoute>,
+}
+/// A UART transmitter served by the same DMA channels and request selector.
+#[derive(Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct UartRoute {
+    pub base: u64,
+    pub transmit_request: u8,
+    /// Declared byte time; not measured.
+    pub byte_ticks: u64,
 }
 pub(crate) struct Transport {
     wiring: Options,
@@ -55,6 +67,7 @@ pub(crate) struct Transport {
     serial: byte_fifo::ByteFifo,
     dma: peripheral::PeripheralChannels,
     routing: Option<routing::Block98500>,
+    uart: Option<crate::uart::transmitter::Transmitter>,
 }
 impl Transport {
     pub(crate) fn windows(&self) -> &[(u64, u64)] {
@@ -69,6 +82,11 @@ impl Transport {
             || wiring.transmit_request >= 32
             || wiring.receive_request >= 32
             || wiring.transmit_request == wiring.receive_request
+            || wiring.uart.as_ref().is_some_and(|u| {
+                u.transmit_request >= 32
+                    || [wiring.transmit_request, wiring.receive_request]
+                        .contains(&u.transmit_request)
+            })
             || wiring.irq_targets.iter().any(|(channel, cpu, line)| {
                 !wiring.channels.contains(channel) || *cpu > 1 || *line >= 128
             })
@@ -78,7 +96,7 @@ impl Transport {
         let serial = byte_fifo::ByteFifo::new(wiring.serial_base, wiring.frame_ticks, wire)?;
         let port = serial.port();
         let shared = routing::SharedRouting::default();
-        let connections = BTreeMap::from([
+        let mut connections = BTreeMap::from([
             (
                 wiring.transmit_request,
                 peripheral::Connection {
@@ -96,6 +114,21 @@ impl Transport {
                 },
             ),
         ]);
+        let uart = wiring
+            .uart
+            .as_ref()
+            .map(|u| crate::uart::transmitter::Transmitter::new(u.base, u.byte_ticks))
+            .transpose()?;
+        if let (Some(route), Some(uart)) = (&wiring.uart, &uart) {
+            connections.insert(
+                route.transmit_request,
+                peripheral::Connection {
+                    address: uart.data_address(),
+                    direction: Direction::Transmit,
+                    port: uart.port(),
+                },
+            );
+        }
         let mut interrupts: [Vec<InterruptLine>; 8] = std::array::from_fn(|_| vec![]);
         for &(channel, core, line) in &wiring.irq_targets {
             let irq = InterruptLine::Core { core, line };
@@ -122,6 +155,7 @@ impl Transport {
             .transpose()?;
         let mut windows = vec![(wiring.serial_base, wiring.serial_base + 0x24)];
         windows.extend(wiring.routing_base.map(|base| (base, base + 8)));
+        windows.extend(uart.as_ref().map(|u| u.window()));
         windows.extend(wiring.channels.iter().map(|c| {
             let base = wiring.dma_base + (*c as u64) * 0x40;
             (base, base + 0x40)
@@ -136,6 +170,7 @@ impl Transport {
             serial,
             dma,
             routing,
+            uart,
         })
     }
     fn next(&self, now: u64) -> Option<u64> {
@@ -159,6 +194,12 @@ impl Transport {
                 .map(|routing| routing as &mut dyn Device)
                 .ok_or_else(|| "EXR II serial/DMA routing block is absent".into());
         }
+        if let Some(uart) = self.uart.as_mut().filter(|u| {
+            let (begin, end) = u.window();
+            begin <= address && address < end
+        }) {
+            return Ok(uart);
+        }
         if self.contains(address, size) {
             return Ok(&mut self.dma);
         }
@@ -173,6 +214,10 @@ impl Transport {
                 .wiring
                 .routing_base
                 .is_some_and(|base| base <= address && address < base + 8)
+            || self.uart.as_ref().is_some_and(|u| {
+                let (begin, end) = u.window();
+                begin <= address && address < end
+            })
             || self.wiring.channels.iter().any(|c| {
                 let base = self.wiring.dma_base + (*c as u64) * 0x40;
                 base <= address && address < base + 0x40
@@ -222,7 +267,16 @@ impl Device for Transport {
     fn checkpoint(&self) -> Result<fujimod_emulator_devices::checkpoint::Checkpoint, String> {
         Ok(
             fujimod_emulator_devices::checkpoint::Checkpoint::encode(self.name(), &self.wiring)?
-                .with_children(vec![self.serial.checkpoint()?, self.dma.checkpoint()?]),
+                .with_children(
+                    [
+                        Some(self.serial.checkpoint()?),
+                        Some(self.dma.checkpoint()?),
+                        self.uart.as_ref().map(|u| u.checkpoint()).transpose()?,
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .collect(),
+                ),
         )
     }
     fn validate_checkpoint(
@@ -230,11 +284,17 @@ impl Device for Transport {
         saved: &fujimod_emulator_devices::checkpoint::Checkpoint,
     ) -> Result<(), String> {
         let wiring: Options = saved.decode(self.name())?;
-        if wiring != self.wiring || saved.children().len() != 2 || !saved.blobs().is_empty() {
+        let children = 2 + usize::from(self.uart.is_some());
+        if wiring != self.wiring || saved.children().len() != children || !saved.blobs().is_empty()
+        {
             return Err("serial/DMA checkpoint wiring differs".into());
         }
         self.serial.validate_checkpoint(&saved.children()[0])?;
-        self.dma.validate_checkpoint(&saved.children()[1])
+        self.dma.validate_checkpoint(&saved.children()[1])?;
+        match &self.uart {
+            Some(uart) => uart.validate_checkpoint(&saved.children()[2]),
+            None => Ok(()),
+        }
     }
     fn restore_checkpoint(
         &mut self,
@@ -242,11 +302,16 @@ impl Device for Transport {
     ) -> Result<(), String> {
         self.validate_checkpoint(saved)?;
         self.serial.restore_checkpoint(&saved.children()[0])?;
-        self.dma.restore_checkpoint(&saved.children()[1])
+        self.dma.restore_checkpoint(&saved.children()[1])?;
+        match &mut self.uart {
+            Some(uart) => uart.restore_checkpoint(&saved.children()[2]),
+            None => Ok(()),
+        }
     }
     fn save(&self) -> Value {
         json!({"wiring":self.wiring,"serial":self.serial.save(),"dma":self.dma.save(),
-            "routing":self.routing.as_ref().map(|routing| routing.save())})
+            "routing":self.routing.as_ref().map(|routing| routing.save()),
+            "uart":self.uart.as_ref().map(|uart| uart.fingerprint()).transpose().unwrap_or(None)})
     }
     fn fingerprint(&self) -> Result<Value, String> {
         Ok(self.save())
@@ -284,6 +349,7 @@ impl Nodes {
             serial,
             dma,
             routing,
+            uart,
             ..
         } = self.transport;
         let serial_window = Mapping {
@@ -304,6 +370,16 @@ impl Nodes {
             devices.push((
                 vec![Mapping { base, size: 8 }],
                 Box::new(routing) as Box<dyn Device>,
+            ));
+        }
+        if let Some(uart) = uart {
+            let (base, end) = uart.window();
+            devices.push((
+                vec![Mapping {
+                    base,
+                    size: end - base,
+                }],
+                Box::new(uart) as Box<dyn Device>,
             ));
         }
         devices.push((dma_windows, Box::new(dma) as Box<dyn Device>));

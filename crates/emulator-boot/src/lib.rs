@@ -107,6 +107,9 @@ pub struct Options {
     /// One virtual access point for the MT5931 endpoint, as its serialized
     /// device option. Absence leaves the endpoint without an RF peer.
     pub access_point: Option<Value>,
+    /// The lens on the body's X-mount connector, as its serialized attached
+    /// lens. Absence leaves the mount empty.
+    pub lens: Option<Value>,
     /// Explicit 20-byte MT5931 capability fixture for a run that exercises
     /// stock Wi-Fi initialization. Absence refuses the capability query.
     pub capability_reply: Option<[u8; 20]>,
@@ -1041,6 +1044,8 @@ pub struct Request {
     pub clock_seconds_2000: Option<u32>,
     /// A scene document the sensor sees, in place of the run's.
     pub scene: Option<std::path::PathBuf>,
+    /// The lens on an EXR II body's X-mount connector.
+    pub lens: Option<Value>,
 }
 
 /// Open any configuration `open` supports from a host's files.
@@ -1058,6 +1063,9 @@ pub fn open_request(
     }
     if request.scene.is_some() && path == StartupPath::Application {
         return Err("an application-profile start takes no scene document yet".into());
+    }
+    if request.lens.is_some() && path != StartupPath::Exr2 {
+        return Err("an attached X-mount lens input requires an EXR II run".into());
     }
     // EXR II cards are formatted after the board opens; other starts build
     // their loader card from the files.
@@ -1098,6 +1106,7 @@ pub fn open_request(
                     preferred_languages: Vec::new(),
                     camera: request.camera,
                     access_point: None,
+                    lens: request.lens,
                     capability_reply: None,
                     sd_card_transfer_ticks: request.sd_card_transfer_ticks,
                     card_layout: request.card_layout.clone(),
@@ -1330,6 +1339,9 @@ fn open_exr2(
     if options.access_point.is_some() || options.capability_reply.is_some() {
         prepared.set_mt5931(options.access_point, options.capability_reply)?;
     }
+    if let Some(lens) = options.lens {
+        prepared.set_x_mount_lens(lens)?;
+    }
     if let Some(ticks) = options.sd_card_transfer_ticks {
         prepared.set_sd_card_transfer_ticks(ticks)?;
     }
@@ -1441,6 +1453,23 @@ impl Prepared {
             .and_then(Value::as_object_mut)
             .ok_or("run SD card host has no options")?;
         options.insert("initialization_fault".into(), fault.clone());
+        Ok(())
+    }
+    /// Put `lens` on the body's X-mount connector.
+    fn set_x_mount_lens(&mut self, lens: Value) -> Result<(), String> {
+        let nodes = self
+            .devices_value
+            .get_mut("nodes")
+            .and_then(Value::as_array_mut)
+            .ok_or("prepared devices have no node list")?;
+        let mut mounts = nodes.iter_mut().filter(|node| {
+            node.pointer("/model/kind").and_then(Value::as_str) == Some("x-mount-lens")
+        });
+        let mount = mounts.next().ok_or("body has no X-mount connector")?;
+        if mounts.next().is_some() {
+            return Err("body has more than one X-mount connector".into());
+        }
+        mount["model"]["lens"] = lens;
         Ok(())
     }
     fn set_mt5931(

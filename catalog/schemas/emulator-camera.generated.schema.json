@@ -382,6 +382,13 @@
         "null"
       ]
     },
+    "lens": {
+      "description": "Host path of the lens on an EXR II body's X-mount, relative to the\ndescription: a JSON lens description whose identification record and\ncatalogs are binary files beside it. Omitted, the mount is empty.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "loader_image": {
       "anyOf": [
         {

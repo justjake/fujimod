@@ -89,6 +89,11 @@ pub struct CameraDescription {
     /// can be changed while the camera runs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picture_focus: Option<String>,
+    /// Host path of the lens on an EXR II body's X-mount, relative to the
+    /// description: a JSON lens description whose identification record and
+    /// catalogs are binary files beside it. Omitted, the mount is empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lens: Option<String>,
     /// Scheduler engine: `unicorn` or `hypervisor`. Omitted, the run's engine.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub engine: Option<String>,

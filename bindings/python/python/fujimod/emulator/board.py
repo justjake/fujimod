@@ -429,6 +429,7 @@ class Board:
         picture: str | PathLike[str] | None = None,
         picture_ev: float | None = None,
         picture_focus: str | None = None,
+        lens: str | PathLike[str] | None = None,
         engine: Literal["unicorn", "hypervisor"] | None = None,
         execution_policy: ExecutionPolicy | None = None,
         boot: Literal["stock", "sd-card", "autostart"] | None = None,
@@ -462,6 +463,8 @@ class Board:
         reference, and `picture_focus` the lens position at which it is in
         focus (`N` lens units or `N%` of the travel); `set_scene_ev` and
         `set_scene_focus` change them later.
+        `lens` is the path of a lens description for an EXR II body's
+        X-mount; the mount is empty when omitted.
         Each card (`sd_card`, `sd_card_2`, `cfexpress_card`) is a mapping of
         `present`, `write_protected` and one of `files` (card path to
         `{"source": path}` or `{"bytes": data}`), `directory` or `image`,
@@ -530,6 +533,8 @@ class Board:
             if type(picture_focus) is not str:
                 raise TypeError("picture_focus must be a string")
             request["picture_focus"] = picture_focus
+        if lens is not None:
+            request["lens"] = cls._input_path(lens, "lens")
         if loader_image is not None:
             if not isinstance(loader_image, Mapping) or set(loader_image) != {
                 "path",

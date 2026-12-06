@@ -190,6 +190,7 @@ impl Boot for CatalogBoot {
             preferred_languages: inputs.preferred_languages,
             camera: inputs.camera,
             access_point,
+            lens: None,
             capability_reply,
             sd_card_transfer_ticks: None,
             card_layout: None,

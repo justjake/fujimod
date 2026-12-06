@@ -1735,6 +1735,7 @@ type ConstructionModel = (
     | ConstructionModelVariant54
     | ConstructionModelVariant55
     | ConstructionModelVariant56
+    | ConstructionModelVariant57
 )
 
 
@@ -2039,6 +2040,14 @@ class ConstructionModelVariant55(TypedDict, total=False):
 class ConstructionModelVariant56(TypedDict, total=False):
     controllers: Required[list[str]]
     kind: Required[Literal["vector-gpu"]]
+
+
+class ConstructionModelVariant57(TypedDict, total=False):
+    controllers: Required[list[str]]
+    gpio: Required[str]
+    kind: Required[Literal["x-mount-lens"]]
+    pins: Required[XMountPins]
+    transport: Required[XMountTransport]
 
 
 class ConstructionModelVariant6(TypedDict, total=False):
@@ -7855,6 +7864,45 @@ class WordValue(TypedDict, total=False):
     address: Required[int]
     size: Required[int]
     value: Required[int]
+
+
+class XMountContact(TypedDict, total=False):
+    high: Required[bool]
+    pin: Required[ConstructionPin]
+
+
+class XMountPad(TypedDict, total=False):
+    mux: Required[int]
+    pin: Required[ConstructionPin]
+
+
+class XMountPins(TypedDict, total=False):
+    clock: Required[XMountPad]
+    contacts: NotRequired[list[XMountContact]]
+    ready: Required[XMountPad]
+    ready_line: Required[int]
+    receive: Required[XMountPad]
+    reset: NotRequired[XMountPad | None]
+    supplies: Required[list[XMountPad]]
+    transmit: Required[XMountPad]
+
+
+class XMountSharedUart(TypedDict, total=False):
+    base: Required[int]
+    byte_ticks: Required[int]
+    transmit_request: Required[int]
+
+
+class XMountTransport(TypedDict, total=False):
+    channels: Required[list[int]]
+    dma_base: Required[int]
+    frame_ticks: Required[int]
+    irq_targets: Required[list[tuple[int, int, int]]]
+    receive_request: Required[int]
+    routing_base: NotRequired[int | None]
+    serial_base: Required[int]
+    transmit_request: Required[int]
+    uart: NotRequired[XMountSharedUart | None]
 
 
 class Xp4LensMount(TypedDict, total=False):

@@ -489,6 +489,93 @@ pub struct AvcCodecOptions {
     pub backend: VideoEncoderBackend,
 }
 
+/// Lens-bus serial controller and the peripheral DMA channels that carry its frames.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct XMountTransport {
+    /// Serial controller register block.
+    pub serial_base: u64,
+    /// Peripheral DMA register block.
+    pub dma_base: u64,
+    /// DMA request selector block, when the SoC routes requests through one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub routing_base: Option<u64>,
+    /// Transmit and receive DMA channels.
+    pub channels: [u64; 2],
+    /// Serial transmit DMA request line.
+    pub transmit_request: u8,
+    /// Serial receive DMA request line.
+    pub receive_request: u8,
+    /// Ticks of one serial byte frame.
+    pub frame_ticks: u64,
+    /// Completion interrupts: channel, core and interrupt line.
+    pub irq_targets: Vec<(u64, u64, u32)>,
+    /// A UART transmitter served by the same DMA channels and request selector.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uart: Option<XMountSharedUart>,
+}
+
+/// A UART transmitter that shares the lens bus's DMA channels and request selector.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct XMountSharedUart {
+    /// UART register block.
+    pub base: u64,
+    /// UART transmit DMA request line.
+    pub transmit_request: u8,
+    /// Ticks of one transmitted byte; declared, not measured.
+    pub byte_ticks: u64,
+}
+
+/// One connector pad and the pad function it uses.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct XMountPad {
+    /// GPIO pad.
+    pub pin: Pin,
+    /// Pad function selector.
+    pub mux: u32,
+}
+
+/// A level a mounted lens presents on a body pad.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct XMountContact {
+    /// GPIO pad.
+    pub pin: Pin,
+    /// Whether the lens holds it high.
+    pub high: bool,
+}
+
+/// X-mount connector pads.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct XMountPins {
+    /// The two lens supply enables.
+    pub supplies: [XMountPad; 2],
+    /// The lens reset pad, when the body has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reset: Option<XMountPad>,
+    /// The lens ready output.
+    pub ready: XMountPad,
+    /// Interrupt line of the ready pad.
+    pub ready_line: u32,
+    /// Serial clock pad.
+    pub clock: XMountPad,
+    /// Serial transmit pad.
+    pub transmit: XMountPad,
+    /// Serial receive pad.
+    pub receive: XMountPad,
+    /// Levels a mounted lens presents on other body pads.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub contacts: Vec<XMountContact>,
+}
+
 /// Closed ConstructionModel implementation and its hardware connections.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -923,6 +1010,20 @@ pub enum ConstructionModel {
     #[serde(rename = "vector-gpu")]
     VectorGpu {
         /// controllers.
+        controllers: Vec<String>,
+    },
+    /// X-mount lens connector: power, reset, serial pads and the ready interrupt, with the
+    /// lens bus's serial controller and DMA transport. The lens on it is a run input; without
+    /// one the mount is empty.
+    #[serde(rename = "x-mount-lens")]
+    XMountLens {
+        /// Lens-bus serial controller, DMA channels and request routing.
+        transport: XMountTransport,
+        /// Connector pads and the ready interrupt line.
+        pins: XMountPins,
+        /// GPIO node of the pads.
+        gpio: String,
+        /// Interrupt controllers that receive the ready line, one per core.
         controllers: Vec<String>,
     },
 }

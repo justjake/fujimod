@@ -277,6 +277,9 @@ pub struct Request {
     pub picture_ev: Option<f64>,
     /// Where the picture is in focus. `None`: at every lens position.
     pub picture_focus: Option<fujimod_emulator_session::SceneFocus>,
+    /// The lens on an EXR II body's X-mount connector, as its attached-lens
+    /// device input. `None`: an empty mount.
+    pub lens: Option<serde_json::Value>,
     /// Internal flash and SD card kept from an earlier open, for a power-on.
     pub kept: KeptMedia,
 }
@@ -307,6 +310,7 @@ impl Request {
             picture: None,
             picture_ev: None,
             picture_focus: None,
+            lens: None,
             kept: KeptMedia::default(),
         }
     }
@@ -617,6 +621,11 @@ pub fn plan(library: &Library, request: &Request) -> Result<Plan, OpenError> {
     if request.clock_seconds_2000.is_some() && path != StartupPath::Exr2 {
         return Err(refuse(format!(
             "the {processor} camera clock is not modeled yet"
+        )));
+    }
+    if request.lens.is_some() && path != StartupPath::Exr2 {
+        return Err(refuse(format!(
+            "a lens description is not modeled for {processor} yet"
         )));
     }
     if request.scene.is_some() && path == StartupPath::Application {
@@ -958,6 +967,7 @@ pub(crate) fn construct(
             },
             clock_seconds_2000: request.clock_seconds_2000,
             scene: request.scene.clone(),
+            lens: request.lens.clone(),
         },
     )
     .map_err(refuse)?;
