@@ -4774,6 +4774,15 @@
           ],
           "description": "External face detector results supplied by the scene."
         },
+        "face_result_ticks": {
+          "description": "Completion latency of a declared face result, in virtual ticks. Absence\nkeeps the model's declared default.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "face_stop_profile": {
           "anyOf": [
             {

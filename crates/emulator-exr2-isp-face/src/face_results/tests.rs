@@ -53,7 +53,7 @@ fn tick(model: &mut FaceResults, host: &mut Clock) {
 fn ready(profile: Profile) -> (FaceResults, IrqRoutes, Clock) {
     let routes = IrqRoutes::default();
     routes.set(47, Some(0)).unwrap();
-    let mut model = FaceResults::new(profile, routes.clone());
+    let mut model = FaceResults::new(profile, routes.clone(), LATENCY);
     let mut host = Clock::default();
     assert_eq!(write(&mut model, &mut host, 0, 0x48, 0x40001000), None);
     (model, routes, host)
@@ -113,7 +113,7 @@ fn repeated_empty_requests_outlive_diagnostics_and_restore_exactly() {
         model.checkpoint().unwrap();
         assert_eq!(model.save(), before);
     }
-    let mut restored = FaceResults::new(Profile::Empty, routes);
+    let mut restored = FaceResults::new(Profile::Empty, routes, LATENCY);
     restored.restore(&before).unwrap();
     assert_eq!(restored.save(), before);
 }
@@ -133,7 +133,7 @@ fn invalid_start_refuses_without_mutation_and_reset_cancels_pending_job() {
     let before = model.save();
     assert!(write(&mut model, &mut host, 0, 4, 1).is_some());
     assert_eq!(model.save(), before);
-    let mut restored = FaceResults::new(Profile::Empty, IrqRoutes::default());
+    let mut restored = FaceResults::new(Profile::Empty, IrqRoutes::default(), LATENCY);
     restored.restore(&before).unwrap();
     host.now = LATENCY;
     tick(&mut restored, &mut host);
@@ -162,7 +162,7 @@ fn image_source_addresses_latch_at_start_and_survive_restore() {
             address as u32
         );
         let saved = model.save();
-        let mut restored = FaceResults::new(Profile::Empty, routes.clone());
+        let mut restored = FaceResults::new(Profile::Empty, routes.clone(), LATENCY);
         restored.restore(&saved).unwrap();
         assert_eq!(restored.save(), saved);
         host.now += LATENCY;
@@ -187,4 +187,24 @@ fn invalid_source_addresses_refuse_start_and_saved_requests() {
         assert!(model.restore(&invalid).is_err());
         assert_eq!(model.save(), before);
     }
+}
+
+#[test]
+fn declared_latency_overrides_the_default_completion_deadline() {
+    let routes = IrqRoutes::default();
+    routes.set(47, Some(0)).unwrap();
+    let latency = LATENCY * 6;
+    let mut model = FaceResults::new(Profile::Empty, routes, latency);
+    let mut host = Clock::default();
+    assert_eq!(write(&mut model, &mut host, 0, 0x48, 0x40001000), None);
+    assert_eq!(write(&mut model, &mut host, 0, 4, 1), None);
+    assert_eq!(model.next_deadline(0), Some(latency));
+    for now in [0, latency - 1] {
+        host.now = now;
+        tick(&mut model, &mut host);
+        assert!(host.interrupts.is_empty());
+    }
+    host.now = latency;
+    tick(&mut model, &mut host);
+    assert_eq!(host.interrupts, [(0, 47, latency)]);
 }

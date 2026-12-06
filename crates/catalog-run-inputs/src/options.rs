@@ -66,6 +66,10 @@ pub struct RunFactoryOptions {
     /// External face detector results supplied by the scene.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub face_result_profile: Option<RunFaceResultProfile>,
+    /// Completion latency of a declared face result, in virtual ticks. Absence
+    /// keeps the model's declared default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub face_result_ticks: Option<u64>,
     /// Selected graphics profile. Absence preserves the base selection.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub graphics_profile: Option<RunGraphicsProfile>,

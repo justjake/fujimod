@@ -40,13 +40,15 @@ struct State {
 pub struct FaceResults {
     profile: Profile,
     routes: IrqRoutes,
+    latency: u64,
     state: State,
 }
 impl FaceResults {
-    pub fn new(profile: Profile, routes: IrqRoutes) -> Self {
+    pub fn new(profile: Profile, routes: IrqRoutes, latency: u64) -> Self {
         Self {
             profile,
             routes,
+            latency,
             state: State {
                 profile,
                 registers: BTreeMap::new(),
@@ -80,7 +82,7 @@ impl FaceResults {
         let endpoint = self.routes.latch(47)?;
         let due = cx
             .now()
-            .checked_add(LATENCY)
+            .checked_add(self.latency)
             .ok_or("face result deadline overflow")?;
         let requested = self
             .state
@@ -114,12 +116,12 @@ impl FaceResults {
                     && r.endpoint.core < 2
                     && r.endpoint.line == 47
                     && r.completed
-                        .is_none_or(|tick| tick >= r.tick.saturating_add(LATENCY))
+                        .is_none_or(|tick| tick >= r.tick.saturating_add(self.latency))
             })
             && state.due.is_none_or(|due| {
                 !state.available
                     && state.recent.back().is_some_and(|r| {
-                        r.tick.checked_add(LATENCY) == Some(due) && r.completed.is_none()
+                        r.tick.checked_add(self.latency) == Some(due) && r.completed.is_none()
                     })
             })
     }

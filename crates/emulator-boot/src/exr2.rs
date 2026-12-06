@@ -148,7 +148,11 @@ pub(super) fn assemble(
     if let Some(profile) =
         preset.and_then(|preset| preset.factory_options.face_result_profile.as_ref())
     {
-        declare_face_results(&mut nodes, profile);
+        declare_face_results(
+            &mut nodes,
+            profile,
+            preset.and_then(|preset| preset.factory_options.face_result_ticks),
+        );
     }
     if let Some(ticks) = preset.and_then(|preset| preset.factory_options.image_work_data_ticks) {
         // The run's output DMA latency replaces the body's, as on the X70.
@@ -388,7 +392,11 @@ fn contact_cam(selection: &ResolvedSelection, board: &BodyBoard) -> Result<Value
 /// A configuration-mode detector completes its own ordered requests with empty
 /// results; any other declared result replaces the detector bank. A
 /// construction that models no face detector has no request to answer.
-fn declare_face_results(nodes: &mut [Value], profile: &RunFaceResultProfile) {
+fn declare_face_results(
+    nodes: &mut [Value],
+    profile: &RunFaceResultProfile,
+    latency_ticks: Option<u64>,
+) {
     let Some(node) = nodes
         .iter_mut()
         .find(|node| node["model"]["kind"] == "face-detector")
@@ -399,7 +407,12 @@ fn declare_face_results(nodes: &mut [Value], profile: &RunFaceResultProfile) {
     if *profile == RunFaceResultProfile::Empty && model["options"]["mode"] == "configuration" {
         model["options"]["results"] = json!(profile);
     } else {
-        *model = json!({"kind": "face-results", "profile": profile, "routes": model["routes"]});
+        let mut replacement =
+            json!({"kind": "face-results", "profile": profile, "routes": model["routes"]});
+        if let Some(ticks) = latency_ticks {
+            replacement["latency_ticks"] = json!(ticks);
+        }
+        *model = replacement;
     }
 }
 

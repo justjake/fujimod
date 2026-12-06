@@ -28,14 +28,16 @@ fn face_detector(builder: Builder<'_>, model: Model) -> Result<Built, String> {
 
 fn face_results(builder: Builder<'_>, model: Model) -> Result<Built, String> {
     let Builder { id, resources, .. } = builder;
-    let Model::FaceResults { profile, routes } = model else {
+    let Model::FaceResults { profile, routes, latency_ticks } = model else {
         return Err("constructor called for another model kind".into());
     };
     let profile = decode(profile)?;
+    let latency = latency_ticks.unwrap_or(crate::face_results::LATENCY);
     Ok(Built::Device({
         Box::new(crate::face_results::FaceResults::new(
             profile,
             wire!(resources, id, routes, IrqRoutes),
+            latency,
         ))
     }))
 }

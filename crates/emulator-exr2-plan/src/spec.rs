@@ -554,6 +554,8 @@ pub enum Model {
     FaceResults {
         profile: serde_json::Value,
         routes: String,
+        #[serde(default)]
+        latency_ticks: Option<u64>,
     },
     Adapter {
         adapter: Adapter,
