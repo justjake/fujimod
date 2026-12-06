@@ -1,7 +1,7 @@
 /* The whole straightened photo with its crop over a dimmed outside, the
    crop's handles and the chosen framing guideline. A drag inside moves the
    crop; a drag on a corner sizes it. */
-import { For } from 'solid-js';
+import { For, createSignal } from 'solid-js';
 
 import { ASPECTS, PHOTO_H, PHOTO_W, fitted, moved, type Crop } from './crop';
 import './crop-stage.css';
@@ -21,14 +21,20 @@ export function CropStage(props: {
   guide: GuideId;
   /** The stage on the screen. */
   area: Rect;
+  /** A band at the area's foot the frame stays clear of. */
+  foot?: number;
   film: Film;
   recipe: RecipeValues;
   filmOnly: boolean;
   shot: Shot;
   set: (crop: Crop) => void;
 }) {
-  const crop = () => props.crop;
-  const area = () => props.area;
+  /* A drag moves the crop here and sets it once, as the finger lifts: one
+     edit, and one step to undo, for the whole drag. */
+  const [dragged, setDragged] = createSignal<Crop | null>(null);
+  const crop = () => dragged() ?? props.crop;
+  /** Where the whole frame fits: the area above its foot. */
+  const area = () => ({ ...props.area, h: props.area.h - (props.foot ?? 0) });
   const odd = () => crop().turns % 2 === 1;
   /* The whole photo fits the stage, on its side after an odd quarter turn. */
   const s = () => {
@@ -66,7 +72,7 @@ export function CropStage(props: {
     const d = delta((event.clientX - drag.x) / drag.scale, (event.clientY - drag.y) / drag.scale);
     const start = drag.start;
     if (drag.handle === 'move') {
-      props.set(moved(start, d.x, d.y));
+      setDragged(moved(start, d.x, d.y));
       return;
     }
     /* A corner: the opposite corner stays where it was. */
@@ -81,7 +87,7 @@ export function CropStage(props: {
       if (hFromW >= h) h = hFromW;
       else w = (h * PHOTO_H * r) / PHOTO_W;
     }
-    props.set(
+    setDragged(
       fitted({
         ...start,
         w,
@@ -100,7 +106,12 @@ export function CropStage(props: {
     const scale = holder ? holder.getBoundingClientRect().width / area().w : 1;
     drag = { handle, x: event.clientX, y: event.clientY, start: crop(), scale };
   };
-  const end = () => (drag = undefined);
+  const end = () => {
+    drag = undefined;
+    const done = dragged();
+    if (done) props.set(done);
+    setDragged(null);
+  };
   const handlers = (handle: Handle) => ({
     onPointerDown: begin(handle),
     onPointerMove: onMove,
@@ -111,13 +122,13 @@ export function CropStage(props: {
     <div
       class="absolute overflow-hidden bg-black"
       style={{
-        left: `${area().x}px`,
-        top: `${area().y}px`,
-        width: `${area().w}px`,
-        height: `${area().h}px`,
+        left: `${props.area.x}px`,
+        top: `${props.area.y}px`,
+        width: `${props.area.w}px`,
+        height: `${props.area.h}px`,
       }}
     >
-      <div class="absolute inset-0">
+      <div class="absolute inset-x-0 top-0" style={{ height: `${area().h}px` }}>
         <div
           class="crop-stage absolute inset-0"
           style={{ transform: `rotate(${crop().turns * 90}deg) scaleX(${crop().flip ? -1 : 1})` }}
