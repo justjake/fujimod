@@ -2,7 +2,7 @@
 //! Time, attached wire inputs and actual IRQ register outputs are the only
 //! capabilities. Discovery continuation is selected by the runtime bus.
 use super::{Channel, Registers, RouteBank, Routes, options::Options};
-use fujimod_emulator_devices::capability::GravityInput;
+use fujimod_emulator_devices::capability::{GravityInput, SerialStatus};
 use fujimod_emulator_devices::{Action, Cx, Device};
 use std::collections::BTreeMap;
 
@@ -288,12 +288,53 @@ impl GravityInput for I2cController {
         Ok(())
     }
 }
+impl I2cController {
+    /// The declared register/status target at 7-bit `address` (the route).
+    fn status_target(
+        &mut self,
+        address: usize,
+    ) -> Result<&mut fujimod_emulator_parts_controls::register_status::RegisterStatus, String> {
+        self.engine
+            .parts
+            .status
+            .iter_mut()
+            .find(|target| usize::from(target.address) == address)
+            .ok_or_else(|| "bus has no register/status target at this address".into())
+    }
+}
+/// Route: the target's 7-bit address; register: the status frame byte. The
+/// frame is the attached part's declared external input (its measured state).
+impl SerialStatus for I2cController {
+    fn status_value(&self, route: usize, register: u8) -> Result<u16, String> {
+        self.engine
+            .parts
+            .status
+            .iter()
+            .find(|target| usize::from(target.address) == route)
+            .ok_or("bus has no register/status target at this address")?
+            .status_value(register)
+            .map(u16::from)
+            .map_err(|error| error.0)
+    }
+    fn status_input(&mut self, route: usize, register: u8, value: u16) -> Result<(), String> {
+        let value = u8::try_from(value).map_err(|_| "serial status register holds 8 bits")?;
+        self.status_target(route)?
+            .status_input(register, value)
+            .map_err(|error| error.0)
+    }
+}
 impl Device for I2cController {
     fn gravity_input(&self) -> Option<&(dyn GravityInput + 'static)> {
         self.has_gravity_sensor().then_some(self)
     }
     fn gravity_input_mut(&mut self) -> Option<&mut (dyn GravityInput + 'static)> {
         self.has_gravity_sensor().then_some(self)
+    }
+    fn serial_status(&self) -> Option<&(dyn SerialStatus + 'static)> {
+        (!self.engine.parts.status.is_empty()).then_some(self)
+    }
+    fn serial_status_mut(&mut self) -> Option<&mut (dyn SerialStatus + 'static)> {
+        (!self.engine.parts.status.is_empty()).then_some(self)
     }
     fn touch_panel(
         &self,
