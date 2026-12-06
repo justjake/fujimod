@@ -1061,11 +1061,17 @@ fn handover_cache(
     };
     let executable = std::env::current_exe().map_err(|error| error.to_string())?;
     let native = xp5::NativeIdentity::executable_file(&executable)?;
+    // This process runs the board, so its own settings are the ones to state.
+    let settings = xp5::PROCESS_SETTINGS.iter().map(|name| {
+        let value = std::env::var_os(name).map(|value| value.to_string_lossy().into_owned());
+        (name.to_string(), value)
+    });
     xp5::HandoverCache::new(
         directory,
         run_options.handover_cache_max.unwrap_or(4 << 30),
         native,
-    )
+    )?
+    .with_process_settings(settings)
     .map(Some)
 }
 

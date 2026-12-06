@@ -18,7 +18,7 @@ mod rom_start;
 mod run;
 
 pub use handover::{Handed, open_with_handover};
-pub use handover_cache::{HandoverCache, NativeIdentity};
+pub use handover_cache::{HandoverCache, NativeIdentity, PROCESS_SETTINGS};
 pub use run::{Run, RunHost, run_boot};
 
 use fujimod_catalog_configuration::RunStart;
