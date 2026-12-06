@@ -7,7 +7,7 @@
 mod card_image;
 mod display_output;
 pub mod firmware;
-mod handover;
+pub(crate) mod handover;
 mod handover_cache;
 mod loader_card;
 mod manifest;
@@ -49,8 +49,8 @@ pub struct Startup {
 }
 
 /// A session's part in a start whose EL3 stages run on Unicorn and whose
-/// EL1 operating system continues on the Hypervisor engine, which runs guest
-/// EL0/EL1 only.
+/// EL1 operating system continues on an engine that runs guest EL0/EL1 only:
+/// the Hypervisor engine, or Dynarmic A64 in fixed scheduler windows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Handover {
     /// Runs the boot ROM and card stages on Unicorn, with the scheduler windows
