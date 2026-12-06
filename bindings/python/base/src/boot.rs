@@ -11,6 +11,7 @@ pub struct HandoverCache {
     pub directory: PathBuf,
     pub max_bytes: u64,
     pub native_module: PathBuf,
+    pub process_settings: Option<std::collections::BTreeMap<String, Option<String>>>,
 }
 
 /// Caller-selected files and settings for one catalog run.
