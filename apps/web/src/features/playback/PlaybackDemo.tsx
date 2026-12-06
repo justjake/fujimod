@@ -14,7 +14,6 @@ import {
 import { ThemedScreen } from '../../design/kit/theme';
 import { EditorSheets, sheetOpen } from './editor/sheets';
 import {
-  PICTURE_LEFT,
   SPLIT,
   activeRawFrame,
   sectionOfFocus,
@@ -133,14 +132,17 @@ const DISPLAY_OPTIONS: readonly { readonly v: DisplayMode; readonly label: strin
   { v: 'large', label: 'LARGE' },
 ];
 
+/** An upright window's width in screen pixels: a phone's text a little
+ * smaller than iOS's body text. */
+const UPRIGHT_WIDTH = 480;
+
 /** The editor's screen in a window: the camera's proportions enlarged, the
- * picture taking the room the window adds. An upright window is as wide as
- * the rail and the tools column, enlarged to the window's width; the picture
- * sits above them. */
+ * picture taking the room the window adds. An upright window is
+ * UPRIGHT_WIDTH screen pixels wide; the picture sits above the tools. */
 function largeScreen(window: ScreenSize): { scale: number; screen: ScreenSize } {
   const scale =
     window.h > window.w
-      ? window.w / PICTURE_LEFT
+      ? window.w / UPRIGHT_WIDTH
       : Math.max(1, Math.min(2, window.h / 640, window.w / 1080));
   return { scale, screen: { w: Math.round(window.w / scale), h: Math.round(window.h / scale) } };
 }

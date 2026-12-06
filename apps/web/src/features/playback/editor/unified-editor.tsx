@@ -172,10 +172,13 @@ const isFlush = (override?: boolean) => override ?? isMenuLook(designLook().look
  * is never cut where the column ends. */
 const COLUMN_EDGE = 2;
 /** A row's width: the whole column in flush mode, the column inside its margins otherwise. */
-const rowWidthFor = (flush: boolean) => (flush ? SCROLLER - COLUMN_EDGE : CONTENT);
+/** A row's width in a tools column `column` wide. */
+const rowWidthFor = (flush: boolean, column: number) =>
+  flush ? column - COLUMN_EDGE : column - (SCROLLER - CONTENT);
 /** A strip or slider's width in its row, the same distance from the row's right edge as from
  * its top and bottom. */
-const controlWidthFor = (flush: boolean) => rowWidthFor(flush) - ICON_COL - ROW_INSET.right;
+const controlWidthFor = (flush: boolean, column: number) =>
+  rowWidthFor(flush, column) - ICON_COL - ROW_INSET.right;
 const BLEED = 'var(--m-group-margin, 0px) var(--m-group-margin-end, var(--m-group-margin, 0px))';
 const BLEED_WIDTH =
   'calc(100% - var(--m-group-margin, 0px) - var(--m-group-margin-end, var(--m-group-margin, 0px)))';
@@ -727,7 +730,9 @@ function SettingRow(props: {
   update: (s: UnifiedState) => void;
 }) {
   const isWb = props.setting.id === 'wb';
-  const width = () => controlWidthFor(props.flush) - (isWb ? SHIFT_READOUT : 0);
+  const screen = useScreen();
+  const width = () =>
+    controlWidthFor(props.flush, editorLayout(screen(), false).column) - (isWb ? SHIFT_READOUT : 0);
   const controlHeight = ROW_H - ROW_INSET.top - ROW_INSET.bottom;
   const focused = () => props.s.focus.kind === 'setting' && props.s.focus.id === props.setting.id;
   const changed = () => props.s.recipe[props.setting.id] !== props.s.savedRecipe[props.setting.id];
@@ -1057,8 +1062,8 @@ export function UnifiedEditor(props: {
   const crop = () => (s().shotCrop ? controls : undefined);
   const flush = () => isFlush(props.flushRows);
   const stepped = () => props.stepped ?? designLook().stepped;
-  const rowWidth = () => rowWidthFor(flush());
-  const controlWidth = () => controlWidthFor(flush());
+  const rowWidth = () => rowWidthFor(flush(), layout().column);
+  const controlWidth = () => controlWidthFor(flush(), layout().column);
   const rawList = () => stateRaws(s());
   const pickedRaws = () => rawList().filter((r) => r.picked);
   const showPickedBatch = () => pickedRaws().length > 0 && pickedRaws().length < rawList().length;
@@ -1751,6 +1756,9 @@ export function UnifiedEditor(props: {
   const layout = () => editorLayout(screen(), hideColumn());
   /** The picture in view, where touches zoom, pan and move the split. */
   const previewView = () => layout().view;
+  /** Where a fly-out from the column starts: beside it, or at the right
+   * edge over it when stacked. */
+  const flyOutLeft = () => (layout().stacked ? screen().w : PICTURE_LEFT);
   /** The middle of the view, where a zoomed photo centers. */
   const viewMiddle = () => {
     const v = editorLayout(screen(), Boolean(props.panelHidden)).view;
@@ -2104,7 +2112,7 @@ export function UnifiedEditor(props: {
           style={{
             top: `${layout().tools.y}px`,
             height: `${layout().tools.h}px`,
-            width: `${RAIL + SCROLLER}px`,
+            width: `${RAIL + layout().column}px`,
             ...(hideColumn() ? { opacity: 0, 'pointer-events': 'none' } : {}),
             transition: 'opacity 180ms ease-out',
           }}
@@ -2213,7 +2221,7 @@ export function UnifiedEditor(props: {
             class="absolute inset-y-0 px-[6px]"
             style={{
               left: `${RAIL}px`,
-              width: `${SCROLLER}px`,
+              width: `${layout().column}px`,
               visibility: s().numbers ? 'hidden' : undefined,
             }}
           >
@@ -3298,7 +3306,7 @@ export function UnifiedEditor(props: {
       {/* WB SHIFT 2D flyout */}
       <Show when={s().wbShift.open}>
         <FlyOut
-          left={PICTURE_LEFT}
+          left={flyOutLeft()}
           rowTop={layout().tools.y + 84}
           height={SHIFT_HEIGHT + SHIFT_CAPTION + 22}
         >
@@ -3481,7 +3489,7 @@ export function UnifiedEditor(props: {
           return (
             <AnchoredFlyOut
               anchor={anchor()}
-              left={p().kind === 'control' ? screen().w : PICTURE_LEFT}
+              left={p().kind === 'control' ? screen().w : flyOutLeft()}
               height={flyOutListHeight(options().length)}
             >
               <div class="flex min-h-0 grow flex-col">
