@@ -26,6 +26,7 @@ import {
 } from './editor/model';
 import { isFullFrame } from './editor/crop';
 import { developFrameToDataUrl } from './editor/picture';
+import { CAMERA_SCREEN, EditorScreen, type ScreenSize } from './editor/screen';
 import { UnifiedEditor } from './editor/unified-editor';
 import {
   DEFAULT_EDITOR_AUX,
@@ -123,6 +124,20 @@ const EDITOR_THEMES: Readonly<Record<PlaybackThemeId, EditorThemeId>> = {
   'playback-black': 'black',
   'playback-glass': 'glass',
 };
+
+/** CAMERA shows the camera's screen; LARGE opens the editor across the window. */
+type DisplayMode = 'camera' | 'large';
+const DISPLAY_OPTIONS: readonly { readonly v: DisplayMode; readonly label: string }[] = [
+  { v: 'camera', label: 'CAMERA' },
+  { v: 'large', label: 'LARGE' },
+];
+
+/** The editor's screen in a window: the camera's proportions enlarged, the
+ * picture taking the room the window adds. */
+function largeScreen(window: ScreenSize): { scale: number; screen: ScreenSize } {
+  const scale = Math.max(1, Math.min(2, window.h / 640, window.w / 1080));
+  return { scale, screen: { w: Math.floor(window.w / scale), h: Math.floor(window.h / scale) } };
+}
 
 const HUD_OPTIONS: readonly { readonly v: HudStyleMode; readonly label: string }[] = [
   { v: 'soft', label: 'Soft shadow' },
@@ -299,7 +314,6 @@ export function PlaybackDemo() {
   const [doneIds, setDoneIds] = createSignal<readonly TourStepId[]>([]);
   const [pulsedKey, setPulsedKey] = createSignal<KeyCode | null>(null);
 
-  const [editorState, setEditorState] = createSignal<UnifiedState | null>(null);
   const [editorAux, setEditorAux] = createSignal<EditorAuxState>({ ...DEFAULT_EDITOR_AUX });
   const [editorToast, setEditorToast] = createSignal<string | null>(null);
   const [editorStepped, setEditorStepped] = createSignal<'slider' | 'tape'>('slider');
@@ -769,9 +783,11 @@ export function PlaybackDemo() {
   const initUrl =
     getRequestEvent()?.request.url ??
     (typeof window !== 'undefined' ? window.location.href : undefined);
+  let initialDisplay: DisplayMode = 'camera';
   if (initUrl) {
     try {
       const params = new URL(initUrl).searchParams;
+      if (params.get('display') === 'large') initialDisplay = 'large';
       const qTheme = params.get('theme');
       const themed = qTheme ? urlTheme(qTheme) : undefined;
       if (themed) engine.OPT.theme = themed;
@@ -841,7 +857,6 @@ export function PlaybackDemo() {
           };
         }
         latestEditor = initEd;
-        setEditorState(initEd);
         const devIdx = TOUR_STEPS.findIndex((s) => s.id === 'develop');
         if (devIdx >= 0) setTourIdx(devIdx);
       }
@@ -850,10 +865,18 @@ export function PlaybackDemo() {
     }
   }
 
+  /* Created after the link is read: a signal written while the page is set up
+     does not take. */
+  const [editorState, setEditorState] = createSignal<UnifiedState | null>(latestEditor);
   const [snap, setSnap] = createSignal<UiSnapshot>(
     buildCombinedSnapshot(engine.snapshot(), latestEditor, latestAux),
   );
   const [scale, setScale] = createSignal(1);
+  const [display, setDisplay] = createSignal<DisplayMode>(initialDisplay);
+  /** The browser window, measured once the page is in it; LARGE waits for it. */
+  const [windowSize, setWindowSize] = createSignal<ScreenSize | null>(null);
+  const large = () => largeScreen(windowSize() ?? CAMERA_SCREEN);
+  const editorScreen = () => (display() === 'large' ? large().screen : CAMERA_SCREEN);
 
   const updateScale = () => {
     if (!boxEl) return;
@@ -882,6 +905,10 @@ export function PlaybackDemo() {
       if (!gone && screenEl) engine.mount(screenEl);
     });
     updateScale();
+    const updateWindow = () => setWindowSize({ w: window.innerWidth, h: window.innerHeight });
+    // Signals written while the page settles do not take; measure just after.
+    requestAnimationFrame(updateWindow);
+    window.addEventListener('resize', updateWindow);
 
     let observer: ResizeObserver | undefined;
     if (boxEl && typeof ResizeObserver !== 'undefined') {
@@ -891,6 +918,7 @@ export function PlaybackDemo() {
     return () => {
       gone = true;
       observer?.disconnect();
+      window.removeEventListener('resize', updateWindow);
       if (hintEraseHoldTimer) clearTimeout(hintEraseHoldTimer);
       if (hintQHoldTimer) clearTimeout(hintQHoldTimer);
       if (pulseTimer) clearTimeout(pulseTimer);
@@ -899,6 +927,95 @@ export function PlaybackDemo() {
       engine.unmount();
     };
   });
+
+  const editorHost = () => (
+    <Show when={editorState()}>
+      {(ed) => (
+        <div
+          class={`pb-editor-host${display() === 'large' ? ' large' : ''}`}
+          style={{
+            width: `${editorScreen().w}px`,
+            height: `${editorScreen().h}px`,
+            transform: `scale(${display() === 'large' ? large().scale : scale()})`,
+          }}
+        >
+          <EditorScreen value={editorScreen}>
+            <ThemedScreen
+              theme={EDITOR_THEMES[snap().options.theme]}
+              accent={SWATCHES[DEFAULT_ACCENTS.play]}
+              size={editorScreen()}
+              class="absolute inset-0"
+            >
+              <div class={`k-page ${sheetOpen(ed()) ? 'k-under-sheet' : ''}`}>
+                <UnifiedEditor
+                  s={ed()}
+                  set={updateEditorState}
+                  leave={requestExitEditor}
+                  stepped={editorStepped()}
+                  panelHidden={editorAux().panelHidden}
+                  previewZoom={editorAux().previewZoom}
+                  previewPan={editorAux().previewPan}
+                  onPreviewViewport={(zoom, pan) => {
+                    const nextAux: EditorAuxState = {
+                      ...latestAux,
+                      previewZoom: zoom,
+                      previewPan: pan,
+                    };
+                    setEditorSync(latestEditor, nextAux);
+                    setSnap(buildCombinedSnapshot(engine.snapshot(), latestEditor, nextAux));
+                  }}
+                  onCreateJpeg={(frame) => handleCreateJpeg(ed(), frame)}
+                  onCreateBatch={(frames, label) => handleCreateBatch(ed(), frames, label)}
+                  onSelectVersion={(idx) => {
+                    const nextEd = selectVersion(ed(), idx);
+                    setEditorSync(nextEd);
+                    setSnap(buildCombinedSnapshot(engine.snapshot(), nextEd, latestAux));
+                  }}
+                  onNewVersion={() => {
+                    const nextEd = forkNewVersion(ed());
+                    setEditorSync(nextEd);
+                    setSnap(buildCombinedSnapshot(engine.snapshot(), nextEd, latestAux));
+                  }}
+                />
+              </div>
+              <EditorSheets s={ed()} update={updateEditorState} />
+            </ThemedScreen>
+          </EditorScreen>
+          <Show when={editorAux().exitPrompt}>
+            {(prompt) => {
+              const isQuick = () => prompt().kind === 'quick';
+              const opts = () => activePromptOptions(ed(), prompt());
+              return (
+                <Confirmation
+                  title={isQuick() ? 'VARIANT ACTIONS' : 'UNSAVED EDITS'}
+                  message={
+                    isQuick()
+                      ? 'Fork a new variant, save this recipe to the custom slot, apply across the group, or revert to original.'
+                      : 'Export a JPEG, save this recipe to the custom slot, or discard your tweaks before returning to Playback.'
+                  }
+                  actions={opts().map((o) => ({ label: o.label }))}
+                  focused={prompt().focus}
+                  dark={snap().options.theme !== 'playback-glass'}
+                  onSelect={(i) => {
+                    const chosen = opts()[i];
+                    if (chosen) runExitAction(ed(), chosen.id, isQuick());
+                  }}
+                  onCancel={() => runExitAction(ed(), 'cancel', isQuick())}
+                />
+              );
+            }}
+          </Show>
+          <Show when={editorToast()}>
+            {(msg) => (
+              <div class="pb-ed-toast" role="status">
+                {msg()}
+              </div>
+            )}
+          </Show>
+        </div>
+      )}
+    </Show>
+  );
 
   const screenClass = () => {
     const o = snap().options;
@@ -1510,84 +1627,7 @@ export function PlaybackDemo() {
                 aria-label="Camera screen"
                 style={screenStyle()}
               />
-              <Show when={editorState()}>
-                {(ed) => (
-                  <div class="pb-editor-host" style={{ transform: `scale(${scale()})` }}>
-                    <ThemedScreen
-                      theme={EDITOR_THEMES[snap().options.theme]}
-                      accent={SWATCHES[DEFAULT_ACCENTS.play]}
-                      class="absolute inset-0"
-                    >
-                      <div class={`k-page ${sheetOpen(ed()) ? 'k-under-sheet' : ''}`}>
-                        <UnifiedEditor
-                          s={ed()}
-                          set={updateEditorState}
-                          leave={requestExitEditor}
-                          stepped={editorStepped()}
-                          panelHidden={editorAux().panelHidden}
-                          previewZoom={editorAux().previewZoom}
-                          previewPan={editorAux().previewPan}
-                          onPreviewViewport={(zoom, pan) => {
-                            const nextAux: EditorAuxState = {
-                              ...latestAux,
-                              previewZoom: zoom,
-                              previewPan: pan,
-                            };
-                            setEditorSync(latestEditor, nextAux);
-                            setSnap(
-                              buildCombinedSnapshot(engine.snapshot(), latestEditor, nextAux),
-                            );
-                          }}
-                          onCreateJpeg={(frame) => handleCreateJpeg(ed(), frame)}
-                          onCreateBatch={(frames, label) => handleCreateBatch(ed(), frames, label)}
-                          onSelectVersion={(idx) => {
-                            const nextEd = selectVersion(ed(), idx);
-                            setEditorSync(nextEd);
-                            setSnap(buildCombinedSnapshot(engine.snapshot(), nextEd, latestAux));
-                          }}
-                          onNewVersion={() => {
-                            const nextEd = forkNewVersion(ed());
-                            setEditorSync(nextEd);
-                            setSnap(buildCombinedSnapshot(engine.snapshot(), nextEd, latestAux));
-                          }}
-                        />
-                      </div>
-                      <EditorSheets s={ed()} update={updateEditorState} />
-                    </ThemedScreen>
-                    <Show when={editorAux().exitPrompt}>
-                      {(prompt) => {
-                        const isQuick = () => prompt().kind === 'quick';
-                        const opts = () => activePromptOptions(ed(), prompt());
-                        return (
-                          <Confirmation
-                            title={isQuick() ? 'VARIANT ACTIONS' : 'UNSAVED EDITS'}
-                            message={
-                              isQuick()
-                                ? 'Fork a new variant, save this recipe to the custom slot, apply across the group, or revert to original.'
-                                : 'Export a JPEG, save this recipe to the custom slot, or discard your tweaks before returning to Playback.'
-                            }
-                            actions={opts().map((o) => ({ label: o.label }))}
-                            focused={prompt().focus}
-                            dark={snap().options.theme !== 'playback-glass'}
-                            onSelect={(i) => {
-                              const chosen = opts()[i];
-                              if (chosen) runExitAction(ed(), chosen.id, isQuick());
-                            }}
-                            onCancel={() => runExitAction(ed(), 'cancel', isQuick())}
-                          />
-                        );
-                      }}
-                    </Show>
-                    <Show when={editorToast()}>
-                      {(msg) => (
-                        <div class="pb-ed-toast" role="status">
-                          {msg()}
-                        </div>
-                      )}
-                    </Show>
-                  </div>
-                )}
-              </Show>
+              <Show when={display() === 'camera'}>{editorHost()}</Show>
             </div>
           </div>
 
@@ -1663,6 +1703,10 @@ export function PlaybackDemo() {
         </div>
       </div>
 
+      <Show when={display() === 'large' && windowSize() && editorState()}>
+        <div class="pb-large">{editorHost()}</div>
+      </Show>
+
       <div class="pb-opts">
         <section class="opt-card">
           <div class="opt-head">
@@ -1712,6 +1756,23 @@ export function PlaybackDemo() {
                     onClick={(e) => blurAnd(e, () => engine.setOption('theme', id))}
                   >
                     {THEMES[id].name}
+                  </button>
+                )}
+              </For>
+            </span>
+          </div>
+
+          <div class="opt-row">
+            <span class="lbl">Display</span>
+            <span class="seg">
+              <For each={DISPLAY_OPTIONS}>
+                {(item) => (
+                  <button
+                    type="button"
+                    aria-pressed={display() === item.v ? 'true' : 'false'}
+                    onClick={(e) => blurAnd(e, () => setDisplay(item.v))}
+                  >
+                    {item.label}
                   </button>
                 )}
               </For>
