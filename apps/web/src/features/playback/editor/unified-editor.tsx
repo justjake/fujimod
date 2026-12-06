@@ -32,6 +32,8 @@ import {
   ASPECTS,
   CROP_GRID,
   FULL_CROP,
+  PHOTO_H,
+  PHOTO_W,
   aspectIndex,
   isCropItem,
   isFullFrame,
@@ -71,7 +73,6 @@ import {
   CONTENT,
   FILM_TOOLS,
   FILM_TOOL_NAMES,
-  H,
   MIX,
   PICTURE_LEFT,
   RAIL,
@@ -82,7 +83,6 @@ import {
   SETTING_GROUPS,
   SETTING_GROUP_TITLES,
   SPLIT,
-  W,
   activeFilmEntry,
   activeRawFrame,
   baseFilm,
@@ -145,7 +145,15 @@ import {
   SHIFT_HEIGHT,
   ShiftGrid,
 } from './overlays';
-import { Picture, clampPreviewPan, previewTransformMetrics, shotOf, useHistogram } from './picture';
+import {
+  Picture,
+  clampPreviewPan,
+  photoPlacement,
+  previewTransformMetrics,
+  shotOf,
+  useHistogram,
+} from './picture';
+import { splitX, useScreen } from './screen';
 import { besideRow, versionName } from './sheets';
 
 /* ---- Constants ------------------------------------------------------------------- */
@@ -1025,6 +1033,9 @@ export function UnifiedEditor(props: {
   custom?: CustomControls;
 }) {
   const s = () => props.s;
+  const screen = useScreen();
+  /** A compare split's place on the screen. */
+  const splitScreenX = (split: number) => splitX(screen(), previewAreaLeft(), split);
   const update = (next: UnifiedState) => props.set(next);
   /** CUSTOM SETTINGS' rows: the host's, or for a shot opened from playback the
    * editor's own on its state. */
@@ -1741,18 +1752,27 @@ export function UnifiedEditor(props: {
   ): { sx: number; sy: number } => {
     const box = el.getBoundingClientRect();
     const left = previewAreaLeft();
-    const areaW = W - left;
+    const areaW = screen().w - left;
     return {
       sx: left + ((e.clientX - box.left) / Math.max(1, box.width)) * areaW,
-      sy: ((e.clientY - box.top) / Math.max(1, box.height)) * H,
+      sy: ((e.clientY - box.top) / Math.max(1, box.height)) * screen().h,
     };
   };
 
   const setViewport = (nextZoom: number, nextPan: readonly [number, number]) => {
     const z = nextZoom <= 1.02 ? 1 : Math.min(6, Math.round(nextZoom * 100) / 100);
-    const clamped = clampPreviewPan(nextPan, z, Boolean(props.panelHidden));
+    const clamped = clampPreviewPan(screen(), nextPan, z, Boolean(props.panelHidden));
     props.onPreviewViewport?.(z, clamped);
   };
+
+  /** The picture's placement now: its scale and offset on the screen. */
+  const currentPlacement = () =>
+    previewTransformMetrics(
+      screen(),
+      props.previewZoom ?? 1,
+      props.previewPan ?? [0.5, 0.5],
+      Boolean(props.panelHidden),
+    );
 
   const zoomAtPoint = (nextZoom: number, sx: number, sy: number) => {
     if (!props.onPreviewViewport) return;
@@ -1761,20 +1781,16 @@ export function UnifiedEditor(props: {
       return;
     }
     const z = Math.min(6, nextZoom);
-    const cur = previewTransformMetrics(
-      props.previewZoom ?? 1,
-      props.previewPan ?? [0.5, 0.5],
-      Boolean(props.panelHidden),
-    );
-    const px = Math.max(0, Math.min(1, (sx - cur.tx) / (W * cur.scale)));
-    const py = Math.max(0, Math.min(1, (sy - cur.ty) / (H * cur.scale)));
-    const scale2 = z;
+    const cur = currentPlacement();
+    const px = Math.max(0, Math.min(1, (sx - cur.tx) / (PHOTO_W * cur.scale)));
+    const py = Math.max(0, Math.min(1, (sy - cur.ty) / (PHOTO_H * cur.scale)));
+    const scale2 = photoPlacement(screen(), Boolean(props.panelHidden)).scale * z;
     const left = props.panelHidden ? 0 : PICTURE_LEFT;
-    const vcx = left + (W - left) / 2;
-    const tx2 = sx - px * W * scale2;
-    const ty2 = sy - py * H * scale2;
-    const cx2 = (vcx - tx2) / (W * scale2);
-    const cy2 = (H / 2 - ty2) / (H * scale2);
+    const vcx = left + (screen().w - left) / 2;
+    const tx2 = sx - px * PHOTO_W * scale2;
+    const ty2 = sy - py * PHOTO_H * scale2;
+    const cx2 = (vcx - tx2) / (PHOTO_W * scale2);
+    const cy2 = (screen().h / 2 - ty2) / (PHOTO_H * scale2);
     setViewport(z, [cx2, cy2]);
   };
 
@@ -1786,16 +1802,12 @@ export function UnifiedEditor(props: {
     const midX = (a.sx + b.sx) / 2;
     const midY = (a.sy + b.sy) / 2;
     const curZoom = props.previewZoom ?? 1;
-    const cur = previewTransformMetrics(
-      curZoom,
-      props.previewPan ?? [0.5, 0.5],
-      Boolean(props.panelHidden),
-    );
+    const cur = currentPlacement();
     pinchStart = {
       dist,
       zoom: curZoom,
-      photoX: Math.max(0, Math.min(1, (midX - cur.tx) / (W * cur.scale))),
-      photoY: Math.max(0, Math.min(1, (midY - cur.ty) / (H * cur.scale))),
+      photoX: Math.max(0, Math.min(1, (midX - cur.tx) / (PHOTO_W * cur.scale))),
+      photoY: Math.max(0, Math.min(1, (midY - cur.ty) / (PHOTO_H * cur.scale))),
     };
     dragKind = 'pinch';
     pointerMoved = true;
@@ -1893,17 +1905,13 @@ export function UnifiedEditor(props: {
               }
               pointerMoved = false;
               const c = s().compare;
-              if (c && Math.abs(pt.sx - c.split) <= 26) {
+              if (c && Math.abs(pt.sx - splitScreenX(c.split)) <= 26) {
                 dragKind = 'split';
                 setPreviewInteracting(true);
                 return;
               }
               if ((props.previewZoom ?? 1) > 1 && props.onPreviewViewport) {
-                const cur = previewTransformMetrics(
-                  props.previewZoom ?? 1,
-                  props.previewPan ?? [0.5, 0.5],
-                  Boolean(props.panelHidden),
-                );
+                const cur = currentPlacement();
                 dragKind = 'pan';
                 panStart = { sx: pt.sx, sy: pt.sy, pan: [cur.cx, cur.cy], scale: cur.scale };
                 setPreviewInteracting(true);
@@ -1932,12 +1940,16 @@ export function UnifiedEditor(props: {
                 if (nextZoom <= 1.02) {
                   setViewport(1, [0.5, 0.5]);
                 } else {
-                  const scale2 = nextZoom;
+                  const scale2 =
+                    photoPlacement(screen(), Boolean(props.panelHidden)).scale * nextZoom;
                   const left = props.panelHidden ? 0 : PICTURE_LEFT;
-                  const vcx = left + (W - left) / 2;
-                  const tx2 = midX - pinchStart.photoX * W * scale2;
-                  const ty2 = midY - pinchStart.photoY * H * scale2;
-                  setViewport(nextZoom, [(vcx - tx2) / (W * scale2), (H / 2 - ty2) / (H * scale2)]);
+                  const vcx = left + (screen().w - left) / 2;
+                  const tx2 = midX - pinchStart.photoX * PHOTO_W * scale2;
+                  const ty2 = midY - pinchStart.photoY * PHOTO_H * scale2;
+                  setViewport(nextZoom, [
+                    (vcx - tx2) / (PHOTO_W * scale2),
+                    (screen().h / 2 - ty2) / (PHOTO_H * scale2),
+                  ]);
                 }
                 return;
               }
@@ -1945,13 +1957,11 @@ export function UnifiedEditor(props: {
                 const c = s().compare;
                 if (!c) return;
                 pointerMoved = true;
-                const minX = previewAreaLeft() + 20;
+                const left = previewAreaLeft();
+                const x = Math.max(left + 20, Math.min(screen().w - 20, pt.sx));
                 update({
                   ...s(),
-                  compare: {
-                    ...c,
-                    split: Math.round(Math.max(minX, Math.min(W - 20, pt.sx))),
-                  },
+                  compare: { ...c, split: (x - left) / (screen().w - left) },
                 });
                 return;
               }
@@ -1960,8 +1970,8 @@ export function UnifiedEditor(props: {
                 const dy = pt.sy - panStart.sy;
                 if (Math.hypot(dx, dy) > 4) pointerMoved = true;
                 setViewport(props.previewZoom ?? 1, [
-                  panStart.pan[0] - dx / (W * panStart.scale),
-                  panStart.pan[1] - dy / (H * panStart.scale),
+                  panStart.pan[0] - dx / (PHOTO_W * panStart.scale),
+                  panStart.pan[1] - dy / (PHOTO_H * panStart.scale),
                 ]);
               }
             }}
@@ -2025,17 +2035,17 @@ export function UnifiedEditor(props: {
                 <div
                   class="pointer-events-none absolute w-[2.5px] -translate-x-1/2 bg-white"
                   style={{
-                    left: `${c().split}px`,
+                    left: `${splitScreenX(c().split)}px`,
                     top: '0px',
-                    height: `${H}px`,
+                    height: `${screen().h}px`,
                     'box-shadow': '0 0 6px rgb(0 0 0 / 0.65)',
                   }}
                 />
                 <div
                   class="pointer-events-none absolute flex size-[34px] -translate-x-1/2 items-center justify-center rounded-full bg-white text-[18px] font-semibold text-black"
                   style={{
-                    left: `${c().split}px`,
-                    top: '220px',
+                    left: `${splitScreenX(c().split)}px`,
+                    top: `${screen().h / 2 - 20}px`,
                     'box-shadow': '0 2px 8px rgb(0 0 0 / 0.5)',
                   }}
                 >
@@ -3188,7 +3198,7 @@ export function UnifiedEditor(props: {
             style={{
               left: `${PICTURE_LEFT + 10}px`,
               top: `${topHudY()}px`,
-              'max-width': `${W - PICTURE_LEFT - 110}px`,
+              'max-width': `${screen().w - PICTURE_LEFT - 110}px`,
             }}
           >
             <span class={`font-medium tracking-[0.07em] whitespace-nowrap ${NOTE}`}>
@@ -3300,8 +3310,8 @@ export function UnifiedEditor(props: {
               opened={activeFilm().film}
               channel={s().curveChannel}
               histogram={histogram()}
-              width={W - 48}
-              height={H - 80}
+              width={screen().w - 48}
+              height={screen().h - 80}
               focus={s().knot}
               bend={s().bend}
               set={(film) => update({ ...s(), film })}
@@ -3453,7 +3463,7 @@ export function UnifiedEditor(props: {
           return (
             <AnchoredFlyOut
               anchor={anchor()}
-              left={p().kind === 'control' ? W : PICTURE_LEFT}
+              left={p().kind === 'control' ? screen().w : PICTURE_LEFT}
               height={flyOutListHeight(options().length)}
             >
               <div class="flex min-h-0 grow flex-col">

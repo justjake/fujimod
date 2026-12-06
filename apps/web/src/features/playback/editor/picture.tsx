@@ -1,16 +1,15 @@
 import PHOTO from '../../../engine/assets/default-scene.png';
 import { Show, createEffect, createSignal } from 'solid-js';
 import type { JSX } from '@solidjs/web';
-import { cropView, isFullFrame, type Crop } from './crop';
+import { PHOTO_H, PHOTO_W, cropView, isFullFrame, type Crop } from './crop';
+import { splitX, useScreen, type ScreenSize } from './screen';
 
 import {
   CLARITY_STEPS,
-  H,
   LEVELS,
   NEUTRAL_KNOTS,
   PICTURE_LEFT,
   RAWS,
-  W,
   ZERO_TILT,
   axis,
   bandGains,
@@ -67,17 +66,17 @@ export function source(shot: Shot): Promise<Source> {
     image.crossOrigin = 'anonymous';
     image.onload = () => {
       const canvas = document.createElement('canvas');
-      canvas.width = W;
-      canvas.height = H;
+      canvas.width = PHOTO_W;
+      canvas.height = PHOTO_H;
       const context = canvas.getContext('2d');
       if (!context) throw new Error('No 2D context');
-      const scale = Math.max(W / image.width, H / image.height) * shot.zoom;
+      const scale = Math.max(PHOTO_W / image.width, PHOTO_H / image.height) * shot.zoom;
       const w = image.width * scale;
       const h = image.height * scale;
-      const x = Math.min(0, Math.max(W - w, W / 2 - shot.x * w));
-      const y = Math.min(0, Math.max(H - h, H / 2 - shot.y * h));
+      const x = Math.min(0, Math.max(PHOTO_W - w, PHOTO_W / 2 - shot.x * w));
+      const y = Math.min(0, Math.max(PHOTO_H - h, PHOTO_H / 2 - shot.y * h));
       context.drawImage(image, x, y, w, h);
-      const pixels = context.getImageData(0, 0, W, H).data;
+      const pixels = context.getImageData(0, 0, PHOTO_W, PHOTO_H).data;
       const histogram = Array.from({ length: 64 }, () => 0);
       for (let p = 0; p < pixels.length; p += 4) {
         const l =
@@ -109,11 +108,11 @@ export async function developFrameToDataUrl(
   const raw = frame ?? (frameNo > 0 ? RAWS[frameNo - 1] : undefined);
   const src = await source(raw ? shotOfFrame(raw) : { photo: PHOTO, zoom: 1, x: 0.5, y: 0.5 });
   const canvas = document.createElement('canvas');
-  canvas.width = W;
-  canvas.height = H;
+  canvas.width = PHOTO_W;
+  canvas.height = PHOTO_H;
   const context = canvas.getContext('2d');
   if (!context) return frame?.src ?? PHOTO;
-  const out = context.createImageData(W, H);
+  const out = context.createImageData(PHOTO_W, PHOTO_H);
   develop(film, recipe, filmOnly, src, out);
   context.putImageData(out, 0, 0);
   drawOverlays(context, recipe, filmOnly);
@@ -129,15 +128,15 @@ export async function developFrameToDataUrl(
  * drawn onto a black 720 by 480 canvas. */
 function cropped(full: HTMLCanvasElement, crop: Crop): HTMLCanvasElement {
   const canvas = document.createElement('canvas');
-  canvas.width = W;
-  canvas.height = H;
+  canvas.width = PHOTO_W;
+  canvas.height = PHOTO_H;
   const context = canvas.getContext('2d');
   if (!context) return full;
-  const g = cropView(crop, W, H);
+  const g = cropView(crop, PHOTO_W, PHOTO_H);
   context.fillStyle = '#000';
-  context.fillRect(0, 0, W, H);
+  context.fillRect(0, 0, PHOTO_W, PHOTO_H);
   /* The window: centered, turned and mirrored about its center. */
-  context.translate(W / 2, H / 2);
+  context.translate(PHOTO_W / 2, PHOTO_H / 2);
   context.rotate((crop.turns * Math.PI) / 2);
   context.scale(crop.flip ? -1 : 1, 1);
   context.translate(-g.w / 2, -g.h / 2);
@@ -146,10 +145,10 @@ function cropped(full: HTMLCanvasElement, crop: Crop): HTMLCanvasElement {
   context.clip();
   /* The photo's frame in it: moved, scaled and straightened about the
      frame's center. */
-  context.translate(W / 2 + g.tx, H / 2 + g.ty);
+  context.translate(PHOTO_W / 2 + g.tx, PHOTO_H / 2 + g.ty);
   context.scale(g.k, g.k);
   context.rotate((crop.angle * Math.PI) / 180);
-  context.translate(-W / 2, -H / 2);
+  context.translate(-PHOTO_W / 2, -PHOTO_H / 2);
   context.imageSmoothingQuality = 'high';
   context.drawImage(full, 0, 0);
   return canvas;
@@ -235,9 +234,9 @@ export function develop(
   const px = src.pixels;
   const o = out.data;
 
-  for (let y = 0; y < H; y++) {
-    for (let x = 0; x < W; x++) {
-      const p = (y * W + x) * 4;
+  for (let y = 0; y < PHOTO_H; y++) {
+    for (let x = 0; x < PHOTO_W; x++) {
+      const p = (y * PHOTO_W + x) * 4;
       const r = DECODE[px[p]] * wbR;
       const g = DECODE[px[p + 1]] * wbG;
       const b = DECODE[px[p + 2]] * wbB;
@@ -285,7 +284,7 @@ export function develop(
           G2 += glow * 0.35;
         }
         if (leaks > 0) {
-          const edge = Math.max(0, (x / W - 0.62) / 0.38);
+          const edge = Math.max(0, (x / PHOTO_W - 0.62) / 0.38);
           const fall = edge * edge * (0.65 + 0.35 * Math.sin(y * 0.015));
           R2 += leaks * fall * 1.4;
           G2 += leaks * fall * 0.52;
@@ -321,11 +320,11 @@ export function drawOverlays(
     const pad = borders === 1 ? 10 : 20;
     context.strokeStyle = '#08080a';
     context.lineWidth = pad * 2;
-    context.strokeRect(0, 0, W, H);
+    context.strokeRect(0, 0, PHOTO_W, PHOTO_H);
     if (borders === 2) {
       context.strokeStyle = 'rgba(255,255,255,0.22)';
       context.lineWidth = 1;
-      context.strokeRect(pad + 0.5, pad + 0.5, W - pad * 2 - 1, H - pad * 2 - 1);
+      context.strokeRect(pad + 0.5, pad + 0.5, PHOTO_W - pad * 2 - 1, PHOTO_H - pad * 2 - 1);
     }
   }
   if ((recipe.dateStamp ?? 0) === 1) {
@@ -335,7 +334,7 @@ export function drawOverlays(
     context.shadowColor = 'rgba(255, 80, 10, 0.75)';
     context.shadowBlur = 6;
     context.textAlign = 'right';
-    context.fillText("'26 11 26", W - 24, H - 24);
+    context.fillText("'26 11 26", PHOTO_W - 24, PHOTO_H - 24);
     context.restore();
   }
 }
@@ -375,7 +374,7 @@ function Canvas(props: {
         const context = canvas?.getContext('2d');
         if (!context) return;
         last = next;
-        out ??= context.createImageData(W, H);
+        out ??= context.createImageData(PHOTO_W, PHOTO_H);
         develop(film, recipe, filmOnly, s.source, out);
         context.putImageData(out, 0, 0);
         drawOverlays(context, recipe, filmOnly);
@@ -386,45 +385,65 @@ function Canvas(props: {
   return (
     <canvas
       ref={(element) => (canvas = element)}
-      width={W}
-      height={H}
+      width={PHOTO_W}
+      height={PHOTO_H}
       class="absolute inset-0"
       style={props.style}
     />
   );
 }
 
+/** Where the whole photo sits on a screen. Where the room beside the column
+ * is more than half the screen, the photo fits in that room; on a smaller
+ * screen, as on the camera's, it fills the screen and the column floats over
+ * it. */
+export function photoPlacement(screen: ScreenSize, panelHidden: boolean) {
+  const left = panelHidden ? 0 : PICTURE_LEFT;
+  const beside = screen.w - left > screen.w / 2;
+  const areaLeft = beside ? left : 0;
+  const areaW = screen.w - areaLeft;
+  const scale = Math.min(areaW / PHOTO_W, screen.h / PHOTO_H);
+  return {
+    /** The visible picture's left edge, right of the column. */
+    left,
+    scale,
+    tx: areaLeft + (areaW - PHOTO_W * scale) / 2,
+    ty: (screen.h - PHOTO_H * scale) / 2,
+  };
+}
+
 export function clampPreviewPan(
+  screen: ScreenSize,
   pan: readonly [number, number],
   zoom: number,
   panelHidden: boolean,
 ): [number, number] {
   if (zoom <= 1) return [0.5, 0.5];
-  const vpLeft = panelHidden ? 0 : PICTURE_LEFT;
-  const vcx = vpLeft + (W - vpLeft) / 2;
-  const pw = W * zoom;
-  const ph = H * zoom;
+  const place = photoPlacement(screen, panelHidden);
+  const vcx = place.left + (screen.w - place.left) / 2;
+  const pw = PHOTO_W * place.scale * zoom;
+  const ph = PHOTO_H * place.scale * zoom;
   const minCx = vcx / pw;
-  const maxCx = 1 - (W - vcx) / pw;
-  const minCy = H / 2 / ph;
+  const maxCx = 1 - (screen.w - vcx) / pw;
+  const minCy = screen.h / 2 / ph;
   const maxCy = 1 - minCy;
   return [Math.max(minCx, Math.min(maxCx, pan[0])), Math.max(minCy, Math.min(maxCy, pan[1]))];
 }
 
 export function previewTransformMetrics(
+  screen: ScreenSize,
   zoom: number,
   pan: readonly [number, number],
   panelHidden: boolean,
 ): { scale: number; tx: number; ty: number; cx: number; cy: number } {
   const z = Math.max(1, zoom);
-  const [cx, cy] = clampPreviewPan(pan, z, panelHidden);
-  if (z <= 1) {
-    return { scale: 1, tx: 0, ty: 0, cx: 0.5, cy: 0.5 };
-  }
-  const vpLeft = panelHidden ? 0 : PICTURE_LEFT;
-  const vcx = vpLeft + (W - vpLeft) / 2;
-  const vcy = H / 2;
-  return { scale: z, tx: vcx - cx * W * z, ty: vcy - cy * H * z, cx, cy };
+  const place = photoPlacement(screen, panelHidden);
+  const [cx, cy] = clampPreviewPan(screen, pan, z, panelHidden);
+  if (z <= 1) return { scale: place.scale, tx: place.tx, ty: place.ty, cx: 0.5, cy: 0.5 };
+  const scale = place.scale * z;
+  const vcx = place.left + (screen.w - place.left) / 2;
+  const vcy = screen.h / 2;
+  return { scale, tx: vcx - cx * PHOTO_W * scale, ty: vcy - cy * PHOTO_H * scale, cx, cy };
 }
 
 export function Picture(props: {
@@ -442,9 +461,11 @@ export function Picture(props: {
   /** The version's crop, drawn as it cuts the photo. */
   crop?: Crop;
 }) {
+  const screen = useScreen();
   const previewSrc = () => props.shot.photo;
   const metrics = () =>
     previewTransformMetrics(
+      screen(),
       props.previewZoom ?? 1,
       props.previewPan ?? [0.5, 0.5],
       Boolean(props.panelHidden),
@@ -461,10 +482,12 @@ export function Picture(props: {
     };
   };
 
-  // Map screen-space compare split X into the stage's 720px coordinate space
-  const compareClipX = (screenSplit: number): number => {
+  /* The compare split, a fraction of the visible picture, in the photo's
+     own coordinates. */
+  const compareClipX = (split: number): number => {
     const m = metrics();
-    return Math.max(0, Math.min(W, (screenSplit - m.tx) / m.scale));
+    const x = splitX(screen(), props.panelHidden ? 0 : PICTURE_LEFT, split);
+    return Math.max(0, Math.min(PHOTO_W, (x - m.tx) / m.scale));
   };
 
   return (
@@ -472,8 +495,8 @@ export function Picture(props: {
       <div
         class="absolute top-0 left-0"
         style={{
-          width: `${W}px`,
-          height: `${H}px`,
+          width: `${PHOTO_W}px`,
+          height: `${PHOTO_H}px`,
           ...stageStyle(),
         }}
       >
@@ -520,24 +543,24 @@ function Cropped(props: { crop?: Crop; children: JSX.Element }) {
   return (
     <Show when={view()} fallback={props.children}>
       {(crop) => {
-        const g = () => cropView(crop(), W, H);
+        const g = () => cropView(crop(), PHOTO_W, PHOTO_H);
         return (
           <div
             class="absolute overflow-hidden"
             style={{
               width: `${g().w}px`,
               height: `${g().h}px`,
-              left: `${(W - g().w) / 2}px`,
-              top: `${(H - g().h) / 2}px`,
+              left: `${(PHOTO_W - g().w) / 2}px`,
+              top: `${(PHOTO_H - g().h) / 2}px`,
               transform: `rotate(${crop().turns * 90}deg) scaleX(${crop().flip ? -1 : 1})`,
             }}
           >
             <div
               class="absolute top-0 left-0"
               style={{
-                width: `${W}px`,
-                height: `${H}px`,
-                'transform-origin': `${W / 2}px ${H / 2}px`,
+                width: `${PHOTO_W}px`,
+                height: `${PHOTO_H}px`,
+                'transform-origin': `${PHOTO_W / 2}px ${PHOTO_H / 2}px`,
                 transform: `translate(${g().tx}px, ${g().ty}px) scale(${g().k}) rotate(${crop().angle}deg)`,
               }}
             >

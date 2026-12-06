@@ -8,9 +8,8 @@ import './crop-stage.css';
 import { GuideLines, type GuideId } from './guides';
 import type { Film, RecipeValues } from './model';
 import { Picture, type Shot } from './picture';
+import { useScreen } from './screen';
 
-const SCREEN_W = 720;
-const SCREEN_H = 480;
 /** How much of the stage the whole photo takes. */
 const STAGE = 0.84;
 
@@ -28,16 +27,17 @@ export function CropStage(props: {
   set: (crop: Crop) => void;
 }) {
   const crop = () => props.crop;
-  const fit = () => (SCREEN_W - props.left) / SCREEN_W;
+  const screen = useScreen();
+  const fit = () => (screen().w - props.left) / screen().w;
   const odd = () => crop().turns % 2 === 1;
   /* The stage turns with the crop's quarter turns; turned on its side it is
      scaled to stay on the screen. */
-  const s = () => STAGE * (odd() ? Math.min(SCREEN_W / SCREEN_H, SCREEN_H / SCREEN_W) : 1);
+  const s = () => STAGE * (odd() ? Math.min(screen().w / screen().h, screen().h / screen().w) : 1);
   const frame = () => {
     const c = crop();
     return {
-      left: SCREEN_W / 2 + (c.x - 0.5) * PHOTO_W * s() - (c.w * PHOTO_W * s()) / 2,
-      top: SCREEN_H / 2 + (c.y - 0.5) * PHOTO_H * s() - (c.h * PHOTO_H * s()) / 2,
+      left: screen().w / 2 + (c.x - 0.5) * PHOTO_W * s() - (c.w * PHOTO_W * s()) / 2,
+      top: screen().h / 2 + (c.y - 0.5) * PHOTO_H * s() - (c.h * PHOTO_H * s()) / 2,
       width: c.w * PHOTO_W * s(),
       height: c.h * PHOTO_H * s(),
     };
@@ -91,7 +91,7 @@ export function CropStage(props: {
     const target = event.currentTarget as HTMLElement;
     target.setPointerCapture(event.pointerId);
     const stage = target.closest('.crop-stage') as HTMLElement | null;
-    const scale = stage ? stage.getBoundingClientRect().width / SCREEN_W : 1;
+    const scale = stage ? stage.getBoundingClientRect().width / screen().w : 1;
     drag = { handle, x: event.clientX, y: event.clientY, start: crop(), scale };
   };
   const end = () => (drag = undefined);
@@ -104,14 +104,14 @@ export function CropStage(props: {
   return (
     <div
       class="absolute top-0 overflow-hidden bg-black"
-      style={{ left: `${props.left}px`, right: '0', height: `${SCREEN_H}px` }}
+      style={{ left: `${props.left}px`, right: '0', height: `${screen().h}px` }}
     >
       <div
         class="absolute left-0 origin-top-left"
         style={{
-          width: `${SCREEN_W}px`,
-          height: `${SCREEN_H}px`,
-          top: `${(SCREEN_H - SCREEN_H * fit()) / 2}px`,
+          width: `${screen().w}px`,
+          height: `${screen().h}px`,
+          top: `${(screen().h - screen().h * fit()) / 2}px`,
           transform: `scale(${fit()})`,
         }}
       >
@@ -125,7 +125,7 @@ export function CropStage(props: {
               width: `${PHOTO_W}px`,
               height: `${PHOTO_H}px`,
               'transform-origin': `${PHOTO_W / 2}px ${PHOTO_H / 2}px`,
-              transform: `translate(${(SCREEN_W - PHOTO_W) / 2}px, ${(SCREEN_H - PHOTO_H) / 2}px) scale(${s()}) rotate(${crop().angle}deg)`,
+              transform: `translate(${(screen().w - PHOTO_W) / 2}px, ${(screen().h - PHOTO_H) / 2}px) scale(${s()}) rotate(${crop().angle}deg)`,
             }}
           >
             <Picture
