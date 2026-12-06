@@ -291,7 +291,9 @@ contents flex to the room it has:
   change the grid size, , . step the place, A picks, X rejects, F flattens
   stacks, Q edits and ESC shows the photo; [ out of a single photo returns to
   the thumbnails.
-- **PHONE stacks the photo over the Collection.**
+- **PHONE stacks the photo over the Collection.** Its CALENDAR tab shows the
+  month in place of the thumbnails; a day with frames opens them, and the
+  tab returns to the month.
 - **Places** are ALL, PICKS, RECENT EDITS, the CALENDAR's days and REJECTS,
   then the SD card's folders, each with its count.
 - **Sorting:** newest first, oldest first, file number, or rating. Sorted by

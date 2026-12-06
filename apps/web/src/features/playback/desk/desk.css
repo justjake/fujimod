@@ -267,6 +267,15 @@
   padding: 4px 10px 12px;
 }
 
+.dk-col-cal .dk-months {
+  height: 44px;
+  margin: 0;
+}
+
+.dk-col-cal [data-day] {
+  cursor: pointer;
+}
+
 /* ---------- the concepts' frame ---------- */
 
 .dk-frame {
