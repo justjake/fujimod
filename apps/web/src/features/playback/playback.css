@@ -268,6 +268,11 @@
   align-items: flex-start;
 }
 
+.playback-page .pb-display-bar {
+  display: flex;
+  justify-content: center;
+}
+
 .playback-page .pb-screen-col {
   flex: 1 1 560px;
   min-width: 0;
