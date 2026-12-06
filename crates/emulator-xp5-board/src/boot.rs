@@ -2925,7 +2925,8 @@ impl Layout {
             windows_for(receiver == RunEngine::Hypervisor)
         });
         Self {
-            a64,
+            // Dynarmic A64 runs only inside parallel windows.
+            a64: a64 && parallel_windows,
             parallel_windows,
             device_domains,
         }
@@ -4036,5 +4037,52 @@ mod handover_layout_tests {
             true,
         );
         assert!(!forced.parallel_windows && forced.device_domains);
+    }
+
+    /// The handover cache keys Exact runs without the process settings an
+    /// Interactive board's layout reads, so no setting may change an Exact board.
+    #[test]
+    fn no_layout_setting_changes_an_exact_board() {
+        use fujimod_emulator_cpu::ExecutionPolicy::{Exact, Interactive};
+        let settings = [None, Some(false), Some(true)];
+        for engine in [RunEngine::Unicorn, RunEngine::Hypervisor] {
+            for windows_as in [None, Some(RunEngine::Hypervisor)] {
+                for dynarmic in [false, true] {
+                    let choose = |policy, a64, windows| {
+                        Layout::choose(
+                            engine,
+                            windows_as,
+                            Mode::Strict,
+                            policy,
+                            a64,
+                            windows,
+                            true,
+                            dynarmic,
+                        )
+                    };
+                    let plain = choose(Exact, None, None);
+                    assert_eq!(
+                        plain,
+                        Layout {
+                            a64: false,
+                            parallel_windows: false,
+                            device_domains: true,
+                        }
+                    );
+                    for a64 in settings {
+                        for windows in settings {
+                            assert_eq!(choose(Exact, a64, windows), plain);
+                        }
+                    }
+                    // An Interactive board does follow them; the cache refuses it.
+                    if windows_as.is_none() {
+                        assert_ne!(
+                            choose(Interactive, None, Some(true)),
+                            choose(Interactive, None, Some(false))
+                        );
+                    }
+                }
+            }
+        }
     }
 }
