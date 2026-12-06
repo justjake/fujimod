@@ -12,6 +12,7 @@ import {
   type PlaybackThemeId,
 } from '../../design/themes';
 import { ThemedScreen } from '../../design/kit/theme';
+import { sheetPushesBack } from './editor/screen';
 import { EditorSheets, sheetOpen } from './editor/sheets';
 import {
   SPLIT,
@@ -125,12 +126,34 @@ const EDITOR_THEMES: Readonly<Record<PlaybackThemeId, EditorThemeId>> = {
   'playback-glass': 'glass',
 };
 
-/** CAMERA shows the camera's screen; LARGE opens the editor across the window. */
-type DisplayMode = 'camera' | 'large';
+/** CAMERA shows the camera's screen; the others open the editor across the
+ * window as that device shows it. */
+type DisplayMode = 'camera' | Device;
+type Device = 'phone' | 'tablet' | 'desktop';
 const DISPLAY_OPTIONS: readonly { readonly v: DisplayMode; readonly label: string }[] = [
   { v: 'camera', label: 'CAMERA' },
-  { v: 'large', label: 'LARGE' },
+  { v: 'phone', label: 'PHONE' },
+  { v: 'tablet', label: 'TABLET' },
+  { v: 'desktop', label: 'DESKTOP' },
 ];
+const DISPLAY_MODES = new Set<string>(DISPLAY_OPTIONS.map((o) => o.v));
+
+/** Each device's window, in CSS pixels, for showing it in a window of
+ * another kind. */
+const DEVICE_WINDOW: Record<Device, ScreenSize> = {
+  phone: { w: 393, h: 852 },
+  tablet: { w: 1180, h: 820 },
+  desktop: { w: 1440, h: 900 },
+};
+
+/** The kind of device a window belongs to. */
+function windowDevice(window: ScreenSize): Device {
+  if (Math.min(window.w, window.h) < 600) return 'phone';
+  return Math.max(window.w, window.h) <= 1400 ? 'tablet' : 'desktop';
+}
+
+/** The DISPLAY switch's height above the editor in a window. */
+const SWITCH_BAR = 40;
 
 /** An upright window's width in screen pixels: a phone's text a little
  * smaller than iOS's body text. */
@@ -145,6 +168,23 @@ function largeScreen(window: ScreenSize): { scale: number; screen: ScreenSize } 
       ? window.w / UPRIGHT_WIDTH
       : Math.max(1, Math.min(2, window.h / 640, window.w / 1080));
   return { scale, screen: { w: Math.round(window.w / scale), h: Math.round(window.h / scale) } };
+}
+
+/** A device's editor in the room a window leaves below the switch: the
+ * window itself when it is that kind of device, otherwise the device's own
+ * window shrunk to fit. */
+function deviceScreen(
+  device: Device,
+  room: ScreenSize,
+): { scale: number; screen: ScreenSize; frame: ScreenSize } {
+  const frame = windowDevice(room) === device ? room : DEVICE_WINDOW[device];
+  const fit = Math.min(1, room.w / frame.w, room.h / frame.h);
+  const large = largeScreen(frame);
+  return {
+    scale: large.scale * fit,
+    screen: large.screen,
+    frame: { w: frame.w * fit, h: frame.h * fit },
+  };
 }
 
 const HUD_OPTIONS: readonly { readonly v: HudStyleMode; readonly label: string }[] = [
@@ -798,7 +838,8 @@ export function PlaybackDemo() {
   if (initUrl) {
     try {
       const params = new URL(initUrl).searchParams;
-      if (params.get('display') === 'large') linkDisplay = 'large';
+      const qDisplay = params.get('display');
+      if (qDisplay && DISPLAY_MODES.has(qDisplay)) linkDisplay = qDisplay as DisplayMode;
       const qTheme = params.get('theme');
       const themed = qTheme ? urlTheme(qTheme) : undefined;
       if (themed) engine.OPT.theme = themed;
@@ -885,8 +926,13 @@ export function PlaybackDemo() {
   const [display, setDisplay] = createSignal<DisplayMode>('camera');
   /** The browser window, measured once the page is in it; LARGE waits for it. */
   const [windowSize, setWindowSize] = createSignal<ScreenSize | null>(null);
-  const large = () => largeScreen(windowSize() ?? CAMERA_SCREEN);
-  const editorScreen = () => (display() === 'large' ? large().screen : CAMERA_SCREEN);
+  const device = () => {
+    const d = display();
+    if (d === 'camera') return null;
+    const win = windowSize() ?? CAMERA_SCREEN;
+    return deviceScreen(d, { w: win.w, h: win.h - SWITCH_BAR });
+  };
+  const editorScreen = () => device()?.screen ?? CAMERA_SCREEN;
 
   const updateScale = () => {
     if (!boxEl) return;
@@ -947,15 +993,31 @@ export function PlaybackDemo() {
     };
   });
 
+  const displaySwitch = () => (
+    <span class="seg">
+      <For each={DISPLAY_OPTIONS}>
+        {(item) => (
+          <button
+            type="button"
+            aria-pressed={display() === item.v ? 'true' : 'false'}
+            onClick={(e) => blurAnd(e, () => setDisplay(item.v))}
+          >
+            {item.label}
+          </button>
+        )}
+      </For>
+    </span>
+  );
+
   const editorHost = () => (
     <Show when={editorState()}>
       {(ed) => (
         <div
-          class={`pb-editor-host${display() === 'large' ? ' large' : ''}`}
+          class="pb-editor-host"
           style={{
             width: `${editorScreen().w}px`,
             height: `${editorScreen().h}px`,
-            transform: `scale(${display() === 'large' ? large().scale : scale()})`,
+            transform: `scale(${device()?.scale ?? scale()})`,
           }}
         >
           <ThemedScreen
@@ -964,7 +1026,9 @@ export function PlaybackDemo() {
             size={editorScreen()}
             class="absolute inset-0"
           >
-            <div class={`k-page ${sheetOpen(ed()) ? 'k-under-sheet' : ''}`}>
+            <div
+              class={`k-page ${sheetOpen(ed()) && sheetPushesBack(editorScreen()) ? 'k-under-sheet' : ''}`}
+            >
               <UnifiedEditor
                 s={ed()}
                 set={updateEditorState}
@@ -1720,8 +1784,22 @@ export function PlaybackDemo() {
         </div>
       </div>
 
-      <Show when={display() === 'large' && windowSize() && editorState()}>
-        <div class="pb-large">{editorHost()}</div>
+      <Show when={device()}>
+        {(d) => (
+          <Show when={windowSize() && editorState()}>
+            <div class="pb-large">
+              <div class="pb-large-bar">{displaySwitch()}</div>
+              <div class="pb-large-stage">
+                <div
+                  class="pb-large-frame"
+                  style={{ width: `${d().frame.w}px`, height: `${d().frame.h}px` }}
+                >
+                  {editorHost()}
+                </div>
+              </div>
+            </div>
+          </Show>
+        )}
       </Show>
 
       <div class="pb-opts">
@@ -1781,19 +1859,7 @@ export function PlaybackDemo() {
 
           <div class="opt-row">
             <span class="lbl">Display</span>
-            <span class="seg">
-              <For each={DISPLAY_OPTIONS}>
-                {(item) => (
-                  <button
-                    type="button"
-                    aria-pressed={display() === item.v ? 'true' : 'false'}
-                    onClick={(e) => blurAnd(e, () => setDisplay(item.v))}
-                  >
-                    {item.label}
-                  </button>
-                )}
-              </For>
-            </span>
+            {displaySwitch()}
           </div>
 
           <div class="opt-row">

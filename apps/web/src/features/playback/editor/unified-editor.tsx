@@ -154,8 +154,8 @@ import {
   useHistogram,
 } from './picture';
 import { useScreen } from '../../../design/kit/screen';
-import { editorLayout, splitAt } from './screen';
-import { besideRow, versionName } from './sheets';
+import { editorLayout, sheetArea, sheetPushesBack, splitAt } from './screen';
+import { areaStyle, besideRow, versionName } from './sheets';
 
 /* ---- Constants ------------------------------------------------------------------- */
 
@@ -507,11 +507,9 @@ function ShareCode(props: { name: string; close: () => void }) {
 
 /* ---- SETTING CONTROL: the camera's menu of that name, as a sheet over the editor ---- */
 
-/* A sheet as the camera's menus present one: full height from 100px to the screen's right
-   edge, moving in from the right in the time of a page push, over a scrim, while the page
+/* A sheet as the camera's menus present one: in the sheet area, moving in from the right in the time of a page push, over a scrim, while the page
    under it shrinks and drops a little. */
 const SHEET = {
-  left: 100,
   scale: 0.92,
   drop: 0.03,
   scrim: 0.4,
@@ -554,6 +552,7 @@ function SettingControlSheet(props: {
       if (list && row) reveal(list, row.offsetTop, row.offsetTop + row.offsetHeight, 44, true);
     });
   });
+  const screen = useScreen();
   const close = () => props.update({ ...props.s, control: null, picker: null });
   return (
     <Show when={mounted()}>
@@ -568,9 +567,9 @@ function SettingControlSheet(props: {
         onClick={close}
       />
       <div
-        class="absolute inset-y-0 right-0 flex flex-col overflow-hidden rounded-l-[14px]"
+        class="absolute flex flex-col overflow-hidden rounded-l-[14px]"
         style={{
-          left: `${SHEET.left}px`,
+          ...areaStyle(sheetArea(screen())),
           background: props.flush ? 'var(--m-column)' : 'var(--m-popup)',
           'box-shadow': '-10px 0 30px rgb(0 0 0 / 0.6)',
           transform: shown() ? 'none' : 'translateX(100%)',
@@ -1858,9 +1857,10 @@ export function UnifiedEditor(props: {
       <div
         class="absolute inset-0"
         style={{
-          transform: s().control
-            ? `translateY(${SHEET.drop * 100}%) scale(${SHEET.scale})`
-            : 'none',
+          transform:
+            s().control && sheetPushesBack(screen())
+              ? `translateY(${SHEET.drop * 100}%) scale(${SHEET.scale})`
+              : 'none',
           transition: `transform ${SHEET.ms}ms ${SHEET.curve}`,
         }}
       >

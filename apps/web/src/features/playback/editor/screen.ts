@@ -6,6 +6,9 @@ import type { ScreenSize } from '../../../design/kit/screen';
 import { PHOTO_H, PHOTO_W } from './crop';
 import { PICTURE_LEFT, RAIL, SCROLLER } from './model';
 
+/** A sheet's left edge on the camera's screen. */
+const SHEET_LEFT = 100;
+
 export interface Rect {
   x: number;
   y: number;
@@ -52,6 +55,23 @@ export function editorLayout(screen: ScreenSize, columnHidden: boolean): EditorL
     fit: view.w > screen.w / 2 ? view : whole,
     tools: { y: 0, h: screen.h },
   };
+}
+
+/** Where the editor's sheets slide in: from the camera's left margin to
+ * the screen's right edge while the column floats over the photo, else over
+ * the tools column, beside the rail, leaving the picture in view. */
+export function sheetArea(screen: ScreenSize): Rect {
+  const l = editorLayout(screen, false);
+  if (sheetPushesBack(screen))
+    return { x: SHEET_LEFT, y: 0, w: screen.w - SHEET_LEFT, h: screen.h };
+  return { x: RAIL, y: l.tools.y, w: l.column, h: l.tools.h };
+}
+
+/** Whether a sheet pushes the editor back, as the camera's menus do: only
+ * where it covers the photo, while the column floats over it. */
+export function sheetPushesBack(screen: ScreenSize): boolean {
+  const l = editorLayout(screen, false);
+  return !l.stacked && l.fit.x === 0 && l.fit.w === screen.w;
 }
 
 /** Where a compare split, a fraction of the view from its left edge, falls. */
