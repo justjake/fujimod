@@ -29116,11 +29116,32 @@
         "profile": {
           "description": "Profile of the declared sensor response.",
           "type": "string"
+        },
+        "tile_phase": {
+          "description": "X-Trans site (line, sample) the read-out writes at its buffer origin.",
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            }
+          ],
+          "type": "array"
         }
       },
       "required": [
         "basis",
-        "profile"
+        "profile",
+        "tile_phase"
       ],
       "type": "object"
     },
@@ -29629,6 +29650,15 @@
           "minItems": 3,
           "type": [
             "array",
+            "null"
+          ]
+        },
+        "ycbcr": {
+          "description": "Base of the still YCbCr unit's register block, whose chroma pair and\nluma bands the still development applies in place of the color unit's.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
             "null"
           ]
         }
