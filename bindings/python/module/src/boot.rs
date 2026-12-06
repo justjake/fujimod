@@ -133,6 +133,7 @@ impl Boot for CatalogBoot {
                     execution_policy: Default::default(),
                     camera_settings: inputs.camera_settings,
                     flash_seeds: inputs.flash_seeds,
+                    handover: None,
                 }),
             )?;
             let inputs = camera.take_xp5_inputs()?;
