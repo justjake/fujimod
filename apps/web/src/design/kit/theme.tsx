@@ -23,14 +23,17 @@ export function ThemedScreen(props: {
   accent: string;
   glass?: GlassDials;
   class?: string;
+  /** The screen's size in screen pixels; the camera's 720 by 480 when absent. */
+  size?: { w: number; h: number };
   children: JSX.Element;
 }) {
   const theme = () => THEMES[props.theme];
+  const size = () => (props.size ? `width: ${props.size.w}px; height: ${props.size.h}px;` : '');
   return (
     <KitTheme value={theme}>
       <div
         class={`fm-screen k-screen k-theme-${props.theme} ${theme().square ? 'k-square' : ''} ${props.class ?? ''}`}
-        style={themeDeclarations(props.theme, props.accent, props.glass ?? GLASS_DEFAULT)}
+        style={`${themeDeclarations(props.theme, props.accent, props.glass ?? GLASS_DEFAULT)} ${size()}`}
       >
         {props.children}
       </div>

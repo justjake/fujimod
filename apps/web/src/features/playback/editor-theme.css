@@ -6,8 +6,6 @@
   position: absolute;
   left: 0;
   top: 0;
-  width: 720px;
-  height: 480px;
   transform-origin: 0 0;
   overflow: hidden;
   background: #000;
@@ -39,4 +37,13 @@
   border-radius: 3px;
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.55);
   pointer-events: none;
+}
+
+/* LARGE: the editor across the window. */
+.pb-large {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  overflow: hidden;
+  background: #000;
 }
