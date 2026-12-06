@@ -947,7 +947,8 @@ export function PlaybackDemo() {
           style={`${theme()} left: ${(r.w - 720 * fit()) / 2}px; top: ${(r.h - 480 * fit()) / 2}px; transform: scale(${fit()});`}
         />
         <div class="pb-photo-controls" style={theme()}>
-          <Show when={!single() || st().inGroup}>
+          {/* Zoom leaves by its own gestures: pinch in or a second double tap. */}
+          <Show when={st().view !== 'zoom' && (!single() || st().inGroup)}>
             <div class="k-chips pb-photo-back">
               <button type="button" class="k-chip" onClick={tap('back')}>
                 ‹ BACK

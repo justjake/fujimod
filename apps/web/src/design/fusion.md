@@ -285,7 +285,8 @@ contents flex to the room it has:
   The photo takes touch as the camera's screen does: a swipe to the next
   frame, a tap for the details, a double tap or a pinch to zoom. A pointer
   gets arrows at the photo's edges. BACK shows over the photo only while
-  there is something to leave: a zoom, an open group, a drawer. LIBRARY in
+  there is something to leave: an open group or a drawer; zoom leaves by
+  pinching in or a second double tap. LIBRARY in
   the title bar returns from the photo to the thumbnails. A keyboard keeps
   the camera's keys: in the thumbnails the arrows move, ENTER opens, [ ]
   change the grid size, , . step the place, A picks, X rejects, F flattens
