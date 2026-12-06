@@ -50,7 +50,10 @@
 //! the read-out then writes that image, scaled to the whole raster
 //! bilinearly, through the same response and tile phase in place of
 //! the virtual scene. The image is caller-owned (a local picture), not a
-//! catalog input.
+//! catalog input. Without one, a board that shows a picture (the camera's
+//! `picture`, [`fujimod_emulator_imaging::frame::scene_of`]) has the
+//! read-out write that picture, at the brightness the board declares for it
+//! (`picture_ev`), in place of the virtual scene.
 //!
 //! [`TILE_PHASE`] (line, sample): the 2.11 RAF writer stores 4032 lines of
 //! 6160 samples from buffer + 0x723c0, 38 lines down and 128 samples back
@@ -320,10 +323,16 @@ impl Control {
             return cx.fail("Unsupported sensor readout geometry");
         }
         let width = stride / 2;
-        let scene = fujimod_virtual_scene::Scene {
-            width,
-            height: lines,
-            frame: 0,
+        // A caller's host image comes first, then the board's picture, then
+        // the declared scene.
+        let picture = match self.sensor_image {
+            Some(_) => None,
+            None => fujimod_emulator_imaging::frame::scene_of(cx),
+        };
+        // The board's picture is as bright as it declares.
+        let luminance = match picture {
+            Some(_) => fujimod_emulator_imaging::frame::scene_luminance(cx),
+            None => 1.,
         };
         let response: Vec<u16> = (0..=255u8)
             .map(|v| {
@@ -333,20 +342,47 @@ impl Control {
                 } else {
                     ((srgb + 0.055) / 1.055).powf(2.4)
                 };
-                BLACK + (linear * f64::from(WHITE - BLACK)).round() as u16
+                BLACK + ((linear * luminance).min(1.) * f64::from(WHITE - BLACK)).round() as u16
             })
             .collect();
         let mut line = vec![0; stride as usize];
-        for y in 0..lines {
+        let mut sample = |y: u64, line: &mut [u8], rgb: &dyn Fn(u64) -> [u8; 3]| {
             let sites = &XTRANS[((y + TILE_PHASE.0) % 6) as usize];
             for (x, sample) in line.as_chunks_mut::<2>().0.iter_mut().enumerate() {
                 let color = sites[(x + TILE_PHASE.1 as usize) % 6] as usize;
-                let rgb = match &self.sensor_image {
-                    Some((w, h, image)) => bilinear(image, *w, *h, x as u64, y, width, lines),
-                    None => fujimod_virtual_scene::rgb(scene, x as u64, y),
-                };
-                sample.copy_from_slice(&response[usize::from(rgb[color])].to_le_bytes());
+                sample.copy_from_slice(&response[usize::from(rgb(x as u64)[color])].to_le_bytes());
             }
+        };
+        if let Some(picture) = picture {
+            let written = fujimod_emulator_imaging::frame::render_rgb_lines(
+                &picture,
+                width as usize,
+                lines as usize,
+                |y, row| {
+                    let y = y as u64;
+                    sample(y, &mut line, &|x| {
+                        let i = x as usize * 3;
+                        [row[i], row[i + 1], row[i + 2]]
+                    });
+                    cx.ram_write(destination + y * stride, &line)
+                        .map_err(|_| "Sensor readout buffer outside RAM".to_owned())
+                },
+            );
+            if let Err(error) = written {
+                cx.fail(error);
+            }
+            return;
+        }
+        let scene = fujimod_virtual_scene::Scene {
+            width,
+            height: lines,
+            frame: 0,
+        };
+        for y in 0..lines {
+            sample(y, &mut line, &|x| match &self.sensor_image {
+                Some((w, h, image)) => bilinear(image, *w, *h, x, y, width, lines),
+                None => fujimod_virtual_scene::rgb(scene, x, y),
+            });
             if cx.ram_write(destination + y * stride, &line).is_err() {
                 return cx.fail("Sensor readout buffer outside RAM");
             }
@@ -972,6 +1008,84 @@ mod tests {
         assert_eq!(
             row,
             [BLACK, BLACK, BLACK, WHITE, BLACK, BLACK, WHITE, BLACK]
+        );
+    }
+
+    #[test]
+    fn a_board_picture_replaces_the_scene_at_its_declared_brightness() {
+        use fujimod_emulator_imaging::frame::{HostScene, Scene};
+        let readout = Readout {
+            offset: 0xc0,
+            irq: 98,
+            ticks: 10,
+            frame_period: None,
+        };
+        let framed = || {
+            Control::new(BASE)
+                .unwrap()
+                .with_readout(readout)
+                .unwrap()
+                .with_sensor_frame(SENSOR_PROFILE)
+                .unwrap()
+        };
+        // Four red pixels, then four mid-grey (sRGB 188, linear 0.5).
+        let rgb = [[255, 0, 0]; 4]
+            .into_iter()
+            .chain([[188, 188, 188]; 4])
+            .flatten()
+            .collect::<Vec<u8>>();
+        let picture = HostScene::new(Some(Scene::Picture {
+            width: 8,
+            height: 1,
+            rgb: rgb.clone(),
+        }));
+        let row = |control: &mut Control, scene: &HostScene| {
+            let mut h = TestHost::new();
+            h.scene = Some(scene.slot());
+            let unit = BASE + 0xc0;
+            write(control, &mut h, unit + 0x08, 6);
+            write(control, &mut h, unit + 0x0c, 0x1000);
+            write(control, &mut h, unit + 0x10, 16);
+            write(control, &mut h, unit, 1);
+            advance(control, &mut h, 10);
+            (0..8)
+                .map(|x| u16::from_le_bytes([h.ram[0x1000 + 2 * x], h.ram[0x1001 + 2 * x]]))
+                .collect::<Vec<u16>>()
+        };
+        // Sites B G G R | G G B G: the red half lights its R site; the grey
+        // half reads half of the range at each site.
+        let half = BLACK + (WHITE - BLACK) / 2;
+        let near = |a: &[u16], b: &[u16]| a.iter().zip(b).all(|(a, b)| a.abs_diff(*b) <= 100);
+        let shown = row(&mut framed(), &picture);
+        assert!(
+            near(
+                &shown,
+                &[BLACK, BLACK, BLACK, WHITE, half, half, half, half]
+            ),
+            "{shown:?}"
+        );
+        // One stop brighter, the grey reaches white; the red stays white.
+        picture.set_stops(1.).unwrap();
+        let brighter = row(&mut framed(), &picture);
+        assert!(
+            near(
+                &brighter,
+                &[BLACK, BLACK, BLACK, WHITE, WHITE, WHITE, WHITE, WHITE]
+            ),
+            "{brighter:?}"
+        );
+        // A caller's host image comes first.
+        let image = [[0, 0, 255]; 8].into_iter().flatten().collect::<Vec<u8>>();
+        let mut hosted = framed().with_sensor_image(8, 1, image).unwrap();
+        assert_eq!(
+            row(&mut hosted, &picture),
+            [WHITE, BLACK, BLACK, BLACK, BLACK, BLACK, WHITE, BLACK]
+        );
+        // A board showing no picture keeps the declared scene.
+        let declared = row(&mut framed(), &HostScene::new(None));
+        assert_eq!(
+            declared,
+            [WHITE, WHITE, WHITE, BLACK, BLACK, BLACK, WHITE, BLACK]
         );
     }
 }

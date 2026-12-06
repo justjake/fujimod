@@ -422,6 +422,9 @@ pub struct Block {
 struct FilmFrame {
     words: BTreeMap<u64, u32>,
     factor: u64,
+    /// The board picture it shows ([`fujimod_emulator_imaging::frame::scene_key`])
+    /// and its blur, or `None` for the declared film picture.
+    picture: Option<((usize, u64), u64)>,
     width: u64,
     lines: u64,
     image: Vec<u8>,
@@ -856,26 +859,65 @@ impl Block {
         exposure * light
     }
     /// The film picture developed with `words` at `width` x `lines`, reused
-    /// while the words, the light and the size are unchanged. `None` while
-    /// the unit is not programmed yet.
+    /// while the words, the light, the picture and the size are unchanged.
+    /// `board` is the board's picture and its luminance factor, developed in
+    /// place of a missing declared film picture. `None` while the unit is not
+    /// programmed yet.
     fn developed_picture(
         &self,
         words: &BTreeMap<u64, u32>,
         reference: [u32; 3],
         width: u64,
         lines: u64,
+        board: Option<&(Arc<fujimod_emulator_imaging::frame::Scene>, f64)>,
     ) -> Option<Result<Vec<u8>, fujimod_virtual_scene::SceneError>> {
-        let (w, h, rgb) = self.film_picture.as_ref()?;
-        let factor = self.film_factor();
+        use fujimod_emulator_imaging::frame::{Scene, scene_key};
+        let mut factor = self.film_factor();
+        let mut picture = None;
+        if let Some((scene, luminance)) = board {
+            factor *= luminance;
+            // A live feed changes frame by frame; a still picture only with
+            // its key or the lens's blur.
+            if !matches!(**scene, Scene::Live(_)) {
+                picture = Some((
+                    scene_key(Some(scene)),
+                    fujimod_emulator_imaging::focus::blur().to_bits(),
+                ));
+            }
+        }
         let mut cached = self.film_frame.lock().unwrap();
         if let Some(frame) = cached.as_ref().filter(|f| {
-            f.factor == factor.to_bits()
+            (board.is_none() || picture.is_some())
+                && f.factor == factor.to_bits()
+                && f.picture == picture
                 && f.width == width
                 && f.lines == lines
                 && &f.words == words
         }) {
             return Some(Ok(frame.image.clone()));
         }
+        let rendered;
+        let (w, h, rgb): (&u64, &u64, &[u8]) = match board {
+            Some((scene, _)) => {
+                let mut raster = Vec::with_capacity((width * lines * 3) as usize);
+                fujimod_emulator_imaging::frame::render_rgb_lines(
+                    scene,
+                    width as usize,
+                    lines as usize,
+                    |_, row| {
+                        raster.extend_from_slice(row);
+                        Ok(())
+                    },
+                )
+                .ok()?;
+                rendered = raster;
+                (&width, &lines, &rendered)
+            }
+            None => {
+                let (w, h, rgb) = self.film_picture.as_ref()?;
+                (w, h, rgb)
+            }
+        };
         let film = crate::development::film(None, words).ok()?;
         let balance = crate::development::white_balance(words, reference).ok()?;
         let light: Vec<u16> = (0..=255u8)
@@ -908,6 +950,7 @@ impl Block {
             *cached = Some(FilmFrame {
                 words: words.clone(),
                 factor: factor.to_bits(),
+                picture,
                 width,
                 lines,
                 image: image.clone(),
@@ -965,10 +1008,17 @@ impl Block {
             return cx.fail("Unsupported live-view line width");
         }
         let (width, lines) = (u64::from(width), u64::from(*lines));
+        // A film without a declared picture develops the board's picture,
+        // when it shows one, at the brightness the board declares.
+        let board = match (picture, &self.film_picture) {
+            (Picture::Film(..), None) => fujimod_emulator_imaging::frame::scene_of(cx)
+                .map(|scene| (scene, fujimod_emulator_imaging::frame::scene_luminance(cx))),
+            _ => None,
+        };
         let image = match picture {
             Picture::Uniform(pair) => Ok(pair.repeat((width / 2 * lines) as usize)),
             Picture::Film(_, _)
-                if self.film_picture.is_some()
+                if (self.film_picture.is_some() || board.is_some())
                     && self
                         .color
                         .as_ref()
@@ -976,7 +1026,7 @@ impl Block {
             {
                 let (words, reference) = self.color.as_ref().unwrap();
                 let words = words.lock().unwrap().clone();
-                match self.developed_picture(&words, *reference, width, lines) {
+                match self.developed_picture(&words, *reference, width, lines, board.as_ref()) {
                     Some(image) => image,
                     // A unit not programmed yet completes no frame; a unit
                     // between two words develops with the words as they are.
@@ -1679,6 +1729,65 @@ mod tests {
         h.ram[0x1000..0x1008].fill(0);
         advance(&mut unit, &mut h, 30);
         assert_eq!(h.ram[0x1000..0x1008], first[..]);
+    }
+
+    #[test]
+    fn a_live_view_film_without_a_picture_develops_the_boards_picture() {
+        use crate::development::tests::provia;
+        use fujimod_emulator_devices::test_host::advance;
+        use fujimod_emulator_imaging::frame::{HostScene, Scene};
+        let frames = Frames {
+            start: (0xc8, 1 << 28),
+            stopped: (0xd8, 0x100),
+            irq: 108,
+            period: 10,
+        };
+        let reference = [1138, 604, 1096];
+        let words = Published::default();
+        let mut all = provia();
+        all.insert(0x100, reference[0] | reference[1] << 16);
+        all.insert(0x104, reference[2]);
+        *words.lock().unwrap() = all;
+        let mut unit = Block::new(BASE, 0x200, vec![(0, 1)], Some(frames))
+            .unwrap()
+            .with_live_view_film(1, [1015, 764, 577], [16, 128, 128], words, reference)
+            .unwrap();
+        let mut h = TestHost::new();
+        write(&mut unit, &mut h, BASE + BUFFER, 0x1000);
+        write(&mut unit, &mut h, BASE + WIDTH, 4);
+        write(&mut unit, &mut h, BASE + 0xc8, 1 << 28);
+        let mut at = 0;
+        let mut frame = |unit: &mut Block, h: &mut TestHost| {
+            h.ram[0x1000..0x1008].fill(0);
+            at += 10;
+            advance(unit, h, at);
+            h.ram[0x1000..0x1008].to_vec()
+        };
+        // Without a board picture, the declared uniform light: one pair twice.
+        let uniform = frame(&mut unit, &mut h);
+        assert_eq!(uniform[..4], uniform[4..]);
+        // A dark left half and a bright right half.
+        let picture = |left: u8, right: u8| Scene::Picture {
+            width: 2,
+            height: 1,
+            rgb: vec![left, left, left, right, right, right],
+        };
+        let scene = HostScene::new(Some(picture(20, 230)));
+        h.scene = Some(scene.slot());
+        let shown = frame(&mut unit, &mut h);
+        assert!(shown[0] < shown[4], "{shown:?}");
+        // A neutral picture stays near neutral at the reference white balance.
+        for c in [shown[6], shown[7]] {
+            assert!(c.abs_diff(128) <= 8, "{c}");
+        }
+        // A changed picture shows from the next frame.
+        scene.set(Some(picture(230, 20)));
+        let swapped = frame(&mut unit, &mut h);
+        assert!(swapped[0] > swapped[4], "{swapped:?}");
+        // A dimmer picture develops darker.
+        scene.set_stops(-2.).unwrap();
+        let darker = frame(&mut unit, &mut h);
+        assert!(darker[0] < swapped[0], "{darker:?} {swapped:?}");
     }
 
     #[test]

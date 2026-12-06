@@ -19,6 +19,8 @@ pub struct TestHost {
     pub irqs: Vec<(usize, u32)>,
     pub levels: std::collections::BTreeMap<(usize, u32), bool>,
     pub scanouts: Vec<crate::graphics::scanout::Frame>,
+    /// The board's picture, as a runtime keeps it ([`Host::host_scene`]).
+    pub scene: Option<crate::HostSceneSlot>,
 }
 impl TestHost {
     pub fn new() -> Self {
@@ -34,6 +36,9 @@ impl TestHost {
 impl Host for TestHost {
     fn now(&self) -> u64 {
         self.now
+    }
+    fn host_scene(&self) -> Option<crate::HostSceneSlot> {
+        self.scene.clone()
     }
     fn power_off(&mut self) -> Result<(), String> {
         self.effects.push("power-off");
