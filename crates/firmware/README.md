@@ -24,6 +24,10 @@ No Python extension or emulator build is needed.
 - `recompress` replaces a validated stream's decoded bytes while retaining
   matches that still produce the replacement. Changed matches become literals;
   overlapping and subsequent matches are checked against the new dictionary.
+  Like every stock stream, its output starts a token on each 0x4000-byte page
+  boundary: a token that would cross one is replaced by literal runs that fill
+  the page exactly. An X-Pro3 flashed with unaligned streams did not cold boot
+  (#808).
 - `inner_header` reads 32-bit or 64-bit initialized mappings.
 - `scan` finds and validates candidate streams in an encoded update file.
 - `raw` verifies explicit raw extents, hashes, optional inner headers and entry
