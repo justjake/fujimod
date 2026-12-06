@@ -171,6 +171,8 @@ const isFlush = (override?: boolean) => override ?? isMenuLook(designLook().look
 /** The column's edge lines at its right; full-width rows stop short of them, so a focus ring
  * is never cut where the column ends. */
 const COLUMN_EDGE = 2;
+/** The legend chips' band at the picture's foot. */
+const LEGEND_BAND = 52;
 /** A row's width: the whole column in flush mode, the column inside its margins otherwise. */
 /** A row's width in a tools column `column` wide. */
 const rowWidthFor = (flush: boolean, column: number) =>
@@ -1885,6 +1887,7 @@ export function UnifiedEditor(props: {
               crop={shotCrop()}
               guide={GUIDES[cropGuideOf(s())].id}
               area={previewView()}
+              foot={layout().stacked ? LEGEND_BAND : 0}
               film={shown().film}
               recipe={shown().recipe}
               filmOnly={s().filmOnly}
