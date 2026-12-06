@@ -2523,8 +2523,9 @@ export class PlaybackEngine {
     };
   }
 
-  private infoModel(p: Photo): SingleModel {
-    const page = this.st.infoPage || 0;
+  /** A frame's info pages, RECIPE, CAMERA and FILE, as the camera's info
+   * display lists them. */
+  infoPages(p: Photo): readonly { name: string; rows: readonly (readonly [string, string])[] }[] {
     const [expMode, meter] = (p.mode || 'A · MULTI').split(' · ');
     const flNum = parseInt(p.fl, 10) || 35;
     const flEq = Math.round(flNum * 1.5);
@@ -2532,7 +2533,7 @@ export class PlaybackEngine {
     const isLong = p.ss.includes('"');
     const gAll = p.group ? this.gFrames(p.group) : null;
     const dev = p.developedSummary;
-    const pages: readonly { name: string; rows: readonly (readonly [string, string])[] }[] = [
+    return [
       {
         name: 'RECIPE',
         rows: [
@@ -2571,7 +2572,7 @@ export class PlaybackEngine {
         name: 'FILE',
         rows: [
           ['FILE', `DSCF${String(p.no).padStart(4, '0')}`],
-          ['FOLDER', '100_FUJI'],
+          ['FOLDER', `${p.folder ?? 100}_FUJI`],
           ['SIZE', '6000×4000'],
           ['ASPECT', '3:2 L'],
           ['QUALITY', `${p.jpeg ? 'F' : ''}${p.jpeg && p.raw ? '+' : ''}${p.raw ? 'RAW' : ''}`],
@@ -2588,6 +2589,11 @@ export class PlaybackEngine {
         ],
       },
     ];
+  }
+
+  private infoModel(p: Photo): SingleModel {
+    const page = this.st.infoPage || 0;
+    const pages = this.infoPages(p);
     const defaults = new Set(['0', 'OFF', 'AUTO', 'DR100', 'PROVIA', 'NO', '—', 'SINGLE']);
     const G = this.st.inGroup && p.type !== 'movie' ? this.st.inGroup : null;
     const gk = p.group && this.gOn(p.group) ? p.group : null;

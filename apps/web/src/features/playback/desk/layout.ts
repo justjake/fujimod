@@ -40,56 +40,96 @@ export function deviceWindow(device: Device, room: ScreenSize): { size: ScreenSi
   return { size, fit: Math.min(1, room.w / size.w, room.h / size.h) };
 }
 
-/** The Collection's width beside the picture, in screen pixels. */
-export const COLLECTION_W = 320;
-/** The key bar's height, in CSS pixels: a row of touch targets. */
+/** The legend's height on an upright window, in CSS pixels: a row of touch
+ * targets. */
 export const KEY_BAR = 52;
 
+/** The frame's parts in the concept's pixels, at 1600 wide. */
+const CONCEPT = { w: 1600, title: 38, legend: 34, sidebar: 206, inspector: 325, center: 560 };
+
 export interface DeskLayout {
+  /** Upright: the picture over the Collection, as on a phone. */
+  stacked: boolean;
+  /** The concept's pixels to CSS pixels, for the frame's own parts. */
+  k: number;
+  /** Screen pixels to CSS pixels, for the editor and the upright Collection. */
   scale: number;
+  title: Rect | null;
+  sidebar: Rect | null;
+  /** The grid, the photo or the calendar; on an upright window, the photo. */
+  center: Rect | null;
+  inspector: Rect | null;
+  /** The upright window's Collection under the photo. */
   collection: Rect | null;
-  /** Playback's screens: the camera's, drawn larger. */
-  picture: Rect | null;
   editor: Rect | null;
-  keys: Rect;
+  legend: Rect;
 }
 
-/** The panes of a device's window. An upright window shows the picture over
- * the Collection and gives the editor the window; a desktop keeps the
- * Collection beside the editor; a tablet's editor slides in over it. */
+/** The parts of a device's window. A landscape window is the concepts'
+ * frame: a title bar, the places at the left, the grid, photo or calendar,
+ * the inspector at the right when there is room, and the legend along the
+ * foot. Editing, a desktop keeps the places beside the editor; a tablet's
+ * editor takes the frame. An upright window shows the photo over the
+ * Collection and gives the editor the window. */
 export function deskLayout(device: Device, window: ScreenSize, editing: boolean): DeskLayout {
-  const scale = textScale(window);
   const { w, h } = window;
   if (h > w) {
+    const base = {
+      stacked: true,
+      k: 1,
+      scale: textScale(window),
+      title: null,
+      sidebar: null,
+      inspector: null,
+    };
     if (editing)
       return {
-        scale,
+        ...base,
+        center: null,
         collection: null,
-        picture: null,
         editor: { x: 0, y: 0, w, h: h - KEY_BAR },
-        keys: { x: 0, y: h - KEY_BAR, w, h: KEY_BAR },
+        legend: { x: 0, y: h - KEY_BAR, w, h: KEY_BAR },
       };
     const ph = Math.round((w * 2) / 3);
     return {
-      scale,
+      ...base,
+      center: { x: 0, y: 0, w, h: ph },
       collection: { x: 0, y: ph + KEY_BAR, w, h: h - ph - KEY_BAR },
-      picture: { x: 0, y: 0, w, h: ph },
       editor: null,
-      keys: { x: 0, y: ph, w, h: KEY_BAR },
+      legend: { x: 0, y: ph, w, h: KEY_BAR },
     };
   }
-  const c = Math.round(COLLECTION_W * scale);
-  const main = { x: c, y: 0, w: w - c, h: h - KEY_BAR };
-  const keys = { x: c, y: h - KEY_BAR, w: w - c, h: KEY_BAR };
-  const collection = { x: 0, y: 0, w: c, h };
-  if (!editing) return { scale, collection, picture: main, editor: null, keys };
-  if (device === 'desktop') return { scale, collection, picture: null, editor: main, keys };
-  return {
-    scale,
+  const k = Math.max(0.9, w / CONCEPT.w);
+  const t = Math.round(CONCEPT.title * k);
+  const l = Math.max(40, Math.round(CONCEPT.legend * k));
+  const side = Math.round(CONCEPT.sidebar * k);
+  const body = h - t - l;
+  const base = {
+    stacked: false,
+    k,
+    scale: Math.max(1, w / 1440),
+    title: { x: 0, y: 0, w, h: t },
     collection: null,
-    picture: null,
-    editor: { x: 0, y: 0, w, h: h - KEY_BAR },
-    keys: { x: 0, y: h - KEY_BAR, w, h: KEY_BAR },
+    legend: { x: 0, y: h - l, w, h: l },
+  };
+  if (editing) {
+    const keep = device === 'desktop';
+    return {
+      ...base,
+      sidebar: keep ? { x: 0, y: t, w: side, h: body } : null,
+      center: null,
+      inspector: null,
+      editor: keep ? { x: side, y: t, w: w - side, h: body } : { x: 0, y: t, w, h: body },
+    };
+  }
+  const insp = Math.round(CONCEPT.inspector * k);
+  const room = w - side - insp >= CONCEPT.center * k;
+  return {
+    ...base,
+    sidebar: { x: 0, y: t, w: side, h: body },
+    center: { x: side, y: t, w: w - side - (room ? insp : 0), h: body },
+    inspector: room ? { x: w - insp, y: t, w: insp, h: body } : null,
+    editor: null,
   };
 }
 
