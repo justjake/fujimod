@@ -1245,6 +1245,47 @@ pub fn resample(source: &[u8], s: Scale) -> Result<Vec<Vec<u8>>, String> {
         .collect())
 }
 
+/// Output lines (`out_width` bytes) of a box-filtered picture of one byte per
+/// pixel, such as a single 8-bit plane: each output byte averages the source
+/// bytes its steps cover. Rows start every `stride` bytes.
+pub fn resample_plane(source: &[u8], s: Scale) -> Result<Vec<Vec<u8>>, String> {
+    if s.width == 0
+        || s.out_width == 0
+        || s.lines == 0
+        || s.out_lines == 0
+        || s.stride < s.width
+        || source.len() < s.stride * (s.lines - 1) + s.width
+    {
+        return Err("Unsupported resizer geometry".into());
+    }
+    let span = |i: usize, step: f64, limit: usize| {
+        let start = ((i as f64 * step) as usize).min(limit - 1);
+        let end = (((i + 1) as f64 * step) as usize).clamp(start + 1, limit);
+        start..end
+    };
+    let columns: Vec<_> = (0..s.out_width)
+        .map(|x| span(x, s.step_x, s.width))
+        .collect();
+    Ok((0..s.out_lines)
+        .map(|y| {
+            let rows = span(y, s.step_y, s.lines);
+            columns
+                .iter()
+                .map(|xs| {
+                    let (mut sum, mut n) = (0u32, 0u32);
+                    for row in rows.clone() {
+                        for x in xs.clone() {
+                            sum += u32::from(source[row * s.stride + x]);
+                            n += 1;
+                        }
+                    }
+                    ((sum + n / 2) / n) as u8
+                })
+                .collect()
+        })
+        .collect())
+}
+
 /// Bit positions of Y0, Y1, Y2, Y3, Cb and Cr in a Y0L2 block, 10 bits
 /// each (Linux drm_fourcc.h, DRM_FORMAT_Y0L2: one little-endian 64-bit word
 /// per 2 x 2 pixels, Y0 9..0, Cb 19..10, Y1 29..20, A0 30, A1 31, Y2 41..32,
@@ -2159,6 +2200,36 @@ pub(crate) mod tests {
         // Y: (10 + 20 + 50 + 60) / 4 and (30 + 40 + 70 + 80) / 4; chroma of all four pixels each.
         assert_eq!(half, vec![vec![35, 55, 115, 215]]);
         assert!(resample(&source, Scale { stride: 0, ..s }).is_err());
+    }
+
+    #[test]
+    fn the_plane_resizer_copies_at_step_one_and_averages_when_scaling() {
+        let s = Scale {
+            stride: 6,
+            lines: 2,
+            width: 4,
+            out_lines: 2,
+            out_width: 4,
+            step_x: 1.,
+            step_y: 1.,
+        };
+        let source = [10, 20, 30, 40, 99, 99, 50, 60, 70, 80];
+        let copy = resample_plane(&source, s).unwrap();
+        assert_eq!(copy, vec![vec![10, 20, 30, 40], vec![50, 60, 70, 80]]);
+        let half = resample_plane(
+            &source,
+            Scale {
+                out_lines: 1,
+                out_width: 2,
+                step_x: 2.,
+                step_y: 2.,
+                ..s
+            },
+        )
+        .unwrap();
+        // (10 + 20 + 50 + 60) / 4 and (30 + 40 + 70 + 80) / 4; the stride's padding is skipped.
+        assert_eq!(half, vec![vec![35, 55]]);
+        assert!(resample_plane(&source, Scale { stride: 3, ..s }).is_err());
     }
 
     /// Color-unit words of an emulated X-T20 2.11 PROVIA shot (bootemu).

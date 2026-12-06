@@ -299,6 +299,12 @@ const RESIZE_PACKED_422: u32 = 0x1100_0002;
 /// picture to the display. Their effect is not modeled; the layout is
 /// declared packed 4:2:2 as well.
 const RESIZE_PACKED_422_PLAYBACK: u32 = 0x1111_0002;
+/// One 8-bit plane in and out, without the packed 4:2:2 bits: X-T20 2.11 RAW
+/// conversion runs it at step 1 over a whole 6000x4000 picture, 6000-byte
+/// destination rows from 6160-byte source rows, when converting a RAF the
+/// camera shot (TTArtisan AF 27/2.8, ISO 200, 1/11 s). What the plane holds is
+/// not decoded; it is resampled one byte per pixel.
+const RESIZE_PLANE: u32 = 0x0000_0002;
 /// Picture a live-view output unit writes at each frame.
 #[derive(Clone, Debug, PartialEq)]
 enum Picture {
@@ -737,7 +743,11 @@ impl Block {
                 }
             }
             Work::Resize => {
-                if ![RESIZE_PACKED_422, RESIZE_PACKED_422_PLAYBACK].contains(&word(RESIZE_FORMAT)) {
+                let plane = word(RESIZE_FORMAT) == RESIZE_PLANE;
+                if !plane
+                    && ![RESIZE_PACKED_422, RESIZE_PACKED_422_PLAYBACK]
+                        .contains(&word(RESIZE_FORMAT))
+                {
                     return Err(format!(
                         "Unmodeled resizer format {:#x}",
                         word(RESIZE_FORMAT)
@@ -760,11 +770,16 @@ impl Block {
                     step_x,
                     step_y,
                 };
+                let bytes_per_pixel = if plane { 1 } else { 2 };
                 let source = cx.ram_bytes(
                     address(RESIZE_SOURCE),
-                    scale.stride * (lines - 1) + 2 * width,
+                    scale.stride * (lines - 1) + bytes_per_pixel * width,
                 )?;
-                let rows = crate::development::resample(&source, scale)?;
+                let rows = if plane {
+                    crate::development::resample_plane(&source, scale)?
+                } else {
+                    crate::development::resample(&source, scale)?
+                };
                 (
                     rows,
                     address(RESIZE_DESTINATION),
