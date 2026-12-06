@@ -1,0 +1,535 @@
+{
+  "$schema": "https://fujimod.com/schemas/physical-controls.schema.json",
+  "schema": 1,
+  "id": "gfx100ii-controls",
+  "body_id": "gfx100ii",
+  "manual": {
+    "url": "https://fujifilm-dsc.com/en/manual/gfx100ii/gfx100ii_manual_en_s_f.pdf",
+    "title": "FUJIFILM GFX100 II Owner's Manual (FF230001, BL00005235-202 EN)",
+    "pages": [
+      2,
+      3,
+      4,
+      6,
+      7,
+      8,
+      9,
+      31,
+      32,
+      54,
+      62,
+      63,
+      93,
+      385,
+      386
+    ]
+  },
+  "controls": {
+    "ael_button": {
+      "name": "AEL (exposure lock) button",
+      "location": "rear",
+      "manual_page": 385,
+      "face": "AEL",
+      "assignable": true,
+      "pushable": true,
+      "default_function": "AE LOCK ONLY",
+      "mechanical": false,
+      "behavior": {
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "AE-LOCK"
+        }
+      }
+    },
+    "afon_button": {
+      "name": "AFON button",
+      "location": "rear",
+      "manual_page": 385,
+      "face": "AF/ON",
+      "assignable": true,
+      "pushable": true,
+      "default_function": "AF-ON",
+      "mechanical": false,
+      "behavior": {
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "AF-ON"
+        }
+      }
+    },
+    "battery_chamber_cover_latch": {
+      "name": "Battery-chamber cover latch",
+      "location": "bottom",
+      "manual_page": 3,
+      "assignable": false,
+      "pushable": false,
+      "mechanical": true
+    },
+    "battery_latch": {
+      "name": "Battery latch",
+      "location": "bottom",
+      "manual_page": 4,
+      "assignable": false,
+      "pushable": true,
+      "mechanical": true
+    },
+    "delete_button": {
+      "name": "Delete button",
+      "location": "top",
+      "manual_page": 3,
+      "icon": "delete",
+      "assignable": false,
+      "pushable": true,
+      "default_function": "Delete pictures.",
+      "mechanical": false,
+      "behavior": {
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "DELETE"
+        }
+      }
+    },
+    "dial_lock_release": {
+      "name": "Dial lock release",
+      "location": "top",
+      "manual_page": 7,
+      "assignable": false,
+      "pushable": true,
+      "default_function": "Release the mode dial lock.",
+      "mechanical": true
+    },
+    "disp_back_button": {
+      "name": "DISP (display)/BACK button",
+      "location": "rear",
+      "manual_page": 3,
+      "face": "DISP/BACK",
+      "assignable": false,
+      "pushable": true,
+      "default_function": "Change the display or return to the preceding menu.",
+      "mechanical": false,
+      "behavior": {
+        "kind": "button"
+      }
+    },
+    "drive_button": {
+      "name": "DRIVE button",
+      "location": "top",
+      "manual_page": 8,
+      "face": "DRIVE",
+      "assignable": false,
+      "pushable": true,
+      "default_function": "Open still drive modes or movie recording options according to the STILL/MOVIE mode switch.",
+      "mechanical": false,
+      "behavior": {
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "DRIVE"
+        }
+      }
+    },
+    "fn1_button": {
+      "name": "Fn1 button",
+      "location": "top",
+      "manual_page": 386,
+      "short_name": "FN1",
+      "assignable": true,
+      "pushable": true,
+      "default_function": "FACE DETECTION ON/OFF",
+      "mechanical": false,
+      "behavior": {
+        "kind": "button"
+      }
+    },
+    "fn2_button": {
+      "name": "Fn2 button",
+      "location": "top",
+      "manual_page": 386,
+      "short_name": "FN2",
+      "assignable": true,
+      "pushable": true,
+      "default_function": "SUBJECT DETECTION ON/OFF",
+      "mechanical": false,
+      "behavior": {
+        "kind": "button"
+      }
+    },
+    "fn3_button": {
+      "name": "Fn3 button",
+      "location": "top",
+      "manual_page": 386,
+      "short_name": "FN3",
+      "assignable": true,
+      "pushable": true,
+      "default_function": "EXPO. COMP.",
+      "mechanical": false,
+      "behavior": {
+        "kind": "button"
+      }
+    },
+    "fn4_button": {
+      "name": "Fn4 button",
+      "location": "top",
+      "manual_page": 386,
+      "short_name": "FN4",
+      "assignable": true,
+      "pushable": true,
+      "default_function": "SUB MONITOR MODE",
+      "mechanical": false,
+      "behavior": {
+        "kind": "button"
+      }
+    },
+    "fn5_button": {
+      "name": "Fn5 button",
+      "location": "front",
+      "manual_page": 386,
+      "short_name": "FN5",
+      "assignable": true,
+      "pushable": true,
+      "default_function": "PERFORMANCE",
+      "mechanical": false,
+      "behavior": {
+        "kind": "button"
+      }
+    },
+    "fn6_button": {
+      "name": "Fn6 button",
+      "location": "front",
+      "manual_page": 386,
+      "short_name": "FN6",
+      "assignable": true,
+      "pushable": true,
+      "default_function": "ELECTRONIC LEVEL SWITCH",
+      "mechanical": false,
+      "behavior": {
+        "kind": "button"
+      }
+    },
+    "focus_mode_selector": {
+      "name": "Focus mode selector",
+      "location": "rear",
+      "manual_page": 93,
+      "short_name": "FOCUS MODE",
+      "assignable": false,
+      "pushable": false,
+      "positions": [
+        {
+          "id": "S",
+          "label": "S"
+        },
+        {
+          "id": "C",
+          "label": "C"
+        },
+        {
+          "id": "M",
+          "label": "M"
+        }
+      ],
+      "default_function": "Select single AF, continuous AF, or manual focus.",
+      "mechanical": false,
+      "behavior": {
+        "kind": "switch"
+      }
+    },
+    "focus_stick": {
+      "name": "Focus stick (focus lever)",
+      "location": "rear",
+      "manual_page": 6,
+      "short_name": "FOCUS",
+      "assignable": true,
+      "pushable": true,
+      "default_function": "Select the focus area or navigate menus.",
+      "mechanical": false,
+      "behavior": {
+        "kind": "pad",
+        "directions": {
+          "up": {
+            "kind": "debug_key",
+            "name": "8DIR_U"
+          },
+          "down": {
+            "kind": "debug_key",
+            "name": "8DIR_D"
+          },
+          "left": {
+            "kind": "debug_key",
+            "name": "8DIR_L"
+          },
+          "right": {
+            "kind": "debug_key",
+            "name": "8DIR_R"
+          }
+        },
+        "press": {
+          "kind": "debug_key",
+          "name": "8DIR_PUSH"
+        }
+      }
+    },
+    "front_command_dial": {
+      "name": "Front command dial",
+      "location": "top",
+      "manual_page": 9,
+      "short_name": "FRONT DIAL",
+      "assignable": true,
+      "pushable": true,
+      "default_function": "Select menu tabs, adjust aperture or ISO, and browse pictures in playback.",
+      "mechanical": false,
+      "behavior": {
+        "kind": "dial",
+        "motion": {
+          "kind": "steps"
+        }
+      }
+    },
+    "lens_release_button": {
+      "name": "Lens release button",
+      "location": "front",
+      "manual_page": 2,
+      "assignable": false,
+      "pushable": true,
+      "mechanical": true
+    },
+    "memory_card_slot_cover_latch": {
+      "name": "Memory card slot cover latch",
+      "location": "right",
+      "manual_page": 3,
+      "assignable": false,
+      "pushable": false,
+      "mechanical": true
+    },
+    "menu_ok_button": {
+      "name": "MENU/OK button",
+      "location": "rear",
+      "manual_page": 32,
+      "face": "MENU/OK",
+      "assignable": false,
+      "pushable": true,
+      "default_function": "Open the menus and confirm the highlighted option.",
+      "mechanical": false,
+      "behavior": {
+        "kind": "button"
+      }
+    },
+    "mode_dial": {
+      "name": "Mode dial",
+      "location": "top",
+      "manual_page": 7,
+      "short_name": "MODE",
+      "assignable": false,
+      "pushable": false,
+      "positions": [
+        {
+          "id": "P",
+          "label": "P"
+        },
+        {
+          "id": "S",
+          "label": "S"
+        },
+        {
+          "id": "A",
+          "label": "A"
+        },
+        {
+          "id": "M",
+          "label": "M"
+        },
+        {
+          "id": "C1",
+          "label": "C1"
+        },
+        {
+          "id": "C2",
+          "label": "C2"
+        },
+        {
+          "id": "C3",
+          "label": "C3"
+        },
+        {
+          "id": "C4",
+          "label": "C4"
+        },
+        {
+          "id": "C5",
+          "label": "C5"
+        },
+        {
+          "id": "C6",
+          "label": "C6"
+        }
+      ],
+      "default_function": "Select an exposure mode or a custom bank.",
+      "mechanical": false,
+      "behavior": {
+        "kind": "dial",
+        "motion": {
+          "kind": "positions"
+        }
+      }
+    },
+    "on_off_switch": {
+      "name": "ON/OFF switch",
+      "location": "top",
+      "manual_page": 54,
+      "face": "ON/OFF",
+      "assignable": false,
+      "pushable": false,
+      "positions": [
+        {
+          "id": "ON",
+          "label": "ON"
+        },
+        {
+          "id": "OFF",
+          "label": "OFF"
+        }
+      ],
+      "default_function": "Turn the camera on or off.",
+      "mechanical": false,
+      "behavior": {
+        "kind": "switch"
+      }
+    },
+    "playback_button": {
+      "name": "Playback button",
+      "location": "rear",
+      "manual_page": 63,
+      "icon": "playback",
+      "assignable": false,
+      "pushable": true,
+      "default_function": "View captured pictures and movies.",
+      "mechanical": false,
+      "behavior": {
+        "kind": "button"
+      }
+    },
+    "q_button": {
+      "name": "Q (quick menu) button",
+      "location": "rear",
+      "manual_page": 385,
+      "face": "Q",
+      "assignable": true,
+      "pushable": true,
+      "default_function": "QUICK MENU",
+      "mechanical": false,
+      "behavior": {
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "K_Q"
+        }
+      }
+    },
+    "rear_command_dial": {
+      "name": "Rear command dial",
+      "location": "rear",
+      "manual_page": 9,
+      "short_name": "REAR DIAL",
+      "assignable": true,
+      "pushable": true,
+      "default_function": "Adjust the selected value or playback zoom. Center press defaults to FOCUS CHECK.",
+      "role": "command_control",
+      "mechanical": false,
+      "behavior": {
+        "kind": "dial",
+        "motion": {
+          "kind": "steps"
+        }
+      }
+    },
+    "secondary_monitor_backlight_button": {
+      "name": "Secondary monitor backlight button",
+      "location": "top",
+      "manual_page": 31,
+      "short_name": "BACKLIGHT",
+      "assignable": false,
+      "pushable": true,
+      "default_function": "Switch the secondary monitor backlight.",
+      "mechanical": false,
+      "behavior": {
+        "kind": "button"
+      }
+    },
+    "shutter_button": {
+      "name": "Shutter button",
+      "location": "top",
+      "manual_page": 62,
+      "short_name": "SHUTTER",
+      "assignable": false,
+      "pushable": true,
+      "default_function": "Press halfway to set focus and exposure. Press fully to take a photograph.",
+      "mechanical": false,
+      "behavior": {
+        "kind": "shutter",
+        "stages": {
+          "full_press": [
+            {
+              "kind": "debug_key",
+              "name": "S1"
+            },
+            {
+              "kind": "debug_key",
+              "name": "S2"
+            }
+          ],
+          "half_press": [
+            {
+              "kind": "debug_key",
+              "name": "S1"
+            }
+          ]
+        }
+      }
+    },
+    "still_movie_mode_switch": {
+      "name": "STILL/MOVIE mode switch",
+      "location": "top",
+      "manual_page": 8,
+      "face": "STILL/MOVIE",
+      "assignable": false,
+      "pushable": false,
+      "positions": [
+        {
+          "id": "STILL",
+          "label": "STILL"
+        },
+        {
+          "id": "MOVIE",
+          "label": "MOVIE"
+        }
+      ],
+      "default_function": "Select still photography or movie recording.",
+      "mechanical": false,
+      "behavior": {
+        "kind": "switch"
+      }
+    },
+    "tilt_lock_release": {
+      "name": "Tilt lock release",
+      "location": "rear",
+      "manual_page": 3,
+      "assignable": false,
+      "pushable": true,
+      "default_function": "Release the monitor tilt lock.",
+      "mechanical": true
+    },
+    "touch_screen": {
+      "name": "Touch screen",
+      "location": "rear",
+      "manual_page": 3,
+      "assignable": true,
+      "pushable": false,
+      "mechanical": false,
+      "behavior": {
+        "kind": "touch"
+      }
+    }
+  }
+}
