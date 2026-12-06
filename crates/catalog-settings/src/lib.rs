@@ -398,6 +398,11 @@ pub struct NamedSetting {
     pub offset: u64,
     /// Encoded bytes for each value name; all the same length.
     pub values: BTreeMap<String, Vec<u8>>,
+    /// For a setting that shares its byte with others: the bits it owns. Each
+    /// value is then one byte already in position, and a request replaces only
+    /// these bits. Absent: the value's bytes are written whole.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mask: Option<u8>,
     /// Further writes made only when the matching value is requested.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub additional_writes: BTreeMap<String, Vec<NamedSettingWrite>>,
@@ -596,14 +601,40 @@ impl FirmwareSettings {
                     .and_then(|p| p.records.get(store))
                     .is_some_and(|record| record.copies.is_some())
         };
+        // Masked settings may share one byte when their masks are disjoint.
+        let mut shared: BTreeMap<(&str, u64), u8> = BTreeMap::new();
         for (name, setting) in &self.settings {
             let mut sizes = setting.values.values().map(Vec::len);
             let size = sizes.next().unwrap_or(0);
             if name.is_empty()
                 || !sizes.all(|other| other == size)
                 || numbered(&setting.store, setting.offset)
-                || !place(&mut stores, &setting.store, setting.offset, size)
             {
+                return fail("named setting is empty, uneven, unstored or overlaps a field");
+            }
+            let placed = match setting.mask {
+                None => place(&mut stores, &setting.store, setting.offset, size),
+                Some(mask) => {
+                    if mask == 0
+                        || size != 1
+                        || setting.values.values().any(|value| value[0] & !mask != 0)
+                    {
+                        return fail("masked named setting needs one-byte values inside its mask");
+                    }
+                    match shared.get_mut(&(setting.store.as_str(), setting.offset)) {
+                        Some(owned) if *owned & mask == 0 => {
+                            *owned |= mask;
+                            true
+                        }
+                        Some(_) => false,
+                        None => {
+                            shared.insert((&setting.store, setting.offset), mask);
+                            place(&mut stores, &setting.store, setting.offset, size)
+                        }
+                    }
+                }
+            };
+            if !placed {
                 return fail("named setting is empty, uneven, unstored or overlaps a field");
             }
         }
@@ -765,6 +796,13 @@ mod named_setting_json_tests {
         assert_eq!(
             serde_json::to_value(&setting).unwrap(),
             serde_json::from_str::<serde_json::Value>(compound).unwrap()
+        );
+        let masked = r#"{"store":"main","offset":200,"values":{"on":[16]},"mask":48}"#;
+        let setting: NamedSetting = serde_json::from_str(masked).unwrap();
+        assert_eq!(setting.mask, Some(48));
+        assert_eq!(
+            serde_json::to_value(&setting).unwrap(),
+            serde_json::from_str::<serde_json::Value>(masked).unwrap()
         );
         let unknown = r#"{"store":"header","offset":4,"values":{"done":[7]},"additional_writes":{"done":[{"store":"main","offset":14,"bytes":[1],"extra":1}]}}"#;
         assert!(serde_json::from_str::<NamedSetting>(unknown).is_err());

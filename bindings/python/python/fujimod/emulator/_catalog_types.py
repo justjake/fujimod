@@ -4579,6 +4579,7 @@ type NamedRegister = Literal["Pc", "Pstate"]
 
 class NamedSetting(TypedDict, total=False):
     additional_writes: NotRequired[dict[str, list[NamedSettingWrite]]]
+    mask: NotRequired[int | None]
     offset: Required[int]
     store: Required[str]
     values: Required[dict[str, list[int]]]

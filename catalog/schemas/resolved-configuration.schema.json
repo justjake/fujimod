@@ -22004,6 +22004,16 @@
           "description": "Further writes made only when the matching value is requested.",
           "type": "object"
         },
+        "mask": {
+          "description": "For a setting that shares its byte with others: the bits it owns. Each\nvalue is then one byte already in position, and a request replaces only\nthese bits. Absent: the value's bytes are written whole.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "offset": {
           "description": "Byte offset in that store.",
           "format": "uint64",
