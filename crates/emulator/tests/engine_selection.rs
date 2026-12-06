@@ -77,6 +77,16 @@ fn configured_hypervisor_refuses_unsupported_processors_before_vm_creation() {
     );
 }
 
+#[test]
+fn the_factory_plans_el3_handover_for_an_el1_only_engine() {
+    use fujimod_catalog_configuration::RunEngine;
+    assert_eq!(factory::aarch64_el3_bootstrap(RunEngine::Unicorn), None);
+    assert_eq!(
+        factory::aarch64_el3_bootstrap(RunEngine::Hypervisor),
+        Some(RunEngine::Unicorn)
+    );
+}
+
 /// Launchers may parse wire values and edit resolved configuration. They may
 /// not add a local engine model, import a backend, or choose CPU implementations.
 #[test]

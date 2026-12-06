@@ -245,6 +245,7 @@ impl Board {
                 .zip(&saved.instructions)
                 .any(|(start, now)| start > now)
             || saved.accounted.len() != n
+            || saved.spin_debt.len() != n
             || saved.mprofile.len() != n
             || saved.aprofile.len() != n
             || saved.processor_deadlines.len() != n

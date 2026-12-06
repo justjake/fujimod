@@ -21,7 +21,7 @@ pub use handover::{Handed, open_with_handover};
 pub use handover_cache::{HandoverCache, NativeIdentity, PROCESS_SETTINGS};
 pub use run::{Run, RunHost, run_boot};
 
-use fujimod_catalog_configuration::{RunEngine, RunStart};
+use fujimod_catalog_configuration::RunStart;
 use fujimod_catalog_resolution::ResolvedConfiguration;
 use fujimod_emulator::board::bus::Mode;
 use std::{collections::BTreeMap, path::PathBuf};
@@ -55,9 +55,9 @@ pub struct Startup {
 /// EL0/EL1 only.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Handover {
-    /// Runs the boot ROM and card stages on Unicorn, with the scheduler windows
-    /// and device graph of the Hypervisor board that will receive its state.
-    Source(RunEngine),
+    /// Runs the boot ROM and card stages on Unicorn, with the device graph of
+    /// the Hypervisor board that will receive its state.
+    Source(fujimod_catalog_configuration::RunEngine),
     /// The Hypervisor board that receives it. Its A53 reset state is an EL1
     /// placeholder; the handed-over state replaces it before anything runs.
     Target,
