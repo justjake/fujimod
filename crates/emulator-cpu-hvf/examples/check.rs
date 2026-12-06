@@ -124,6 +124,211 @@ fn main() -> Result<(), String> {
         println!("PASS: stage-2 code writes through a backing alias");
         Ok(())
     }
+    /// A store by one vCPU to a page the owner watches for peers stops before
+    /// it lands, completes with every vCPU parked and is reported by range;
+    /// stores elsewhere and after the watch is removed run natively.
+    fn watched_peer_stores() -> Result<(), String> {
+        use fujimod_emulator_cpu::memory::Backing;
+        use std::ptr::NonNull;
+
+        let backing = Backing::aligned_zeros(0x8000, 0x4000)?;
+        let vm = Vm::new()?;
+        let cpu = vm.cpu(Model::ArmV8A)?;
+        if !cpu.features().peer_store_watch {
+            return Err("HVF cores must watch peer stores".into());
+        }
+        let pointer = NonNull::new(backing.as_ptr()).unwrap();
+        unsafe { cpu.map_backing(0x20000, 0x8000, 7, pointer)? };
+        cpu.map_zeroed(0x10000, 0x4000, 7)?;
+        // str w0, [x1]; str w0, [x2]; wfi
+        code(&cpu, 0x10000, &[0xb9000020, 0xb9000040, 0xd503207f]);
+        set(&cpu, Register::X(0), 7);
+        set(&cpu, Register::X(1), 0x20000);
+        set(&cpu, Register::X(2), 0x24000);
+        let watched = (backing.as_ptr() as usize, 0x4000);
+        cpu.set_execution_policy(ExecutionPolicy::Interactive)?;
+        unsafe { cpu.watch_stores_of_peers(&[watched])? };
+        let token = cpu
+            .start_run(Run {
+                begin: 0x10000,
+                until: None,
+                watchdog_us: 2_000_000,
+                instructions: Some(100_000_000),
+            })
+            .map_err(|e| e.to_string())?;
+        let mut faults = 0;
+        loop {
+            match cpu.poll_run(token).map_err(|e| e.to_string())? {
+                RunStatus::Running => thread::yield_now(),
+                RunStatus::CallbackPending => {
+                    faults += 1;
+                    // The store has not landed while the owner decides.
+                    let mut word = [1; 4];
+                    cpu.read_memory(0x20000, &mut word)?;
+                    assert_eq!(word, [0; 4]);
+                    assert_eq!(get(&cpu, Register::Pc), 0x10000);
+                    cpu.request_pause(token).map_err(|e| e.to_string())?;
+                    cpu.service_pending_callback(token)
+                        .map_err(|e| e.to_string())?;
+                }
+                RunStatus::Complete(result) => {
+                    assert!(matches!(result.map_err(|e| e.to_string())?, Exit::Stopped));
+                    break;
+                }
+            }
+        }
+        assert_eq!(faults, 1);
+        // The store landed and the pause stopped the vCPU right after it.
+        assert_eq!(get(&cpu, Register::Pc), 0x10004);
+        let mut word = [0; 4];
+        cpu.read_memory(0x20000, &mut word)?;
+        assert_eq!(u32::from_le_bytes(word), 7);
+        let hits = cpu.take_peer_store_hits();
+        assert_eq!(hits, [watched]);
+        assert!(cpu.take_peer_store_hits().is_empty());
+        // The page stays watched until the owner replaces the ranges: an
+        // ordered run completes the store inline and reports it the same way.
+        assert!(matches!(
+            run(&cpu, 0x10000, 100_000_000).map_err(|e| e.to_string())?,
+            Exit::Hint(Hint::WaitForInterrupt)
+        ));
+        assert_eq!(cpu.take_peer_store_hits(), [watched]);
+        unsafe { cpu.watch_stores_of_peers(&[])? };
+        set(&cpu, Register::X(0), 9);
+        assert!(matches!(
+            run(&cpu, 0x10000, 100_000_000).map_err(|e| e.to_string())?,
+            Exit::Hint(Hint::WaitForInterrupt)
+        ));
+        cpu.read_memory(0x20000, &mut word)?;
+        assert_eq!(u32::from_le_bytes(word), 9);
+        cpu.read_memory(0x24000, &mut word)?;
+        assert_eq!(u32::from_le_bytes(word), 9);
+        assert!(cpu.take_peer_store_hits().is_empty());
+        println!("PASS: stage-2 peer store watches stop stores before they land");
+        Ok(())
+    }
+    /// Two vCPUs in fixed windows share a flag. The first spins on it with
+    /// interrupts masked; the second counts down for many windows, sets the
+    /// flag and clears it again a few instructions later, as a processor
+    /// leaving a wait does before it reuses the flags. On hardware the first
+    /// sees the flag within nanoseconds, so it must leave its spin whether
+    /// or not it was running in a window when the flag was set. The hold
+    /// parks the spinning vCPU between windows and watches its reads: the
+    /// run reaches the same end state with it as without it.
+    fn window_spin_hold() -> Result<(), String> {
+        use fujimod_emulator::board::{
+            bus::{Bus, Mode},
+            factory::*,
+        };
+        // The flag is the word at 0x20000.
+        const DONE: u64 = 0x20040;
+        let mut held = 0;
+        for hold in [true, false] {
+            let graph = Graph {
+                decoders: vec![],
+                mappings: (0..2)
+                    .map(|core| MemoryMap {
+                        core,
+                        address: 0x10000,
+                        physical: 0x10000,
+                        size: 0x14000,
+                        permissions: 7,
+                    })
+                    .collect(),
+                processors: (0..2)
+                    .map(|core| Processor {
+                        cpu_backend: Default::default(),
+                        model: Model::ArmV8A,
+                        released: true,
+                        parked_until_sgi: false,
+                        rprofile: None,
+                        mprofile: None,
+                        registers: vec![
+                            (Register::Pstate, 0x3c5),
+                            (Register::Pc, 0x10000 + core as u64 * 0x1000),
+                        ],
+                    })
+                    .collect(),
+                dma_mappings: vec![fujimod_emulator::board::memory::BusMapping::ram(
+                    0x10000, 0x14000,
+                )],
+                ram: vec![Ram {
+                    base: 0x10000,
+                    size: 0x14000,
+                }],
+                peripherals: vec![],
+                instructions_per_tick: fujimod_emulator_cpu::timeline::Ratio::new(1, 1)?,
+            };
+            let mut board = graph.build(
+                Options::new(RunEngine::Hypervisor)
+                    .with_translation_cache_size_bytes(1024 * 1024)
+                    .with_parallel_windows(1000)?,
+                Bus::new(Mode::Strict),
+                None,
+            )?;
+            board.set_execution_policy(ExecutionPolicy::Interactive)?;
+            board.set_spin_waits(hold);
+            // Spinner: x1 = FLAG; do { w0 = *x1 } while (w0 == 0); *(x1 + 0x40) = 1; for (;;);
+            code(
+                board.cpu(0)?,
+                0x10000,
+                &[
+                    0xd2a00041, // movz x1, #2, lsl #16
+                    0xb9400020, // ldr w0, [x1]
+                    0x34ffffe0, // cbz w0, -4
+                    0x52800022, // mov w2, #1
+                    0xb9004022, // str w2, [x1, #64]
+                    0x14000000, // b .
+                ],
+            );
+            // Pulser: count x3 down from 3,000,000, then *x1 = 1; count x4 down
+            // from 32; *x1 = 0; for (;;);
+            code(
+                board.cpu(1)?,
+                0x11000,
+                &[
+                    0xd2a00041, // movz x1, #2, lsl #16
+                    0xd2a00583, // movz x3, #0x2c, lsl #16
+                    0xf1000463, // subs x3, x3, #1
+                    0x54ffffe1, // b.ne -4
+                    0x52800022, // mov w2, #1
+                    0xb9000022, // str w2, [x1]
+                    0xd2800404, // movz x4, #32
+                    0xf1000484, // subs x4, x4, #1
+                    0x54ffffe1, // b.ne -4
+                    0xb900003f, // str wzr, [x1]
+                    0x14000000, // b .
+                ],
+            );
+            board.run_for_instructions(40_000_000, 128)?;
+            let mut word = [0; 4];
+            board.cpu(0)?.read_memory(DONE, &mut word)?;
+            let done = u32::from_le_bytes(word);
+            let statistics = board.loop_statistics()?;
+            let count = |name: &str| {
+                statistics
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter_map(|core| core[name].as_u64())
+                    .sum::<u64>()
+            };
+            if hold {
+                // The hold served the pulse to the parked spinner, which left.
+                assert_eq!(done, 1, "held spinner missed the flag: {statistics}");
+                assert!(count("loop_spin_window_holds") > 0, "{statistics}");
+                assert!(count("loop_spin_window_traps") > 0, "{statistics}");
+                assert!(count("loop_spin_wakes") > 0, "{statistics}");
+                held = count("loop_spin_held_instructions");
+                assert!(held > 0, "{statistics}");
+            } else {
+                assert_eq!(count("loop_spin_window_holds"), 0, "{statistics}");
+                assert_eq!(count("loop_spin_held_instructions"), 0, "{statistics}");
+            }
+        }
+        println!("PASS: held window spins leave at a peer's store ({held} entries held)");
+        Ok(())
+    }
     fn architectural_board_checks() -> Result<(), String> {
         use fujimod_emulator::board::aprofile::generic_timer::Clock;
         use fujimod_emulator::board::{
@@ -458,6 +663,8 @@ fn main() -> Result<(), String> {
     }
 
     watched_code_stores()?;
+    watched_peer_stores()?;
+    window_spin_hold()?;
     let vm = Vm::new()?;
     assert!(Vm::new().is_err());
     let cpu = vm.cpu(Model::ArmV8A)?;

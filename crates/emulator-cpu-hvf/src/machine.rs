@@ -46,6 +46,12 @@ pub struct Machine {
     code_watches: Mutex<BTreeMap<u64, u32>>,
     /// Installed stage-2 protections' tracker revision. Zero means stale.
     code_watch_revision: AtomicU64,
+    /// Guest IPA page to its declared permissions for pages the owner watches
+    /// for peers' stores, besides translated code.
+    store_watches: Mutex<BTreeMap<u64, u32>>,
+    /// Host backing ranges of watched pages that stores completed to, until
+    /// the owner takes them.
+    store_hits: Mutex<Vec<(usize, usize)>>,
     native_cohort: Mutex<Weak<NativeCohort>>,
     pub(super) native_execution: RwLock<()>,
 }
@@ -66,6 +72,8 @@ impl Machine {
             monitors,
             code_watches: Mutex::new(BTreeMap::new()),
             code_watch_revision: AtomicU64::new(0),
+            store_watches: Mutex::new(BTreeMap::new()),
+            store_hits: Mutex::new(Vec::new()),
             native_cohort: Mutex::new(Weak::new()),
             native_execution: RwLock::new(()),
         });
@@ -245,10 +253,115 @@ impl Machine {
     }
 
     pub(super) fn is_code_page(&self, address: u64) -> bool {
+        let page = address & !(PAGE as u64 - 1);
         self.code_watches
             .lock()
             .unwrap_or_else(|error| error.into_inner())
-            .contains_key(&(address & !(PAGE as u64 - 1)))
+            .contains_key(&page)
+            || self
+                .store_watches
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .contains_key(&page)
+    }
+
+    /// The permissions a watched page has when it is not protected.
+    fn watched_permissions(&self, ipa: u64) -> Result<u32, String> {
+        if let Some(&permissions) = self
+            .code_watches
+            .lock()
+            .map_err(|_| "HVF code watches poisoned")?
+            .get(&ipa)
+        {
+            return Ok(permissions);
+        }
+        self.store_watches
+            .lock()
+            .map_err(|_| "HVF store watches poisoned")?
+            .get(&ipa)
+            .copied()
+            .ok_or_else(|| format!("HVF page {ipa:#x} is not watched"))
+    }
+
+    /// Watch exactly the writable guest pages that alias the host backing
+    /// `ranges`: a store to one faults like a store to translated code and
+    /// is reported through `take_store_hits` once the owner has completed it.
+    /// Every vCPU must be parked.
+    pub(super) fn set_store_watches(&self, ranges: &[(usize, usize)]) -> Result<(), String> {
+        let maps = self.maps.lock().map_err(|_| "HVF maps poisoned")?;
+        let code = self
+            .code_watches
+            .lock()
+            .map_err(|_| "HVF code watches poisoned")?;
+        let mut watches = self
+            .store_watches
+            .lock()
+            .map_err(|_| "HVF store watches poisoned")?;
+        let _parked = self
+            .native_execution
+            .try_write()
+            .map_err(|_| "HVF store watches require parked vCPUs")?;
+        let mut wanted = BTreeMap::new();
+        for &(start, bytes) in ranges {
+            let end = start
+                .checked_add(bytes)
+                .ok_or("HVF store watch range overflow")?;
+            for (&base, mapping) in maps
+                .iter()
+                .filter(|(_, mapping)| mapping.permissions & 2 != 0)
+            {
+                let mapped_end = mapping.pointer + (mapping.end - base) as usize;
+                let (low, high) = (start.max(mapping.pointer), end.min(mapped_end));
+                if low >= high {
+                    continue;
+                }
+                let first = (low - mapping.pointer) & !(PAGE - 1);
+                let last = (high - 1 - mapping.pointer) & !(PAGE - 1);
+                for offset in (first..=last).step_by(PAGE) {
+                    wanted.insert(base + offset as u64, mapping.permissions);
+                }
+            }
+        }
+        for (&ipa, &permissions) in watches.iter() {
+            if !wanted.contains_key(&ipa) && !code.contains_key(&ipa) {
+                Self::protect(ipa, PAGE, permissions)?;
+            }
+        }
+        watches.retain(|ipa, _| wanted.contains_key(ipa));
+        for (ipa, permissions) in wanted {
+            if let std::collections::btree_map::Entry::Vacant(entry) = watches.entry(ipa) {
+                if !code.contains_key(&ipa) {
+                    Self::protect(ipa, PAGE, permissions & !2)?;
+                }
+                entry.insert(permissions);
+            }
+        }
+        Ok(())
+    }
+
+    /// The host backing ranges of watched pages stores completed to since
+    /// the last call.
+    pub(super) fn take_store_hits(&self) -> Vec<(usize, usize)> {
+        std::mem::take(
+            &mut *self
+                .store_hits
+                .lock()
+                .unwrap_or_else(|error| error.into_inner()),
+        )
+    }
+
+    fn note_store_hit(&self, ipa: u64) {
+        let watched = self
+            .store_watches
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .contains_key(&ipa);
+        if watched && let Ok(pieces) = self.segments(ipa, PAGE) {
+            self.store_hits
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .extend(pieces);
+        }
     }
 
     pub(super) fn is_code_write(&self, trap: Trap) -> bool {
@@ -282,10 +395,7 @@ impl Machine {
                 if !self.is_code_write(trap) || opened.iter().any(|&(page, _)| page == ipa) {
                     return Err(format!("HVF code store retry faulted: {trap:?}"));
                 }
-                let permissions = self
-                    .code_watches
-                    .lock()
-                    .map_err(|_| "HVF code watches poisoned")?[&ipa];
+                let permissions = self.watched_permissions(ipa)?;
                 Self::protect(ipa, PAGE, permissions)?;
                 opened.push((ipa, permissions));
                 let Some(next) = step()? else {
@@ -304,7 +414,12 @@ impl Machine {
                     .unwrap_or_else(|error| error.into_inner());
                 self.code_watch_revision.store(0, Ordering::Release);
                 watches.remove(&ipa);
+                self.store_watches
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .remove(&ipa);
             }
+            self.note_store_hit(ipa);
             let result = protection.and(self.note_code_write(tracker, ipa, PAGE));
             if restored.is_ok() {
                 restored = result;
@@ -550,6 +665,10 @@ impl Machine {
             .lock()
             .map_err(|_| "HVF code watches poisoned")?;
         watches.retain(|&page, _| page < address || page >= end);
+        self.store_watches
+            .lock()
+            .map_err(|_| "HVF store watches poisoned")?
+            .retain(|&page, _| page < address || page >= end);
         let keys: Vec<_> = maps
             .range(..end)
             .filter(|(_, m)| m.end > address)
