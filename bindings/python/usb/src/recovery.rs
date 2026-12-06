@@ -204,11 +204,39 @@ fn build<'py>(
         recipe.build_with_sd_card_read(source, read)
     }
     .map_err(error)?;
+    card_files(py, files)
+}
+fn card_files<'py>(py: Python<'py>, files: Vec<image::File>) -> PyResult<Bound<'py, PyDict>> {
     let output = PyDict::new(py);
     for file in files {
         output.set_item(file.name, PyBytes::new(py, &file.bytes))?;
     }
     Ok(output)
+}
+/// The files of the SD card that lights the green LED and does nothing else.
+#[pyfunction]
+fn green_led<'py>(
+    py: Python<'py>,
+    firmware_id: &str,
+    source: &[u8],
+) -> PyResult<Bound<'py, PyDict>> {
+    let recipe = core::Recipe::bundled(firmware_id)
+        .map_err(error)?
+        .ok_or_else(|| error("Missing SD card recipe"))?;
+    card_files(py, core::green_led::build(&recipe, source).map_err(error)?)
+}
+/// The files of the recovery SD card as the original loader lays them out,
+/// with its cold-start flag kept: the baseline other card builds are compared with.
+#[pyfunction]
+fn rescue_baseline<'py>(
+    py: Python<'py>,
+    firmware_id: &str,
+    source: &[u8],
+) -> PyResult<Bound<'py, PyDict>> {
+    let recipe = core::Recipe::bundled(firmware_id)
+        .map_err(error)?
+        .ok_or_else(|| error("Missing SD card recipe"))?;
+    card_files(py, recipe.build_rescue_baseline(source).map_err(error)?)
 }
 #[pyfunction]
 fn cold_worker(py: Python<'_>, firmware_id: &str, source: &[u8]) -> PyResult<Py<PyAny>> {
@@ -310,6 +338,8 @@ pub(crate) fn register(py: Python<'_>, parent: &Bound<'_, PyModule>) -> PyResult
     module.add_function(wrap_pyfunction!(availability, &module)?)?;
     module.add_function(wrap_pyfunction!(package, &module)?)?;
     module.add_function(wrap_pyfunction!(build, &module)?)?;
+    module.add_function(wrap_pyfunction!(green_led, &module)?)?;
+    module.add_function(wrap_pyfunction!(rescue_baseline, &module)?)?;
     parent.add_submodule(&module)?;
     py.import("sys")?
         .getattr("modules")?
