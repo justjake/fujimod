@@ -305,9 +305,9 @@ impl Timer {
         self.publish_fast_view();
         self
     }
-    /// GFX100RF 1.13: lens resource 0x1a is timer id 0x25, general channel 8 (tables 0x1bafc98
+    /// GFX100RF 1.14: lens resource 0x1a is timer id 0x25, general channel 8 (tables 0x1bafc98
     /// and 0x19d7840). The lens module loads 0x8000 and reads position as count - 0x8000
-    /// (0x165a9cc, 0x165abe8). The channel follows the focus motor's net steps one to one;
+    /// (0x165a9d4, 0x165abf0). The channel follows the focus motor's net steps one to one;
     /// the counts per step of the real encoder are not known.
     pub fn with_focus_position(mut self, channel: usize) -> Self {
         self.focus_position = Some((channel, 0));
@@ -323,7 +323,7 @@ impl Timer {
         self.focus_position_inverted = inverted;
         self
     }
-    /// GFX100RF 1.13: the companion core's focus servo programs extended general channel 0
+    /// GFX100RF: the companion core's focus servo programs extended general channel 0
     /// (its view 0x5f909100: +4 period, +8 and +0xc compares, both period / 2 at rest). The
     /// drive is the second compare about the half period.
     pub fn with_focus_drive(

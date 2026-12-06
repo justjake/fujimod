@@ -289,7 +289,7 @@ impl Work {
                 _ => current,
             };
             // +f0 is a four-bit parameter the live-view setup copies from its mode table: the
-            // GFX100RF 1.13 setter 0x1451930 writes `value & 0xf` to 0xff9700f0 + 0x1000 * n and
+            // GFX100RF 1.14 setter 0x1451930 writes `value & 0xf` to 0xff9700f0 + 0x1000 * n and
             // refuses only values above 0xf (caller 0x2f4afd8, table field +0x1d8). The X-T5 and
             // X100VI live views program 0xb, the GFX100RF 0xa. What it selects is not decoded; the
             // output layout comes from +08, +18 and +d8, which are checked below.

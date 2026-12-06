@@ -15,9 +15,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 
-// Cause bit 4 is the companion's notify word (+0x08): the GFX100RF 1.13 companion writes
-// 4 to the cause register and then (kind << 16 | argument) to +0x08 (local 0x1e65c); the A53
-// handler 0x14fbdcc acknowledges cause 4 and dispatches on the word's high half.
+// Cause bit 4 is the companion's notify word (+0x08): the GFX100RF companion writes 4 to the
+// cause register and then (kind << 16 | argument) to +0x08; the A53 handler (1.14 0x14fbdcc)
+// acknowledges cause 4 and dispatches on the word's high half.
 const CAUSES: u32 = 0x7d;
 const MASK: usize = 7;
 #[derive(Clone, Default, Serialize, Deserialize)]

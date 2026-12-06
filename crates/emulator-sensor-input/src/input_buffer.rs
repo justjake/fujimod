@@ -30,7 +30,7 @@ pub struct Output {
 pub type Field = (u64, u32, u32);
 /// One optical-black statistics output of a still frame: per area, the sum of the pixels of
 /// each of the eight colour positions, as a 64-bit little-endian value, positions without
-/// pixels left out (GFX100RF 1.13 readers 0x318a060, 0x318a5b0 and 0x318a860; they divide by
+/// pixels left out (GFX100RF 1.14 readers 0x318a060, 0x318a5b0 and 0x318a860; they divide by
 /// the pixel count of 0x3189c30 and log the result as "[OFFSET] COL").
 ///
 /// The colour position of a pixel is `2 * (column % 4) + (line % 2)` (the firmware's own two

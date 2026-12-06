@@ -1,5 +1,4 @@
-# GFX100RF 1.14. Copied from the 1.12 configuration: device windows are the same hardware. Firmware
-# addresses quoted in the comments of this file are 1.13 addresses unless a line says 1.12.
+# GFX100RF 1.14. Firmware addresses quoted in the comments of this file are 1.14 addresses.
 # Cold OS boot (GFX100RF): EL3->EL1t handoff at 0x991ec. Adapted from x100vi-131;
 # loader is byte-identical shifted -0x20. CONFIRMED: pc 0x991ec, VBAR_EL1 0x9a800.
 # The entry state and preloads live in this firmware's catalog record (firmware.json).
@@ -17,7 +16,7 @@ mprofile_block_execution = true
 # and clips each region at 0xf0000000 (0x91c480), as the X-M5 and X-T5 loaders do. The main
 # firmware's table at 0x19e1a00 gives the same pairs. Channel 1 ends at the 0xf0000000 device
 # window (2 GiB behind it is a guess); installed capacity is not measured on a body.
-# Seen used: the pool mapper 0x157c410(0x20f, 0xdb, 0x80010000, 1) places 0x1b60000 bytes at
+# Seen used: the pool mapper 0x157c418(0x20f, 0xdb, 0x80010000, 1) places 0x1b60000 bytes at
 # 0x80010000, which 0x9c8a0 cleans with DC CIVAC; the detection task's work memory
 # 0xeb000000 + 0x1400000 (0x3041cb8, stills) and 0xa8001000 + 0x1400000 (0x3091df8,
 # "recmvGetAiDetectMemArea", movie modes), both zero-filled by 0x30cfab0; a full shutter press
@@ -42,7 +41,7 @@ base = 0x180000000
 size = 0x80000000
 dram = true
 
-# Open: during a still capture the drain read of 0x100000000 (0x15b0b30) takes an exception on
+# Open: during a still capture the drain read of 0x100000000 (selector 0x15b0b38) takes an exception on
 # core 0 (firmware's saved context at 0xeea30: type 2, ELR 0x9eda0, x0 0x100000000) and the
 # system tick stops, with a device window there and with memory there alike. The emulator
 # injects nothing, so the guest's own translation does not cover that address at that moment.
@@ -55,12 +54,11 @@ dram = true
 # second training pass, and anything else is refused. The catalog record's hand-off block was the
 # X100VI's, with 0 there: the half press of a still capture then failed to power the channels up
 # (manager 0x149d8c8, active mask 0x20eaf30), they stayed unmapped, and the capture took a fatal
-# exception on the bus-drain read of 0x100000000 (0x15b0b30) right after IIFP_S. firmware.json
+# exception on the bus-drain read of 0x100000000 (selector 0x15b0b38) right after IIFP_S. firmware.json
 # now gives 0xff. 0x13 and 0xff are treated alike by every reader in this firmware; that this
 # body is not a type 1 or 5 one is an assumption, the stage that fills the block is not in the
 # update file. "DRAM type" is this file's name for the word, taken from where the firmware uses
-# it. Read from a GFX100RF 1.12 body in service mode: 0xef48c holds 0x2c5b1b, the JEDEC identity
-# of its serial NOR, and 0xef490 holds 0xff, the value preloaded here.
+# it.
 
 
 # DDR PHY register and firmware space, two PHYs of 0x1a0000 bytes (the X-T5 runner gives its DDR
@@ -77,7 +75,7 @@ size = 0x1a0000
 base = 0xfb400000
 size = 0x1a0000
 
-# BIS/M-profile local SRAM: stock14d3f14 copies section5 before c928[21] release.
+# BIS/M-profile local SRAM: 0x14e3b20 copies the companion core's image here (to 0xfa200000).
 [[ram]]
 base = 0xfa200000
 size = 0x100000
@@ -86,7 +84,7 @@ size = 0x100000
 base = 0xff800000
 size = 0x40000
 
-# The bus-drain helper 0x15b0d14 (mask in w0, the X100VI and X-T5 shape) calls the word reader
+# The bus-drain helper 0x15b0d1c (mask in w0, the X100VI and X-T5 shape) calls the word reader
 # 0x9eda0 on 0xa8000000 (bit 1), 0x100000000 (bit 2) and 0x180000000 (bit 3) and discards the
 # value; bit 0 reads 0x1d46b88. All three lie in the DRAM declared above, so their drain reads
 # are memory reads (the body record names the three ports).
@@ -122,16 +120,15 @@ label = "NO NAME"
 
 
 # The stock cross-core rendezvous (cache maintenance broadcast), for the run host's release of
-# a core the host held back in its wait loop. Initiator 0x15b08c0(flags, sgi, handler): waits for
+# a core the host held back in its wait loop. Starter 0x15b08c8(flags, sgi, handler): waits for
 # [0x1cdd148], takes the lock 0x26cbe00, clears flags[0..3] for the cores of mask [0x1cdd14c]
-# (0x15b0940), sends the SGI (0x148f0d0), runs the handler itself and unlocks. Handlers
-# 0x15b0ddc (flags 0x2350658, operation 0x9c880) and 0x15b0e00 (flags 0x2350648, operation
-# 0x9c888) call 0x15b0d7c(operation, flags): operation, core number (0x9ca30), flags[core] = 1
-# at 0x15b0da8, then the wait loop 0x15b0dac..0x15b0dc4 over the four words with the array in
-# x19, then 0x149de08 and the bus drain 0x15b0d14 from 0x15b0dc8. Both arrays share the lock.
+# (0x15b0948), sends the SGI (0x148f0d0), runs the handler itself and unlocks. Handlers
+# 0x15b0de4 (flags 0x2350658, operation 0x9c880) and 0x15b0e08 (flags 0x2350648, operation
+# 0x9c888) call the participant 0x15b0d84(operation, flags): operation, core number (0x9ca30),
+# flags[core] = 1 at 0x15b0db0, then the wait loop 0x15b0db4..0x15b0dcc over the four words with
+# the array in x19, then 0x149de08 and the bus drain 0x15b0d1c. Both arrays share the lock.
 
-# In 1.14 the same routines sit 8 bytes later: starter 0x15b08c8, participant 0x15b0d84 (flags[core]
-# = 1 at 0x15b0db0), wait loop 0x15b0db4..0x15b0dcc, flags 0x2350648 / 0x2350658. A run stalled
+# A run stalled
 # in about 1 of 4-8 cold boots: a dump read flags [0, 1, 1, 1] with all four cores waiting on
 # flag 0. Core 0 was still in round N's wait loop when a core that had already left round N
 # started round N + 1 and cleared the flags; core 0 then waited for a flag only it could set.
@@ -189,8 +186,8 @@ base = 0xff908000
 set = { companion_idle_divide = 8 }
 
 # Memory fills end in no guest time in this model. The boot clears a region with four fills at
-# once (0x157ca70) and each completion callback ORs its bit into [0x212b288] without a lock
-# (0x157c5f4..0x157c64c); with all four interrupts at one instant on different cores a bit was
+# once (0x157ca78) and each completion callback ORs its bit into [0x212b288] without a lock
+# (0x157c5fc..0x157c654); with all four interrupts at one instant on different cores a bit was
 # lost and the boot waited for 0xf without end. Each channel's interrupt is held back by a
 # different few tens of microseconds. The value is functional, not a measured copy time.
 [[window_options]]

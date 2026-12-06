@@ -38,7 +38,7 @@ enum Part {
     TouchPanel,
 }
 
-/// Touch panel controller as the GFX100RF 1.13 touch task 0x14fd51c reads it (I2C client 11,
+/// Touch panel controller as the GFX100RF 1.14 touch task 0x14fd51c reads it (I2C client 11,
 /// address 0x55). The part itself is not identified; only what the task uses is answered:
 ///  - writes (the configuration blocks of 0x14fcec0) are accepted and dropped;
 ///  - a read that starts at 0x10 gives two bytes, the finger count and a status whose bits

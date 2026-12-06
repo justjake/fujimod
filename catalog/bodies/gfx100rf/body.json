@@ -6,7 +6,7 @@
   "dram_bytes": 2818572288,
   "hardware": {
     "board": {
-      "dram_basis": "The 1.14 loader's DRAM region table (stream-001402bc at 0x881000, pairs at 0xa10b08, populated-channel mask 0xf at 0xa10b04) and the main firmware's table at 0x19e1a00 list four channels: 0 + 2 GiB, 0x80000000 + 0x70000000 (clipped at the 0xf0000000 device window), 0x100000000 + 2 GiB and 0x180000000 + 2 GiB; the boot manifests declare them. This value is the end of the stock bus-drain selector's first range (0x15b0a5c in firmware 1.12), kept as the body's DRAM extent below the device windows; installed capacity is not measured.",
+      "dram_basis": "The 1.14 loader's DRAM region table (stream-001402bc at 0x881000, pairs at 0xa10b08, populated-channel mask 0xf at 0xa10b04) and the main firmware's table at 0x19e1a00 list four channels: 0 + 2 GiB, 0x80000000 + 0x70000000 (clipped at the 0xf0000000 device window), 0x100000000 + 2 GiB and 0x180000000 + 2 GiB; the boot manifests declare them. This value is the end of the stock bus-drain selector's first range (0x15b0b38 in firmware 1.14), kept as the body's DRAM extent below the device windows; installed capacity is not measured.",
       "limits": []
     },
     "inputs": {
@@ -267,7 +267,7 @@
       "position_channel": 8,
       "position_inverted": true,
       "home_connection_id": "focus-home",
-      "basis": "GFX100RF 1.13. Drive: the companion core programs extended-timer general channel 0 from its view 0x5f909100 (+4 period, +8 and +0xc both period / 2 at rest, local 0x1e6c8); the drive is the second compare about the half period (seen 1177 and 133 at period 1311 for the two directions). The PWM reaches the bridge on GPIO 2.0 and 2.1; the companion takes both off the timer function and holds them high whenever its servo is off (local 0x18ec0), so a duty left over from a period change does not move the lens then. Position: lens resource 0x1a is timer id 0x25 (table 0x1bafc98), general channel 8 (table 0x19d7840); the lens module loads 0x8000 and reads (count - 0x8000) * sign (0x165a9cc, 0x165abe8, 0x165a9e4). As a free-running counter it read a falling count and the body reported a focus error; it follows the motor's net steps one to one, and the real counts per step are not known. Direction: with the counter rising on the drive's forward steps the firmware measured +204 (servo structure +0x94) while it commanded -160 (+0x00), the deviation (+0x18) ran to -364 and the initialisation failed after its 1 s limit, so the counter falls on those steps; which sense the real encoder has relative to driver bit 10 is taken from that run, not from a hardware table. Home: GPIO table index 0x34; the runtime table 0x1baf540 holds GPIO 0.3 there (dumped from a run), read through 0x1658068, with interrupt selectors 0xb7, 0xb8 and 0xb9 (table 0x1baf9b8). The serial focus actuator answers on the same pad; with the X100VI's 0.8 the shooting screen showed a focus error."
+      "basis": "GFX100RF 1.14. Drive: the companion core programs extended-timer general channel 0 from its view 0x5f909100 (+4 period, +8 and +0xc both period / 2 at rest); the drive is the second compare about the half period (seen in an emulator run: 1177 and 133 at period 1311 for the two directions). The PWM reaches the bridge on GPIO 2.0 and 2.1; the companion takes both off the timer function and holds them high whenever its servo is off (in its own code, which is not located in the 1.14 image), so a duty left over from a period change does not move the lens then. Position: lens resource 0x1a is timer id 0x25 (table 0x1bafc98), general channel 8 (table 0x19d7840); the lens module loads 0x8000 and reads (count - 0x8000) * sign (0x165a9d4, 0x165abf0, 0x165a9ec). As a free-running counter it read a falling count and the body reported a focus error; it follows the motor's net steps one to one, and the real counts per step are not known. Direction: with the counter rising on the drive's forward steps the firmware measured +204 (servo structure +0x94) while it commanded -160 (+0x00), the deviation (+0x18) ran to -364 and the initialisation failed after its 1 s limit, so the counter falls on those steps; which sense the real encoder has relative to driver bit 10 is taken from that run, not from a hardware table. Home: GPIO table index 0x34; the table 0x1baf540 holds GPIO 0.3 there, read through 0x1658070 (0x161a6d8(0x34)), with interrupt selectors 0xb7, 0xb8 and 0xb9 (entries 0xe, 0xf and 0x10 of table 0x1baf9b8). The serial focus actuator answers on the same pad; with the X100VI's 0.8 the shooting screen showed a focus error."
     },
     "dial_counters": {
       "channels": [
@@ -276,7 +276,7 @@
         5,
         6
       ],
-      "basis": "The two endless command dials of the GFX100RF (1.13): the dial decoder 0x14f0fbc (descriptor kind 2) reads a timer count through 0x146e0cc, takes the difference from the last read as detents and re-arms the channel at 0x80000000 (0x146df78). A run enables general channels 1, 2, 5 and 6 with both period words 0x80000000. They count the dials' pulses, not the 48 MHz clock; run as free timers they turned the dials by themselves and the first-start menu cursor jumped every frame. Nothing turns them, so they hold. Which pair is which dial is not decoded."
+      "basis": "The two endless command dials of the GFX100RF (1.14): the dial decoder 0x14f0fbc (descriptor kind 2) reads a timer count through 0x146e0cc, takes the difference from the last read as detents and re-arms the channel at 0x80000000 (0x146df78). A run enables general channels 1, 2, 5 and 6 with both period words 0x80000000. They count the dials' pulses, not the 48 MHz clock; run as free timers they turned the dials by themselves and the first-start menu cursor jumped every frame. Nothing turns them, so they hold. Which pair is which dial is not decoded."
     },
     "bus_drain": [
       {
@@ -287,7 +287,7 @@
           "core2",
           "core3"
         ],
-        "basis": "The stock firmware drains the bus with a discarded read at 0xa8000000, inside DRAM channel 1: selector 0x15b0a5c (firmware 1.12) reads it for addresses from 0xa8000000 to 0xffffffff, where X100VI reads 0x68000000 and X-H2S 0x80000000."
+        "basis": "The stock firmware drains the bus with a discarded read at 0xa8000000, inside DRAM channel 1: selector 0x15b0b38 (firmware 1.14) reads it for addresses from 0xa8000000 to 0xffffffff, where X100VI reads 0x68000000 and X-H2S 0x80000000."
       },
       {
         "address": 4294967296,
@@ -297,7 +297,7 @@
           "core2",
           "core3"
         ],
-        "basis": "The stock firmware drains the second bus port with a discarded read at 0x100000000; selector 0x15b0a5c (firmware 1.12) uses it for addresses from 0x100000000 to 0x17fffffff."
+        "basis": "The stock firmware drains the second bus port with a discarded read at 0x100000000; selector 0x15b0b38 (firmware 1.14) uses it for addresses from 0x100000000 to 0x17fffffff."
       },
       {
         "address": 6442450944,
@@ -307,7 +307,7 @@
           "core2",
           "core3"
         ],
-        "basis": "The stock firmware drains the third bus port with a discarded read at 0x180000000; selector 0x15b0a5c (firmware 1.12) uses it for addresses from 0x180000000 to 0x1ffffffff."
+        "basis": "The stock firmware drains the third bus port with a discarded read at 0x180000000; selector 0x15b0b38 (firmware 1.14) uses it for addresses from 0x180000000 to 0x1ffffffff."
       }
     ],
     "card_slots": [
@@ -342,16 +342,16 @@
       "evidence": {
         "kind": "located",
         "firmware_ids": [
-          "gfx100rf-113"
+          "gfx100rf-114"
         ],
         "addresses": [
           {
-            "firmware_id": "gfx100rf-113",
+            "firmware_id": "gfx100rf-114",
             "address": 27095952,
             "space": "data"
           },
           {
-            "firmware_id": "gfx100rf-113",
+            "firmware_id": "gfx100rf-114",
             "address": 21818508,
             "space": "code"
           }
@@ -406,17 +406,7 @@
         }
       ],
       "evidence": {
-        "kind": "located",
-        "firmware_ids": [
-          "gfx100rf-113"
-        ],
-        "addresses": [
-          {
-            "firmware_id": "gfx100rf-113",
-            "address": 30984,
-            "space": "code"
-          }
-        ]
+        "kind": "stand-in"
       }
     },
     {
@@ -437,17 +427,17 @@
       "evidence": {
         "kind": "located",
         "firmware_ids": [
-          "gfx100rf-113"
+          "gfx100rf-114"
         ],
         "addresses": [
           {
-            "firmware_id": "gfx100rf-113",
-            "address": 27094896,
+            "firmware_id": "gfx100rf-114",
+            "address": 27095040,
             "space": "data"
           },
           {
-            "firmware_id": "gfx100rf-113",
-            "address": 21414232,
+            "firmware_id": "gfx100rf-114",
+            "address": 22146964,
             "space": "code"
           }
         ]
@@ -471,13 +461,18 @@
       "evidence": {
         "kind": "located",
         "firmware_ids": [
-          "gfx100rf-113"
+          "gfx100rf-114"
         ],
         "addresses": [
           {
-            "firmware_id": "gfx100rf-113",
-            "address": 27094896,
+            "firmware_id": "gfx100rf-114",
+            "address": 27095472,
             "space": "data"
+          },
+          {
+            "firmware_id": "gfx100rf-114",
+            "address": 22154260,
+            "space": "code"
           }
         ]
       }
@@ -500,13 +495,18 @@
       "evidence": {
         "kind": "located",
         "firmware_ids": [
-          "gfx100rf-113"
+          "gfx100rf-114"
         ],
         "addresses": [
           {
-            "firmware_id": "gfx100rf-113",
-            "address": 27094896,
+            "firmware_id": "gfx100rf-114",
+            "address": 27094992,
             "space": "data"
+          },
+          {
+            "firmware_id": "gfx100rf-114",
+            "address": 22485852,
+            "space": "code"
           }
         ]
       }
@@ -564,17 +564,17 @@
       "evidence": {
         "kind": "located",
         "firmware_ids": [
-          "gfx100rf-113"
+          "gfx100rf-114"
         ],
         "addresses": [
           {
-            "firmware_id": "gfx100rf-113",
+            "firmware_id": "gfx100rf-114",
             "address": 22009116,
             "space": "code"
           },
           {
-            "firmware_id": "gfx100rf-113",
-            "address": 27106712,
+            "firmware_id": "gfx100rf-114",
+            "address": 27109464,
             "space": "data"
           }
         ]
@@ -594,17 +594,17 @@
       "evidence": {
         "kind": "located",
         "firmware_ids": [
-          "gfx100rf-113"
+          "gfx100rf-114"
         ],
         "addresses": [
           {
-            "firmware_id": "gfx100rf-113",
-            "address": 29029696,
+            "firmware_id": "gfx100rf-114",
+            "address": 29029712,
             "space": "data"
           },
           {
-            "firmware_id": "gfx100rf-113",
-            "address": 23176912,
+            "firmware_id": "gfx100rf-114",
+            "address": 23470624,
             "space": "code"
           }
         ]
@@ -636,12 +636,22 @@
       "evidence": {
         "kind": "located",
         "firmware_ids": [
-          "gfx100rf-113"
+          "gfx100rf-114"
         ],
         "addresses": [
           {
-            "firmware_id": "gfx100rf-113",
-            "address": 22606804,
+            "firmware_id": "gfx100rf-114",
+            "address": 29029752,
+            "space": "data"
+          },
+          {
+            "firmware_id": "gfx100rf-114",
+            "address": 23470512,
+            "space": "code"
+          },
+          {
+            "firmware_id": "gfx100rf-114",
+            "address": 22606812,
             "space": "code"
           }
         ]
@@ -697,17 +707,17 @@
       "evidence": {
         "kind": "located",
         "firmware_ids": [
-          "gfx100rf-113"
+          "gfx100rf-114"
         ],
         "addresses": [
           {
-            "firmware_id": "gfx100rf-113",
-            "address": 29029696,
+            "firmware_id": "gfx100rf-114",
+            "address": 29030112,
             "space": "data"
           },
           {
-            "firmware_id": "gfx100rf-113",
-            "address": 23429224,
+            "firmware_id": "gfx100rf-114",
+            "address": 23429232,
             "space": "code"
           }
         ]
@@ -727,11 +737,11 @@
       "evidence": {
         "kind": "located",
         "firmware_ids": [
-          "gfx100rf-113"
+          "gfx100rf-114"
         ],
         "addresses": [
           {
-            "firmware_id": "gfx100rf-113",
+            "firmware_id": "gfx100rf-114",
             "address": 21589888,
             "space": "code"
           }

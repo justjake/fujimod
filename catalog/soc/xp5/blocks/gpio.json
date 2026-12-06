@@ -28,7 +28,7 @@
   "device": {
     "model": "xp5_gpio",
     "pad_model": "data-latch",
-    "basis": "GPIO controller Input pads read their data latch while it is set (the X-H2S companion START configures pad 0.4 and the peer-ready status depends on it). Pins 0.0 and 0.1 raise INTIDs 116 and 117 (records 1 and 2 of the X-E5 1.12 table at 0x01a62c58); pin 0.4 raises companion NVIC line 27 (X-H2S companion handler 0x18d50). Pin 0.2 raises INTID 102: the GFX100RF 1.13 touch task registers logical source 0xac (0x14fd51c, table 0x19d9d98) for the touch panel's interrupt pad."
+    "basis": "GPIO controller Input pads read their data latch while it is set (the X-H2S companion START configures pad 0.4 and the peer-ready status depends on it). Pins 0.0 and 0.1 raise INTIDs 116 and 117 (records 1 and 2 of the X-E5 1.12 table at 0x01a62c58); pin 0.4 raises companion NVIC line 27 (X-H2S companion handler 0x18d50). Pin 0.2 raises INTID 102: the GFX100RF 1.14 touch task registers logical source 0xac (0x14fd51c, table 0x19d9d98) for the touch panel's interrupt pad."
   },
   "evidence": [
     {

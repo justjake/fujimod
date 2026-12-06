@@ -33,7 +33,7 @@ pub enum PadModel {
     /// (data at +0) and from a setup program that sets +4 and clears +8 to make a pin an output.
     DataLatch,
     /// The data-latch model, and a read of +0 gives the pad level of every pin whose output
-    /// enable (+4) is clear. The stock level getter (GFX100RF 1.13 0x14711f8 / 0x147127c /
+    /// enable (+4) is clear. The stock level getter (GFX100RF 1.14 0x14711f8 / 0x147127c /
     /// 0x14712c0) reads +0x14 for a pin whose +8 bit is set and +0 for any other pin; the card
     /// detect reader 0x1496f80 goes that way for 11.12 and 9.3, whose +8 bits nothing sets, and
     /// takes a nonzero level as "no card". With +0 answering the latch both slots read a card
@@ -76,14 +76,14 @@ pub struct FocusServo {
     /// interrupt lines are left as the board set them: nothing is published at boot.
     #[serde(default)]
     pub started: bool,
-    /// Bits 1:0 of the motor driver's register 0x1b (GFX100RF 1.13 field table 0x1baf200,
+    /// Bits 1:0 of the motor driver's register 0x1b (GFX100RF 1.14 field table 0x1baf200,
     /// fields 0x27 = bit 1 and 0x28 = bit 0), as last written.
-    /// Bit 0 (0x1660474, from 0x165a330) is taken as the bridge's output enable: the lens module
-    /// sets it, waits, and only then starts the position counter and the servo (0x165a8dc), and
-    /// clears it when it stops or fails (0x165a890). The PWM moves the motor only while it is set.
-    /// Bit 1 (0x16603e4, from 0x165a244) is not an enable of the motor: the module sets it before
+    /// Bit 0 (0x166047c, from 0x165a338) is taken as the bridge's output enable: the lens module
+    /// sets it, waits, and only then starts the position counter and the servo (0x165a8e4), and
+    /// clears it when it stops or fails (0x165a898). The PWM moves the motor only while it is set.
+    /// Bit 1 (0x16603ec, from 0x165a24c) is not an enable of the motor: the module sets it before
     /// its first read of the home sensor and clears it when the home search ends, and it goes on
-    /// moving the motor after that (run rdv1-t1: cleared at the state 7 -> 8 step, the move of
+    /// moving the motor after that (seen in an emulator run: cleared at the state 7 -> 8 step, the move of
     /// state 8 is still expected to finish). It is probably the home sensor's light source; the
     /// model does not use it. Both readings come from those call sites, not from a datasheet.
     #[serde(default)]
@@ -91,10 +91,10 @@ pub struct FocusServo {
     /// The pads that carry the PWM to the bridge. The drive counts only while every one of them
     /// is on its timer function (a nonzero 2-bit field in the port's function words +0xc / +0x10).
     /// The GFX100RF companion takes 2.0 and 2.1 off the timer and holds both high as plain GPIO
-    /// whenever its servo is off (local 0x18ec0(2) -> 0x1d118(pin, 0), 0x1d04c(pin, 1)), and the
+    /// whenever its servo is off (the companion's own code, not located in the 1.14 image), and the
     /// imaging code reprograms the PWM period in that state, which leaves a duty that is not
     /// neutral for the new period. Without this gate that duty moved the lens for a second and
-    /// the lens module's watchdog (0x165ac24) raised a focus error.
+    /// the lens module's watchdog (0x165ac2c) raised a focus error.
     #[serde(default)]
     pub pwm_pins: Vec<(usize, usize)>,
 }

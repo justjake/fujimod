@@ -223,7 +223,7 @@ impl Preview {
                 .as_bool()
                 .ok_or("preview focus_window must be a boolean")?,
         };
-        // GFX100RF 1.13: the optical-black sums of a still frame (`input_buffer::Black`).
+        // GFX100RF 1.14: the optical-black sums of a still frame (`input_buffer::Black`).
         let still_black = match options.get("still_black") {
             None => false,
             Some(value) => value
@@ -248,7 +248,7 @@ impl Preview {
                 raw_movie: false,
             }));
         }
-        // GFX100RF 1.13 (driver 0x2f48bb4 for the destinations, 0x2f48600 and 0x14488d4 for the
+        // GFX100RF 1.14 (driver 0x2f48bb4 for the destinations, 0x2f48600 and 0x14488d4 for the
         // enables; region words read off a traced still frame against the firmware's own
         // description of it): request bit 20 programs +0x448..+0x460 and enables word 0 bits
         // 0..3, bit 21 +0x468 / +0x470 and word 1 bits 1 and 2, bit 22 +0x478 / +0x480 and
