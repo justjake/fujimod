@@ -112,6 +112,13 @@ export function Collection(props: CollectionProps) {
           </div>
         }
       >
+        <Show when={b.place().kind === 'day'}>
+          <div class="dk-day-head">
+            <button type="button" class="k-chip" onClick={() => setCalendar(true)}>
+              ‹ {SAMPLE_MONTH.name}
+            </button>
+          </div>
+        </Show>
         <div class="dk-sort">
           <Scope
             names={SORT_ORDERS.map((o) => o.label)}

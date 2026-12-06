@@ -272,6 +272,19 @@
   margin: 0;
 }
 
+.dk-day-head {
+  display: flex;
+  flex: none;
+  gap: 14px;
+  align-items: center;
+  height: 44px;
+  padding: 0 10px;
+}
+
+.dk-day-head .k-chip {
+  cursor: pointer;
+}
+
 .dk-col-cal [data-day] {
   cursor: pointer;
 }

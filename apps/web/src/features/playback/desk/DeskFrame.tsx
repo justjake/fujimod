@@ -341,6 +341,15 @@ export function DeskFrame(props: DeskFrameProps) {
         {(r) => (
           <div class="dk-part k-room-desk" style={at(r())}>
             <TitleBar title={title()}>
+              <Show when={!props.editing && view() === 'grid' && b.place().kind === 'day'}>
+                <span class="dk-tools">
+                  <Scope
+                    names={[`‹ ${SAMPLE_MONTH.name}`]}
+                    index={-1}
+                    tap={() => setView('calendar')}
+                  />
+                </span>
+              </Show>
               <span class="k-title-note dk-title-note">{note()}</span>
               <span class="dk-tools">
                 <Show when={!props.editing && view() === 'grid'}>

@@ -292,8 +292,9 @@ contents flex to the room it has:
   stacks, Q edits and ESC shows the photo; [ out of a single photo returns to
   the thumbnails.
 - **PHONE stacks the photo over the Collection.** Its CALENDAR tab shows the
-  month in place of the thumbnails; a day with frames opens them, and the
-  tab returns to the month.
+  month in place of the thumbnails; a day with frames opens them, and
+  ‹ NOVEMBER over them or the tab returns to the month. On the desktop
+  ‹ NOVEMBER sits in the title bar.
 - **Places** are ALL, PICKS, RECENT EDITS, the CALENDAR's days and REJECTS,
   then the SD card's folders, each with its count.
 - **Sorting:** newest first, oldest first, file number, or rating. Sorted by
