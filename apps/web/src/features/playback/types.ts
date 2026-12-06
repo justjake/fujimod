@@ -124,10 +124,14 @@ export interface PhotoEditVersion {
   nextNumber?: number;
   developedUrl?: string;
   summary?: Record<string, string>;
+  /** When it last changed, for RECENT EDITS; unset on AS SHOT. */
+  editedAt?: number;
 }
 
 export interface Photo {
   no: number;
+  /** Its folder on the SD card, 100_FUJI unless moved. */
+  folder?: number;
   abs: number;
   scene: SceneKind;
   img?: string | number;

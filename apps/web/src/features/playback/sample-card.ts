@@ -35,7 +35,8 @@ export const sessionHead = (s: Session): string => {
   if (d1 === d2) return `${dayLabel(d1)} · ${hm(s.start)} – ${hm(s.end)}`;
   return `${dayLabel(d1)} ${hm(s.start)} – ${dayLabel(d2)} ${hm(s.end)}`;
 };
-export const fno = (p: Pick<Photo, 'no'>): string => `100-${String(p.no).padStart(4, '0')}`;
+export const fno = (p: Pick<Photo, 'no' | 'folder'>): string =>
+  `${p.folder ?? 100}-${String(p.no).padStart(4, '0')}`;
 export const fmtDur = (s: number): string => `${Math.floor(s / 60)}:${pad2(Math.floor(s % 60))}`;
 export const mb = (list: readonly Photo[]): number =>
   list.reduce((a, p) => a + (p.jpeg ? 13 : 0) + (p.raw ? 24 : 0), 0);

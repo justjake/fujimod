@@ -11,8 +11,8 @@ import { Picture, type Shot } from './picture';
 import { Screen } from '../../../design/kit/screen';
 import type { Rect } from './screen';
 
-/** How much of the stage the whole photo takes. */
-const STAGE = 0.84;
+/** The room the stage keeps around the whole photo for the handles. */
+const HANDLE_ROOM = 14;
 
 type Handle = 'move' | 'nw' | 'ne' | 'se' | 'sw';
 
@@ -39,10 +39,9 @@ export function CropStage(props: {
   /* The whole photo fits the stage, on its side after an odd quarter turn. */
   const s = () => {
     const a = area();
-    return (
-      STAGE *
-      (odd() ? Math.min(a.w / PHOTO_H, a.h / PHOTO_W) : Math.min(a.w / PHOTO_W, a.h / PHOTO_H))
-    );
+    const w = a.w - 2 * HANDLE_ROOM;
+    const h = a.h - 2 * HANDLE_ROOM;
+    return odd() ? Math.min(w / PHOTO_H, h / PHOTO_W) : Math.min(w / PHOTO_W, h / PHOTO_H);
   };
   const frame = () => {
     const c = crop();

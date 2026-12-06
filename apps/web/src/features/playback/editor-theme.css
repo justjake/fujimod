@@ -65,9 +65,3 @@
   justify-content: center;
   min-height: 0;
 }
-
-.pb-large-frame {
-  position: relative;
-  flex: none;
-  overflow: hidden;
-}
