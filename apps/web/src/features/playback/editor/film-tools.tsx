@@ -11,7 +11,6 @@ import {
   MIX,
   NEUTRAL_KNOTS,
   RAIL,
-  SCROLLER,
   US,
   ZONES,
   ZERO_TILT,
