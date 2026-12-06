@@ -449,9 +449,16 @@
         "xt3-fn2-button"
       ],
       "assignable": true,
-      "pushable": false,
+      "pushable": true,
       "default_function": "Drive settings.",
-      "mechanical": false
+      "mechanical": false,
+      "behavior": {
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "FUNCTION2"
+        }
+      }
     },
     "focus_mode_selector": {
       "name": "Focus mode selector",
@@ -1150,7 +1157,7 @@
         "kind": "button",
         "press": {
           "kind": "debug_key",
-          "name": "EVF_LCD"
+          "name": "VIEW"
         }
       }
     }
