@@ -236,12 +236,11 @@ Larger displays compose the camera's screens; they are not a second, reflowed
 design. The window's size class decides how many panes show, and each pane's
 contents flex to the room it has:
 
-| Size class | Panes                                  |
-| ---------- | -------------------------------------- |
-| CAMERA     | One screen, the camera back beneath it |
-| PHONE      | Picture above the Tools                |
-| TABLET     | Collection and Picture; Tools slide in |
-| DESKTOP    | Collection, Picture and Tools at once  |
+| Size class      | Panes                                         |
+| --------------- | --------------------------------------------- |
+| CAMERA          | One screen, the camera back beneath it        |
+| PHONE           | The photo, the legend, the Collection beneath |
+| TABLET, DESKTOP | Places, grid or photo or calendar, inspector  |
 
 - **One model, many views.** The library (frames, versions, picks, ratings,
   protect, crops, sessions, sorting, selection) is one store. Each screen
@@ -259,12 +258,26 @@ contents flex to the room it has:
   over the tools column and leave the picture in view; only on the camera's
   screen, where the column floats over the photo, do they cover the photo
   and push the editor back. EDIT from playback opens it there. The Collection and the panes beside it follow.
-- **TABLET and DESKTOP put the Collection beside the camera's screens.** The Collection
-  pane is the library at desk size; beside it, the same screens as on the
-  camera (single view, versions, the editor), drawn larger. Choosing a frame
-  in the Collection shows it there.
-- **Places** are ALL, PICKS and RECENT EDITS, then the SD card's folders, each
-  with its count.
+- **TABLET and DESKTOP are the concepts' frame** (`concepts/library.webp`,
+  `calendar.webp`, `editor.webp`): a title bar naming the place, its counts and
+  the grid's options (STACKED or FLAT, the sort, N PER ROW, SELECT); the places
+  at the left (PLAYBACK, the SD CARD's folders with its free space, CUSTOM
+  SETTINGS C1 to C7); the grid in the middle, which OK turns into the photo,
+  drawn as on the camera, and CALENDAR into a month of day covers; the
+  inspector at the right (the frame, its stars, histogram, exposure, RECIPE,
+  CAMERA and FILE, and Q · THIS FRAME); and the legend along the foot. Editing,
+  the editor takes the middle and the inspector's room; a desktop keeps the
+  places beside it. The frame scales with the window's width.
+- **The legend is the keys.** Each item names a key and what it does now; a
+  tap on its cap presses it. A desktop shows the keyboard's caps (ENTER, ESC,
+  [ ]), a tablet and a phone the camera's (OK, BACK, R◀ R▶). In the grid:
+  arrows move, OK opens, [ ] change the grid size, , . step the place, A
+  picks, X rejects, F flattens stacks, Q edits and ESC shows the photo; [ out
+  of a single photo returns to the grid. Elsewhere the legend shows the
+  camera's own hints.
+- **PHONE stacks the photo over the Collection**, the legend between them.
+- **Places** are ALL, PICKS, RECENT EDITS, the CALENDAR's days and REJECTS,
+  then the SD card's folders, each with its count.
 - **Sorting:** newest first, oldest first, file number, or rating. Sorted by
   date, frames keep their session headers.
 - **Selection:** a click chooses one frame; Shift extends to a range and

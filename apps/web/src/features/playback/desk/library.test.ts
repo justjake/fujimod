@@ -4,6 +4,7 @@ import { PlaybackEngine } from '../engine';
 import {
   chosenFrames,
   collection,
+  days,
   erase,
   folders,
   moveTo,
@@ -43,6 +44,20 @@ describe('collection', () => {
     const bands = collection(lib, { kind: 'all' }, 'rating');
     expect(bands[0].head).toBe('★★★★★');
     expect(bands.flatMap((b) => b.tiles).every((t) => !t.stack)).toBe(true);
+  });
+
+  it('shows a group frame by frame when flat', () => {
+    const lib = library();
+    const flat = collection(lib, { kind: 'all' }, 'newest', true).flatMap((b) => b.tiles);
+    expect(flat.every((t) => !t.stack)).toBe(true);
+    expect(flat).toHaveLength(lib.live().length);
+  });
+
+  it('holds a day and the rejects', () => {
+    const lib = library();
+    const [{ day, photos }] = days(lib);
+    expect(placeCount(lib, { kind: 'day', day })).toBe(photos.length);
+    expect(placeCount(lib, { kind: 'rejects' })).toBe(lib.live().filter((p) => p.rejected).length);
   });
 
   it('PICKS holds the picked frames', () => {

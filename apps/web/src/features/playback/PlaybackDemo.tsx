@@ -15,7 +15,8 @@ import { ThemedScreen } from '../../design/kit/theme';
 import { sheetPushesBack, type Rect } from './editor/screen';
 import { EditorSheets, sheetOpen } from './editor/sheets';
 import { Collection } from './desk/Collection';
-import { KeyBar } from './desk/KeyBar';
+import { DeskFrame } from './desk/DeskFrame';
+import { Legend, hintItems } from './desk/Legend';
 import { deskLayout, deviceWindow, paneScreen, type Device } from './desk/layout';
 import './desk/desk.css';
 import {
@@ -57,6 +58,7 @@ import {
 import { CameraBack, type Binding } from '../../design/camera-back';
 import type { ControlNode } from '@fujimod/emulator-ui/ui/layout';
 import { PlaybackEngine } from './engine';
+import { fno } from './sample-card';
 import { followTour, hintSlotKey, TOUR_STEPS, type TourStepId } from './tour';
 import {
   CUSTOM_SLOTS,
@@ -333,6 +335,9 @@ export function PlaybackDemo() {
   let editorToastTimer: ReturnType<typeof setTimeout> | undefined;
   let customSlotRecipes: Partial<Record<CustomSlot, SavedRecipe>> = {};
   let latestEditor: UnifiedState | null = null;
+  /** A tablet or desktop window's own keys (its grid and calendar), ahead of
+   * playback's. */
+  let deskKeys: ((k: KeyCode) => boolean) | null = null;
   let latestAux: EditorAuxState = { ...DEFAULT_EDITOR_AUX };
 
   const flashEditorToast = (msg: string, ms = 2200) => {
@@ -784,7 +789,7 @@ export function PlaybackDemo() {
     {
       onOpenEditor: openEditorFromRequest,
       onKeyIntercept: (k) => {
-        if (!latestEditor) return false;
+        if (!latestEditor) return deskKeys?.(k) ?? false;
         pressKey(k, true);
         return true;
       },
@@ -905,6 +910,36 @@ export function PlaybackDemo() {
   };
   /** Bumped whenever the library changes, for the Collection. */
   const [libraryTick, setLibraryTick] = createSignal(0);
+  const libraryChanged = () => {
+    engine.changed();
+    setLibraryTick(libraryTick() + 1);
+  };
+  const editPhoto = (p: Photo) => {
+    engine.focusPhoto(p);
+    engine.openEditorForCurrent();
+  };
+  /** The frame being converted, for a window's title bar. */
+  const editorTitle = () => {
+    snap();
+    const p = engine.st.photo;
+    if (!p) return '';
+    return `${fno(p)} · DSCF${String(p.no).padStart(4, '0')}.${p.raw ? 'RAF' : 'JPG'} · ${p.ss} ${p.f} ${p.iso}`;
+  };
+  /** Playback's single view, drawn larger in a pane of a window. */
+  const photoPane = (r: Rect) => {
+    const fit = () => Math.min(r.w / 720, r.h / 480);
+    return (
+      <div class="pb-desk-pane picture" style={place(r)}>
+        <div
+          class={screenClass()}
+          ref={(el) => requestAnimationFrame(() => engine.mount(el))}
+          role="img"
+          aria-label="Camera screen"
+          style={`${themeDeclarations(snap().options.theme, THEMES[snap().options.theme].accent, GLASS_DEFAULT)} left: ${(r.w - 720 * fit()) / 2}px; top: ${(r.h - 480 * fit()) / 2}px; transform: scale(${fit()});`}
+        />
+      </div>
+    );
+  };
   /* Playback's screens move into a device's window and back to the
      camera's screen. */
   let deskShown = false;
@@ -1109,6 +1144,7 @@ export function PlaybackDemo() {
     if (!fromTour && tourPlaying()) stopTourPlayback();
     if (withPulse) pulseButton(k);
     const ed = latestEditor;
+    if (!ed && deskKeys?.(k)) return;
     if (ed) {
       const prevCombined = snap();
       const res = dispatchEditorKey(ed, k, latestAux);
@@ -1784,54 +1820,76 @@ export function PlaybackDemo() {
                     transform: `scale(${k().fit})`,
                   }}
                 >
-                  <Show when={k().layout.collection}>
-                    {(r) => (
-                      <div class="pb-desk-pane collection" style={place(r())}>
-                        <div
-                          class="pb-desk-scaled"
-                          style={{ transform: `scale(${k().layout.scale})` }}
-                        >
+                  <Show
+                    when={!k().layout.stacked}
+                    fallback={
+                      <>
+                        <Show when={k().layout.center}>{(r) => photoPane(r())}</Show>
+                        <Show when={k().layout.collection}>
+                          {(r) => (
+                            <div class="pb-desk-pane collection" style={place(r())}>
+                              <div
+                                class="pb-desk-scaled"
+                                style={{ transform: `scale(${k().layout.scale})` }}
+                              >
+                                <ThemedScreen
+                                  theme={EDITOR_THEMES[snap().options.theme]}
+                                  accent={SWATCHES[DEFAULT_ACCENTS.play]}
+                                  size={paneScreen(r(), k().layout.scale)}
+                                >
+                                  <Collection
+                                    lib={engine}
+                                    tick={() => (snap(), libraryTick())}
+                                    focused={() => (libraryTick(), snap(), engine.st.photo)}
+                                    size={paneScreen(r(), k().layout.scale)}
+                                    show={(p) => engine.focusPhoto(p)}
+                                    edit={editPhoto}
+                                    changed={libraryChanged}
+                                    toast={(text) => engine.toast(text, 2200)}
+                                  />
+                                </ThemedScreen>
+                              </div>
+                            </div>
+                          )}
+                        </Show>
+                        <div class="pb-desk-pane" style={place(k().layout.legend)}>
                           <ThemedScreen
                             theme={EDITOR_THEMES[snap().options.theme]}
                             accent={SWATCHES[DEFAULT_ACCENTS.play]}
-                            size={paneScreen(r(), k().layout.scale)}
+                            size={{ w: k().layout.legend.w, h: k().layout.legend.h }}
                           >
-                            <Collection
-                              lib={engine}
-                              tick={() => (snap(), libraryTick())}
-                              focused={() => (libraryTick(), snap(), engine.st.photo)}
-                              size={paneScreen(r(), k().layout.scale)}
-                              show={(p) => engine.focusPhoto(p)}
-                              edit={(p) => {
-                                engine.focusPhoto(p);
-                                engine.openEditorForCurrent();
-                              }}
-                              changed={() => {
-                                engine.changed();
-                                setLibraryTick(libraryTick() + 1);
-                              }}
-                              toast={(text) => engine.toast(text, 2200)}
-                            />
+                            <div class="dk-foot">
+                              <Legend
+                                items={hintItems(snap().hints)}
+                                keyboard={false}
+                                press={(key) => pressKey(key, true)}
+                              />
+                            </div>
                           </ThemedScreen>
                         </div>
-                      </div>
-                    )}
-                  </Show>
-                  <Show when={k().layout.picture}>
-                    {(r) => {
-                      const fit = () => Math.min(r().w / 720, r().h / 480);
-                      return (
-                        <div class="pb-desk-pane picture" style={place(r())}>
-                          <div
-                            class={screenClass()}
-                            ref={(el) => requestAnimationFrame(() => engine.mount(el))}
-                            role="img"
-                            aria-label="Camera screen"
-                            style={`${themeDeclarations(snap().options.theme, THEMES[snap().options.theme].accent, GLASS_DEFAULT)} left: ${(r().w - 720 * fit()) / 2}px; top: ${(r().h - 480 * fit()) / 2}px; transform: scale(${fit()});`}
-                          />
-                        </div>
-                      );
-                    }}
+                      </>
+                    }
+                  >
+                    <ThemedScreen
+                      theme={EDITOR_THEMES[snap().options.theme]}
+                      accent={SWATCHES[DEFAULT_ACCENTS.play]}
+                      size={k().size}
+                    >
+                      <DeskFrame
+                        engine={engine}
+                        tick={() => (snap(), libraryTick())}
+                        layout={k().layout}
+                        keyboard={display() === 'desktop'}
+                        hints={() => snap().hints}
+                        editing={Boolean(editorState())}
+                        editorTitle={editorTitle()}
+                        photo={photoPane}
+                        press={(key) => pressKey(key, true)}
+                        keys={(handler) => (deskKeys = handler)}
+                        changed={libraryChanged}
+                        edit={editPhoto}
+                      />
+                    </ThemedScreen>
                   </Show>
                   <Show when={k().layout.editor}>
                     {(r) => (
@@ -1840,9 +1898,6 @@ export function PlaybackDemo() {
                       </div>
                     )}
                   </Show>
-                  <div class="pb-desk-pane" style={place(k().layout.keys)}>
-                    <KeyBar press={(key) => pressKey(key, true)} />
-                  </div>
                 </div>
               </div>
             </div>

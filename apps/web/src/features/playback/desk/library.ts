@@ -2,7 +2,7 @@
    it shows and what its bar does to the chosen frames. Read from the
    playback engine's photos and sessions; the actions change those photos
    and the engine redraws. */
-import { sessionHead } from '../sample-card';
+import { dayLabel, dayOf, sessionHead } from '../sample-card';
 import type { Photo, PhotoGroup, Session } from '../types';
 
 /** What the Collection reads from the library. */
@@ -17,6 +17,8 @@ export type Place =
   | { kind: 'all' }
   | { kind: 'picks' }
   | { kind: 'recent' }
+  | { kind: 'rejects' }
+  | { kind: 'day'; day: number }
   | { kind: 'folder'; folder: number };
 
 export type SortOrder = 'newest' | 'oldest' | 'number' | 'rating';
@@ -84,18 +86,27 @@ export function recentEdits(lib: Library): Tile[] {
   }));
 }
 
-const inPlace = (place: Place) => (p: Photo) =>
-  place.kind === 'picks' ? p.picked : place.kind === 'folder' ? folderOf(p) === place.folder : true;
+const inPlace = (place: Place) => (p: Photo) => {
+  if (place.kind === 'picks') return p.picked;
+  if (place.kind === 'rejects') return p.rejected;
+  if (place.kind === 'folder') return folderOf(p) === place.folder;
+  if (place.kind === 'day') return dayOf(p.abs) === place.day;
+  return true;
+};
+
+/** Whether a place stacks a group's frames: not where frames are chosen
+ * one by one. */
+const stacks = (place: Place) => place.kind !== 'picks' && place.kind !== 'rejects';
 
 /** A session's tiles in a place: a group the library stacks shows as one
  * stack of its frames there. */
-function sessionTiles(lib: Library, s: Session, place: Place): Tile[] {
+function sessionTiles(lib: Library, s: Session, place: Place, flat: boolean): Tile[] {
   const keep = inPlace(place);
   const tiles: Tile[] = [];
   const stacked = new Set<PhotoGroup>();
   for (const p of s.photos) {
     if (!keep(p)) continue;
-    const g = place.kind !== 'picks' && p.group && lib.gOn(p.group) ? p.group : null;
+    const g = !flat && stacks(place) && p.group && lib.gOn(p.group) ? p.group : null;
     if (!g) {
       tiles.push(photoTile(p));
       continue;
@@ -112,10 +123,11 @@ function sessionTiles(lib: Library, s: Session, place: Place): Tile[] {
 
 const RATING_HEADS = ['NO RATING', '★', '★★', '★★★', '★★★★', '★★★★★'];
 
-/** The place's tiles in the order chosen, under their headers. */
-export function collection(lib: Library, place: Place, order: SortOrder): Band[] {
+/** The place's tiles in the order chosen, under their headers; `flat`
+ * shows a group's frames one by one. */
+export function collection(lib: Library, place: Place, order: SortOrder, flat = false): Band[] {
   if (place.kind === 'recent') return [{ head: null, tiles: recentEdits(lib) }];
-  const sessions = lib.M.map((s) => ({ s, tiles: sessionTiles(lib, s, place) })).filter(
+  const sessions = lib.M.map((s) => ({ s, tiles: sessionTiles(lib, s, place, flat) })).filter(
     (b) => b.tiles.length > 0,
   );
   if (order === 'oldest') return sessions.map(({ s, tiles }) => ({ head: sessionHead(s), tiles }));
@@ -146,11 +158,22 @@ export function placeLabel(place: Place): string {
   if (place.kind === 'all') return 'ALL';
   if (place.kind === 'picks') return 'PICKS';
   if (place.kind === 'recent') return 'RECENT EDITS';
+  if (place.kind === 'rejects') return 'REJECTS';
+  if (place.kind === 'day') return dayLabel(place.day);
   return folderName(place.folder);
 }
 
-export const samePlace = (a: Place, b: Place): boolean =>
-  a.kind === b.kind && (a.kind !== 'folder' || (b.kind === 'folder' && a.folder === b.folder));
+export const samePlace = (a: Place, b: Place): boolean => JSON.stringify(a) === JSON.stringify(b);
+
+/** The days that have frames, each with its frames, oldest first. */
+export function days(lib: Library): { day: number; photos: Photo[] }[] {
+  const by = new Map<number, Photo[]>();
+  for (const p of lib.live()) {
+    const d = dayOf(p.abs);
+    by.set(d, [...(by.get(d) ?? []), p]);
+  }
+  return [...by].sort((a, b) => a[0] - b[0]).map(([day, photos]) => ({ day, photos }));
+}
 
 /* ---------- selection ---------- */
 
