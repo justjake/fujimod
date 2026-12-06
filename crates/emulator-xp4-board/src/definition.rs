@@ -371,6 +371,9 @@ pub struct Definition {
     /// The filter engine with the XP4 driver's register contract, when declared.
     #[serde(default)]
     pub filter_engine: Option<FilterEngine>,
+    /// The optional two-region motion comparison engine.
+    #[serde(default)]
+    pub motion_compare: Option<MotionCompare>,
     /// Arm PL011 UARTs with nothing attached, when declared.
     #[serde(default)]
     pub pl011_uarts: Vec<Pl011Uart>,
@@ -628,6 +631,16 @@ pub struct FaceDetector {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FilterEngine {
+    pub base: u64,
+    pub memory_types: u64,
+    pub irq: u32,
+    pub run_ticks: u64,
+}
+
+/// Motion comparison register page and DMA memory type words.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MotionCompare {
     pub base: u64,
     pub memory_types: u64,
     pub irq: u32,
