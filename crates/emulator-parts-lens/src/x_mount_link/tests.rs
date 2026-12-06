@@ -12,6 +12,7 @@ fn configuration() -> Configuration {
         read_catalogs: vec![],
         fixed_replies: vec![],
         operation_families: vec![],
+        focus: None,
     }
 }
 fn frame(byte: u8) -> Frame {
@@ -630,4 +631,138 @@ fn declared_fixed_replies_answer_their_family_for_any_payload_and_nothing_else()
         payload: 1,
     });
     assert!(Link::new(duplicate).is_err());
+}
+
+/// One request and its reply: header, acknowledgment, the reply header, its acknowledgment.
+fn exchange(link: &mut Link, family: u16, payload: u16, counter: u16, time: &mut u64) -> u16 {
+    assert_eq!(
+        word(link, Packet::encode(payload, family, false).0, time),
+        0
+    );
+    assert_eq!(
+        word(link, Packet::encode(0x0810 | counter << 8, 0, true).0, time),
+        Packet::encode(0x0800, family, true).0
+    );
+    let reply = Packet(word(link, 0, time));
+    assert_eq!(reply.family(), family);
+    assert_eq!(
+        word(link, Packet::encode(0x0800, family, true).0, time),
+        Packet::encode(0x0800 | counter << 8, 0, true).0
+    );
+    reply.payload()
+}
+
+#[test]
+fn a_focus_drive_moves_to_its_clamped_target_over_board_time_from_the_sync() {
+    let mut config = configuration();
+    config.focus = Some(FocusDrive {
+        position: -9,
+        limits: [-28, 782],
+        ticks_per_unit: 1000,
+    });
+    let mut link = Link::new(config.clone()).unwrap();
+    let mut time = 0;
+    let mut counter = 0;
+    let mut send = |link: &mut Link, family, payload, time: &mut u64| {
+        let reply = exchange(link, family, payload, counter & 7, time);
+        counter += 1;
+        reply
+    };
+    assert_eq!(
+        send(&mut link, FOCUS_POSITION, 0x0110, &mut time) as i16,
+        -9
+    );
+    assert_eq!(send(&mut link, FOCUS_SPEED, 0x7fff, &mut time), 0x7fff);
+    assert_eq!(send(&mut link, FOCUS_FLAGS, 0, &mut time), 0);
+    assert_eq!(send(&mut link, FOCUS_TARGET, 91, &mut time), 91);
+    // The target waits for the sync.
+    assert_eq!(link.focus_end(), None);
+    assert_eq!(
+        send(&mut link, FOCUS_POSITION, 0x0110, &mut time) as i16,
+        -9
+    );
+    assert_eq!(link.operations(), 0);
+    send(&mut link, SYNC, 0, &mut time);
+    assert_eq!(link.operations(), 1);
+    let end = link.focus_end().unwrap();
+    assert!(end > time && end - time <= 100 * 1000);
+    let moving = send(&mut link, FOCUS_POSITION, 0x0110, &mut time) as i16;
+    assert!((-9..91).contains(&moving), "{moving}");
+    // A checkpoint keeps the move.
+    let saved = link.save();
+    let mut restored = Link::new(config).unwrap();
+    restored.restore(&saved).unwrap();
+    assert_eq!(restored.focus_end(), Some(end));
+    time = end;
+    assert_eq!(
+        send(&mut link, FOCUS_POSITION, 0x0110, &mut time) as i16,
+        91
+    );
+    // A target past the near end stops there.
+    send(&mut link, FOCUS_TARGET, 2000, &mut time);
+    send(&mut link, SYNC, 0, &mut time);
+    time = link.focus_end().unwrap();
+    assert_eq!(
+        send(&mut link, FOCUS_POSITION, 0x0110, &mut time) as i16,
+        782
+    );
+}
+
+#[test]
+fn a_focus_drive_refuses_bad_limits_and_fixed_replies_for_its_families() {
+    let drive = FocusDrive {
+        position: 0,
+        limits: [-28, 782],
+        ticks_per_unit: 1,
+    };
+    for (drive, replies) in [
+        (
+            FocusDrive {
+                position: 900,
+                ..drive
+            },
+            vec![],
+        ),
+        (
+            FocusDrive {
+                limits: [10, -10],
+                ..drive
+            },
+            vec![],
+        ),
+        (
+            FocusDrive {
+                ticks_per_unit: 0,
+                ..drive
+            },
+            vec![],
+        ),
+        (
+            drive,
+            vec![FixedReply {
+                family: FOCUS_POSITION,
+                payload: 0,
+            }],
+        ),
+    ] {
+        let mut config = configuration();
+        config.focus = Some(drive);
+        config.fixed_replies = replies;
+        assert!(Link::new(config).is_err());
+    }
+}
+
+#[test]
+fn without_a_focus_drive_focus_requests_refuse() {
+    let mut link = Link::new(configuration()).unwrap();
+    let mut time = 0;
+    assert!(
+        transfer(
+            &mut link,
+            &Packet::encode(0x0110, FOCUS_POSITION, false).bytes(),
+            &mut time
+        )
+        .unwrap_err()
+        .contains("request is unmodeled")
+    );
 }

@@ -291,6 +291,9 @@ pub struct Request {
     pub picture_focus: Option<fujimod_emulator_session::SceneFocus>,
     /// A virtual access point attached to the run's MT5931 endpoint.
     pub access_point: Option<serde_json::Map<String, serde_json::Value>>,
+    /// The lens on an EXR II body's X-mount connector, as its attached-lens
+    /// device input. `None`: an empty mount.
+    pub lens: Option<serde_json::Value>,
     /// Internal flash and SD card kept from an earlier open, for a power-on.
     pub kept: KeptMedia,
 }
@@ -326,6 +329,7 @@ impl Request {
             picture_ev: None,
             picture_focus: None,
             access_point: None,
+            lens: None,
             kept: KeptMedia::default(),
         }
     }
@@ -663,6 +667,11 @@ pub fn plan(library: &Library, request: &Request) -> Result<Plan, OpenError> {
     if request.access_point.is_some() && path != StartupPath::Exr2 {
         return Err(refuse(format!(
             "a virtual MT5931 access point is unavailable for {processor}"
+        )));
+    }
+    if request.lens.is_some() && path != StartupPath::Exr2 {
+        return Err(refuse(format!(
+            "a lens description is not modeled for {processor} yet"
         )));
     }
     if request.scene.is_some() && path == StartupPath::Application {
@@ -1006,6 +1015,7 @@ pub(crate) fn construct(
             clock_seconds_2000: request.clock_seconds_2000,
             scene: request.scene.clone(),
             access_point: request.access_point.clone().map(serde_json::Value::Object),
+            lens: request.lens.clone(),
         },
     )
     .map_err(refuse)?;

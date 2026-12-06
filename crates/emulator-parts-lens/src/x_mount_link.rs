@@ -6,7 +6,9 @@
 //! family answers every request with its declared payload and has no effect.
 //! A declared operation family is counted when the next sync latches it, so the
 //! powered part can report the operation on its ready output; the operation
-//! itself is not modeled. Unknown commands refuse. GPIO/power behavior, optical stabilization and
+//! itself is not modeled. A lens with a declared focus drive also answers focus position
+//! reads (0x21) and moves to the absolute target of a focus drive (0x54 speed, 0x55 flags,
+//! 0x56 target) over board time from the sync that starts it. Unknown commands refuse. GPIO/power behavior, optical stabilization and
 //! boot qualification are outside this part.
 use fujimod_emulator_parts_io::serial::{Frame, Wire};
 use serde::{Deserialize, Serialize};
@@ -23,6 +25,10 @@ const DETAIL_STATUS: u16 = 0x26;
 const READ_CATALOG: u16 = 0xc0;
 const CATALOG_BLOCK_BYTES: usize = 2048;
 const CONTROL20: u16 = 0x80;
+const FOCUS_POSITION: u16 = 0x21;
+const FOCUS_SPEED: u16 = 0x54;
+const FOCUS_FLAGS: u16 = 0x55;
+const FOCUS_TARGET: u16 = 0x56;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Packet(pub(crate) u32);
@@ -84,6 +90,36 @@ impl ReadCatalog {
         ((self.attributes as u16) << 11) | (self.data.len() / CATALOG_BLOCK_BYTES) as u16
     }
 }
+/// A lens focus drive: where focus starts, how far it travels and how fast.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct FocusDrive {
+    /// Focus position at power-up, in the lens's position units.
+    pub position: i16,
+    /// Travel limits; a target beyond them stops at the limit.
+    pub limits: [i16; 2],
+    /// Board ticks to travel one position unit, whatever speed the body requests.
+    pub ticks_per_unit: u64,
+}
+/// A focus move under way or ended.
+#[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct FocusMove {
+    from: i16,
+    to: i16,
+    start: u64,
+    end: u64,
+}
+impl FocusMove {
+    fn position(&self, now: u64) -> i16 {
+        if now >= self.end {
+            return self.to;
+        }
+        let elapsed = now.saturating_sub(self.start) as i64;
+        let span = (self.end - self.start) as i64;
+        (self.from as i64 + (self.to as i64 - self.from as i64) * elapsed / span) as i16
+    }
+}
 /// A request family answered with one declared payload, whatever the request's payload.
 /// It stands in for a command whose effect and reply are not modeled.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -121,6 +157,9 @@ pub struct Configuration {
     /// Fixed-reply families whose request starts a lens operation at the next sync.
     #[serde(default)]
     pub operation_families: Vec<u16>,
+    /// The lens's focus drive, when it answers focus requests.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focus: Option<FocusDrive>,
 }
 impl Configuration {
     fn fixed_reply(&self, family: u16) -> Option<u16> {
@@ -170,6 +209,12 @@ struct State {
     /// Operations started since power-up.
     #[serde(default)]
     operations: u64,
+    /// A focus target waiting for the sync that starts its move.
+    #[serde(default)]
+    staged_focus: Option<i16>,
+    /// The last focus move.
+    #[serde(default)]
+    focus: Option<FocusMove>,
 }
 
 pub struct Link {
@@ -215,6 +260,19 @@ impl Link {
                 return Err("invalid X-mount fixed reply family".into());
             }
         }
+        if let Some(focus) = configuration.focus
+            && (focus.limits[0] > focus.limits[1]
+                || !(focus.limits[0]..=focus.limits[1]).contains(&focus.position)
+                || focus.ticks_per_unit == 0
+                || configuration.fixed_replies.iter().any(|reply| {
+                    matches!(
+                        reply.family,
+                        FOCUS_POSITION | FOCUS_SPEED | FOCUS_FLAGS | FOCUS_TARGET
+                    )
+                }))
+        {
+            return Err("invalid X-mount focus drive".into());
+        }
         for (index, family) in configuration.operation_families.iter().enumerate() {
             if configuration.fixed_reply(*family).is_none()
                 || configuration.operation_families[..index].contains(family)
@@ -231,6 +289,17 @@ impl Link {
     pub fn operations(&self) -> u64 {
         self.state.operations
     }
+    /// When the last focus move ends, if one was started.
+    pub fn focus_end(&self) -> Option<u64> {
+        self.state.focus.map(|motion| motion.end)
+    }
+    fn focus_position(&self, now: u64) -> Option<i16> {
+        let drive = self.configuration.focus?;
+        Some(match self.state.focus {
+            Some(motion) => motion.position(now),
+            None => drive.position,
+        })
+    }
     /// Explicit external reset; serial-controller FIFO reset is a separate wire.
     pub fn reset(&mut self) {
         self.state = State::default();
@@ -244,11 +313,15 @@ impl Link {
         }
         Ok(())
     }
-    fn response(&self, packet: Packet) -> Result<Option<u16>, String> {
+    fn response(&self, packet: Packet, now: u64) -> Result<Option<u16>, String> {
         if packet.ack() {
             return Err("X-mount expected a normal header".into());
         }
+        let focus = self.configuration.focus.is_some();
         match (packet.family(), packet.payload()) {
+            (FOCUS_POSITION, _) if focus => Ok(self.focus_position(now).map(|p| p as u16)),
+            // Speed, flags and target are echoed; the X-E2S reply is not decoded.
+            (FOCUS_SPEED | FOCUS_FLAGS | FOCUS_TARGET, payload) if focus => Ok(Some(payload)),
             (0, 0) => Ok(None),
             (SYNC, 0) | (IDENTIFICATION, 0) => Ok(Some(0)),
             (STATUS, 0) => Ok(Some(self.configuration.status)),
@@ -287,8 +360,10 @@ impl Link {
                     .iter()
                     .any(|c| c.selector == selector && c.word() == message.packet.payload());
         }
+        let focus = self.configuration.focus.is_some();
         match (message.packet.family(), message.packet.payload()) {
             (0, 0) | (SYNC, 0) | (IDENTIFICATION, 0) => true,
+            (FOCUS_POSITION | FOCUS_SPEED | FOCUS_FLAGS | FOCUS_TARGET, _) if focus => true,
             (PARAMETERS, payload) => payload == self.configuration.parameters,
             (STATUS, payload) => payload == self.configuration.status,
             (APERTURE_RING, payload) => payload == self.configuration.aperture_ring,
@@ -298,7 +373,7 @@ impl Link {
             (family, payload) => self.configuration.fixed_reply(family) == Some(payload),
         }
     }
-    fn deliver(&mut self, packet: Packet, ack: Packet) -> Result<(), String> {
+    fn deliver(&mut self, packet: Packet, ack: Packet, now: u64) -> Result<(), String> {
         if packet.0 == 0 {
             return Ok(());
         }
@@ -307,7 +382,7 @@ impl Link {
         if (ack.payload() >> 8) & 7 != self.state.receive_counter as u16 {
             return Err("X-mount acknowledgment has an unexpected message counter".into());
         }
-        if let Some(payload) = self.response(packet)? {
+        if let Some(payload) = self.response(packet, now)? {
             self.state.replies.push_back(Message {
                 packet: Packet::encode(payload, packet.family(), false),
                 sequence: self.state.transmit_counter,
@@ -328,6 +403,29 @@ impl Link {
                         .checked_add(1)
                         .ok_or("X-mount operation counter overflow")?;
                 }
+                if let (Some(to), Some(drive), Some(from)) = (
+                    self.state.staged_focus.take(),
+                    self.configuration.focus,
+                    self.focus_position(now),
+                ) {
+                    let travel = (to as i64 - from as i64).unsigned_abs();
+                    let end = travel
+                        .checked_mul(drive.ticks_per_unit)
+                        .and_then(|ticks| ticks.checked_add(now))
+                        .ok_or("X-mount focus move clock overflow")?;
+                    self.state.focus = Some(FocusMove {
+                        from,
+                        to,
+                        start: now,
+                        end,
+                    });
+                }
+            }
+            FOCUS_TARGET if self.configuration.focus.is_some() => {
+                let drive = self.configuration.focus.unwrap();
+                let target = packet.payload() as i16;
+                self.state.staged_focus = Some(target.clamp(drive.limits[0], drive.limits[1]));
+                self.state.staged_operation = true;
             }
             family if self.configuration.operation_families.contains(&family) => {
                 self.state.staged_operation = true;
@@ -385,7 +483,7 @@ impl Link {
                 self.state.input.push(frame.word as u8);
                 if self.state.input.len() == 4 {
                     let packet = Packet::decode(self.state.input.as_slice().try_into().unwrap())?;
-                    self.response(packet)?;
+                    self.response(packet, now)?;
                     self.state.phase = Phase::Acknowledgment {
                         received: packet,
                         sent,
@@ -408,7 +506,7 @@ impl Link {
                     if !ack.ack() || ack.family() != sent.packet.family() {
                         return Err("X-mount acknowledgment has no matching sent header".into());
                     }
-                    self.deliver(received, ack)?;
+                    self.deliver(received, ack, now)?;
                     self.state.input.clear();
                     let source = if sent.packet.family() == IDENTIFICATION {
                         Some(BulkSource::Identification)
@@ -504,7 +602,9 @@ impl Link {
                 if candidate.input.len() > 3
                     || candidate.outgoing.is_some()
                     || Packet::decode(received.bytes()).is_err()
-                    || self.response(received).is_err()
+                    || self
+                        .response(received, candidate.last_tick.unwrap_or(0))
+                        .is_err()
                     || !self.valid_message(sent)
                 {
                     return Err("invalid X-mount partial acknowledgment".into());

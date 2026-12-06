@@ -343,11 +343,13 @@ impl Wire for Port {
             && let Some(ticks) = unit.timing.operation_ticks
             && unit.state.phase != Phase::Ready
         {
-            // The operation holds ready low from the sync frame that started it. During the
-            // startup busy period the output is already low and stays so until both end.
+            // The operation holds ready low from the sync frame that started it, and a focus
+            // move until it ends. During the startup busy period the output is already low
+            // and stays so until both end.
             let end = now
                 .checked_add(ticks)
-                .ok_or("X-mount lens operation clock overflow")?;
+                .ok_or("X-mount lens operation clock overflow")?
+                .max(unit.link.focus_end().unwrap_or(0));
             let until = match unit.state.phase {
                 Phase::Busy { until } => until.max(end),
                 _ => end,

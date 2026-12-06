@@ -143,8 +143,81 @@ pub fn request(camera: &CameraDescription, base: &Path) -> Result<Request, Strin
             .transpose()?
             .flatten(),
         access_point: camera.access_point.clone(),
+        lens: camera
+            .lens
+            .as_deref()
+            .map(|file| lens(&base.join(file)))
+            .transpose()?,
         kept: Default::default(),
     })
+}
+
+/// A lens description file: the lens's link inputs with its identification
+/// record and catalogs in binary files beside it, and its ready-line timing.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LensFile {
+    /// The 128-byte identification record.
+    identification: String,
+    #[serde(default)]
+    catalogs: Vec<LensCatalog>,
+    /// The rest of the lens's link configuration.
+    link: serde_json::Map<String, serde_json::Value>,
+    startup_ticks: u64,
+    #[serde(default)]
+    busy_ticks: Option<u64>,
+    #[serde(default)]
+    operation_ticks: Option<u64>,
+}
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LensCatalog {
+    selector: u8,
+    attributes: u8,
+    data: String,
+}
+
+/// The attached-lens device input a lens description file declares.
+fn lens(file: &Path) -> Result<serde_json::Value, String> {
+    let text = std::fs::read_to_string(file)
+        .map_err(|error| format!("lens {}: {error}", file.display()))?;
+    let lens: LensFile =
+        serde_json::from_str(&text).map_err(|error| format!("lens {}: {error}", file.display()))?;
+    let directory = file.parent().unwrap_or(Path::new("."));
+    let bytes = |name: &str| {
+        let path = directory.join(name);
+        std::fs::read(&path).map_err(|error| format!("lens {}: {error}", path.display()))
+    };
+    let mut configuration = lens.link;
+    for key in ["identification", "read_catalogs"] {
+        if configuration.contains_key(key) {
+            return Err(format!(
+                "lens {}: link declares {key} inline",
+                file.display()
+            ));
+        }
+    }
+    configuration.insert("identification".into(), bytes(&lens.identification)?.into());
+    configuration.insert(
+        "read_catalogs".into(),
+        lens.catalogs
+            .iter()
+            .map(|catalog| {
+                Ok(serde_json::json!({
+                    "selector": catalog.selector,
+                    "attributes": catalog.attributes,
+                    "data": bytes(&catalog.data)?,
+                }))
+            })
+            .collect::<Result<Vec<_>, String>>()?
+            .into(),
+    );
+    Ok(serde_json::json!({
+        "configuration": configuration,
+        "startup_ticks": lens.startup_ticks,
+        "busy_ticks": lens.busy_ticks,
+        "operation_ticks": lens.operation_ticks,
+    }))
 }
 
 /// A picture's focus position: `N` lens units or `N%` of the travel, or `none` for a

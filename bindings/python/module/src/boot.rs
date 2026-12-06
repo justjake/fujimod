@@ -199,6 +199,7 @@ impl Boot for CatalogBoot {
             camera: inputs.camera.map(boot::CameraSections::Directory),
             access_point,
             phone,
+            lens: None,
             capability_reply,
             sd_card_transfer_ticks: None,
             card_layout: None,

@@ -378,6 +378,10 @@ fn identity(request: &Request, plan: &Plan) -> Result<String, OpenError> {
         part(b"clock");
         part(&seconds.to_le_bytes());
     }
+    if let Some(lens) = &request.lens {
+        part(b"lens");
+        part(&Sha256::digest(lens.to_string().as_bytes()));
+    }
     if let Some(scene) = &request.scene {
         part(b"scene");
         let bytes = std::fs::read(scene).map_err(|failure| {

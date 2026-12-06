@@ -1,4 +1,5 @@
 //! Declared X-mount power/reset, serial pads and ready interrupt connection. The reset pad is optional.
+//! The lens is optional: an empty mount drives no pad and refuses every serial frame.
 //!
 //! Pad mux/direction/enable registers and interrupt sense registers are the
 //! only control inputs. Startup duration and electrical interpretation remain
@@ -10,6 +11,7 @@ use fujimod_emulator_devices::{
     checkpoint::Checkpoint,
     parts::pins::{Pin, Pins},
 };
+use fujimod_emulator_parts_io::serial::{Unconnected, Wire};
 use fujimod_emulator_parts_lens::{x_mount_lens, x_mount_link};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -52,6 +54,16 @@ pub struct Options {
     pub clock: Pad,
     pub transmit: Pad,
     pub receive: Pad,
+    /// Levels a mounted lens presents on body pads other than ready, whether or not it is
+    /// powered. An empty mount leaves them to the body.
+    #[serde(default)]
+    pub contacts: Vec<Contact>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Contact {
+    pub pin: Pin,
+    pub high: bool,
 }
 impl Options {
     fn validate(&self) -> Result<(), String> {
@@ -72,6 +84,16 @@ impl Options {
             pad.validate(input)?;
             if pads[..i].iter().any(|(other, _)| other.pin == pad.pin) {
                 return Err("X-mount connector requires distinct physical pads".into());
+            }
+        }
+        for (i, contact) in self.contacts.iter().enumerate() {
+            contact.pin.validate()?;
+            if contact.pin == self.ready.pin
+                || self.contacts[..i]
+                    .iter()
+                    .any(|other| other.pin == contact.pin)
+            {
+                return Err("X-mount contacts require distinct pads other than ready".into());
             }
         }
         if self.ready_line >= 128 {
@@ -109,15 +131,14 @@ pub struct XMountLens {
     options: Options,
     gpio: gpio::Pads,
     controllers: Vec<(usize, irq::Inputs)>,
-    port: x_mount_lens::Port,
+    port: Option<x_mount_lens::Port>,
     transport: serial_dma::Transport,
     state: State,
 }
 impl XMountLens {
     pub fn new(
         transport: serial_dma::Options,
-        configuration: x_mount_link::Configuration,
-        timing: x_mount_lens::Timing,
+        lens: Option<(x_mount_link::Configuration, x_mount_lens::Timing)>,
         options: Options,
         gpio: gpio::Pads,
         controllers: Vec<(usize, irq::Inputs)>,
@@ -130,9 +151,14 @@ impl XMountLens {
         {
             return Err("X-mount ready requires unique per-core interrupt controllers".into());
         }
-        let port = x_mount_lens::Port::new(configuration, timing)?;
-        let transport =
-            serial_dma::Nodes::with_wire(transport, Box::new(port.clone()))?.into_transport();
+        let port = lens
+            .map(|(configuration, timing)| x_mount_lens::Port::new(configuration, timing))
+            .transpose()?;
+        let wire: Box<dyn Wire> = match &port {
+            Some(port) => Box::new(port.clone()),
+            None => Box::new(Unconnected),
+        };
+        let transport = serial_dma::Nodes::with_wire(transport, wire)?.into_transport();
         let state = State {
             levels: vec![false; controllers.len()],
         };
@@ -165,10 +191,10 @@ impl XMountLens {
             && self.options.transmit.driven(&self.gpio)?.is_some()
             && self.options.receive.input_enabled(&self.gpio)?)
     }
-    fn signals(&self) -> Result<Vec<(bool, bool)>, String> {
+    fn signals(&self, port: &x_mount_lens::Port) -> Result<Vec<(bool, bool)>, String> {
         let enabled = self.options.ready.input_enabled(&self.gpio)?;
         let previous = self.gpio.input_level(self.options.ready.pin)?;
-        let high = self.port.ready_high();
+        let high = port.ready_high();
         self.controllers
             .iter()
             .map(|(_, inputs)| {
@@ -191,35 +217,49 @@ impl XMountLens {
             .collect()
     }
     fn connector_deadline(&self, now: u64) -> Result<Option<u64>, String> {
-        if (self.port.serving() && !self.transport_configured()?)
-            || self.gpio.input_level(self.options.ready.pin)? != self.port.ready_high()
+        let Some(port) = &self.port else {
+            return Ok(None);
+        };
+        if (port.serving() && !self.transport_configured()?)
+            || self.gpio.input_level(self.options.ready.pin)? != port.ready_high()
             || self
-                .signals()?
+                .options
+                .contacts
                 .iter()
-                .zip(&self.state.levels)
-                .any(|(&(level, active), &before)| {
+                .map(|contact| Ok(self.gpio.input_level(contact.pin)? != contact.high))
+                .collect::<Result<Vec<_>, String>>()?
+                .contains(&true)
+            || self.signals(port)?.iter().zip(&self.state.levels).any(
+                |(&(level, active), &before)| {
                     (level && active != before) || (!level && (active || before))
-                })
+                },
+            )
         {
             return Ok(Some(now));
         }
-        Ok(self.port.next_event_tick(now, self.pins()?))
+        Ok(port.next_event_tick(now, self.pins()?))
     }
     fn update_connector(&mut self, cx: &mut Cx<'_>) -> Result<(), String> {
-        self.port.tick(cx.now(), self.pins()?)?;
-        if self.port.serving() && !self.transport_configured()? {
+        let Some(port) = self.port.clone() else {
+            return Ok(());
+        };
+        port.tick(cx.now(), self.pins()?)?;
+        if port.serving() && !self.transport_configured()? {
             return Err(
                 "Powered X-mount lens requires its declared SPI clock/TX/RX pad configuration"
                     .into(),
             );
         }
-        let signals = self.signals()?;
+        let signals = self.signals(&port)?;
+        for contact in &self.options.contacts {
+            self.gpio.input(cx, contact.pin, contact.high)?;
+        }
         self.gpio
-            .input(cx, self.options.ready.pin, self.port.ready_high())?;
+            .input(cx, self.options.ready.pin, port.ready_high())?;
         for (i, ((_, inputs), (level, active))) in self.controllers.iter().zip(signals).enumerate()
         {
             let high = level && active;
-            inputs.raw_level(self.options.ready_line, self.port.ready_high())?;
+            inputs.raw_level(self.options.ready_line, port.ready_high())?;
             inputs.level(self.options.ready_line, high)?;
             self.state.levels[i] = high;
             if !level && active {

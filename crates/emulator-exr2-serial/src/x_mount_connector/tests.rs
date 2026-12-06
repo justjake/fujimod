@@ -16,12 +16,19 @@ fn options() -> Options {
         clock: pad(13, 8, 1),
         transmit: pad(13, 2, 1),
         receive: pad(13, 5, 1),
+        contacts: vec![],
     }
 }
 fn setup() -> (XMountLens, gpio::Gpio, irq::InterruptController, TestHost) {
     setup_with(options())
 }
 fn setup_with(options: Options) -> (XMountLens, gpio::Gpio, irq::InterruptController, TestHost) {
+    setup_mount(options, true)
+}
+fn setup_mount(
+    options: Options,
+    attached: bool,
+) -> (XMountLens, gpio::Gpio, irq::InterruptController, TestHost) {
     let mut levels = [0; 16];
     levels[0] = 0x80;
     let gpio = gpio::Gpio::new(
@@ -59,24 +66,30 @@ fn setup_with(options: Options) -> (XMountLens, gpio::Gpio, irq::InterruptContro
             frame_ticks: 64,
             irq_targets: vec![],
             completion: Default::default(),
+            uart: None,
         },
-        x_mount_link::Configuration {
-            peer_parameters: 0xb801,
-            parameters: 0xb801,
-            identification: (0..128).collect(),
-            status: 0x80,
-            aperture_ring: 0,
-            focus_ring: 0xffff,
-            detail_status: 0x14,
-            read_catalogs: vec![],
-            fixed_replies: vec![],
-            operation_families: vec![],
-        },
-        x_mount_lens::Timing {
-            startup_ticks: 100,
-            busy_ticks: None,
-            operation_ticks: None,
-        },
+        attached.then(|| {
+            (
+                x_mount_link::Configuration {
+                    peer_parameters: 0xb801,
+                    parameters: 0xb801,
+                    identification: (0..128).collect(),
+                    status: 0x80,
+                    aperture_ring: 0,
+                    focus_ring: 0xffff,
+                    detail_status: 0x14,
+                    read_catalogs: vec![],
+                    fixed_replies: vec![],
+                    operation_families: vec![],
+                    focus: None,
+                },
+                x_mount_lens::Timing {
+                    startup_ticks: 100,
+                    busy_ticks: None,
+                    operation_ticks: None,
+                },
+            )
+        }),
         options,
         gpio.pads(),
         vec![(0, inputs)],
@@ -284,7 +297,7 @@ fn serial_pad_loss_refuses_and_checkpoint_wiring_validation_is_atomic() {
     lens.advance(&mut cx);
     assert!(cx.take_refusal().unwrap().contains("SPI clock/TX/RX"));
     assert_eq!(lens.save(), before);
-    let mut port = lens.port.clone();
+    let mut port = lens.port.clone().unwrap();
     let token = port
         .begin(Frame {
             bits: 8,
@@ -340,4 +353,51 @@ fn in_flight_serial_checkpoint_validates_against_saved_power_epoch_and_link_coun
     advance(&mut lens, &mut host, 164);
     lens.restore_checkpoint(&saved).unwrap();
     assert_eq!(lens.save(), before);
+}
+
+#[test]
+fn an_empty_mount_drives_no_pad_and_has_no_deadline() {
+    let mut options = options();
+    options.contacts = vec![Contact {
+        pin: Pin { port: 13, pin: 5 },
+        high: true,
+    }];
+    let (mut lens, mut gpio, _, mut host) = setup_mount(options, false);
+    configure(&mut gpio, &mut host);
+    assert_eq!(lens.next_deadline(0), None);
+    advance(&mut lens, &mut host, 0);
+    assert!(!gpio.pads().input_level(Pin { port: 13, pin: 5 }).unwrap());
+}
+
+#[test]
+fn a_mounted_lens_presents_its_contacts_before_power() {
+    let mut options = options();
+    options.contacts = vec![
+        Contact {
+            pin: Pin { port: 13, pin: 8 },
+            high: true,
+        },
+        Contact {
+            pin: Pin { port: 13, pin: 5 },
+            high: true,
+        },
+    ];
+    let (mut lens, mut gpio, _, mut host) = setup_mount(options, true);
+    configure(&mut gpio, &mut host);
+    assert_eq!(lens.next_deadline(0), Some(0));
+    advance(&mut lens, &mut host, 0);
+    let pads = gpio.pads();
+    assert!(pads.input_level(Pin { port: 13, pin: 8 }).unwrap());
+    assert!(pads.input_level(Pin { port: 13, pin: 5 }).unwrap());
+    assert!(pads.input_level(Pin { port: 0, pin: 7 }).unwrap());
+}
+
+#[test]
+fn contacts_exclude_the_ready_pad() {
+    let mut options = options();
+    options.contacts = vec![Contact {
+        pin: Pin { port: 0, pin: 7 },
+        high: true,
+    }];
+    assert!(options.validate().is_err());
 }

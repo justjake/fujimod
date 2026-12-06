@@ -8942,6 +8942,43 @@
             "controllers"
           ],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "X-mount lens connector: power, reset, serial pads and the ready interrupt, with the\nlens bus's serial controller and DMA transport. The lens on it is a run input; without\none the mount is empty.",
+          "properties": {
+            "controllers": {
+              "description": "Interrupt controllers that receive the ready line, one per core.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "gpio": {
+              "description": "GPIO node of the pads.",
+              "type": "string"
+            },
+            "kind": {
+              "const": "x-mount-lens",
+              "type": "string"
+            },
+            "pins": {
+              "$ref": "#/$defs/XMountPins",
+              "description": "Connector pads and the ready interrupt line."
+            },
+            "transport": {
+              "$ref": "#/$defs/XMountTransport",
+              "description": "Lens-bus serial controller, DMA channels and request routing."
+            }
+          },
+          "required": [
+            "kind",
+            "transport",
+            "pins",
+            "gpio",
+            "controllers"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -37740,6 +37777,246 @@
         "address",
         "size",
         "value"
+      ],
+      "type": "object"
+    },
+    "XMountContact": {
+      "additionalProperties": false,
+      "description": "A level a mounted lens presents on a body pad.",
+      "properties": {
+        "high": {
+          "description": "Whether the lens holds it high.",
+          "type": "boolean"
+        },
+        "pin": {
+          "$ref": "#/$defs/ConstructionPin",
+          "description": "GPIO pad."
+        }
+      },
+      "required": [
+        "pin",
+        "high"
+      ],
+      "type": "object"
+    },
+    "XMountPad": {
+      "additionalProperties": false,
+      "description": "One connector pad and the pad function it uses.",
+      "properties": {
+        "mux": {
+          "description": "Pad function selector.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pin": {
+          "$ref": "#/$defs/ConstructionPin",
+          "description": "GPIO pad."
+        }
+      },
+      "required": [
+        "pin",
+        "mux"
+      ],
+      "type": "object"
+    },
+    "XMountPins": {
+      "additionalProperties": false,
+      "description": "X-mount connector pads.",
+      "properties": {
+        "clock": {
+          "$ref": "#/$defs/XMountPad",
+          "description": "Serial clock pad."
+        },
+        "contacts": {
+          "description": "Levels a mounted lens presents on other body pads.",
+          "items": {
+            "$ref": "#/$defs/XMountContact"
+          },
+          "type": "array"
+        },
+        "ready": {
+          "$ref": "#/$defs/XMountPad",
+          "description": "The lens ready output."
+        },
+        "ready_line": {
+          "description": "Interrupt line of the ready pad.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "receive": {
+          "$ref": "#/$defs/XMountPad",
+          "description": "Serial receive pad."
+        },
+        "reset": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/XMountPad"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The lens reset pad, when the body has one."
+        },
+        "supplies": {
+          "description": "The two lens supply enables.",
+          "items": {
+            "$ref": "#/$defs/XMountPad"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "transmit": {
+          "$ref": "#/$defs/XMountPad",
+          "description": "Serial transmit pad."
+        }
+      },
+      "required": [
+        "supplies",
+        "ready",
+        "ready_line",
+        "clock",
+        "transmit",
+        "receive"
+      ],
+      "type": "object"
+    },
+    "XMountSharedUart": {
+      "additionalProperties": false,
+      "description": "A UART transmitter that shares the lens bus's DMA channels and request selector.",
+      "properties": {
+        "base": {
+          "description": "UART register block.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "byte_ticks": {
+          "description": "Ticks of one transmitted byte; declared, not measured.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "transmit_request": {
+          "description": "UART transmit DMA request line.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "base",
+        "transmit_request",
+        "byte_ticks"
+      ],
+      "type": "object"
+    },
+    "XMountTransport": {
+      "additionalProperties": false,
+      "description": "Lens-bus serial controller and the peripheral DMA channels that carry its frames.",
+      "properties": {
+        "channels": {
+          "description": "Transmit and receive DMA channels.",
+          "items": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "dma_base": {
+          "description": "Peripheral DMA register block.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "frame_ticks": {
+          "description": "Ticks of one serial byte frame.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "irq_targets": {
+          "description": "Completion interrupts: channel, core and interrupt line.",
+          "items": {
+            "maxItems": 3,
+            "minItems": 3,
+            "prefixItems": [
+              {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            ],
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "receive_request": {
+          "description": "Serial receive DMA request line.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "routing_base": {
+          "description": "DMA request selector block, when the SoC routes requests through one.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "serial_base": {
+          "description": "Serial controller register block.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "transmit_request": {
+          "description": "Serial transmit DMA request line.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "uart": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/XMountSharedUart"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A UART transmitter served by the same DMA channels and request selector."
+        }
+      },
+      "required": [
+        "serial_base",
+        "dma_base",
+        "channels",
+        "transmit_request",
+        "receive_request",
+        "frame_ticks",
+        "irq_targets"
       ],
       "type": "object"
     },
