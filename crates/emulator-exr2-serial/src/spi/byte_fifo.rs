@@ -52,12 +52,10 @@ impl Engine {
         {
             return Err("invalid EXR II serial checkpoint configuration".into());
         }
-        let configured = state.control & !0x80 == 0x40
-            && state.format == 8
-            && state.enable == DMA_ENABLE
-            && state.thresholds == 0x400;
+        let shifting = state.control & !0x80 == 0x40 && state.format == 8 && state.thresholds == 0x400;
+        let configured = shifting && state.enable == DMA_ENABLE;
         if (state.pending.is_some()
-            && (!configured || state.control & 0x80 == 0 || state.rx.len() == CAPACITY))
+            && (!shifting || state.control & 0x80 == 0 || state.rx.len() == CAPACITY))
             || state.transmit_request.since().is_some() != (configured && state.tx.len() < 4)
             || state.receive_request.since().is_some() != (configured && !state.rx.is_empty())
         {
@@ -188,9 +186,10 @@ impl Engine {
                     self.state.tx.clear();
                     self.state.rx.clear();
                     self.state.status = 0;
-                } else if self.state.pending.is_some() && value != self.state.enable {
-                    return Err("EXR II byte serial request enables changed during a frame".into());
                 }
+                // A frame already shifting completes: the stock transmit-DMA
+                // completion (0x916e24 on X-E2S 1.11) clears these enables while
+                // the last byte shifts, on every lens transfer of the camera.
                 self.state.enable = value & DMA_ENABLE;
             }
             0xc => self.state.status &= !(value & 0xffff),

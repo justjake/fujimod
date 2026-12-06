@@ -303,3 +303,25 @@ fn reset_cancels_a_shift_and_unknown_formats_or_corrupt_checkpoints_refuse() {
         assert_eq!(s.save(), snapshot);
     }
 }
+#[test]
+fn clearing_request_enables_lets_the_shifting_frame_finish_without_requests() {
+    // The stock transmit-DMA completion clears the four enables in this
+    // order while the last byte still shifts.
+    let mut h = Clock::default();
+    let mut s = serial(&mut h, 0);
+    let port = s.port();
+    port.lock().unwrap().transmit(0, 1, 0x5a).unwrap();
+    store(&mut s, &mut h, 0, 0x5000, 0xc0).unwrap();
+    let mut enable = DMA_ENABLE;
+    for bit in [0x01000000, 0x08000000, 0x00010000, 0x00080000] {
+        enable &= !bit;
+        store(&mut s, &mut h, 0, 0x5008, enable as u64).unwrap();
+    }
+    let snapshot = s.save();
+    s.restore(&snapshot).unwrap();
+    advance(&mut s, &mut h, 0, 64);
+    assert_eq!(s.save()["state"]["rx"].as_array().unwrap().len(), 1);
+    for direction in [Direction::Transmit, Direction::Receive] {
+        assert_eq!(port.lock().unwrap().request(direction, false), None);
+    }
+}
