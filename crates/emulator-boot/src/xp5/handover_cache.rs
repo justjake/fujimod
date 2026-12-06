@@ -75,6 +75,11 @@ impl NativeIdentity {
 /// runs (M-profile and A64 store execution, IBIS settling, focus, still and
 /// movie paths, DMP and SMAPH rendering). The cache key holds the caller's
 /// statement of each; the library never reads them for the key.
+///
+/// Several are read once per process and kept for its life, so a statement
+/// holds only if the caller sets these settings before the process first uses
+/// the emulator and leaves them unchanged afterwards. A save made or reused
+/// after one changes may not match the board the stated values describe.
 pub const PROCESS_SETTINGS: &[&str] = &[
     "FUJIMOD_A64_ALL_STORES",
     "FUJIMOD_A7_PER_INSTRUCTION",
@@ -130,6 +135,8 @@ impl HandoverCache {
     }
     /// State the value, or absence, of every name in `PROCESS_SETTINGS` in the
     /// process that runs the board. A cache without this statement is unused.
+    /// The values must be the ones the process had before it first used the
+    /// emulator, unchanged since; see `PROCESS_SETTINGS`.
     pub fn with_process_settings(
         mut self,
         settings: impl IntoIterator<Item = (String, Option<String>)>,
