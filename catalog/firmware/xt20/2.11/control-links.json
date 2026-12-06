@@ -1,0 +1,997 @@
+{
+  "$schema": "https://fujimod.com/schemas/control-links.schema.json",
+  "schema": 1,
+  "id": "xt20-211-control-links",
+  "firmware_id": "xt20-211",
+  "inputs": [
+    {
+      "id": "row-3",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_button"
+      },
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "controls-gpio-0-0",
+        "expected_level": false,
+        "scanner": {
+          "kind": "combined",
+          "source": 0,
+          "lower": 1,
+          "upper": 20
+        }
+      },
+      "basis": "A kind_4 scanner row on source 0 reads the combined contact on GPIO 0-0, as on the X100S; the pin reads high in the measured power-on GPIO words, so it is active low. The shutter button's S1 and S2 stages own the half- and full-press rows."
+    },
+    {
+      "id": "row-4",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_button"
+      },
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "controls-gpio-0-1",
+        "expected_level": false,
+        "scanner": {
+          "kind": "combined",
+          "source": 1,
+          "lower": 1,
+          "upper": 21
+        }
+      },
+      "basis": "A kind_4 scanner row on source 1 reads the combined contact on GPIO 0-1, as on the X100S; the pin reads high in the measured power-on GPIO words, so it is active low. The shutter button's S1 and S2 stages own the half- and full-press rows."
+    },
+    {
+      "id": "row-7",
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "controls-gpio-0-15",
+        "expected_level": false,
+        "scanner": {
+          "kind": "direct"
+        }
+      },
+      "basis": "A kind_2 scanner row with source (bank << 16) | pin reads GPIO bank 0 pin 15 directly, as on the X-T2; the pin reads high in the measured power-on GPIO words, so it is active low."
+    },
+    {
+      "id": "row-8",
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "controls-gpio-11-5",
+        "expected_level": false,
+        "scanner": {
+          "kind": "direct"
+        }
+      },
+      "basis": "A kind_2 scanner row with source (bank << 16) | pin reads GPIO bank 11 pin 5 directly, as on the X-T2; the pin reads high in the measured power-on GPIO words, so it is active low."
+    },
+    {
+      "id": "row-9",
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "controls-gpio-0-14",
+        "expected_level": false,
+        "scanner": {
+          "kind": "direct"
+        }
+      },
+      "basis": "A kind_2 scanner row with source (bank << 16) | pin reads GPIO bank 0 pin 14 directly, as on the X-T2; the pin reads high in the measured power-on GPIO words, so it is active low."
+    },
+    {
+      "id": "row-10",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-3",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14354,
+            "upper": 14352
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 3 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 3 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-11",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-3",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14350,
+            "upper": 14348
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 3 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 3 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-12",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-3",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14346,
+            "upper": 14344
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 3 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 3 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-13",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-3",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14342,
+            "upper": 14340
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 3 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 3 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-14",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-3",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14338,
+            "upper": 14336
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 3 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 3 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-15",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-3",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14330,
+            "upper": 14328
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 3 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 3 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-16",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-3",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14326,
+            "upper": 14324
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 3 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 3 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-17",
+      "target": {
+        "kind": "control",
+        "control_id": "front_command_dial"
+      },
+      "basis": "CMD2 keys belong to the front command dial, whose push contact shares ADC channel 4, as on the X-T3."
+    },
+    {
+      "id": "row-24",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-7",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14106,
+            "upper": 14104
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 7 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 7 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-25",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-7",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14110,
+            "upper": 14108
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 7 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 7 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-26",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-7",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14114,
+            "upper": 14112
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 7 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 7 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-27",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-7",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14118,
+            "upper": 14116
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 7 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 7 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-28",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-7",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14122,
+            "upper": 14120
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 7 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 7 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-29",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-7",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14126,
+            "upper": 14124
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 7 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 7 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-30",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-7",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14130,
+            "upper": 14128
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 7 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 7 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-31",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-7",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14134,
+            "upper": 14132
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 7 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 7 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-32",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-7",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14138,
+            "upper": 14136
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 7 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 7 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-33",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-7",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14142,
+            "upper": 14140
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 7 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 7 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-34",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-7",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14146,
+            "upper": 14144
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 7 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 7 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-35",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-7",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14150,
+            "upper": 14148
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 7 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 7 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-36",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-7",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14154,
+            "upper": 14152
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 7 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 7 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-37",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-7",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14158,
+            "upper": 14156
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 7 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 7 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-38",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-7",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14162,
+            "upper": 14160
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 7 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 7 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-39",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-7",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14166,
+            "upper": 14164
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 7 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 7 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-40",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-7",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14170,
+            "upper": 14168
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 7 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 7 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-41",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-7",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14174,
+            "upper": 14172
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 7 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 7 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-42",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-7",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14178,
+            "upper": 14176
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 7 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 7 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-43",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-7",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14182,
+            "upper": 14180
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 7 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 7 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-44",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14018,
+            "upper": 14016
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 6 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 6 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-45",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14022,
+            "upper": 14020
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 6 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 6 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-46",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14026,
+            "upper": 14024
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 6 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 6 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-47",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14030,
+            "upper": 14028
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 6 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 6 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-48",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14034,
+            "upper": 14032
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 6 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 6 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-49",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14038,
+            "upper": 14036
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 6 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 6 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-50",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14042,
+            "upper": 14040
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 6 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 6 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-51",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14046,
+            "upper": 14044
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 6 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 6 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-52",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14050,
+            "upper": 14048
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 6 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 6 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-53",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14054,
+            "upper": 14052
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 6 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 6 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-54",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14058,
+            "upper": 14056
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 6 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 6 connection, as the generator links kind_1 rows for other firmwares. The row sits between the 1/125 and 1/250 bands on the shutter speed dial's ADC channel: the dial's 180X position."
+    },
+    {
+      "id": "row-55",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14062,
+            "upper": 14060
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 6 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 6 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-56",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14066,
+            "upper": 14064
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 6 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 6 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-57",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14070,
+            "upper": 14068
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 6 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 6 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-58",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14074,
+            "upper": 14072
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 6 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 6 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-59",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14078,
+            "upper": 14076
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 6 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 6 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-60",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14082,
+            "upper": 14080
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 6 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 6 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-61",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-1",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14274,
+            "upper": 14272
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 1 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 1 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-62",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-1",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14278,
+            "upper": 14276
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 1 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 1 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-63",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-1",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14282,
+            "upper": 14280
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 1 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 1 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-64",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-1",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14286,
+            "upper": 14284
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 1 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 1 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-65",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-1",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14290,
+            "upper": 14288
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 1 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 1 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-66",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-1",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14294,
+            "upper": 14292
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 1 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 1 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-67",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-1",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14298,
+            "upper": 14296
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 1 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 1 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-68",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-1",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14302,
+            "upper": 14300
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 1 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 1 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-69",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-1",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14306,
+            "upper": 14304
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 1 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 1 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-70",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-1",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14310,
+            "upper": 14308
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 1 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 1 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-71",
+      "electrical": {
+        "kind": "gpio_contacts",
+        "connection_id": "controls-contacts-10-9-10-10",
+        "expected_levels": [
+          true,
+          false
+        ],
+        "callback": 13154604
+      },
+      "basis": "The kind_5 row's callback compares GPIO bank 10 pins 9 and 10, the focus mode selector's contacts, against this position's pattern."
+    },
+    {
+      "id": "row-72",
+      "electrical": {
+        "kind": "gpio_contacts",
+        "connection_id": "controls-contacts-10-9-10-10",
+        "expected_levels": [
+          true,
+          true
+        ],
+        "callback": 13154460
+      },
+      "basis": "The kind_5 row's callback compares GPIO bank 10 pins 9 and 10, the focus mode selector's contacts, against this position's pattern."
+    },
+    {
+      "id": "row-73",
+      "electrical": {
+        "kind": "gpio_contacts",
+        "connection_id": "controls-contacts-10-9-10-10",
+        "expected_levels": [
+          false,
+          true
+        ],
+        "callback": 13154532
+      },
+      "basis": "The kind_5 row's callback compares GPIO bank 10 pins 9 and 10, the focus mode selector's contacts, against this position's pattern."
+    },
+    {
+      "id": "debug-7",
+      "target": {
+        "kind": "unclaimed"
+      },
+      "basis": "row-3 carries this debug key and is claimed by the shutter button, so this debug-only input is not; as on the X-T30, a key whose scanner row is claimed has no second claimed input."
+    },
+    {
+      "id": "debug-8",
+      "target": {
+        "kind": "unclaimed"
+      },
+      "basis": "row-4 carries this debug key and is claimed by the shutter button, so this debug-only input is not; as on the X-T30, a key whose scanner row is claimed has no second claimed input."
+    },
+    {
+      "id": "debug-35",
+      "target": {
+        "kind": "control",
+        "control_id": "rear_command_dial"
+      },
+      "basis": "CMD keys belong to the rear command dial, as on the X-T3."
+    },
+    {
+      "id": "debug-36",
+      "target": {
+        "kind": "control",
+        "control_id": "rear_command_dial"
+      },
+      "basis": "CMD keys belong to the rear command dial, as on the X-T3."
+    },
+    {
+      "id": "debug-37",
+      "target": {
+        "kind": "control",
+        "control_id": "rear_command_dial"
+      },
+      "basis": "CMD keys belong to the rear command dial, as on the X-T3."
+    },
+    {
+      "id": "debug-60",
+      "target": {
+        "kind": "control",
+        "control_id": "front_command_dial"
+      },
+      "basis": "CMD2 keys belong to the front command dial, whose push contact shares ADC channel 4, as on the X-T3."
+    },
+    {
+      "id": "debug-61",
+      "target": {
+        "kind": "control",
+        "control_id": "front_command_dial"
+      },
+      "basis": "CMD2 keys belong to the front command dial, whose push contact shares ADC channel 4, as on the X-T3."
+    }
+  ]
+}

@@ -18,6 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub const PHYSICAL_CONTROLS_SCHEMA_URI: &str =
     "https://fujimod.com/schemas/physical-controls.schema.json";
 pub const CONTROL_IDS_SCHEMA_URI: &str = "https://fujimod.com/schemas/control-ids.schema.json";
+pub const CONTROL_LINKS_SCHEMA_URI: &str = "https://fujimod.com/schemas/control-links.schema.json";
 
 /// One explicitly located command in the firmware's debug transport vocabulary.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -593,6 +594,47 @@ pub struct FirmwareControlIds {
     pub undelivered_rows: Vec<LocatedScannerRecord>,
     /// Protocols outside the key scanner, keyed by physical body connection ID.
     pub interfaces: BTreeMap<String, ControlInterface>,
+}
+
+/// Hand-authored links from one firmware's located inputs to the body's
+/// controls and connections, for links its control-ID generator has not
+/// produced. The catalog loader joins each link to the generated input with
+/// the same ID: a link sets an electrical interpretation only where the
+/// generated input has none, and a claim only where it differs from the
+/// generated one, so a regeneration that produces the same fact makes the
+/// link fail to load until it is removed.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct FirmwareControlLinks {
+    /// Schema identifying the document's closed Rust type.
+    #[serde(rename = "$schema")]
+    pub schema_uri: String,
+    /// Document format version.
+    pub schema: u32,
+    /// Stable document identity.
+    pub id: String,
+    /// Firmware whose located inputs these links complete.
+    pub firmware_id: String,
+    /// One entry per linked input, in the generated file's input order.
+    pub inputs: Vec<InputLink>,
+}
+
+/// The facts linked by hand to one generated located input.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct InputLink {
+    /// Identity of the generated located input.
+    pub id: String,
+    /// The physical control or connection that owns the input.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<InputTarget>,
+    /// The body connection and predicate the input reads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub electrical: Option<ElectricalInput>,
+    /// How the link was established.
+    pub basis: String,
 }
 
 /// A located table translating scanner physical keys to UI events.
