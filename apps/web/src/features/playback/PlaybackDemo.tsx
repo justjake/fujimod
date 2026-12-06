@@ -11,12 +11,13 @@ import {
   type EditorThemeId,
   type PlaybackThemeId,
 } from '../../design/themes';
+import { LegendBar } from '../../design/kit/pieces';
 import { ThemedScreen } from '../../design/kit/theme';
 import { sheetPushesBack, type Rect } from './editor/screen';
 import { EditorSheets, sheetOpen } from './editor/sheets';
 import { Collection } from './desk/Collection';
 import { DeskFrame } from './desk/DeskFrame';
-import { Legend, hintItems } from './desk/Legend';
+import { hintLegend, PLAYBACK_KEY } from './legend';
 import { deskLayout, deviceWindow, paneScreen, type Device } from './desk/layout';
 import './desk/desk.css';
 import {
@@ -1835,6 +1836,7 @@ export function PlaybackDemo() {
                                 <ThemedScreen
                                   theme={EDITOR_THEMES[snap().options.theme]}
                                   accent={SWATCHES[DEFAULT_ACCENTS.play]}
+                                  class="pb-screen"
                                   size={paneScreen(r(), k().layout.scale)}
                                 >
                                   <Collection
@@ -1853,19 +1855,22 @@ export function PlaybackDemo() {
                           )}
                         </Show>
                         <div class="pb-desk-pane" style={place(k().layout.legend)}>
-                          <ThemedScreen
-                            theme={EDITOR_THEMES[snap().options.theme]}
-                            accent={SWATCHES[DEFAULT_ACCENTS.play]}
-                            size={{ w: k().layout.legend.w, h: k().layout.legend.h }}
+                          <div
+                            class="pb-desk-scaled"
+                            style={{ transform: `scale(${k().layout.scale})` }}
                           >
-                            <div class="dk-foot">
-                              <Legend
-                                items={hintItems(snap().hints)}
-                                keyboard={false}
-                                press={(key) => pressKey(key, true)}
+                            <ThemedScreen
+                              theme={EDITOR_THEMES[snap().options.theme]}
+                              accent={SWATCHES[DEFAULT_ACCENTS.play]}
+                              size={paneScreen(k().layout.legend, k().layout.scale)}
+                            >
+                              <LegendBar
+                                legend={hintLegend(snap().hints)}
+                                send={(key) => pressKey(PLAYBACK_KEY[key], true)}
+                                foot
                               />
-                            </div>
-                          </ThemedScreen>
+                            </ThemedScreen>
+                          </div>
                         </div>
                       </>
                     }
@@ -1873,6 +1878,7 @@ export function PlaybackDemo() {
                     <ThemedScreen
                       theme={EDITOR_THEMES[snap().options.theme]}
                       accent={SWATCHES[DEFAULT_ACCENTS.play]}
+                      class="pb-screen"
                       size={k().size}
                     >
                       <DeskFrame

@@ -2,7 +2,14 @@
 import { For, Show } from 'solid-js';
 import type { JSX } from '@solidjs/web';
 
-import { KEYCAP_GLYPHS, KEYCAP_KEY, type Key } from './keys';
+import {
+  KEYBOARD_GLYPHS,
+  KEYCAP_GLYPHS,
+  KEYCAP_KEY,
+  KEYCAP_PAIR,
+  type Key,
+  type Keycap,
+} from './keys';
 import type { Fact, Legend } from './terms';
 
 export function Chevron() {
@@ -177,6 +184,30 @@ export function TitleBar(props: {
   );
 }
 
+/** Names of which one is in effect: what a menu acts on, a sort order, a
+ * view. A tap on a name passes its index. */
+export function Scope(props: {
+  names: readonly string[];
+  index: number;
+  tap?: (index: number) => void;
+}) {
+  return (
+    <span class="k-scope">
+      <For each={props.names}>
+        {(name, i) => (
+          <span
+            data-scope={i()}
+            data-on={i() === props.index ? '' : undefined}
+            onClick={() => props.tap?.(i())}
+          >
+            {name}
+          </span>
+        )}
+      </For>
+    </span>
+  );
+}
+
 /** A position in a list: 3 of 12. */
 export function Counter(props: { at: number; of: number }) {
   return (
@@ -228,13 +259,25 @@ export function EditedDot() {
   return <span class="k-edited k-round" aria-label="Edited" />;
 }
 
+/** The key a tap on an entry's keycap sends: a pair's half under the
+ * pointer, or its single key. */
+function tappedKey(cap: Keycap, event: MouseEvent): Key | undefined {
+  const pair = KEYCAP_PAIR[cap];
+  if (!pair) return KEYCAP_KEY[cap];
+  const entry = event.currentTarget as HTMLElement;
+  const box = (entry.querySelector('.k-keycap') ?? entry).getBoundingClientRect();
+  return event.clientX < box.left + box.width / 2 ? pair[0] : pair[1];
+}
+
 /** A Legend inside a menu, a sheet or a dialog: a footer bar. A tap on an
- * entry sends its key. */
+ * entry sends its key; on a pair, the half tapped. `keyboard` names a
+ * keyboard's keys rather than the camera's. */
 export function LegendBar(props: {
   legend: Legend;
   send?: (key: Key) => void;
   /** It lies along the foot of a full screen, not inside a menu. */
   foot?: boolean;
+  keyboard?: boolean;
 }) {
   return (
     <div class="k-legend" data-foot={props.foot ? '' : undefined}>
@@ -243,12 +286,14 @@ export function LegendBar(props: {
           <button
             type="button"
             class="k-legend-entry"
-            onClick={() => {
-              const key = KEYCAP_KEY[entry.cap];
+            onClick={(event) => {
+              const key = tappedKey(entry.cap, event);
               if (key) props.send?.(key);
             }}
           >
-            <span class="k-keycap">{KEYCAP_GLYPHS[entry.cap]}</span>
+            <span class="k-keycap">
+              {(props.keyboard ? KEYBOARD_GLYPHS : KEYCAP_GLYPHS)[entry.cap]}
+            </span>
             {entry.label}
           </button>
         )}

@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vite-plus/test';
 
 import { PlaybackEngine } from '../engine';
+import { dayOf } from '../sample-card';
 import {
   chosenFrames,
   collection,
-  days,
   erase,
   folders,
   moveTo,
@@ -55,7 +55,8 @@ describe('collection', () => {
 
   it('holds a day and the rejects', () => {
     const lib = library();
-    const [{ day, photos }] = days(lib);
+    const day = dayOf(lib.live()[0].abs);
+    const photos = lib.live().filter((p) => dayOf(p.abs) === day);
     expect(placeCount(lib, { kind: 'day', day })).toBe(photos.length);
     expect(placeCount(lib, { kind: 'rejects' })).toBe(lib.live().filter((p) => p.rejected).length);
   });

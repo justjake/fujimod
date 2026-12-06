@@ -3,11 +3,13 @@
    playback engine's photos and sessions; the actions change those photos
    and the engine redraws. */
 import { dayLabel, dayOf, sessionHead } from '../sample-card';
-import type { Photo, PhotoGroup, Session } from '../types';
+import type { Photo, PhotoGroup, Session, ThumbInfoMode } from '../types';
 
 /** What the Collection reads from the library. */
 export interface Library {
   M: Session[];
+  /** The library's options: how much thumbnails tell. */
+  S: { info: ThumbInfoMode };
   live(): Photo[];
   gOn(g: PhotoGroup): boolean;
   keyOf(g: PhotoGroup): Photo;
@@ -164,16 +166,6 @@ export function placeLabel(place: Place): string {
 }
 
 export const samePlace = (a: Place, b: Place): boolean => JSON.stringify(a) === JSON.stringify(b);
-
-/** The days that have frames, each with its frames, oldest first. */
-export function days(lib: Library): { day: number; photos: Photo[] }[] {
-  const by = new Map<number, Photo[]>();
-  for (const p of lib.live()) {
-    const d = dayOf(p.abs);
-    by.set(d, [...(by.get(d) ?? []), p]);
-  }
-  return [...by].sort((a, b) => a[0] - b[0]).map(([day, photos]) => ({ day, photos }));
-}
 
 /* ---------- selection ---------- */
 

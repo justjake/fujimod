@@ -87,6 +87,33 @@ export const KEYCAP_GLYPHS: Record<Keycap, string> = {
   erase: 'ERASE',
 };
 
+/** The same keycaps on a keyboard, for a desktop window. */
+export const KEYBOARD_GLYPHS: Record<Keycap, string> = {
+  'left-right': '← →',
+  'up-down': '↑ ↓',
+  pad: '←→↑↓',
+  ok: 'ENTER',
+  back: 'ESC',
+  'left-back': '← / ESC',
+  disp: 'ESC',
+  rear: '[ ]',
+  'rear-push': 'R',
+  front: ', .',
+  q: 'Q',
+  fn: 'F',
+  ael: 'A',
+  afl: 'S',
+  erase: 'X',
+};
+
+/** The keys a tap on a pair's left and right halves sends. */
+export const KEYCAP_PAIR: Partial<Record<Keycap, readonly [Key, Key]>> = {
+  'left-right': ['left', 'right'],
+  'up-down': ['up', 'down'],
+  rear: ['rear-', 'rear+'],
+  front: ['front-', 'front+'],
+};
+
 /** The key a tap on a legend entry sends, where a single key fits. */
 export const KEYCAP_KEY: Partial<Record<Keycap, Key>> = {
   ok: 'ok',
