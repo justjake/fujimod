@@ -3312,6 +3312,7 @@ export function UnifiedEditor(props: {
           left={flyOutLeft()}
           rowTop={layout().tools.y + 84}
           height={SHIFT_HEIGHT + SHIFT_CAPTION + 22}
+          dismiss={() => update(press(s(), 'back'))}
         >
           <div class="flex flex-col items-center px-[10px] pt-[10px] pb-[2px]">
             <ShiftGrid
@@ -3494,6 +3495,7 @@ export function UnifiedEditor(props: {
               anchor={anchor()}
               left={p().kind === 'control' ? screen().w : flyOutLeft()}
               height={flyOutListHeight(options().length)}
+              dismiss={() => update(press(s(), 'back'))}
             >
               <div class="flex min-h-0 grow flex-col">
                 <PickerList
