@@ -5,8 +5,8 @@
   "model": "X-S20",
   "version": "3.30",
   "facts": {
-    "located": 19,
-    "total": 20
+    "located": 21,
+    "total": 22
   },
   "boot_rom": null,
   "tracks": [
@@ -231,17 +231,17 @@
         {
           "id": "stock",
           "title": "Stock features reproduced",
-          "result": "not-run"
+          "result": "partial"
         },
         {
           "id": "sd-boot-v1-stock-boots-in-emulator",
           "title": "SD boot v1: stock firmware boots from an SD card in the emulator",
-          "result": "not-run"
+          "result": "pass"
         },
         {
           "id": "firmware-update-stock-installs-in-emulator",
           "title": "Firmware update: stock updater installs an update from an SD card in the emulator",
-          "result": "not-run"
+          "result": "pass"
         },
         {
           "id": "sd-boot-v2-fujimod-boots-in-emulator",
@@ -272,8 +272,8 @@
           "id": "stock/record-picture",
           "label": "Record picture",
           "stage": "stock",
-          "result": "not-run",
-          "passed": 0,
+          "result": "pass",
+          "passed": 1,
           "total": 1,
           "milestone": true
         },
@@ -281,16 +281,16 @@
           "id": "stock/record-movie",
           "label": "Record movie",
           "stage": "stock",
-          "result": "not-run",
-          "passed": 0,
+          "result": "pass",
+          "passed": 1,
           "total": 1
         },
         {
           "id": "stock/control-input",
           "label": "Control input",
           "stage": "stock",
-          "result": "not-run",
-          "passed": 0,
+          "result": "pass",
+          "passed": 1,
           "total": 1,
           "milestone": true
         },
@@ -315,23 +315,24 @@
           "id": "stock/focus",
           "label": "Focus",
           "stage": "stock",
-          "result": "not-run",
-          "passed": 0,
+          "result": "pass",
+          "passed": 1,
           "total": 1
         },
         {
           "id": "stock/lens",
           "label": "Lens",
           "stage": "stock",
-          "result": "not-run",
-          "passed": 0,
-          "total": 1
+          "result": "partial",
+          "passed": 2,
+          "total": 3,
+          "detail": "2 of 3"
         },
         {
           "id": "stock/film-simulations",
           "label": "Film simulations",
           "stage": "stock",
-          "result": "not-run",
+          "result": "fail",
           "passed": 0,
           "total": 1
         },
@@ -339,8 +340,8 @@
           "id": "stock/playback-picture",
           "label": "Playback picture",
           "stage": "stock",
-          "result": "not-run",
-          "passed": 0,
+          "result": "pass",
+          "passed": 1,
           "total": 1,
           "milestone": true
         },
@@ -348,24 +349,32 @@
           "id": "stock/playback-movie",
           "label": "Playback movie",
           "stage": "stock",
-          "result": "not-run",
-          "passed": 0,
+          "result": "pass",
+          "passed": 1,
           "total": 1
         },
         {
           "id": "stock/develop-raw",
           "label": "Develop RAW",
           "stage": "stock",
-          "result": "not-run",
-          "passed": 0,
+          "result": "pass",
+          "passed": 1,
+          "total": 1
+        },
+        {
+          "id": "stock/ibis",
+          "label": "IBIS",
+          "stage": "stock",
+          "result": "pass",
+          "passed": 1,
           "total": 1
         },
         {
           "id": "stock/sd",
           "label": "SD",
           "stage": "stock",
-          "result": "not-run",
-          "passed": 0,
+          "result": "pass",
+          "passed": 1,
           "total": 1,
           "milestone": true
         },
@@ -373,18 +382,18 @@
           "id": "sd-boot-v1-stock-boots-in-emulator",
           "label": "SD boot v1: stock firmware boots from an SD card in the emulator",
           "stage": "sd-boot-v1-stock-boots-in-emulator",
-          "result": "not-run",
-          "passed": 0,
-          "total": 0,
+          "result": "pass",
+          "passed": 1,
+          "total": 1,
           "milestone": true
         },
         {
           "id": "firmware-update-stock-installs-in-emulator",
           "label": "Firmware update: stock updater installs an update from an SD card in the emulator",
           "stage": "firmware-update-stock-installs-in-emulator",
-          "result": "not-run",
-          "passed": 0,
-          "total": 0
+          "result": "pass",
+          "passed": 1,
+          "total": 1
         }
       ]
     },
@@ -595,7 +604,7 @@
         {
           "id": "mod-memory",
           "title": "Memory for mods located",
-          "result": "not-run"
+          "result": "pass"
         },
         {
           "id": "mod-target",
@@ -646,9 +655,9 @@
           "id": "mod-memory",
           "label": "Memory for mods located",
           "stage": "mod-memory",
-          "result": "not-run",
-          "passed": 0,
-          "total": 0,
+          "result": "pass",
+          "passed": 1,
+          "total": 1,
           "milestone": true
         },
         {
@@ -2063,34 +2072,59 @@
   ],
   "stock": {
     "record-picture": {
-      "result": "not-run"
+      "result": "pass",
+      "passed": 1,
+      "total": 1
     },
     "record-movie": {
-      "result": "not-run"
+      "result": "pass",
+      "passed": 2,
+      "total": 2
     },
     "control-input": {
-      "result": "not-run"
+      "result": "pass",
+      "passed": 34,
+      "total": 34
     },
     "focus": {
-      "result": "not-run"
+      "result": "pass",
+      "passed": 4,
+      "total": 4
     },
     "lens": {
-      "result": "not-run"
+      "result": "partial",
+      "passed": 2,
+      "total": 3
     },
     "film-simulations": {
-      "result": "not-run"
+      "result": "fail",
+      "passed": 0,
+      "total": 15
     },
     "playback-picture": {
-      "result": "not-run"
+      "result": "pass",
+      "passed": 4,
+      "total": 4
     },
     "playback-movie": {
-      "result": "not-run"
+      "result": "pass",
+      "passed": 4,
+      "total": 4
     },
     "develop-raw": {
-      "result": "not-run"
+      "result": "pass",
+      "passed": 3,
+      "total": 3
+    },
+    "ibis": {
+      "result": "pass",
+      "passed": 3,
+      "total": 3
     },
     "sd": {
-      "result": "not-run"
+      "result": "pass",
+      "passed": 2,
+      "total": 2
     },
     "control-layout": {
       "result": "not-run"

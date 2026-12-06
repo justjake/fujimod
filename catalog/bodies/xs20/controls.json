@@ -190,10 +190,28 @@
       ],
       "assignable": false,
       "pushable": false,
+      "positions": [
+        {
+          "id": "raised",
+          "label": "Raised"
+        },
+        {
+          "id": "lowered",
+          "label": "Lowered"
+        }
+      ],
       "default_function": "Raise the built-in flash.",
       "mechanical": false,
       "behavior": {
-        "kind": "lever"
+        "kind": "lever",
+        "positions": [
+          {
+            "id": "raised"
+          },
+          {
+            "id": "lowered"
+          }
+        ]
       }
     },
     "fn_button": {
