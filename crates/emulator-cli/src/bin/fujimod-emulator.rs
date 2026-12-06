@@ -1051,6 +1051,27 @@ fn run_exr2(mut boot_options: Boot) -> Result<Outcome, String> {
     })
 }
 
+/// The value or absence of each handover cache process setting, from `read`.
+/// A value that is not Unicode refuses: converting it would key two different
+/// values alike.
+fn stated_process_settings(
+    read: impl Fn(&str) -> Option<OsString>,
+) -> Result<Vec<(String, Option<String>)>, String> {
+    xp5::PROCESS_SETTINGS
+        .iter()
+        .map(|name| {
+            let value = read(name)
+                .map(|value| {
+                    value.into_string().map_err(|_| {
+                        format!("{name} is not Unicode; the handover cache needs it to be")
+                    })
+                })
+                .transpose()?;
+            Ok((name.to_string(), value))
+        })
+        .collect()
+}
+
 /// The handover cache `--handover-cache` names, keyed by this executable's own bytes.
 fn handover_cache(
     boot_options: &Boot,
@@ -1062,10 +1083,7 @@ fn handover_cache(
     let executable = std::env::current_exe().map_err(|error| error.to_string())?;
     let native = xp5::NativeIdentity::executable_file(&executable)?;
     // This process runs the board, so its own settings are the ones to state.
-    let settings = xp5::PROCESS_SETTINGS.iter().map(|name| {
-        let value = std::env::var_os(name).map(|value| value.to_string_lossy().into_owned());
-        (name.to_string(), value)
-    });
+    let settings = stated_process_settings(|name| std::env::var_os(name))?;
     xp5::HandoverCache::new(
         directory,
         run_options.handover_cache_max.unwrap_or(4 << 30),
@@ -1563,6 +1581,23 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn handover_process_settings_refuse_a_value_that_is_not_unicode() {
+        use std::os::unix::ffi::OsStringExt;
+        let unset = |_: &str| None;
+        let stated = stated_process_settings(unset).unwrap();
+        assert_eq!(stated.len(), xp5::PROCESS_SETTINGS.len());
+        assert!(stated.iter().all(|(_, value)| value.is_none()));
+        let set = |name: &str| (name == "XT5_ADC").then(|| OsString::from("1=0x10"));
+        let stated = stated_process_settings(set).unwrap();
+        assert!(stated.contains(&("XT5_ADC".into(), Some("1=0x10".into()))));
+        // A lossy conversion would key two different values alike.
+        let invalid =
+            |name: &str| (name == "XT5_ADC").then(|| OsString::from_vec(vec![b'1', 0xff]));
+        let error = stated_process_settings(invalid).err().unwrap();
+        assert!(error.contains("XT5_ADC"), "{error}");
+    }
 
     fn args<'a>(args: &'a [&'a str]) -> impl Iterator<Item = OsString> + 'a {
         args.iter().map(OsString::from)
