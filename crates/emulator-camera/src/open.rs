@@ -938,7 +938,7 @@ pub(crate) fn construct(
     };
     let rom = rom_read(boot_rom, resolved.reference.firmware.boot_rom.is_some());
     let files = firmware_files(library, &firmware, &request.files, rom)?;
-    let camera_directory = settings_camera(library, &resolved)?;
+    let camera_sections = settings_camera(library, &resolved)?;
     let first = request.cards.first();
     // EXR II formats its card after the board opens, so the open puts the
     // card in itself, after any kept media; the other paths insert theirs
@@ -966,7 +966,7 @@ pub(crate) fn construct(
             boot_rom: files.boot_rom.map(boot::FirmwareFile::Bytes),
             nand: None,
             settings: None,
-            camera: camera_directory,
+            camera: camera_sections,
             application_plan: request.application_plan.clone(),
             cards,
             discovery: false,
@@ -1441,7 +1441,7 @@ pub fn directory_files(directory: &Path) -> Result<Vec<(String, Vec<u8>)>, OpenE
 pub fn settings_camera(
     library: &Library,
     resolved: &ResolvedConfiguration,
-) -> Result<Option<PathBuf>, OpenError> {
+) -> Result<Option<boot::CameraSections>, OpenError> {
     let camera = match resolved.inputs.as_ref() {
         Some(RunInputs::Exr2(inputs)) => inputs
             .settings

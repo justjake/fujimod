@@ -85,6 +85,26 @@ pub fn cpu_backend(resolved: &ResolvedConfiguration) -> RunCpuBackend {
     resolved.configuration.cpu_backend()
 }
 
+/// A camera's zstd-compressed NAND sections, one `nand-<section>.bin.zst` per
+/// section of the firmware's settings layout that the camera holds. A section
+/// the camera leaves empty has no file.
+#[derive(Clone, Debug)]
+pub enum CameraSections {
+    /// A directory of section files.
+    Directory(PathBuf),
+    /// Section files built into the program, by file name.
+    Embedded(&'static [(&'static str, &'static [u8])]),
+}
+
+impl std::fmt::Display for CameraSections {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Directory(directory) => write!(formatter, "{}", directory.display()),
+            Self::Embedded(_) => formatter.write_str("the built-in camera"),
+        }
+    }
+}
+
 /// Every binary input location is supplied by the embedding program.
 #[derive(Clone, Debug)]
 pub struct Options {
@@ -101,9 +121,9 @@ pub struct Options {
     pub clock_seconds_2000: Option<u32>,
     /// Preferred BCP 47 language tags, in caller order.
     pub preferred_languages: Vec<String>,
-    /// Directory of the camera's zstd-compressed NAND sections
-    /// (`nand-<section>.bin.zst`), for a run whose settings name a camera.
-    pub camera: Option<PathBuf>,
+    /// The camera's zstd-compressed NAND sections, for a run whose settings
+    /// name a camera.
+    pub camera: Option<CameraSections>,
     /// One virtual access point for the MT5931 endpoint, as its serialized
     /// device option. Absence leaves the endpoint without an RF peer.
     pub access_point: Option<Value>,
@@ -1021,8 +1041,8 @@ pub struct Request {
     pub boot_rom: Option<FirmwareFile>,
     pub nand: Option<std::path::PathBuf>,
     pub settings: Option<std::path::PathBuf>,
-    /// Directory of the camera's NAND sections, for a run whose settings name a camera.
-    pub camera: Option<std::path::PathBuf>,
+    /// The camera's NAND sections, for a run whose settings name a camera.
+    pub camera: Option<CameraSections>,
     /// The application startup plan of an X-Processor 4 or X-Processor Pro body.
     pub application_plan: Option<std::path::PathBuf>,
     /// Cards by SD slot (1, and 2 on a body with a second slot). A slot
@@ -1375,8 +1395,8 @@ fn open_exr2(
         preferred_languages: options.preferred_languages,
         camera: options
             .camera
-            .as_deref()
-            .map(|directory| camera_sections(&prepared, directory))
+            .as_ref()
+            .map(|camera| camera_sections(&prepared, camera))
             .transpose()?
             .unwrap_or_default(),
     };
@@ -1498,12 +1518,10 @@ impl Prepared {
     }
 }
 
-/// The camera's compressed NAND sections in `directory`: one
-/// `nand-<section>.bin.zst` per section of the firmware's settings layout that
-/// the camera holds. A section the camera leaves empty has no file.
+/// The camera's compressed NAND sections that the firmware's settings layout names.
 fn camera_sections(
     prepared: &Prepared,
-    directory: &Path,
+    camera: &CameraSections,
 ) -> Result<BTreeMap<String, Vec<u8>>, String> {
     let layout = prepared
         .resolved
@@ -1513,16 +1531,24 @@ fn camera_sections(
         .ok_or("selected firmware has no settings layout")?;
     let mut sections = BTreeMap::new();
     for section in &layout.sections {
-        let path = directory.join(format!("nand-{}.bin.zst", section.name));
-        if path.exists() {
-            sections.insert(section.name.clone(), read(&path, CAMERA_SECTION_MAX_BYTES)?);
-        }
+        let file = format!("nand-{}.bin.zst", section.name);
+        let bytes = match camera {
+            CameraSections::Directory(directory) => {
+                let path = directory.join(&file);
+                if !path.exists() {
+                    continue;
+                }
+                read(&path, CAMERA_SECTION_MAX_BYTES)?
+            }
+            CameraSections::Embedded(files) => match files.iter().find(|(name, _)| *name == file) {
+                Some((_, bytes)) => bytes.to_vec(),
+                None => continue,
+            },
+        };
+        sections.insert(section.name.clone(), bytes);
     }
     if sections.is_empty() {
-        return Err(format!(
-            "{} holds no camera NAND sections",
-            directory.display()
-        ));
+        return Err(format!("{camera} holds no camera NAND sections"));
     }
     Ok(sections)
 }
