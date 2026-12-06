@@ -879,7 +879,9 @@ mod tests {
     /// finish at its deadline (output, cause bit 0, the interrupt) and starts no next one.
     #[test]
     fn movdc_stop_at_frame_end_completes_the_frame_in_progress_and_starts_no_next() {
-        let mut work = Work::movdc(BASE, 1000, 128).unwrap().with_stop_at_frame_end();
+        let mut work = Work::movdc(BASE, 1000, 128)
+            .unwrap()
+            .with_stop_at_frame_end();
         let mut host = RecordingHost {
             ram_base: 0x1_0000_0100,
             ram: vec![0x55; 160],
@@ -911,7 +913,9 @@ mod tests {
     /// channel running: the frame completes and the next one is scheduled.
     #[test]
     fn movdc_stop_at_frame_end_restarted_before_the_frame_end_keeps_running() {
-        let mut work = Work::movdc(BASE, 1000, 128).unwrap().with_stop_at_frame_end();
+        let mut work = Work::movdc(BASE, 1000, 128)
+            .unwrap()
+            .with_stop_at_frame_end();
         let mut host = RecordingHost {
             ram_base: 0x1_0000_0100,
             ram: vec![0x55; 160],
