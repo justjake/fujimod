@@ -1,0 +1,14 @@
+{
+  "$schema": "https://fujimod.com/schemas/firmware.schema.json",
+  "schema": 1,
+  "id": "gfx100ii-250",
+  "body_id": "gfx100ii",
+  "version": "2.50",
+  "start": {
+    "kind": "loader"
+  },
+  "update": {
+    "size": 163184655,
+    "sha256": "b5bba32fd98dc5f2364852d1007d1fe6c004216e601972d5760aae7f1254d6b1"
+  }
+}
