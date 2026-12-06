@@ -1,9 +1,10 @@
 /* Where the editor puts its picture and its tools on a screen of any size.
-   The rail and the tools column keep their widths; the picture takes the
-   rest: beside the column on a wide screen, above it on a tall one. */
+   On a wide screen the rail and the tools column keep the camera's widths
+   and the picture takes the rest beside them; on a tall one the picture
+   sits above them and the column takes the width. */
 import type { ScreenSize } from '../../../design/kit/screen';
 import { PHOTO_H, PHOTO_W } from './crop';
-import { PICTURE_LEFT } from './model';
+import { PICTURE_LEFT, RAIL, SCROLLER } from './model';
 
 export interface Rect {
   x: number;
@@ -15,6 +16,9 @@ export interface Rect {
 export interface EditorLayout {
   /** The picture above the tools, on a screen taller than it is wide. */
   stacked: boolean;
+  /** The tools column's width right of the rail: the camera's beside the
+   * picture, the screen's width when stacked. */
+  column: number;
   /** The picture the tools leave in view. */
   view: Rect;
   /** Where the whole photo fits. On a screen whose room beside the column is
@@ -31,12 +35,19 @@ export function editorLayout(screen: ScreenSize, columnHidden: boolean): EditorL
   if (screen.h > screen.w) {
     const h = columnHidden ? screen.h : Math.round((screen.w * PHOTO_H) / PHOTO_W);
     const view = { x: 0, y: 0, w: screen.w, h };
-    return { stacked: true, view, fit: view, tools: { y: h, h: screen.h - h } };
+    return {
+      stacked: true,
+      column: screen.w - RAIL,
+      view,
+      fit: view,
+      tools: { y: h, h: screen.h - h },
+    };
   }
   const left = columnHidden ? 0 : PICTURE_LEFT;
   const view = { x: left, y: 0, w: screen.w - left, h: screen.h };
   return {
     stacked: false,
+    column: SCROLLER,
     view,
     fit: view.w > screen.w / 2 ? view : whole,
     tools: { y: 0, h: screen.h },
