@@ -174,6 +174,91 @@ fn visit(root: &Path, write: bool) -> Result<Report, String> {
     Ok(report)
 }
 
+/// The facts a new body's starter records need. Everything else about the
+/// body is left for its research to establish.
+pub struct NewBody<'a> {
+    /// Catalog body identity, such as `xt20`.
+    pub id: &'a str,
+    /// The processor record the body uses: `exr2`, `xp4`, `xp5` or `xpp`.
+    pub soc: &'a str,
+    /// The body's public owner's manual.
+    pub manual_url: &'a str,
+    pub manual_title: &'a str,
+    /// The manual page that shows the shutter button.
+    pub manual_page: u32,
+}
+
+/// Write a new body's starter records under `root`: a `body.json` naming its
+/// processor and one SD card slot to confirm, and a `controls.json` naming
+/// its manual and a shutter button whose wiring is unknown. Both are written
+/// in canonical form, and the catalog with them must load; otherwise nothing
+/// is left behind. Refuses a body that already exists. Returns the files
+/// written.
+pub fn new_body(root: &Path, body: &NewBody) -> Result<Vec<PathBuf>, String> {
+    let directory = root.join("bodies").join(body.id);
+    if directory.exists() {
+        return Err(format!("{} already exists", directory.display()));
+    }
+    let body_record = serde_json::json!({
+        "$schema": "https://fujimod.com/schemas/body.schema.json",
+        "schema": 1,
+        "id": body.id,
+        "soc_id": body.soc,
+        "storage_slots": [{
+            "id": "sd_card",
+            "basis": "To confirm from the camera's published specifications: one SD card slot."
+        }],
+    });
+    let controls_record = serde_json::json!({
+        "$schema": "https://fujimod.com/schemas/physical-controls.schema.json",
+        "schema": 1,
+        "id": format!("{}-controls", body.id),
+        "body_id": body.id,
+        "manual": {
+            "url": body.manual_url,
+            "title": body.manual_title,
+            "pages": [body.manual_page],
+        },
+        "controls": {
+            "shutter_button": {
+                "name": "Shutter button",
+                "location": "top",
+                "manual_page": body.manual_page,
+                "short_name": "SHUTTER",
+                "assignable": false,
+                "pushable": true,
+                "mechanical": false,
+            }
+        },
+    });
+    let records = [
+        (directory.join("body.json"), RecordKind::Body, body_record),
+        (
+            directory.join("controls.json"),
+            RecordKind::Controls,
+            controls_record,
+        ),
+    ];
+    let mut formatted = Vec::new();
+    for (path, kind, record) in &records {
+        let bytes = serde_json::to_vec(record).map_err(|error| error.to_string())?;
+        formatted.push((path.clone(), format_record(*kind, &bytes)?));
+    }
+    fs::create_dir_all(&directory).map_err(|error| format!("{}: {error}", directory.display()))?;
+    let written = (|| {
+        for (path, bytes) in &formatted {
+            fs::write(path, bytes).map_err(|error| format!("{}: {error}", path.display()))?;
+        }
+        fujimod_catalog::reference::ReferenceCatalog::load(root)
+            .map_err(|error| format!("the catalog does not load with the new body: {error}"))
+    })();
+    if let Err(error) = written {
+        let _ = fs::remove_dir_all(&directory);
+        return Err(error);
+    }
+    Ok(formatted.into_iter().map(|(path, _)| path).collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -220,6 +305,68 @@ mod tests {
             ),
             None
         );
+    }
+
+    /// A copy of the repository's catalog in a fresh temporary directory.
+    fn catalog_copy(name: &str) -> PathBuf {
+        fn copy(from: &Path, to: &Path) {
+            fs::create_dir_all(to).unwrap();
+            for entry in fs::read_dir(from).unwrap() {
+                let entry = entry.unwrap();
+                let target = to.join(entry.file_name());
+                if entry.file_type().unwrap().is_dir() {
+                    copy(&entry.path(), &target);
+                } else {
+                    fs::copy(entry.path(), target).unwrap();
+                }
+            }
+        }
+        let root = std::env::temp_dir().join(format!("fujimod-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        copy(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../catalog"),
+            &root,
+        );
+        root
+    }
+
+    #[test]
+    fn a_new_body_starts_with_canonical_records_the_catalog_loads() {
+        let root = catalog_copy("new-body");
+        let body = NewBody {
+            id: "xnew",
+            soc: "xpp",
+            manual_url: "https://example.com/xnew_manual_en.pdf",
+            manual_title: "X-NEW Owner's Manual",
+            manual_page: 5,
+        };
+        let written = new_body(&root, &body).unwrap();
+        assert_eq!(
+            written,
+            [
+                root.join("bodies/xnew/body.json"),
+                root.join("bodies/xnew/controls.json")
+            ]
+        );
+        let catalog = fujimod_catalog::reference::ReferenceCatalog::load(&root).unwrap();
+        assert!(catalog.body("xnew").is_some());
+        // The records are already canonical.
+        let report = check_tree(&root).unwrap();
+        assert!(report.changed.is_empty(), "{:?}", report.changed);
+        // An existing body is refused, and a bad processor leaves nothing.
+        assert!(
+            new_body(&root, &body)
+                .unwrap_err()
+                .contains("already exists")
+        );
+        let unknown = NewBody {
+            id: "xbad",
+            soc: "no-such-soc",
+            ..body
+        };
+        assert!(new_body(&root, &unknown).is_err());
+        assert!(!root.join("bodies/xbad").exists());
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
