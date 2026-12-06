@@ -70,3 +70,21 @@ fn xpp_low_rom_alias_switches_to_ram_after_remap() {
         0x87654321
     );
 }
+
+#[test]
+fn discovery_leaves_the_xpp_dram_alias_to_memory() {
+    let board = support::board(json!({
+        "ram_size": 0x10000,
+        "cores": 1,
+        "discovery": true,
+        "dram_alias": 0x10000000u64,
+        "cbar": 0x20000000,
+        "cpu_backend": "unicorn",
+        "initial_registers": [[["Pc", 0]]]
+    }))
+    .unwrap();
+    board
+        .write(0x10004000, &0x87654321u32.to_le_bytes())
+        .unwrap();
+    assert_eq!(board.word(0x4000), 0x87654321);
+}

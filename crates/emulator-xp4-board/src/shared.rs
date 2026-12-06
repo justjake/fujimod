@@ -370,6 +370,19 @@ pub fn build_with_spi_inputs(
             .map(|ram| (ram.base, ram.base + ram.size as u64))
             .chain(windows.iter().copied())
             .chain(bus_spans.iter().copied())
+            // Processor and bus aliases of memory, such as the XPP DRAM alias.
+            .chain(
+                graph
+                    .mappings
+                    .iter()
+                    .map(|map| (map.address, map.address + map.size as u64)),
+            )
+            .chain(
+                graph
+                    .dma_mappings
+                    .iter()
+                    .map(|map| (map.address, map.address + map.size as u64)),
+            )
             .map(|(lo, hi)| (lo & !0xfff, (hi + 0xfff) & !0xfff))
             .collect();
         used.sort_unstable();
