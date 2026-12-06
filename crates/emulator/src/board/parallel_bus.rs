@@ -404,13 +404,14 @@ impl SharedMmio for Port {
     ) -> Option<Result<u64, String>> {
         let address = self.base.checked_add(offset)?;
         super::mprofile::window::access(cpu, tick, address, size, value).or_else(|| {
-            self.access_native(tick, offset, size, value).map(|result| {
-                let (word, changed) = result?;
-                if changed {
-                    cpu.stop_after_current_block()?;
-                }
-                Ok(word)
-            })
+            self.access_native_at(tick, address, size, value)
+                .map(|result| {
+                    let (word, changed) = result?;
+                    if changed {
+                        cpu.stop_after_current_block()?;
+                    }
+                    Ok(word)
+                })
         })
     }
 
@@ -421,25 +422,7 @@ impl SharedMmio for Port {
         size: u32,
         value: Option<u64>,
     ) -> Option<Result<(u64, bool), String>> {
-        if self.interrupts
-            && let Some(gic) = self
-                .services
-                .current
-                .read()
-                .unwrap()
-                .as_ref()
-                .and_then(|window| window.gic.as_ref())
-            && let Some(result) = gic.mmio(
-                self.core,
-                self.base.checked_add(offset)?,
-                u8::try_from(size).ok()?,
-                value,
-            )
-        {
-            return Some(result);
-        }
-        self.access(tick, offset, size, value)
-            .map(|result| result.map(|word| (word, false)))
+        self.access_native_at(tick, self.base.checked_add(offset)?, size, value)
     }
 
     fn access(
@@ -450,13 +433,46 @@ impl SharedMmio for Port {
         value: Option<u64>,
     ) -> Option<Result<u64, String>> {
         let address = self.base.checked_add(offset)?;
+        let window = self.services.current.read().unwrap();
+        self.access_device(window.as_ref()?, tick, address, size, value)
+    }
+}
+
+impl Port {
+    fn access_native_at(
+        &self,
+        tick: u64,
+        address: u64,
+        size: u32,
+        value: Option<u64>,
+    ) -> Option<Result<(u64, bool), String>> {
+        // The same window protects controller accesses and device routes.
+        // A broad MMIO mapping can contain both, so acquire it just once.
+        let window = self.services.current.read().unwrap();
+        let window = window.as_ref()?;
+        if self.interrupts
+            && let Some(gic) = window.gic.as_ref()
+            && let Some(result) = gic.mmio(self.core, address, u8::try_from(size).ok()?, value)
+        {
+            return Some(result);
+        }
+        self.access_device(window, tick, address, size, value)
+            .map(|result| result.map(|word| (word, false)))
+    }
+
+    fn access_device(
+        &self,
+        window: &Window,
+        tick: u64,
+        address: u64,
+        size: u32,
+        value: Option<u64>,
+    ) -> Option<Result<u64, String>> {
         let end = address.checked_add(u64::from(size))?;
         let route = self
             .routes
             .iter()
             .find(|r| r.mapping.base <= address && end <= r.mapping.base + r.mapping.size)?;
-        let window = self.services.current.read().unwrap();
-        let window = window.as_ref()?;
         let mut slot = route.target.lock().unwrap();
         let WorkerDevice {
             model,
