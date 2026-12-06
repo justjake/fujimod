@@ -8,7 +8,8 @@ import './crop-stage.css';
 import { GuideLines, type GuideId } from './guides';
 import type { Film, RecipeValues } from './model';
 import { Picture, type Shot } from './picture';
-import { EditorScreen, useScreen } from './screen';
+import { Screen } from '../../../design/kit/screen';
+import type { Rect } from './screen';
 
 /** How much of the stage the whole photo takes. */
 const STAGE = 0.84;
@@ -18,8 +19,8 @@ type Handle = 'move' | 'nw' | 'ne' | 'se' | 'sw';
 export function CropStage(props: {
   crop: Crop;
   guide: GuideId;
-  /** The stage's left edge on the screen; it fills the rest. */
-  left: number;
+  /** The stage on the screen. */
+  area: Rect;
   film: Film;
   recipe: RecipeValues;
   filmOnly: boolean;
@@ -27,9 +28,7 @@ export function CropStage(props: {
   set: (crop: Crop) => void;
 }) {
   const crop = () => props.crop;
-  const screen = useScreen();
-  /** The stage: the screen right of `left`. */
-  const area = () => ({ w: screen().w - props.left, h: screen().h });
+  const area = () => props.area;
   const odd = () => crop().turns % 2 === 1;
   /* The whole photo fits the stage, on its side after an odd quarter turn. */
   const s = () => {
@@ -110,8 +109,13 @@ export function CropStage(props: {
   });
   return (
     <div
-      class="absolute top-0 overflow-hidden bg-black"
-      style={{ left: `${props.left}px`, right: '0', height: `${screen().h}px` }}
+      class="absolute overflow-hidden bg-black"
+      style={{
+        left: `${area().x}px`,
+        top: `${area().y}px`,
+        width: `${area().w}px`,
+        height: `${area().h}px`,
+      }}
     >
       <div class="absolute inset-0">
         <div
@@ -128,14 +132,14 @@ export function CropStage(props: {
             }}
           >
             {/* The whole photo at its own size; the stage scales it. */}
-            <EditorScreen value={() => ({ w: PHOTO_W, h: PHOTO_H })}>
+            <Screen value={() => ({ w: PHOTO_W, h: PHOTO_H })}>
               <Picture
                 film={props.film}
                 recipe={props.recipe}
                 filmOnly={props.filmOnly}
                 shot={props.shot}
               />
-            </EditorScreen>
+            </Screen>
           </div>
           <div
             class="crop-frame"

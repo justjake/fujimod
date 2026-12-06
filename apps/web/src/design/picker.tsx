@@ -2,6 +2,7 @@ import { For, Show, createEffect, createSignal } from 'solid-js';
 import type { JSX } from '@solidjs/web';
 
 import { reveal } from './column';
+import { useScreen } from './kit/screen';
 import { Chevron } from './controls';
 import { ACCENT, VALUE } from './materials';
 
@@ -133,16 +134,15 @@ export function FlyOut(props: {
   rowTop: number;
   height: number;
   children: JSX.Element;
-  screenHeight?: number;
 }) {
   const MARGIN = 8;
-  const screen = () => props.screenHeight ?? 480;
-  const height = () => Math.min(props.height, screen() - 2 * MARGIN);
-  const top = () => Math.max(MARGIN, Math.min(screen() - MARGIN - height(), props.rowTop));
+  const screen = useScreen();
+  const height = () => Math.min(props.height, screen().h - 2 * MARGIN);
+  const top = () => Math.max(MARGIN, Math.min(screen().h - MARGIN - height(), props.rowTop));
   /* A panel wider than the room beside the column moves left over the
      column, as the camera's option list overlaps its row. */
   const [width, setWidth] = createSignal(0);
-  const left = () => Math.max(MARGIN, Math.min(props.left, 720 - MARGIN - width()));
+  const left = () => Math.max(MARGIN, Math.min(props.left, screen().w - MARGIN - width()));
   return (
     <div
       ref={(panel: HTMLDivElement) => requestAnimationFrame(() => setWidth(panel.offsetWidth))}
@@ -151,7 +151,7 @@ export function FlyOut(props: {
         left: `${left()}px`,
         top: `${top()}px`,
         height: `${height()}px`,
-        'max-width': `${720 - 2 * MARGIN}px`,
+        'max-width': `${screen().w - 2 * MARGIN}px`,
         background: 'var(--m-popup)',
         'box-shadow': 'var(--m-popup-edge)',
         'border-radius': '0 16px 16px 0',
@@ -172,13 +172,14 @@ export function AnchoredFlyOut(props: {
   children: JSX.Element;
 }) {
   const [top, setTop] = createSignal<number>();
+  const screenSize = useScreen();
   const measure = (probe: HTMLElement) =>
     requestAnimationFrame(() => {
       const screen = probe.closest('.fm-screen');
       const anchor = screen?.querySelector(`[data-anchor="${props.anchor}"]`);
       if (!screen || !anchor) return setTop(8);
       const box = screen.getBoundingClientRect();
-      setTop((anchor.getBoundingClientRect().top - box.top) * (720 / box.width));
+      setTop((anchor.getBoundingClientRect().top - box.top) * (screenSize().w / box.width));
     });
   return (
     <>
