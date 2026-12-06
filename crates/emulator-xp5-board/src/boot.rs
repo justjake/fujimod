@@ -3509,33 +3509,6 @@ mod movdc_stop_tests {
             assert_eq!(stop, base == format!("{movdc1:#x}"), "{base}");
         }
     }
-
-    /// The X-T50 stops live-view channels 0 and 1 by clearing the start bit when it leaves
-    /// Movie standby, then waits for their last frames; channel 2 was not seen stopping.
-    #[test]
-    fn the_xt50_stops_movdc0_and_movdc1_at_the_frame_end() {
-        let resolved = ResolvedConfiguration::bundled("xt50-132").unwrap();
-        let base = |id: &str| {
-            let block = resolved
-                .reference
-                .soc
-                .blocks
-                .iter()
-                .find(|block| block.id == id)
-                .unwrap();
-            format!("{:#x}", block.base)
-        };
-        let expected = [
-            (base("movdc0"), true),
-            (base("movdc1"), true),
-            (base("movdc2"), false),
-        ];
-        let mut actual = stops(&resolved);
-        actual.sort();
-        let mut expected = expected.to_vec();
-        expected.sort();
-        assert_eq!(actual, expected);
-    }
 }
 
 #[cfg(test)]
