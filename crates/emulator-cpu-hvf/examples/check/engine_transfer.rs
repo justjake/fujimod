@@ -22,9 +22,10 @@ const SPI: u32 = 40;
 const CNTKCTL_EL1: u16 = 0xc708;
 const SCTLR_EL1: u16 = 0xc080;
 const PAR_EL1: u16 = 0xc3a0;
-/// Registers an HVF vCPU reads back with bits the host core implements as
-/// RES1 once it has run, where Unicorn reads them clear.
-const HOST_RES1: [u16; 2] = [SCTLR_EL1, PAR_EL1];
+/// Bits an HVF vCPU reads back as set once it has run, where Unicorn reads
+/// them clear: SCTLR_EL1.ITD and SED (bits 7 and 8), RES1 on a host without
+/// AArch32 at EL0, and PAR_EL1 bit 11, RES1 in its no-fault format.
+const HOST_RES1: [(u16, u128); 2] = [(SCTLR_EL1, 0x180), (PAR_EL1, 0x800)];
 
 fn board(engine: RunEngine) -> Result<Board, String> {
     let mut board = Graph {
@@ -145,6 +146,7 @@ fn board_state(board: &Board) -> Result<fujimod_emulator::board::BoardState, Str
 
 /// What two engines must agree on: time, instruction counts, architectural
 /// registers, RAM and the rest of the board.
+#[derive(Clone)]
 struct Observed {
     now: u64,
     instructions: Vec<u64>,
@@ -165,13 +167,13 @@ fn observe(board: &Board) -> Result<Observed, String> {
     })
 }
 
-/// Compare `ours` with `theirs`. The system registers in `host_res1` may
-/// differ only by bits set in `ours` and clear in `theirs`; those are listed.
+/// Compare `ours` with `theirs`. A register in `host_res1` may differ only by
+/// its listed bits, set in `ours` and clear in `theirs`; those are returned.
 fn compare(
     stage: &str,
     ours: &Observed,
     theirs: &Observed,
-    host_res1: &[u16],
+    host_res1: &[(u16, u128)],
 ) -> Result<Vec<String>, String> {
     if ours.now != theirs.now {
         return Err(format!("{stage}: tick {} != {}", ours.now, theirs.now));
@@ -182,15 +184,15 @@ fn compare(
             ours.instructions, theirs.instructions
         ));
     }
-    let skipped = host_res1
-        .iter()
-        .map(|&id| {
-            format!(
+    let allowed = |name: &str| {
+        host_res1.iter().find_map(|&(id, bits)| {
+            (format!(
                 "{:?}",
                 Register::Arm64System(arm::SystemRegister::from_encoding(id))
-            )
+            ) == name)
+                .then_some(bits)
         })
-        .collect::<Vec<_>>();
+    };
     let mut extra = Vec::new();
     for ((name, a), (_, b)) in ours.architecture.iter().zip(&theirs.architecture) {
         if a == b {
@@ -198,7 +200,8 @@ fn compare(
         }
         let value = |bytes: &[u8]| u128::from_le_bytes(bytes.try_into().unwrap());
         let (a_value, b_value) = (value(a), value(b));
-        if !skipped.contains(name) || b_value & !a_value != 0 {
+        let host = allowed(name).unwrap_or(0);
+        if (a_value ^ b_value) & !host != 0 || b_value & !a_value != 0 {
             return Err(format!("{stage}: {name} {a:02x?} != {b:02x?}"));
         }
         extra.push(format!("{name} {:#x}", a_value & !b_value));
@@ -213,6 +216,53 @@ fn compare(
         ));
     }
     Ok(extra)
+}
+
+/// Set `bits` in `register` of a copy of `observed`.
+fn with_bits(observed: &Observed, register: u16, bits: u128) -> Observed {
+    let name = format!(
+        "{:?}",
+        Register::Arm64System(arm::SystemRegister::from_encoding(register))
+    );
+    let mut changed = observed.clone();
+    let (_, bytes) = changed
+        .architecture
+        .iter_mut()
+        .find(|(entry, _)| *entry == name)
+        .unwrap();
+    let value = u128::from_le_bytes(bytes[..].try_into().unwrap()) | bits;
+    *bytes = value.to_le_bytes().to_vec();
+    changed
+}
+
+/// Only the known host bits may differ, and only set on HVF.
+fn unexpected_bits_are_rejected(hvf: &Observed, unicorn: &Observed) -> Result<(), String> {
+    for (register, bits) in [(SCTLR_EL1, 1 << 9), (SCTLR_EL1, 1 << 0), (PAR_EL1, 1 << 0)] {
+        if compare(
+            "probe",
+            &with_bits(hvf, register, bits),
+            unicorn,
+            &HOST_RES1,
+        )
+        .is_ok()
+        {
+            return Err(format!(
+                "an unexpected bit {bits:#x} in {register:#x} on HVF was accepted"
+            ));
+        }
+    }
+    // A bit set on Unicorn alone is never a host bit.
+    if compare(
+        "probe",
+        hvf,
+        &with_bits(unicorn, SCTLR_EL1, 1 << 9),
+        &HOST_RES1,
+    )
+    .is_ok()
+    {
+        return Err("a bit set only on Unicorn was accepted".into());
+    }
+    Ok(())
 }
 
 pub fn run() -> Result<(), String> {
@@ -261,6 +311,7 @@ pub fn run() -> Result<(), String> {
         &straight,
         &[],
     )?;
+    unexpected_bits_are_rejected(&transferred, &unicorn)?;
     let extra = compare(
         "against uninterrupted Unicorn at tick 120",
         &transferred,

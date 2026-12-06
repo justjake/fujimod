@@ -19,7 +19,8 @@
 //! configuration, the bytes of the update, boot ROM, manifest, card image,
 //! card files, scene and flash seeds, the card options, the board mode,
 //! execution policy and options, quantum, camera settings, and the caller's
-//! native build identity. A save is used only when it imports into the freshly
+//! native build identity. Only Exact runs are cached: an Interactive board's
+//! layout also follows process settings the key does not record. A save is used only when it imports into the freshly
 //! opened Hypervisor session, whose definition must equal the saved one;
 //! anything else runs the EL3 stages again and replaces it.
 use super::Startup;
@@ -123,6 +124,16 @@ impl Entry {
         request: &Startup,
         cache: &HandoverCache,
     ) -> Result<Self, String> {
+        // An Interactive XP5 board chooses its windows, Dynarmic A64 and overlap
+        // settlement from the FUJIMOD_XP5_* process settings, which this key
+        // does not hold. An Exact board's layout reads none of them.
+        if request.execution_policy != fujimod_emulator_cpu::ExecutionPolicy::Exact {
+            return Err(
+                "the handover cache serves Exact runs only: an Interactive board's \
+                 layout follows process settings its key does not record"
+                    .into(),
+            );
+        }
         let key = identity(configuration, request, &cache.native)?;
         Ok(Self::at(
             &cache.directory,
@@ -427,7 +438,7 @@ mod tests {
             scene: None,
             output: Some(directory.join("run-a")),
             mode: fujimod_emulator::board::bus::Mode::Strict,
-            execution_policy: fujimod_emulator_cpu::ExecutionPolicy::Interactive,
+            execution_policy: fujimod_emulator_cpu::ExecutionPolicy::Exact,
             execution_options: Default::default(),
             quantum: Some(1000),
             camera_settings: Default::default(),
@@ -483,7 +494,7 @@ mod tests {
         rom.boot_rom = Some(FirmwareFile::Bytes(b"mask rom".to_vec()));
         assert_ne!(base, key(&configuration, &rom, BUILD_A));
         let mut policy = request.clone();
-        policy.execution_policy = fujimod_emulator_cpu::ExecutionPolicy::Exact;
+        policy.execution_policy = fujimod_emulator_cpu::ExecutionPolicy::Interactive;
         assert_ne!(base, key(&configuration, &policy, BUILD_A));
         let mut polling = request.clone();
         polling.execution_options.poll_loops = !polling.execution_options.poll_loops;
@@ -539,6 +550,14 @@ mod tests {
                 .path(),
             entry.path()
         );
+        // An Interactive board's layout follows process settings the key does
+        // not hold, so its start has no cache entry.
+        let mut interactive = request.clone();
+        interactive.execution_policy = fujimod_emulator_cpu::ExecutionPolicy::Interactive;
+        let error = Entry::for_start(&configuration, &interactive, &cache)
+            .err()
+            .unwrap();
+        assert!(error.contains("Exact"), "{error}");
         fs::remove_dir_all(&directory).unwrap();
     }
 
