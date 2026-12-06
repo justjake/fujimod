@@ -754,6 +754,71 @@
   margin: 0 6px 3px;
 }
 
+.k-room-desk .k-title {
+  height: 38px;
+  padding: 0 16px;
+  gap: 14px;
+}
+
+.k-room-desk .k-title-text {
+  font-size: 19px;
+  letter-spacing: 5px;
+}
+
+.k-room-desk .k-title-note,
+.k-room-desk .k-scope {
+  font-size: 14px;
+}
+
+.k-room-desk .k-section {
+  height: 26px;
+  padding: 0 14px;
+  font-size: 12.5px;
+  letter-spacing: 2px;
+}
+
+.k-room-desk .k-row {
+  height: 29px;
+  gap: 8px;
+  padding: 0 12px 0 14px;
+  font-size: 17px;
+}
+
+.k-room-desk .k-row[data-fact] {
+  font-size: 14px;
+}
+
+.k-room-desk .k-row-value {
+  font-size: 15px;
+  min-width: 0;
+}
+
+.k-room-desk .k-row-icon {
+  width: 22px;
+  height: 18px;
+}
+
+.k-room-desk .k-legend {
+  min-height: 34px;
+  height: 100%;
+  flex-wrap: nowrap;
+  gap: 20px;
+  padding: 0 16px;
+  font-size: 14px;
+}
+
+.k-room-desk .k-keycap {
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  font-size: 12px;
+}
+
+.k-theme-glass .k-room-desk .k-row {
+  height: 27px;
+  margin: 0 4px 2px;
+}
+
 /* ---- a slider ---- */
 .k-slider {
   position: relative;
@@ -1178,6 +1243,20 @@
   display: block;
   width: 100%;
   height: 100%;
+}
+
+.k-tab > .k-rail-word {
+  width: auto;
+  height: auto;
+  font-size: 17px;
+  letter-spacing: 1px;
+  white-space: nowrap;
+}
+
+.k-place-count {
+  margin-left: 6px;
+  font-size: 0.8em;
+  opacity: 0.7;
 }
 
 .k-tab[data-on] {

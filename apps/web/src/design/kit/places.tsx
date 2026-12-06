@@ -25,7 +25,17 @@ function Place(props: { places: Places; index: number; class: string; shift?: nu
       style={on() && props.shift ? { '--k-place-shift': `${props.shift}px` } : undefined}
       onClick={() => props.places.set(props.index)}
     >
-      <Show when={place().icon} fallback={<span class="k-rail-word">{place().name}</span>}>
+      <Show
+        when={place().icon}
+        fallback={
+          <span class="k-rail-word">
+            {place().name}
+            <Show when={place().count !== undefined}>
+              <span class="k-place-count">{place().count}</span>
+            </Show>
+          </span>
+        }
+      >
         {(icon) => icon()()}
       </Show>
       <Show when={place().edited}>

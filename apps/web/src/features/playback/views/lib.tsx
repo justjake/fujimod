@@ -9,40 +9,9 @@ import { Counter, SectionHeader, TitleBar } from '../../../design/kit/pieces';
 import { PlacesRail, PlacesTabs } from '../../../design/kit/places';
 import type { Menu, Places } from '../../../design/kit/terms';
 import { ICONS, LIBRARY_TABS } from '../icons';
+import { Cell, Dot, type LibCell } from './cell';
+import { MonthGrid, type MonthCell } from './month';
 import { Html, type ViewRow } from './parts';
-
-/** Something drawn over a thumbnail, placed by its inline `pos` style. */
-export interface LibOverlay {
-  pos: string;
-  badge?: boolean;
-  aria?: string;
-  /** Markup of an icon in front of the text. */
-  icon?: string;
-  /** Text inside its own span, after the icon. */
-  span?: string;
-  /** Bare text. */
-  text?: string;
-  /** A round mark of this color. */
-  dot?: string;
-  /** Markup of the pick or reject mark. */
-  marks?: string;
-  /** The empty circle of a frame nobody picked. */
-  open?: boolean;
-}
-
-/** One thumbnail. */
-export interface LibCell {
-  w: number;
-  h: number;
-  /** The picture, as the engine draws it. */
-  scene: string;
-  /** Layers behind the thumbnail, for a stack. */
-  layers: boolean;
-  dim: boolean;
-  /** The folded corner of a stack in a grid without layers; its size. */
-  fold: number;
-  overlays: readonly LibOverlay[];
-}
 
 /** An animated move from where an element was. */
 export interface LibFlip {
@@ -148,15 +117,7 @@ export type LibBody =
       top: number;
       width: number;
       cellH: number;
-      cells: readonly {
-        /** Index of the day among those with frames. */
-        day: number | null;
-        inMonth: boolean;
-        scene: string | null;
-        date: number;
-        count: number;
-        focus: boolean;
-      }[];
+      cells: readonly MonthCell[];
     }
   | {
       kind: 'menu';
@@ -203,61 +164,6 @@ export interface LibModel {
   title: { t: string; right: LibRight } | null;
   body: LibBody;
   chrome: LibChrome | null;
-}
-
-function Dot(props: { color: string }) {
-  return (
-    <span
-      style={`display:inline-block;width:9px;height:9px;border-radius:50%;background:${props.color};box-shadow:0 1px 2px rgba(0,0,0,.65),inset 0 0 0 1px rgba(255,255,255,.22)`}
-    />
-  );
-}
-
-function Cell(props: { cell: LibCell }) {
-  const c = () => props.cell;
-  return (
-    <div style={`position:relative;width:${c().w}px;height:${c().h}px`}>
-      <Show when={c().layers}>
-        <div
-          style={`position:absolute;left:10px;top:-8px;width:${c().w - 20}px;height:${c().h}px;background:#3b3b3b`}
-        />
-        <div
-          style={`position:absolute;left:5px;top:-4px;width:${c().w - 10}px;height:${c().h}px;background:#5a5a5a`}
-        />
-      </Show>
-      <div style="position:absolute;inset:0;overflow:hidden">
-        <Html html={c().scene} />
-        <Show when={c().dim}>
-          <div style="position:absolute;inset:0;background:rgba(0,0,0,.52)" />
-        </Show>
-      </div>
-      <Show when={c().fold}>
-        <div
-          style={`position:absolute;right:0;top:0;border-style:solid;border-width:0 ${c().fold}px ${c().fold}px 0;border-color:transparent #fff transparent transparent;filter:drop-shadow(0 0 1px #000)`}
-        />
-      </Show>
-      <For each={c().overlays}>
-        {(o) => (
-          <div
-            class={o.badge ? 'badge' : undefined}
-            aria-label={o.aria}
-            style={`position:absolute;${o.pos}`}
-          >
-            <Show when={o.icon}>{(icon) => <Html html={icon()} />}</Show>
-            <Show when={o.span !== undefined}>
-              <span>{o.span}</span>
-            </Show>
-            {o.text}
-            <Show when={o.dot}>{(color) => <Dot color={color()} />}</Show>
-            <Show when={o.marks}>{(m) => <Html html={m()} />}</Show>
-            <Show when={o.open}>
-              <div class="open" />
-            </Show>
-          </div>
-        )}
-      </For>
-    </div>
-  );
 }
 
 /** A list that scrolls inside its area, eased from the last frame's offset. */
@@ -438,44 +344,12 @@ function SessionsBody(props: { body: Extract<LibBody, { kind: 'sessions' }> }) {
   );
 }
 
-const WEEKDAYS = ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'];
-
 function CalendarBody(props: { body: Extract<LibBody, { kind: 'calendar' }> }) {
   const b = () => props.body;
-  const cw = () => b().width - 24;
   return (
-    <>
-      <div
-        style={`position:absolute;left:12px;top:${b().top}px;width:${cw()}px;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;font-size:15px;color:#9a9a9a;text-align:center;letter-spacing:1px`}
-      >
-        <For each={WEEKDAYS}>{(d) => <div>{d}</div>}</For>
-      </div>
-      <div
-        style={`position:absolute;left:12px;top:${b().top + 24}px;width:${cw()}px;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px`}
-      >
-        <For each={b().cells}>
-          {(c) => (
-            <div
-              data-day={c.day ?? undefined}
-              style={`position:relative;height:${b().cellH}px;overflow:hidden;background:${c.inMonth ? '#242424' : 'transparent'}`}
-            >
-              <Show when={c.scene}>{(scene) => <Html html={scene()} />}</Show>
-              <Show when={c.inMonth}>
-                <div class={`daynum ${c.count ? 'has' : 'empty'}`}>{c.date}</div>
-              </Show>
-              <Show when={c.count}>
-                <div style="position:absolute;right:4px;bottom:4px" class="badge">
-                  {c.count}
-                </div>
-              </Show>
-              <Show when={c.focus}>
-                <div class="ring" style="left:0;top:0;right:0;bottom:0" />
-              </Show>
-            </div>
-          )}
-        </For>
-      </div>
-    </>
+    <div style={`position:absolute;left:12px;top:${b().top}px;width:${b().width - 24}px`}>
+      <MonthGrid cells={b().cells} cellH={b().cellH} />
+    </div>
   );
 }
 

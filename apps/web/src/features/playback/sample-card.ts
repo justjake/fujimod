@@ -20,6 +20,9 @@ import type {
 } from './types';
 
 export const pad2 = (n: number): string => String(n).padStart(2, '0');
+/** The sample SD card's month: November 2026, whose first day is the
+ * seventh weekday from Monday. */
+export const SAMPLE_MONTH = { name: 'NOVEMBER', year: 2026, index: 10, days: 30, lead: 6 };
 export const dayOf = (abs: number): number => Math.floor(abs / 86400);
 export const hm = (abs: number): string => {
   const m = Math.floor(abs / 60) % 1440;

@@ -2,7 +2,7 @@
 import { For, Match, Show, Switch, createSignal } from 'solid-js';
 
 import type { Key } from './keys';
-import { CheckGlyph, Chevron, EditedDot, LegendBar, Stars } from './pieces';
+import { CheckGlyph, Chevron, EditedDot, LegendBar, Scope, Stars } from './pieces';
 import type { Presentation, Screen, Screens } from './screens';
 import { focusable, type Item, type Legend, type Menu, type Setting } from './terms';
 import { SliderValue, StripValue } from './values';
@@ -10,11 +10,14 @@ import { SliderValue, StripValue } from './values';
 /** The room a menu has: the full screen (a page or a sheet), or a narrow
  * column beside a picture, which uses the smaller tier and draws a Setting's
  * value as a control on its row. */
-export type Room = 'full' | 'column';
+/** Where a menu is: the camera's full screen, a column beside a picture, or
+ * a pane of a tablet or desktop window, which a pointer reaches. */
+export type Room = 'full' | 'column' | 'desk';
 
 const METRICS: Record<Room, { title: number; legend: number; section: number; row: number }> = {
   full: { title: 48, legend: 44, section: 34, row: 57 },
   column: { title: 40, legend: 36, section: 28, row: 50 },
+  desk: { title: 38, legend: 34, section: 26, row: 29 },
 };
 
 /** The rows' room on the camera's screen. */
@@ -347,19 +350,7 @@ export function MenuView(props: {
               <span class="k-title-text">{props.menu.title}</span>
               <Show when={props.menu.scope}>
                 {(scope) => (
-                  <span class="k-scope">
-                    <For each={scope().names}>
-                      {(name, i) => (
-                        <span
-                          data-scope={i()}
-                          data-on={i() === scope().index ? '' : undefined}
-                          onClick={() => props.tapScope?.(i())}
-                        >
-                          {name}
-                        </span>
-                      )}
-                    </For>
-                  </span>
+                  <Scope names={scope().names} index={scope().index} tap={props.tapScope} />
                 )}
               </Show>
             </span>

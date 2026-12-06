@@ -77,7 +77,12 @@ the room it has:
 - Places are tabs across the top, a rail at the side, or a filmstrip.
 - A Question is the camera's message plate with buttons, or a list of rows.
 - A Legend is a footer bar inside a menu and chips at the corner over a
-  picture.
+  picture. A desktop names the keyboard's keys (ENTER, ESC, [ ]) instead of
+  the camera's; a tap on either half of a pair's keycap presses that half's
+  key.
+- A menu has three rooms: the camera's full screen, a column beside a
+  picture, and a pane of a tablet or desktop window, the densest, which a
+  pointer reaches.
 - On an iPad or a desktop, a Collection, a Picture and its Editors are panes
   side by side; on the camera they are one screen at a time.
 
@@ -267,7 +272,16 @@ contents flex to the room it has:
   inspector at the right (the frame, its stars, histogram, exposure, RECIPE,
   CAMERA and FILE, and Q · THIS FRAME); and the legend along the foot. Editing,
   the editor takes the middle and the inspector's room; a desktop keeps the
-  places beside it. The frame scales with the window's width.
+  places beside it. The frame is drawn at the concepts' 1600-pixel width and
+  scaled to the window. It adds no drawings of its own: the places, the
+  inspector's facts and actions and the day's summary are kit menus in the
+  pane room; the title, its switches, the legend and the erase question are
+  kit pieces; the thumbnails and the month are the camera library's own, so
+  a change to how a thumbnail or a day looks shows on the camera and in
+  every window.
+- **One browser, two arrangements.** The place, sorting, selection and the
+  bar's actions are one browser; a phone arranges it as tabs over the
+  thumbnails, a tablet or desktop as the frame.
 - **The legend is the keys.** Each item names a key and what it does now; a
   tap on its cap presses it. A desktop shows the keyboard's caps (ENTER, ESC,
   [ ]), a tablet and a phone the camera's (OK, BACK, R◀ R▶). In the grid:
