@@ -18,6 +18,9 @@ const DRAM_ALIAS_WINDOW: u64 = 0x4000_0000;
 pub struct Options {
     pub base: u64,
     pub transfer_ticks: u64,
+    /// Optional card timing, shared with the other SDHCI hosts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latency: Option<fujimod_emulator_ip::sdhci::latency::Latency>,
     pub clock_ticks: u64,
     pub rca: u16,
     pub ram_bytes: u64,
@@ -68,7 +71,7 @@ impl Controller {
             dram_alias: options.ram_bytes <= DRAM_ALIAS_WINDOW,
             address_high: None,
             speed_dividers: None,
-            latency: None,
+            latency: options.latency.clone(),
             capabilities_1: None,
             initialized_by_boot_rom: false,
             supply: None,
@@ -274,7 +277,10 @@ mod tests {
     use fujimod_emulator_devices::test_host::ram::{Effect, Ram};
     use fujimod_emulator_devices::test_host::{TestHost, read, write};
 
-    fn controller(base: u64) -> Controller {
+    fn controller(
+        base: u64,
+        latency: Option<fujimod_emulator_ip::sdhci::latency::Latency>,
+    ) -> Controller {
         let card = Card::new(CardOptions {
             sectors: 0x800000,
             max_dirty_sectors: 4,
@@ -283,6 +289,7 @@ mod tests {
         let options = Options {
             base,
             transfer_ticks: 10,
+            latency,
             clock_ticks: 2,
             rca: 1,
             ram_bytes: 0x10000,
@@ -312,6 +319,7 @@ mod tests {
         let options = Options {
             base: BASE,
             transfer_ticks: 10,
+            latency: None,
             clock_ticks: 2,
             rca: 1,
             ram_bytes,
@@ -420,9 +428,36 @@ mod tests {
     }
 
     #[test]
+    fn configured_card_timing_reaches_the_host() {
+        const BASE: u64 = 0x80000;
+        let latency = serde_json::from_value(json!({
+            "seed": 1,
+            "ticks_per_us": 54,
+            "command_us": [100, 100],
+            "read_access_us": [0, 0],
+            "read_block_us": [0, 0],
+            "write_block_us": [0, 0],
+            "write_busy_us": [0, 0]
+        }))
+        .unwrap();
+        for (latency, ticks) in [(None, 10), (Some(latency), 5400)] {
+            let mut d = controller(BASE, latency);
+            let mut ram = Ram::new(0x10000);
+            reg_write(&mut d, &mut ram, 0x2c, 2, 0x105);
+            ram.now += 2;
+            reg_write(&mut d, &mut ram, 0x28, 4, 0xf02);
+            reg_write(&mut d, &mut ram, 0x34, 4, 0xffffffff);
+            command(&mut d, &mut ram, 0x081a0000, 0x1aa, 0);
+            assert_eq!(d.next_deadline(ram.now), Some(ram.now + ticks));
+            due(&mut d, &mut ram);
+            assert_eq!(reg_read(&mut d, &mut ram, 0x30, 2) & 0x8001, 1);
+        }
+    }
+
+    #[test]
     fn present_state_word_reports_the_inserted_card() {
         let base = 0x80000;
-        let mut d = controller(base);
+        let mut d = controller(base, None);
         let mut h = TestHost::new();
         let state = read(&mut d, &mut h, base + 0x24);
         assert_ne!(state & 0x0001_0000, 0, "card inserted");
@@ -432,7 +467,7 @@ mod tests {
     #[test]
     fn declared_vendor_words_read_back_their_last_write_and_others_are_refused() {
         let base = 0x80000;
-        let mut d = controller(base);
+        let mut d = controller(base, None);
         let mut h = TestHost::new();
         assert_eq!(read(&mut d, &mut h, base + 0x100), 0);
         assert_eq!(read(&mut d, &mut h, base + 0x1e0), 0);
@@ -446,7 +481,7 @@ mod tests {
     #[test]
     fn word_reads_cover_the_capabilities_and_version_registers() {
         let base = 0x80000;
-        let mut d = controller(base);
+        let mut d = controller(base, None);
         let mut h = TestHost::new();
         assert_eq!(read(&mut d, &mut h, base + 0x40), 0x25e8_30b0);
         assert_eq!(read(&mut d, &mut h, base + 0x44), 0x2077);
