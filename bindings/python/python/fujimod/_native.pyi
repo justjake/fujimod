@@ -89,6 +89,7 @@ class emulator:
             handover: bool = False,
             handover_cache: str | None = None,
             handover_cache_max: int | None = None,
+            handover_process_settings: dict[str, str | None] | None = None,
             manifest: str | PathLike[str] | None = None,
             application_plan: str | PathLike[str] | None = None,
             discovery: bool = False,

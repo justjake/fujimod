@@ -357,6 +357,7 @@ def test_board_from_inputs_forwards_catalog_boot_options(
             "handover": False,
             "handover_cache": None,
             "handover_cache_max": None,
+            "handover_process_settings": None,
         }
     ]
     board.close()
@@ -409,10 +410,12 @@ def test_board_handover_cache_is_explicit(monkeypatch: pytest.MonkeyPatch) -> No
         handover=True,
         handover_cache="saves",
         handover_cache_max=1 << 20,
+        handover_process_settings={"XT5_LENS": None},
     ).close()
     assert calls[0]["handover_cache"] == "saves"
     assert calls[0]["handover_cache_max"] == 1 << 20
     assert calls[0]["handover"] is True
+    assert calls[0]["handover_process_settings"] == {"XT5_LENS": None}
     Board.from_inputs(
         configuration_id="x100vi-131", update="update.dat", handover=True
     ).close()
@@ -696,3 +699,40 @@ def test_session_facade_validates_inputs_and_returns_typed_observations(
         session.press("menu")
     with pytest.raises(RuntimeError, match="runtime is closed"):
         session.release("menu")
+
+
+@pytest.mark.parametrize("value", [[], {"XT5_LENS": 1}, {1: None}])
+def test_handover_process_settings_are_typed(value: object) -> None:
+    with pytest.raises(TypeError, match="handover_process_settings must map"):
+        Board.from_inputs(
+            configuration_id="xt50-132",
+            update="missing.dat",
+            handover=True,
+            handover_cache="saves",
+            handover_process_settings=cast(dict[str, str | None], value),
+        )
+
+
+def test_handover_process_settings_require_a_cache() -> None:
+    with pytest.raises(
+        ValueError, match="handover_process_settings requires handover_cache"
+    ):
+        Board.from_inputs(
+            configuration_id="xt50-132",
+            update="missing.dat",
+            handover=True,
+            handover_process_settings={},
+        )
+
+
+def test_native_handover_cache_rejects_incomplete_process_settings() -> None:
+    with pytest.raises(native.NativeError, match="process setting .* is not stated"):
+        native.Board.from_inputs(
+            configuration_id="xt50-132",
+            overlays=["xt50-132-sd-card-start"],
+            update="missing.dat",
+            engine="hypervisor",
+            handover=True,
+            handover_cache="saves",
+            handover_process_settings={},
+        )

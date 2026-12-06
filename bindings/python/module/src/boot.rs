@@ -172,11 +172,15 @@ impl Boot for CatalogBoot {
                 let cache = inputs
                     .handover_cache
                     .map(|cache| {
-                        boot::xp5::HandoverCache::new(
+                        let declared = boot::xp5::HandoverCache::new(
                             cache.directory,
                             cache.max_bytes,
                             boot::xp5::NativeIdentity::python_extension_file(&cache.native_module)?,
-                        )
+                        )?;
+                        match cache.process_settings {
+                            Some(settings) => declared.with_process_settings(settings),
+                            None => Ok(declared),
+                        }
                     })
                     .transpose()?;
                 boot::xp5::open_with_handover(resolved, startup, cache.as_ref())?.camera

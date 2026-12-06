@@ -265,6 +265,7 @@ class Board:
         handover: bool = False,
         handover_cache: str | PathLike[str] | None = None,
         handover_cache_max: int | None = None,
+        handover_process_settings: Mapping[str, str | None] | None = None,
         manifest: str | PathLike[str] | None = None,
         application_plan: str | PathLike[str] | None = None,
         discovery: bool = False,
@@ -297,7 +298,13 @@ class Board:
         Guest time and instruction counts include those stages. An explicit
         ``handover_cache`` directory reuses that boundary; its key includes
         the loaded native extension's SHA-256. ``handover_cache_max`` bounds
-        the cache bytes (default 4 GiB). With no directory, no cache is used.
+        the cache bytes (default 4 GiB). Caching requires Exact policy and
+        ``handover_process_settings`` declaring every name in the Rust boot
+        API's ``xp5::PROCESS_SETTINGS`` as a string or None (unset). The caller
+        must supply the actual process values, held unchanged from before the
+        first emulator use; some legacy devices cache them process-wide.
+        This API does not read or set environment variables. Without that
+        declaration or a directory, handover runs uncached.
         ``nand`` and
         ``settings`` supply optional persistent storage inputs. No file path
         is inferred from the selected configuration.
@@ -336,6 +343,17 @@ class Board:
         """
         if type(handover) is not bool:
             raise TypeError("handover must be bool")
+        if handover_process_settings is not None:
+            if not isinstance(handover_process_settings, Mapping) or any(
+                not isinstance(key, str)
+                or (value is not None and not isinstance(value, str))
+                for key, value in handover_process_settings.items()
+            ):
+                raise TypeError(
+                    "handover_process_settings must map strings to strings or None"
+                )
+            if handover_cache is None:
+                raise ValueError("handover_process_settings requires handover_cache")
         if handover_cache_max is not None:
             if handover_cache is None:
                 raise ValueError("handover_cache_max requires handover_cache")
@@ -460,6 +478,11 @@ class Board:
             handover=handover,
             handover_cache=handover_cache,
             handover_cache_max=handover_cache_max,
+            handover_process_settings=(
+                None
+                if handover_process_settings is None
+                else dict(handover_process_settings)
+            ),
             manifest=manifest,
             application_plan=application_plan,
             discovery=discovery,
