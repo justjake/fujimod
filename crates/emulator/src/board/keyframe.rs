@@ -105,6 +105,9 @@ impl State {
         if self.active_slice.is_some() || self.parallel.is_some() || self.memory_access {
             return Err("keyframe requires a stopped board".into());
         }
+        if self.spins.any_held() {
+            return Err("keyframe requires all held spins to be settled".into());
+        }
         if self.memory.models_data_cache() {
             return Err("keyframes do not support modeled data-cache state".into());
         }
@@ -235,6 +238,7 @@ impl State {
         }
     }
     fn restore_state(&mut self, saved: &Saved) -> Result<(), String> {
+        self.spins.restore_debt(&saved.spin_debt);
         self.execution_policy = saved.execution_policy;
         self.power_off = saved.power_off;
         self.clock_limit = None;

@@ -64,9 +64,9 @@ pub struct Startup {
 /// the Hypervisor engine, or Dynarmic A64 in fixed scheduler windows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Handover {
-    /// Runs the boot ROM and card stages on Unicorn, with the scheduler windows
-    /// and device graph of the Hypervisor board that will receive its state.
-    Source(RunEngine),
+    /// Runs the boot ROM and card stages on Unicorn, with the device graph of
+    /// the Hypervisor board that will receive its state.
+    Source(fujimod_catalog_configuration::RunEngine),
     /// The Hypervisor board that receives it. Its A53 reset state is an EL1
     /// placeholder; the handed-over state replaces it before anything runs.
     Target,

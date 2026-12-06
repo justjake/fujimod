@@ -1526,7 +1526,7 @@ pub(crate) fn open_from(
         images,
         scene,
         windows_as: match handover {
-            Some(super::Handover::Source(engine)) => Some(engine),
+            Some(super::Handover::Source(target)) => Some(target),
             _ => None,
         },
         epoch: power.and_then(|power| power.epoch.clone()),

@@ -306,6 +306,9 @@ impl Board {
             })
             .collect::<Result<Vec<_>, String>>()?;
         let mut runtime = self.state_with_bus(Value::Null);
+        // A spin wake can execute entries whose time is charged next turn.
+        // They affect future execution even though no processor remains held.
+        runtime["spin_debt"] = serde_json::json!(s.spins.debt());
         if let Some(object) = runtime.as_object_mut() {
             object.remove("bus");
         }

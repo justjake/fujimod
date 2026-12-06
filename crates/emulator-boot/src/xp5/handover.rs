@@ -14,9 +14,9 @@
 //! Hypervisor run.
 use super::handover_cache::{Boundary, Entry, HandoverCache};
 use super::{Handover, Startup};
-use fujimod_catalog_configuration::{RunEngine, RunStart};
+use fujimod_catalog_configuration::RunStart;
 use fujimod_catalog_resolution::ResolvedConfiguration;
-use fujimod_emulator::board::Board;
+use fujimod_emulator::board::{Board, factory};
 use fujimod_emulator_cpu::{
     Model, Register,
     arm64::checkpoint::{Portable, State},
@@ -42,7 +42,7 @@ pub(crate) fn needed(configuration: &ResolvedConfiguration) -> bool {
         .configuration
         .execution
         .as_ref()
-        .is_some_and(|execution| execution.engine == RunEngine::Hypervisor)
+        .is_some_and(|execution| factory::aarch64_el3_bootstrap(execution.engine).is_some())
         && matches!(
             configuration.start,
             RunStart::Rom | RunStart::SdCard | RunStart::Setup
@@ -200,9 +200,17 @@ pub(crate) fn open(
         }
     }
     let mut source = configuration.clone();
-    source.override_engine(RunEngine::Unicorn)?;
+    let target = configuration
+        .configuration
+        .execution
+        .as_ref()
+        .ok_or("the requested engine needs no EL3 handover")?
+        .engine;
+    let bootstrap = factory::aarch64_el3_bootstrap(target)
+        .ok_or("the requested engine needs no EL3 handover")?;
+    source.override_engine(bootstrap)?;
     let mut source_request = request.clone();
-    source_request.handover = Some(Handover::Source(RunEngine::Hypervisor));
+    source_request.handover = Some(Handover::Source(target));
     let crate::Camera {
         mut session,
         ticks_per_second,
@@ -340,6 +348,7 @@ fn resume(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fujimod_catalog_configuration::RunEngine;
 
     #[test]
     fn only_hypervisor_starts_that_enter_above_el1_hand_over() {
