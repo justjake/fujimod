@@ -225,8 +225,12 @@ found.
 ## Larger displays
 
 A DISPLAY switch beside the theme chooses CAMERA, one screen at a time with
-the camera's keys, or LARGE, a tablet or desktop window used by touch,
-pointer and keyboard. LARGE follows the theme switch like CAMERA does.
+the camera's keys, or PHONE, TABLET or DESKTOP, a window of that device used
+by touch, pointer and keyboard. Each follows the theme switch like CAMERA
+does. A device opens across the browser window with the switch above it: at
+the window's own size when the window is that kind of device, otherwise at
+the device's own window shrunk to fit, so any device can be reviewed from a
+phone.
 
 Larger displays compose the camera's screens; they are not a second, reflowed
 design. The window's size class decides how many panes show, and each pane's
@@ -235,6 +239,7 @@ contents flex to the room it has:
 | Size class | Panes                                  |
 | ---------- | -------------------------------------- |
 | CAMERA     | One screen, the camera back beneath it |
+| PHONE      | Picture above the Tools                |
 | TABLET     | Collection and Picture; Tools slide in |
 | DESKTOP    | Collection, Picture and Tools at once  |
 
@@ -250,9 +255,11 @@ contents flex to the room it has:
 - **The editor at desk size comes first.** The editor fills the window: the
   rail and tools column at the left, the picture filling the rest, developed
   at the pane's own resolution. Its picture overlays (the caption, legend,
-  crop frame and compare split) sit in the picture pane. EDIT from playback
-  opens it there. The Collection and the panes beside it follow.
-- **LARGE puts the Collection beside the camera's screens.** The Collection
+  crop frame and compare split) sit in the picture pane. Its sheets slide in
+  over the tools column and leave the picture in view; only on the camera's
+  screen, where the column floats over the photo, do they cover the photo
+  and push the editor back. EDIT from playback opens it there. The Collection and the panes beside it follow.
+- **TABLET and DESKTOP put the Collection beside the camera's screens.** The Collection
   pane is the library at desk size; beside it, the same screens as on the
   camera (single view, versions, the editor), drawn larger. Choosing a frame
   in the Collection shows it there.

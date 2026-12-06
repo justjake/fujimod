@@ -5,10 +5,12 @@
 import { Show } from 'solid-js';
 
 import type { Key } from '../../../design/kit/keys';
+import { useScreen } from '../../../design/kit/screen';
 import { MenuView, followFocus } from '../../../design/kit/menu';
 import { QuestionView } from '../../../design/kit/question';
 import type { Action, Legend, Menu, Question } from '../../../design/kit/terms';
 import { CUSTOM_SLOTS } from '../types';
+import { sheetArea, type Rect } from './screen';
 import {
   answerCustomQuestion,
   copyFromSource,
@@ -97,7 +99,16 @@ const sheetLegend = (choosable: boolean): Legend => [
 ];
 
 /** The sheet or question over the editor, if one is open. */
+/** A sheet's place on the screen. */
+export const areaStyle = (area: Rect) => ({
+  left: `${area.x}px`,
+  top: `${area.y}px`,
+  width: `${area.w}px`,
+  height: `${area.h}px`,
+});
+
 export function EditorSheets(props: { s: UnifiedState; update: (s: UnifiedState) => void }) {
+  const screen = useScreen();
   let scroll = 0;
   const menu = () => editorSheet(props.s, props.update);
   const rows = () => menu()?.sections.flatMap((section) => section.items) ?? [];
@@ -127,7 +138,7 @@ export function EditorSheets(props: { s: UnifiedState; update: (s: UnifiedState)
                 if (event.target === event.currentTarget) send('back');
               }}
             >
-              <div class="k-sheet">
+              <div class="k-sheet" style={areaStyle(sheetArea(screen()))}>
                 <MenuView
                   menu={m()}
                   focus={focus()}

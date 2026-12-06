@@ -44,6 +44,30 @@
   position: fixed;
   inset: 0;
   z-index: 100;
+  display: flex;
+  flex-direction: column;
   overflow: hidden;
   background: #000;
+}
+
+.pb-large-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  height: 40px;
+}
+
+.pb-large-stage {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+}
+
+.pb-large-frame {
+  position: relative;
+  flex: none;
+  overflow: hidden;
 }
