@@ -19,7 +19,7 @@ use fujimod_emulator_ip::jpeg;
 use fujimod_emulator_ip_arm::{gicv2, pl330};
 use serde::Deserialize;
 use serde_json::Value;
-use std::{collections::BTreeMap, sync::Arc};
+use std::{collections::BTreeMap, num::NonZeroU16, sync::Arc};
 
 /// The X-Processor Pro audio interface's DMA window. Its samples read silent
 /// until a codec is modeled; the words follow the register block at the same
@@ -45,6 +45,11 @@ pub struct Spec {
     pub cpus: Vec<board::armv7a::Config>,
     pub gic: Gic,
     pub nodes: Vec<Node>,
+    /// Optional external audio clock. The byte rate applies only to DMA
+    /// through the serial-audio window. A graph without a measured or
+    /// declared clock continues to use the DMA bus rate.
+    #[serde(default)]
+    pub audio_dma_ticks_per_byte: Option<NonZeroU16>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -725,13 +730,16 @@ pub fn build(
             _ => None,
         })
         .transpose()?;
-    // The audio block's words are also a read-only PL330 source, so the movie
-    // channel's DMALDP from 0xfff1b020 reads zeros instead of refusing.
+    // PL330 shares the audio block's register window for both directions.
+    // Untouched sample words read zero when there is no codec input.
     let audio_words = spec
         .nodes
         .iter()
         .any(|n| matches!(&n.model, Model::RegisterBlock { base, .. } if *base == AUDIO_SOURCE.0))
         .then(blocks::Published::default);
+    if spec.audio_dma_ticks_per_byte.is_some() && audio_words.is_none() {
+        return Err("X-Processor Pro audio clock requires an audio register window".into());
+    }
     // The color unit and the still tone unit a development engine reads,
     // published by their blocks.
     let color = spec.nodes.iter().find_map(|n| match &n.model {
@@ -1665,11 +1673,13 @@ pub fn build(
                 )?;
                 let mut sources: Vec<Arc<dyn pl330::Source>> = vec![Arc::new(Source(source))];
                 if let Some(words) = &audio_words {
-                    sources.push(Arc::new(blocks::SourceWindow::new_writable(
+                    let window = blocks::SourceWindow::new_writable(
                         AUDIO_SOURCE.0,
                         AUDIO_SOURCE.1,
                         words.clone(),
-                    )?));
+                    )?
+                    .with_pacing(spec.audio_dma_ticks_per_byte);
+                    sources.push(Arc::new(window));
                 }
                 sources.extend(
                     lens_link
@@ -1783,23 +1793,14 @@ mod tests {
                 "irq_routes": [207, 208, 209, 210, 211, 212, 213, 214],
                 "setup_ticks": 16, "bytes_per_tick": 16, "transfer_ticks": 1, "nor": []}}
         ]);
-        let spec = serde_json::from_value(json!({
+        let definition = json!({
             "kind": "xpp",
             "cpus": [{"mpidr": 0x80000000_u32, "configuration_base": 0xffff0000_u32,
                       "cycles_per_tick": 64}],
             "gic": {"distributor": 0xffff1000_u64, "cpu_interface": 0xffff2000_u64, "lines": 512},
             "nodes": nodes
-        }))
-        .unwrap();
+        });
         let assets = BTreeMap::from([("flash".to_string(), vec![0xff; 0x1000])]);
-        let mut built = build(
-            graph_at(0x200),
-            spec,
-            &assets,
-            Mode::Strict,
-            RunEngine::Unicorn,
-        )
-        .unwrap();
         // CPU stores: audio +0x20 = 0x11223344, then DMAGO channel 0 with the
         // program at 0x100, then spin.
         let stub: [u8; 0x60] = [
@@ -1817,13 +1818,34 @@ mod tests {
             0xbc, 0, 0x20, 0xb0, 0xf1, 0xff, 0xbc, 2, 0x00, 0x40, 0x00, 0x00, 0xbc, 1, 0x17, 0xc0,
             0x05, 0x00, 0x25, 0x00, 0x08, 0x00,
         ];
-        built.board.write_physical(0x100, &program).unwrap();
-        built.board.write_physical(0x200, &stub).unwrap();
-        built.board.run_until(40, 1).unwrap();
-        let mut bytes = [0xff; 16];
-        built.board.read_physical(0x4000, &mut bytes).unwrap();
-        assert_eq!(bytes[..4], 0x1122_3344_u32.to_le_bytes());
-        assert_eq!(bytes[4..], [0; 12]);
+        for paced in [false, true] {
+            let mut definition = definition.clone();
+            if paced {
+                definition["audio_dma_ticks_per_byte"] = json!(125);
+            }
+            let spec = serde_json::from_value(definition).unwrap();
+            let mut built = build(
+                graph_at(0x200),
+                spec,
+                &assets,
+                Mode::Strict,
+                RunEngine::Unicorn,
+            )
+            .unwrap();
+            built.board.write_physical(0x100, &program).unwrap();
+            built.board.write_physical(0x200, &stub).unwrap();
+            built.board.run_until(40, 1).unwrap();
+            let mut bytes = [0xff; 16];
+            if paced {
+                built.board.read_physical(0x4000, &mut bytes).unwrap();
+                assert_eq!(bytes, [0; 16]);
+                // The 16-byte DMA burst needs 2000 audio ticks in this fixture.
+                built.board.run_until(2400, 1).unwrap();
+            }
+            built.board.read_physical(0x4000, &mut bytes).unwrap();
+            assert_eq!(bytes[..4], 0x1122_3344_u32.to_le_bytes());
+            assert_eq!(bytes[4..], [0; 12]);
+        }
     }
 
     #[test]
