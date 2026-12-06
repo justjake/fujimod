@@ -9,10 +9,11 @@ use fujimod_emulator_camera::{
     ExecutionPolicy, FirmwareChoice, Request, Stage, open, open_unbooted,
 };
 
-/// The three EXR II bodies whose runtime profiles declare X70's hardware.
-const BODIES: [(&str, &str); 3] = [
+/// The four EXR II bodies whose runtime profiles declare X70's hardware.
+const BODIES: [(&str, &str); 4] = [
     ("xe2", "xe2-411"),
     ("xe2s", "xe2s-111"),
+    ("xt1", "xt1-552"),
     ("xt10", "xt10-131"),
 ];
 /// The catalog declares REC as this UI mode for each body.
