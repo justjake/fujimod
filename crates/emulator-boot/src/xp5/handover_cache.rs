@@ -69,12 +69,43 @@ impl NativeIdentity {
     }
 }
 
+/// Process settings that emulator libraries still read themselves and that can
+/// change an Exact XP5 board before its handover: built into devices or flash
+/// (power registers, ADC, lens, erased flash, RAW16 codes), or read while it
+/// runs (M-profile and A64 store execution, IBIS settling, focus, still and
+/// movie paths, DMP and SMAPH rendering). The cache key holds the caller's
+/// statement of each; the library never reads them for the key.
+pub const PROCESS_SETTINGS: &[&str] = &[
+    "FUJIMOD_A64_ALL_STORES",
+    "FUJIMOD_A7_PER_INSTRUCTION",
+    "FUJIMOD_DMP_CPU",
+    "FUJIMOD_DMP_VERIFY_GPU",
+    "FUJIMOD_MPROFILE_INSTRUCTIONS",
+    "FUJIMOD_SMAPH_CPU",
+    "FUJIMOD_SMAPH_VERIFY_GPU",
+    "XT5_ADC",
+    "XT5_FLASH_ERASED",
+    "XT5_FOCUS_AUX",
+    "XT5_FOCUS_BLUR",
+    "XT5_FOCUS_GAIN",
+    "XT5_FOCUS_PHASE",
+    "XT5_IBIS_SETTLE_FRAMES",
+    "XT5_LENS",
+    "XT5_LENS_READY",
+    "XT5_MOVIE_PATH",
+    "XT5_POWER_REGISTERS",
+    "XT5_STILL_PATH",
+    "XT5_STILL_RAW16",
+];
+
 /// Caller-owned handover cache options.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HandoverCache {
     directory: PathBuf,
     max_bytes: u64,
     native: NativeIdentity,
+    /// The caller's value of every name in `PROCESS_SETTINGS`; `None` is unset.
+    process_settings: Option<std::collections::BTreeMap<String, Option<String>>>,
 }
 
 impl HandoverCache {
@@ -91,10 +122,35 @@ impl HandoverCache {
             directory,
             max_bytes,
             native,
+            process_settings: None,
         })
     }
     pub fn native(&self) -> NativeIdentity {
         self.native
+    }
+    /// State the value, or absence, of every name in `PROCESS_SETTINGS` in the
+    /// process that runs the board. A cache without this statement is unused.
+    pub fn with_process_settings(
+        mut self,
+        settings: impl IntoIterator<Item = (String, Option<String>)>,
+    ) -> Result<Self, String> {
+        let mut stated = std::collections::BTreeMap::new();
+        for (name, value) in settings {
+            if !PROCESS_SETTINGS.contains(&name.as_str()) {
+                return Err(format!("{name} is not a handover cache process setting"));
+            }
+            if stated.insert(name.clone(), value).is_some() {
+                return Err(format!("process setting {name} is stated twice"));
+            }
+        }
+        if let Some(missing) = PROCESS_SETTINGS
+            .iter()
+            .find(|name| !stated.contains_key(**name))
+        {
+            return Err(format!("process setting {missing} is not stated"));
+        }
+        self.process_settings = Some(stated);
+        Ok(self)
     }
 }
 
@@ -134,7 +190,25 @@ impl Entry {
                     .into(),
             );
         }
-        let key = identity(configuration, request, &cache.native)?;
+        let settings = cache
+            .process_settings
+            .as_ref()
+            .ok_or("the caller has not stated the process settings the handover cache keys")?;
+        let mut hash = Sha256::new();
+        hash.update(identity(configuration, request, &cache.native)?.as_bytes());
+        for (name, value) in settings {
+            for part in [Some(name.as_str()), value.as_deref()] {
+                match part {
+                    Some(text) => {
+                        hash.update([1]);
+                        hash.update((text.len() as u64).to_le_bytes());
+                        hash.update(text.as_bytes());
+                    }
+                    None => hash.update([0]),
+                }
+            }
+        }
+        let key = hex(&hash.finalize())[..24].to_owned();
         Ok(Self::at(
             &cache.directory,
             &configuration.configuration.firmware_id,
@@ -528,12 +602,231 @@ mod tests {
         fs::remove_dir_all(&directory).unwrap();
     }
 
+    /// Process settings a library still reads (crates/crate-graph/environment.json)
+    /// that cannot change an Exact XP5 board up to its handover, with the reason.
+    const EXCLUDED: &[(&str, &str)] = &[
+        (
+            "FUJIMOD_XP5_DYNARMIC_A64",
+            "Exact layout; boot::handover_layout_tests",
+        ),
+        (
+            "FUJIMOD_XP5_PARALLEL_WINDOWS",
+            "Exact layout; boot::handover_layout_tests",
+        ),
+        (
+            "FUJIMOD_XP5_OVERLAP_SETTLEMENT",
+            "read only with parallel windows",
+        ),
+        (
+            "FUJIMOD_HVF_TIME_SCALE",
+            "Interactive Hypervisor pacing; cache is Exact",
+        ),
+        (
+            "FUJIMOD_HANDOFF_SPIN_US",
+            "host spin before blocking; no guest effect",
+        ),
+        ("FUJIMOD_EXECUTION_COUNTERS", "counters and reports"),
+        ("FUJIMOD_ACCESS_HISTOGRAM", "access histogram report"),
+        ("FUJIMOD_LOOP_MODEL_FAILURES", "loop-model failure report"),
+        ("FUJIMOD_BLOCK_PHASES", "callback timing statistics"),
+        ("FUJIMOD_DEVICE_COSTS", "device access cost measurement"),
+        ("FUJIMOD_VERIFY_SETTLED", "settlement self-check period"),
+        ("FUJIMOD_WATCH_HASH", "watch report"),
+        (
+            "XT5_WATCH_ALL",
+            "watch hooks; removal differs only with parallel windows",
+        ),
+        ("XT5_WATCH_AFTER_MS", "watch report start"),
+        ("XT5_CODEC_TRACE", "codec trace"),
+        ("XT5_RIFP_TRACE", "RIFP trace file"),
+        ("XT5_RIFP_CAPTURE", "RIFP capture directory"),
+        ("XT5_FFMPEG", "host live-output encoder path"),
+        ("FUJIMOD_DMP_CAPTURE_DIR", "DMP capture directory"),
+        ("FUJIMOD_DMP_DRAW_TIMING", "DMP draw timing report"),
+        ("FUJIMOD_DMP_SHADER_CACHE_STATS", "shader cache report"),
+        ("FUJIMOD_VECTOR_GPU_RECORD", "EXR II vector GPU recording"),
+        ("FUJIMOD_EXR2_CPU_GPU", "EXR II only"),
+        ("FUJIMOD_XP4_DUMP", "XP4 application startup only"),
+        ("FUJIMOD_XP4_FRAMES", "XP4 application startup only"),
+        ("FUJIMOD_XP4_INSTRUCTIONS", "XP4 application startup only"),
+        ("FUJIMOD_XP4_PLAN", "XP4 application startup only"),
+        ("FUJIMOD_XP4_STATE", "XP4 application startup only"),
+        ("FUJIMOD_XP4_BOARD_DUMP", "XP4 board only"),
+        ("FUJIMOD_XP4_CATALOG_DIR", "XP4 board only"),
+        ("FUJIMOD_XP4_CATALOG_DUMP", "XP4 board only"),
+        ("FUJIMOD_EMULATOR_GUI", "desktop window launch"),
+        (
+            "FUJIMOD_BOOT_CACHE_MAX",
+            "camera boot cache bound, not the startup path",
+        ),
+        (
+            "FUJIMOD_FIRMWARE_LIBRARY",
+            "camera firmware location, not the startup path",
+        ),
+        (
+            "FUJIMOD_STATE_DIR",
+            "camera state location, not the startup path",
+        ),
+    ];
+    /// Files whose reads are tests, or serve USB, mounts and networking only.
+    const OUTSIDE: &[&str] = &[
+        "crates/camera-mount/",
+        "crates/usb/",
+        "crates/usb-proxy/",
+        "crates/webrtc/",
+        "tests.rs",
+        "_tests.rs",
+        "crates/emulator-boot/src/xp5/profile.rs",
+        "crates/emulator-xp5-imaging/src/imaging_still.rs:XT5_TEST_RAF",
+        "crates/emulator-image-codecs/src/h264.rs",
+        "crates/emulator-image-processing/src/scene/raf.rs",
+        "crates/emulator-cpu-unicorn/src/worker.rs",
+    ];
+    /// The names behind each file's `<computed>` reads, by count.
+    const COMPUTED: &[(&str, usize, &[&str])] = &[
+        (
+            "crates/emulator-imaging/src/focus.rs",
+            1,
+            &["XT5_FOCUS_BLUR", "XT5_FOCUS_PHASE"],
+        ),
+        (
+            "crates/emulator-sensor-input/src/statistics.rs",
+            1,
+            &["XT5_FOCUS_GAIN", "XT5_FOCUS_AUX"],
+        ),
+        (
+            "crates/emulator-xp5-io/src/x_mount.rs",
+            2,
+            &["XT5_LENS", "XT5_LENS_READY"],
+        ),
+        (
+            "crates/emulator-ip-dmp/src/gles/mod.rs",
+            1,
+            &["FUJIMOD_DMP_CPU", "FUJIMOD_DMP_VERIFY_GPU"],
+        ),
+        (
+            "crates/emulator-camera/src/cache.rs",
+            2,
+            &["FUJIMOD_BOOT_CACHE_MAX"],
+        ),
+        (
+            "crates/emulator-camera/src/library.rs",
+            1,
+            &["FUJIMOD_FIRMWARE_LIBRARY"],
+        ),
+        (
+            "crates/emulator-camera/src/state.rs",
+            1,
+            &["FUJIMOD_STATE_DIR"],
+        ),
+    ];
+
+    #[test]
+    fn every_library_process_setting_is_keyed_or_excluded_with_a_reason() {
+        let listed: serde_json::Value = serde_json::from_slice(
+            &fs::read(
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("../crate-graph/environment.json"),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let classify = |name: &str| {
+            PROCESS_SETTINGS.contains(&name)
+                || EXCLUDED.iter().any(|(excluded, _)| *excluded == name)
+        };
+        for (file, reads) in listed["remaining"].as_object().unwrap() {
+            for (name, count) in reads.as_object().unwrap() {
+                let outside = OUTSIDE.iter().any(|entry| match entry.split_once(':') {
+                    Some((path, prefix)) => file == path && name.starts_with(prefix),
+                    None => file.starts_with(entry) || file.ends_with(entry),
+                });
+                if outside {
+                    continue;
+                }
+                if name == "<computed>" {
+                    let (_, expected, names) = COMPUTED
+                        .iter()
+                        .find(|(path, _, _)| path == file)
+                        .unwrap_or_else(|| panic!("{file}: unresolved computed reads"));
+                    assert_eq!(count.as_u64(), Some(*expected as u64), "{file}");
+                    for name in *names {
+                        assert!(
+                            classify(name),
+                            "{file}: {name} is neither keyed nor excluded"
+                        );
+                    }
+                } else {
+                    assert!(
+                        classify(name),
+                        "{file}: {name} is neither keyed nor excluded"
+                    );
+                }
+            }
+        }
+        for name in PROCESS_SETTINGS {
+            assert!(
+                !EXCLUDED.iter().any(|(excluded, _)| excluded == name),
+                "{name}"
+            );
+        }
+    }
+
+    fn stated(changed: Option<(&str, &str)>) -> Vec<(String, Option<String>)> {
+        PROCESS_SETTINGS
+            .iter()
+            .map(|name| {
+                let value = changed
+                    .filter(|(changed, _)| changed == name)
+                    .map(|(_, value)| value.to_owned());
+                (name.to_string(), value)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_cache_needs_every_behavioral_process_setting_stated_and_keys_their_values() {
+        let directory = scratch("settings");
+        let (configuration, request) = sd_start(&directory, b"stage one");
+        let bare = HandoverCache::new(directory.clone(), 1 << 20, BUILD_A).unwrap();
+        let error = Entry::for_start(&configuration, &request, &bare)
+            .err()
+            .unwrap();
+        assert!(error.contains("process settings"), "{error}");
+        // The statement names every setting once, and nothing else.
+        let mut missing = stated(None);
+        missing.pop();
+        assert!(bare.clone().with_process_settings(missing).is_err());
+        let mut unknown = stated(None);
+        unknown.push(("XT5_NOT_A_SETTING".into(), None));
+        assert!(bare.clone().with_process_settings(unknown).is_err());
+        let mut twice = stated(None);
+        twice.push(twice[0].clone());
+        assert!(bare.clone().with_process_settings(twice).is_err());
+        let path = |settings| {
+            let cache = bare.clone().with_process_settings(settings).unwrap();
+            Entry::for_start(&configuration, &request, &cache)
+                .unwrap()
+                .path()
+        };
+        let base = path(stated(None));
+        assert_eq!(base, path(stated(None)));
+        for name in PROCESS_SETTINGS {
+            assert_ne!(base, path(stated(Some((name, "1")))), "{name}");
+            // Set to the empty string differs from unset.
+            assert_ne!(base, path(stated(Some((name, "")))), "{name}");
+        }
+        fs::remove_dir_all(&directory).unwrap();
+    }
+
     #[test]
     fn cache_options_are_explicit_and_validated() {
         let directory = scratch("options");
         assert!(HandoverCache::new(PathBuf::new(), 1, BUILD_A).is_err());
         assert!(HandoverCache::new(directory.clone(), 0, BUILD_A).is_err());
-        let cache = HandoverCache::new(directory.clone(), 1 << 20, BUILD_A).unwrap();
+        let cache = HandoverCache::new(directory.clone(), 1 << 20, BUILD_A)
+            .unwrap()
+            .with_process_settings(stated(None))
+            .unwrap();
         let (configuration, request) = sd_start(&directory, b"stage one");
         let entry = Entry::for_start(&configuration, &request, &cache).unwrap();
         assert!(entry.path().starts_with(directory.join("x100vi-131")));
@@ -543,6 +836,8 @@ mod tests {
             1 << 20,
             NativeIdentity::Executable([1; 32]),
         )
+        .unwrap()
+        .with_process_settings(stated(None))
         .unwrap();
         assert_ne!(
             Entry::for_start(&configuration, &request, &rebuilt)

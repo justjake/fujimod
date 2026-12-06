@@ -24,7 +24,7 @@ mod run;
 #[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
 pub use handover::{Handed, open_with_handover};
 #[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
-pub use handover_cache::{HandoverCache, NativeIdentity};
+pub use handover_cache::{HandoverCache, NativeIdentity, PROCESS_SETTINGS};
 #[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
 pub use run::{DUMP_LIMIT, Run, RunHost, UsbClient, UsbReply, UsbRequest, run_boot};
 
