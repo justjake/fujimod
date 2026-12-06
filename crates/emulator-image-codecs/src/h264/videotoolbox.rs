@@ -1,5 +1,11 @@
 //! Required-hardware VideoToolbox AVC encoding, without guest effects.
 use super::Config;
+
+// apple-cf's Swift bridge calls the Objective-C runtime but links it only through Foundation's
+// re-export, which the macOS 27 linker does not resolve ("can't find ordinal for imported symbol
+// '_objc_msgSend'"), so every binary that links this encoder names the runtime itself.
+#[link(name = "objc")]
+unsafe extern "C" {}
 use apple_cf::{
     cm::CMTime,
     cv::{CVPixelBuffer, CVPixelBufferLockFlags},
