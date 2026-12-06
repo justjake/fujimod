@@ -225,9 +225,33 @@ found.
 ## Larger displays
 
 A DISPLAY switch beside the theme chooses CAMERA, one screen at a time with
-the camera's keys, or LARGE, a tablet or desktop window used by touch and
-pointer.
+the camera's keys, or LARGE, a tablet or desktop window used by touch,
+pointer and keyboard. LARGE follows the theme switch like CAMERA does.
 
+Larger displays compose the camera's screens; they are not a second, reflowed
+design. The window's size class decides how many panes show, and each pane's
+contents flex to the room it has:
+
+| Size class | Panes                                  |
+| ---------- | -------------------------------------- |
+| CAMERA     | One screen, the camera back beneath it |
+| TABLET     | Collection and Picture; Tools slide in |
+| DESKTOP    | Collection, Picture and Tools at once  |
+
+- **One model, many views.** The library (frames, versions, picks, ratings,
+  protect, crops, sessions, sorting, selection) is one store. Each screen
+  keeps only its view of it: the frame, scroll, zoom and focus.
+- **One focus.** One pane has the keys at a time; a direction past a pane's
+  edge moves focus to its neighbor through the focus system. The legend shows
+  the focused pane's keys. Every key means what it means on the camera.
+- **Flex inside a pane.** The picture and the grid fill their pane; the tools
+  column keeps its width and scrolls; text and controls keep the camera's
+  proportions, enlarged.
+- **The editor at desk size comes first.** The editor fills the window: the
+  rail and tools column at the left, the picture filling the rest, developed
+  at the pane's own resolution. Its picture overlays (the caption, legend,
+  crop frame and compare split) sit in the picture pane. EDIT from playback
+  opens it there. The Collection and the panes beside it follow.
 - **LARGE puts the Collection beside the camera's screens.** The Collection
   pane is the library at desk size; beside it, the same screens as on the
   camera (single view, versions, the editor), drawn larger. Choosing a frame
@@ -358,5 +382,9 @@ behind it as markup rendered from that screen's model.
 5. Playback's pictures: single photo, frame strip, library, calendar, compare,
    zoom and movie.
 6. One shell and one page; EDIT opens the editor.
-7. Larger displays: the same screens as panes side by side, then
-   organization, sorting and file and folder management.
+7. Larger displays: the editor at desk size (its screen size read from its
+   pane instead of fixed at 720 by 480, then the picture developed at the
+   pane's resolution, then the DISPLAY switch); then the library as one
+   store with per-screen views, the pane shell and focus between panes, the
+   Collection beside the Picture, and organization, sorting and file and
+   folder management.
