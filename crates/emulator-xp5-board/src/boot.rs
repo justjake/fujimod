@@ -2862,9 +2862,10 @@ pub struct OpenOptions {
     pub aprofile: Vec<(usize, aprofile::Config)>,
     pub images: Vec<MemoryImage>,
     pub scene: Option<Value>,
-    /// Lay out scheduler windows and device domains as this engine would,
-    /// instead of `engine`. A board that hands its state to a board of
-    /// another engine needs that board's device graph.
+    /// Lay out scheduler windows and device domains as a board on this engine
+    /// would, instead of `engine`, and run every core on Unicorn. A board that
+    /// hands its state to another engine or CPU backend needs the receiving
+    /// board's device graph.
     pub windows_as: Option<RunEngine>,
 }
 
@@ -2911,6 +2912,41 @@ pub fn companion_backend(configured: Option<RunCpuBackend>) -> RunCpuBackend {
     })
 }
 
+/// Whether a board on `engine` runs its A53 cores on Dynarmic A64 when its
+/// scheduler windows allow: by default on a Linux host that builds it
+/// (`factory::dynarmic_a64_available`, aarch64 only), or as
+/// `FUJIMOD_XP5_DYNARMIC_A64` (1 or 0) says. Dynarmic A64 runs guest EL0 and
+/// EL1 only, as the Hypervisor engine does.
+pub fn dynarmic_a64_selected(engine: RunEngine) -> bool {
+    match std::env::var("FUJIMOD_XP5_DYNARMIC_A64").as_deref() {
+        Ok("1") => true,
+        Ok("0") => false,
+        _ => {
+            cfg!(target_os = "linux")
+                && engine != RunEngine::Hypervisor
+                && factory::dynarmic_a64_available()
+        }
+    }
+}
+
+/// Whether an XP5 board on `engine` opened with this mode and policy runs its
+/// A53 cores at guest EL0 and EL1 only: on the Hypervisor engine, or on
+/// Dynarmic A64 in fixed scheduler windows. A start that enters above EL1
+/// runs those stages on Unicorn first and hands the cores over. The windows
+/// also need processors that support them; an XP5 board with Dynarmic A64
+/// available runs its M4 companion on Dynarmic, which does.
+pub fn a53_el1_only(
+    engine: RunEngine,
+    mode: Mode,
+    policy: fujimod_emulator_cpu::ExecutionPolicy,
+) -> bool {
+    engine == RunEngine::Hypervisor
+        || (dynarmic_a64_selected(engine)
+            && mode == Mode::Strict
+            && policy == fujimod_emulator_cpu::ExecutionPolicy::Interactive
+            && std::env::var("FUJIMOD_XP5_PARALLEL_WINDOWS").as_deref() != Ok("0"))
+}
+
 /// Open a caller-described XP5 board using FujiMod's standard bus, CPU factory
 /// and session, with the inputs that drive its keys and GPIO pins. Firmware
 /// selection and byte identity policy belong to caller.
@@ -2920,20 +2956,10 @@ pub fn open(
     let policy = options.execution_policy;
     let mut factory_options = factory::Options::new(options.engine);
     let hvf = options.engine == RunEngine::Hypervisor;
-    let a64_setting = std::env::var("FUJIMOD_XP5_DYNARMIC_A64");
-    let a64 = options.windows_as.is_none()
-        && match a64_setting.as_deref() {
-            Ok("1") => true,
-            Ok("0") => false,
-            _ => {
-                cfg!(target_os = "linux")
-                    && !hvf
-                    && factory::dynarmic_a64_available()
-                    && options.processors.aprofile_starts_below_el3()
-            }
-        };
+    // A handover source runs every exception level on Unicorn.
+    let a64 = options.windows_as.is_none() && dynarmic_a64_selected(options.engine);
     let window_setting = std::env::var("FUJIMOD_XP5_PARALLEL_WINDOWS");
-    let windows_for = |hvf: bool| {
+    let windows_for = |hvf: bool, a64: bool| {
         options.mode == Mode::Strict
             && policy == fujimod_emulator_cpu::ExecutionPolicy::Interactive
             && match window_setting.as_deref() {
@@ -2942,11 +2968,14 @@ pub fn open(
                 _ => (hvf || a64) && options.processors.supports_parallel_windows(),
             }
     };
-    let parallel_windows = options.windows_as.is_none() && windows_for(hvf);
+    let parallel_windows = windows_for(hvf, a64);
     // Device domains follow the board this one hands its state to: a windowed
     // board has none, so a handover source runs without them too.
     let device_domains = !options.windows_as.map_or(parallel_windows, |engine| {
-        windows_for(engine == RunEngine::Hypervisor)
+        windows_for(
+            engine == RunEngine::Hypervisor,
+            dynarmic_a64_selected(engine),
+        )
     });
     if parallel_windows {
         let ticks_per_second = options

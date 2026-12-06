@@ -1191,11 +1191,28 @@ pub fn open_request(
             })
         }
     };
-    let mut camera = open(resolved, inputs)?;
+    let mut camera = match inputs {
+        #[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
+        StartupInputs::Xp5(startup) => open_xp5(resolved, startup)?,
+        inputs => open(resolved, inputs)?,
+    };
     if let Some(card) = card_after_open {
         media::insert(&mut camera.session, &card)?;
     }
     Ok(camera)
+}
+
+/// Open an XP5 start. A start that enters above EL1 on a board whose A53
+/// cores run EL0 and EL1 only runs those stages on Unicorn first and hands
+/// the cores over (`xp5::handover`); any other start opens as `open` does.
+#[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
+pub fn open_xp5(resolved: ResolvedConfiguration, startup: xp5::Startup) -> Result<Camera, String> {
+    if startup.handover.is_none()
+        && xp5::handover::needed(&resolved, startup.mode, startup.execution_policy)
+    {
+        return Ok(xp5::handover::open(&resolved, startup, None)?.camera);
+    }
+    open(resolved, StartupInputs::Xp5(startup))
 }
 
 /// Open a supported configured board from caller-selected files.

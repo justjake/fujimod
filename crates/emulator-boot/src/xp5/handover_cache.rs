@@ -1,6 +1,6 @@
-//! The handover cache: the board a Hypervisor start reaches when its EL3
+//! The handover cache: the board an engine handover reaches when its EL3
 //! stages end on Unicorn, kept so a later start with the same inputs skips
-//! those stages and resumes on the Hypervisor engine at once.
+//! those stages and resumes on the receiving engine at once.
 //!
 //! Saves live in the state directory (`FUJIMOD_STATE_DIR`, or `/tmp/fujimod`)
 //! under `handover-cache/<firmware>/`, one zstd file per key:
@@ -9,7 +9,7 @@
 //! v1-<key>.handover.zst = zstd( "FMHAND01"
 //!                               origin tick: u64, core count: u32, counts: u64 * n
 //!                               handover tick: u64, stage instructions: u64
-//!                               the portable session checkpoint, rebound to Hypervisor )
+//!                               the portable session checkpoint, rebound to the receiver )
 //! ```
 //!
 //! The key hashes everything the EL3 stages can depend on: the resolved run
@@ -20,7 +20,7 @@
 //! `XT5_*` environment, and the running executable's own bytes, so any
 //! rebuild starts again from the ROM.
 //!
-//! A save is used only when it imports into the freshly opened Hypervisor
+//! A save is used only when it imports into the freshly opened receiving
 //! session, whose definition must equal the saved one; anything else runs the
 //! EL3 stages and replaces it. `FUJIMOD_HANDOVER_CACHE=0` turns the cache off.
 //! The cache holds at most `FUJIMOD_HANDOVER_CACHE_MAX` bytes (4 GiB by

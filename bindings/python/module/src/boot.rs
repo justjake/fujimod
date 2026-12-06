@@ -104,9 +104,9 @@ impl Boot for CatalogBoot {
             {
                 return Err("EXR II startup settings do not apply to XP5".into());
             }
-            let mut camera = boot::open(
+            let mut camera = boot::open_xp5(
                 resolved,
-                boot::StartupInputs::Xp5(boot::xp5::Startup {
+                boot::xp5::Startup {
                     update: inputs.update.into(),
                     manifest: inputs.manifest,
                     boot_rom: inputs.boot_rom.map(Into::into),
@@ -135,7 +135,7 @@ impl Boot for CatalogBoot {
                     camera_settings: inputs.camera_settings,
                     flash_seeds: inputs.flash_seeds,
                     handover: None,
-                }),
+                },
             )?;
             let inputs = camera.take_xp5_inputs()?;
             let read_limit = camera.read_limit;
