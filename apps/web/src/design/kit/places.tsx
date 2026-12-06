@@ -67,10 +67,10 @@ export function PlacesRail(props: {
       data-float={props.float ? '' : undefined}
       data-enter={props.enter ? '' : undefined}
     >
-      <For each={props.places.places}>
+      <For each={props.places.places} keyed={(place) => place.name}>
         {(place, i) => (
           <>
-            <Show when={place.apart}>
+            <Show when={place().apart}>
               <span class="k-places-apart" />
             </Show>
             <Place places={props.places} index={i()} class="k-rail-place" shift={props.shift} />
@@ -98,10 +98,10 @@ export function PlacesTabs(props: {
       data-float={props.float ? '' : undefined}
       data-enter={props.enter ? '' : undefined}
     >
-      <For each={props.places.places}>
+      <For each={props.places.places} keyed={(place) => place.name}>
         {(place, i) => (
           <>
-            <Show when={place.apart}>
+            <Show when={place().apart}>
               <span class="k-places-apart" />
             </Show>
             <Place places={props.places} index={i()} class="k-tab" />

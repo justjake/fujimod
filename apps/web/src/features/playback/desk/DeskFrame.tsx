@@ -1,22 +1,20 @@
 /* A tablet or desktop window, as the concepts draw it: the title bar, the
-   places at the left, the thumbnails, a photo or the month in the middle,
-   the inspector at the right and the legend along the foot. The editor
+   places at the left, the thumbnails, a photo or the month in the middle and
+   the inspector at the right. The editor
    takes the middle and the inspector's room while it is open. Every part is
    the camera's own or the design kit's, drawn at the concepts' density and
    scaled with the window. */
 import type { JSX } from '@solidjs/web';
 import { Show, createMemo, createSignal, onCleanup } from 'solid-js';
 
-import type { Key } from '../../../design/kit/keys';
 import { MenuView } from '../../../design/kit/menu';
-import { LegendBar, Scope, Stars, TitleBar } from '../../../design/kit/pieces';
-import type { Action, Item, Legend, Menu } from '../../../design/kit/terms';
+import { Scope, Stars, TitleBar } from '../../../design/kit/pieces';
+import type { Action, Item, Menu } from '../../../design/kit/terms';
 import type { Rect } from '../editor/screen';
 import type { PlaybackEngine } from '../engine';
 import { histSvg, sceneHtml } from '../icons';
-import { PLAYBACK_KEY, hintLegend } from '../legend';
 import { SAMPLE_MONTH, dateOf, dayOf, fno, mb } from '../sample-card';
-import { CUSTOM_SLOTS, type HintMap, type KeyCode, type Photo } from '../types';
+import { CUSTOM_SLOTS, type KeyCode, type Photo } from '../types';
 import { MonthGrid, monthCells } from '../views/month';
 import { Html } from '../views/parts';
 import { createBrowser } from './browser';
@@ -85,16 +83,11 @@ export interface DeskFrameProps {
   engine: PlaybackEngine;
   tick: () => number;
   layout: DeskLayout;
-  /** A desktop names the keyboard's keys; a touch window the camera's. */
-  keyboard: boolean;
-  hints: () => HintMap;
   editing: boolean;
   /** The frame being converted, for the title. */
   editorTitle: string;
   /** Playback's single view in a pane. */
   photo: (r: Rect) => JSX.Element;
-  /** A key for whatever has the keys. */
-  press: (k: KeyCode) => void;
   /** The frame's own keys, ahead of playback's; true when it took the key. */
   keys: (handler: ((k: KeyCode) => boolean) | null) => void;
   changed: () => void;
@@ -121,8 +114,8 @@ export function DeskFrame(props: DeskFrameProps) {
   /* The frame is drawn at the concepts' 1600-pixel width and scaled. */
   const k = () => props.layout.k;
   const size = () => ({
-    w: props.layout.legend.w / k(),
-    h: (props.layout.legend.y + props.layout.legend.h) / k(),
+    w: props.layout.window.w / k(),
+    h: props.layout.window.h / k(),
   });
   const at = (r: Rect): JSX.CSSProperties => ({
     left: `${r.x / k()}px`,
@@ -235,29 +228,6 @@ export function DeskFrame(props: DeskFrameProps) {
     return false;
   });
   onCleanup(() => props.keys(null));
-
-  const legend = (): Legend => {
-    if (props.editing || view() === 'photo') return hintLegend(props.hints());
-    if (view() === 'calendar')
-      return [
-        { cap: 'left-right', label: 'DAY' },
-        { cap: 'up-down', label: 'WEEK' },
-        { cap: 'ok', label: 'SHOW DAY' },
-        { cap: 'back', label: 'PHOTO' },
-      ];
-    return [
-      { cap: 'pad', label: 'MOVE' },
-      { cap: 'ok', label: 'OPEN' },
-      { cap: 'rear', label: 'GRID SIZE' },
-      { cap: 'front', label: 'PLACE' },
-      { cap: 'ael', label: 'PICK' },
-      { cap: 'erase', label: 'REJECT' },
-      { cap: 'fn', label: b.flat() ? 'STACKED VIEW' : 'FLAT VIEW' },
-      { cap: 'q', label: 'EDIT' },
-      { cap: 'back', label: 'PHOTO' },
-    ];
-  };
-  const send = (key: Key) => props.press(PLAYBACK_KEY[key]);
 
   const title = () => {
     if (props.editing) return 'RAW CONVERSION';
@@ -493,10 +463,6 @@ export function DeskFrame(props: DeskFrameProps) {
           </div>
         )}
       </Show>
-
-      <div class="dk-part dk-foot k-room-desk" style={at(props.layout.legend)}>
-        <LegendBar legend={legend()} keyboard={props.keyboard} send={send} foot />
-      </div>
 
       <EraseQuestion browser={b} />
     </div>

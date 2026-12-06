@@ -32,6 +32,11 @@
 
 .pb-desk-pane.picture {
   background: #000;
+  /* The photo's own gestures: swipe, pinch, taps. */
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 
 .pb-desk-pane.picture .pb-screen {
@@ -42,8 +47,60 @@
   box-shadow: inset -1px 0 0 #1c1c1c;
 }
 
-.pb-desk-pane .k-legend {
-  height: 100%;
+.pb-photo-controls {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.pb-photo-controls button {
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+/* Over a photo, a chip needs a plate whatever the theme draws. */
+.pb-photo-controls .k-chip {
+  background: var(--k-chip, rgb(0 0 0 / 0.55));
+  padding: 0 12px;
+}
+
+/* BACK sits between the screen's corner readouts. */
+.pb-photo-back {
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+/* The camera's key row has no keys to name outside CAMERA. */
+.pb-desk-pane.picture .k-legend {
+  display: none;
+}
+
+/* Arrows to the frames either side, for a pointer; touch swipes. */
+.pb-step {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  opacity: 0;
+  transition: opacity 150ms;
+}
+
+.pb-step[data-side='left'] {
+  left: 12px;
+}
+
+.pb-step[data-side='right'] {
+  right: 12px;
+}
+
+.pb-desk-pane.picture:hover .pb-step {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .pb-step {
+    display: none;
+  }
 }
 
 /* ---------- the browser's parts ---------- */
@@ -347,8 +404,4 @@
 
 .dk-cal [data-day] {
   cursor: pointer;
-}
-
-.dk-foot .k-legend {
-  height: 100%;
 }
