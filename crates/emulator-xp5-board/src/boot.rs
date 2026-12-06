@@ -3516,10 +3516,20 @@ mod movdc_stop_tests {
     fn the_xt50_stops_movdc0_and_movdc1_at_the_frame_end() {
         let resolved = ResolvedConfiguration::bundled("xt50-132").unwrap();
         let base = |id: &str| {
-            let block = resolved.reference.soc.blocks.iter().find(|block| block.id == id).unwrap();
+            let block = resolved
+                .reference
+                .soc
+                .blocks
+                .iter()
+                .find(|block| block.id == id)
+                .unwrap();
             format!("{:#x}", block.base)
         };
-        let expected = [(base("movdc0"), true), (base("movdc1"), true), (base("movdc2"), false)];
+        let expected = [
+            (base("movdc0"), true),
+            (base("movdc1"), true),
+            (base("movdc2"), false),
+        ];
         let mut actual = stops(&resolved);
         actual.sort();
         let mut expected = expected.to_vec();
