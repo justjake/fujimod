@@ -171,7 +171,7 @@ are shown in the library and preserve any previous successful transaction.
 worker owns execution, pacing, request ordering and native history. Rendering
 and panel code contain no register addresses or firmware bindings. Inputs,
 labels, support and positions come from native `state.inputs`. Layout, printed
-faces and gestures belong to `devices/x70/panel.json`; icons and badge styling
+faces and gestures belong to `packages/emulator-ui/src/panels/x70.json`; icons and badge styling
 belong to `packages/emulator-ui/src/feedback/presentation.json`. The X70 panel uses semantic body
 control IDs throughout. A firmware catalog supplies the checked Wasm artifact
 bundle; there is one engine implementation.

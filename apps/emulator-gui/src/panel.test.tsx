@@ -3,7 +3,7 @@ import type { ControlInput } from 'fujimod/emulator';
 import { expect, test } from 'vite-plus/test';
 import catalog from '../../../packages/emulator-ui/src/ui/fixtures/catalog-inputs.json';
 import controls from '../../../catalog/bodies/x70/controls.json';
-import x70Panel from '../../web/devices/x70/panel.json';
+import x70Panel from '@fujimod/emulator-ui/panels/x70.json';
 import { nativePanel } from './panel';
 
 const inputs = (catalog as Record<string, ControlInput[]>)['x70-110'];
