@@ -1173,6 +1173,7 @@ class BodyHardware(TypedDict, total=False):
     bus_byte_times: NotRequired[list[RunBusByteTime]]
     bus_drain: NotRequired[list[BusDrain]]
     card_slots: NotRequired[list[CardSlotWiring]]
+    frame_end_stop_blocks: NotRequired[list[str]]
     gpio_feedback: NotRequired[list[GpioFeedback]]
     idle_status_blocks: NotRequired[list[str]]
     inputs: NotRequired[RunInputs | None]
