@@ -102,7 +102,12 @@ run = "cargo nextest run --profile ci --archive-file target/nextest/rust-tests.t
 [tasks.rust-check]
 description = "Clippy over the workspace; the desktop crate embeds the built GUI frontend"
 depends = ["emulator-gui-build"]
-run = "cargo clippy --workspace --all-targets --all-features -- -D warnings"
+run = [
+  "cargo clippy --workspace --all-targets --all-features -- -D warnings",
+  # The browser package builds the boot crate without its native startup feature,
+  # where the optional device crates are not linked. Clippy with every feature cannot see that.
+  "cargo check --package fujimod-emulator-boot --no-default-features",
+]
 
 [tasks.rust-hack]
 description = "Regenerate the workspace-hack crate after dependency changes"

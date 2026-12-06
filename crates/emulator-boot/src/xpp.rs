@@ -1090,6 +1090,21 @@ fn serial_nodes(
     Ok(nodes)
 }
 
+/// Whether an SD host's update port is one the device accepts: an aligned word
+/// between the reset word and the SDHCI bank that is not a vendor register.
+///
+/// `fujimod_emulator_xpp::sd::valid_update_offset` owns this rule. That crate is
+/// linked only where a board is built (the `xp5-startup` feature, never
+/// WebAssembly), and this module is compiled everywhere, so it keeps a copy.
+/// `sd_update_offset_rule_is_the_device_s` holds the two equal.
+fn valid_sd_update_offset(register_offset: u64, update_offset: u64) -> bool {
+    const VENDOR: [u64; 3] = [0x20, 0x24, 0xec];
+    update_offset != 0
+        && update_offset & 3 == 0
+        && update_offset < register_offset
+        && !VENDOR.contains(&update_offset)
+}
+
 fn selected_sd_hosts<'a>(
     hosts: &'a [XppSdHost],
     slots: &'a [SdSlotCard],
@@ -1113,10 +1128,7 @@ fn selected_sd_hosts<'a>(
             || host.base != 0xfff92000 + 0x1000 * channel
             || host.size != 0x1000
             || host.register_offset != if channel == 0 { 0x200 } else { 0x100 }
-            || !fujimod_emulator_xpp::sd::valid_update_offset(
-                host.register_offset,
-                host.update_offset,
-            )
+            || !valid_sd_update_offset(host.register_offset, host.update_offset)
             || [host.transfer_ticks, host.clock_ticks, host.reset_ticks]
                 .iter()
                 .any(|ticks| !(1..=1 << 32).contains(ticks))
@@ -1951,6 +1963,19 @@ mod tests {
             .find(|node| node["name"] == name)
             .map(|node| &node["model"])
             .unwrap_or_else(|| panic!("no node {name}"))
+    }
+
+    #[test]
+    fn sd_update_offset_rule_is_the_device_s() {
+        for register_offset in [0x100, 0x200] {
+            for update_offset in 0..=register_offset + 8 {
+                assert_eq!(
+                    valid_sd_update_offset(register_offset, update_offset),
+                    fujimod_emulator_xpp::sd::valid_update_offset(register_offset, update_offset),
+                    "register bank at {register_offset:#x}, update port at {update_offset:#x}"
+                );
+            }
+        }
     }
 
     #[test]
