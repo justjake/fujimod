@@ -105,7 +105,7 @@
   },
   "xe3-132": {
     "name": "x-e3",
-    "description": "Fujifilm X-E3"
+    "description": "Fujifilm X-E3 (X-Processor Pro)"
   },
   "xe4-201": {
     "name": "x-e4",
@@ -161,11 +161,11 @@
   },
   "xpro1-382": {
     "name": "x-pro1",
-    "description": "Fujifilm X-Pro1"
+    "description": "Fujifilm X-Pro1 (EXR Processor Pro)"
   },
   "xpro2-511": {
     "name": "x-pro2",
-    "description": "Fujifilm X-Pro2"
+    "description": "Fujifilm X-Pro2 (X-Processor Pro)"
   },
   "xpro3-200": {
     "name": "x-pro3",

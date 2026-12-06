@@ -107,6 +107,9 @@ pub struct Options {
     /// One virtual access point for the MT5931 endpoint, as its serialized
     /// device option. Absence leaves the endpoint without an RF peer.
     pub access_point: Option<Value>,
+    /// A virtual phone that joins the access point the camera serves, as
+    /// its serialized MT5931 option. Absence leaves no phone.
+    pub phone: Option<Value>,
     /// Explicit 20-byte MT5931 capability fixture for a run that exercises
     /// stock Wi-Fi initialization. Absence refuses the capability query.
     pub capability_reply: Option<[u8; 20]>,
@@ -488,7 +491,8 @@ fn prepared(resolved: ResolvedConfiguration) -> Result<Prepared, String> {
         readiness: Readiness {
             category_one: readiness.category_one,
             category_two: readiness.category_two,
-            input_pending: Some(readiness.input_pending),
+            // 0 names no located input-pending word, as the remote memory reader reads it.
+            input_pending: (readiness.input_pending != 0).then_some(readiness.input_pending),
             override_address: readiness.override_address,
             excluded_mask: u64::from(readiness.excluded_mask),
             operation_alert_timer: Some(readiness.operation_alert_timer),
@@ -1041,6 +1045,8 @@ pub struct Request {
     pub clock_seconds_2000: Option<u32>,
     /// A scene document the sensor sees, in place of the run's.
     pub scene: Option<std::path::PathBuf>,
+    /// A virtual access point attached to the run's MT5931 endpoint.
+    pub access_point: Option<Value>,
 }
 
 /// Open any configuration `open` supports from a host's files.
@@ -1058,6 +1064,9 @@ pub fn open_request(
     }
     if request.scene.is_some() && path == StartupPath::Application {
         return Err("an application-profile start takes no scene document yet".into());
+    }
+    if request.access_point.is_some() && path != StartupPath::Exr2 {
+        return Err("virtual MT5931 access points require an EXR II run".into());
     }
     // EXR II cards are formatted after the board opens; other starts build
     // their loader card from the files.
@@ -1097,8 +1106,9 @@ pub fn open_request(
                     clock_seconds_2000: request.clock_seconds_2000,
                     preferred_languages: Vec::new(),
                     camera: request.camera,
-                    access_point: None,
+                    access_point: request.access_point,
                     capability_reply: None,
+                    phone: None,
                     sd_card_transfer_ticks: request.sd_card_transfer_ticks,
                     card_layout: request.card_layout.clone(),
                     card_initialization_fault: request.card_initialization_fault.clone(),
@@ -1327,8 +1337,15 @@ fn open_exr2(
     mode: Mode,
 ) -> Result<Session, String> {
     let mut prepared = prepared(resolved)?;
-    if options.access_point.is_some() || options.capability_reply.is_some() {
-        prepared.set_mt5931(options.access_point, options.capability_reply)?;
+    if options.access_point.is_some()
+        || options.capability_reply.is_some()
+        || options.phone.is_some()
+    {
+        prepared.set_mt5931(
+            options.access_point,
+            options.capability_reply,
+            options.phone,
+        )?;
     }
     if let Some(ticks) = options.sd_card_transfer_ticks {
         prepared.set_sd_card_transfer_ticks(ticks)?;
@@ -1447,6 +1464,7 @@ impl Prepared {
         &mut self,
         access_point: Option<Value>,
         capability_reply: Option<[u8; 20]>,
+        phone: Option<Value>,
     ) -> Result<(), String> {
         let nodes = self
             .devices_value
@@ -1472,6 +1490,9 @@ impl Prepared {
         }
         if let Some(capability_reply) = capability_reply {
             mt5931.insert("capability_reply".into(), json!(capability_reply));
+        }
+        if let Some(phone) = phone {
+            mt5931.insert("phone".into(), phone);
         }
         Ok(())
     }

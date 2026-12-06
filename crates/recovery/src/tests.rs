@@ -141,6 +141,28 @@ fn header_old_words_power_policy_and_filenames_are_checked() {
     }
 }
 #[test]
+fn alternate_dram_header_requires_xpp_sd_startup() {
+    let recipe = Recipe::bundled("xt5-431").unwrap().unwrap();
+    let options = StartupOptions {
+        alternate_dram_header: true,
+        ..StartupOptions::default()
+    };
+    for error in [
+        recipe.build_startup_with_options(&[], options).unwrap_err(),
+        recipe
+            .build_stage_one_with_options(&[], options)
+            .unwrap_err(),
+        recipe.build_boot_files(&[], options).unwrap_err(),
+    ] {
+        assert!(
+            error
+                .to_string()
+                .contains("requires X-Processor Pro SD startup")
+        );
+    }
+}
+
+#[test]
 fn crc32_matches_the_transfer_polynomial() {
     assert_eq!(xp4::crc32(b"123456789"), 0xcbf43926);
     assert_eq!(xp4::crc32(b""), 0);
@@ -187,12 +209,12 @@ fn xt5_431_startup_is_the_stock_selector_startup() {
     assert!(stock.ram_edits.iter().all(|e| !e.what.is_empty()));
     assert!(stock.cleared.iter().all(|c| !c.what.is_empty()));
     // No other bundled recipe names one, except the X-H2 5.30's (its SD card start also runs
-    // the stock setup, card-handoff.toml) and the GFX100RF 1.14's (the same startup on a
-    // reset stage that decodes section 6 in a shared routine).
+    // the stock setup, card-handoff.toml), the GFX100RF 1.14's (the same startup on a
+    // reset stage that decodes section 6 in a shared routine) and the X-S20 3.30's.
     let catalog = fujimod_catalog::ReferenceCatalog::bundled().unwrap();
     for id in catalog
         .firmware_ids()
-        .filter(|id| !matches!(*id, "xt5-431" | "xh2-530" | "gfx100rf-114"))
+        .filter(|id| !matches!(*id, "xt5-431" | "xh2-530" | "gfx100rf-114" | "xs20-330"))
     {
         if let Some(other) = Recipe::bundled(id).unwrap() {
             assert!(
@@ -238,6 +260,19 @@ fn recipes_declare_a_stock_stack_exactly_when_it_lies_inside_the_copied_setup() 
         (setup.base, setup.low_length, setup.stack),
         (0xff80_0000, 0x20000, 0xff81_f600)
     );
+}
+
+#[test]
+fn xm5_has_a_bundled_startup_recipe() {
+    let recipe = Recipe::bundled("xm5-130").unwrap().unwrap();
+    assert!(recipe.missing_facts().is_empty());
+    assert!(recipe.plan.is_some());
+    assert!(recipe.updater.is_some());
+    let setup = recipe.xp5.unwrap();
+    assert_eq!(setup.card_loader, xp5::CardLoader::Xm5);
+    assert_eq!(setup.extension_alignment, xp5::ExtensionAlignment::Page4KiB);
+    assert_eq!(setup.preloaded_ram_edits.len(), 1);
+    assert!(setup.card_boot.is_none());
 }
 
 #[test]

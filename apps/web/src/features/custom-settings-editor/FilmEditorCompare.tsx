@@ -1,7 +1,7 @@
 import { createEffect, onSettled } from 'solid-js';
 import { CustomSettingsApp } from '../../docs/design/custom-settings-editor/app';
 import { designLook } from '../../design/looks';
-import { CameraKeys, Fit, type CameraKey } from '../../design/screen';
+import { CameraKeys, PROTOTYPE_KEYS, Fit, type CameraKey } from '../../design/screen';
 import './film-editor-demo.css';
 
 declare const __FUJIMOD_FILM_EDITOR_DEMO__: boolean;
@@ -57,7 +57,8 @@ export function FilmEditorCompare() {
 
   /* The camera's material indices, and its glass dials: LIGHTNESS 50 is the
      prototype's 0, the darkest glass. */
-  const LOOK_INDEX = { glass: 0, contrast: 1, fujimod: 2 } as const;
+  /* The camera has no flat black material yet; beside Black it shows its raised one. */
+  const LOOK_INDEX = { glass: 0, 'high-contrast': 1, embossed: 2, black: 2 } as const;
   const sendLook = () => {
     const chosen = designLook();
     frame?.contentWindow?.postMessage(
@@ -241,7 +242,7 @@ export function FilmEditorCompare() {
           </figure>
         )}
       </div>
-      <CameraKeys send={send} />
+      <CameraKeys send={send} keys={PROTOTYPE_KEYS} />
     </div>
   );
 }

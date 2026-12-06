@@ -99,8 +99,37 @@ const COVERAGE_CACHE_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Default)]
 pub(super) struct CoverageCache {
-    images: HashMap<CoverageInput, Arc<[u32]>>,
+    images: HashMap<CoverageInput, Arc<[u32]>, std::hash::BuildHasherDefault<FxHasher>>,
     bytes: usize,
+}
+
+/// The rustc Fx hash. Keys are local geometry, so SipHash's
+/// flood resistance buys nothing and its cost showed in window profiles.
+#[derive(Default)]
+struct FxHasher(u64);
+
+impl std::hash::Hasher for FxHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        let (chunks, remainder) = bytes.as_chunks::<8>();
+        for chunk in chunks {
+            self.write_u64(u64::from_le_bytes(*chunk));
+        }
+        for &byte in remainder {
+            self.write_u64(u64::from(byte));
+        }
+    }
+    fn write_u64(&mut self, value: u64) {
+        self.0 = (self.0.rotate_left(5) ^ value).wrapping_mul(0x51_7c_c1_b7_27_22_0a_95);
+    }
+    fn write_u32(&mut self, value: u32) {
+        self.write_u64(u64::from(value));
+    }
+    fn write_usize(&mut self, value: usize) {
+        self.write_u64(value as u64);
+    }
 }
 
 impl CoverageCache {

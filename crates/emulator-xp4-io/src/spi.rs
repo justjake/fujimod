@@ -24,6 +24,19 @@ pub trait Input: Send {
     ) -> Result<u16, String> {
         self.exchange(bits, tx, tick)
     }
+    /// Opt in to DMA reading and publishing each word at its shift tick.
+    /// A due peer deadline at that tick is serviced before the word.
+    /// False retains the historical completion-batched DMA behavior.
+    fn timed_dma(&self) -> bool {
+        false
+    }
+    /// Independent peer work, including while no SPI word is shifting.
+    /// A future or absent deadline remains stable until input, exchange or advance.
+    fn next_deadline(&self) -> Option<u64> {
+        None
+    }
+    /// Service all peer work due through `tick` without requiring a clocked word.
+    fn advance(&mut self, _tick: u64) {}
     fn checkpoint(&self) -> Result<Checkpoint, String>;
     fn validate_checkpoint(&self, data: &Checkpoint) -> Result<(), String>;
     fn restore_checkpoint(&mut self, data: &Checkpoint) -> Result<(), String>;
@@ -72,6 +85,16 @@ pub struct DmaExchange {
     /// Tick at which the last word has shifted.
     pub end: u64,
 }
+/// The timed owner's shared view of the current exchange, excluding its
+/// start and end ticks, which are already retained by the controller.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DmaProgress {
+    pub width: u64,
+    pub words: u64,
+    pub completed: u64,
+}
+
 pub struct Spi {
     base: u64,
     input: Box<dyn Input>,
@@ -88,6 +111,7 @@ pub struct Spi {
     /// Running DMA exchange: its start tick and the tick its last word has
     /// shifted.
     exchange: Option<(u64, u64)>,
+    timed_progress: Option<DmaProgress>,
 }
 impl Spi {
     /// Forward `Input::set_input` to the part behind this controller.
@@ -108,6 +132,7 @@ impl Spi {
             generation: 0,
             requests: 0,
             exchange: None,
+            timed_progress: None,
         }
     }
     /// Ticks one word takes to shift: word bits times the divider times one
@@ -174,11 +199,28 @@ impl Spi {
             .and_then(|ticks| start.checked_add(ticks))
             .ok_or("XP4 SPI DMA exchange deadline overflow")?;
         self.exchange = Some((start, end));
+        if self.input.timed_dma() {
+            self.timed_progress = Some(DmaProgress {
+                width,
+                words: bytes / width,
+                completed: 0,
+            });
+        }
         Ok(DmaExchange {
             bits,
             word_ticks,
             end,
         })
+    }
+    pub fn dma_timed(&self) -> bool {
+        self.input.timed_dma()
+    }
+    /// Check that the DMA and controller still describe the same word.
+    pub fn dma_verify(&self, start: u64, end: u64, progress: DmaProgress) -> Result<(), String> {
+        if self.exchange != Some((start, end)) || self.timed_progress != Some(progress) {
+            return Err("XP4 SPI DMA timed owner mismatch".into());
+        }
+        Ok(())
     }
     /// Shifts the next word of the running exchange, which has shifted at
     /// `tick`, through the input peer (or the loopback, `+0x4` bit 0) and
@@ -191,6 +233,21 @@ impl Spi {
         if tick <= start || tick > end {
             return Err("XP4 SPI DMA word tick outside its exchange".into());
         }
+        if let Some(progress) = self.timed_progress {
+            let step = (end - start)
+                .checked_div(progress.words)
+                .ok_or("XP4 SPI invalid timed exchange")?;
+            let expected = progress
+                .completed
+                .checked_add(1)
+                .and_then(|n| n.checked_mul(step))
+                .and_then(|n| start.checked_add(n))
+                .ok_or("XP4 SPI timed word deadline overflow")?;
+            if progress.completed >= progress.words || tick != expected {
+                return Err("XP4 SPI DMA timed word out of order".into());
+            }
+        }
+        self.advance_input(tick);
         let bits = (self.control & 15) + 1;
         let mask = u16::MAX >> (16 - bits);
         let rx = if self.enable & 1 != 0 {
@@ -200,6 +257,9 @@ impl Spi {
                 .exchange_in_mode(bits, self.mode(), tx & mask, tick)?
                 & mask
         };
+        if let Some(progress) = &mut self.timed_progress {
+            progress.completed += 1;
+        }
         self.causes |= 1;
         Ok(rx)
     }
@@ -211,8 +271,19 @@ impl Spi {
                 "XP4 SPI DMA exchange differs between the DMA engine and the controller".into(),
             );
         }
+        if let Some(progress) = self.timed_progress
+            && progress.words != progress.completed
+        {
+            return Err("XP4 SPI DMA unfinished timed exchange".into());
+        }
         self.exchange = None;
+        self.timed_progress = None;
         Ok(())
+    }
+    fn advance_input(&mut self, tick: u64) {
+        if self.input.next_deadline().is_some_and(|at| at <= tick) {
+            self.input.advance(tick);
+        }
     }
     fn start(&mut self, cx: &mut Cx<'_>) {
         self.start_at(cx, cx.now());
@@ -379,6 +450,8 @@ struct SpiState<T> {
     requests: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     exchange: Option<(u64, u64)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    timed_progress: Option<DmaProgress>,
 }
 fn is_zero(value: &u32) -> bool {
     *value == 0
@@ -399,10 +472,33 @@ impl Spi {
             generation: self.generation,
             requests: self.requests,
             exchange: self.exchange,
+            timed_progress: self.timed_progress,
         }
     }
 
     fn validate<T>(&self, state: &SpiState<T>) -> Result<(), String> {
+        if let Some(progress) = state.timed_progress {
+            let Some((start, end)) = state.exchange else {
+                return Err("Invalid XP4 SPI timed checkpoint".into());
+            };
+            let bits = (state.control & 15) + 1;
+            let ticks = u64::from(bits)
+                * u64::from(state.divider)
+                * u64::from(((state.control >> 8) & 255) + 1);
+            let expected_end = progress
+                .words
+                .checked_mul(ticks)
+                .and_then(|n| start.checked_add(n));
+            if !self.input.timed_dma()
+                || progress.width != u64::from(bits.div_ceil(8))
+                || progress.words == 0
+                || progress.completed >= progress.words
+                || ticks == 0
+                || expected_end != Some(end)
+            {
+                return Err("Invalid XP4 SPI timed checkpoint".into());
+            }
+        }
         if state.base != self.base
             || state.control & !0xffcf != 0
             || state.enable & !0xb != 0
@@ -446,6 +542,7 @@ impl Spi {
         self.generation = state.generation;
         self.requests = state.requests;
         self.exchange = state.exchange;
+        self.timed_progress = state.timed_progress;
         Ok(())
     }
 }
@@ -478,7 +575,8 @@ impl Device for Spi {
             before: self
                 .exchange
                 .map_or(u64::MAX, |(_, end)| end)
-                .min(self.pending.map_or(u64::MAX, |pending| pending.0)),
+                .min(self.pending.map_or(u64::MAX, |pending| pending.0))
+                .min(self.input.next_deadline().unwrap_or(u64::MAX)),
             countdown_expiry: None,
         })
     }
@@ -486,7 +584,8 @@ impl Device for Spi {
         (size == 4
             && address.wrapping_sub(self.base) == 0xc
             && self.exchange.is_none_or(|(_, end)| end > now)
-            && self.pending.is_none_or(|pending| pending.0 > now))
+            && self.pending.is_none_or(|pending| pending.0 > now)
+            && self.input.next_deadline().is_none_or(|at| at > now))
         .then(|| u64::from(self.status()))
     }
     fn read(&mut self, cx: &mut Cx<'_>, address: u64, size: u8) -> u64 {
@@ -515,8 +614,16 @@ impl Device for Spi {
                 _ => false,
             }
     }
-    fn next_deadline(&self, _now: u64) -> Option<u64> {
-        self.pending.map(|p| p.0)
+    fn next_deadline(&self, now: u64) -> Option<u64> {
+        self.pending
+            .map(|p| p.0)
+            .into_iter()
+            .chain(self.input.next_deadline())
+            .min()
+            .map(|at| at.max(now))
+    }
+    fn advance(&mut self, cx: &mut Cx<'_>) {
+        self.advance_input(cx.now());
     }
     fn event(&mut self, cx: &mut Cx<'_>, token: u64) {
         let Some((at, generation, tx, bits)) = self.pending else {
@@ -525,6 +632,7 @@ impl Device for Spi {
         if generation != token || cx.now() < at {
             return;
         }
+        self.advance_input(at);
         self.pending = None;
         if self.rx.len() == 8 {
             cx.fail("XP4 SPI receive FIFO overflow");
@@ -565,6 +673,9 @@ impl Device for Spi {
             "generation":self.generation});
         if self.requests != 0 {
             state["requests"] = json!(self.requests);
+        }
+        if let Some(progress) = self.timed_progress {
+            state["timed_progress"] = json!(progress);
         }
         if let Some(exchange) = self.exchange {
             state["exchange"] = json!(exchange);
@@ -660,6 +771,58 @@ mod tests {
         assert_eq!(m.next_deadline(32), None);
         assert_eq!(h.records.len(), 1);
         (m.save(), h.records)
+    }
+    struct CountingPin(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+    impl Input for CountingPin {
+        fn timed_dma(&self) -> bool {
+            true
+        }
+        fn exchange(&mut self, _: u32, _: u16, _: u64) -> Result<u16, String> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(0)
+        }
+        fn checkpoint(&self) -> Result<Checkpoint, String> {
+            FixedPin(false).checkpoint()
+        }
+        fn validate_checkpoint(&self, c: &Checkpoint) -> Result<(), String> {
+            FixedPin(false).validate_checkpoint(c)
+        }
+        fn restore_checkpoint(&mut self, c: &Checkpoint) -> Result<(), String> {
+            self.validate_checkpoint(c)
+        }
+        fn save(&self) -> Value {
+            FixedPin(false).save()
+        }
+        fn restore(&mut self, v: &Value) -> Result<(), String> {
+            FixedPin(false).restore(v)
+        }
+    }
+    #[test]
+    fn timed_owner_width_mismatch_is_rejected_before_shift() {
+        let count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut spi = Spi::new(0x1000, Box::new(CountingPin(count.clone())));
+        let mut h = Clock::default();
+        write_all(&mut spi, &mut h, &[(0, 7), (0x10, 2), (4, 2), (0x24, 3)]);
+        let e = spi.dma_begin(0, 2, 1).unwrap();
+        let wrong = DmaProgress {
+            width: 2,
+            words: 2,
+            completed: 0,
+        };
+        assert!(spi.dma_verify(0, e.end, wrong).is_err());
+        assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert!(
+            spi.dma_verify(
+                0,
+                e.end,
+                DmaProgress {
+                    width: 1,
+                    words: 2,
+                    completed: 0
+                }
+            )
+            .is_ok()
+        );
     }
     #[test]
     fn pin_sampling_fifo_deadlines_and_cancel_ignore_program_state() {

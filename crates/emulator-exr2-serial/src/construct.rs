@@ -344,5 +344,10 @@ fn spi_endpoint(
             let options: fujimod_emulator_parts_io::spi::FixedOptions = decode(options)?;
             Box::new(FixedInput::new(options)?)
         }
+        SerialEndpoint::WordRegisters { options } => {
+            use fujimod_emulator_parts_word_registers::{WordRegisterOptions, WordRegisters};
+            let options: WordRegisterOptions = decode(options)?;
+            Box::new(WordRegisters::new(options)?)
+        }
     })
 }

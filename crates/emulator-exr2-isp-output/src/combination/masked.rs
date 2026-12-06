@@ -1,10 +1,15 @@
-//! Packed-422 mask blend, as the X-E2S computes it (camera, 2026-11-30):
-//! out = s0 + (s1 - s0) * w / 256 per byte, where w is the 8-bit mask
-//! upsampled by 2 or 4 (control bits 12-13) with bilinear interpolation and
-//! rounded to a multiple of 4 (halves up). Every raster starts at its address
-//! register; a pixel pair's chroma takes its first pixel's weight, and the
-//! right and bottom edges interpolate toward the bytes after the mask. A third
-//! source and a mask at full scale were not measured and refuse.
+//! Packed-422 mask blend, as the X-E2S computes it (camera, 2026-11-30 and
+//! 2026-12-03): out = (s0 * 256 + (s1 - s0) * w + 128) >> 8 per byte, where w is
+//! the 8-bit mask upsampled by 2 or 4 (control bits 12-13) with bilinear
+//! interpolation, across first and then down, each cut to 8 bits. A mask byte
+//! of 255 so leaves 1/256 of s0. Every raster starts at its address register; a
+//! pixel pair's chroma takes its first pixel's weight.
+//! The right and bottom edges interpolate toward the bytes after the mask.
+//! The engine works in tiles as wide as the output window, and a tile fetches
+//! the mask of the input window. Where a tile's last pixels need the mask byte
+//! after that, they read the one 8 before it: stock's driver gives the last
+//! strip of a wide picture an input window no wider than its output.
+//! A third source and a mask at full scale were not measured and refuse.
 use super::{Prepared, read_rows};
 use fujimod_emulator_devices::Cx;
 use fujimod_emulator_imaging::exr2_isp::dma::{MAX_BYTES, Raster};
@@ -109,15 +114,17 @@ pub(super) fn prepare(cx: &Cx<'_>, word: impl Fn(u16) -> u32) -> Result<Prepared
         },
         pitch,
     )?;
+    let fetched = input_window.div_ceil(scale).next_multiple_of(8);
     let sample = |u: usize, v: usize| -> usize { usize::from(span[v * pitch + u]) };
     let weight = |x: usize, y: usize| -> u16 {
         let (u, fu, v, fv) = (x / scale, x % scale, y / scale, y % scale);
-        let sum = sample(u, v) * (scale - fu) * (scale - fv)
-            + sample(u + 1, v) * fu * (scale - fv)
-            + sample(u, v + 1) * (scale - fu) * fv
-            + sample(u + 1, v + 1) * fu * fv;
-        let area = scale * scale;
-        ((sum + 2 * area) / (4 * area) * 4) as u16
+        let right = if x % output_window / scale + 1 == fetched {
+            u - 7
+        } else {
+            u + 1
+        };
+        let across = |v| (sample(u, v) * (scale - fu) + sample(right, v) * fu) / scale;
+        ((across(v) * (scale - fv) + across(v + 1) * fv) / scale) as u16
     };
     let mut pixels = vec![0; width * height * 2];
     for y in 0..height {
@@ -234,7 +241,7 @@ pub(super) mod tests {
     #[test]
     fn column_masks_interpolate_as_the_camera_measured() {
         // X-E2S, column mask 8 u: at scale 2 a pair's first pixel takes 8 g and its second
-        // 8 g + 4; at scale 4 the pairs step by 4 and the second pixel rounds up to the next step.
+        // 8 g + 4; at scale 4 the pairs step by 4 and the second pixel's 2 more round up to 4 in the output.
         // The last pair interpolates toward the byte after the mask row.
         for (scale, step) in [(2, 8), (4, 4)] {
             let mut host = TestHost::new();
@@ -256,7 +263,7 @@ pub(super) mod tests {
     }
     #[test]
     fn row_masks_interpolate_as_the_camera_measured() {
-        // X-E2S, row mask 4 v at scale 2: row y takes 4 * ceil(y / 2) (2 y rounded halves up to 4).
+        // X-E2S, row mask 4 v at scale 2: row y takes 2 y, which the output shows as 4 * ceil(y / 2).
         let mut host = TestHost::new();
         let words = camera_job(&mut host, 2, |_, v| (4 * v) as u8);
         let pixels = prepare(&host.cx(), |o| words.get(&o).copied().unwrap_or(0))
@@ -266,6 +273,63 @@ pub(super) mod tests {
             let w = (4 * y.div_ceil(2)) as u16;
             assert_eq!(weights(&pixels, y), vec![w; 32], "row {y}");
         }
+    }
+    /// The first 204 rows of an X-E2S blend of 4896 x 1632 pixels (camera, 2026-12-03), in the two jobs the
+    /// stock driver makes of it: 4800 pixels in tiles of 480, then 96. The camera gave their CRC-32.
+    #[test]
+    fn a_full_width_blend_gives_the_camera_checksum() {
+        const WIDTH: usize = 4896;
+        const ROWS: usize = 204;
+        const PITCH: u32 = WIDTH as u32;
+        let mut host = TestHost::new();
+        host.ram.resize(0x600000, 0);
+        for n in 0..WIDTH * ROWS / 2 {
+            let word = n as u32;
+            let base = word.wrapping_mul(0x9e3779b1);
+            let picture = word.wrapping_mul(0x85ebca6b).wrapping_add(0x12345678);
+            host.ram[0x100000 + n * 4..][..4].copy_from_slice(&base.to_le_bytes());
+            host.ram[0x300000 + n * 4..][..4].copy_from_slice(&picture.to_le_bytes());
+        }
+        for v in 0..ROWS / 4 + 2 {
+            for u in 0..1232 {
+                host.ram[0x500000 + v * 1232 + u] = if u & 32 != 0 {
+                    255
+                } else {
+                    (u * 5 + v * 3) as u8
+                };
+            }
+        }
+        let mut blend = |first: u32, width: u32, windows: u32| {
+            let words = BTreeMap::from([
+                (4, 0x2023),
+                (0x10, 0x100000 + first * 2),
+                (0x14, PITCH),
+                (0x18, 0x300000 + first * 2),
+                (0x1c, PITCH),
+                (0x28, 0x500000 + first / 4),
+                (0x2c, 1232),
+                (0x30, 0x100000 + first * 2),
+                (0x34, PITCH),
+                (0x38, ((ROWS as u32) << 16) | width),
+                (0x3c, windows),
+                (0xd0, 0x30004000),
+            ]);
+            prepare(&host.cx(), |o| words.get(&o).copied().unwrap_or(0))
+                .unwrap()
+                .pixels
+        };
+        let left = blend(0, 4800, (480 << 16) | 512);
+        let right = blend(4800, 96, (96 << 16) | 96);
+        let mut crc = !0u32;
+        for (left, right) in left.chunks(9600).zip(right.chunks(192)) {
+            for byte in left.iter().chain(right) {
+                crc ^= u32::from(*byte);
+                for _ in 0..8 {
+                    crc = (crc >> 1) ^ ((crc & 1) * 0xedb88320);
+                }
+            }
+        }
+        assert_eq!(!crc, 872122874);
     }
     #[test]
     fn unsupported_source_count_bad_scale_and_output_mask_alias_refuse() {

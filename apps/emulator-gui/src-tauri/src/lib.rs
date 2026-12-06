@@ -232,6 +232,7 @@ fn launch_camera(request: LaunchRequest) -> Result<(LaunchedCamera, Running), St
                     camera_settings: Default::default(),
                     clock_seconds_2000: None,
                     scene: None,
+                    access_point: None,
                 };
                 let mut camera = fujimod_emulator_boot::open_request(resolved, boot_request)
                     .inspect_err(|error| log_session(format!("session: {error}")))?;

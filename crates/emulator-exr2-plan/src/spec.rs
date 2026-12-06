@@ -136,6 +136,9 @@ pub enum SerialEndpoint {
     Fixed {
         options: serde_json::Value,
     },
+    WordRegisters {
+        options: serde_json::Value,
+    },
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -267,6 +270,8 @@ pub enum Model {
     Nand {
         options: serde_json::Value,
         medium: String,
+        #[serde(default)]
+        clock_gate: Option<String>,
     },
     ExternalFrames {
         options: serde_json::Value,
@@ -660,6 +665,10 @@ impl Model {
             Self::Power { gpio, .. }
             | Self::ContactActuator { gpio, .. }
             | Self::ContactCam { gpio, .. } => refs.push(gpio.as_str()),
+            Self::Nand {
+                clock_gate: Some(clock),
+                ..
+            } => refs.push(clock.as_str()),
             Self::SdHost {
                 pins, clock_gate, ..
             } => {

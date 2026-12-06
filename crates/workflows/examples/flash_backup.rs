@@ -1,7 +1,9 @@
 //! Save a whole-flash backup using a prepared reader artifact and debug access.
-//! flash_backup ARTIFACT OUTPUT_DIRECTORY [--execute [--spare=REQUEST]]
+//! flash_backup ARTIFACT OUTPUT_DIRECTORY [--execute [--spare=REQUEST|--pages=REQUEST]]
 //! Without --execute, validate the artifact offline. --spare reads only the
-//! first 16 spare bytes of the pages a JSON `{reader, offsets}` request names. Live device selection uses
+//! first 16 spare bytes of the pages a JSON `{reader, offsets}` request names.
+//! --pages reads the main bytes of the pages a JSON `{offsets}` request names,
+//! one stock call per page, into pages.bin. Live device selection uses
 //! FUJIMOD_USB_DEVICE (bus-port hex) or FUJIMOD_USB_PROXY_URL.
 use fujimod_catalog::ReferenceCatalog;
 use fujimod_usb::{
@@ -25,6 +27,12 @@ use std::{
 #[serde(deny_unknown_fields)]
 struct SpareRequest {
     reader: flash::SpareReader,
+    offsets: Vec<u64>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PagesRequest {
     offsets: Vec<u64>,
 }
 
@@ -127,6 +135,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let mut spare = None;
+    let mut pages = None;
     let diagnostic = match args.get(3).map(String::as_str) {
         None => None,
         Some("--diagnostic=corrected") => Some(flash::NandReadMode::Corrected),
@@ -134,6 +143,11 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         Some(option) if option.starts_with("--spare=") => {
             let request: SpareRequest = serde_json::from_slice(&fs::read(&option[8..])?)?;
             spare = Some(request);
+            None
+        }
+        Some(option) if option.starts_with("--pages=") => {
+            let request: PagesRequest = serde_json::from_slice(&fs::read(&option[8..])?)?;
+            pages = Some(request);
             None
         }
         _ => return Err("Unknown diagnostic mode".into()),
@@ -202,6 +216,19 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     fs::create_dir(&output)?;
     if let Some(request) = spare {
         return read_spare(
+            &devices[0],
+            interfaces[0],
+            &bulk,
+            &flash,
+            &artifact,
+            &image,
+            &request,
+            &output,
+        )
+        .await;
+    }
+    if let Some(request) = pages {
+        return read_pages(
             &devices[0],
             interfaces[0],
             &bulk,
@@ -415,6 +442,73 @@ async fn read_spare(
         "spare_reader": request.reader, "spares": spares,
         "session_close_error": closed.as_ref().err(),
         "operation_error": result.as_ref().err().map(ToString::to_string)});
+    fs::write(
+        output.join("result.json"),
+        serde_json::to_vec_pretty(&report)?,
+    )?;
+    println!("{}", serde_json::to_string_pretty(&report)?);
+    result?;
+    closed?;
+    Ok(())
+}
+
+async fn read_pages(
+    device: &connection::Device,
+    interface: connection::InterfaceSelection,
+    bulk: &fujimod_catalog_bulk::FirmwareBulk,
+    flash: &fujimod_catalog::capture::FirmwareFlash,
+    artifact: &Artifact,
+    image: &[u8],
+    request: &PagesRequest,
+    output: &std::path::Path,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let connection = Connection::open(
+        device,
+        interface,
+        TransferOptions {
+            timeout: Duration::from_secs(10),
+            max_reply_bytes: NonZeroU32::new(8 * 1024 * 1024).unwrap(),
+        },
+    )
+    .await?;
+    connection.set_tool("NAND page read".into());
+    let mut session = connection.begin_session(None).await?;
+    let result = flash::read_pages(
+        &mut session,
+        bulk,
+        flash,
+        &artifact.payload,
+        image,
+        Limits {
+            memory: DebugMemoryLimits {
+                read: NonZeroU32::new(256).unwrap(),
+                write: NonZeroU32::new(256).unwrap(),
+            },
+            configuration: NonZeroU32::new(256).unwrap(),
+        },
+        &request.offsets,
+    )
+    .await;
+    let closed = if session.state() == SessionState::Ready {
+        session.close().await.map(|_| ()).map_err(|e| e.to_string())
+    } else {
+        Err("Session completion unknown; close withheld".into())
+    };
+    let mut report = serde_json::json!({"complete": result.is_ok() && closed.is_ok(),
+        "firmware_id": flash.firmware_id, "firmware_sha256": artifact.payload.firmware_sha256(),
+        "offsets": request.offsets.iter().map(|o| format!("{o:#x}")).collect::<Vec<_>>(),
+        "session_close_error": closed.as_ref().err(),
+        "operation_error": result.as_ref().err().map(ToString::to_string)});
+    if let Ok((pages, flagged)) = &result {
+        let data = pages.concat();
+        fs::write(output.join("pages.bin"), &data)?;
+        report["sha256"] = format!("{:x}", Sha256::digest(&data)).into();
+        report["uncorrectable_page_offsets"] = flagged
+            .iter()
+            .map(|o| format!("{o:#x}"))
+            .collect::<Vec<_>>()
+            .into();
+    }
     fs::write(
         output.join("result.json"),
         serde_json::to_vec_pretty(&report)?,

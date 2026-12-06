@@ -14,10 +14,13 @@ impl Board {
         let mut loaded = BTreeMap::new();
         for (name, bytes) in assets.iter() {
             let bytes = bytes.cast::<PyBytes>()?;
-            if bytes.as_bytes().len() > 128 << 20 {
-                return Err(PyValueError::new_err(
-                    "X-Processor Pro asset exceeds 128 MiB",
-                ));
+            // A card's ffboot.bin is the whole RAM image up to the highest
+            // delivered byte, and a body whose qualified mod regions sit far
+            // above the stock image (the X-Pro2's start above 300 MiB) makes
+            // that file larger than any earlier X-Processor Pro card. The
+            // board itself accepts any asset its declared DRAM covers.
+            if bytes.as_bytes().len() > 1 << 30 {
+                return Err(PyValueError::new_err("X-Processor Pro asset exceeds 1 GiB"));
             }
             loaded.insert(name.extract::<String>()?, bytes.as_bytes().to_vec());
         }

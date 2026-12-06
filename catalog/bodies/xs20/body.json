@@ -73,7 +73,7 @@
         },
         {
           "kind": "motion",
-          "part_id": "lsm6ds",
+          "part_id": "icm42688",
           "temperature": 0,
           "angular_rate": [
             0,
@@ -83,7 +83,7 @@
           "acceleration": [
             0,
             0,
-            0
+            16384
           ]
         }
       ],
@@ -114,27 +114,15 @@
       },
       {
         "part_id": "bis-configuration",
-        "controller_id": "serial",
-        "connection_id": "bis-configuration-serial-bus",
-        "select_connection_id": "bis-configuration-serial-select"
-      },
-      {
-        "part_id": "lsm6ds",
-        "controller_id": "serial",
-        "connection_id": "lsm6ds-serial-bus",
-        "select_connection_id": "lsm6ds-serial-select"
-      },
-      {
-        "part_id": "serial-command-8-mode3",
         "controller_id": "spi7",
-        "connection_id": "serial-command-8-mode3-spi7-bus",
-        "select_connection_id": "serial-command-8-mode3-spi7-select"
+        "connection_id": "bis-configuration-spi7-bus",
+        "select_connection_id": "bis-configuration-spi7-select"
       },
       {
-        "part_id": "unidentified-serial-device",
+        "part_id": "icm42688",
         "controller_id": "spi7",
-        "connection_id": "unidentified-serial-device-spi7-bus",
-        "select_connection_id": "unidentified-serial-device-spi7-select"
+        "connection_id": "icm42688-spi7-bus",
+        "select_connection_id": "icm42688-spi7-select"
       },
       {
         "part_id": "serial-command-16-read",
@@ -164,6 +152,24 @@
     "thermal_connection_ids": [
       "thermal-0"
     ],
+    "lens_mount": {
+      "controller_id": "spi0",
+      "detect_connection_id": "lens-detect",
+      "sense_connection_ids": [
+        "lens-sense-0",
+        "lens-sense-1",
+        "lens-sense-2"
+      ],
+      "supply_connection_ids": [
+        "lens-supply-0",
+        "lens-supply-1"
+      ],
+      "ready_connection_id": "lens-ready",
+      "ready_function": 3,
+      "ready_low_line": 131,
+      "ready_high_line": 115,
+      "lens_part_id": "xf18-55-lens"
+    },
     "stabilizer": {
       "part_id": "xt5-stabilizer-stage",
       "capture_block_id": "capture0",
@@ -184,6 +190,12 @@
           "core3"
         ],
         "basis": "The stock firmware drains the bus with a discarded read of the first address past its DRAM map: helper 0x14c9130 (slot 1) and classifier 0x14c8f4c read 0x60000000, and the app memory map 0x2e24fb8 ends there (Linux 0x40000000+0x10000000, shared 0x50000000+0xff00000, rpmsg 0x5ff00000+0x100000)."
+      }
+    ],
+    "card_slots": [
+      {
+        "controller_id": "sd-host-0",
+        "detect_connection_id": "sd-card-detect"
       }
     ]
   },
@@ -235,33 +247,17 @@
       ]
     },
     {
-      "id": "bis-configuration-serial-bus",
+      "id": "bis-configuration-spi7-bus",
       "kind": "control"
     },
     {
-      "id": "bis-configuration-serial-select",
+      "id": "bis-configuration-spi7-select",
       "kind": "control",
       "signals": [
         {
           "kind": "gpio",
-          "port": 11,
-          "pin": 5,
-          "active_level": false
-        }
-      ]
-    },
-    {
-      "id": "lsm6ds-serial-bus",
-      "kind": "control"
-    },
-    {
-      "id": "lsm6ds-serial-select",
-      "kind": "control",
-      "signals": [
-        {
-          "kind": "gpio",
-          "port": 11,
-          "pin": 3,
+          "port": 15,
+          "pin": 12,
           "active_level": false
         }
       ]
@@ -277,33 +273,95 @@
       ]
     },
     {
-      "id": "serial-command-8-mode3-spi7-bus",
+      "id": "controls-adc-3",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 3
+        }
+      ]
+    },
+    {
+      "id": "controls-adc-5",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 5
+        }
+      ]
+    },
+    {
+      "id": "controls-adc-8",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 8
+        }
+      ]
+    },
+    {
+      "id": "controls-adc-9",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 9
+        }
+      ]
+    },
+    {
+      "id": "controls-adc-13",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 13
+        }
+      ]
+    },
+    {
+      "id": "controls-adc-14",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 14
+        }
+      ]
+    },
+    {
+      "id": "controls-encoder-adc-1-2",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 1
+        },
+        {
+          "kind": "adc",
+          "channel": 2
+        }
+      ]
+    },
+    {
+      "id": "controls-power-controller-00",
       "kind": "control"
     },
     {
-      "id": "serial-command-8-mode3-spi7-select",
+      "id": "icm42688-spi7-bus",
+      "kind": "control"
+    },
+    {
+      "id": "icm42688-spi7-select",
       "kind": "control",
       "signals": [
         {
           "kind": "gpio",
           "port": 15,
           "pin": 13,
-          "active_level": false
-        }
-      ]
-    },
-    {
-      "id": "unidentified-serial-device-spi7-bus",
-      "kind": "control"
-    },
-    {
-      "id": "unidentified-serial-device-spi7-select",
-      "kind": "control",
-      "signals": [
-        {
-          "kind": "gpio",
-          "port": 15,
-          "pin": 12,
           "active_level": false
         }
       ]
@@ -355,19 +413,222 @@
           "active_level": false
         }
       ]
+    },
+    {
+      "id": "lens-detect",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 11,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "lens-sense-0",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 10,
+          "pin": 0,
+          "active_level": true
+        }
+      ]
+    },
+    {
+      "id": "lens-sense-1",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 10,
+          "pin": 1,
+          "active_level": true
+        }
+      ]
+    },
+    {
+      "id": "lens-sense-2",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 10,
+          "pin": 2,
+          "active_level": true
+        }
+      ]
+    },
+    {
+      "id": "lens-supply-0",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 15,
+          "pin": 9,
+          "active_level": true
+        }
+      ]
+    },
+    {
+      "id": "lens-supply-1",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 15,
+          "pin": 10,
+          "active_level": true
+        }
+      ]
+    },
+    {
+      "id": "lens-ready",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 14,
+          "pin": 1,
+          "active_level": true
+        }
+      ]
+    },
+    {
+      "id": "controls-gpio-0-0",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 0,
+          "active_level": false
+        },
+        {
+          "kind": "interrupt",
+          "controller_id": "gic-distributor",
+          "line": 116
+        }
+      ]
+    },
+    {
+      "id": "controls-gpio-0-1",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 1,
+          "active_level": false
+        },
+        {
+          "kind": "interrupt",
+          "controller_id": "gic-distributor",
+          "line": 117
+        }
+      ]
+    },
+    {
+      "id": "controls-gpio-0-8",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 8,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "controls-gpio-0-13",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 13,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "controls-gpio-0-14",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 14,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "controls-gpio-5-7",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 5,
+          "pin": 7,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "controls-gpio-5-8",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 5,
+          "pin": 8,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "sd-card-detect",
+      "kind": "sd-card",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 11,
+          "pin": 12,
+          "active_level": false
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "xs20-330"
+        ],
+        "addresses": [
+          {
+            "firmware_id": "xs20-330",
+            "address": 20615768,
+            "space": "code"
+          }
+        ]
+      }
     }
   ],
   "parts": [
     "power-controller",
     "xs20-serial-nor",
     "bis-configuration",
-    "lsm6ds",
     "xs20-image-sensor",
-    "serial-command-8-mode3",
+    "icm42688",
     "unidentified-serial-device",
     "serial-command-16-read",
     "serial-command-8-read",
-    "xt5-stabilizer-stage"
+    "xt5-stabilizer-stage",
+    "xf18-55-lens"
   ],
   "wiring": [
     {

@@ -153,24 +153,30 @@
         ]
       },
       "pll_input": {
-        "basis": "Declared loader-inherited PLL state for kernel-entry discovery: PLLs 0 and 3 running, like the shared XPP stage-2 configuration. This is an assumed input, not a GFX 50R measurement; ROM execution may reprogram the clock bank.",
+        "basis": "Declared loader-inherited PLL state for kernel-entry discovery: PLLs 0, 3 and 4 running. PLLs 0 and 3 follow the shared XPP stage-2 configuration; 3.11 also waits for PLL 4's lock before it continues, as the X-T20 profile declares. This is an assumed input, not a GFX 50R measurement; ROM execution may reprogram the clock bank.",
         "running": [
           0,
-          3
+          3,
+          4
         ]
       },
-      "sd_card": {
-        "basis": "Declared 4 GiB SDHC card for ROM-to-SD execution; size, RCA and FAT32 geometry are synthetic.",
-        "format": {
-          "filesystem": "fat32",
-          "label": "CAMERA",
-          "partition_start": 2048,
-          "sectors_per_cluster": 64
-        },
-        "high_speed": false,
-        "rca": 1,
-        "sectors": 8388608
-      },
+      "sd_cards": [
+        {
+          "card": {
+            "basis": "Declared 4 GiB SDHC card for ROM-to-SD execution; size, RCA and FAT32 geometry are synthetic.",
+            "format": {
+              "filesystem": "fat32",
+              "label": "CAMERA",
+              "partition_start": 2048,
+              "sectors_per_cluster": 64
+            },
+            "high_speed": false,
+            "rca": 1,
+            "sectors": 8388608
+          },
+          "host_base": 4294516736
+        }
+      ],
       "dram_refresh": {
         "basis": "Declared refresh level 0; not measured.",
         "level": 0

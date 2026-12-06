@@ -44,6 +44,7 @@ mod poll_loops;
 pub mod preservation;
 #[cfg(test)]
 mod preservation_tests;
+pub mod read_watch;
 #[cfg(test)]
 mod restart_tests;
 pub mod run_report;
@@ -52,6 +53,7 @@ mod schedule;
 mod schedule_tests;
 #[cfg(test)]
 mod settle_access_tests;
+mod spin_wait;
 mod state;
 #[cfg(test)]
 mod store_hook_tests;
@@ -316,6 +318,8 @@ struct State {
     waiting_event: Vec<bool>,
     events: Vec<bool>,
     window_events: Option<std::sync::Arc<fujimod_emulator_cpu::events::WindowEvents>>,
+    /// Set by window workers' direct interrupt-controller accesses.
+    gic_guest_accessed: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     pins: Vec<(bool, bool)>,
     interrupt_delivery: Vec<bool>,
     instructions: Vec<u64>,
@@ -362,6 +366,8 @@ struct State {
     run_entries: Vec<u64>,
     // Host-only: poll loop fast-forward of AArch64 processors.
     polls: poll_loops::Polls,
+    // Host-only: AArch64 processors held in a proven RAM spin.
+    spins: spin_wait::Spins,
     // Host-only: lets an instruction observer skip interrupt bookkeeping
     // that provably has nothing to do.
     settled: Settled,
@@ -561,14 +567,16 @@ struct StoreHookNeed {
     watching: bool,
     /// A framework reservation is live at the run's start.
     reserved: bool,
+    /// A peer is held in a spin on RAM this core's stores may change.
+    spinning: bool,
 }
 impl StoreHookNeed {
     fn installed(self) -> bool {
-        self.concurrent_reservations || self.watching || self.reserved
+        self.concurrent_reservations || self.watching || self.reserved || self.spinning
     }
     /// A store has work only while a reservation is live.
     fn clears_reservations_only(self) -> bool {
-        self.concurrent_reservations && !self.watching && !self.reserved
+        self.concurrent_reservations && !self.watching && !self.reserved && !self.spinning
     }
 }
 
@@ -686,6 +694,8 @@ pub struct Board {
     watches: Vec<Box<observe::Watch>>,
     /// The CPU hooks of `watches`, in installation order.
     watch_hooks: Vec<observe::WatchHook>,
+    /// The `--watch-reads` observer, when armed.
+    read_watch: Option<read_watch::ReadWatch>,
     /// A watch recorded a first entry since the hooks were last fitted.
     watch_recorded: Rc<Cell<bool>>,
     /// The board instruction count before which recorded watches keep their
@@ -698,6 +708,9 @@ pub struct Board {
     translation_cache_size_bytes: u32,
     /// Execute-in-place pages, by physical page (`ExecuteInPlace`).
     xip: RefCell<std::collections::BTreeMap<u64, XipPage>>,
+    /// Cores whose window run stopped at a fetch from a device page, with
+    /// the fetch address, for the owner to map after the window.
+    window_fetches: RefCell<Vec<(usize, u64)>>,
     /// Per (core, virtual page), the MMIO binding an execute-in-place page
     /// returns to once its copy is stale. Native maps hold raw pointers.
     xip_bindings: RefCell<std::collections::BTreeMap<(usize, u64), Box<Binding>>>,
@@ -947,6 +960,7 @@ impl Board {
     /// the next frame reads. Without one the models show the flat stand-in.
     /// A host input: no fingerprint, keyframe or checkpoint holds it.
     pub fn install_host_scene(&mut self, scene: fujimod_emulator_devices::HostSceneSlot) {
+        #[cfg(not(target_os = "emscripten"))]
         self.window_services.set_host_scene(scene.clone());
         self.state.borrow_mut().host_scene = Some(scene);
     }
@@ -1113,6 +1127,7 @@ impl Board {
             waiting_event: vec![false; n],
             events: vec![false; n],
             window_events: None,
+            gic_guest_accessed: None,
             pins: vec![(false, false); n],
             interrupt_delivery: vec![true; n],
             instructions,
@@ -1145,6 +1160,7 @@ impl Board {
             blocks: (0..n).map(|_| None).collect(),
             run_entries: vec![0; n],
             polls: poll_loops::Polls::new(n),
+            spins: spin_wait::Spins::new(n),
             settled: Settled::new(),
             active_slice: None,
             parallel: None,
@@ -1173,12 +1189,14 @@ impl Board {
             read_set: RefCell::new(None),
             watches: vec![],
             watch_hooks: vec![],
+            read_watch: None,
             watch_recorded: Default::default(),
             watch_prune: Cell::new((0, 1 << 20)),
             entries: Default::default(),
             discovery_stub_contexts: vec![],
             translation_cache_size_bytes: 0,
             xip: RefCell::new(Default::default()),
+            window_fetches: RefCell::new(Vec::new()),
             xip_bindings: RefCell::new(Default::default()),
             cpus: Rc::new(cpus.into_iter().map(Rc::from).collect()),
             state,
@@ -1698,6 +1716,8 @@ impl Board {
             state.timeline.now(),
         );
         self.physical_memory
+            .note_spin_transfer(address, bytes.len());
+        self.physical_memory
             .write_host(&self.cpus, &state.exclusive, address, bytes)
     }
     /// Select, while every processor is stopped, the memory decoding in which
@@ -2115,6 +2135,8 @@ impl Board {
         }
         result
     }
+    /// Run ordered slices or concurrent windows; no processor stays held in
+    /// a spin past the run.
     fn run_inner(
         &mut self,
         until: Option<u64>,
@@ -2132,6 +2154,8 @@ impl Board {
             run_timing.begin(timeline.now(), instructions);
         }
         let result = self.execute(until, instruction_limit, pause_after, quantum);
+        let settled = self.state.borrow_mut().spin_settle(&self.cpus);
+        let result = result.and(settled);
         {
             let State {
                 run_timing,
@@ -2295,9 +2319,13 @@ impl Board {
             {
                 return Ok(());
             }
+            // A read watch's hooks reach board state from the thread that runs the load, so its
+            // board runs neither fixed windows nor concurrent cohorts: one processor at a time.
+            let concurrent = self.read_watch.is_none();
             if s.execution_policy == ExecutionPolicy::Interactive
                 && let Some(widths) = self.parallel_window_ticks
                 && self.isolated_core.get().is_none()
+                && concurrent
                 && (until.is_some()
                     || s.timeline.next_event().is_some()
                     || (0..n).any(|core| s.released[core] && !s.waiting[core]))
@@ -2305,11 +2333,21 @@ impl Board {
                 let entered = s.total_instructions()?;
                 let room = remaining.min(pause_after.unwrap_or(u64::MAX).saturating_sub(entered));
                 let width = self.window_width(&s, widths);
-                let end = s
+                let mut end = s
                     .timeline
                     .now()
                     .saturating_add(width)
                     .min(until.unwrap_or(u64::MAX));
+                // Windows end at the next device event, but no sooner than
+                // WINDOW_EVENT_END_MIN ticks, so interrupts are not held to a
+                // fixed window's end.
+                if let Some(event) = s.timeline.next_event() {
+                    end = end.min(
+                        event
+                            .at
+                            .max(s.timeline.now().saturating_add(WINDOW_EVENT_END_MIN)),
+                    );
+                }
                 let native_time_scale = if end.saturating_sub(s.timeline.now()) > widths.standard {
                     widths.parked_native_time_scale
                 } else {
@@ -2368,6 +2406,7 @@ impl Board {
                     .filter(|&&core| !self.cpus[core].features().asynchronous_runs)
                     .collect::<Vec<_>>();
                 if cores.len() > 1
+                    && concurrent
                     && (inline.is_empty()
                         || inline.len() == 1 && mprofile_batches(&*self.cpus[*inline[0]]))
                 {
@@ -2384,7 +2423,12 @@ impl Board {
                         until.unwrap_or(u64::MAX),
                     )?;
                     let instruction_limit = room.min(cap).min(usize::MAX as u64);
+                    s.spin_settle(&self.cpus)?;
                     drop(s);
+                    // Concurrent windows bound peers by their turns instead.
+                    for &core in &cores {
+                        self.cpus[core].set_exclusive_store_yield(false)?;
+                    }
                     self.interactive_window(&cores, instruction_limit, quantum, wait_domain)?;
                     completed_slice = None;
                     continue;
@@ -2462,6 +2506,26 @@ impl Board {
             if budget == 0 {
                 return Err("scheduler made no progress at a device deadline".into());
             }
+            // A processor held in a proven spin, or owing the entries of a
+            // walk out of one, has them accounted instead of run.
+            let budget = match s.spin_turn(&self.cpus, core, budget as u64)? {
+                spin_wait::Turn::Run(budget) => budget as usize,
+                spin_wait::Turn::Done => {
+                    self.slice_left
+                        .set(slice.room(s.instructions[core]) as usize);
+                    completed_slice = None;
+                    if s.execution_policy == ExecutionPolicy::Interactive
+                        || self.slice_left.get() == 0
+                        || s.waiting[core]
+                        || !s.released[core]
+                    {
+                        completed_slice = Some(core);
+                        self.next_core.set((core + 1) % n);
+                        self.slice_left.set(0);
+                    }
+                    continue;
+                }
+            };
             let slice_started = std::time::Instant::now();
             s.accounted[core] = 0;
             if self.cpus[core].model() == fujimod_emulator_cpu::Model::CortexM4
@@ -2538,6 +2602,13 @@ impl Board {
                     && !state.memory.watching_writes()
             };
             cpu.set_loop_window(stable)?;
+            // After a store-exclusive succeeds, a serialized slice would let the
+            // core that took a lock run on for the rest of its quantum and change
+            // shared state again before peers observe the state the lock guards.
+            // Interactive runs hand the turn to the next runnable core when a run
+            // ends early; exact runs keep their fixed slice boundaries.
+            let interactive = self.state.borrow().execution_policy == ExecutionPolicy::Interactive;
+            cpu.set_exclusive_store_yield(peer && interactive)?;
             if cpu.supports_projected_device_reads() {
                 let anchor = self.state.borrow().device_read_anchor(core);
                 cpu.set_device_read_anchor(anchor);
@@ -2790,6 +2861,8 @@ impl Board {
                 self.next_core.set((core + 1) % n);
                 self.slice_left.set(0);
             }
+            drop(s);
+            self.spin_hold(core, entered >= budget as u64)?;
         }
     }
     /// Install or remove a processor's on-demand board store hook before it
@@ -2827,6 +2900,7 @@ impl Board {
                     && concurrent_monitor,
                 watching,
                 reserved,
+                spinning: s.spins.any_held(),
             };
             let gated = need.clears_reservations_only();
             self.bindings[core]
@@ -4099,9 +4173,33 @@ impl State {
         self.release_state_changed = false;
         Ok(())
     }
+    /// Models that skip no-op line drives re-check them against the
+    /// controller's new state, after the events due before the access.
+    fn interrupt_controller_accessed(&mut self) -> Result<(), String> {
+        if let Some(g) = &self.interrupts
+            && self
+                .bus
+                .interrupt_controller_accessed(self.timeline.now(), &|line| {
+                    g.gic.spi_drive_is_quiet(line as usize)
+                })
+        {
+            self.refresh_deadlines()?;
+        }
+        Ok(())
+    }
+
     fn due(&mut self, cpus: &[Rc<dyn Cpu>]) -> Result<(), String> {
         if self.decoders.pending() {
             return Ok(());
+        }
+        // Window workers reach the interrupt controller directly. Re-check
+        // skipped line drives before any device event consults them.
+        if self
+            .gic_guest_accessed
+            .as_ref()
+            .is_some_and(|flag| flag.swap(false, std::sync::atomic::Ordering::AcqRel))
+        {
+            self.interrupt_controller_accessed()?;
         }
         // Retain a newly created earlier boundary even after its event is
         // consumed. Unfinished peers may catch up only to this cohort's cap.
@@ -4879,17 +4977,7 @@ impl State {
             && let Some(result) = g.access(core, address, size, value)
         {
             let result = result?;
-            // Models that skip no-op line drives re-check them against the
-            // controller's new state, after the events due before the access.
-            if let Some(g) = &self.interrupts
-                && self
-                    .bus
-                    .interrupt_controller_accessed(self.timeline.now(), &|line| {
-                        g.gic.spi_drive_is_quiet(line as usize)
-                    })
-            {
-                self.refresh_deadlines()?;
-            }
+            self.interrupt_controller_accessed()?;
             self.push_pins(cpus)?;
             self.tighten(&*cpus[core], core)?;
             return Ok(result);
@@ -5632,6 +5720,7 @@ impl Host for Services<'_> {
         }
         self.memory
             .watch_transfer(write_watch::WriteSource::Dma, address, bytes, tick);
+        self.memory.note_spin_transfer(address, bytes.len());
         let owner = self
             .active_core
             .filter(|&core| self.code_run.keeps_shadow(core) && self.mprofile[core].is_some());
@@ -6323,6 +6412,14 @@ unsafe fn written(
                 state.polls.last[b.core] = None;
                 let address =
                     cpus[b.core].translate(address, fujimod_emulator_cpu::Access::Write)?;
+                // A store to RAM a held peer spins on walks that peer again.
+                let ram = match &state.mprofile[b.core] {
+                    Some(profile) => profile.lock().physical(address, size).ok(),
+                    None => Some(address),
+                };
+                if let Some(ram) = ram {
+                    state.spin_store(&cpus, b.core, ram, size)?;
+                }
                 let explicit_write_watch_overlap = state.memory.watching_writes()
                     && write_watch::observe_store(
                         &state,
@@ -6517,3 +6614,7 @@ unsafe fn write(offset: u64, size: u32, value: u64, data: *mut c_void) {
         access(data, offset, size, Some(value));
     }
 }
+
+/// The fewest ticks a parallel window runs before it ends at the next device
+/// event.
+const WINDOW_EVENT_END_MIN: u64 = 20_000;

@@ -1,12 +1,101 @@
 //! Logical exclusive monitors: native debug exits clear the host reservation.
 mod checkpoint;
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::{Deref, DerefMut};
 use std::sync::{
-    Arc, Mutex,
+    Arc,
     atomic::{AtomicU8, AtomicU64, Ordering},
 };
 
-pub type Shared = Arc<Mutex<Monitors>>;
+/// Rounds a contended [`SpinMutex::lock`] spins before it blocks.
+const LOCK_SPIN: u32 = 2000;
+
+/// Mutex for very short critical sections, contended by parallel-window
+/// workers: `parking_lot`'s adaptive lock spins briefly, yields, then parks, so
+/// it neither sleeps in the kernel at once (pthread) nor spins on a preempted
+/// holder. `lock` never returns `Err`; the error type is `PoisonError` only so
+/// callers written for `std::sync::Mutex` compile.
+pub struct SpinMutex<T> {
+    inner: parking_lot::Mutex<T>,
+}
+impl<T: Default> Default for SpinMutex<T> {
+    fn default() -> Self {
+        Self::new(T::default())
+    }
+}
+pub struct SpinGuard<'a, T> {
+    guard: parking_lot::MutexGuard<'a, T>,
+}
+impl<T> SpinMutex<T> {
+    pub const fn new(value: T) -> Self {
+        Self {
+            inner: parking_lot::const_mutex(value),
+        }
+    }
+    pub fn lock(&self) -> Result<SpinGuard<'_, T>, std::sync::PoisonError<SpinGuard<'_, T>>> {
+        if let Some(guard) = self.inner.try_lock() {
+            return Ok(SpinGuard { guard });
+        }
+        // Hold times are a few hundred nanoseconds, so spin on the
+        // CPU for a while (LOCK_SPIN rounds) before parking_lot's own
+        // short spin, OS yields and parking.
+        for _ in 0..LOCK_SPIN {
+            std::hint::spin_loop();
+            if !self.inner.is_locked()
+                && let Some(guard) = self.inner.try_lock()
+            {
+                return Ok(SpinGuard { guard });
+            }
+        }
+        Ok(SpinGuard {
+            guard: self.inner.lock(),
+        })
+    }
+}
+impl<T> Deref for SpinGuard<'_, T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        &self.guard
+    }
+}
+impl<T> DerefMut for SpinGuard<'_, T> {
+    fn deref_mut(&mut self) -> &mut T {
+        &mut self.guard
+    }
+}
+
+pub type Shared = Arc<SpinMutex<Monitors>>;
+
+/// Lock-free copy of every owner's live reservation range, for writers that
+/// must invalidate overlapping reservations: a store that overlaps none can
+/// skip the monitor lock. Each entry packs `first << 32 | last` (inclusive,
+/// granule-aligned physical bytes); 0 is none and `u64::MAX` is a range that
+/// does not fit, which every writer treats as overlapping.
+pub struct ReservationMirror {
+    ranges: [AtomicU64; 8],
+}
+impl Default for ReservationMirror {
+    fn default() -> Self {
+        Self {
+            ranges: std::array::from_fn(|_| AtomicU64::new(0)),
+        }
+    }
+}
+impl ReservationMirror {
+    pub fn may_overlap(&self, address: u64, size: usize) -> bool {
+        let Some(end) = address.checked_add(size.max(1) as u64 - 1) else {
+            return true;
+        };
+        if end > u64::from(u32::MAX) {
+            return true;
+        }
+        self.ranges.iter().any(|range| {
+            let packed = range.load(Ordering::SeqCst);
+            packed == u64::MAX
+                || (packed != 0 && address <= packed & 0xffff_ffff && end >= packed >> 32)
+        })
+    }
+}
 pub const WRITE_WATCH_PAGE: u64 = 4096;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Owner(u64);
@@ -42,8 +131,15 @@ pub struct Monitors {
     /// stores natively while none is live reads one; it lowers its own guard,
     /// under this monitor's lock, only while no reservation is live.
     store_guards: Vec<Arc<AtomicU8>>,
+    /// Shared with the engines; never replaced, so it survives restores.
+    mirror: Arc<ReservationMirror>,
     observing_writes: bool,
     window_writes: WindowWrites,
+    /// Load-exclusive values for the generic path's value-checked stores.
+    cas_values: BTreeMap<Owner, u64>,
+    /// Set by the window owner (see [exclusive_cas]): windows arm no write
+    /// watches and store-conditionals compare values instead.
+    value_checked: bool,
 }
 
 #[derive(Clone, Default)]
@@ -103,10 +199,13 @@ impl Monitors {
         let next = self.reservations.max(saved.reservations).wrapping_add(1);
         let window_writes = std::mem::take(&mut self.window_writes);
         let store_guards = std::mem::take(&mut self.store_guards);
+        let mirror = self.mirror.clone();
         self.clone_from(saved);
         self.store_guards = store_guards;
+        self.mirror = mirror;
         self.window_writes = window_writes;
         self.reservations = next;
+        self.publish_mirror();
         self.raise_store_guards();
         Ok(())
     }
@@ -193,7 +292,10 @@ impl Monitors {
         // All supported reservation granules divide WRITE_WATCH_PAGE. A
         // reservation starting on an unwatched page may fail its next store
         // until the board arms the page with every processor stopped.
-        if self.window_writes.active && self.window_writes.requires_watch(address, size) {
+        if self.window_writes.active
+            && !self.value_checked
+            && self.window_writes.requires_watch(address, size)
+        {
             self.clear(core);
             return;
         }
@@ -209,6 +311,12 @@ impl Monitors {
     /// Reservations restored from an archive are included in the first window.
     pub fn begin_write_watch_window(&mut self) -> BTreeSet<u64> {
         assert!(!self.window_writes.active);
+        if self.value_checked {
+            // Store-conditionals compare values instead: arm nothing.
+            self.window_writes.requested.clear();
+            self.window_writes.active = true;
+            return BTreeSet::new();
+        }
         for reservation in self.cores.values().filter_map(|slot| slot.reservation) {
             self.window_writes
                 .requires_watch(reservation.address, reservation.size);
@@ -219,6 +327,27 @@ impl Monitors {
         }
         self.window_writes.active = true;
         requested
+    }
+
+    /// Inside a value-checked window, a store-conditional succeeds
+    /// only if its reservation holds and memory still has the value the
+    /// load-exclusive read (compare-and-swap; ABA passes). Plain stores then
+    /// need no watch, so every page stays on the native store path.
+    pub fn cas_stores(&self) -> bool {
+        self.window_writes.active && self.value_checked
+    }
+    /// Choose value-checked store-conditionals for the next windows.
+    pub fn set_value_checked(&mut self, on: bool) {
+        self.value_checked = on;
+    }
+
+    pub fn note_exclusive_value(&mut self, core: Owner, value: u64) {
+        if self.value_checked {
+            self.cas_values.insert(core, value);
+        }
+    }
+    pub fn exclusive_value(&self, core: Owner) -> Option<u64> {
+        self.cas_values.get(&core).copied()
     }
 
     pub fn end_write_watch_window(&mut self) {
@@ -236,7 +365,35 @@ impl Monitors {
         Ok(Some(self.window_writes.armed.clone()))
     }
 
+    /// The engines' lock-free view of the live reservations.
+    pub fn reservation_mirror(&self) -> Arc<ReservationMirror> {
+        self.mirror.clone()
+    }
+    fn publish_mirror(&self) {
+        let mut slots = self.cores.values();
+        for range in &self.mirror.ranges {
+            let packed = match slots.next() {
+                Some(slot) if slot.invalidates_on_write => slot.reservation.map_or(0, |r| {
+                    let mask = slot.granule - 1;
+                    let first = r.address & !mask;
+                    let last = r.address.saturating_add(r.size.saturating_sub(1) as u64) | mask;
+                    if last > u64::from(u32::MAX) {
+                        u64::MAX
+                    } else {
+                        first << 32 | last
+                    }
+                }),
+                _ => 0,
+            };
+            range.store(packed, Ordering::SeqCst);
+        }
+        if slots.next().is_some() {
+            // More owners than mirror entries: make every writer take the lock.
+            self.mirror.ranges[0].store(u64::MAX, Ordering::SeqCst);
+        }
+    }
     fn bump_reservations(&mut self) {
+        self.publish_mirror();
         self.reservations = self.reservations.wrapping_add(1);
         self.observing_writes = self
             .cores
@@ -459,5 +616,80 @@ mod tests {
         let before_cpu_restore = m.reservations();
         m.restore(b, reservation);
         assert_ne!(m.reservations(), before_cpu_restore);
+    }
+}
+
+#[cfg(test)]
+mod mirror_tests {
+    use super::*;
+    #[test]
+    fn value_checked_windows_arm_nothing_and_keep_reservations() {
+        let mut m = Monitors::default();
+        let a = m.register(64).unwrap();
+        m.set_value_checked(true);
+        assert!(m.begin_write_watch_window().is_empty());
+        assert!(m.cas_stores());
+        m.load(a, 0x5000, 4);
+        m.note_exclusive_value(a, 7);
+        assert_eq!(m.exclusive_value(a), Some(7));
+        assert!(m.store(a, 0x5000, 4));
+        m.end_write_watch_window();
+        assert!(!m.cas_stores());
+        m.set_value_checked(false);
+        assert!(!m.begin_write_watch_window().is_empty() || m.reservation(a).is_none());
+        m.load(a, 0x6000, 4);
+        assert!(
+            m.reservation(a).is_none(),
+            "unwatched page still fails without CAS"
+        );
+    }
+    #[test]
+    fn the_mirror_follows_reservations_and_restores() {
+        let mut m = Monitors::default();
+        let a = m.register(64).unwrap();
+        let b = m.register(64).unwrap();
+        let mirror = m.reservation_mirror();
+        assert!(!mirror.may_overlap(0x1000, 4));
+        m.load(a, 0x1010, 4);
+        assert!(mirror.may_overlap(0x1000, 4));
+        assert!(mirror.may_overlap(0x103c, 4));
+        assert!(!mirror.may_overlap(0x1040, 4));
+        assert!(!mirror.may_overlap(0x0ffc, 4));
+        assert!(mirror.may_overlap(0x0ffc, 8));
+        let saved = m.clone();
+        m.load(b, 0x2000, 4);
+        m.written(Some((0x1000, 4))).unwrap();
+        assert!(!mirror.may_overlap(0x1000, 4));
+        assert!(mirror.may_overlap(0x2000, 1));
+        m.restore_checkpoint(&saved).unwrap();
+        assert!(mirror.may_overlap(0x1000, 4));
+        assert!(!mirror.may_overlap(0x2000, 1));
+        m.clear(a);
+        assert!(!mirror.may_overlap(0x1000, 4));
+        assert!(mirror.may_overlap(0x1_0000_0000, 4));
+    }
+}
+
+#[cfg(test)]
+mod spin_mutex_tests {
+    use super::*;
+
+    #[test]
+    fn four_threads_count_exactly() {
+        let counter = Arc::new(SpinMutex::new(0u64));
+        let handles: Vec<_> = (0..4)
+            .map(|_| {
+                let counter = counter.clone();
+                std::thread::spawn(move || {
+                    for _ in 0..100_000 {
+                        *counter.lock().unwrap() += 1;
+                    }
+                })
+            })
+            .collect();
+        for handle in handles {
+            handle.join().unwrap();
+        }
+        assert_eq!(*counter.lock().unwrap(), 400_000);
     }
 }

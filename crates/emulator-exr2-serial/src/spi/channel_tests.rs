@@ -106,3 +106,56 @@ fn channels_sit_on_the_four_stride_0x40_bases() {
         assert!(SerialChannel::new(options(base), wiring()).is_err());
     }
 }
+
+fn word_channel() -> SerialChannel {
+    use fujimod_emulator_parts_word_registers::{WordRegisterOptions, WordRegisters};
+    let mut device = channel();
+    device.wiring.endpoint = Box::new(
+        WordRegisters::new(WordRegisterOptions {
+            registers: vec![(1, 0), (2, 0)],
+            ready_bits: vec![],
+            command_bits: vec![],
+        })
+        .unwrap(),
+    );
+    device
+}
+
+fn frame(device: &mut SerialChannel, host: &mut TestHost, word: u32) -> u64 {
+    write(device, host, BASE + 0x1c, word);
+    advance(device, host, host.now + 4);
+    read(device, host, BASE + 0x18) & 0xffff
+}
+
+#[test]
+fn clearing_the_transfer_enable_ends_a_multi_frame_command() {
+    let mut device = word_channel();
+    let mut host = TestHost::new();
+    write(&mut device, &mut host, BASE + 4, 6);
+    write(&mut device, &mut host, BASE, 0xe0);
+    for word in [0x8001, 0x0002, 0x0003, 0x0004, 0x0005] {
+        frame(&mut device, &mut host, word);
+    }
+    write(&mut device, &mut host, BASE, 0x60);
+    write(&mut device, &mut host, BASE, 0xe0);
+    let replies: Vec<u64> = [0x0002, 0, 0]
+        .into_iter()
+        .map(|word| frame(&mut device, &mut host, word))
+        .collect();
+    assert_eq!(replies, [0, 4, 5]);
+    write(&mut device, &mut host, BASE, 0x60);
+}
+
+#[test]
+fn closing_inside_a_register_refuses() {
+    let mut device = word_channel();
+    let mut host = TestHost::new();
+    write(&mut device, &mut host, BASE + 4, 6);
+    write(&mut device, &mut host, BASE, 0xe0);
+    for word in [0x8001, 0x0002] {
+        frame(&mut device, &mut host, word);
+    }
+    let mut cx = host.cx();
+    device.write(&mut cx, BASE, 4, 0x60);
+    assert!(cx.refusal().is_some());
+}

@@ -6,7 +6,7 @@
 
 use super::{
     firmware::Firmware,
-    manifest::BootState,
+    manifest::{BootState, RamRegion},
     rom_start::{self, Entry, RomStart},
 };
 use fujimod_catalog::reference::{ProcessorModel, RegionSize, Soc};
@@ -340,6 +340,20 @@ enum RamPlan {
     Promote,
 }
 
+/// Add the ROM start's RAM regions to the manifest's. A region the manifest already declares
+/// with the same base and size (the X-E5 maps the DDR PHY register files for its loader start
+/// too) is the same memory, not a second mapping. Any other overlap stays an error later.
+fn merge_rom_start_ram(ram: &mut Vec<RamRegion>, rom_start: Vec<RamRegion>) {
+    for region in rom_start {
+        if !ram
+            .iter()
+            .any(|declared| declared.base == region.base && declared.size == region.size)
+        {
+            ram.push(region);
+        }
+    }
+}
+
 /// Decide what a manifest `[[ram]]` region means next to the catalog's RAM (`(base, size)` pairs).
 /// The DRAM window is `dram_base..dram_limit`.
 fn plan_caller_ram(
@@ -555,7 +569,7 @@ fn rom_boot_state(state: &BootState, rom: &RomStart) -> Result<BootState, String
         }
     };
     windows.extend(fragment.device);
-    state.ram.extend(fragment.ram);
+    merge_rom_start_ram(&mut state.ram, fragment.ram);
     for window in windows {
         // A bring-up stub page the manifest already owns (the X-T5's memory-controller pages
         // 0xfaf27000 and 0xfaf37000) keeps the manifest's registers and gains the ROM-start
@@ -811,6 +825,9 @@ pub(crate) fn open_from(
         // Reset state: the interrupt controller and CPU interfaces start unprogrammed.
         let mut profile = firmware_profile.clone();
         let setup_start = rom.is_some_and(|rom| matches!(rom.entry, Entry::SetupHandoff(_)));
+        // A card hand-off that stands in for the ROM's park (`secondary_wake_entry`) parks cores
+        // 1 to 3 the same way: their redistributors awake, SGI 0 enabled, CPU interfaces on.
+        let parks_secondaries = setup_start || card_handoff_parks(rom);
         profile.gic_initial = None;
         // The parked cores' redistributors are awake (the profile's WAKER words for cores other
         // than 0): the SGI that starts the reset stage's workers cannot reach a sleeping one, and
@@ -819,7 +836,7 @@ pub(crate) fn open_from(
         profile.gic_redistributor_initial = profile
             .gic_redistributor_initial
             .take()
-            .filter(|_| setup_start)
+            .filter(|_| parks_secondaries)
             .map(|words| {
                 let mut kept: Vec<_> = words.into_iter().filter(|word| word.core != 0).collect();
                 // SGI 0 enabled in each parked core's SGI frame (ISENABLER0 at +0x10100), the
@@ -842,7 +859,7 @@ pub(crate) fn open_from(
             // the SGI that wakes it if its CPU interface is enabled. The stage never enables it,
             // so the uncaptured boot ROM must have. INFERRED: the values are the ones the loader
             // hand-off profile carries (priority mask 0xff, both groups enabled).
-            let parked = setup_start && cpu.id != 0;
+            let parked = parks_secondaries && cpu.id != 0;
             cpu.sysregs.icc_pmr_el1 = if parked { 0xff } else { 0 };
             cpu.sysregs.icc_igrpen0_el1 = u32::from(parked).into();
             cpu.sysregs.icc_igrpen1_el1 = u32::from(parked).into();
@@ -879,12 +896,21 @@ pub(crate) fn open_from(
                     start.released = true;
                 }
                 Entry::CardHandoff(handoff) => {
-                    start.registers = vec![
-                        (Register::Pc, handoff.pc),
-                        (Register::Pstate, rom_start::ROM_PSTATE),
-                        (Register::Sp, handoff.sp),
-                    ];
-                    start.released = primary;
+                    if primary || handoff.secondary_wake_entry.is_none() {
+                        start.registers = vec![
+                            (Register::Pc, handoff.pc),
+                            (Register::Pstate, rom_start::ROM_PSTATE),
+                            (Register::Sp, handoff.sp),
+                        ];
+                        start.released = primary;
+                    } else {
+                        // The ROM's park, stood in for at the ROM base (rom_start::secondary_park).
+                        start.registers = vec![
+                            (Register::Pc, rom_start::ROM_BASE),
+                            (Register::Pstate, rom_start::ROM_PSTATE),
+                        ];
+                        start.released = true;
+                    }
                     primary = false;
                 }
                 Entry::SetupHandoff(handoff) => {
@@ -1019,10 +1045,19 @@ pub(crate) fn open_from(
             };
             (boot_sram.base, bytes, 7)
         };
+        let park_memory = (!mask_rom && card_handoff_parks(rom)).then_some((
+            rom_start::ROM_BASE,
+            rom_start::ROM_SIZE as u64,
+            5,
+        ));
         for (base, bytes, permissions) in [
-            entry_memory,
-            (FLASH_APERTURE_BASE, FLASH_APERTURE_SIZE as u64, 5),
-        ] {
+            Some(entry_memory),
+            park_memory,
+            Some((FLASH_APERTURE_BASE, FLASH_APERTURE_SIZE as u64, 5)),
+        ]
+        .into_iter()
+        .flatten()
+        {
             execution.peripherals =
                 carve_out(std::mem::take(&mut execution.peripherals), base, bytes);
             let size = usize::try_from(bytes).map_err(|_| "region exceeds host address space")?;
@@ -1253,6 +1288,14 @@ pub(crate) fn open_from(
             bytes: bytes.clone(),
         });
     }
+    if let Some(Entry::CardHandoff(handoff)) = rom.map(|rom| &rom.entry)
+        && let Some(entry) = handoff.secondary_wake_entry
+    {
+        images.push(MemoryImage {
+            address: rom_start::ROM_BASE,
+            bytes: rom_start::secondary_park(entry),
+        });
+    }
     let run_scene = serde_json::to_value(run_scene).map_err(|error| error.to_string())?;
     let scene = scene_override.map(crate::host::read_scene).transpose()?;
     let wiring = serde_json::to_vec(state).map_err(|error| error.to_string())?;
@@ -1352,6 +1395,20 @@ pub(crate) fn open_from(
                     levels: [encoder::Levels { low: 0, high: 4095 }; 2],
                 },
             ),
+            QuadratureOutputs::Wheel {
+                channel,
+                low,
+                high,
+                detent,
+            } => (
+                None,
+                encoder::Outputs::Wheel {
+                    channel: usize::from(channel),
+                    low,
+                    high,
+                    detent,
+                },
+            ),
         };
         encoder::Options {
             pins,
@@ -1367,6 +1424,9 @@ pub(crate) fn open_from(
         },
         front: options
             .and_then(|options| options.front_dial.as_ref())
+            .map(encoder),
+        function: options
+            .and_then(|options| options.fn_dial.as_ref())
             .map(encoder),
     };
     let (mut session, mut inputs) = xp5_boot::open(xp5_boot::OpenOptions {
@@ -1444,9 +1504,44 @@ pub(crate) fn open_from(
     })
 }
 
+/// Whether `rom` is a card hand-off that stands in for the boot ROM's park of cores 1 to 3.
+fn card_handoff_parks(rom: Option<&RomStart>) -> bool {
+    matches!(
+        rom.map(|rom| &rom.entry),
+        Some(Entry::CardHandoff(handoff)) if handoff.secondary_wake_entry.is_some()
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rom_start_ram_skips_a_region_the_manifest_declares() {
+        let region = |base, size| RamRegion {
+            base,
+            size,
+            dram: false,
+        };
+        let mut ram = vec![region(0xfb1a_4000, 0x25c000)];
+        merge_rom_start_ram(
+            &mut ram,
+            vec![
+                region(0xfb1a_4000, 0x25c000),
+                region(0xfb5a_4000, 0x25c000),
+                region(0xfb1a_4000, 0x1000),
+            ],
+        );
+        let extents: Vec<(u64, u64)> = ram.iter().map(|r| (r.base, r.size)).collect();
+        assert_eq!(
+            extents,
+            [
+                (0xfb1a_4000, 0x25c000),
+                (0xfb5a_4000, 0x25c000),
+                (0xfb1a_4000, 0x1000),
+            ]
+        );
+    }
     use fujimod_emulator_devices::{Cx, Device, test_host::recording::RecordingHost};
 
     const DRAM: (u64, u64) = (0, 0x8000_0000);
@@ -1534,6 +1629,38 @@ mod tests {
         assert!(caller_ram_declares(&ram, 0xff80_0000, 0x4_0000));
         assert!(!caller_ram_declares(&ram, 0xff80_0000, 0x3_c000));
         assert!(!caller_ram_declares(&ram, 0xfff0_0000, 0x1_0000));
+    }
+
+    #[test]
+    fn every_rom_start_ram_region_fits_each_firmware_manifest() {
+        let start = super::super::rom_start::Fragment::bundled().unwrap().ram;
+        for firmware in [
+            "x100vi-131",
+            "xe5-112",
+            "xh2-530",
+            "xh2s-730",
+            "xm5-130",
+            "xt5-431",
+        ] {
+            let mut ram = super::super::manifest::BootState::for_firmware(firmware, None)
+                .unwrap()
+                .ram;
+            let declared = ram.len();
+            merge_rom_start_ram(&mut ram, start.clone());
+            // A start region is new or repeats a manifest region exactly; a partial overlap
+            // would refuse the run (the X-E5 ROM start did, from 2026-12-02).
+            for region in &ram[declared..] {
+                let end = region.base + region.size;
+                assert!(
+                    ram[..declared]
+                        .iter()
+                        .all(|other| end <= other.base || other.base + other.size <= region.base),
+                    "{firmware}: ROM-start RAM {:#x}+{:#x} partly overlaps the manifest",
+                    region.base,
+                    region.size
+                );
+            }
+        }
     }
 
     #[test]

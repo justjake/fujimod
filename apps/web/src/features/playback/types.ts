@@ -1,6 +1,10 @@
+import type { Crop } from './editor/crop';
+import type { Film, RecipeValues } from './editor/model';
+import type { PlaybackThemeId } from '../../design/themes';
+
 export type SceneKind = 'sunset' | 'sea' | 'street' | 'cafe' | 'forest' | 'night' | 'snow';
 
-export type GroupKind = 'burst' | 'bkt' | 'interval';
+export type GroupKind = 'burst' | 'bkt' | 'interval' | 'edit';
 
 export type GroupSettingKey = 'bursts' | 'brackets' | 'interval';
 
@@ -20,11 +24,13 @@ export type GridHeadsMode = 'SESSION' | 'DAY' | 'OFF';
 
 export type OrderMode = 'BOTTOM' | 'TOP';
 
-export type ThemeMode = 'fuji' | 'default' | 'glass';
-
 export type LayoutMode = 'tabs' | 'rail' | 'film';
 
 export type HudStyleMode = 'soft' | 'outline' | 'pills' | 'scrim';
+
+export type HistOverlayMode = 'combined' | 'channels';
+
+export type GroupEditMode = 'inplace' | 'promote' | 'ingroup';
 
 export type ScreenSizeMode = 'fit' | 'native' | 'actual';
 
@@ -55,6 +61,7 @@ export type KeyCode =
   | 'fl'
   | 'fr'
   | 'q'
+  | 'qLong'
   | 'fn'
   | 'ael'
   | 'afl'
@@ -96,11 +103,46 @@ export const HINT_SLOTS: readonly (readonly [HintSlotId, string])[] = [
 export const CUSTOM_SLOTS = ['C1', 'C2', 'C3', 'C4', 'C5', 'C6', 'C7'] as const;
 export type CustomSlot = (typeof CUSTOM_SLOTS)[number];
 
+export interface OpenEditorRequest {
+  photos: Photo[];
+  activeIndex: number;
+  group: PhotoGroup | null;
+}
+
+export interface PhotoEditVersion {
+  id: string;
+  label: string;
+  filmId: string;
+  film: Film;
+  recipeName: string;
+  slot: string;
+  recipe: RecipeValues;
+  filmOnly: boolean;
+  /** Its crop; the whole frame when unset. */
+  crop?: Crop;
+  /** On ORIG only: the number the next new version takes; never lowered, so deleted numbers stay retired. */
+  nextNumber?: number;
+  developedUrl?: string;
+  summary?: Record<string, string>;
+}
+
 export interface Photo {
   no: number;
   abs: number;
   scene: SceneKind;
   img?: string | number;
+  developedUrl?: string;
+  developedSummary?: Record<string, string>;
+  /** Non-destructive edit versions: index 0 is immutable AS SHOT, 1..n are V1, V2, ... */
+  versions?: PhotoEditVersion[];
+  /** Index of the active version currently shown for this photo (0 = ORIG). */
+  activeVersion?: number;
+  /** Stable id of the active edit version (e.g. 'edit-1') for in-place updates when film label changes. */
+  versionId?: string;
+  /** Short badge label shown in Playback when an edit version is active (e.g. 'CC', 'ACROS'). */
+  versionLabel?: string;
+  /** Links a promoted gallery version back to its source RAW photo number. */
+  sourcePhotoNo?: number;
   dx?: number;
   dy?: number;
   x: number;
@@ -172,12 +214,14 @@ export interface CardSettings {
 export type CardSettingKey = keyof CardSettings;
 
 export interface DemoOptions {
-  theme: ThemeMode;
+  theme: PlaybackThemeId;
   layout: LayoutMode;
   railHide: boolean;
   header: boolean;
   vignette: boolean;
   hudStyle: HudStyleMode;
+  histOverlayMode: HistOverlayMode;
+  groupEditMode: GroupEditMode;
   recipeStyle: 'neutral' | 'colored';
   screenSize: ScreenSizeMode;
   cssPpi: number;
@@ -274,6 +318,7 @@ export interface MovieState {
 export interface PlaybackState {
   view: ViewName;
   disp: 0 | 1 | 2;
+  histOverlay: boolean;
   infoPage: number;
   photo: Photo | null;
   inGroup: PhotoGroup | null;
@@ -301,4 +346,21 @@ export interface UiSnapshot {
   settings: CardSettings;
   hints: HintMap;
   view: ViewName;
+  inGroup: boolean;
+  onGroup: boolean;
+  disp: 0 | 1 | 2;
+  libTab: number;
+  rejectCount: number;
+  compareZoom: number;
+  editorOpen?: boolean;
+  editorMode?: 'raw' | 'live' | null;
+  editorCompare?: boolean;
+  editorFilmExpanded?: boolean;
+  /** The shot's crop is not the full frame. */
+  editorCropped?: boolean;
+  /** Focus is in CROP. */
+  editorOnCrop?: boolean;
+  /** The editor's look is a custom setting other than the shot's original one. */
+  editorSlotApplied?: boolean;
+  editorCreated?: boolean;
 }

@@ -89,11 +89,14 @@ function photoFilter(p: Photo): string {
 }
 
 export function sceneHtml(p: Photo, style: string): string {
+  if (p.developedUrl) {
+    return `<div class="scene" style="${style}"><img src="${p.developedUrl}" alt="" draggable="false" decoding="sync" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block"></div>`;
+  }
   if (p.img !== undefined) {
     const dx = p.dx ?? 0;
     const dy = p.dy ?? 0;
     const m = Math.max(Math.abs(dx), Math.abs(dy)) ? 1 + Math.max(Math.abs(dx), Math.abs(dy)) : 0;
-    return `<div class="scene" style="${style};filter:${photoFilter(p)}"><img src="/features/playback/img/${p.img}.webp" alt="" draggable="false" style="position:absolute;left:${dx - m}%;top:${dy - m}%;width:${100 + 2 * m}%;height:${100 + 2 * m}%;object-fit:cover;display:block"></div>`;
+    return `<div class="scene" style="${style};filter:${photoFilter(p)}"><img src="/features/playback/img/${p.img}.webp" alt="" draggable="false" decoding="sync" style="position:absolute;left:${dx - m}%;top:${dy - m}%;width:${100 + 2 * m}%;height:${100 + 2 * m}%;object-fit:cover;display:block"></div>`;
   }
   return `<div class="scene" style="${style};filter:${photoFilter(p)}">${FALLBACK_SCENES[p.scene](p)}</div>`;
 }
@@ -224,7 +227,18 @@ const HIST_PROFILES: Record<SceneKind, HistProfile> = {
   },
 };
 
-export function histSvg(p: Photo, rw: number, hh: number): string {
+interface HistData {
+  readonly mono: boolean;
+  readonly rB: number[];
+  readonly gB: number[];
+  readonly bB: number[];
+  readonly yB: number[];
+  readonly clipR: boolean;
+  readonly clipG: boolean;
+  readonly clipB: boolean;
+}
+
+function computeHistData(p: Photo): HistData {
   const N = 96;
   const shift = Math.round((p.exp - 1) * 28);
   const hash = (s: number, i: number) => {
@@ -262,26 +276,67 @@ export function histSvg(p: Photo, rw: number, hh: number): string {
   const gB = mono ? rB : mkBins(prof.g, p.no * 3 + 2);
   const bB = mono ? rB : mkBins(prof.b, p.no * 3 + 3);
   const yB = rB.map((_, i) => Math.min(1, 0.3 * rB[i] + 0.59 * gB[i] + 0.11 * bB[i]));
-  const toPath = (bins: number[], fill: boolean) => {
-    const pts = bins.map(
-      (v, i) => `${((i / (N - 1)) * 330).toFixed(1)} ${(104 - v * 96).toFixed(1)}`,
-    );
-    return fill ? `M0 104 L${pts.join(' L')} L330 104 Z` : `M${pts.join(' L')}`;
-  };
   const clipR = rB[N - 1] > 0.72 || p.exp > 1.05 || (p.scene === 'sunset' && p.exp >= 1);
   const clipG = gB[N - 1] > 0.72 || p.exp > 1.05;
   const clipB = bB[N - 1] > 0.72 || p.exp > 1.15;
+  return { mono, rB, gB, bB, yB, clipR, clipG, clipB };
+}
+
+function histPath(bins: number[], fill: boolean): string {
+  const N = bins.length;
+  const pts = bins.map(
+    (v, i) => `${((i / (N - 1)) * 330).toFixed(1)} ${(104 - v * 96).toFixed(1)}`,
+  );
+  return fill ? `M0 104 L${pts.join(' L')} L330 104 Z` : `M${pts.join(' L')}`;
+}
+
+export function histSvg(p: Photo, rw: number, hh: number): string {
+  const { mono, rB, gB, bB, yB, clipR, clipG, clipB } = computeHistData(p);
   const clipDots =
     clipR || clipG || clipB
-      ? `<div style="position:absolute;right:6px;top:5px;display:flex;align-items:center;gap:4px;font-size:11px;letter-spacing:.6px;color:#aaa">${clipR ? '<span style="width:7px;height:7px;border-radius:50%;background:#ff554a"></span>' : ''}${clipG ? '<span style="width:7px;height:7px;border-radius:50%;background:#52d162"></span>' : ''}${clipB ? '<span style="width:7px;height:7px;border-radius:50%;background:#5c94ff"></span>' : ''}<span>CLIP</span></div>`
+      ? `<div style="position:absolute;right:6px;top:5px;display:flex;align-items:center;gap:4px;font-size:11px;letter-spacing:.6px;color:#ccc">${clipR ? '<span style="width:7px;height:7px;border-radius:50%;background:#ff554a"></span>' : ''}${clipG ? '<span style="width:7px;height:7px;border-radius:50%;background:#52d162"></span>' : ''}${clipB ? '<span style="width:7px;height:7px;border-radius:50%;background:#5c94ff"></span>' : ''}<span>CLIP</span></div>`
       : '';
   return `<div class="histbox" style="position:relative;width:${rw}px;height:${hh}px;box-sizing:border-box"><svg width="${rw}" height="${hh}" viewBox="0 0 330 104" preserveAspectRatio="none" role="img" aria-label="RGB histogram">
     <rect width="330" height="104" fill="#111"/>
     <path d="M82 0V104M165 0V104M247 0V104" stroke="#262626"/>
     ${
       mono
-        ? `<path d="${toPath(yB, true)}" fill="#cfcfcf" fill-opacity=".42"/><path d="${toPath(yB, false)}" fill="none" stroke="#fff" stroke-width="1.3"/>`
-        : `<path d="${toPath(rB, true)}" fill="#e0453a" fill-opacity=".5"/><path d="${toPath(gB, true)}" fill="#4cc25a" fill-opacity=".46"/><path d="${toPath(bB, true)}" fill="#4a7fe0" fill-opacity=".48"/><path d="${toPath(yB, false)}" fill="none" stroke="#fff" stroke-width="1.25" stroke-opacity=".92"/>`
+        ? `<path d="${histPath(yB, true)}" fill="#cfcfcf" fill-opacity=".42"/><path d="${histPath(yB, false)}" fill="none" stroke="#fff" stroke-width="1.3"/>`
+        : `<path d="${histPath(rB, true)}" fill="#e0453a" fill-opacity=".5"/><path d="${histPath(gB, true)}" fill="#4cc25a" fill-opacity=".46"/><path d="${histPath(bB, true)}" fill="#4a7fe0" fill-opacity=".48"/><path d="${histPath(yB, false)}" fill="none" stroke="#fff" stroke-width="1.25" stroke-opacity=".92"/>`
     }
   </svg>${clipDots}</div>`;
+}
+
+/** Stacked individual Y / R / G / B histogram lanes for the expanded histogram overlay. */
+export function histChannelsSvg(p: Photo, rw: number, laneH: number): string {
+  const { mono, rB, gB, bB, yB, clipR, clipG, clipB } = computeHistData(p);
+  if (mono) return histSvg(p, rw, laneH * 2 + 10);
+  const lanes: readonly {
+    label: string;
+    bins: number[];
+    fill: string;
+    stroke: string;
+    clip: boolean;
+  }[] = [
+    { label: 'Y', bins: yB, fill: '#d8d8d8', stroke: '#ffffff', clip: clipR && clipG && clipB },
+    { label: 'R', bins: rB, fill: '#e0453a', stroke: '#ff6b61', clip: clipR },
+    { label: 'G', bins: gB, fill: '#4cc25a', stroke: '#6ee07c', clip: clipG },
+    { label: 'B', bins: bB, fill: '#4a7fe0', stroke: '#78aaff', clip: clipB },
+  ];
+  return `<div class="hist-lanes" style="display:flex;flex-direction:column;gap:4px">${lanes
+    .map(
+      (
+        ch,
+      ) => `<div class="histbox" style="position:relative;width:${rw}px;height:${laneH}px;box-sizing:border-box">
+        <svg width="${rw}" height="${laneH}" viewBox="0 0 330 104" preserveAspectRatio="none" role="img" aria-label="${ch.label} channel histogram">
+          <rect width="330" height="104" fill="#111"/>
+          <path d="M82 0V104M165 0V104M247 0V104" stroke="rgba(255,255,255,.12)"/>
+          <path d="${histPath(ch.bins, true)}" fill="${ch.fill}" fill-opacity=".48"/>
+          <path d="${histPath(ch.bins, false)}" fill="none" stroke="${ch.stroke}" stroke-width="1.6" stroke-opacity=".95"/>
+        </svg>
+        <span class="hist-ch-tag" style="color:${ch.stroke}">${ch.label}</span>
+        ${ch.clip ? `<span class="hist-ch-clip" style="background:${ch.stroke}"></span>` : ''}
+      </div>`,
+    )
+    .join('')}</div>`;
 }

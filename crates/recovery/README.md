@@ -117,6 +117,14 @@ the stock NOR reader and its locks/controller initialization. Program and erase
 paths retain their stock code. This design recovers executable modifications;
 it depends on the installed demand resources matching the selected firmware.
 
+The X-Processor Pro `sd-boot-v1-startup` command uses the recipe's initial
+DDR header by default. Use
+`fujimod-sd-card sd-boot-v1-startup FIRMWARE DAT NEW_DIRECTORY --dram-header alternate`
+to explicitly select the alternate header from an update with a checked
+dual-header copy helper. The packager validates both headers and checks the
+initial header against the recipe before selecting the alternate for
+`ffsys.bin`. This option changes only offline construction of that file.
+
 No runtime ROM file I/O, custom SD/FAT implementation, appended update namespace,
 or second source mirror is installed. The stock boot ROM loads the resident
 image before entry. Both families use rooted section tables and checked source
@@ -365,6 +373,17 @@ transfer sizes, and CRC32.
 `cargo run -p fujimod-recovery --example locate_rom_sd -- exr UPDATE.DAT`
 emits freshly located startup plans and header facts from the supplied update.
 Use `exrpro` or `xpp` for the other processor families.
+For a type-5 X-Processor Pro update with more than one device payload, pass
+`--device-selector N` after the update path. The locator reports the selected
+payload's offset and size in the original DAT. The startup plan and header
+source offsets are relative to that payload.
+
+`fujimod-sd-card sd-boot-v1-startup FIRMWARE UPDATE.DAT NEW_DIRECTORY --device-selector N`
+builds SD startup files from a selected type-5 XPP payload. The command
+checks the full official update against the catalog, then constructs the SD
+startup from that payload alone. It writes only `ffsys.bin` and
+`ffboot.bin`. Payload selection does not establish on-camera or updater
+compatibility.
 
 ## Green LED card
 

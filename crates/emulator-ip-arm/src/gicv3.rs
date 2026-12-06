@@ -384,6 +384,20 @@ impl Gic {
         }
         Ok(())
     }
+    /// Latch an edge on SPI `id`: it pends whatever the line's configuration
+    /// and stays pending until acknowledged, even while the line is disabled.
+    pub fn pulse_spi(&mut self, id: usize) -> Result<(), String> {
+        if !(32..self.state.shared.len()).contains(&id) {
+            return Err("GICv3 SPI out of range".into());
+        }
+        let line = &mut self.state.shared[id];
+        let was_latched = line.latched;
+        line.latched = true;
+        if !was_latched && line.enabled && !line.active {
+            self.refresh();
+        }
+        Ok(())
+    }
     pub fn set_ppi(&mut self, core: usize, id: usize, high: bool) -> Result<(), String> {
         self.core(core)?;
         if !(16..32).contains(&id) {
@@ -958,6 +972,9 @@ impl fujimod_emulator_devices::gic::InterruptController for Gic {
     fn set_spi(&mut self, id: usize, high: bool) -> Result<(), String> {
         Gic::set_spi(self, id, high)
     }
+    fn pulse_spi(&mut self, id: usize) -> Result<(), String> {
+        Gic::pulse_spi(self, id)
+    }
     fn set_ppi(&mut self, core: usize, id: usize, high: bool) -> Result<(), String> {
         Gic::set_ppi(self, core, id, high)
     }
@@ -1127,6 +1144,43 @@ mod tests {
                 g.system(0, 0xc661, Some(id as u64)).unwrap();
             }
         }
+    }
+    #[test]
+    fn a_pulse_pends_a_level_or_edge_line_until_acknowledged() {
+        let mut g = enabled(vec![0]);
+        for (id, edge) in [(40, true), (41, false)] {
+            spi(&mut g, id, true, 0x80, 0);
+            if edge {
+                let word = 0xc00 + (id / 16) * 4;
+                let old = g.distributor(word as u64, 4, None).unwrap();
+                g.distributor(word as u64, 4, Some(old | 2 << ((id % 16) * 2)))
+                    .unwrap();
+            }
+            assert_eq!(g.pins(0).unwrap(), (false, false));
+            fujimod_emulator_devices::gic::InterruptController::pulse_spi(&mut g, id).unwrap();
+            assert_eq!(g.pins(0).unwrap(), (true, false), "line {id}");
+            assert_eq!(
+                fujimod_emulator_devices::gic::InterruptController::eligible(&g, 0).unwrap(),
+                Some(id)
+            );
+            assert_eq!(g.system(0, 0xc660, None).unwrap(), id as u64);
+            g.system(0, 0xc661, Some(id as u64)).unwrap();
+            assert_eq!(g.pins(0).unwrap(), (false, false), "line {id}");
+        }
+        assert!(fujimod_emulator_devices::gic::InterruptController::pulse_spi(&mut g, 31).is_err());
+        assert!(
+            fujimod_emulator_devices::gic::InterruptController::pulse_spi(&mut g, 512).is_err()
+        );
+    }
+    #[test]
+    fn a_pulse_on_a_disabled_line_waits_for_the_enable() {
+        let mut g = enabled(vec![0]);
+        spi(&mut g, 42, true, 0x80, 0);
+        g.distributor(0x184, 4, Some(1 << 10)).unwrap();
+        fujimod_emulator_devices::gic::InterruptController::pulse_spi(&mut g, 42).unwrap();
+        assert_eq!(g.pins(0).unwrap(), (false, false));
+        g.distributor(0x104, 4, Some(1 << 10)).unwrap();
+        assert_eq!(g.pins(0).unwrap(), (true, false));
     }
     #[test]
     fn routed_level_irq_acknowledgment_and_inspection_are_independent() {

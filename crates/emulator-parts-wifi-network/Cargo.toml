@@ -1,0 +1,22 @@
+[package]
+name = "fujimod-emulator-parts-wifi-network"
+description = "Virtual Wi-Fi network peers: access points with IPv4 services and a phone station"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+fujimod-emulator-devices.workspace = true
+serde_json = "1"
+serde = { version = "1", features = ["derive", "rc"] }
+smoltcp.workspace = true
+fujimod-workspace-hack.workspace = true
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"

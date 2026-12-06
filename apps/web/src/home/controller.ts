@@ -1,4 +1,4 @@
-import { catalog as reference, initialize as initializeSdk } from 'fujimod';
+import { catalog as reference, initialize as initializeSdk, type PhysicalControls } from 'fujimod';
 import { panelBootCombos } from '../cameras/boot-options';
 import { reconcile } from 'solid-js';
 import { startSession } from '@fujimod/emulator-ui/session/controller';
@@ -39,6 +39,7 @@ const adapters = import.meta.glob<{
   preview?: string;
   previewCredit?: PreviewCredit;
   sdCardBoot?: boolean;
+  physicalControls?: PhysicalControls;
 }>('../../devices/*/index.ts');
 export function startHome(
   state: HomeState,
@@ -383,9 +384,10 @@ export function startHome(
       }
       await initializeSdk();
       if (current !== generation) return;
-      const controls = reference
-        .selections()
-        .find((selection) => selection.firmware.id === entry.id)?.physical_controls;
+      const controls =
+        ('physicalControls' in device ? device.physicalControls : undefined) ??
+        reference.selections().find((selection) => selection.firmware.id === entry.id)
+          ?.physical_controls;
       if (!controls) throw new Error(`No physical controls for ${entry.id}`);
       const panelLayout = {
         ...layout!,

@@ -5,6 +5,9 @@ import { expect, test } from 'vite-plus/test';
 import { PlaybackDemo } from './PlaybackDemo';
 import { PlaybackEngine } from './engine';
 
+/** The engine mounts its first screen once the page has settled. */
+const settled = () => new Promise<void>((done) => queueMicrotask(done));
+
 test('PlaybackEngine keeps fullscreen and library order aligned in BOTTOM and TOP modes', () => {
   const engine = new PlaybackEngine(96);
   expect(engine.M.length).toBe(4);
@@ -22,23 +25,110 @@ test('PlaybackEngine keeps fullscreen and library order aligned in BOTTOM and TO
   expect(topGrid).toEqual([...bottomGrid].reverse());
 });
 
-test('PlaybackDemo mounts, drives controls, updates fixed hint slots, and disposes cleanly', () => {
+test('PlaybackEngine burst boundaries, zoom ladder, and consistent MENU/OK actions', () => {
+  const engine = new PlaybackEngine(96);
+  // Step onto the 5-frame otter burst
+  engine.press('right');
+  expect(engine.st.inGroup).toBeNull();
+  expect(engine.st.photo?.group).toBeTruthy();
+
+  // MENU/OK on collapsed burst raises THIS FRAME (never burst grid)
+  engine.press('ok');
+  expect(engine.st.view).toBe('qpage');
+  engine.press('back');
+  expect(engine.st.view).toBe('single');
+
+  // ▲ opens burst strip; ◀ at frame 0 stops at edge instead of wrapping
+  engine.press('up');
+  expect(engine.st.inGroup).toBeTruthy();
+  const firstNo = engine.st.photo?.no;
+  engine.press('left');
+  expect(engine.st.photo?.no).toBe(firstNo);
+
+  // MENU/OK inside burst also opens Actions (qpage), never jumps to Settings Menu
+  engine.press('ok');
+  expect(engine.st.view).toBe('qpage');
+  engine.press('back');
+  expect(engine.st.view).toBe('single');
+  expect(engine.st.inGroup).toBeTruthy();
+
+  // ▲ again expands strip into Burst Grid; DISP/BACK returns to strip, then exits burst
+  engine.press('up');
+  expect(engine.st.view).toBe('stack');
+  engine.press('back');
+  expect(engine.st.view).toBe('single');
+  expect(engine.st.inGroup).toBeTruthy();
+  engine.press('back');
+  expect(engine.st.view).toBe('single');
+  expect(engine.st.inGroup).toBeNull();
+  expect(engine.st.disp).toBe(0);
+
+  // REAR left ladder: inside burst -> Burst Grid -> Library
+  engine.press('up');
+  expect(engine.st.inGroup).toBeTruthy();
+  engine.press('rl');
+  expect(engine.st.view).toBe('stack');
+  engine.press('rl');
+  expect(engine.st.view).toBe('lib');
+});
+
+test('PlaybackEngine down toggles overlaid histogram on stills, up starts and down stops movies', () => {
+  const engine = new PlaybackEngine(96);
+  // Starts on normal still photo 100-0378
+  expect(engine.st.photo?.type).toBe('still');
+  expect(engine.st.histOverlay).toBe(false);
+  expect(engine.currentHints().ud).toBe('▼ Histogram');
+
+  // Down toggles overlaid histogram on, supports expanding to individual Y/R/G/B curves, down again toggles off
+  engine.press('down');
+  expect(engine.st.histOverlay).toBe(true);
+  expect(engine.currentHints().ud).toBe('▼ Hide hist');
+  const screen = document.createElement('div');
+  engine.mount(screen);
+  expect(screen.innerHTML).toContain('RGB HISTOGRAM');
+  engine.setOption('histOverlayMode', 'channels');
+  expect(screen.innerHTML).toContain('Y / R / G / B HISTOGRAM');
+  expect(screen.innerHTML).toContain('hist-lanes');
+  engine.unmount();
+  engine.press('down');
+  expect(engine.st.histOverlay).toBe(false);
+
+  // Navigate to the movie clip
+  const movie = engine.photos.find((p) => p.type === 'movie');
+  expect(movie).toBeTruthy();
+  engine.st.photo = movie ?? null;
+  engine.st.movie.t = 10;
+  expect(engine.st.movie.playing).toBe(false);
+  expect(engine.currentHints().ud).toBe('▲ Play');
+
+  // Up starts movie; Down stops movie and resets time to 0
+  engine.press('up');
+  expect(engine.st.movie.playing).toBe(true);
+  expect(engine.currentHints().ud).toBe('▼ Stop');
+  engine.press('down');
+  expect(engine.st.movie.playing).toBe(false);
+  expect(engine.st.movie.t).toBe(0);
+  expect(engine.currentHints().ud).toBe('▲ Play');
+});
+
+test('PlaybackDemo mounts, drives controls, updates fixed hint slots, and disposes cleanly', async () => {
   const host = document.createElement('div');
   document.body.append(host);
   const dispose = render(() => <PlaybackDemo />, host);
   flush();
+  await settled();
 
   try {
     expect(host.querySelector('h1')?.textContent).toBe('Fujimod Playback Demo');
     expect(host.querySelectorAll('.pb-hint .hs').length).toBe(12);
-    expect(host.querySelector('.pb-screen')?.textContent).toContain('100-0409');
+    expect(host.querySelector('.pb-screen')?.textContent).toContain('100-0378');
 
     // Open library with rear dial left button
-    const rlButton = host.querySelector<HTMLButtonElement>('button[data-k="rl"]');
+    const rlButton = host.querySelector<HTMLButtonElement>('.camera-back button[data-key="rl"]');
     expect(rlButton).toBeTruthy();
     rlButton?.click();
     flush();
-    expect(host.querySelector('.pb-screen .tbar')).toBeTruthy();
+    expect(host.querySelector('.pb-screen .k-tabs')).toBeTruthy();
     expect(host.querySelector('.pb-hint [data-h="rd"] span')?.textContent).toBe('Grid size');
 
     // Switch layout to Filmstrip -> auto-hide switch disables
@@ -55,4 +145,472 @@ test('PlaybackDemo mounts, drives controls, updates fixed hint slots, and dispos
     host.remove();
   }
   expect(host.childNodes.length).toBe(0);
+});
+
+test('Q opens the editor on THIS FRAME in the editor’s own theme; PLAY keeps its versions', async () => {
+  const host = document.createElement('div');
+  document.body.append(host);
+  const dispose = render(() => <PlaybackDemo />, host);
+  flush();
+  await settled();
+  const press = (k: string) => {
+    // AF-L and the front dial have no key on the back; the legend reaches them
+    const sel =
+      k === 'afl' || k === 'fd'
+        ? `.pb-hint button[data-h="${k}"]`
+        : `.camera-back button[data-key="${k}"]`;
+    host.querySelector<HTMLButtonElement>(sel)?.click();
+    flush();
+  };
+  const editorText = () => host.querySelector('.pb-editor-host')?.textContent ?? '';
+  const frameRow = () => host.querySelector('[data-anchor="raw-frame"]')?.textContent ?? '';
+
+  try {
+    // Q on 100-0378 opens the editor on THIS FRAME, in BLACK beside playback's BLACK
+    press('q');
+    const edHost = host.querySelector('.pb-editor-host');
+    expect(edHost?.className).not.toContain('k-theme-playback');
+    expect(edHost?.querySelector('.k-theme-black')).toBeTruthy();
+    expect(host.querySelector('.pb-screen')?.className).toContain('k-theme-playback-black');
+    expect(frameRow()).toContain('100-0378 · AS SHOT');
+    for (const row of [
+      'THIS FRAME AND VARIANTS',
+      '+ NEW VARIANT',
+      'REVERT TO AS SHOT',
+      'CROP',
+      'CUSTOM SETTINGS',
+    ])
+      expect(editorText()).toContain(row);
+    expect(editorText()).not.toContain('RAW CONVERSION');
+    expect(editorText()).not.toContain('RAW VARIANTS');
+    expect(host.querySelector('.pb-ed-verbar')).toBeNull();
+    expect(host.querySelector('[data-anchor="setting-exposure"]')).toBeTruthy();
+
+    // The GLASS style draws the editor in GLASS too
+    const glassBtn = [...host.querySelectorAll<HTMLButtonElement>('.pb-opts button')].find(
+      (b) => b.textContent === 'GLASS',
+    );
+    glassBtn?.click();
+    flush();
+    expect(host.querySelector('.pb-editor-host .k-theme-glass')).toBeTruthy();
+
+    // Q and AF-L compare A | B; the editor stays open
+    expect(host.querySelector('.pb-hint [data-h="q"] span')?.textContent).toBe('A|B compare');
+    press('q');
+    expect(host.querySelector('.pb-editor-host')).toBeTruthy();
+    expect(host.querySelector('.pb-hint [data-h="q"] span')?.textContent).toBe('Exit A|B');
+    press('q');
+    press('afl');
+    expect(host.querySelector('.pb-hint [data-h="afl"] span')?.textContent).toBe('Exit A|B');
+    press('afl');
+
+    // AE-L peeks full-screen photo; BACK restores panel
+    press('ael');
+    expect(host.querySelector('.pb-hint [data-h="ael"] span')?.textContent).toBe('Show panel');
+    press('back');
+    expect(host.querySelector('.pb-hint [data-h="ael"] span')?.textContent).toBe('Peek photo');
+
+    // The front dial steps through the sections: CROP, then CUSTOM SETTINGS with C1 to C7
+    press('fd');
+    press('fd');
+    for (const slot of ['C1', 'C2', 'C3', 'C4', 'C5', 'C6', 'C7'])
+      expect(editorText()).toContain(slot);
+    expect(editorText()).toContain('SAVE TO C…');
+    expect(editorText()).toContain('COPY FROM FRAME…');
+
+    // A new film starts version 1; + NEW starts version 2 from it
+    press('fd'); // FILM SIMULATION
+    press('right'); // Classic Chrome -> Pro Neg Hi
+    expect(frameRow()).toContain('100-0378 · 1 PNH');
+    host.querySelector<HTMLElement>('[data-anchor="raw-new"]')?.click();
+    flush();
+    expect(frameRow()).toContain('100-0378 · 2 PNH');
+
+    // PLAY leaves with no question and keeps the versions
+    press('play');
+    expect(host.querySelector('.pb-editor-host')).toBeNull();
+    expect(host.querySelector('.pb-screen')?.textContent).toContain('EDIT · 2');
+    expect(host.querySelector('.pb-screen')?.textContent).toContain('2 PNH');
+    press('q');
+    expect(frameRow()).toContain('100-0378 · 2 PNH');
+    press('play');
+
+    // Promote to gallery: editing an unedited still stacks [AS SHOT, version] as EDIT · 2
+    const promoteBtn = [...host.querySelectorAll<HTMLButtonElement>('.pb-opts button')].find(
+      (b) => b.textContent === 'Promote to gallery',
+    );
+    expect(promoteBtn).toBeTruthy();
+    promoteBtn?.click();
+    flush();
+    press('left');
+    press('q');
+    press('fd');
+    press('fd');
+    press('fd');
+    press('right');
+    press('play');
+    expect(host.querySelector('.pb-screen')?.textContent).toContain('EDIT · 2');
+  } finally {
+    dispose();
+    host.remove();
+  }
+});
+
+test('Promote to gallery never orphans a standalone photo when forking a 2nd look on a promoted burst edit', () => {
+  const engine = new PlaybackEngine(96);
+  engine.setOption('groupEditMode', 'promote');
+  // Step onto the 5-frame otter burst
+  engine.press('right');
+  const burst = engine.st.photo?.group;
+  expect(burst?.kind).toBe('burst');
+  const burstFrame = engine.st.photo!;
+  const navBefore = engine.navList().length;
+  const burstCountBefore = burst!.frames.length;
+
+  // 1st edit on burst frame -> promotes 1 standalone photo beside untouched burst (+1 nav item)
+  const v0 = {
+    id: 'as-shot',
+    label: 'ORIG',
+    filmId: 'classic-chrome',
+    film: {} as never,
+    recipeName: 'KODACHROME 64',
+    slot: 'C3',
+    recipe: { shiftR: 0, shiftB: 0 },
+    filmOnly: false,
+  };
+  const v1 = { ...v0, id: 'edit-1', label: '1 PNH', filmId: 'pro-neg-hi' };
+  const promoted1 = engine.applyPhotoVersion(burstFrame, {
+    versions: [v0, v1],
+    activeVersion: 1,
+    recipeName: 'Kodachrome 64',
+    film: 'CLASSIC CHROME',
+    slot: 'C3',
+    summary: {},
+  });
+  expect(promoted1).toBeTruthy();
+  expect(promoted1?.group).toBeNull();
+  expect(burst!.frames.length).toBe(burstCountBefore);
+  expect(engine.navList().length).toBe(navBefore + 1);
+
+  // 2nd look forked from the promoted photo -> upgrades promoted1 into EDIT · 2 stack (still +1 nav item, ZERO orphans, burst untouched!)
+  const v2 = { ...v0, id: 'edit-2', label: '2 ACROS', filmId: 'acros' };
+  const promoted2 = engine.applyPhotoVersion(promoted1, {
+    versions: [v0, v1, v2],
+    activeVersion: 2,
+    recipeName: 'Tri-X 400',
+    film: 'ACROS',
+    slot: 'C1',
+    summary: {},
+  });
+  expect(promoted2?.group?.kind).toBe('edit');
+  expect(promoted2?.group?.frames.length).toBe(2);
+  expect(promoted1?.group).toBe(promoted2?.group);
+  expect(burst!.frames.length).toBe(burstCountBefore);
+  expect(engine.navList().length).toBe(navBefore + 1);
+});
+
+test('Add to group (ingroup) mode creates EDIT stack on standalone still, appends inside burst, and supports GO TO ORIGINAL', () => {
+  const engine = new PlaybackEngine(96);
+  engine.setOption('groupEditMode', 'ingroup');
+  const v0 = {
+    id: 'as-shot',
+    label: 'ORIG',
+    filmId: 'classic-chrome',
+    film: {} as never,
+    recipeName: 'KODACHROME 64',
+    slot: 'C3',
+    recipe: { shiftR: 0, shiftB: 0 },
+    filmOnly: false,
+  };
+  const v1 = { ...v0, id: 'edit-1', label: '1 PNH', filmId: 'pro-neg-hi' };
+  const v2 = { ...v0, id: 'edit-2', label: '2 ACROS', filmId: 'acros' };
+
+  // 1) Standalone still -> creates 2-frame EDIT group with latest look picked & set as key
+  const standalone = engine.st.photo!;
+  expect(standalone.group).toBeNull();
+  const navBeforeStandalone = engine.navList().length;
+  const sEdit1 = engine.applyPhotoVersion(standalone, {
+    versions: [v0, v1],
+    activeVersion: 1,
+    recipeName: 'Kodachrome 64',
+    film: 'CLASSIC CHROME',
+    slot: 'C3',
+    summary: {},
+  });
+  expect(sEdit1?.group?.kind).toBe('edit');
+  expect(sEdit1?.group?.frames.length).toBe(2);
+  expect(sEdit1?.picked).toBe(true);
+  expect(sEdit1?.group?.key).toBe(sEdit1);
+  expect(engine.navList().length).toBe(navBeforeStandalone);
+
+  // Fork 2nd look on that EDIT group -> 3 frames, latest look becomes key
+  const sEdit2 = engine.applyPhotoVersion(sEdit1, {
+    versions: [v0, v1, v2],
+    activeVersion: 2,
+    recipeName: 'Tri-X 400',
+    film: 'ACROS',
+    slot: 'C1',
+    summary: {},
+  });
+  expect(sEdit2?.group).toBe(sEdit1?.group);
+  expect(sEdit2?.group?.frames.length).toBe(3);
+  expect(sEdit2?.group?.key).toBe(sEdit2);
+
+  // 2) Already-grouped burst -> adds edited version directly into that same burst (N -> N+1 -> N+2)
+  engine.press('right');
+  const burst = engine.st.photo?.group;
+  expect(burst?.kind).toBe('burst');
+  const burstFrame = engine.st.photo!;
+  const burstCountBefore = burst!.frames.length;
+  const navBeforeBurst = engine.navList().length;
+
+  const bEdit1 = engine.applyPhotoVersion(burstFrame, {
+    versions: [v0, v1],
+    activeVersion: 1,
+    recipeName: 'Kodachrome 64',
+    film: 'CLASSIC CHROME',
+    slot: 'C3',
+    summary: {},
+  });
+  expect(bEdit1?.group).toBe(burst);
+  expect(burst!.frames.length).toBe(burstCountBefore + 1);
+  expect(bEdit1?.picked).toBe(true);
+  expect(burst!.key).toBe(bEdit1);
+  expect(engine.navList().length).toBe(navBeforeBurst);
+
+  // Fork 2nd look -> adds into same burst (N+2); re-editing same look updates in place (stays N+2)
+  const bEdit2 = engine.applyPhotoVersion(bEdit1, {
+    versions: [v0, v1, v2],
+    activeVersion: 2,
+    recipeName: 'Tri-X 400',
+    film: 'ACROS',
+    slot: 'C1',
+    summary: {},
+  });
+  expect(bEdit2?.group).toBe(burst);
+  expect(burst!.frames.length).toBe(burstCountBefore + 2);
+  expect(burst!.key).toBe(bEdit2);
+
+  engine.applyPhotoVersion(bEdit2, {
+    versions: [v0, v1, v2],
+    activeVersion: 2,
+    recipeName: 'Tri-X 400',
+    film: 'ACROS',
+    slot: 'C1',
+    summary: {},
+  });
+  expect(burst!.frames.length).toBe(burstCountBefore + 2);
+
+  // 3) MENU/OK on the edited burst cover raises THIS FRAME; the front dial
+  // turns it to the group, whose GO TO ORIGINAL jumps straight to burstFrame
+  engine.press('ok');
+  expect(engine.st.view).toBe('qpage');
+  engine.press('fr');
+  expect(engine.st.view).toBe('actions');
+  // Navigate down to GO TO ORIGINAL (RATING=0, PROTECT=1, EDIT=2, GO TO ORIGINAL=3)
+  engine.press('down');
+  engine.press('down');
+  engine.press('down');
+  engine.press('ok');
+  expect(engine.st.view).toBe('single');
+  expect(engine.st.photo).toBe(burstFrame);
+  expect(engine.st.inGroup).toBe(burst);
+});
+
+test('Erasing an edited copy prunes its look without touching RAW; erasing original JPEG+RAW keeps edits as plain JPEGs', () => {
+  let editorOpened = false;
+  const engine = new PlaybackEngine(96, undefined, {
+    onOpenEditor: () => {
+      editorOpened = true;
+    },
+  });
+  expect(engine.OPT.groupEditMode).toBe('ingroup');
+  const orig = engine.st.photo!;
+  expect(orig.raw).toBe(true);
+  expect(orig.jpeg).toBe(true);
+
+  const v0 = {
+    id: 'as-shot',
+    label: 'ORIG',
+    filmId: 'classic-chrome',
+    film: {} as never,
+    recipeName: 'KODACHROME 64',
+    slot: 'C3',
+    recipe: { shiftR: 0, shiftB: 0 },
+    filmOnly: false,
+  };
+  const v1 = { ...v0, id: 'edit-1', label: '1 CC', filmId: 'classic-chrome' };
+  const v2 = { ...v0, id: 'edit-2', label: '2 ACROS', filmId: 'acros' };
+
+  const edit1 = engine.applyPhotoVersion(orig, {
+    versions: [v0, v1],
+    activeVersion: 1,
+    dataUrl: 'data:image/jpeg;base64,edit1',
+    recipeName: 'Kodachrome 64',
+    film: 'CLASSIC CHROME',
+    slot: 'C3',
+    summary: {},
+  });
+  const edit2 = engine.applyPhotoVersion(edit1, {
+    versions: [v0, v1, v2],
+    activeVersion: 2,
+    dataUrl: 'data:image/jpeg;base64,edit2',
+    recipeName: 'Tri-X 400',
+    film: 'ACROS',
+    slot: 'C1',
+    summary: {},
+  });
+  expect(edit1?.raw).toBe(false);
+  expect(edit2?.raw).toBe(false);
+  expect(orig.versions?.length).toBe(3);
+
+  // 1) Erasing edit1 deletes only its JPEG and prunes edit-1 from orig & edit2 without touching orig.raw
+  // (Erase dialog defaults focus to CANCEL at bottom; step up to row 0 = ERASE THIS FRAME)
+  engine.st.inGroup = orig.group;
+  engine.st.photo = edit1;
+  engine.press('eraseLong');
+  expect(engine.st.view).toBe('erase');
+  for (let i = 0; i < 5; i++) engine.press('up');
+  engine.press('ok'); // ERASE THIS FRAME
+  expect(edit1?.erased).toBe(true);
+  expect(orig.erased).toBe(false);
+  expect(orig.raw).toBe(true);
+  expect(orig.versions?.map((v) => v.id)).toEqual(['as-shot', 'edit-2']);
+  expect(edit2?.versions?.map((v) => v.id)).toEqual(['as-shot', 'edit-2']);
+  expect(edit2?.activeVersion).toBe(1);
+
+  // 2) ERASE JPEG ONLY on orig keeps RAW so edit2 remains linked and editable
+  engine.st.photo = orig;
+  engine.press('eraseLong');
+  for (let i = 0; i < 6; i++) engine.press('up');
+  engine.press('down'); // row 1 = ERASE JPEG ONLY
+  engine.press('ok');
+  expect(orig.erased).toBe(false);
+  expect(orig.jpeg).toBe(false);
+  expect(orig.raw).toBe(true);
+  expect(edit2?.sourcePhotoNo).toBe(orig.no);
+
+  // 3) Erasing orig (RAW) detaches surviving edit2 into a standalone rendered JPEG (no RAW link)
+  engine.st.photo = orig;
+  engine.press('eraseLong');
+  for (let i = 0; i < 6; i++) engine.press('up');
+  engine.press('ok'); // row 0 = ERASE THIS FRAME (RAW)
+  expect(orig.erased).toBe(true);
+  expect(edit2?.erased).toBe(false);
+  expect(edit2?.jpeg).toBe(true);
+  expect(edit2?.raw).toBe(false);
+  expect(edit2?.developedUrl).toBe('data:image/jpeg;base64,edit2');
+  expect(edit2?.versionLabel).toBe('2 ACROS');
+  expect(edit2?.sourcePhotoNo).toBeUndefined();
+  expect(edit2?.versions).toBeUndefined();
+
+  // Pressing Q on the surviving JPEG-only edit does not open RAW editor
+  engine.st.photo = edit2!;
+  engine.press('q');
+  expect(editorOpened).toBe(false);
+});
+
+test('Clickable hint bar and guided tour drive controls, pulse buttons, and track progress', async () => {
+  const host = document.createElement('div');
+  document.body.append(host);
+  const dispose = render(() => <PlaybackDemo />, host);
+  flush();
+  await settled();
+
+  try {
+    expect(host.querySelector('.pb-tour-toggle')?.textContent).toContain('0/10');
+    expect(host.querySelector('.pb-tour-bar')).toBeTruthy();
+    // Opening on single photo 100-0378: step 1 highlights ▶ to reach the otter burst
+    expect(host.querySelectorAll('.camera-back .tour-target').length).toBe(1);
+    expect(host.querySelector('.camera-back button[data-key="right"]')?.className).toContain(
+      'tour-target',
+    );
+
+    // Step right via hint bar onto the otter burst -> highlight shifts to ▲
+    const lrHint = host.querySelector<HTMLButtonElement>('.pb-hint button[data-h="lr"]');
+    lrHint?.click();
+    flush();
+    expect(host.querySelector('.camera-back button[data-key="up"]')?.className).toContain(
+      'tour-target',
+    );
+
+    // Clicking ▲ ▼ hint opens the burst strip, pulses the up button, updates prompt, and checks off step 1
+    const udHint = host.querySelector<HTMLButtonElement>('.pb-hint button[data-h="ud"]');
+    expect(udHint?.disabled).toBe(false);
+    udHint?.click();
+    flush();
+    expect(host.querySelector('.pb-screen .strip')?.textContent).toContain('AF-L COMPARE');
+    expect(host.querySelector('.camera-back button[data-key="up"]')?.className).toContain(
+      'is-pulsed',
+    );
+    expect(host.querySelector('.pb-tour-prompt')?.textContent).toContain('Strip open');
+    expect(host.querySelector('.camera-back button[data-key="right"]')?.className).toContain(
+      'tour-target',
+    );
+    expect(host.querySelector('.pb-tour-toggle')?.textContent).toContain('1/10');
+
+    // Clicking AF-L hint opens Compare and advances tour progress to 2/10
+    const aflHint = host.querySelector<HTMLButtonElement>('.pb-hint button[data-h="afl"]');
+    aflHint?.click();
+    flush();
+    expect(host.querySelector('.pb-screen')?.textContent).toContain('COMPARE');
+    expect(host.querySelector('.pb-tour-toggle')?.textContent).toContain('2/10');
+    expect(host.querySelector('.pb-tour-title')?.textContent).toBe('Side-by-side compare');
+
+    // First soft-reject shows one-time contextual toast
+    const eraseBtn = host.querySelector<HTMLButtonElement>('.camera-back button[data-key="erase"]');
+    eraseBtn?.click();
+    flush();
+    expect(host.querySelector('.pb-screen .toast')?.textContent).toContain('SOFT-REJECTED');
+    expect(host.querySelector('.pb-tour-toggle')?.textContent).toContain('3/10');
+    expect(host.querySelector('.pb-tour-title')?.textContent).toBe('Safe soft-rejects');
+
+    // Dismissing the tour collapses the bar while keeping header toggle
+    const closeBtn = host.querySelector<HTMLButtonElement>(
+      'button[aria-label="Close guided tour"]',
+    );
+    closeBtn?.click();
+    flush();
+    expect(host.querySelector('.pb-tour-bar')).toBeNull();
+    expect(host.querySelector('.pb-tour-toggle')?.getAttribute('aria-expanded')).toBe('false');
+  } finally {
+    dispose();
+    host.remove();
+  }
+});
+
+test('Guided tour moves on to the next unfinished step after leaving a finished one', async () => {
+  const host = document.createElement('div');
+  document.body.append(host);
+  const dispose = render(() => <PlaybackDemo />, host);
+  flush();
+  await settled();
+  const press = (k: string) => {
+    host.querySelector<HTMLButtonElement>(`.camera-back button[data-key="${k}"]`)?.click();
+    flush();
+  };
+  const title = () => host.querySelector('.pb-tour-title')?.textContent;
+
+  try {
+    expect(title()).toBe('Grouped bursts');
+    press('right');
+    press('up');
+    // Step 1 is done; the bar stays while the strip is open
+    expect(title()).toBe('Grouped bursts');
+    expect(host.querySelector('.pb-tour-prompt')?.textContent).toContain('Strip open');
+    press('down');
+    // Closing the strip leaves step 1, so the bar shows step 2 and its target
+    expect(title()).toBe('Side-by-side compare');
+    // Step 2's target is the AF-L key on the back
+    expect(host.querySelector('.camera-back .tour-target')?.getAttribute('data-key')).toBe('afl');
+    // Entering the Library out of order shows that step, not the stale step 2 prompt
+    press('rl');
+    expect(title()).toBe('Library & Calendar');
+    expect(host.querySelector('.camera-back button[data-key="up"]')?.className).not.toContain(
+      'tour-target',
+    );
+  } finally {
+    dispose();
+    host.remove();
+  }
 });

@@ -335,7 +335,8 @@ impl Board {
                 let node = session
                     .node("xp4-adc")
                     .or_else(|_| session.node("xpp-adc"))
-                    .map_err(|_| "XP4 ADC inputs are not wired")?;
+                    .or_else(|_| session.node("adc"))
+                    .map_err(|_| "application ADC inputs are not wired")?;
                 session
                     .board
                     .edit_capability::<dyn AnalogInputs, _>(node, |adc| {
@@ -936,8 +937,8 @@ fn install_card_files(
         .as_array_mut()
         .into_iter()
         .flatten()
-        .find(|node| node["kind"] == "sd")
-        .ok_or("X-Processor Pro startup has no modeled SD card host")?;
+        .find(|node| node["name"] == "sd" && node["model"]["kind"] == "sd")
+        .ok_or("X-Processor Pro startup has no modeled primary SD card host")?;
     let mut entries = BTreeMap::new();
     for (index, (name, bytes)) in files.into_iter().enumerate() {
         let key = format!("startup-sd-file-{index}");
@@ -946,7 +947,7 @@ fn install_card_files(
         }
         entries.insert(name, key);
     }
-    host["files"] = json!(entries);
+    host["model"]["files"] = json!(entries);
     Ok(())
 }
 
@@ -981,6 +982,55 @@ mod tests {
             ..Default::default()
         };
         assert!(second_slot(&mut hosts(), "xt3", &protected).is_err());
+    }
+
+    #[test]
+    fn xpp_startup_card_files_target_the_primary_host() {
+        let mut devices = json!({"nodes": [
+            {"name": "sd-2", "model": {"kind": "sd", "files": {"SECOND.BIN": "secondary"}}},
+            {"name": "sd", "model": {"kind": "sd", "files": {}}},
+        ]});
+        let mut assets = BTreeMap::from([("secondary".into(), vec![2])]);
+
+        install_card_files(
+            &mut devices,
+            &mut assets,
+            vec![("FIRST.BIN".into(), vec![1])],
+        )
+        .unwrap();
+
+        assert_eq!(
+            devices["nodes"],
+            json!([
+                {"name": "sd-2", "model": {"kind": "sd", "files": {"SECOND.BIN": "secondary"}}},
+                {"name": "sd", "model": {"kind": "sd", "files": {"FIRST.BIN": "startup-sd-file-0"}}},
+            ])
+        );
+        assert_eq!(assets["startup-sd-file-0"], vec![1]);
+        assert_eq!(assets["secondary"], vec![2]);
+    }
+
+    #[test]
+    fn xpp_startup_card_files_require_the_primary_host() {
+        for node in [
+            json!({"name": "sd-2", "model": {"kind": "sd", "files": {}}}),
+            json!({"name": "sd", "model": {"kind": "gpio"}}),
+        ] {
+            let original = json!({"nodes": [node]});
+            let mut devices = original.clone();
+            let mut assets = BTreeMap::new();
+
+            let error = install_card_files(
+                &mut devices,
+                &mut assets,
+                vec![("FIRST.BIN".into(), vec![1])],
+            )
+            .unwrap_err();
+
+            assert!(error.contains("primary SD card host"));
+            assert!(assets.is_empty());
+            assert_eq!(devices, original);
+        }
     }
 
     fn sector_of(file: &mut File, lba: u64) -> Vec<u8> {

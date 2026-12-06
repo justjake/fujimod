@@ -77,6 +77,7 @@ class emulator:
             preferred_languages: Sequence[str] = ...,
             camera: str | PathLike[str] | None = None,
             access_point: str | None = None,
+            phone: str | None = None,
             capability_reply: bytes | None = None,
             camera_settings: Mapping[str, str] = ...,
             flash_seeds: Sequence[tuple[int, str | PathLike[str]]] = ...,
@@ -147,6 +148,7 @@ class emulator:
             execution_mode: str = "strict",
             continue_refusals: bool = False,
             engine: str = "unicorn",
+            translation_cache_size_bytes: int | None = None,
         ) -> emulator.Board: ...
         def adc_samples(self, /, node: str) -> list[int]: ...
         def card_contacts(

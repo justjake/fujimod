@@ -1,0 +1,79 @@
+/* The crop over the whole frame. The frame and its handles are the
+   camera's white, as a focus ring is. */
+.crop-frame {
+  position: absolute;
+  box-shadow:
+    0 0 0 9999px rgb(0 0 0 / 0.6),
+    inset 0 0 0 2px #fff;
+  touch-action: none;
+  cursor: move;
+}
+
+/* A corner takes a fingertip: the mark is drawn at the corner, the target
+   reaches well past it. */
+.crop-handle {
+  position: absolute;
+  width: 72px;
+  height: 72px;
+  touch-action: none;
+}
+
+.crop-handle::before {
+  content: '';
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  border: 0 solid #fff;
+}
+
+.crop-nw {
+  left: -36px;
+  top: -36px;
+  cursor: nwse-resize;
+}
+
+.crop-nw::before {
+  left: 34px;
+  top: 34px;
+  border-left-width: 4px;
+  border-top-width: 4px;
+}
+
+.crop-ne {
+  right: -36px;
+  top: -36px;
+  cursor: nesw-resize;
+}
+
+.crop-ne::before {
+  right: 34px;
+  top: 34px;
+  border-right-width: 4px;
+  border-top-width: 4px;
+}
+
+.crop-se {
+  right: -36px;
+  bottom: -36px;
+  cursor: nwse-resize;
+}
+
+.crop-se::before {
+  right: 34px;
+  bottom: 34px;
+  border-right-width: 4px;
+  border-bottom-width: 4px;
+}
+
+.crop-sw {
+  left: -36px;
+  bottom: -36px;
+  cursor: nesw-resize;
+}
+
+.crop-sw::before {
+  left: 34px;
+  bottom: 34px;
+  border-left-width: 4px;
+  border-bottom-width: 4px;
+}

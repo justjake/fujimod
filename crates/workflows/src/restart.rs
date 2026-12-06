@@ -307,12 +307,25 @@ pub async fn request(
             let tag = u32::try_from(stage).map_err(|_| {
                 BulkError::Check("Parameter staging beyond 32-bit addressing".into())
             })?;
+            let unchanged = original.clone();
             let mut borrowed = BorrowedQueries::new(
                 address(slot)?,
                 address(*stock_callback)?,
                 address(stage)?,
                 original,
             )?;
+            // The header goes to the power controller before the power-off is
+            // requested; the staged record is left as it was for this call.
+            if let Some(publish) = power_off.boot_flag.and_then(|flag| flag.publish) {
+                let header = u32::try_from(publish.header)
+                    .map_err(|_| BulkError::Check("Wake header beyond 32-bit addressing".into()))?;
+                borrowed.call(
+                    address(publish.function)?,
+                    DiagnosticTag::Research(header),
+                    vec![(0, 0)],
+                    unchanged,
+                )?;
+            }
             let sender = m
                 .sender
                 .ok_or_else(|| BulkError::Check("No restart sender is published".into()))?;
@@ -442,6 +455,7 @@ mod tests {
     const FLAG: BootFlag = BootFlag {
         address: 0x2882c9c,
         mask: 0x20,
+        publish: None,
     };
 
     fn boot_flag(
@@ -609,6 +623,33 @@ mod tests {
         assert_eq!(restart.mechanism.runtime_qualified, Some(false));
         // The record goes whole into the FF80 data-window state with the stock token.
         assert_eq!(staging(&restart).unwrap(), (0x0322_f724, 12));
+        let expected: Vec<u8> = [0x86, WAKE_DEADLINE, 0x0102_0001]
+            .into_iter()
+            .flat_map(u32::to_le_bytes)
+            .collect();
+        assert_eq!(parameters(&restart).unwrap(), expected);
+        let (mut session, script) = opened(vec![fujimod_usb::testing::Exchange::Read {
+            maximum: 8,
+            data: vec![0; 8],
+        }]);
+        let result = block_on(request(&mut session, &restart, limits(), false));
+        assert!(
+            matches!(&result, Err(BulkError::Check(message)) if message.contains("power-off")),
+            "{result:?}"
+        );
+        assert_eq!(script.remaining(), 1, "no camera I/O before the refusal");
+    }
+
+    #[test]
+    fn the_x_t4_document_stages_its_record_and_publishes_no_power_off() {
+        let restart: FirmwareRestart = serde_json::from_str(include_str!(
+            "../../../catalog/firmware/xt4/2.12/restart.generated.json"
+        ))
+        .unwrap();
+        restart.validate().unwrap();
+        assert!(restart.mechanism.power_off.is_none());
+        // The record goes whole into the FF80 data-window state with the stock token.
+        assert_eq!(staging(&restart).unwrap(), (0x033c_ef30, 12));
         let expected: Vec<u8> = [0x86, WAKE_DEADLINE, 0x0102_0001]
             .into_iter()
             .flat_map(u32::to_le_bytes)

@@ -4,7 +4,10 @@ use fujimod_emulator_devices::gic::{
     InterruptController, ProcessorSecurity, SoftwareInterruptWork,
 };
 use serde_json::Value;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+// An adaptive (parking_lot) lock; window workers contend on it.
+type Mutex<T> = fujimod_emulator_cpu::exclusive::SpinMutex<T>;
 
 /// The distributor is shared by guest register accesses and device IRQ inputs.
 /// Publish its pins before releasing the distributor lock so an older output
@@ -14,6 +17,12 @@ pub(in crate::board) struct SharedGic {
     model: Arc<Mutex<Model>>,
     pins: Arc<[Arc<InterruptPins>]>,
     registers: InterruptRegisters,
+    /// A worker's guest access changed the controller outside the owner's
+    /// access path: devices that skip no-op line drives must re-check them.
+    guest_accessed: Arc<AtomicBool>,
+    /// Wakes the window owner when a core's interrupt pins rise, so a core
+    /// asleep in WFI can be dispatched before the window ends.
+    owner_wakeup: Arc<std::sync::OnceLock<fujimod_emulator_cpu::RunWakeup>>,
 }
 
 struct Model {
@@ -41,7 +50,18 @@ impl SharedGic {
             })),
             pins: pins.into(),
             registers,
+            guest_accessed: Arc::new(AtomicBool::new(false)),
+            owner_wakeup: Arc::default(),
         }
+    }
+
+    pub(in crate::board) fn set_owner_wakeup(&self, wakeup: fujimod_emulator_cpu::RunWakeup) {
+        let _ = self.owner_wakeup.set(wakeup);
+    }
+
+    /// Set whenever a worker's guest access reaches the controller directly.
+    pub(in crate::board) fn guest_accessed(&self) -> Arc<AtomicBool> {
+        self.guest_accessed.clone()
     }
 
     pub(in crate::board) fn maps(&self, core: usize, start: u64, bytes: usize) -> bool {
@@ -68,6 +88,7 @@ impl SharedGic {
         Some(self.update(|model| {
             let before = model.software_interrupt_work();
             let result = target.access(model, size, value)?;
+            self.guest_accessed.store(true, Ordering::Release);
             Ok((result, model.software_interrupt_work() != before))
         }))
     }
@@ -120,11 +141,17 @@ impl SharedGic {
     }
 
     fn publish_pins(&self, model: &dyn InterruptController) -> Result<(), String> {
+        let mut rose = false;
         for (core, pins) in self.pins.iter().enumerate() {
             let (irq, fiq) = model.pins(core)?;
-            if pins.levels() != (irq, fiq) {
+            let old = pins.levels();
+            if old != (irq, fiq) {
                 pins.publish(irq, fiq);
+                rose |= (irq && !old.0) || (fiq && !old.1);
             }
+        }
+        if rose && let Some(wakeup) = self.owner_wakeup.get() {
+            wakeup.notify();
         }
         Ok(())
     }
@@ -143,6 +170,7 @@ impl InterruptRegisterPort for RegisterPort {
         el3: bool,
         non_secure: bool,
     ) -> Result<Option<(u64, bool)>, String> {
+        self.gic.guest_accessed.store(true, Ordering::Release);
         self.gic.update_state(|state| {
             if state.awaiting_software_interrupt_grants() {
                 return Ok(None);
@@ -174,6 +202,9 @@ impl InterruptController for SharedGic {
     }
     fn eligible(&self, core: usize) -> Result<Option<usize>, String> {
         self.model.lock().unwrap().controller.eligible(core)
+    }
+    fn spi_drive_is_quiet(&self, id: usize) -> bool {
+        self.model.lock().unwrap().controller.spi_drive_is_quiet(id)
     }
     fn set_spi(&mut self, id: usize, high: bool) -> Result<(), String> {
         self.update(|model| model.set_spi(id, high))

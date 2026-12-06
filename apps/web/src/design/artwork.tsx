@@ -6,10 +6,15 @@ import { filmTileArtwork } from './film-tiles.generated';
    development server serves it from its local review directory, and a
    published page draws our own stand-in SVG for the same resource id. */
 
-/* The development server and its local preview build serve review files; a
-   published build has no such directory. */
+declare const __FUJIMOD_LOCAL_REVIEW__: boolean;
+
+/* The development server and its local preview build serve review files when
+   FUJIMOD_REVIEW_DIR is configured; otherwise fall back to the built-in film
+   tiles and stand-in vectors. */
 const local = (path: string): string | undefined =>
-  import.meta.env.DEV || import.meta.env.MODE === 'local-preview' ? `/review/${path}` : undefined;
+  typeof __FUJIMOD_LOCAL_REVIEW__ !== 'undefined' && __FUJIMOD_LOCAL_REVIEW__
+    ? `/review/${path}`
+    : undefined;
 
 const standIns = import.meta.glob<string>('./stand-ins/x70-110/ff*.svg', {
   eager: true,
@@ -59,6 +64,9 @@ function measureInk(url: string): Promise<Ink> {
     ink = (async () => {
       const image = new Image();
       image.src = url;
+      if (typeof image.decode !== 'function') {
+        return { aspect: 1, width: 1, height: 1, centerX: 0.5, centerY: 0.5 };
+      }
       await image.decode();
       const w = image.naturalWidth * 4;
       const h = image.naturalHeight * 4;
@@ -124,7 +132,9 @@ export function Artwork(props: {
       {(src) => (
         <span
           ref={(element: HTMLElement) => {
-            if (props.fillInk && props.src !== undefined) void fitInk(element, props.src);
+            /* Artwork that cannot be measured keeps its plain fit. */
+            if (props.fillInk && props.src !== undefined)
+              fitInk(element, props.src).catch(() => undefined);
           }}
           class={`block shrink-0 ${props.class ?? ''}`}
           style={{

@@ -2579,6 +2579,7 @@ impl Part {
                     read_gate,
                     standby_gate,
                     fast_readout,
+                    generator_timing,
                     basis,
                 } if read_gate
                     .iter()
@@ -2586,6 +2587,9 @@ impl Part {
                     .any(|gate| gate.mask == 0)
                     || fast_readout
                         .is_some_and(|readout| readout.readout == 0 || readout.line_ns == 0)
+                    || generator_timing
+                        .is_some_and(|timing| timing.readout == 0 || timing.clock_hz == 0)
+                    || (fast_readout.is_some() && generator_timing.is_some())
                     || basis.trim().is_empty() =>
                 {
                     return Err(format!("image sensor part {} is invalid", self.id));
@@ -3565,8 +3569,7 @@ impl ReferenceCatalog {
         #[cfg(target_os = "emscripten")]
         let mut packed = {
             let bytes = include_bytes!(concat!(env!("OUT_DIR"), "/bundled_catalog.zst"));
-            ruzstd::decoding::StreamingDecoder::new(bytes.as_slice())
-                .map_err(|error| format!("cannot open bundled catalog: {error}"))?
+            zrip::FrameDecoder::new(bytes.as_slice())
         };
         #[cfg(target_os = "emscripten")]
         let mut document = Vec::new();

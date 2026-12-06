@@ -16,6 +16,9 @@ pub enum Key {
     RearMinus,
     FrontPlus,
     FrontMinus,
+    /// Fn (function) dial turns.
+    FnDialPlus,
+    FnDialMinus,
     /// Delete button (X-T5 scanner debug name DRIVE).
     Delete,
     /// View-mode button.
@@ -48,6 +51,12 @@ pub enum Key {
     /// Rear and front command-dial pushes.
     RearPush,
     FrontPush,
+    /// Flash pop-up lever: held while the flash is raised.
+    FlashPopUp,
+    /// Bluetooth button and front control lever pulls.
+    Bluetooth,
+    LeverGrip,
+    LeverLens,
 }
 impl Key {
     pub fn parse(s: &str) -> Result<Self, String> {
@@ -64,6 +73,8 @@ impl Key {
             "REAR-" => Ok(Self::RearMinus),
             "FRONT+" => Ok(Self::FrontPlus),
             "FRONT-" => Ok(Self::FrontMinus),
+            "FN_DIAL+" => Ok(Self::FnDialPlus),
+            "FN_DIAL-" => Ok(Self::FnDialMinus),
             "DELETE" | "DRIVE" => Ok(Self::Delete),
             "VIEW" | "VIEW_MODE" => Ok(Self::ViewMode),
             "FN1" => Ok(Self::Fn1),
@@ -86,13 +97,22 @@ impl Key {
             "STICK_DR" | "STICK_DOWN_RIGHT" => Ok(Self::StickDownRight),
             "REAR_PUSH" | "CMD_PUSH" => Ok(Self::RearPush),
             "FRONT_PUSH" | "CMD2_PUSH" => Ok(Self::FrontPush),
+            "POP" | "FLASH_POP_UP" => Ok(Self::FlashPopUp),
+            "BLUETOOTH" | "BT" => Ok(Self::Bluetooth),
+            "LEVER_GRIP" => Ok(Self::LeverGrip),
+            "LEVER_LENS" => Ok(Self::LeverLens),
             _ => Err(format!("unknown physical key {s:?}")),
         }
     }
     pub fn dial(self) -> bool {
         matches!(
             self,
-            Self::RearPlus | Self::RearMinus | Self::FrontPlus | Self::FrontMinus
+            Self::RearPlus
+                | Self::RearMinus
+                | Self::FrontPlus
+                | Self::FrontMinus
+                | Self::FnDialPlus
+                | Self::FnDialMinus
         )
     }
 }

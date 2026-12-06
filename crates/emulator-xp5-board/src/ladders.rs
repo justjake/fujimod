@@ -171,8 +171,20 @@ pub struct CountingDial {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum QuadratureOutputs {
-    Gpio { pins: [Pin; 2] },
-    Adc { channels: [u8; 2] },
+    Gpio {
+        pins: [Pin; 2],
+    },
+    Adc {
+        channels: [u8; 2],
+    },
+    /// One ADC channel read as an analog wheel: each detent moves its level by
+    /// `detent` counts inside `low..high`, wrapping at the ends.
+    Wheel {
+        channel: u8,
+        low: u16,
+        high: u16,
+        detent: u16,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -218,6 +230,9 @@ pub struct Options {
     pub rear_dial: Option<CommandDial>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub front_dial: Option<QuadratureDial>,
+    /// The Fn (function) dial, on bodies that have one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fn_dial: Option<QuadratureDial>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub gpio_keys: Vec<GpioKey>,
     /// Holding the first key also closes the second key's contact on another wire.
@@ -527,6 +542,7 @@ impl Options {
                 _ => None,
             },
             self.front_dial.as_ref(),
+            self.fn_dial.as_ref(),
         ];
         channels.extend(
             self.ladders
@@ -550,6 +566,23 @@ impl Options {
                                 "quadrature ADC channel is invalid or already driven".into()
                             );
                         }
+                    }
+                }
+                QuadratureOutputs::Wheel {
+                    channel,
+                    low,
+                    high,
+                    detent,
+                } => {
+                    if channel >= ADC_CHANNELS || !channels.insert(channel) {
+                        return Err("wheel ADC channel is invalid or already driven".into());
+                    }
+                    if detent == 0
+                        || low >= high
+                        || (high - low) % detent != 0
+                        || (high - low) / detent < 2
+                    {
+                        return Err("wheel needs a span of at least two whole detents".into());
                     }
                 }
             }

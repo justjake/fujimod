@@ -20,6 +20,7 @@ const Manual = lazy(() => import('./docs/Manual'));
 const DocsOverview = lazy(() => import('./docs/Overview'));
 const DesignIndex = lazy(() => import('./docs/design/Index'));
 const CustomSettingsEditor = lazy(() => import('./docs/design/custom-settings-editor/Page'));
+const KitGallery = lazy(() => import('./docs/design/kit/Page'));
 const CustomSettingsEditorFeature = lazy(() => import('./features/custom-settings-editor/Page'));
 const PlaybackFeature = lazy(() => import('./features/playback/Page'));
 const QrSharing = lazy(() => import('./text/QrSharing'));
@@ -65,17 +66,19 @@ export default function App() {
               ? DesignIndex
               : path.startsWith('/docs/design/custom-settings-editor')
                 ? CustomSettingsEditor
-                : path === '/features/custom-settings-editor/' ||
-                    path === '/features/custom-settings-editor'
-                  ? CustomSettingsEditorFeature
-                  : path === '/features/playback/' || path === '/features/playback'
-                    ? PlaybackFeature
-                    : path.startsWith('/docs/sdk/')
-                      ? SdkDocs
-                      : isManualPath(path)
-                        ? Manual
-                        : path === '/'
-                          ? Home
-                          : undefined;
+                : path === '/docs/design/kit/' || path === '/docs/design/kit'
+                  ? KitGallery
+                  : path === '/features/custom-settings-editor/' ||
+                      path === '/features/custom-settings-editor'
+                    ? CustomSettingsEditorFeature
+                    : path === '/features/playback/' || path === '/features/playback'
+                      ? PlaybackFeature
+                      : path.startsWith('/docs/sdk/')
+                        ? SdkDocs
+                        : isManualPath(path)
+                          ? Manual
+                          : path === '/'
+                            ? Home
+                            : undefined;
   return Page ? <Guarded page={() => <Page />} /> : <ErrorPage status={404} />;
 }

@@ -272,6 +272,31 @@ pub unsafe fn read_shared(pointer: *const u8, out: &mut [u8]) {
     }
 }
 
+/// Compare-and-swap an aligned 1/2/4/8-byte guest value in shared RAM.
+///
+/// # Safety
+/// The pointer must be aligned to `width` and cover writable RAM, as for
+/// [write_shared].
+pub unsafe fn cas_shared(pointer: *mut u8, width: usize, expected: u64, new: u64) -> bool {
+    use std::sync::atomic::{AtomicU8, AtomicU16, AtomicU32, AtomicU64, Ordering::SeqCst};
+    unsafe {
+        match width {
+            1 => AtomicU8::from_ptr(pointer)
+                .compare_exchange(expected as u8, new as u8, SeqCst, SeqCst)
+                .is_ok(),
+            2 => AtomicU16::from_ptr(pointer.cast())
+                .compare_exchange(expected as u16, new as u16, SeqCst, SeqCst)
+                .is_ok(),
+            4 => AtomicU32::from_ptr(pointer.cast())
+                .compare_exchange(expected as u32, new as u32, SeqCst, SeqCst)
+                .is_ok(),
+            _ => AtomicU64::from_ptr(pointer.cast())
+                .compare_exchange(expected, new, SeqCst, SeqCst)
+                .is_ok(),
+        }
+    }
+}
+
 /// Write a guest transfer directly to its shared backing.
 ///
 /// # Safety

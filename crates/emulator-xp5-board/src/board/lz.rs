@@ -99,7 +99,7 @@ mod tests {
     #[test]
     fn ungated_lz_still_answers_with_clock_clear() {
         let mut graph = DeviceGraph::new();
-        register(&mut graph, 0xff980000, 0x1000).unwrap();
+        register(&mut graph, 0xff980000, 0x1000, &toml::Table::new()).unwrap();
         graph
             .register(0xff90c000, 0x1000, Box::new(Gates::new(false)))
             .unwrap();
@@ -125,7 +125,7 @@ mod tests {
             .options
             .insert("clock_bit".into(), toml::Value::Integer(5));
         let mut graph = DeviceGraph::new();
-        register(&mut graph, window.base, window.size).unwrap();
+        register(&mut graph, window.base, window.size, &window.options).unwrap();
         graph
             .register(0xff90c000, 0x1000, Box::new(Gates::new(false)))
             .unwrap();
@@ -150,7 +150,7 @@ mod tests {
         let window = windows.iter().find(|w| w.kind == "lz").unwrap();
 
         let mut graph = DeviceGraph::new();
-        register(&mut graph, window.base, window.size).unwrap();
+        register(&mut graph, window.base, window.size, &window.options).unwrap();
         let source = graph
             .register(0xff90c000, 0x1000, Box::new(Gates::new(false)))
             .unwrap();
@@ -206,7 +206,7 @@ mod tests {
         let pc = 0x4000;
         let run = |parallel| {
             let mut devices = DeviceGraph::new();
-            register(&mut devices, window.base, window.size).unwrap();
+            register(&mut devices, window.base, window.size, &window.options).unwrap();
             devices
                 .register(0xff90c000, 0x1000, Box::new(Gates::new(false)))
                 .unwrap();

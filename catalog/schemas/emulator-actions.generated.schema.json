@@ -88,6 +88,18 @@
           "type": "object"
         },
         {
+          "description": "Set an ADC channel's sample, as the body's converter reads it.",
+          "properties": {
+            "adc": {
+              "$ref": "#/$defs/AdcSample"
+            }
+          },
+          "required": [
+            "adc"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Connect an HDMI sink to the body's HDMI connector.",
           "properties": {
             "hdmi": {
@@ -150,6 +162,31 @@
       ],
       "type": "object",
       "unevaluatedProperties": false
+    },
+    "AdcSample": {
+      "additionalProperties": false,
+      "description": "An ADC channel and the sample it reads until the next change.",
+      "properties": {
+        "channel": {
+          "description": "The body's ADC channel.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sample": {
+          "description": "The sample the channel reads until the next change.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "channel",
+        "sample"
+      ],
+      "type": "object"
     },
     "Control": {
       "additionalProperties": false,

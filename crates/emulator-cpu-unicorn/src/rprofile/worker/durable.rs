@@ -49,14 +49,17 @@ impl WorkerLoop {
 mod tests {
     use super::*;
     fn processor() -> CpuWorker {
-        let cpu = spawn(Config {
-            translation_cache_size_bytes: 1 << 20,
-            options: core::Options {
-                cp14_identity: 7,
-                ..Default::default()
+        let cpu = spawn(
+            0,
+            Config {
+                translation_cache_size_bytes: 1 << 20,
+                options: core::Options {
+                    cp14_identity: 7,
+                    ..Default::default()
+                },
+                memory: SharedMemory::default(),
             },
-            memory: SharedMemory::default(),
-        })
+        )
         .unwrap();
         cpu.map_zeroed(0x1000, 0x1000, 7).unwrap();
         cpu.write_memory(0x1000, &[1, 0, 0x80, 0xe2, 0xfd, 0xff, 0xff, 0xea])

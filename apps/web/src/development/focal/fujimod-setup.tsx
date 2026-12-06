@@ -53,14 +53,7 @@ export type ColorRow = 'rec' | 'setup' | 'play';
 export type Colors = Record<ColorRow, string>;
 export const DEFAULT_COLORS: Colors = { rec: '#b91000', setup: '#0068d8', play: '#008c32' };
 
-export type SetupTarget =
-  | 'wifi'
-  | 'updates'
-  | 'change'
-  | 'backup'
-  | 'welcome'
-  | ColorRow
-  | 'background';
+export type SetupTarget = 'wifi' | 'updates' | 'change' | 'backup' | ColorRow | 'background';
 
 export type SetupPopup =
   | { kind: 'swatch'; row: ColorRow; cursor: number }
@@ -93,7 +86,6 @@ export function setupTargets(state: SetupState): SetupTarget[] {
     'updates',
     'change',
     'backup',
-    'welcome',
     'rec',
     'setup',
     'play',
@@ -209,13 +201,6 @@ export function SetupPage(props: {
           label="BACK UP INTERNAL DATA"
           focused={focused('backup')}
           onSelect={select('backup')}
-        />
-      </Group>
-      <Group class="mt-gap">
-        <Row
-          label="SHOW WELCOME MESSAGE"
-          focused={focused('welcome')}
-          onSelect={select('welcome')}
         />
       </Group>
 

@@ -314,9 +314,16 @@ export class WasmWorkerRuntime {
       if (!(await this.completeDmpRequests())) return report;
     }
   }
+  private supplyOn() {
+    const supplyOn = this.require().status().supplyOn;
+    // The local X-Pro2 graph bundle predates the separate CPU supply signal.
+    return this.config?.firmwareId === 'xpro2-511'
+      ? (supplyOn ?? this.state?.poweredOn ?? false)
+      : supplyOn;
+  }
   private observe(state: SessionState) {
     this.state = state;
-    this.send({ type: 'state', state, supplyOn: this.require().status().supplyOn });
+    this.send({ type: 'state', state, supplyOn: this.supplyOn() });
   }
   private observeCurrent() {
     if (this.manifest && this.manifest.construction !== 'resolved')
@@ -819,7 +826,7 @@ export class WasmWorkerRuntime {
     );
   }
   private captureCheckpoint(): Checkpoint | undefined {
-    if (!this.require().status().supplyOn) {
+    if (!this.supplyOn()) {
       this.points = [];
       return;
     }

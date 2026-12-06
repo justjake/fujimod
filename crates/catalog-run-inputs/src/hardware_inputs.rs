@@ -962,6 +962,9 @@ pub struct Rtc {
     pub stage_high: u64,
     /// Declared stage low.
     pub stage_low: u64,
+    /// Initial value of each staging register; defaults to zero.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub initial_staged_word: Option<u16>,
     /// Declared strobe.
     pub strobe: Strobe,
     /// Declared ticks per second.
@@ -974,6 +977,23 @@ pub struct Rtc {
     /// Allow a repeated retained commit when no retained words were rewritten.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub idempotent_retained_commit: bool,
+}
+
+/// Declared stock write-backs a checksum power peer accepts. None of them
+/// changes another register or supplies a power effect.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "ResetPowerPeerRules"))]
+pub struct PowerPeerRules {
+    /// Declared basis.
+    pub basis: String,
+    /// Fixed inputs that accept a write of exactly their declared value.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub echo_input_writes: Vec<u64>,
+    /// Plain words outside the retained commit: a write stores, a read returns it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stored_registers: Vec<u64>,
 }
 
 /// Declared power checksum registers facts.
@@ -998,6 +1018,9 @@ pub struct PowerChecksumRegisters {
     /// Declared rtc.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rtc: Option<Rtc>,
+    /// Declared stock write-back rules.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rules: Option<PowerPeerRules>,
 }
 
 /// Declared spi inputs facts.
@@ -1674,6 +1697,28 @@ impl Xp4StorageDmaLinked {
     }
 }
 
+/// Declared input-capture bank: the page the driver polls and acknowledges,
+/// the channel its peripheral program transmits to, and how long a request
+/// waits for its answer.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "ResetCapture"))]
+pub struct CaptureInputs {
+    /// Register base of the bank page.
+    pub base: u64,
+    /// Channel whose transmit register the DMA program stores to.
+    pub channel: u8,
+    /// Interrupt line the bank's status output drives.
+    pub irq: u64,
+    /// Guest ticks a request waits for its answer. Declared, not measured.
+    pub completion_ticks: u64,
+    /// Declared timing qualification.
+    pub timing: String,
+    /// Declared basis.
+    pub basis: String,
+}
+
 /// Declared hardware reset facts.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -1682,6 +1727,9 @@ pub struct HardwareReset {
     /// Declared adc input.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub adc_input: Option<AdcInput>,
+    /// Declared input-capture bank of a X-Processor Pro peripheral channel.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capture: Option<CaptureInputs>,
     /// Declared execution clock.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub execution_clock: Option<ExecutionClock>,
@@ -1703,9 +1751,6 @@ pub struct HardwareReset {
     /// Declared PLLs running at kernel entry.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pll_input: Option<PllInput>,
-    /// Declared SD card in the slot at power-on.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sd_card: Option<SdCardInput>,
     /// Declared SD cards in the slots of the SD hosts at power-on.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sd_cards: Vec<SdSlotCard>,

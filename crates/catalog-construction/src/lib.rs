@@ -725,6 +725,10 @@ pub enum ConstructionModel {
     Nand {
         /// medium.
         medium: String,
+        /// Clock block whose NAND enable (FFF88030 bit 0x800) must be set for
+        /// register access.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        clock_gate: Option<String>,
     },
     /// output-channel hardware.
     #[serde(rename = "output-channel")]

@@ -19,10 +19,10 @@ def picture(
 
 
 class InputPresentationTests(unittest.TestCase):
-    def test_xe5_and_xh2_declared_controls_have_shared_presentations(self) -> None:
+    def test_xe3_xe5_and_xh2_declared_controls_have_shared_presentations(self) -> None:
         catalog = Path(__file__).resolve().parents[3] / "catalog"
         presentation = json.loads((catalog / "input-presentation.json").read_bytes())
-        for body in ("xe5", "xh2"):
+        for body in ("xe3", "xe5", "xh2"):
             document = json.loads(
                 (catalog / "bodies" / body / "controls.json").read_bytes()
             )

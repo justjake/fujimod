@@ -1,0 +1,163 @@
+{
+  "$schema": "https://fujimod.com/schemas/settings.generated.schema.json",
+  "schema": 1,
+  "id": "xpro2-511-settings",
+  "firmware_id": "xpro2-511",
+  "source": {
+    "flash_offset": 2293760,
+    "address": 10817536,
+    "size": 4075500,
+    "sha256": "7c2feecc2656954dd137c5dc25c7c16de696e668d01da92e8a13046fc6983e87"
+  },
+  "configuration": {
+    "flash_offset": 786432,
+    "bytes": 262144,
+    "sha256": "bc1c3187ed77e13a22c20bac06bd6837bcc6b61660d04cd05e0131bf148ff8da",
+    "basis": "An erased configuration store (NOR 0x3840000, geometry table 0xe038dc block 0x384) is filled by a DMA copy of these installed flash bytes at startup; configuration reader 0xb94708 then reads that copy. The X-T20 and X-T2 windows sit at the same installed-flash offset, and this one has their four-block structure, per-page density and gamma-table strings."
+  },
+  "defaults": null,
+  "fields": [],
+  "profile": {
+    "header": {
+      "address": 14696452,
+      "size": 16,
+      "sha256": "2e99e8c30aeb4434dcd0fe83deea0a22c5631b5aa35eeec16a45be91ddd44856"
+    },
+    "records": {
+      "main": {
+        "block": 990,
+        "bytes": 4096,
+        "defaults": {
+          "address": 14798848,
+          "size": 3668,
+          "sha256": "45efb9cbd96064c07871bc9c5146e523704a835405b380750264ba72e4f3775c"
+        },
+        "defaults_offset": 260,
+        "parity_offset": 3964,
+        "fields": [
+          {
+            "offset": 2,
+            "bytes": [
+              255,
+              255
+            ],
+            "basis": "Main record marker after the sequence word."
+          },
+          {
+            "offset": 196,
+            "bytes": [
+              255,
+              255,
+              255,
+              255,
+              255,
+              255,
+              255,
+              255,
+              255,
+              255,
+              255,
+              255,
+              255,
+              255,
+              255,
+              255,
+              255,
+              255,
+              255,
+              255,
+              255,
+              255,
+              255,
+              255,
+              255,
+              255,
+              255,
+              255,
+              255,
+              255,
+              255,
+              255,
+              255,
+              255,
+              255,
+              255,
+              255,
+              255,
+              255,
+              255,
+              255,
+              255,
+              255,
+              255,
+              255,
+              255,
+              255,
+              255,
+              255,
+              255,
+              255,
+              255,
+              255,
+              255,
+              255,
+              255,
+              255,
+              255,
+              255,
+              255,
+              255,
+              255,
+              255,
+              255
+            ],
+            "basis": "Erased main record bytes before the pages."
+          },
+          {
+            "offset": 3960,
+            "bytes": [
+              5,
+              17
+            ],
+            "basis": "Stock writer 0xb99f10 stamps version bytes from 0xe036a1/0xe036a7 into main record +0xf78/+0xf79."
+          }
+        ]
+      },
+      "custom": {
+        "block": 994,
+        "bytes": 4096,
+        "defaults": {
+          "address": 14696560,
+          "size": 1792,
+          "sha256": "a97411b05d773e812166258c6ddc35d528a8fd52c8599a47ddd9c9ebf8aa781a"
+        },
+        "defaults_offset": 260,
+        "parity_offset": 3964,
+        "fields": []
+      }
+    },
+    "loader_offset": 328,
+    "derived_fields": []
+  },
+  "settings": {
+    "language": {
+      "store": "main",
+      "offset": 377,
+      "values": {
+        "en": [
+          1
+        ]
+      }
+    },
+    "setup": {
+      "store": "header",
+      "offset": 12,
+      "values": {
+        "done": [
+          30
+        ]
+      }
+    }
+  },
+  "sections": []
+}

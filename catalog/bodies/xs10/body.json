@@ -11,7 +11,7 @@
     "reset_inputs": {
       "adc_input": {
         "ambient_celsius": 25,
-        "basis": "Declared catalog input.",
+        "basis": "Declared catalog input. The X-S10 3.11 analog thermal checks read channels 0, 10 and 11 (classifier 0x012a04b8; channel 11 read at 0x012a07c0); a zero code selects their critical state. Code 2048 on those channels is an unmeasured matched-divider assumption, not a calibrated reading.",
         "samples": [
           2048,
           0,
@@ -24,12 +24,12 @@
           2048,
           0,
           2048,
-          0
+          2048
         ],
         "thermal_channels": [
           0,
-          8,
-          10
+          10,
+          11
         ]
       },
       "gpio_input": {
@@ -123,7 +123,7 @@
           "basis": "Declared catalog input.",
           "level": "low",
           "power_checksum_registers": {
-            "basis": "Four-byte checksum transport; synthetic status inputs and unset RTC. Registers 2 and 14 read 0x0000 and 0x0011, physical service-mode samples stable over five seconds (register 14 with the headphone field clear); writes to them refuse. Stored words initially read zero. Clock loads preserve retained validity. Control reads retain the load strobe through the declared set window, refuse the unresolved interval, then clear it. After fresh writes to every retained word, the declared validity update latches without a clock reload or persistence effect. Independent control operations and alarm enables refuse.",
+            "basis": "Four-byte checksum transport; synthetic status inputs and a staged RTC that starts unset. Registers 2 and 14 read 0x0000 and 0x0011, physical service-mode samples stable over five seconds (register 14 with the headphone field clear); writes to register 2 refuse. One physical X-S10 3.11 SD startup with USB attached (2026-12-01), read passively at the stock callers without added transactions, supplied these values: register 25 read 0x0018 at the initializer and the status waiter, registers 37 and 38 read zero, and the status poller read register 3 as 0x01be and register 4 as 0x02c6. Each value was seen in that one startup and is declared as a constant input for the whole run; how they change over time is not modeled. Register 25 keeps its USB-attached value while the virtual USB cable input is low: the firmware tests its bits 0x30 for USB power status, as on the X-E4, and bit 0x08 is unexplained. The same startup read 0xffff from staging registers 29 and 30 at the initializer, declared as their initial value with staging readback, and the stock writes the retained control value again while the clock already holds it latched, which the clock accepts without a reload. Stored words initially read zero. Clock loads preserve retained validity. Control reads retain the load strobe through the declared set window, refuse the unresolved interval, then clear it. After fresh writes to every retained word, the declared validity update latches without a clock reload or persistence effect. Independent control operations and alarm enables refuse.",
             "chip_select": {
               "active_high": true,
               "pin": 5,
@@ -139,7 +139,12 @@
               "0": 0,
               "14": 17,
               "16": 0,
-              "2": 0
+              "2": 0,
+              "25": 24,
+              "3": 446,
+              "37": 0,
+              "38": 0,
+              "4": 710
             },
             "retained_registers": [
               42,
@@ -157,13 +162,25 @@
               "retained_valid_mask": 1,
               "stage_high": 30,
               "stage_low": 29,
+              "initial_staged_word": 65535,
               "strobe": {
                 "clear_from_ticks": 5940000,
                 "mask": 512,
                 "set_through_ticks": 9720
               },
               "ticks_per_second": 54000000,
-              "valid_mask": 2
+              "valid_mask": 2,
+              "stage_readback": true,
+              "idempotent_retained_commit": true
+            },
+            "rules": {
+              "basis": "In the same startup the stock writes back register 14's value after reading it, and writes register 18 = 0x0097 before power-off (the X-E4 body keeps the same loader write as a retained word). Register 18 is plain storage here: no read of it before that write was observed, so such a read refuses. Neither write changes another register or supplies a power effect.",
+              "echo_input_writes": [
+                14
+              ],
+              "stored_registers": [
+                18
+              ]
             }
           }
         },
@@ -183,6 +200,50 @@
           "basis": "Declared catalog input.",
           "level": "low"
         }
+      },
+      "usb_cable": {
+        "basis": "The X-S10 VBUS pin is not known. Bank 15 pin 15 is a declared virtual cable input following the X-E4 and X-T3 Discovery profiles. The firmware's cable-present strap is the shared usb-condition word at 0xfff4a300 (bit 0), which a physical X-S10 service-mode entry with USB attached confirmed. The initial GPIO level is low and the USB controller starts disconnected; a later virtual host may negotiate high speed.",
+        "vbus_bank": 15,
+        "vbus_pin": 15,
+        "speed": "high"
+      },
+      "usb_phy_input": {
+        "basis": "Virtual zeroed USB PHY parallel input and register bytes following the X-E4 and X-T3 Discovery profiles; X-S10 PHY inputs are not measured.",
+        "parallel": 0,
+        "registers": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
       },
       "temperature_input": {
         "basis": "Declared catalog input.",
@@ -208,7 +269,7 @@
             2048,
             0,
             2048,
-            0
+            2048
           ]
         },
         {
@@ -445,8 +506,8 @@
     ],
     "thermal_connection_ids": [
       "thermal-0",
-      "thermal-8",
-      "thermal-10"
+      "thermal-10",
+      "thermal-11"
     ]
   },
   "storage_slots": [
@@ -487,22 +548,22 @@
       ]
     },
     {
-      "id": "thermal-8",
-      "kind": "control",
-      "signals": [
-        {
-          "kind": "adc",
-          "channel": 8
-        }
-      ]
-    },
-    {
       "id": "thermal-10",
       "kind": "control",
       "signals": [
         {
           "kind": "adc",
           "channel": 10
+        }
+      ]
+    },
+    {
+      "id": "thermal-11",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 11
         }
       ]
     }

@@ -250,7 +250,7 @@
         "height": 480,
         "instance": 1,
         "layer": 1,
-        "pixel_format": "bgra8888",
+        "pixel_format": "abgr8888",
         "pointer_address": 12997704,
         "stride_bytes": 2880,
         "width": 720

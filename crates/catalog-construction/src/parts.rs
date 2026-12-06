@@ -86,8 +86,8 @@ part! {
         pub nd: Option<String>,
         /// Aperture wire.
         pub output: String,
-        /// `[position, f-number]` rows.
-        pub positions: Vec<Vec<f64>>,
+        /// `[position, f-number]` rows: a motor step position and its f-number.
+        pub positions: Vec<(i64, f64)>,
     }
 }
 

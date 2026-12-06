@@ -99,9 +99,10 @@ fixed per exchange so a checkpoint resumes the same handshake.
 
 ## Virtual network
 
-The data path is bridged to a deterministic IPv4 network in
-`virtual_network.rs`: a DHCP server, a gateway, two DNS servers, an optional
-NTP server, and a TCP relay to one host loopback port. Packet headers and
+The data path is bridged to a deterministic IPv4 network, the
+`fujimod-emulator-parts-wifi-network` crate's `virtual_network.rs`: a DHCP
+server, a gateway, two DNS servers, an optional NTP server, and a TCP relay to
+one host loopback port. Packet headers and
 checksums use [smoltcp](https://crates.io/crates/smoltcp) 0.12's wire layer
 (0BSD). The server state is our own and serializes with the device; host TCP
 streams are host resources and are not checkpointed, so a restored connection

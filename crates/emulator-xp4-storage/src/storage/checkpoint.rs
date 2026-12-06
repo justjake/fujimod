@@ -545,6 +545,23 @@ impl DmaController {
             ) else {
                 return invalid();
             };
+            let due = if x.timed {
+                if x.progress >= x.words {
+                    return invalid();
+                }
+                x.progress
+                    .checked_add(1)
+                    .and_then(|n| n.checked_mul(x.word_ticks))
+                    .and_then(|n| x.start.checked_add(n))
+            } else {
+                if x.progress != 0 {
+                    return invalid();
+                }
+                Some(end)
+            };
+            let Some(due) = due else {
+                return invalid();
+            };
             if x.receive == x.transmit
                 || !members.insert(x.receive)
                 || !members.insert(x.transmit)
@@ -560,7 +577,7 @@ impl DmaController {
                 || Self::spi_width(tx, true) != Some(x.width)
                 || [rx, tx]
                     .iter()
-                    .any(|c| !c.submitted || c.due != Some(end) || c.regs[0x24 / 4] != 0)
+                    .any(|c| !c.submitted || c.due != Some(due) || c.regs[0x24 / 4] != 0)
                 || tx.submitted_at != x.start
                 || rx.submitted_at > x.start
                 || self.audio(x.receive).is_some()

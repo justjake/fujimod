@@ -4,6 +4,8 @@ use fujimod_emulator_devices::{Cx, Device};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::VecDeque;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicI32, Ordering};
 
 #[derive(Serialize, Deserialize)]
 struct Motion {
@@ -28,6 +30,8 @@ pub struct Focus {
     motion: Motion,
     /// The pad the firmware reads as its focus home sensor (GPIO table index 0x34).
     home: (usize, usize),
+    /// The motor position for readers outside the bus (the virtual focus of the image models).
+    shared: Arc<AtomicI32>,
 }
 impl Focus {
     pub fn new(
@@ -39,12 +43,17 @@ impl Focus {
             pins,
             motion: Motion::default(),
             home: (0, 8),
+            shared: Arc::new(AtomicI32::new(Motion::default().position)),
         }
     }
     /// The home sensor pad of a body whose GPIO table puts index 0x34 elsewhere than 0.8.
     pub fn with_home(mut self, port: usize, pin: usize) -> Self {
         self.home = (port, pin);
         self
+    }
+    /// The focus motor position in pulses from home, updated as each batch completes.
+    pub fn position(&self) -> Arc<AtomicI32> {
+        self.shared.clone()
     }
     fn schedule(&mut self, cx: &mut Cx<'_>) {
         let word = *self
@@ -142,6 +151,7 @@ impl Device for Focus {
         // nor the home sensor, and only the pulse-end interrupt below is served.
         if pins.focus_servo.is_none() {
             self.motion.position += if word & 0x400 != 0 { -steps } else { steps };
+            self.shared.store(self.motion.position, Ordering::Relaxed);
             pins.focus_position += i64::from(if word & 0x400 != 0 { -steps } else { steps });
             // Input34/resource8 is GPIO0.8. Functional home threshold at0;
             // logical10/selectorB9 is GPIO1.9 -> IRQ127 ->16419c4(data0).
@@ -186,6 +196,7 @@ impl Device for Focus {
         self.validate_checkpoint(saved)?;
         self.serial.restore_checkpoint(&saved.children()[0])?;
         self.motion = saved.decode(self.name())?;
+        self.shared.store(self.motion.position, Ordering::Relaxed);
         Ok(())
     }
     fn save(&self) -> Value {
@@ -196,6 +207,40 @@ impl Device for Focus {
             .map_err(|e| format!("invalid focus checkpoint: {e}"))?;
         self.serial.restore(&value["serial"])?;
         self.motion = motion;
+        self.shared.store(self.motion.position, Ordering::Relaxed);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fujimod_emulator_devices::test_host::recording::RecordingHost;
+
+    /// The shared motor position (the virtual focus input) follows each completed batch and a
+    /// restored checkpoint.
+    #[test]
+    fn shared_position_follows_batches_and_restore() {
+        let base = 0xff914000;
+        let pins = fujimod_emulator_devices::xp5::pins::Pins::shared();
+        let mut focus = Focus::new(crate::serial_sink::Sink::new(base), pins.clone());
+        let position = focus.position();
+        let mut host = RecordingHost::default();
+        let start = position.load(Ordering::Relaxed);
+        // Enabled forward batch of 16 pulses, then the reverse of 4.
+        for word in [0x2810u64, 0x2c04] {
+            focus.write(&mut Cx::new(&mut host, 0, 0, 0), base + 8, 4, word);
+        }
+        assert_eq!(position.load(Ordering::Relaxed), start);
+        for expected in [start + 16, start + 12] {
+            let (_, at, token) = *host.events.last().unwrap();
+            host.now = at;
+            focus.event(&mut Cx::new(&mut host, 0, 0, 0), token);
+            assert_eq!(position.load(Ordering::Relaxed), expected);
+        }
+        let saved = focus.save();
+        let mut restored = Focus::new(crate::serial_sink::Sink::new(base), pins);
+        restored.restore(&saved).unwrap();
+        assert_eq!(restored.position().load(Ordering::Relaxed), start + 12);
     }
 }

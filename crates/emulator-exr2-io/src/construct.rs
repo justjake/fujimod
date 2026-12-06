@@ -8,7 +8,7 @@ use fujimod_emulator_exr2_resources::wire;
 use fujimod_emulator_parts_controls::{
     encoder::Encoder, gpio_contact_response::GpioContactResponse,
 };
-use fujimod_emulator_parts_io::usb_endpoint;
+use fujimod_emulator_parts_usb::usb_endpoint;
 
 /// Add this crate's EXR II constructors.
 pub fn register(constructors: &mut Constructors) {
@@ -39,7 +39,8 @@ fn usb(builder: Builder<'_>, model: Model) -> Result<Built, String> {
     };
     Ok(Built::Device({
         let options: crate::usb::Options = decode(options)?;
-        let endpoints: Option<fujimod_emulator_parts_io::usb_endpoint::Wiring> = decode(endpoints)?;
+        let endpoints: Option<fujimod_emulator_parts_usb::usb_endpoint::Wiring> =
+            decode(endpoints)?;
         if windows.len() != 2
             || windows[0].base != 0xfff54000
             || windows[0].size != 0x1000
@@ -115,7 +116,7 @@ fn usb_endpoints(_builder: Builder<'_>, model: Model) -> Result<Built, String> {
         return Err("constructor called for another model kind".into());
     };
     Ok(Built::Device({
-        let options: fujimod_emulator_parts_io::usb_endpoint::EndpointOptions = decode(options)?;
+        let options: fujimod_emulator_parts_usb::usb_endpoint::EndpointOptions = decode(options)?;
         Box::new(usb_endpoint::Endpoint::new(
             options,
             usb_endpoint::Wiring {
@@ -155,7 +156,7 @@ fn encoder(builder: Builder<'_>, model: Model) -> Result<Built, String> {
                     )?,
                 ))
             }
-            Outputs::Adc { .. } => {
+            Outputs::Adc { .. } | Outputs::Wheel { .. } => {
                 if gpio.is_some() {
                     return Err("ADC encoder must not declare a GPIO connection".into());
                 }

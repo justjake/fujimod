@@ -11,6 +11,7 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
 pub mod a32_round;
 pub mod a64_round;
+pub mod a64_spin;
 pub mod arm;
 pub mod arm64;
 pub mod armv7a;
@@ -1254,6 +1255,15 @@ pub trait Cpu {
     /// backend must reenter the scheduler before running more instructions.
     /// The permission expires when the bounded run returns.
     fn set_loop_window(&self, _stable: bool) -> Result<(), String> {
+        Ok(())
+    }
+    /// The execution owner asks that a run end after a store-exclusive that
+    /// succeeds, so runnable peers take their turn before the processor
+    /// continues past a lock or flag it has just claimed. A serialized
+    /// scheduler would otherwise let the claimant run on for the rest of its
+    /// slice while peers still have to observe the state before the claim.
+    /// Backends without the option keep running to their instruction target.
+    fn set_exclusive_store_yield(&self, _on: bool) -> Result<(), String> {
         Ok(())
     }
     /// Select how a bounded run handles its instruction target. Backends that

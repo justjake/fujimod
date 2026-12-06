@@ -2,7 +2,6 @@
 //! Device behavior consumes only SDIO transactions.
 pub mod mt5931;
 pub mod sdhci;
-pub mod virtual_network;
 pub mod wpa2;
 use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]

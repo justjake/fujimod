@@ -159,6 +159,7 @@ fn a_store_hook_installed_only_for_concurrent_reservations_skips_while_none_is_l
         concurrent_reservations,
         watching,
         reserved,
+        spinning: false,
     };
     assert!(!need(false, false, false).installed());
     assert!(need(true, false, false).installed());
@@ -169,4 +170,11 @@ fn a_store_hook_installed_only_for_concurrent_reservations_skips_while_none_is_l
         assert!(!need.clears_reservations_only());
     }
     assert!(!need(false, true, false).clears_reservations_only());
+    // A peer held in a spin needs every store, reservation or not.
+    let spinning = StoreHookNeed {
+        spinning: true,
+        ..need(true, false, false)
+    };
+    assert!(spinning.installed());
+    assert!(!spinning.clears_reservations_only());
 }

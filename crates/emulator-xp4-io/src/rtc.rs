@@ -62,6 +62,9 @@ pub struct StagedConfig {
     pub initial_control: u16,
     pub initial_seconds: u32,
     pub ticks_per_second: u64,
+    /// Initial value of each staging register; defaults to zero.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub initial_staged_word: Option<u16>,
     /// Allow reads of the staged halves independently of the running counter.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stage_readback: bool,
@@ -129,10 +132,11 @@ impl StagedClock {
     pub fn new(config: StagedConfig) -> Result<Self, String> {
         config.validate()?;
         let control_written = config.initial_control;
+        let initial_word = u32::from(config.initial_staged_word.unwrap_or_default());
         Ok(Self {
             counter: Counter::new(config.initial_seconds, false, config.ticks_per_second)?,
             config,
-            staged: 0,
+            staged: initial_word | (initial_word << 16),
             halves: 0,
             committed: false,
             control_written,
@@ -256,6 +260,7 @@ mod tests {
             initial_control: 0,
             initial_seconds: 0,
             ticks_per_second: 10,
+            initial_staged_word: None,
             stage_readback: false,
             idempotent_retained_commit: false,
         }
@@ -322,9 +327,17 @@ mod tests {
                 .validate_restore(&StagedClock::new(other).unwrap())
                 .is_err()
         );
+        let mut other = config();
+        other.initial_staged_word = Some(0xffff);
+        assert!(
+            resumed
+                .validate_restore(&StagedClock::new(other).unwrap())
+                .is_err()
+        );
         let serialized = serde_json::to_value(config()).unwrap();
         assert!(serialized.get("stage_readback").is_none());
         assert!(serialized.get("idempotent_retained_commit").is_none());
+        assert!(serialized.get("initial_staged_word").is_none());
         assert_eq!(
             serde_json::from_value::<StagedConfig>(serialized).unwrap(),
             config()

@@ -7,7 +7,7 @@ import type { LayoutEditor } from './layout-editor';
 import type { PhysicalControls } from 'fujimod';
 import type { JSX } from '@solidjs/web';
 import { KeyFace, ShutterFace, ControlFace, PositionsFace } from './control-faces';
-import { marking, type Marking } from './control-part';
+import { panelMarking } from './control-part';
 
 type ShutterStage = 'half' | 'full';
 import { PowerComboKeys } from './power-combo';
@@ -412,28 +412,6 @@ export class ControlSession {
   }
 }
 
-function nodeMarking(
-  node: Pick<ControlNode, 'face' | 'icon' | 'variant'> & { caption?: string },
-): Marking {
-  const icon = node.variant === 'record' ? 'record' : node.icon;
-  return {
-    ...(node.face ? { face: node.face } : {}),
-    ...(icon ? { icon } : {}),
-    ...(node.caption ? { shortName: node.caption } : {}),
-  };
-}
-
-function panelMarking(
-  session: ControlSession,
-  id: string,
-  node: Pick<ControlNode, 'face' | 'icon' | 'variant' | 'caption'>,
-): Marking {
-  // A device panel's explicit face or icon wins; otherwise the catalog marks the control.
-  if (node.face?.length || node.icon) return nodeMarking(node);
-  const control = session.physicalControls?.controls[id.split('.')[0]!];
-  return control ? marking(control) : nodeMarking(node);
-}
-
 function Key(props: {
   session: ControlSession;
   id: string;
@@ -474,7 +452,10 @@ function Key(props: {
         when={props.region}
         fallback={
           <KeyFace
-            part={{ kind: 'key', marking: panelMarking(props.session, props.id, props.node) }}
+            part={{
+              kind: 'key',
+              marking: panelMarking(props.session.physicalControls, props.id, props.node),
+            }}
             size="panel"
             hint={props.node.hint}
             held={
@@ -643,7 +624,7 @@ function Dial(props: { session: ControlSession; id: string; node: ControlNode })
       <PositionsFace
         part={{
           kind: 'positions',
-          marking: panelMarking(props.session, props.id, props.node),
+          marking: panelMarking(props.session.physicalControls, props.id, props.node),
           position: selected(),
         }}
         size="panel"
@@ -745,7 +726,7 @@ function Node(props: {
                         ? 'rocker'
                         : 'command',
                   marking: panelMarking(
-                    props.session,
+                    props.session.physicalControls,
                     props.node.kind === 'dpad'
                       ? (props.node.bindings?.center ?? props.node.bindings?.up ?? '')
                       : (props.node.bindings?.left ?? ''),
@@ -822,7 +803,7 @@ function Node(props: {
               <PositionsFace
                 part={{
                   kind: 'positions',
-                  marking: panelMarking(props.session, id(), props.node),
+                  marking: panelMarking(props.session.physicalControls, id(), props.node),
                   position: props.session.read().positions.get(id()),
                 }}
                 size="panel"

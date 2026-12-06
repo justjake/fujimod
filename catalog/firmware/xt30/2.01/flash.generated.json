@@ -18,7 +18,27 @@
     "dat_offset": 628,
     "xor": 255
   },
-  "transport": null,
+  "reader": {
+    "symbol": "stock flash reader",
+    "alignment": 128,
+    "scratch": {
+      "state": {
+        "address": 22034580,
+        "size": 96
+      },
+      "pointer": 22034636,
+      "size": 22034600
+    },
+    "part": {
+      "address": 22034668,
+      "descriptors": [
+        21613556,
+        21613976,
+        21614396
+      ]
+    }
+  },
+  "transport": "xp4-stock-query",
   "code_ranges": [
     {
       "name": "flash command routine",
@@ -44,6 +64,11 @@
       "name": "flash read preparation",
       "address": 17237756,
       "size": 40
+    },
+    {
+      "name": "flash scratch copy",
+      "address": 17229504,
+      "size": 144
     }
   ],
   "state_checks": [
@@ -52,6 +77,12 @@
       "address": 22034580,
       "size": 4,
       "value": 2003199317
+    },
+    {
+      "name": "flash read mode",
+      "address": 22034672,
+      "size": 1,
+      "value": 0
     }
   ],
   "control": {

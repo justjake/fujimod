@@ -315,6 +315,13 @@ fn identity(request: &Request, plan: &Plan) -> Result<String, OpenError> {
         part(name.as_bytes());
         part(value.as_bytes());
     }
+    if let Some(access_point) = &request.access_point {
+        part(b"access-point");
+        let bytes = serde_json::to_vec(access_point).map_err(|failure| {
+            OpenError::at(Stage::BootRom, format!("virtual access point: {failure}"))
+        })?;
+        part(&bytes);
+    }
     part(request.policy.name().as_bytes());
     part(execution_name(resolved).as_bytes());
     match &request.face_result_profile {
@@ -326,6 +333,21 @@ fn identity(request: &Request, plan: &Plan) -> Result<String, OpenError> {
             part(&bytes);
         }
         None => part(b"passive-face-bank"),
+    }
+    if let Some(profile) = &request.audio_input_profile {
+        part(b"audio-input-profile");
+        let bytes = serde_json::to_vec(profile).map_err(|failure| {
+            OpenError::at(Stage::BootRom, format!("audio input profile: {failure}"))
+        })?;
+        part(&bytes);
+    }
+    if let Some(ticks) = request.raw_readback_ticks {
+        part(b"raw-readback-ticks");
+        part(&ticks.to_le_bytes());
+    }
+    if let Some(ticks) = request.image_work_data_ticks {
+        part(b"image-work-data-ticks");
+        part(&ticks.to_le_bytes());
     }
     match &request.start {
         Start::Rom => part(b"stock"),

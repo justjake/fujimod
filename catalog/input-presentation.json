@@ -288,6 +288,10 @@
       "label": "Screen",
       "text": "Screen"
     },
+    "lcd_monitor_touchscreen": {
+      "label": "Screen",
+      "text": "Screen"
+    },
     "main_command_dial": {
       "label": "Main command dial",
       "text": "Main dial"
