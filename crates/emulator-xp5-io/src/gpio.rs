@@ -377,6 +377,12 @@ impl Device for Gpio {
         };
         if self.special {
             for r in 0..=8 {
+                if r == 5 {
+                    // As the device read: the sampling word carries the external level of each
+                    // pin that has one set.
+                    push_reader(r as u64 * 4, |pins, port, _| pins.driven_word(port), 3, r);
+                    continue;
+                }
                 push_reader(r as u64 * 4, |pins, port, reg| pins.ports[port][reg], 3, r);
             }
             push_reader(0x100, |pins, _, _| pins.special, 0, 0);
@@ -389,6 +395,23 @@ impl Device for Gpio {
                     let offset = p as u64 * 0x40 + r as u64 * 4;
                     if r == 5 {
                         push_reader(offset, |pins, port, _| pins.word(port), p, r);
+                    } else if r == 0 {
+                        // As the device read: the data word answers the pad levels of input pins
+                        // under the data-latch-pins pad model.
+                        push_reader(
+                            offset,
+                            |pins, port, reg| {
+                                if pins.pad_model
+                                    == fujimod_emulator_devices::xp5::pins::PadModel::DataLatchPins
+                                {
+                                    pins.word(port)
+                                } else {
+                                    pins.ports[port][reg]
+                                }
+                            },
+                            p,
+                            r,
+                        );
                     } else {
                         push_reader(offset, |pins, port, reg| pins.ports[port][reg], p, r);
                     }
@@ -414,6 +437,17 @@ impl Device for Gpio {
         }
         if let Some((p, r)) = self.address(offset) {
             if r == 5 && !self.special {
+                pins.word(p) as u64
+            } else if r == 5 {
+                // Port 3's sampling word carries the external level of each pin that has one
+                // set (a body that sets none reads the register alone, as before).
+                let port = &pins.ports[p];
+                ((port.registers[r] & !u32::from(port.driven))
+                    | u32::from(port.input & port.driven)) as u64
+            } else if r == 0
+                && !self.special
+                && pins.pad_model == fujimod_emulator_devices::xp5::pins::PadModel::DataLatchPins
+            {
                 pins.word(p) as u64
             } else {
                 pins.ports[p].registers[r] as u64
@@ -1025,6 +1059,67 @@ mod wiring_tests {
         assert!(cx.is_unmodeled());
     }
 
+    #[test]
+    fn fast_port3_sampling_word_carries_external_levels() {
+        use fujimod_emulator_devices::bus::FastReadValue;
+
+        let pins = Pins::shared();
+        let base = 0xff90_b000;
+        let mut gpio = Gpio::new(base, pins.clone(), true, Vec::new()).unwrap();
+        let FastReadValue::ClockedU32(read) = gpio
+            .fast_reads(base, 0x1000)
+            .into_iter()
+            .find(|word| word.offset == 0x14)
+            .unwrap()
+            .value
+        else {
+            panic!("expected ClockedU32");
+        };
+        let fast = fujimod_emulator_devices::test_host::clocked_values(read);
+        let mut host = RecordingHost::default();
+        for high in [true, false] {
+            pins.lock().unwrap().set_input(3, 3, high);
+            let mut cx = Cx::new(&mut host, 0, 0, 0);
+            let device = gpio.read(&mut cx, base + 0x14, 4) as u32;
+            assert_eq!(device >> 3 & 1, u32::from(high));
+            assert_eq!(fast(0), Some(device));
+        }
+    }
+    #[test]
+    fn fast_data_word_reads_input_pads_under_data_latch_pins() {
+        use fujimod_emulator_devices::bus::FastReadValue;
+
+        let pins = Pins::shared();
+        pins.lock().unwrap().pad_model =
+            fujimod_emulator_devices::xp5::pins::PadModel::DataLatchPins;
+        let base = 0xff90_7000;
+        let mut gpio = Gpio::new(base, pins.clone(), false, Vec::new()).unwrap();
+        // Port 11's data word (+0x2c0): pin 8 is an input held low, pin 12 one held high.
+        let offset = 11 * 0x40;
+        let FastReadValue::ClockedU32(read) = gpio
+            .fast_reads(base, 0x1000)
+            .into_iter()
+            .find(|word| word.offset == offset)
+            .unwrap()
+            .value
+        else {
+            panic!("expected ClockedU32");
+        };
+        let fast = fujimod_emulator_devices::test_host::clocked_values(read);
+        let mut host = RecordingHost::default();
+        for (pin8, pin12) in [(false, true), (true, false)] {
+            {
+                let mut pins = pins.lock().unwrap();
+                pins.set_input(11, 8, pin8);
+                pins.set_input(11, 12, pin12);
+            }
+            let mut cx = Cx::new(&mut host, 0, 0, 0);
+            let device = gpio.read(&mut cx, base + offset, 4) as u32;
+            assert_eq!(device >> 8 & 1, u32::from(pin8));
+            assert_eq!(device >> 12 & 1, u32::from(pin12));
+            assert_eq!(fast(0), Some(device));
+        }
+    }
     #[test]
     fn fast_reads_match_device_read_and_decline_on_due_feedback_rise() {
         use fujimod_emulator_devices::bus::FastReadValue;

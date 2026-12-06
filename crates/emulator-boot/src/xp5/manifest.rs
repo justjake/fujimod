@@ -45,6 +45,10 @@ pub struct BootState {
     /// snapshot binds to. `FUJIMOD_MPROFILE_INSTRUCTIONS` in the environment overrides it.
     #[serde(default, skip_serializing)]
     pub mprofile_block_execution: bool,
+    /// Checked changes to the firmware in RAM that every run of this configuration applies, for
+    /// a stock routine the emulator cannot run as the camera does (each entry gives the reason).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub patch: Vec<crate::patch::Entry>,
 }
 fn version() -> u32 {
     1

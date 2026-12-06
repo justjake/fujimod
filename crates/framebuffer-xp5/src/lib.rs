@@ -1,5 +1,6 @@
 //! XP5 display DMA geometry. Emulator encoding is explicit and never inferred on hardware.
 pub mod emulator_codec;
+pub mod run_length;
 use fujimod_framebuffer::raster::{Alpha, PixelOrder, Plane};
 use serde::Deserialize;
 
@@ -326,6 +327,37 @@ impl Decoder<'_> {
                 }
                 if ctrl & 1 == 0 {
                     return Err("OSD private plane requires converter control bit0".into());
+                }
+                if header[..8] != emulator_codec::MAGIC[..] {
+                    // The camera's own transport: run-length lines in slots of the source
+                    // width's linear size, lengths in the second plane (run_length.rs).
+                    let (source_width, source_height) = (sx, sy);
+                    let (qx, qy) = (sw, sh);
+                    if qx == 0 || qy == 0 || source_width == 0 || source_height == 0 {
+                        return Err("OSD source dimensions/sampling ratios invalid".into());
+                    }
+                    let sw = ((ww - 1) * qx / 4096) + 1;
+                    let sh = ((wh - 1) * qy / 4096) + 1;
+                    if sw > source_width || sh > source_height {
+                        return Err("OSD source rectangle exceeds converted pixmap".into());
+                    }
+                    planes.push(Plane {
+                        address,
+                        stride: run_length::slot(source_width) as u32,
+                        source_x: 0,
+                        source_y: 0,
+                        source_width: sw,
+                        source_height: sh,
+                        sampling: Some([qx, qy]),
+                        work_x: wx,
+                        work_y: wy,
+                        work_width: ww,
+                        work_height: wh,
+                        order: PixelOrder::RunLength,
+                        alpha: Alpha::Straight,
+                        plane_alpha: 255,
+                    });
+                    continue;
                 }
                 let publication = emulator_codec::decode(&header)?;
                 if publication.primary != address {

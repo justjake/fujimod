@@ -1,0 +1,98 @@
+{
+  "$schema": "https://fujimod.com/schemas/emulator-run-configuration.schema.json",
+  "schema": 1,
+  "id": "gfx100rf-114",
+  "purpose": "rom_boot",
+  "body_id": "gfx100rf",
+  "firmware_id": "gfx100rf-114",
+  "execution": {
+    "mode": "strict",
+    "engine": "hypervisor",
+    "quantum": 1000,
+    "instructions_per_tick": {
+      "numerator": 1,
+      "denominator": 1
+    }
+  },
+  "scene": {
+    "kind": "xp5",
+    "frames": [
+      {
+        "block_ids": [
+          "receiver0"
+        ],
+        "period_ticks": 33333000,
+        "active_ticks": 10000000,
+        "luma": null
+      },
+      {
+        "block_ids": [
+          "receiver1"
+        ],
+        "period_ticks": 33333000,
+        "active_ticks": null,
+        "luma": null
+      },
+      {
+        "block_ids": [
+          "movdc0"
+        ],
+        "period_ticks": 33333000,
+        "active_ticks": null,
+        "luma": 128
+      },
+      {
+        "block_ids": [
+          "movdc1"
+        ],
+        "period_ticks": 33333000,
+        "active_ticks": null,
+        "luma": 128
+      },
+      {
+        "block_ids": [
+          "movdc2"
+        ],
+        "period_ticks": 33333000,
+        "active_ticks": null,
+        "luma": 128
+      },
+      {
+        "block_ids": [
+          "preview"
+        ],
+        "period_ticks": 33333000,
+        "active_ticks": null,
+        "luma": 128
+      }
+    ],
+    "statistics": [],
+    "command_images": [
+      {
+        "block_ids": [
+          "rifp"
+        ],
+        "luma": 128
+      }
+    ]
+  },
+  "audio_signals": [
+    {
+      "block_id": "audio-serial-0",
+      "sample_rate_hz": 48000,
+      "tone_hz": 1000,
+      "tone_amplitude_thousandths": 250
+    },
+    {
+      "block_id": "audio-serial-1",
+      "sample_rate_hz": 48000,
+      "tone_hz": 1000,
+      "tone_amplitude_thousandths": 250
+    }
+  ],
+  "overlays": [],
+  "preset": {
+    "factory_options": {},
+    "firmware_profile_id": "gfx100rf-114"
+  }
+}

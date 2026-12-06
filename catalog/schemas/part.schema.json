@@ -1903,6 +1903,51 @@
         },
         {
           "additionalProperties": false,
+          "description": "Touch panel controller on a control bus, answering what a touch task reads, with no\nfinger on it.",
+          "properties": {
+            "kind": {
+              "const": "touch-panel",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "DC focus motor of a fixed lens, run as a velocity plant: its position follows the PWM\ndrive it receives.",
+          "properties": {
+            "basis": {
+              "description": "How these values were established.",
+              "type": "string"
+            },
+            "gain": {
+              "description": "Encoder counts per second for each PWM count of drive.",
+              "format": "int64",
+              "type": "integer"
+            },
+            "home_above": {
+              "description": "Position above which the home sensor reads high.",
+              "format": "int64",
+              "type": "integer"
+            },
+            "kind": {
+              "const": "focus-motor",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "gain",
+            "home_above",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "Lens image-stabilizer command and status protocol.",
           "properties": {
             "commands": {

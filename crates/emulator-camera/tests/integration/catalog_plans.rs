@@ -23,15 +23,14 @@ use Expected::{Gap, Rec, Started};
 use StartupPath::{Application, Exr2, Xp5};
 
 const NO_DEVICE_LIST: &str = "has no device list yet";
-const NO_XP5_INPUTS: &str = "declares no XP5 startup inputs yet";
 const NO_DRAM: &str = "declares no DRAM address space";
 const PLAN: &str = "starts from an application startup plan";
 const NO_START: &str = "declares no start";
 
 /// Every bundled firmware and what its plan reaches.
 const EXPECTED: &[(&str, Expected)] = &[
-    ("gfx100rf-112", Gap(NO_XP5_INPUTS)),
-    ("gfx100rf-114", Gap(NO_XP5_INPUTS)),
+    ("gfx100rf-112", Started(Xp5)),
+    ("gfx100rf-114", Started(Xp5)),
     ("gfx100s-213", Gap(PLAN)),
     ("gfx50r-311", Gap(PLAN)),
     ("x100f-212", Gap(NO_DRAM)),

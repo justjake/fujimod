@@ -199,6 +199,10 @@ impl Device for Adc {
             0 | 4 | 8 | 0xc | 0x4c | 0x50 | 0x54 => u64::from(self.register(offset)),
             0x10..=0x48 => {
                 let n = ((offset - 0x10) / 4) as usize;
+                // Research aid: a held ladder key typed into a running session (live_input.rs).
+                if let Some(sample) = crate::live_input::adc(n, cx.now()) {
+                    return u64::from(sample);
+                }
                 self.overrides[n]
                     .unwrap_or_else(|| self.samples.get(n).expect("XP5 ADC has 15 channels"))
                     as u64

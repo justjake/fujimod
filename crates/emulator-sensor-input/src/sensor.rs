@@ -678,7 +678,9 @@ impl Sensor {
             ));
         }
         let size = stride * u64::from(height - 1) + line;
-        if size > 128 * 1024 * 1024 {
+        // A guard against a mis-decoded geometry, not a hardware limit. The largest stock frame
+        // is the GFX100RF's full 102 MP readout, about 204 MB at 16 bits a sample.
+        if size > 512 * 1024 * 1024 {
             return Err("receiver frame exceeds functional DMA limit".into());
         }
         if let Some((picture, scene)) = movie.zip(self.6) {
@@ -810,7 +812,7 @@ impl Sensor {
                 reg(0x08)
             ));
         }
-        if pitch * u64::from(lines - 1) + line > 128 * 1024 * 1024 {
+        if pitch * u64::from(lines - 1) + line > 512 * 1024 * 1024 {
             return Err("still RAW frame exceeds functional DMA limit".into());
         }
         let exposure = self.relative_exposure();
@@ -1119,6 +1121,8 @@ pub struct Command {
     latency_ticks: u64,
     retain_unmodeled: bool,
     single_read_descriptor: bool,
+    /// Accept transfer kind 3 in the standard descriptor family ([`Command::with_read_transfer_kind`]).
+    read_transfer_kind: bool,
     /// End (exclusive) of the window offsets that retain words when `retain_unmodeled` is set.
     retain_limit: u64,
     /// The last `sensor exposure:` line's content and the lines logged so far.
@@ -1136,6 +1140,7 @@ impl Command {
             latency_ticks,
             retain_unmodeled: false,
             single_read_descriptor: false,
+            read_transfer_kind: false,
             retain_limit: 0x244,
             exposure_log: (String::new(), 0),
         })
@@ -1219,6 +1224,13 @@ impl Command {
         self.single_read_descriptor = true;
         self
     }
+    /// Accept transfer kind 3 (format bits 17:16) with the standard packet list. The GFX100RF 1.14
+    /// writer 0x31b5a9c submits register writes (opcode 0x81) with kind 1 and its reader 0x31b5b98
+    /// submits a read (opcode 0x82) with kind 3; both are one packet list of the same shape.
+    pub fn with_read_transfer_kind(mut self) -> Self {
+        self.read_transfer_kind = true;
+        self
+    }
     fn checkpoint_kind(&self) -> &'static str {
         if self.single_read_descriptor {
             "imaging-sensor-single-read"
@@ -1238,7 +1250,9 @@ impl Command {
         }
         let format = self.reg(0x208);
         let single = self.single_read_descriptor && format == 0x30401;
-        if (!single && format & 0x7fffff00 != 0x10400)
+        let standard = format & 0x7fffff00 == 0x10400
+            || (self.read_transfer_kind && format & 0x7fffff00 == 0x30400);
+        if (!single && !standard)
             || (single && (self.reg(0x20c) != 0 || self.reg(0x210) & 7 != 0))
             || self.reg(0x21c) != 0
             || self.reg(0x214) != 0
@@ -2804,6 +2818,13 @@ mod single_descriptor_tests {
                 assert_eq!(command.read(&mut cx, 0x10240, 4), u64::from(data) << 16);
             }
         }
+    }
+    #[test]
+    fn read_transfer_kind_takes_the_standard_packet_list() {
+        let valid = [0x82, 0, 0x12, 0, 0, 0, 0, 0];
+        let (command, mut host) = fixture(false, valid, 0x30401);
+        let mut command = command.with_read_transfer_kind();
+        assert!(submit(&mut command, &mut host).is_ok());
     }
     #[test]
     fn descriptor_and_packet_controls_preserve_standard_family() {
