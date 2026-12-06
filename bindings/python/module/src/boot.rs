@@ -195,7 +195,7 @@ impl Boot for CatalogBoot {
             settings: inputs.settings,
             clock_seconds_2000: inputs.clock_seconds_2000,
             preferred_languages: inputs.preferred_languages,
-            camera: inputs.camera,
+            camera: inputs.camera.map(boot::CameraSections::Directory),
             access_point,
             phone,
             capability_reply,

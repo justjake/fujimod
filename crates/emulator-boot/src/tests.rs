@@ -3,11 +3,11 @@ use fujimod_catalog_configuration::Exr2RunScene;
 use fujimod_catalog_controls::{ElectricalInput, InputTarget};
 
 /// The reference X70's NAND sections in the catalog.
-fn reference_camera() -> PathBuf {
-    PathBuf::from(concat!(
+fn reference_camera() -> CameraSections {
+    CameraSections::Directory(PathBuf::from(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../catalog/bodies/x70/cameras/reference"
-    ))
+    )))
 }
 
 #[test]

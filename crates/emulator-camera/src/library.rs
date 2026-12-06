@@ -19,7 +19,7 @@
 use fujimod_catalog::{ReferenceCatalog, reference::ContentIdentity};
 use fujimod_catalog_configuration::RunConfiguration;
 use fujimod_catalog_resolution::ResolvedConfiguration;
-use fujimod_emulator_boot::firmware_file;
+use fujimod_emulator_boot::{CameraSections, firmware_file};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{
@@ -505,7 +505,11 @@ impl Library {
     }
 
     /// The zstd-compressed NAND sections of a body's camera.
-    pub(crate) fn camera(&self, body_id: &str, camera_id: &str) -> Result<PathBuf, LibraryError> {
+    pub(crate) fn camera(
+        &self,
+        body_id: &str,
+        camera_id: &str,
+    ) -> Result<CameraSections, LibraryError> {
         embedded_camera(body_id, camera_id).ok_or_else(|| {
             LibraryError::Missing(format!(
                 "{body_id} camera {camera_id} has no NAND sections in the catalog"
@@ -829,16 +833,35 @@ fn scan(root: &Path) -> Result<BTreeMap<String, Record>, LibraryError> {
     Ok(records)
 }
 
-/// The catalog's checked reference camera sections.
-fn embedded_camera(body_id: &str, camera_id: &str) -> Option<PathBuf> {
-    if body_id != "x70" || camera_id != "reference" {
-        return None;
-    }
-    Some(PathBuf::from(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../catalog/bodies/x70/cameras/reference"
-    )))
+/// The catalog's checked reference camera sections, built into the program so
+/// an installed package needs no catalog checkout.
+fn embedded_camera(body_id: &str, camera_id: &str) -> Option<CameraSections> {
+    (body_id == "x70" && camera_id == "reference")
+        .then_some(CameraSections::Embedded(X70_REFERENCE))
 }
+
+macro_rules! reference_section {
+    ($name:literal) => {
+        (
+            $name,
+            include_bytes!(concat!(
+                "../../../catalog/bodies/x70/cameras/reference/",
+                $name
+            ))
+            .as_slice(),
+        )
+    };
+}
+
+/// Every file of `catalog/bodies/x70/cameras/reference`.
+const X70_REFERENCE: &[(&str, &[u8])] = &[
+    reference_section!("nand-configuration.bin.zst"),
+    reference_section!("nand-sensor-table-1.bin.zst"),
+    reference_section!("nand-sensor-table-2.bin.zst"),
+    reference_section!("nand-sensor-table-3.bin.zst"),
+    reference_section!("nand-sensor-table-4.bin.zst"),
+    reference_section!("nand-tone-curves.bin.zst"),
+];
 
 #[cfg(test)]
 mod tests {
@@ -1090,9 +1113,29 @@ mod tests {
         let _ = fs::remove_dir_all(&directory);
         fs::create_dir_all(&directory).unwrap();
         let library = Library::new(&directory).unwrap();
-        let camera = library.camera("x70", "reference").unwrap();
-        assert!(camera.is_dir(), "{} is not a directory", camera.display());
-        assert!(camera.join("nand-configuration.bin.zst").is_file());
+        let CameraSections::Embedded(files) = library.camera("x70", "reference").unwrap() else {
+            panic!("the reference camera is not built in");
+        };
+        let catalog = Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../catalog/bodies/x70/cameras/reference"
+        ));
+        let mut names: Vec<_> = fs::read_dir(catalog)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        assert_eq!(
+            files.iter().map(|(name, _)| *name).collect::<Vec<_>>(),
+            names
+        );
+        for (name, bytes) in files {
+            assert_eq!(
+                *bytes,
+                fs::read(catalog.join(name)).unwrap().as_slice(),
+                "{name}"
+            );
+        }
         fs::remove_dir_all(&directory).unwrap();
     }
 }

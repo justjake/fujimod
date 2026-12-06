@@ -221,7 +221,9 @@ fn launch_camera(request: LaunchRequest) -> Result<(LaunchedCamera, Running), St
                         .map(fujimod_emulator_boot::FirmwareFile::Path),
                     nand: None,
                     settings: None,
-                    camera: request.camera,
+                    camera: request
+                        .camera
+                        .map(fujimod_emulator_boot::CameraSections::Directory),
                     application_plan: request.application_plan,
                     cards: Default::default(),
                     discovery: false,
