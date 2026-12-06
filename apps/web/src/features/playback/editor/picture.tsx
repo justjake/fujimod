@@ -27,6 +27,9 @@ import {
 
 export interface Source {
   pixels: Uint8ClampedArray;
+  /** The pixels' size: the photo's PHOTO_W by PHOTO_H at a resolution. */
+  w: number;
+  h: number;
   /** Input brightness on the stops axis, 64 bins. */
   histogram: number[];
 }
@@ -57,26 +60,34 @@ export function shotOf(s: UnifiedState): Shot {
 
 const sources = new Map<string, Promise<Source>>();
 
-export function source(shot: Shot): Promise<Source> {
-  const key = JSON.stringify(shot);
+/** The resolution the editor's picture develops at: the sample photos'
+ * own, 960 by 640, so a larger screen shows every pixel they have. */
+export const SHARP = 4 / 3;
+
+/** A shot's pixels at `resolution` times PHOTO_W by PHOTO_H. */
+export function source(shot: Shot, resolution = 1): Promise<Source> {
+  const key = `${JSON.stringify(shot)}@${resolution}`;
   const cached = sources.get(key);
   if (cached) return cached;
   const promise = new Promise<Source>((resolve) => {
     const image = new Image();
     image.crossOrigin = 'anonymous';
     image.onload = () => {
+      const W = Math.round(PHOTO_W * resolution);
+      const H = Math.round(PHOTO_H * resolution);
       const canvas = document.createElement('canvas');
-      canvas.width = PHOTO_W;
-      canvas.height = PHOTO_H;
+      canvas.width = W;
+      canvas.height = H;
       const context = canvas.getContext('2d');
       if (!context) throw new Error('No 2D context');
-      const scale = Math.max(PHOTO_W / image.width, PHOTO_H / image.height) * shot.zoom;
+      context.imageSmoothingQuality = 'high';
+      const scale = Math.max(W / image.width, H / image.height) * shot.zoom;
       const w = image.width * scale;
       const h = image.height * scale;
-      const x = Math.min(0, Math.max(PHOTO_W - w, PHOTO_W / 2 - shot.x * w));
-      const y = Math.min(0, Math.max(PHOTO_H - h, PHOTO_H / 2 - shot.y * h));
+      const x = Math.min(0, Math.max(W - w, W / 2 - shot.x * w));
+      const y = Math.min(0, Math.max(H - h, H / 2 - shot.y * h));
       context.drawImage(image, x, y, w, h);
-      const pixels = context.getImageData(0, 0, PHOTO_W, PHOTO_H).data;
+      const pixels = context.getImageData(0, 0, W, H).data;
       const histogram = Array.from({ length: 64 }, () => 0);
       for (let p = 0; p < pixels.length; p += 4) {
         const l =
@@ -86,7 +97,7 @@ export function source(shot: Shot): Promise<Source> {
         histogram[Math.min(63, Math.floor(axis(l * 4096) * 64))]++;
       }
       const peak = Math.max(1, ...histogram);
-      resolve({ pixels, histogram: histogram.map((n) => Math.sqrt(n / peak)) });
+      resolve({ pixels, w: W, h: H, histogram: histogram.map((n) => Math.sqrt(n / peak)) });
     };
     image.src = shot.photo;
   });
@@ -233,10 +244,13 @@ export function develop(
 
   const px = src.pixels;
   const o = out.data;
+  const W = src.w;
+  /* Grain and leaks keep their size on the photo at any resolution. */
+  const k = W / PHOTO_W;
 
-  for (let y = 0; y < PHOTO_H; y++) {
-    for (let x = 0; x < PHOTO_W; x++) {
-      const p = (y * PHOTO_W + x) * 4;
+  for (let y = 0; y < src.h; y++) {
+    for (let x = 0; x < W; x++) {
+      const p = (y * W + x) * 4;
       const r = DECODE[px[p]] * wbR;
       const g = DECODE[px[p + 1]] * wbG;
       const b = DECODE[px[p + 2]] * wbB;
@@ -284,15 +298,15 @@ export function develop(
           G2 += glow * 0.35;
         }
         if (leaks > 0) {
-          const edge = Math.max(0, (x / PHOTO_W - 0.62) / 0.38);
-          const fall = edge * edge * (0.65 + 0.35 * Math.sin(y * 0.015));
+          const edge = Math.max(0, (x / W - 0.62) / 0.38);
+          const fall = edge * edge * (0.65 + 0.35 * Math.sin((y / k) * 0.015));
           R2 += leaks * fall * 1.4;
           G2 += leaks * fall * 0.52;
           B2 += leaks * fall * 0.1;
         }
         if (grainAmp > 0) {
-          const gx = grainLarge ? x >> 1 : x;
-          const gy = grainLarge ? y >> 1 : y;
+          const gx = Math.floor(x / k) >> (grainLarge ? 1 : 0);
+          const gy = Math.floor(y / k) >> (grainLarge ? 1 : 0);
           const h = ((gx * 374761393 + gy * 668265263) ^ (gx * 1274126177)) & 0xff;
           const n = (h / 255 - 0.5) * 2 * grainAmp;
           R2 += n;
@@ -315,6 +329,15 @@ export function drawOverlays(
   filmOnly: boolean,
 ) {
   if (filmOnly) return;
+  /* Drawn in the photo's PHOTO_W by PHOTO_H, at the canvas's resolution. */
+  context.save();
+  const k = context.canvas.width / PHOTO_W;
+  context.scale(k, k);
+  drawPhotoOverlays(context, recipe);
+  context.restore();
+}
+
+function drawPhotoOverlays(context: CanvasRenderingContext2D, recipe: RecipeValues) {
   const borders = recipe.borders ?? 0;
   if (borders > 0) {
     const pad = borders === 1 ? 10 : 20;
@@ -347,6 +370,8 @@ function Canvas(props: {
   style?: JSX.CSSProperties;
 }) {
   let canvas: HTMLCanvasElement | undefined;
+  const W = Math.round(PHOTO_W * SHARP);
+  const H = Math.round(PHOTO_H * SHARP);
   const [src, setSrc] = createSignal<{ shot: Shot; source: Source }>();
   let frame = 0;
   /* One output buffer for the canvas's life, and what was last developed into it: moving the
@@ -362,7 +387,7 @@ function Canvas(props: {
       if (key === shotKey) return;
       shotKey = key;
       const shot = JSON.parse(key) as Shot;
-      void source(shot).then((s) => {
+      void source(shot, SHARP).then((s) => {
         if (key === shotKey && src()?.source !== s) setSrc({ shot, source: s });
       });
     },
@@ -379,7 +404,7 @@ function Canvas(props: {
         const context = canvas?.getContext('2d');
         if (!context) return;
         last = next;
-        out ??= context.createImageData(PHOTO_W, PHOTO_H);
+        out ??= context.createImageData(W, H);
         develop(film, recipe, filmOnly, s.source, out);
         context.putImageData(out, 0, 0);
         drawOverlays(context, recipe, filmOnly);
@@ -390,10 +415,10 @@ function Canvas(props: {
   return (
     <canvas
       ref={(element) => (canvas = element)}
-      width={PHOTO_W}
-      height={PHOTO_H}
+      width={W}
+      height={H}
       class="absolute inset-0"
-      style={props.style}
+      style={{ width: `${PHOTO_W}px`, height: `${PHOTO_H}px`, ...props.style }}
     />
   );
 }

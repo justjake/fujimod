@@ -23,6 +23,7 @@ describe('editorLayout', () => {
     expect(l.stacked).toBe(true);
     expect(l.view).toEqual({ x: 0, y: 0, w: 360, h: 240 });
     expect(l.tools).toEqual({ y: 240, h: 540 });
+    expect(editorLayout({ w: 360, h: 780 }, false, 40).view.h).toBe(280);
   });
 
   it('gives the picture the screen while the column is hidden', () => {

@@ -32,11 +32,13 @@ export interface EditorLayout {
   tools: { y: number; h: number };
 }
 
-/** The editor's layout; with the column hidden the picture takes the screen. */
-export function editorLayout(screen: ScreenSize, columnHidden: boolean): EditorLayout {
+/** The editor's layout; with the column hidden the picture takes the screen.
+ * On a tall screen the picture grows by `foot` to keep a band below the
+ * photo clear, as the crop keeps the chips off its handles. */
+export function editorLayout(screen: ScreenSize, columnHidden: boolean, foot = 0): EditorLayout {
   const whole = { x: 0, y: 0, w: screen.w, h: screen.h };
   if (screen.h > screen.w) {
-    const h = columnHidden ? screen.h : Math.round((screen.w * PHOTO_H) / PHOTO_W);
+    const h = columnHidden ? screen.h : Math.round((screen.w * PHOTO_H) / PHOTO_W) + foot;
     const view = { x: 0, y: 0, w: screen.w, h };
     return {
       stacked: true,

@@ -1,4 +1,4 @@
-import { createSignal, For, onSettled, Show } from 'solid-js';
+import { createEffect, createSignal, For, onSettled, Show } from 'solid-js';
 import { getRequestEvent } from '@solidjs/web';
 import { Confirmation } from '../../design/confirmation';
 import {
@@ -12,8 +12,12 @@ import {
   type PlaybackThemeId,
 } from '../../design/themes';
 import { ThemedScreen } from '../../design/kit/theme';
-import { sheetPushesBack } from './editor/screen';
+import { sheetPushesBack, type Rect } from './editor/screen';
 import { EditorSheets, sheetOpen } from './editor/sheets';
+import { Collection } from './desk/Collection';
+import { KeyBar } from './desk/KeyBar';
+import { deskLayout, deviceWindow, paneScreen, type Device } from './desk/layout';
+import './desk/desk.css';
 import {
   SPLIT,
   activeRawFrame,
@@ -126,10 +130,9 @@ const EDITOR_THEMES: Readonly<Record<PlaybackThemeId, EditorThemeId>> = {
   'playback-glass': 'glass',
 };
 
-/** CAMERA shows the camera's screen; the others open the editor across the
- * window as that device shows it. */
+/** CAMERA shows the camera's screen; the others open the library and the
+ * editor across the window as that device shows them. */
 type DisplayMode = 'camera' | Device;
-type Device = 'phone' | 'tablet' | 'desktop';
 const DISPLAY_OPTIONS: readonly { readonly v: DisplayMode; readonly label: string }[] = [
   { v: 'camera', label: 'CAMERA' },
   { v: 'phone', label: 'PHONE' },
@@ -138,54 +141,15 @@ const DISPLAY_OPTIONS: readonly { readonly v: DisplayMode; readonly label: strin
 ];
 const DISPLAY_MODES = new Set<string>(DISPLAY_OPTIONS.map((o) => o.v));
 
-/** Each device's window, in CSS pixels, for showing it in a window of
- * another kind. */
-const DEVICE_WINDOW: Record<Device, ScreenSize> = {
-  phone: { w: 393, h: 852 },
-  tablet: { w: 1180, h: 820 },
-  desktop: { w: 1440, h: 900 },
-};
-
-/** The kind of device a window belongs to. */
-function windowDevice(window: ScreenSize): Device {
-  if (Math.min(window.w, window.h) < 600) return 'phone';
-  return Math.max(window.w, window.h) <= 1400 ? 'tablet' : 'desktop';
-}
-
-/** The DISPLAY switch's height above the editor in a window. */
+/** The DISPLAY switch's height above a device's window. */
 const SWITCH_BAR = 40;
 
-/** An upright window's width in screen pixels: a phone's text a little
- * smaller than iOS's body text. */
-const UPRIGHT_WIDTH = 480;
-
-/** The editor's screen in a window: the camera's proportions enlarged, the
- * picture taking the room the window adds. An upright window is
- * UPRIGHT_WIDTH screen pixels wide; the picture sits above the tools. */
-function largeScreen(window: ScreenSize): { scale: number; screen: ScreenSize } {
-  const scale =
-    window.h > window.w
-      ? window.w / UPRIGHT_WIDTH
-      : Math.max(1, Math.min(2, window.h / 640, window.w / 1080));
-  return { scale, screen: { w: Math.round(window.w / scale), h: Math.round(window.h / scale) } };
-}
-
-/** A device's editor in the room a window leaves below the switch: the
- * window itself when it is that kind of device, otherwise the device's own
- * window shrunk to fit. */
-function deviceScreen(
-  device: Device,
-  room: ScreenSize,
-): { scale: number; screen: ScreenSize; frame: ScreenSize } {
-  const frame = windowDevice(room) === device ? room : DEVICE_WINDOW[device];
-  const fit = Math.min(1, room.w / frame.w, room.h / frame.h);
-  const large = largeScreen(frame);
-  return {
-    scale: large.scale * fit,
-    screen: large.screen,
-    frame: { w: frame.w * fit, h: frame.h * fit },
-  };
-}
+const place = (r: Rect) => ({
+  left: `${r.x}px`,
+  top: `${r.y}px`,
+  width: `${r.w}px`,
+  height: `${r.h}px`,
+});
 
 const HUD_OPTIONS: readonly { readonly v: HudStyleMode; readonly label: string }[] = [
   { v: 'soft', label: 'Soft shadow' },
@@ -926,13 +890,28 @@ export function PlaybackDemo() {
   const [display, setDisplay] = createSignal<DisplayMode>('camera');
   /** The browser window, measured once the page is in it; LARGE waits for it. */
   const [windowSize, setWindowSize] = createSignal<ScreenSize | null>(null);
-  const device = () => {
+  /** A phone, tablet or desktop window: its size, how far it is shrunk to
+   * fit the browser window, and its panes. */
+  const desk = () => {
     const d = display();
-    if (d === 'camera') return null;
-    const win = windowSize() ?? CAMERA_SCREEN;
-    return deviceScreen(d, { w: win.w, h: win.h - SWITCH_BAR });
+    const win = windowSize();
+    if (d === 'camera' || !win) return null;
+    const { size, fit } = deviceWindow(d, { w: win.w, h: win.h - SWITCH_BAR });
+    return { size, fit, layout: deskLayout(d, size, Boolean(editorState())) };
   };
-  const editorScreen = () => device()?.screen ?? CAMERA_SCREEN;
+  const editorScreen = () => {
+    const k = desk();
+    return k?.layout.editor ? paneScreen(k.layout.editor, k.layout.scale) : CAMERA_SCREEN;
+  };
+  /** Bumped whenever the library changes, for the Collection. */
+  const [libraryTick, setLibraryTick] = createSignal(0);
+  /* Playback's screens move into a device's window and back to the
+     camera's screen. */
+  let deskShown = false;
+  createEffect(display, (d) => {
+    if (d !== 'camera') deskShown = true;
+    else if (deskShown) requestAnimationFrame(() => screenEl && engine.mount(screenEl));
+  });
 
   const updateScale = () => {
     if (!boxEl) return;
@@ -1017,7 +996,7 @@ export function PlaybackDemo() {
           style={{
             width: `${editorScreen().w}px`,
             height: `${editorScreen().h}px`,
-            transform: `scale(${device()?.scale ?? scale()})`,
+            transform: `scale(${desk()?.layout.scale ?? scale()})`,
           }}
         >
           <ThemedScreen
@@ -1785,21 +1764,89 @@ export function PlaybackDemo() {
         </div>
       </div>
 
-      <Show when={device()}>
-        {(d) => (
-          <Show when={windowSize() && editorState()}>
-            <div class="pb-large">
-              <div class="pb-large-bar">{displaySwitch()}</div>
-              <div class="pb-large-stage">
+      <Show when={desk()}>
+        {(k) => (
+          <div class="pb-large">
+            <div class="pb-large-bar">{displaySwitch()}</div>
+            <div class="pb-large-stage">
+              <div
+                class="pb-desk"
+                style={{
+                  width: `${k().size.w * k().fit}px`,
+                  height: `${k().size.h * k().fit}px`,
+                }}
+              >
                 <div
-                  class="pb-large-frame"
-                  style={{ width: `${d().frame.w}px`, height: `${d().frame.h}px` }}
+                  class="pb-desk-window"
+                  style={{
+                    width: `${k().size.w}px`,
+                    height: `${k().size.h}px`,
+                    transform: `scale(${k().fit})`,
+                  }}
                 >
-                  {editorHost()}
+                  <Show when={k().layout.collection}>
+                    {(r) => (
+                      <div class="pb-desk-pane collection" style={place(r())}>
+                        <div
+                          class="pb-desk-scaled"
+                          style={{ transform: `scale(${k().layout.scale})` }}
+                        >
+                          <ThemedScreen
+                            theme={EDITOR_THEMES[snap().options.theme]}
+                            accent={SWATCHES[DEFAULT_ACCENTS.play]}
+                            size={paneScreen(r(), k().layout.scale)}
+                          >
+                            <Collection
+                              lib={engine}
+                              tick={() => (snap(), libraryTick())}
+                              focused={() => (libraryTick(), snap(), engine.st.photo)}
+                              size={paneScreen(r(), k().layout.scale)}
+                              show={(p) => engine.focusPhoto(p)}
+                              edit={(p) => {
+                                engine.focusPhoto(p);
+                                engine.openEditorForCurrent();
+                              }}
+                              changed={() => {
+                                engine.changed();
+                                setLibraryTick(libraryTick() + 1);
+                              }}
+                              toast={(text) => engine.toast(text, 2200)}
+                            />
+                          </ThemedScreen>
+                        </div>
+                      </div>
+                    )}
+                  </Show>
+                  <Show when={k().layout.picture}>
+                    {(r) => {
+                      const fit = () => Math.min(r().w / 720, r().h / 480);
+                      return (
+                        <div class="pb-desk-pane picture" style={place(r())}>
+                          <div
+                            class={screenClass()}
+                            ref={(el) => requestAnimationFrame(() => engine.mount(el))}
+                            role="img"
+                            aria-label="Camera screen"
+                            style={`${themeDeclarations(snap().options.theme, THEMES[snap().options.theme].accent, GLASS_DEFAULT)} left: ${(r().w - 720 * fit()) / 2}px; top: ${(r().h - 480 * fit()) / 2}px; transform: scale(${fit()});`}
+                          />
+                        </div>
+                      );
+                    }}
+                  </Show>
+                  <Show when={k().layout.editor}>
+                    {(r) => (
+                      <div class="pb-desk-pane" style={place(r())}>
+                        {editorHost()}
+                      </div>
+                    )}
+                  </Show>
+                  <div class="pb-desk-pane" style={place(k().layout.keys)}>
+                    <KeyBar press={(key) => pressKey(key, true)} />
+                  </div>
                 </div>
               </div>
             </div>
-          </Show>
+          </div>
         )}
       </Show>
 

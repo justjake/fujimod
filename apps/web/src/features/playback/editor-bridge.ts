@@ -435,8 +435,13 @@ export function toPhotoEditVersions(
   existing?: readonly PhotoEditVersion[],
 ): PhotoEditVersion[] {
   const byId = new Map((existing ?? []).map((v) => [v.id, v]));
-  return versions.map((v) => {
+  return versions.map((v, i) => {
     const prev = byId.get(v.id);
+    const same =
+      prev &&
+      prev.filmOnly === v.filmOnly &&
+      JSON.stringify([prev.recipe, prev.film, prev.crop]) ===
+        JSON.stringify([v.recipe, v.film, v.crop]);
     return {
       id: v.id,
       label: v.label,
@@ -450,6 +455,7 @@ export function toPhotoEditVersions(
       nextNumber: v.nextNumber,
       developedUrl: prev?.developedUrl,
       summary: prev?.summary,
+      editedAt: i === 0 ? undefined : same ? prev.editedAt : Date.now(),
     };
   });
 }

@@ -728,6 +728,18 @@ export class PlaybackEngine {
     return fr[0];
   }
 
+  /** Show a change made to the photos from outside the screen, as the
+   * Collection's actions make. */
+  changed(): void {
+    this.refresh();
+    const p = this.st.photo;
+    if (p?.erased) {
+      const next = this.live().at(-1) ?? null;
+      this.st.photo = next && next.group && this.gOn(next.group) ? this.keyOf(next.group) : next;
+    }
+    this.render('');
+  }
+
   refresh(): void {
     const ps = this.live();
     const sessions: Session[] = [];

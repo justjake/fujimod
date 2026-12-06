@@ -1754,7 +1754,10 @@ export function UnifiedEditor(props: {
 
   /** Where the picture and the tools go; the picture takes the screen while
    * the column is hidden. */
-  const layout = () => editorLayout(screen(), hideColumn());
+  /** While the crop is shown on a tall screen, the picture holds the chips
+   * below the photo. */
+  const layout = () =>
+    editorLayout(screen(), hideColumn(), cropShown() && !s().cropAdjust ? LEGEND_BAND : 0);
   /** The picture in view, where touches zoom, pan and move the split. */
   const previewView = () => layout().view;
   /** Where a fly-out from the column starts: beside it, or at the right
