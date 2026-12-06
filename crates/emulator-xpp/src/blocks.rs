@@ -413,6 +413,10 @@ pub struct Block {
     /// A host picture the film develops pixel by pixel: width, height, rows
     /// of sRGB bytes.
     film_picture: Option<(u64, u64, Arc<[u8]>)>,
+    /// How the board's picture becomes the camera's light, for the film and
+    /// for a development job, which then develop it at a flat white-balance
+    /// reference ([`crate::picture`]).
+    picture_daylight: Option<Arc<crate::picture::Daylight>>,
     /// The last developed picture and what it was developed from; derived
     /// output only, never part of the block's state.
     film_frame: Mutex<Option<FilmFrame>>,
@@ -470,6 +474,7 @@ impl Block {
             film_exposure: None,
             film_light: None,
             film_picture: None,
+            picture_daylight: None,
             film_frame: Mutex::new(None),
             state: State::default(),
         })
@@ -536,6 +541,20 @@ impl Block {
             return Err("Only a development job reads a color unit".into());
         }
         self.color = Some((words, reference));
+        Ok(self)
+    }
+    /// The board's picture is a daylight photo: while the board shows one, a
+    /// development job or the live-view film reads the camera's light at a
+    /// flat white-balance reference ([`crate::picture`]).
+    pub fn with_picture_daylight(
+        mut self,
+        daylight: Arc<crate::picture::Daylight>,
+    ) -> Result<Self, String> {
+        let film = matches!(self.image, Some((_, Picture::Film(..))));
+        if self.color.is_none() || !(film || matches!(self.work, Some(Work::Develop { .. }))) {
+            return Err("Only a film or a development job reads the board's picture".into());
+        }
+        self.picture_daylight = Some(daylight);
         Ok(self)
     }
     /// Develop with the matrix and curves of the still tone unit's published
@@ -655,13 +674,20 @@ impl Block {
                     phase
                 };
                 let phase = (usize::from(phase.0), usize::from(phase.1));
+                // A daylight picture on the sensor is the camera's own light.
+                let camera_light = self.picture_daylight.is_some()
+                    && fujimod_emulator_imaging::frame::scene_of(cx).is_some();
                 let film = match &self.color {
                     Some((words, reference)) => {
                         let words = words.lock().unwrap();
                         let still = self.tone.as_ref().map(|tone| tone.lock().unwrap());
+                        let reference = match camera_light {
+                            true => crate::picture::Daylight::reference(*reference),
+                            false => *reference,
+                        };
                         Some((
                             crate::development::film(still.as_deref(), &words)?,
-                            crate::development::white_balance(&words, *reference)?,
+                            crate::development::white_balance(&words, reference)?,
                         ))
                     }
                     None => None,
@@ -897,6 +923,7 @@ impl Block {
             return Some(Ok(frame.image.clone()));
         }
         let rendered;
+        let mut reference = reference;
         let (w, h, rgb): (&u64, &u64, &[u8]) = match board {
             Some((scene, _)) => {
                 let mut raster = Vec::with_capacity((width * lines * 3) as usize);
@@ -910,6 +937,10 @@ impl Block {
                     },
                 )
                 .ok()?;
+                if let Some(daylight) = &self.picture_daylight {
+                    daylight.convert_row(&mut raster);
+                    reference = crate::picture::Daylight::reference(reference);
+                }
                 rendered = raster;
                 (&width, &lines, &rendered)
             }

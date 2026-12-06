@@ -1298,6 +1298,29 @@ pub struct LiveViewFilm {
     /// `linear_rgb`, and the white-balance references act as flat gains.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub camera_raw_radiance: Option<CameraRawRadiance>,
+    /// How the camera's picture, an ordinary photo lit by daylight, becomes
+    /// the camera's own light: the camera's color matrix and the light of a
+    /// white surface. The converted picture is then relative to
+    /// `camera_raw_radiance`, which it needs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub daylight: Option<DaylightPicture>,
+}
+
+/// Declared conversion of a display-referred sRGB photo, lit by daylight, to
+/// the camera's per-site light.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "ResetDaylightPicture"))]
+pub struct DaylightPicture {
+    /// Declared basis.
+    pub basis: String,
+    /// The camera's D65 color matrix, CIE XYZ to camera (R, G, B), row by
+    /// row, in ten-thousandths (the DNG `ColorMatrix` form).
+    pub color_matrix: [i32; 9],
+    /// Light of a white surface's green sites, on the sensor's 16383 scale:
+    /// the exposure a photo's white is read at.
+    pub white: u16,
 }
 
 /// Declared per-site light of the film scene's wall in camera space.

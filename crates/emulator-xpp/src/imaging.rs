@@ -191,6 +191,8 @@ pub struct Control {
     /// Host RGB image (width, height, rows of red, green and blue bytes)
     /// written instead of the virtual scene.
     sensor_image: Option<(u64, u64, std::sync::Arc<[u8]>)>,
+    /// How the board's picture becomes the camera's light, when it does.
+    daylight: Option<Arc<crate::picture::Daylight>>,
     /// Opt-in register-bus frame log (see [`FrameRecord`]).
     write_log: Option<Vec<FrameRecord>>,
     write_log_sequence: u64,
@@ -221,6 +223,7 @@ impl Control {
             sensor_frame: false,
             readout_port: None,
             sensor_image: None,
+            daylight: None,
             write_log: None,
             write_log_sequence: 0,
             integration: None,
@@ -280,6 +283,18 @@ impl Control {
         self.sensor_image = Some((width, height, rgb.into()));
         Ok(self)
     }
+    /// The board's picture is a daylight photo the read-out writes as the
+    /// camera's light ([`crate::picture`]).
+    pub fn with_picture_daylight(
+        mut self,
+        daylight: Arc<crate::picture::Daylight>,
+    ) -> Result<Self, String> {
+        if !self.sensor_frame {
+            return Err("A picture daylight conversion needs a sensor frame".into());
+        }
+        self.daylight = Some(daylight);
+        Ok(self)
+    }
     /// Record every register-bus frame (diagnostic only; off by default and
     /// kept out of the checkpoint state).
     pub fn with_write_log(mut self) -> Self {
@@ -327,13 +342,10 @@ impl Control {
         // the declared scene.
         let picture = match self.sensor_image {
             Some(_) => None,
-            None => fujimod_emulator_imaging::frame::scene_of(cx),
+            None => crate::picture::board_picture(cx),
         };
         // The board's picture is as bright as it declares.
-        let luminance = match picture {
-            Some(_) => fujimod_emulator_imaging::frame::scene_luminance(cx),
-            None => 1.,
-        };
+        let luminance = picture.as_ref().map_or(1., |(_, luminance)| *luminance);
         let response: Vec<u16> = (0..=255u8)
             .map(|v| {
                 let srgb = f64::from(v) / 255.;
@@ -346,20 +358,30 @@ impl Control {
             })
             .collect();
         let mut line = vec![0; stride as usize];
-        let mut sample = |y: u64, line: &mut [u8], rgb: &dyn Fn(u64) -> [u8; 3]| {
+        let sample = |y: u64, line: &mut [u8], rgb: &dyn Fn(u64) -> [u8; 3]| {
             let sites = &XTRANS[((y + TILE_PHASE.0) % 6) as usize];
             for (x, sample) in line.as_chunks_mut::<2>().0.iter_mut().enumerate() {
                 let color = sites[(x + TILE_PHASE.1 as usize) % 6] as usize;
                 sample.copy_from_slice(&response[usize::from(rgb(x as u64)[color])].to_le_bytes());
             }
         };
-        if let Some(picture) = picture {
+        if let Some((picture, _)) = picture {
+            let mut converted = Vec::new();
             let written = fujimod_emulator_imaging::frame::render_rgb_lines(
                 &picture,
                 width as usize,
                 lines as usize,
                 |y, row| {
                     let y = y as u64;
+                    let row = match &self.daylight {
+                        Some(daylight) => {
+                            converted.clear();
+                            converted.extend_from_slice(row);
+                            daylight.convert_row(&mut converted);
+                            &converted[..]
+                        }
+                        None => row,
+                    };
                     sample(y, &mut line, &|x| {
                         let i = x as usize * 3;
                         [row[i], row[i + 1], row[i + 2]]

@@ -100,6 +100,38 @@ fn flat_reference(reference: [u32; 3]) -> [u32; 3] {
     [reference[1]; 3]
 }
 
+/// How the board's picture, a daylight photo, becomes the camera's light:
+/// the live-view film's declared conversion and camera-raw radiance. A
+/// caller's sensor picture takes its own path instead.
+fn picture_daylight(reset: &HardwareReset, inputs: &Inputs) -> Result<Option<Value>, String> {
+    let Some(film) = reset
+        .live_view_image
+        .as_ref()
+        .and_then(|image| image.film.as_ref())
+    else {
+        return Ok(None);
+    };
+    let Some(daylight) = film
+        .daylight
+        .as_ref()
+        .filter(|_| inputs.sensor_image.is_none())
+    else {
+        return Ok(None);
+    };
+    let radiance = film
+        .camera_raw_radiance
+        .as_ref()
+        .ok_or("a daylight picture needs a declared camera-raw radiance")?;
+    if radiance.radiance.contains(&0) {
+        return Err("a camera-raw radiance needs light in every channel".into());
+    }
+    Ok(Some(json!({
+        "color_matrix": daylight.color_matrix,
+        "white": daylight.white,
+        "radiance": radiance.radiance,
+    })))
+}
+
 /// The body's board.
 fn body_board(resolved: &ResolvedConfiguration) -> Result<&BodyBoard, String> {
     resolved.board().ok_or_else(|| {
@@ -1829,12 +1861,15 @@ pub fn assemble(resolved: &ResolvedConfiguration, inputs: &Inputs<'_>) -> Result
     )?;
     // Command dials last: they take GPIO pads the bank node declares.
     node_list.extend(encoder_nodes(body, profile)?);
-    let devices = json!({
+    let mut devices = json!({
         "kind": "xpp",
         "cpus": cpus,
         "gic": gic,
         "nodes": node_list,
     });
+    if let Some(daylight) = picture_daylight(&reset, inputs)? {
+        devices["picture_daylight"] = daylight;
+    }
     Ok(Assembly {
         execution,
         devices,
@@ -2623,6 +2658,54 @@ mod tests {
             rgb: vec![255, 0, 0, 0, 0, 255],
             light: SensorImageLight::Rendered,
         }
+    }
+
+    #[test]
+    fn the_board_reads_its_picture_through_the_declared_daylight_conversion() {
+        let resolved = ResolvedConfiguration::bundled("xt20-211").unwrap();
+        let mut reset = resolved.hardware_inputs().unwrap().clone();
+        let (starts, assets) = (starts(), assets());
+        let inputs = |image: Option<&'static SensorImage>| Inputs {
+            starts: &starts,
+            sub_cpu_registers: &[],
+            assets: &assets,
+            sensor_image: image,
+        };
+        assert_eq!(
+            picture_daylight(&reset, &inputs(None)).unwrap(),
+            Some(json!({
+                "color_matrix": [11434, -4948, -1210, -3746, 12042, 1903, -666, 1479, 5235],
+                "white": 9666,
+                "radiance": [721, 764, 168],
+            }))
+        );
+        // A caller's sensor picture takes its own path.
+        let image: &'static SensorImage = Box::leak(Box::new(picture()));
+        assert_eq!(
+            picture_daylight(&reset, &inputs(Some(image))).unwrap(),
+            None
+        );
+        let film = reset
+            .live_view_image
+            .as_mut()
+            .unwrap()
+            .film
+            .as_mut()
+            .unwrap();
+        film.camera_raw_radiance = None;
+        assert_eq!(
+            picture_daylight(&reset, &inputs(None)).unwrap_err(),
+            "a daylight picture needs a declared camera-raw radiance"
+        );
+        reset
+            .live_view_image
+            .as_mut()
+            .unwrap()
+            .film
+            .as_mut()
+            .unwrap()
+            .daylight = None;
+        assert_eq!(picture_daylight(&reset, &inputs(None)).unwrap(), None);
     }
 
     #[test]
