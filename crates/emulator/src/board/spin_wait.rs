@@ -183,6 +183,32 @@ fn restore(cpu: &dyn Cpu, state: &a64_spin::State, pstate: u64) -> Result<(), St
 /// through its processor's own thread.
 type Translations = RefCell<Vec<(u64, fujimod_emulator_cpu::Access, u64)>>;
 
+/// Translate `address` for `access`, remembering the page's translation.
+fn translate_cached(
+    cpu: &dyn Cpu,
+    translations: &Translations,
+    address: u64,
+    access: fujimod_emulator_cpu::Access,
+) -> Option<u64> {
+    const PAGE: u64 = 0x1000;
+    let page = address & !(PAGE - 1);
+    let cached = translations
+        .borrow()
+        .iter()
+        .find(|(at, kind, _)| *at == page && *kind == access)
+        .map(|&(_, _, physical)| physical);
+    Some(match cached {
+        Some(physical) => physical + (address - page),
+        None => {
+            let physical = cpu.translate(address, access).ok()?;
+            translations
+                .borrow_mut()
+                .push((page, access, physical - (address - page)));
+            physical
+        }
+    })
+}
+
 /// Read `bytes` of RAM at `address` through `cpu`'s translation, noting the
 /// physical range in `reads`.
 fn read_ram(
@@ -194,23 +220,7 @@ fn read_ram(
     access: fujimod_emulator_cpu::Access,
     bytes: usize,
 ) -> Option<u64> {
-    const PAGE: u64 = 0x1000;
-    let page = address & !(PAGE - 1);
-    let cached = translations
-        .borrow()
-        .iter()
-        .find(|(at, kind, _)| *at == page && *kind == access)
-        .map(|&(_, _, physical)| physical);
-    let physical = match cached {
-        Some(physical) => physical + (address - page),
-        None => {
-            let physical = cpu.translate(address, access).ok()?;
-            translations
-                .borrow_mut()
-                .push((page, access, physical - (address - page)));
-            physical
-        }
-    };
+    let physical = translate_cached(cpu, translations, address, access)?;
     let mut value = [0; 8];
     memory.read_backing(physical, &mut value[..bytes]).ok()?;
     let range = (physical, physical.checked_add(bytes as u64)?);
@@ -374,7 +384,7 @@ impl State {
             .fold(0, u64::wrapping_add)
     }
     /// At a concurrent window's start, every processor parked: a held
-    /// processor with a FIQ it can take runs this window; the others
+    /// processor with an interrupt it can take runs this window; the others
     /// account the window's entries without running, and a processor that
     /// left its spin pays the entries of its walk out of it.
     pub(super) fn spin_window_begin(&mut self, cpus: &[Rc<dyn Cpu>]) -> Result<(), String> {
@@ -395,18 +405,16 @@ impl State {
                 self.spin_resume(&*cpus[core], core)?;
                 self.spins.count(core, "loop_spin_unobserved_resumes", 1);
             }
-            if let Some(held) = &self.spins.held[core] {
-                // IRQs are masked in a held spin, so only a FIQ with FIQs
-                // unmasked ends it besides the RAM it reads.
-                let fiq_masked = held.pstate & 0x40 != 0;
-                let fiq = !fiq_masked
-                    && (self.pins[core].1
-                        || match &self.interrupts {
-                            Some(g) => g.gic.pins(core)?.1,
-                            None => false,
-                        });
-                if fiq {
+            let interrupted = match &self.spins.held[core] {
+                // Pins the processor takes end the spin besides the RAM it
+                // reads.
+                Some(held) => Some(self.interrupt_deliverable(core, held.pstate)?),
+                None => None,
+            };
+            if let Some(interrupted) = interrupted {
+                if interrupted {
                     self.spin_resume(&*cpus[core], core)?;
+                    self.spins.count(core, "loop_spin_interrupt_resumes", 1);
                 } else {
                     let room = self.parallel.as_ref().ok_or("no window epoch")?.room(core);
                     self.account_interactive(core, room)?;
@@ -446,43 +454,60 @@ impl State {
             && !self.waiting[core]
             && !self.spins.is_held(core)
             && self.spins.debt[core] == 0
-            && self.pins[core] == (false, false)
             && self.error.is_none()
             && !self.memory.watching_writes()
             && self.runnable_peer(core)
     }
-    /// Walk `core` from its stop state: a proven spin with interrupts
-    /// masked, which only RAM it reads can end.
+    /// Whether `core`, with `pstate`'s interrupt masks, takes an interrupt
+    /// that is pending now. The timeline and the interrupt controller raise
+    /// the pins whether or not the processor runs, so a held processor sees
+    /// every interrupt it could have taken at its next window.
+    fn interrupt_deliverable(&self, core: usize, pstate: u64) -> Result<bool, String> {
+        let gic = match &self.interrupts {
+            Some(g) => g.gic.pins(core)?,
+            None => (false, false),
+        };
+        let (irq, fiq) = (self.pins[core].0 || gic.0, self.pins[core].1 || gic.1);
+        Ok(irq && pstate & 0x80 == 0 || fiq && pstate & 0x40 == 0)
+    }
+    /// Walk `core` from its stop state: a proven spin only the RAM it reads
+    /// or an interrupt it takes can end.
     fn window_spin_proof(
         &self,
         cpus: &[Rc<dyn Cpu>],
         core: usize,
-    ) -> Result<Option<(Spin, Vec<(u64, u64)>, u64)>, String> {
+    ) -> Result<Result<(Spin, Vec<(u64, u64)>, u64), &'static str>, String> {
         let cpu = &*cpus[core];
         let pc = scalar(cpu, Register::Pc)?;
+        let translations = RefCell::new(Vec::new());
         let mut fetch = |address: u64| {
-            let physical = cpu
-                .translate(address, fujimod_emulator_cpu::Access::Fetch)
-                .ok()?;
+            let physical = translate_cached(
+                cpu,
+                &translations,
+                address,
+                fujimod_emulator_cpu::Access::Fetch,
+            )?;
             let mut word = [0; 4];
             self.memory.read_backing(physical, &mut word).ok()?;
             Some(u32::from_le_bytes(word))
         };
         if !a64_spin::may_spin(pc, &mut fetch, AHEAD) {
-            return Ok(None);
+            return Ok(Err("loop_spin_window_refused_straight_line"));
         }
         let pstate = scalar(cpu, Register::Pstate)?;
-        // AArch64 state with IRQs masked: PSTATE.nRW is bit 4, PSTATE.I bit 7.
-        // An unmasked spin can end by a timer that no pin shows while the
-        // processor is not running.
-        if pstate & 0x10 != 0 || pstate & 0x80 == 0 {
-            return Ok(None);
+        // AArch64 state only: PSTATE.nRW is bit 4.
+        if pstate & 0x10 != 0 {
+            return Ok(Err("loop_spin_window_refused_aarch32"));
+        }
+        // An interrupt it takes now ends the spin.
+        if self.interrupt_deliverable(core, pstate)? {
+            return Ok(Err("loop_spin_window_refused_interrupt"));
         }
         let (start, pstate) = state_of(cpu)?;
         let (Walk::Spin(spin), reads) = walk(cpu, &self.memory, start) else {
-            return Ok(None);
+            return Ok(Err("loop_spin_window_refused_not_a_spin"));
         };
-        Ok(Some((spin, reads, pstate)))
+        Ok(Ok((spin, reads, pstate)))
     }
     /// Walk every woken processors again with the memory as it is now.
     pub(super) fn spin_serve(&mut self, cpus: &[Rc<dyn Cpu>]) -> Result<(), String> {
@@ -640,14 +665,22 @@ impl Board {
     /// peers still run: whether it stopped in a spin worth parking them for,
     /// so that they cannot leave and reuse the flags it has not read yet
     /// before its reads are watched.
-    pub(super) fn spin_window_candidate(&self, state: &State, core: usize) -> bool {
-        if self.isolated_core.get().is_some()
-            || self.isolated_caller.get()
-            || !state.window_hold_possible(&self.cpus, core)
-        {
+    pub(super) fn spin_window_candidate(&self, state: &mut State, core: usize) -> bool {
+        if self.isolated_core.get().is_some() || self.isolated_caller.get() {
             return false;
         }
-        matches!(state.window_spin_proof(&self.cpus, core), Ok(Some(_)))
+        if !state.window_hold_possible(&self.cpus, core) {
+            state.spins.count(core, "loop_spin_window_refused_state", 1);
+            return false;
+        }
+        match state.window_spin_proof(&self.cpus, core) {
+            Ok(Ok(_)) => true,
+            Ok(Err(reason)) => {
+                state.spins.count(core, reason, 1);
+                false
+            }
+            Err(_) => false,
+        }
     }
     /// Every processor parked: hold the processors that stopped in a proven
     /// spin with their window's budget spent, and walk the held ones again
@@ -663,7 +696,7 @@ impl Board {
                 continue;
             }
             s.spins.count(core, "loop_spin_window_walks", 1);
-            let Some((spin, reads, pstate)) = s.window_spin_proof(&self.cpus, core)? else {
+            let Ok((spin, reads, pstate)) = s.window_spin_proof(&self.cpus, core)? else {
                 continue;
             };
             let watched = backing_ranges(&s.memory, &reads)?;

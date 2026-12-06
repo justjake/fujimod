@@ -223,7 +223,7 @@ fn main() -> Result<(), String> {
         // The flag is the word at 0x20000.
         const DONE: u64 = 0x20040;
         let mut held = 0;
-        for hold in [true, false] {
+        for (hold, pstate) in [(true, 0x3c5), (true, 0x305), (false, 0x3c5)] {
             let graph = Graph {
                 decoders: vec![],
                 mappings: (0..2)
@@ -244,7 +244,7 @@ fn main() -> Result<(), String> {
                         rprofile: None,
                         mprofile: None,
                         registers: vec![
-                            (Register::Pstate, 0x3c5),
+                            (Register::Pstate, pstate),
                             (Register::Pc, 0x10000 + core as u64 * 0x1000),
                         ],
                     })
@@ -319,7 +319,7 @@ fn main() -> Result<(), String> {
                 assert!(count("loop_spin_window_holds") > 0, "{statistics}");
                 assert!(count("loop_spin_window_traps") > 0, "{statistics}");
                 assert!(count("loop_spin_wakes") > 0, "{statistics}");
-                held = count("loop_spin_held_instructions");
+                held += count("loop_spin_held_instructions");
                 assert!(held > 0, "{statistics}");
             } else {
                 assert_eq!(count("loop_spin_window_holds"), 0, "{statistics}");

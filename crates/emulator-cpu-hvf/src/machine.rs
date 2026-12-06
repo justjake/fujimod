@@ -367,11 +367,12 @@ impl Machine {
     pub(super) fn is_code_write(&self, trap: Trap) -> bool {
         let esr = trap.syndrome;
         // Hypervisor can report a write blocked by hv_vm_protect as a
-        // stage-2 translation fault (DFSC 0x07). The IPA must be one of
-        // the writable RAM pages we explicitly protected.
+        // stage-2 translation fault (DFSC 0x07), or as an access-flag fault
+        // (DFSC 0x0b) while the rebuilt mapping has not been used yet. The
+        // IPA must be one of the writable RAM pages we explicitly protected.
         matches!(esr >> 26, 0x24 | 0x25)
             && esr & 0x40 != 0
-            && matches!(esr & 0x3f, 0x04..=0x07 | 0x0c..=0x0f)
+            && matches!(esr & 0x3f, 0x04..=0x0f)
             && self.is_code_page(trap.physical_address)
     }
 

@@ -348,6 +348,12 @@ impl Board {
                 result => break result,
             }
         };
+        // Every processor is parked: hold the processors that stopped in a
+        // spin with their budget spent, before the next window starts them.
+        let result = match result {
+            Ok(more) => self.spin_window_evaluate().map(|()| more),
+            error => error,
+        };
         #[cfg(not(target_os = "emscripten"))]
         let interrupt_delivery = self.window_services.set_gic_cohort(None);
         #[cfg(not(target_os = "emscripten"))]
@@ -939,6 +945,15 @@ impl Board {
                             failure = Some(error);
                         }
                         boundary_change |= state.software_interrupt_work() != bounded;
+                        // A processor that stopped with its budget spent in a
+                        // spin: park its peers now, hold it and watch its
+                        // reads before they run on.
+                        if failure.is_none()
+                            && !boundary_change
+                            && self.spin_window_candidate(&mut state, core)
+                        {
+                            boundary_change = true;
+                        }
                     }
                 }
                 if stopping
@@ -955,12 +970,6 @@ impl Board {
                 let budget = epoch.room(core);
                 if !state.released[core] || state.waiting[core] || budget == 0 {
                     completed[core] = true;
-                    if budget == 0 && self.spin_window_candidate(&state, core) {
-                        // Park the peers now, hold this processor and watch
-                        // its reads before they run on.
-                        boundary_change = true;
-                        made_progress = true;
-                    }
                     continue;
                 }
                 let admission = if !is_window_aprofile(cpu.model()) {
