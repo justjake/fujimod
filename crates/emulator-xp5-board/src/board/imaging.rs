@@ -234,7 +234,8 @@ pub fn register_all(
                     window.base,
                     sensor.clone(),
                     ticks(&window.options, "command_latency_us")?,
-                )?;
+                )?
+                .with_read_transfer_kind();
                 // Bring-up option: unmodeled words of the window keep their last write.
                 if window
                     .options
