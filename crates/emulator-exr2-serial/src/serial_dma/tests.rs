@@ -73,6 +73,7 @@ fn options() -> Options {
         frame_ticks: 64,
         irq_targets: vec![(2, 0, 93), (3, 0, 94)],
         completion: Default::default(),
+        uart: None,
     }
 }
 

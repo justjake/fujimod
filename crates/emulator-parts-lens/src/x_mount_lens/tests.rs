@@ -12,6 +12,7 @@ fn configuration() -> Configuration {
         read_catalogs: vec![],
         fixed_replies: vec![],
         operation_families: vec![],
+        focus: None,
     }
 }
 fn pins() -> Pins {

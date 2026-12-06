@@ -449,6 +449,7 @@ class Board:
         picture_ev: float | None = None,
         picture_focus: str | None = None,
         access_point: Mapping[str, object] | None = None,
+        lens: str | PathLike[str] | None = None,
         engine: Literal["unicorn", "hypervisor"] | None = None,
         execution_policy: ExecutionPolicy | None = None,
         boot: Literal["stock", "sd-card", "autostart"] | None = None,
@@ -488,6 +489,8 @@ class Board:
         `set_scene_focus` change them later.
         `access_point` configures the virtual network of a modeled MT5931
         Wi-Fi endpoint, using the same mapping as `from_inputs`.
+        `lens` is the path of a lens description for an EXR II body's
+        X-mount; the mount is empty when omitted.
         Each card (`sd_card`, `sd_card_2`, `cfexpress_card`) is a mapping of
         `present`, `write_protected` and one of `files` (card path to
         `{"source": path}` or `{"bytes": data}`), `directory` or `image`,
@@ -565,6 +568,8 @@ class Board:
             if type(picture_focus) is not str:
                 raise TypeError("picture_focus must be a string")
             request["picture_focus"] = picture_focus
+        if lens is not None:
+            request["lens"] = cls._input_path(lens, "lens")
         if loader_image is not None:
             if not isinstance(loader_image, Mapping) or set(loader_image) != {
                 "path",
