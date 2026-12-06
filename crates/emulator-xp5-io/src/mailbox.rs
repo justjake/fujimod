@@ -93,9 +93,11 @@ impl Device for Mailbox {
             // clears +0x00.
             (0x1c, false) if value as u32 & !0x7f == 0 => 0,
             // The mask ROM's secondary-core park path stores one word per core here before it
-            // waits (0xfff02150: +0x04 = 0x1000580d, 0xfff0216c: +0x08 = 0x2000580d). Meaning not
-            // decoded; stored only, no cause raised.
-            (4 | 8, false) => 0,
+            // waits (0xfff02150: +0x04 = 0x1000580d, 0xfff0216c: +0x08 = 0x2000580d), and its
+            // flash timing scan (`rom_flash_scan_sampling`, 0xfff07814) stores the calibrated
+            // `(divider << 16) | (read_delay << 8) | read_mode` word to +0x10 from core 0.
+            // Stored only, no companion-reply cause raised.
+            (4 | 8 | 0x10, false) => 0,
             (0x20, _) => 0,
             _ if value == 0 => 0,
             _ => {
@@ -349,7 +351,7 @@ mod tests {
         let mut h = TestHost::default();
         let initial = m.save();
         for (cpu, offset, size, value) in [
-            (0, 0x10, 4, 1),
+            (0, 0x14, 4, 1),
             (4, 0, 4, 1),
             (0, 1, 4, 1),
             (0, 0, 2, 1),
