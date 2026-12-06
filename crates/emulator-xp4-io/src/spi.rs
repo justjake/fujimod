@@ -48,6 +48,33 @@ pub trait Input: Send {
         Ok(false)
     }
 }
+/// A configured controller whose external peer has no qualified reply.
+pub struct UnmodeledPeer;
+
+impl Input for UnmodeledPeer {
+    fn exchange(&mut self, _: u32, _: u16, _: u64) -> Result<u16, String> {
+        Err("XP4 SPI external peer is unmodeled".into())
+    }
+    fn checkpoint(&self) -> Result<Checkpoint, String> {
+        Checkpoint::encode("xp4-spi-unmodeled", &())
+    }
+    fn validate_checkpoint(&self, saved: &Checkpoint) -> Result<(), String> {
+        saved.decode::<()>("xp4-spi-unmodeled")
+    }
+    fn restore_checkpoint(&mut self, saved: &Checkpoint) -> Result<(), String> {
+        self.validate_checkpoint(saved)
+    }
+    fn save(&self) -> Value {
+        json!({"kind": "unmodeled"})
+    }
+    fn restore(&mut self, value: &Value) -> Result<(), String> {
+        if *value != self.save() {
+            return Err("XP4 SPI peer state differs".into());
+        }
+        Ok(())
+    }
+}
+
 pub struct FixedPin(pub bool);
 impl Input for FixedPin {
     fn exchange(&mut self, bits: u32, _: u16, _: u64) -> Result<u16, String> {
@@ -1101,5 +1128,54 @@ mod tests {
             .restore_checkpoint(&plain.checkpoint().unwrap())
             .unwrap();
         assert_eq!(restored.save(), plain.save());
+    }
+    #[test]
+    fn unmodeled_peer_refuses_external_shift_but_allows_loopback() {
+        for loopback in [false, true] {
+            let mut spi = Spi::new(0x1000, Box::new(UnmodeledPeer));
+            let mut clock = Clock::default();
+            write_all(
+                &mut spi,
+                &mut clock,
+                &[(0, 7), (0x10, 2), (4, 2 + u64::from(loopback)), (8, 0x5a)],
+            );
+            let at = spi.next_deadline(0).expect("word scheduled");
+            clock.now = at;
+            let mut cx = Cx::new(&mut clock, 0, 0, 0);
+            spi.event(&mut cx, spi.generation);
+            if loopback {
+                assert_eq!(cx.refusal(), None);
+                assert_eq!(spi.read(&mut cx, 0x1008, 4), 0x5a);
+            } else {
+                assert_eq!(cx.refusal(), Some("XP4 SPI external peer is unmodeled"));
+                assert!(spi.rx.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn unmodeled_dma_claims_no_external_response() {
+        let mut spi = Spi::new(0x1000, Box::new(UnmodeledPeer));
+        let mut clock = Clock::default();
+        write_all(
+            &mut spi,
+            &mut clock,
+            &[(0, 7), (0x10, 2), (4, 2), (0x24, 3)],
+        );
+        let job = spi.dma_begin(100, 1, 1).unwrap();
+        assert_eq!(
+            spi.dma_shift(0x5a, job.end).unwrap_err(),
+            "XP4 SPI external peer is unmodeled"
+        );
+        assert_eq!(spi.causes & 1, 0);
+        let saved = spi.checkpoint().unwrap();
+        Spi::new(0x1000, Box::new(UnmodeledPeer))
+            .restore_checkpoint(&saved)
+            .unwrap();
+        assert!(
+            Spi::new(0x1000, Box::new(FixedPin(false)))
+                .restore_checkpoint(&saved)
+                .is_err()
+        );
     }
 }
