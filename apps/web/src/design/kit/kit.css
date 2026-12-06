@@ -386,10 +386,12 @@
 /* ---- the legend ---- */
 .k-legend {
   flex: none;
-  height: 44px;
+  /* One line on the camera; on a narrower screen the entries wrap. */
+  min-height: 44px;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 16px;
+  gap: 6px 16px;
   padding: 0 18px;
   font-size: 18px;
   letter-spacing: 0.4px;

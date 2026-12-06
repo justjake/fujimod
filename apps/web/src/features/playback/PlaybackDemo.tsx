@@ -14,6 +14,7 @@ import {
 import { ThemedScreen } from '../../design/kit/theme';
 import { EditorSheets, sheetOpen } from './editor/sheets';
 import {
+  PICTURE_LEFT,
   SPLIT,
   activeRawFrame,
   sectionOfFocus,
@@ -26,7 +27,7 @@ import {
 } from './editor/model';
 import { isFullFrame } from './editor/crop';
 import { developFrameToDataUrl } from './editor/picture';
-import { CAMERA_SCREEN, EditorScreen, type ScreenSize } from './editor/screen';
+import { CAMERA_SCREEN, type ScreenSize } from '../../design/kit/screen';
 import { UnifiedEditor } from './editor/unified-editor';
 import {
   DEFAULT_EDITOR_AUX,
@@ -133,10 +134,15 @@ const DISPLAY_OPTIONS: readonly { readonly v: DisplayMode; readonly label: strin
 ];
 
 /** The editor's screen in a window: the camera's proportions enlarged, the
- * picture taking the room the window adds. */
+ * picture taking the room the window adds. An upright window is as wide as
+ * the rail and the tools column, enlarged to the window's width; the picture
+ * sits above them. */
 function largeScreen(window: ScreenSize): { scale: number; screen: ScreenSize } {
-  const scale = Math.max(1, Math.min(2, window.h / 640, window.w / 1080));
-  return { scale, screen: { w: Math.floor(window.w / scale), h: Math.floor(window.h / scale) } };
+  const scale =
+    window.h > window.w
+      ? window.w / PICTURE_LEFT
+      : Math.max(1, Math.min(2, window.h / 640, window.w / 1080));
+  return { scale, screen: { w: Math.round(window.w / scale), h: Math.round(window.h / scale) } };
 }
 
 const HUD_OPTIONS: readonly { readonly v: HudStyleMode; readonly label: string }[] = [
@@ -783,11 +789,14 @@ export function PlaybackDemo() {
   const initUrl =
     getRequestEvent()?.request.url ??
     (typeof window !== 'undefined' ? window.location.href : undefined);
-  let initialDisplay: DisplayMode = 'camera';
+  /* What the link opens: the page is rendered without it (ahead of time, on
+     the site), so it is applied once the page is in the browser. */
+  let linkDisplay: DisplayMode | null = null;
+  let linkEditor: UnifiedState | null = null;
   if (initUrl) {
     try {
       const params = new URL(initUrl).searchParams;
-      if (params.get('display') === 'large') initialDisplay = 'large';
+      if (params.get('display') === 'large') linkDisplay = 'large';
       const qTheme = params.get('theme');
       const themed = qTheme ? urlTheme(qTheme) : undefined;
       if (themed) engine.OPT.theme = themed;
@@ -812,7 +821,10 @@ export function PlaybackDemo() {
         engine.OPT.groupEditMode = qEditMode;
       }
       const qEditor = params.get('editor');
-      if (qEditor === '1' || qEditor === 'raw' || qEditor === 'live') {
+      if (
+        typeof window !== 'undefined' &&
+        (qEditor === '1' || qEditor === 'raw' || qEditor === 'live')
+      ) {
         const p = engine.st.photo;
         let initEd: UnifiedState;
         if (qEditor === 'live' || !p || p.type === 'movie') {
@@ -856,23 +868,19 @@ export function PlaybackDemo() {
             focus: { kind: 'raw', item: initEd.versioned ? 'version' : 'strip' },
           };
         }
-        latestEditor = initEd;
-        const devIdx = TOUR_STEPS.findIndex((s) => s.id === 'develop');
-        if (devIdx >= 0) setTourIdx(devIdx);
+        linkEditor = initEd;
       }
     } catch {
       /* ignore malformed URLs */
     }
   }
 
-  /* Created after the link is read: a signal written while the page is set up
-     does not take. */
-  const [editorState, setEditorState] = createSignal<UnifiedState | null>(latestEditor);
+  const [editorState, setEditorState] = createSignal<UnifiedState | null>(null);
   const [snap, setSnap] = createSignal<UiSnapshot>(
     buildCombinedSnapshot(engine.snapshot(), latestEditor, latestAux),
   );
   const [scale, setScale] = createSignal(1);
-  const [display, setDisplay] = createSignal<DisplayMode>(initialDisplay);
+  const [display, setDisplay] = createSignal<DisplayMode>('camera');
   /** The browser window, measured once the page is in it; LARGE waits for it. */
   const [windowSize, setWindowSize] = createSignal<ScreenSize | null>(null);
   const large = () => largeScreen(windowSize() ?? CAMERA_SCREEN);
@@ -906,8 +914,17 @@ export function PlaybackDemo() {
     });
     updateScale();
     const updateWindow = () => setWindowSize({ w: window.innerWidth, h: window.innerHeight });
-    // Signals written while the page settles do not take; measure just after.
-    requestAnimationFrame(updateWindow);
+    // Signals written while the page settles do not take; apply just after.
+    requestAnimationFrame(() => {
+      updateWindow();
+      if (linkDisplay) setDisplay(linkDisplay);
+      if (linkEditor) {
+        setEditorSync(linkEditor);
+        setSnap(buildCombinedSnapshot(engine.snapshot(), linkEditor, latestAux));
+        const devIdx = TOUR_STEPS.findIndex((s) => s.id === 'develop');
+        if (devIdx >= 0) setTourIdx(devIdx);
+      }
+    });
     window.addEventListener('resize', updateWindow);
 
     let observer: ResizeObserver | undefined;
@@ -939,48 +956,46 @@ export function PlaybackDemo() {
             transform: `scale(${display() === 'large' ? large().scale : scale()})`,
           }}
         >
-          <EditorScreen value={editorScreen}>
-            <ThemedScreen
-              theme={EDITOR_THEMES[snap().options.theme]}
-              accent={SWATCHES[DEFAULT_ACCENTS.play]}
-              size={editorScreen()}
-              class="absolute inset-0"
-            >
-              <div class={`k-page ${sheetOpen(ed()) ? 'k-under-sheet' : ''}`}>
-                <UnifiedEditor
-                  s={ed()}
-                  set={updateEditorState}
-                  leave={requestExitEditor}
-                  stepped={editorStepped()}
-                  panelHidden={editorAux().panelHidden}
-                  previewZoom={editorAux().previewZoom}
-                  previewPan={editorAux().previewPan}
-                  onPreviewViewport={(zoom, pan) => {
-                    const nextAux: EditorAuxState = {
-                      ...latestAux,
-                      previewZoom: zoom,
-                      previewPan: pan,
-                    };
-                    setEditorSync(latestEditor, nextAux);
-                    setSnap(buildCombinedSnapshot(engine.snapshot(), latestEditor, nextAux));
-                  }}
-                  onCreateJpeg={(frame) => handleCreateJpeg(ed(), frame)}
-                  onCreateBatch={(frames, label) => handleCreateBatch(ed(), frames, label)}
-                  onSelectVersion={(idx) => {
-                    const nextEd = selectVersion(ed(), idx);
-                    setEditorSync(nextEd);
-                    setSnap(buildCombinedSnapshot(engine.snapshot(), nextEd, latestAux));
-                  }}
-                  onNewVersion={() => {
-                    const nextEd = forkNewVersion(ed());
-                    setEditorSync(nextEd);
-                    setSnap(buildCombinedSnapshot(engine.snapshot(), nextEd, latestAux));
-                  }}
-                />
-              </div>
-              <EditorSheets s={ed()} update={updateEditorState} />
-            </ThemedScreen>
-          </EditorScreen>
+          <ThemedScreen
+            theme={EDITOR_THEMES[snap().options.theme]}
+            accent={SWATCHES[DEFAULT_ACCENTS.play]}
+            size={editorScreen()}
+            class="absolute inset-0"
+          >
+            <div class={`k-page ${sheetOpen(ed()) ? 'k-under-sheet' : ''}`}>
+              <UnifiedEditor
+                s={ed()}
+                set={updateEditorState}
+                leave={requestExitEditor}
+                stepped={editorStepped()}
+                panelHidden={editorAux().panelHidden}
+                previewZoom={editorAux().previewZoom}
+                previewPan={editorAux().previewPan}
+                onPreviewViewport={(zoom, pan) => {
+                  const nextAux: EditorAuxState = {
+                    ...latestAux,
+                    previewZoom: zoom,
+                    previewPan: pan,
+                  };
+                  setEditorSync(latestEditor, nextAux);
+                  setSnap(buildCombinedSnapshot(engine.snapshot(), latestEditor, nextAux));
+                }}
+                onCreateJpeg={(frame) => handleCreateJpeg(ed(), frame)}
+                onCreateBatch={(frames, label) => handleCreateBatch(ed(), frames, label)}
+                onSelectVersion={(idx) => {
+                  const nextEd = selectVersion(ed(), idx);
+                  setEditorSync(nextEd);
+                  setSnap(buildCombinedSnapshot(engine.snapshot(), nextEd, latestAux));
+                }}
+                onNewVersion={() => {
+                  const nextEd = forkNewVersion(ed());
+                  setEditorSync(nextEd);
+                  setSnap(buildCombinedSnapshot(engine.snapshot(), nextEd, latestAux));
+                }}
+              />
+            </div>
+            <EditorSheets s={ed()} update={updateEditorState} />
+          </ThemedScreen>
           <Show when={editorAux().exitPrompt}>
             {(prompt) => {
               const isQuick = () => prompt().kind === 'quick';

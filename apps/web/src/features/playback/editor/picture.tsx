@@ -2,13 +2,13 @@ import PHOTO from '../../../engine/assets/default-scene.png';
 import { Show, createEffect, createSignal } from 'solid-js';
 import type { JSX } from '@solidjs/web';
 import { PHOTO_H, PHOTO_W, cropView, isFullFrame, type Crop } from './crop';
-import { splitX, useScreen, type ScreenSize } from './screen';
+import { useScreen, type ScreenSize } from '../../../design/kit/screen';
+import { editorLayout, splitAt } from './screen';
 
 import {
   CLARITY_STEPS,
   LEVELS,
   NEUTRAL_KNOTS,
-  PICTURE_LEFT,
   RAWS,
   ZERO_TILT,
   axis,
@@ -393,25 +393,24 @@ function Canvas(props: {
   );
 }
 
-/** Where the whole photo sits on a screen. Where the room beside the column
- * is more than half the screen, the photo fits in that room; on a smaller
- * screen, as on the camera's, it fills the screen and the column floats over
- * it. */
+/** Where the whole photo sits on a screen: fitted to the layout's fit. */
 export function photoPlacement(screen: ScreenSize, panelHidden: boolean) {
-  const left = panelHidden ? 0 : PICTURE_LEFT;
-  const beside = screen.w - left > screen.w / 2;
-  const areaLeft = beside ? left : 0;
-  const areaW = screen.w - areaLeft;
-  const scale = Math.min(areaW / PHOTO_W, screen.h / PHOTO_H);
+  const { fit } = editorLayout(screen, panelHidden);
+  const scale = Math.min(fit.w / PHOTO_W, fit.h / PHOTO_H);
   return {
-    /** The visible picture's left edge, right of the column. */
-    left,
     scale,
-    tx: areaLeft + (areaW - PHOTO_W * scale) / 2,
-    ty: (screen.h - PHOTO_H * scale) / 2,
+    tx: fit.x + (fit.w - PHOTO_W * scale) / 2,
+    ty: fit.y + (fit.h - PHOTO_H * scale) / 2,
   };
 }
 
+/** The point a zoomed photo centers on: the middle of the view. */
+export function viewCenter(screen: ScreenSize, panelHidden: boolean) {
+  const { view } = editorLayout(screen, panelHidden);
+  return { x: view.x + view.w / 2, y: view.y + view.h / 2 };
+}
+
+/** A zoomed photo's center, kept so the photo still covers the fit. */
 export function clampPreviewPan(
   screen: ScreenSize,
   pan: readonly [number, number],
@@ -419,14 +418,15 @@ export function clampPreviewPan(
   panelHidden: boolean,
 ): [number, number] {
   if (zoom <= 1) return [0.5, 0.5];
-  const place = photoPlacement(screen, panelHidden);
-  const vcx = place.left + (screen.w - place.left) / 2;
-  const pw = PHOTO_W * place.scale * zoom;
-  const ph = PHOTO_H * place.scale * zoom;
-  const minCx = vcx / pw;
-  const maxCx = 1 - (screen.w - vcx) / pw;
-  const minCy = screen.h / 2 / ph;
-  const maxCy = 1 - minCy;
+  const { fit } = editorLayout(screen, panelHidden);
+  const c = viewCenter(screen, panelHidden);
+  const scale = photoPlacement(screen, panelHidden).scale * zoom;
+  const pw = PHOTO_W * scale;
+  const ph = PHOTO_H * scale;
+  const minCx = (c.x - fit.x) / pw;
+  const maxCx = 1 - (fit.x + fit.w - c.x) / pw;
+  const minCy = (c.y - fit.y) / ph;
+  const maxCy = 1 - (fit.y + fit.h - c.y) / ph;
   return [Math.max(minCx, Math.min(maxCx, pan[0])), Math.max(minCy, Math.min(maxCy, pan[1]))];
 }
 
@@ -441,9 +441,8 @@ export function previewTransformMetrics(
   const [cx, cy] = clampPreviewPan(screen, pan, z, panelHidden);
   if (z <= 1) return { scale: place.scale, tx: place.tx, ty: place.ty, cx: 0.5, cy: 0.5 };
   const scale = place.scale * z;
-  const vcx = place.left + (screen.w - place.left) / 2;
-  const vcy = screen.h / 2;
-  return { scale, tx: vcx - cx * PHOTO_W * scale, ty: vcy - cy * PHOTO_H * scale, cx, cy };
+  const c = viewCenter(screen, panelHidden);
+  return { scale, tx: c.x - cx * PHOTO_W * scale, ty: c.y - cy * PHOTO_H * scale, cx, cy };
 }
 
 export function Picture(props: {
@@ -486,7 +485,7 @@ export function Picture(props: {
      own coordinates. */
   const compareClipX = (split: number): number => {
     const m = metrics();
-    const x = splitX(screen(), props.panelHidden ? 0 : PICTURE_LEFT, split);
+    const x = splitAt(editorLayout(screen(), Boolean(props.panelHidden)).view, split);
     return Math.max(0, Math.min(PHOTO_W, (x - m.tx) / m.scale));
   };
 
