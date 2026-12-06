@@ -1699,6 +1699,7 @@ export function PlaybackDemo() {
 
       <div class="pb-lockup">
         <div class="pb-screen-col">
+          <div class="pb-display-bar">{displaySwitch()}</div>
           <div class={`pb-bezel${snap().options.screenSize !== 'fit' ? ' sized' : ''}`}>
             <div class="pb-screen-box" ref={(el) => (boxEl = el)} style={{ width: boxWidth() }}>
               <div
@@ -1855,11 +1856,6 @@ export function PlaybackDemo() {
                 )}
               </For>
             </span>
-          </div>
-
-          <div class="opt-row">
-            <span class="lbl">Display</span>
-            {displaySwitch()}
           </div>
 
           <div class="opt-row">
