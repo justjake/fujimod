@@ -15,6 +15,12 @@ export interface LauncherCamera {
   model: string;
   version: string;
 }
+/** A camera setup the launcher lists: a camera description in the library's `setups` folder. */
+export interface LauncherSetup {
+  path: string;
+  name: string;
+  body: string;
+}
 export interface OpenCameraRequest {
   body: string;
   firmware: string;
@@ -36,6 +42,9 @@ export interface DesktopBridge {
   launcherCameras(): Promise<LauncherCamera[]>;
   chooseSdCard(): Promise<string | undefined>;
   openCamera(request: OpenCameraRequest): Promise<LaunchedCamera>;
+  launcherSetups(): Promise<LauncherSetup[]>;
+  chooseSetup(): Promise<string | undefined>;
+  openSetup(path: string): Promise<LaunchedCamera>;
   connect(endpoint: string): Promise<LaunchedCamera>;
   launchConnection(): Promise<LaunchRequest | undefined>;
   connection(): Promise<string | undefined>;

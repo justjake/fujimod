@@ -30,6 +30,11 @@ try {
       ],
       chooseSdCard: async () => '/Volumes/FUJIMOD',
       openCamera: () => Promise.reject(Error('The screenshot does not open a camera.')),
+      launcherSetups: async () => [
+        { path: '/Library/setups/X-T20 Gijon.json', name: 'X-T20 Gijon', body: 'xt20' },
+      ],
+      chooseSetup: async () => undefined,
+      openSetup: () => Promise.reject(Error('The screenshot does not open a camera.')),
       connect: () => Promise.reject(Error('The screenshot does not open a camera.')),
       launchConnection: async () => undefined,
       connection: async () => undefined,
