@@ -355,11 +355,16 @@ function Canvas(props: {
   let last: readonly unknown[] = [];
 
   /* A new Shot with the same values is the same picture: nothing reloads. */
+  let shotKey = '';
   createEffect(
     () => JSON.stringify(props.shot),
     (key) => {
+      if (key === shotKey) return;
+      shotKey = key;
       const shot = JSON.parse(key) as Shot;
-      void source(shot).then((s) => setSrc({ shot, source: s }));
+      void source(shot).then((s) => {
+        if (key === shotKey && src()?.source !== s) setSrc({ shot, source: s });
+      });
     },
   );
 
@@ -367,7 +372,7 @@ function Canvas(props: {
     () => [props.film, props.recipe, props.filmOnly, src()] as const,
     ([film, recipe, filmOnly, s]) => {
       if (!s || !canvas) return;
-      const next = [film, recipe, filmOnly, s] as const;
+      const next = [film, recipe, filmOnly, s.source] as const;
       if (next.every((value, i) => value === last[i])) return;
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
