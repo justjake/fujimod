@@ -24234,6 +24234,66 @@
           "offset": 72316,
           "size": 28,
           "sha256": "54136f3d7bf06b31aa2e2f3ccab5ecb049974d1d5c6eee2f370d51a5e8fd8c12"
+        },
+        {
+          "source": {
+            "dat_offset": 262844,
+            "size": 131072,
+            "compression": "raw",
+            "decoded_size": 131072,
+            "sha256": "e22816a24a0bb9634cd504330fb14205860d8f286ec1639a32f8d449bb64d04d"
+          },
+          "offset": 8636,
+          "size": 128,
+          "sha256": "bb139deb4c9fc7fea325612d2f829a4d5cdf7108be289a3a730a3fdc925dcc27"
+        },
+        {
+          "source": {
+            "dat_offset": 262844,
+            "size": 131072,
+            "compression": "raw",
+            "decoded_size": 131072,
+            "sha256": "e22816a24a0bb9634cd504330fb14205860d8f286ec1639a32f8d449bb64d04d"
+          },
+          "offset": 9296,
+          "size": 8,
+          "sha256": "58e51b7e143963d78fc38f90b725760b275d22cb130121db87be0507e1791d62"
+        },
+        {
+          "source": {
+            "dat_offset": 262844,
+            "size": 131072,
+            "compression": "raw",
+            "decoded_size": 131072,
+            "sha256": "e22816a24a0bb9634cd504330fb14205860d8f286ec1639a32f8d449bb64d04d"
+          },
+          "offset": 9304,
+          "size": 8,
+          "sha256": "01f096052f959359ca5da28cf798504a91feeb0875de3e0766e891d8ba6a0e30"
+        },
+        {
+          "source": {
+            "dat_offset": 262844,
+            "size": 131072,
+            "compression": "raw",
+            "decoded_size": 131072,
+            "sha256": "e22816a24a0bb9634cd504330fb14205860d8f286ec1639a32f8d449bb64d04d"
+          },
+          "offset": 9856,
+          "size": 32,
+          "sha256": "3d68ca5def1127dcdd2dde5861786b51ca59df6427ad7863d4312faf7599c7b1"
+        },
+        {
+          "source": {
+            "dat_offset": 262844,
+            "size": 131072,
+            "compression": "raw",
+            "decoded_size": 131072,
+            "sha256": "e22816a24a0bb9634cd504330fb14205860d8f286ec1639a32f8d449bb64d04d"
+          },
+          "offset": 21492,
+          "size": 52,
+          "sha256": "2f7dacc08151dbf276c5c798d759e0ffc36677efa3fc542393e203818c8864c1"
         }
       ],
       "banks": {
@@ -24343,7 +24403,12 @@
             "what": "Use the card-resident setup register-bank accessors"
           }
         ]
-      }
+      },
+      "secondary_release": [
+        1,
+        2,
+        3
+      ]
     },
     "cold_start": null,
     "file_api": null,
