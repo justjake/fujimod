@@ -51,7 +51,8 @@ Run flags: --seconds N (guest time), --wall-seconds N (host time), --instruction
 --manifest FILE, --watch-pcs ADDR[,ADDR...], --watch-writes ADDR:LEN[,...] (physical),\n\
 --watch-reads ADDR:LEN[,...] (processor; one processor runs at a time),\n\
 --dump ADDR:LEN[;...], --hash ADDR:LEN[;...].\n\
---gui opens the desktop window connected to the session.\n\
+--gui opens the desktop window connected to the session; it applies --patch, timed from the\n\
+window's start.\n\
 boot prints a JSON report; it exits 0 at REC (EXR II, XP5) or at the end of the run, 2 at a stopped\n\
 frontier.\n\n\
 open adds FujiMod to the camera: its boot is stock, sd-card (FujiMod from sd_card, or the\n\
@@ -1456,13 +1457,13 @@ fn run_window(mut options: Boot) -> Result<Outcome, String> {
         .set_execution_policy(options.execution_policy(
             options.resolved.configuration.cpu_backend() == RunCpuBackend::Dynarmic,
         ))?;
+    // The run's patches, timed from the window's start.
+    let patches =
+        boot::patch::Schedule::from_path(options.path(&options.run.patch).as_deref(), &[])?;
+    let live = fujimod_emulator_gui::Live::new(camera, selection).with_patches(patches)?;
     let room = fujimod_emulator_gui::Room::loopback()?;
     let mut window = fujimod_emulator_gui::launch::connect(&room.endpoint().url)?;
-    let report = fujimod_emulator_gui::serve(
-        fujimod_emulator_gui::Live::new(camera, selection),
-        room,
-        &mut || window.open(),
-    )?;
+    let report = fujimod_emulator_gui::serve(live, room, &mut || window.open())?;
     window.wait()?;
     println!(
         "{}",
