@@ -19,14 +19,13 @@ import { GUIDES } from './guides';
 
 /* ---- Constants & layout metrics -------------------------------------------------- */
 
-export const W = 720;
-export const H = 480;
+/* The column's metrics; the screen's size is the editor's screen (screen.ts). */
 export const RAIL = 52;
 export const SCROLLER = 308;
 export const CONTENT = SCROLLER - 12;
 export const PICTURE_LEFT = RAIL + SCROLLER;
-export const PICTURE_WIDTH = W - PICTURE_LEFT;
-export const SPLIT = Math.round((PICTURE_LEFT + W) / 2);
+/** A compare split's place: a fraction of the picture from its left edge. */
+export const SPLIT = 0.5;
 
 /* ---- Tone curve math ------------------------------------------------------------- */
 
@@ -1682,7 +1681,7 @@ export interface UnifiedState {
   /** The share code on screen, for the recipe or the film. */
   qr: 'recipe' | 'film' | null;
 
-  /** Compare A|B. */
+  /** Compare A|B; `split` is a fraction of the picture from its left edge. */
   compare: { b: 'opened' | number; split: number } | null;
   /** Optional scroll anchor for review states. */
   scrollTo?: RailId;
