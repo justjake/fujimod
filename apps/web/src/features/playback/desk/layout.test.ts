@@ -10,7 +10,7 @@ describe('deskLayout', () => {
     const l = deskLayout('phone', DEVICE_WINDOW.phone, false);
     expect(l.stacked).toBe(true);
     expect(l.center).toEqual({ x: 0, y: 0, w: 393, h: 262 });
-    expect(l.collection?.y).toBe(262 + 52);
+    expect(l.collection?.y).toBe(262);
     expect(deskLayout('phone', DEVICE_WINDOW.phone, true).editor?.w).toBe(393);
   });
 

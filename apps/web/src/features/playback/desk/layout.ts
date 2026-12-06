@@ -1,5 +1,5 @@
 /* Where a phone, tablet or desktop window puts the Collection, the camera's
-   screens drawn larger, the editor and the keys. Rectangles are in the
+   screens drawn larger and the editor. Rectangles are in the
    window's CSS pixels; each pane draws in screen pixels at `scale`. */
 import type { ScreenSize } from '../../../design/kit/screen';
 import type { Rect } from '../editor/screen';
@@ -40,14 +40,11 @@ export function deviceWindow(device: Device, room: ScreenSize): { size: ScreenSi
   return { size, fit: Math.min(1, room.w / size.w, room.h / size.h) };
 }
 
-/** The legend's height on an upright window, in CSS pixels: a row of touch
- * targets. */
-export const KEY_BAR = 52;
-
 /** The frame's parts in the concept's pixels, at 1600 wide. */
-const CONCEPT = { w: 1600, title: 38, legend: 34, sidebar: 206, inspector: 325, center: 560 };
+const CONCEPT = { w: 1600, title: 38, sidebar: 206, inspector: 325, center: 560 };
 
 export interface DeskLayout {
+  window: ScreenSize;
   /** Upright: the picture over the Collection, as on a phone. */
   stacked: boolean;
   /** The concept's pixels to CSS pixels, for the frame's own parts. */
@@ -62,19 +59,18 @@ export interface DeskLayout {
   /** The upright window's Collection under the photo. */
   collection: Rect | null;
   editor: Rect | null;
-  legend: Rect;
 }
 
 /** The parts of a device's window. A landscape window is the concepts'
  * frame: a title bar, the places at the left, the grid, photo or calendar,
- * the inspector at the right when there is room, and the legend along the
- * foot. Editing, a desktop keeps the places beside the editor; a tablet's
+ * and the inspector at the right when there is room. Editing, a desktop keeps the places beside the editor; a tablet's
  * editor takes the frame. An upright window shows the photo over the
  * Collection and gives the editor the window. */
 export function deskLayout(device: Device, window: ScreenSize, editing: boolean): DeskLayout {
   const { w, h } = window;
   if (h > w) {
     const base = {
+      window,
       stacked: true,
       k: 1,
       scale: textScale(window),
@@ -87,30 +83,27 @@ export function deskLayout(device: Device, window: ScreenSize, editing: boolean)
         ...base,
         center: null,
         collection: null,
-        editor: { x: 0, y: 0, w, h: h - KEY_BAR },
-        legend: { x: 0, y: h - KEY_BAR, w, h: KEY_BAR },
+        editor: { x: 0, y: 0, w, h },
       };
     const ph = Math.round((w * 2) / 3);
     return {
       ...base,
       center: { x: 0, y: 0, w, h: ph },
-      collection: { x: 0, y: ph + KEY_BAR, w, h: h - ph - KEY_BAR },
+      collection: { x: 0, y: ph, w, h: h - ph },
       editor: null,
-      legend: { x: 0, y: ph, w, h: KEY_BAR },
     };
   }
   const k = Math.max(0.9, w / CONCEPT.w);
   const t = Math.round(CONCEPT.title * k);
-  const l = Math.max(40, Math.round(CONCEPT.legend * k));
   const side = Math.round(CONCEPT.sidebar * k);
-  const body = h - t - l;
+  const body = h - t;
   const base = {
+    window,
     stacked: false,
     k,
     scale: Math.max(1, w / 1440),
     title: { x: 0, y: 0, w, h: t },
     collection: null,
-    legend: { x: 0, y: h - l, w, h: l },
   };
   if (editing) {
     const keep = device === 'desktop';

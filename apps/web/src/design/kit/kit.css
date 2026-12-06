@@ -798,22 +798,6 @@
   height: 18px;
 }
 
-.k-room-desk .k-legend {
-  min-height: 34px;
-  height: 100%;
-  flex-wrap: nowrap;
-  gap: 20px;
-  padding: 0 16px;
-  font-size: 14px;
-}
-
-.k-room-desk .k-keycap {
-  min-width: 20px;
-  height: 20px;
-  padding: 0 5px;
-  font-size: 12px;
-}
-
 .k-theme-glass .k-room-desk .k-row {
   height: 27px;
   margin: 0 4px 2px;

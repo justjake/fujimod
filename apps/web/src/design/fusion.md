@@ -77,9 +77,7 @@ the room it has:
 - Places are tabs across the top, a rail at the side, or a filmstrip.
 - A Question is the camera's message plate with buttons, or a list of rows.
 - A Legend is a footer bar inside a menu and chips at the corner over a
-  picture. A desktop names the keyboard's keys (ENTER, ESC, [ ]) instead of
-  the camera's; a tap on either half of a pair's keycap presses that half's
-  key.
+  picture. A tap on either half of a pair's keycap presses that half's key.
 - A menu has three rooms: the camera's full screen, a column beside a
   picture, and a pane of a tablet or desktop window, the densest, which a
   pointer reaches.
@@ -241,18 +239,18 @@ Larger displays compose the camera's screens; they are not a second, reflowed
 design. The window's size class decides how many panes show, and each pane's
 contents flex to the room it has:
 
-| Size class      | Panes                                         |
-| --------------- | --------------------------------------------- |
-| CAMERA          | One screen, the camera back beneath it        |
-| PHONE           | The photo, the legend, the Collection beneath |
-| TABLET, DESKTOP | Places, grid or photo or calendar, inspector  |
+| Size class      | Panes                                        |
+| --------------- | -------------------------------------------- |
+| CAMERA          | One screen, the camera back beneath it       |
+| PHONE           | The photo, the Collection beneath            |
+| TABLET, DESKTOP | Places, grid or photo or calendar, inspector |
 
 - **One model, many views.** The library (frames, versions, picks, ratings,
   protect, crops, sessions, sorting, selection) is one store. Each screen
   keeps only its view of it: the frame, scroll, zoom and focus.
 - **One focus.** One pane has the keys at a time; a direction past a pane's
-  edge moves focus to its neighbor through the focus system. The legend shows
-  the focused pane's keys. Every key means what it means on the camera.
+  edge moves focus to its neighbor through the focus system. Every key means
+  what it means on the camera.
 - **Flex inside a pane.** The picture and the grid fill their pane; the tools
   column keeps its width and scrolls; text and controls keep the camera's
   proportions, enlarged.
@@ -270,26 +268,30 @@ contents flex to the room it has:
   SETTINGS C1 to C7); the grid in the middle, which OK turns into the photo,
   drawn as on the camera, and CALENDAR into a month of day covers; the
   inspector at the right (the frame, its stars, histogram, exposure, RECIPE,
-  CAMERA and FILE, and Q · THIS FRAME); and the legend along the foot. Editing,
+  CAMERA and FILE, and Q · THIS FRAME). Editing,
   the editor takes the middle and the inspector's room; a desktop keeps the
   places beside it. The frame is drawn at the concepts' 1600-pixel width and
   scaled to the window. It adds no drawings of its own: the places, the
   inspector's facts and actions and the day's summary are kit menus in the
-  pane room; the title, its switches, the legend and the erase question are
+  pane room; the title, its switches and the erase question are
   kit pieces; the thumbnails and the month are the camera library's own, so
   a change to how a thumbnail or a day looks shows on the camera and in
   every window.
 - **One browser, two arrangements.** The place, sorting, selection and the
   bar's actions are one browser; a phone arranges it as tabs over the
   thumbnails, a tablet or desktop as the frame.
-- **The legend is the keys.** Each item names a key and what it does now; a
-  tap on its cap presses it. A desktop shows the keyboard's caps (ENTER, ESC,
-  [ ]), a tablet and a phone the camera's (OK, BACK, R◀ R▶). In the grid:
-  arrows move, OK opens, [ ] change the grid size, , . step the place, A
-  picks, X rejects, F flattens stacks, Q edits and ESC shows the photo; [ out
-  of a single photo returns to the grid. Elsewhere the legend shows the
-  camera's own hints.
-- **PHONE stacks the photo over the Collection**, the legend between them.
+- **No camera keys outside CAMERA.** A phone, tablet or desktop window has
+  no legend and no row of the camera's keys; it is used as such a device is.
+  The photo takes touch as the camera's screen does: a swipe to the next
+  frame, a tap for the details, a double tap or a pinch to zoom. A pointer
+  gets arrows at the photo's edges. BACK shows over the photo only while
+  there is something to leave: a zoom, an open group, a drawer. LIBRARY in
+  the title bar returns from the photo to the thumbnails. A keyboard keeps
+  the camera's keys: in the thumbnails the arrows move, ENTER opens, [ ]
+  change the grid size, , . step the place, A picks, X rejects, F flattens
+  stacks, Q edits and ESC shows the photo; [ out of a single photo returns to
+  the thumbnails.
+- **PHONE stacks the photo over the Collection.**
 - **Places** are ALL, PICKS, RECENT EDITS, the CALENDAR's days and REJECTS,
   then the SD card's folders, each with its count.
 - **Sorting:** newest first, oldest first, file number, or rating. Sorted by

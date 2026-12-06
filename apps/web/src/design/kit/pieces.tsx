@@ -2,14 +2,7 @@
 import { For, Show } from 'solid-js';
 import type { JSX } from '@solidjs/web';
 
-import {
-  KEYBOARD_GLYPHS,
-  KEYCAP_GLYPHS,
-  KEYCAP_KEY,
-  KEYCAP_PAIR,
-  type Key,
-  type Keycap,
-} from './keys';
+import { KEYCAP_GLYPHS, KEYCAP_KEY, KEYCAP_PAIR, type Key, type Keycap } from './keys';
 import type { Fact, Legend } from './terms';
 
 export function Chevron() {
@@ -270,14 +263,12 @@ function tappedKey(cap: Keycap, event: MouseEvent): Key | undefined {
 }
 
 /** A Legend inside a menu, a sheet or a dialog: a footer bar. A tap on an
- * entry sends its key; on a pair, the half tapped. `keyboard` names a
- * keyboard's keys rather than the camera's. */
+ * entry sends its key; on a pair, the half tapped. */
 export function LegendBar(props: {
   legend: Legend;
   send?: (key: Key) => void;
   /** It lies along the foot of a full screen, not inside a menu. */
   foot?: boolean;
-  keyboard?: boolean;
 }) {
   return (
     <div class="k-legend" data-foot={props.foot ? '' : undefined}>
@@ -291,9 +282,7 @@ export function LegendBar(props: {
               if (key) props.send?.(key);
             }}
           >
-            <span class="k-keycap">
-              {(props.keyboard ? KEYBOARD_GLYPHS : KEYCAP_GLYPHS)[entry.cap]}
-            </span>
+            <span class="k-keycap">{KEYCAP_GLYPHS[entry.cap]}</span>
             {entry.label}
           </button>
         )}

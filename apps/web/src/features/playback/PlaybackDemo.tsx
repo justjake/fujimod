@@ -11,13 +11,11 @@ import {
   type EditorThemeId,
   type PlaybackThemeId,
 } from '../../design/themes';
-import { LegendBar } from '../../design/kit/pieces';
 import { ThemedScreen } from '../../design/kit/theme';
 import { sheetPushesBack, type Rect } from './editor/screen';
 import { EditorSheets, sheetOpen } from './editor/sheets';
 import { Collection } from './desk/Collection';
 import { DeskFrame } from './desk/DeskFrame';
-import { hintLegend, PLAYBACK_KEY } from './legend';
 import { deskLayout, deviceWindow, paneScreen, type Device } from './desk/layout';
 import './desk/desk.css';
 import {
@@ -926,9 +924,19 @@ export function PlaybackDemo() {
     if (!p) return '';
     return `${fno(p)} · DSCF${String(p.no).padStart(4, '0')}.${p.raw ? 'RAF' : 'JPG'} · ${p.ss} ${p.f} ${p.iso}`;
   };
-  /** Playback's single view, drawn larger in a pane of a window. */
+  /** Playback's single view, drawn larger in a pane of a window. Touch
+   * works as on the camera's screen; a pointer gets arrows to the frames
+   * either side, and BACK shows while there is something to leave. */
   const photoPane = (r: Rect) => {
     const fit = () => Math.min(r.w / 720, r.h / 480);
+    const theme = () =>
+      themeDeclarations(snap().options.theme, THEMES[snap().options.theme].accent, GLASS_DEFAULT);
+    const st = () => (snap(), engine.st);
+    const single = () => st().view === 'single';
+    const tap = (k: KeyCode) => (event: MouseEvent) => {
+      event.stopPropagation();
+      pressKey(k);
+    };
     return (
       <div class="pb-desk-pane picture" style={place(r)}>
         <div
@@ -936,8 +944,37 @@ export function PlaybackDemo() {
           ref={(el) => requestAnimationFrame(() => engine.mount(el))}
           role="img"
           aria-label="Camera screen"
-          style={`${themeDeclarations(snap().options.theme, THEMES[snap().options.theme].accent, GLASS_DEFAULT)} left: ${(r.w - 720 * fit()) / 2}px; top: ${(r.h - 480 * fit()) / 2}px; transform: scale(${fit()});`}
+          style={`${theme()} left: ${(r.w - 720 * fit()) / 2}px; top: ${(r.h - 480 * fit()) / 2}px; transform: scale(${fit()});`}
         />
+        <div class="pb-photo-controls" style={theme()}>
+          <Show when={!single() || st().inGroup}>
+            <div class="k-chips pb-photo-back">
+              <button type="button" class="k-chip" onClick={tap('back')}>
+                ‹ BACK
+              </button>
+            </div>
+          </Show>
+          <Show when={single()}>
+            <button
+              type="button"
+              class="k-chip pb-step"
+              data-side="left"
+              aria-label="Previous"
+              onClick={tap('left')}
+            >
+              ◀
+            </button>
+            <button
+              type="button"
+              class="k-chip pb-step"
+              data-side="right"
+              aria-label="Next"
+              onClick={tap('right')}
+            >
+              ▶
+            </button>
+          </Show>
+        </div>
       </div>
     );
   };
@@ -1854,24 +1891,6 @@ export function PlaybackDemo() {
                             </div>
                           )}
                         </Show>
-                        <div class="pb-desk-pane" style={place(k().layout.legend)}>
-                          <div
-                            class="pb-desk-scaled"
-                            style={{ transform: `scale(${k().layout.scale})` }}
-                          >
-                            <ThemedScreen
-                              theme={EDITOR_THEMES[snap().options.theme]}
-                              accent={SWATCHES[DEFAULT_ACCENTS.play]}
-                              size={paneScreen(k().layout.legend, k().layout.scale)}
-                            >
-                              <LegendBar
-                                legend={hintLegend(snap().hints)}
-                                send={(key) => pressKey(PLAYBACK_KEY[key], true)}
-                                foot
-                              />
-                            </ThemedScreen>
-                          </div>
-                        </div>
                       </>
                     }
                   >
@@ -1885,12 +1904,9 @@ export function PlaybackDemo() {
                         engine={engine}
                         tick={() => (snap(), libraryTick())}
                         layout={k().layout}
-                        keyboard={display() === 'desktop'}
-                        hints={() => snap().hints}
                         editing={Boolean(editorState())}
                         editorTitle={editorTitle()}
                         photo={photoPane}
-                        press={(key) => pressKey(key, true)}
                         keys={(handler) => (deskKeys = handler)}
                         changed={libraryChanged}
                         edit={editPhoto}
