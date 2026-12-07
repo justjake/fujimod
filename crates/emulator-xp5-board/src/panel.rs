@@ -1041,6 +1041,75 @@ mod tests {
         );
     }
 
+    /// The X-S20's hand-arranged panel binds only inputs its session offers, so the desktop
+    /// window shows it instead of the default layout.
+    #[test]
+    fn xs20_body_panel_binds_session_inputs() {
+        let resolved = ResolvedConfiguration::bundled("xs20-330").unwrap();
+        let options = crate::ladder_controls::ladders(&resolved).unwrap().unwrap();
+        let names = crate::ladder_controls::panel_names(&resolved).unwrap();
+        let mut adc = vec![4095u16; 15];
+        for dial in &options.dials {
+            adc[dial.channel as usize] = dial.positions[0].sample;
+        }
+        let nodes = Nodes {
+            adc: "adc".into(),
+            gpio: "gpio".into(),
+            power: ("spi".into(), 2),
+            rear_dial: Some("rear-dial".into()),
+            front_dial: Some("front-dial".into()),
+            fn_dial: Some("fn-dial".into()),
+        };
+        let panel = compile(
+            &options,
+            &names,
+            &nodes,
+            &Idle {
+                adc: &adc,
+                register: &|_| Ok(0),
+            },
+            1_000_000_000,
+        )
+        .unwrap();
+        let offered: std::collections::BTreeSet<_> = panel
+            .confirmation
+            .catalog
+            .iter()
+            .map(|input| input.id.as_str())
+            .collect();
+        let layout: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../packages/emulator-ui/src/panels/xs20.json"
+        ))
+        .unwrap();
+        fn bound(node: &serde_json::Value, ids: &mut Vec<String>) {
+            if node["kind"] == "control" {
+                if let Some(id) = node["id"].as_str() {
+                    ids.push(id.to_owned());
+                }
+            }
+            if let Some(bindings) = node["bindings"].as_object() {
+                ids.extend(
+                    bindings
+                        .values()
+                        .filter_map(|id| id.as_str().map(str::to_owned)),
+                );
+            }
+            for child in node["children"].as_array().into_iter().flatten() {
+                bound(child, ids);
+            }
+        }
+        let mut ids = Vec::new();
+        for node in layout["layout"].as_array().unwrap() {
+            bound(node, &mut ids);
+        }
+        assert_eq!(ids.len(), 22);
+        let missing: Vec<_> = ids
+            .iter()
+            .filter(|id| !offered.contains(id.as_str()))
+            .collect();
+        assert!(missing.is_empty(), "{missing:?}");
+    }
+
     #[test]
     fn x100vi_controls_compile_to_one_panel() {
         let resolved = ResolvedConfiguration::bundled("x100vi-131").unwrap();
