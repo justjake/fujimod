@@ -8,11 +8,11 @@ fn main() {
 fn main() -> Result<(), String> {
     use fujimod_catalog_configuration::RunEngine;
     use fujimod_emulator::board::{
+        Board,
         bus::{Bus, Mode},
         factory::{Graph, MemoryMap, Options, Processor, Ram},
-        Board,
     };
-    use fujimod_emulator_cpu::{timeline::Ratio, ExecutionPolicy, Model, Register};
+    use fujimod_emulator_cpu::{ExecutionPolicy, Model, Register, timeline::Ratio};
 
     const CODE: u64 = 0x10000;
     const RESULT: u64 = 0x11000;

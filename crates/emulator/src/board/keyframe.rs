@@ -426,6 +426,12 @@ impl Board {
             for (cpu, saved) in self.cpus.iter().zip(&saved.processors) {
                 cpu.restore(saved.as_ref())?;
             }
+            // Some backend snapshots carry architecture only. Reapply the
+            // saved board policy even when the receiving board already has
+            // that policy: its CPU backends may still have their initial one.
+            for cpu in self.cpus.iter() {
+                cpu.set_execution_policy(saved.saved.execution_policy)?;
+            }
             self.set_poll_loops(saved.poll_loops)?;
             // RAM/TCM restoration can invalidate reservations. The complete
             // physical domain rolls back only after every CPU has restored.
@@ -435,6 +441,11 @@ impl Board {
                 .map_err(|_| "exclusive monitors poisoned")?
                 .restore_checkpoint(&saved.exclusive)?;
             state.restore_state(&saved.saved)?;
+            let enable_m4_reads =
+                state.execution_policy == ExecutionPolicy::Interactive && board_loop_window(&state);
+            for read in &self.m4_engine_reads {
+                read.set_enabled(enable_m4_reads);
+            }
             if let (Some(mut domain), Some(saved_domain)) = (state.domain.take(), &saved.domain) {
                 domain.restore_checkpoint(saved_domain, &mut state.timeline)?;
                 state.domain = Some(domain);

@@ -991,8 +991,8 @@ impl Board {
     pub fn execution_policy(&self) -> ExecutionPolicy {
         self.state.borrow().execution_policy
     }
-    /// Change policy only at a whole-board pause. CPU snapshots retain their
-    /// own policy; the board keyframe retains this scheduler selection too.
+    /// Change policy only at a whole-board pause. Board keyframes restore
+    /// the scheduler and CPU execution policies together.
     pub fn set_execution_policy(&mut self, policy: ExecutionPolicy) -> Result<(), String> {
         let mut state = self
             .state
