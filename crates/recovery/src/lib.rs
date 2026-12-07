@@ -728,9 +728,10 @@ impl Recipe {
                         "A transfer clock divider requires a stock-selector startup",
                     )?;
                     let mut bound = setup.clone();
-                    if let (Some(divider), Some(stock)) =
-                        (options.transfer_clock_divider, bound.stock_selector.as_mut())
-                    {
+                    if let (Some(divider), Some(stock)) = (
+                        options.transfer_clock_divider,
+                        bound.stock_selector.as_mut(),
+                    ) {
                         stock.transfer_clock_divider = Some(divider);
                     }
                     let setup = &bound;
