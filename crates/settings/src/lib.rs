@@ -328,7 +328,13 @@ fn apply_requested(
         let store = stores
             .get_mut(setting.store.as_str())
             .ok_or_else(|| format!("setting {name} names an absent store"))?;
-        put(store, setting.offset, encoded);
+        match setting.mask {
+            None => put(store, setting.offset, encoded),
+            Some(mask) => {
+                let byte = &mut store[setting.offset as usize];
+                *byte = *byte & !mask | encoded[0];
+            }
+        }
         if let Some(writes) = setting.additional_writes.get(value) {
             for write in writes {
                 let store = stores
@@ -383,10 +389,13 @@ fn put(store: &mut [u8], offset: u64, value: &[u8]) {
 /// The value name a bank holds for the bank setting `name`, when it matches one.
 pub fn value(layout: &FirmwareSettings, bank: &[u8], name: &str) -> Option<String> {
     let setting = layout.settings.get(name).filter(|s| s.store == "bank")?;
+    let offset = setting.offset as usize;
     setting.values.iter().find_map(|(value, encoded)| {
-        let offset = setting.offset as usize;
-        (bank.get(offset..offset + encoded.len()) == Some(encoded.as_slice()))
-            .then(|| value.clone())
+        let held = match setting.mask {
+            None => bank.get(offset..offset + encoded.len()) == Some(encoded.as_slice()),
+            Some(mask) => bank.get(offset).map(|byte| byte & mask) == Some(encoded[0]),
+        };
+        held.then(|| value.clone())
     })
 }
 
