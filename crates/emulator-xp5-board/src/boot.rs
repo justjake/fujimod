@@ -2914,7 +2914,7 @@ pub fn companion_backend(configured: Option<RunCpuBackend>) -> RunCpuBackend {
 
 /// Whether a board on `engine` runs its A53 cores on Dynarmic A64 when its
 /// scheduler windows allow: by default on a Linux host that builds it
-/// (`factory::dynarmic_a64_available`, aarch64 only), or as
+/// (`factory::dynarmic_a64_available`), or as
 /// `FUJIMOD_XP5_DYNARMIC_A64` (1 or 0) says. Dynarmic A64 runs guest EL0 and
 /// EL1 only, as the Hypervisor engine does.
 pub fn dynarmic_a64_selected(engine: RunEngine) -> bool {
