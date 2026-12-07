@@ -13072,6 +13072,18 @@
         "timeout_setting": 14,
         "operations": [
           {
+            "address": 4287656780,
+            "mask": 0,
+            "value": 805310464,
+            "kind": 0
+          },
+          {
+            "address": 4287656780,
+            "mask": 0,
+            "value": 201327616,
+            "kind": 0
+          },
+          {
             "address": 4287656656,
             "mask": 0,
             "value": 12582976,
@@ -13082,6 +13094,114 @@
             "mask": 0,
             "value": 50331904,
             "kind": 0
+          },
+          {
+            "address": 4287678784,
+            "mask": 1,
+            "value": 0,
+            "kind": 1
+          },
+          {
+            "address": 4287678784,
+            "mask": 1,
+            "value": 0,
+            "kind": 1
+          },
+          {
+            "address": 4287677228,
+            "mask": 127,
+            "value": 0,
+            "kind": 1
+          },
+          {
+            "address": 4287677236,
+            "mask": 33554432,
+            "value": 0,
+            "kind": 1
+          },
+          {
+            "address": 4287678784,
+            "mask": 2,
+            "value": 0,
+            "kind": 1
+          },
+          {
+            "address": 4287678784,
+            "mask": 2,
+            "value": 0,
+            "kind": 1
+          },
+          {
+            "address": 4287677228,
+            "mask": 127,
+            "value": 0,
+            "kind": 1
+          },
+          {
+            "address": 4287677236,
+            "mask": 33554432,
+            "value": 0,
+            "kind": 1
+          },
+          {
+            "address": 4287656776,
+            "mask": 0,
+            "value": 4194304,
+            "kind": 0
+          },
+          {
+            "address": 4287656772,
+            "mask": 0,
+            "value": 4194304,
+            "kind": 0
+          },
+          {
+            "address": 4287656780,
+            "mask": 0,
+            "value": 805306368,
+            "kind": 0
+          },
+          {
+            "address": 4287656768,
+            "mask": 0,
+            "value": 4194304,
+            "kind": 0
+          },
+          {
+            "address": 4287656772,
+            "mask": 0,
+            "value": 4194368,
+            "kind": 0
+          },
+          {
+            "address": 0,
+            "mask": 0,
+            "value": 500,
+            "kind": 2
+          },
+          {
+            "address": 4287677228,
+            "mask": 127,
+            "value": 127,
+            "kind": 1
+          },
+          {
+            "address": 4287678784,
+            "mask": 2,
+            "value": 2,
+            "kind": 1
+          },
+          {
+            "address": 4287677236,
+            "mask": 33554432,
+            "value": 33554432,
+            "kind": 1
+          },
+          {
+            "address": 4287678784,
+            "mask": 2,
+            "value": 2,
+            "kind": 1
           },
           {
             "address": 4287656776,
@@ -13150,60 +13270,6 @@
             "kind": 2
           },
           {
-            "address": 4287678784,
-            "mask": 1,
-            "value": 0,
-            "kind": 1
-          },
-          {
-            "address": 4287677228,
-            "mask": 127,
-            "value": 0,
-            "kind": 1
-          },
-          {
-            "address": 4287678784,
-            "mask": 1,
-            "value": 0,
-            "kind": 1
-          },
-          {
-            "address": 4287678784,
-            "mask": 2,
-            "value": 0,
-            "kind": 1
-          },
-          {
-            "address": 4287677228,
-            "mask": 127,
-            "value": 0,
-            "kind": 1
-          },
-          {
-            "address": 4287678784,
-            "mask": 2,
-            "value": 0,
-            "kind": 1
-          },
-          {
-            "address": 4287677228,
-            "mask": 127,
-            "value": 127,
-            "kind": 1
-          },
-          {
-            "address": 4287678784,
-            "mask": 1,
-            "value": 1,
-            "kind": 1
-          },
-          {
-            "address": 4287678784,
-            "mask": 1,
-            "value": 1,
-            "kind": 1
-          },
-          {
             "address": 4288356480,
             "mask": 3840,
             "value": 3840,
@@ -13212,41 +13278,85 @@
           {
             "address": 4288356926,
             "mask": 4352,
-            "value": 4352,
+            "value": 4096,
             "kind": 3
           },
           {
             "address": 0,
             "mask": 0,
             "value": 1,
-            "kind": 6
-          },
-          {
-            "address": 4288356472,
-            "mask": 1,
-            "value": 1,
-            "kind": 5
+            "kind": 2
           },
           {
             "address": 4288356588,
             "mask": 0,
             "value": 1,
             "kind": 0
-          },
-          {
-            "address": 4288356908,
-            "mask": 1,
-            "value": 1,
-            "kind": 3
-          },
-          {
-            "address": 4288356908,
-            "mask": 2,
-            "value": 2,
-            "kind": 4
           }
         ]
       },
+      "host_prelude": [
+        {
+          "address": 4287678784,
+          "mask": 2,
+          "value": 2,
+          "kind": 1
+        },
+        {
+          "address": 4287678784,
+          "mask": 2,
+          "value": 2,
+          "kind": 1
+        },
+        {
+          "address": 4287678784,
+          "mask": 2,
+          "value": 0,
+          "kind": 1
+        },
+        {
+          "address": 4287678784,
+          "mask": 2,
+          "value": 0,
+          "kind": 1
+        },
+        {
+          "address": 4287677228,
+          "mask": 127,
+          "value": 0,
+          "kind": 1
+        },
+        {
+          "address": 4287677236,
+          "mask": 33554432,
+          "value": 0,
+          "kind": 1
+        },
+        {
+          "address": 4287677228,
+          "mask": 127,
+          "value": 127,
+          "kind": 1
+        },
+        {
+          "address": 4287678784,
+          "mask": 1,
+          "value": 1,
+          "kind": 1
+        },
+        {
+          "address": 4287677236,
+          "mask": 33554432,
+          "value": 33554432,
+          "kind": 1
+        },
+        {
+          "address": 4287678784,
+          "mask": 1,
+          "value": 1,
+          "kind": 1
+        }
+      ],
       "proofs": [
         {
           "source": {
@@ -13304,9 +13414,69 @@
             "decoded_size": 12033968,
             "sha256": "4cf46a8ba6af3881e998e3eb89d3c584b0a28777bd4ec1a790ce294189901f0a"
           },
+          "offset": 2628616,
+          "size": 404,
+          "sha256": "3bcacc2b4565632e75fb45dcca69e0d9991c03ce41f82bc1cb303737bd6dd37d"
+        },
+        {
+          "source": {
+            "dat_offset": 3146356,
+            "size": 5419890,
+            "compression": "method4",
+            "decoded_size": 12033968,
+            "sha256": "4cf46a8ba6af3881e998e3eb89d3c584b0a28777bd4ec1a790ce294189901f0a"
+          },
           "offset": 2628836,
           "size": 24,
           "sha256": "9f6c2e719c1d7cd885cf55b3cfa19ed18e8de6363c8ddcab94bbbb3138127123"
+        },
+        {
+          "source": {
+            "dat_offset": 3146356,
+            "size": 5419890,
+            "compression": "method4",
+            "decoded_size": 12033968,
+            "sha256": "4cf46a8ba6af3881e998e3eb89d3c584b0a28777bd4ec1a790ce294189901f0a"
+          },
+          "offset": 2629020,
+          "size": 156,
+          "sha256": "319b1529410155ee416ce4f1fbad2044f4a5cfd47f82369a8bc2f5397e0a75e8"
+        },
+        {
+          "source": {
+            "dat_offset": 3146356,
+            "size": 5419890,
+            "compression": "method4",
+            "decoded_size": 12033968,
+            "sha256": "4cf46a8ba6af3881e998e3eb89d3c584b0a28777bd4ec1a790ce294189901f0a"
+          },
+          "offset": 2629176,
+          "size": 92,
+          "sha256": "e34c9eac516c8ea0ff7c339396e8662198a3262f9f3f4de7289bf6359519c864"
+        },
+        {
+          "source": {
+            "dat_offset": 3146356,
+            "size": 5419890,
+            "compression": "method4",
+            "decoded_size": 12033968,
+            "sha256": "4cf46a8ba6af3881e998e3eb89d3c584b0a28777bd4ec1a790ce294189901f0a"
+          },
+          "offset": 2629268,
+          "size": 84,
+          "sha256": "b1b45fc6ec9b4e7ca4f3672d27735f4acf32538fa695ff68d25723b5afa690c8"
+        },
+        {
+          "source": {
+            "dat_offset": 3146356,
+            "size": 5419890,
+            "compression": "method4",
+            "decoded_size": 12033968,
+            "sha256": "4cf46a8ba6af3881e998e3eb89d3c584b0a28777bd4ec1a790ce294189901f0a"
+          },
+          "offset": 2629352,
+          "size": 84,
+          "sha256": "ca4c474b0b7f0b3c053c37a79ce848cf4ed3d5a2cbbbe0f0edbea0b4148a6c7e"
         },
         {
           "source": {
@@ -13328,9 +13498,57 @@
             "decoded_size": 12033968,
             "sha256": "4cf46a8ba6af3881e998e3eb89d3c584b0a28777bd4ec1a790ce294189901f0a"
           },
+          "offset": 2774680,
+          "size": 496,
+          "sha256": "c1979dd2868ad9971e97866baf7c7f618035d7254995b0f04bc2a6c28117f9f9"
+        },
+        {
+          "source": {
+            "dat_offset": 3146356,
+            "size": 5419890,
+            "compression": "method4",
+            "decoded_size": 12033968,
+            "sha256": "4cf46a8ba6af3881e998e3eb89d3c584b0a28777bd4ec1a790ce294189901f0a"
+          },
+          "offset": 2780028,
+          "size": 168,
+          "sha256": "1c44a74d22506fed9090686e8ce8a511c35a006cf7c79aca109192acad15b18f"
+        },
+        {
+          "source": {
+            "dat_offset": 3146356,
+            "size": 5419890,
+            "compression": "method4",
+            "decoded_size": 12033968,
+            "sha256": "4cf46a8ba6af3881e998e3eb89d3c584b0a28777bd4ec1a790ce294189901f0a"
+          },
+          "offset": 2780928,
+          "size": 72,
+          "sha256": "7cfe7ed75b47905c478e37f0d0008ed8c91fbe400a118be218f71368f73f1c38"
+        },
+        {
+          "source": {
+            "dat_offset": 3146356,
+            "size": 5419890,
+            "compression": "method4",
+            "decoded_size": 12033968,
+            "sha256": "4cf46a8ba6af3881e998e3eb89d3c584b0a28777bd4ec1a790ce294189901f0a"
+          },
           "offset": 2781000,
           "size": 160,
           "sha256": "e27d45866a4e8cfbbe38bd7aef17bd69fdfd49c74ba8c8fcd73d2200c239d8e9"
+        },
+        {
+          "source": {
+            "dat_offset": 3146356,
+            "size": 5419890,
+            "compression": "method4",
+            "decoded_size": 12033968,
+            "sha256": "4cf46a8ba6af3881e998e3eb89d3c584b0a28777bd4ec1a790ce294189901f0a"
+          },
+          "offset": 2781160,
+          "size": 160,
+          "sha256": "f13d7b0efbe7ce72d92696d4a86893bdebaf03959b1b6758538e39b3bebd094e"
         },
         {
           "source": {
@@ -13496,9 +13714,57 @@
             "decoded_size": 12033968,
             "sha256": "4cf46a8ba6af3881e998e3eb89d3c584b0a28777bd4ec1a790ce294189901f0a"
           },
+          "offset": 2782060,
+          "size": 108,
+          "sha256": "bed14b487d2c404f3455aa58efd652e4e78af47530e7aefc97748cf1d78fc2c2"
+        },
+        {
+          "source": {
+            "dat_offset": 3146356,
+            "size": 5419890,
+            "compression": "method4",
+            "decoded_size": 12033968,
+            "sha256": "4cf46a8ba6af3881e998e3eb89d3c584b0a28777bd4ec1a790ce294189901f0a"
+          },
+          "offset": 2782240,
+          "size": 88,
+          "sha256": "2c06fd2ffdc73e8701857cc9ad07730b20e8749daa8e795c635df89957a7bfa5"
+        },
+        {
+          "source": {
+            "dat_offset": 3146356,
+            "size": 5419890,
+            "compression": "method4",
+            "decoded_size": 12033968,
+            "sha256": "4cf46a8ba6af3881e998e3eb89d3c584b0a28777bd4ec1a790ce294189901f0a"
+          },
+          "offset": 2783040,
+          "size": 116,
+          "sha256": "ff722be73ba33faf7e7b706bf7b7bc5b6e07658772b3d74768aaeda5d3004fc4"
+        },
+        {
+          "source": {
+            "dat_offset": 3146356,
+            "size": 5419890,
+            "compression": "method4",
+            "decoded_size": 12033968,
+            "sha256": "4cf46a8ba6af3881e998e3eb89d3c584b0a28777bd4ec1a790ce294189901f0a"
+          },
           "offset": 2783492,
           "size": 92,
           "sha256": "7f6a1ee62a667554e2e9e89224e4d214e98330d9d9fd9d4c67bcf278e817c594"
+        },
+        {
+          "source": {
+            "dat_offset": 3146356,
+            "size": 5419890,
+            "compression": "method4",
+            "decoded_size": 12033968,
+            "sha256": "4cf46a8ba6af3881e998e3eb89d3c584b0a28777bd4ec1a790ce294189901f0a"
+          },
+          "offset": 2783788,
+          "size": 100,
+          "sha256": "dc96a4471a1ba460a340b77f429e13d54d92dea6e65bd53cb1db80b2f97a0d90"
         },
         {
           "source": {
@@ -13544,6 +13810,18 @@
             "decoded_size": 12033968,
             "sha256": "4cf46a8ba6af3881e998e3eb89d3c584b0a28777bd4ec1a790ce294189901f0a"
           },
+          "offset": 2785156,
+          "size": 248,
+          "sha256": "1a2aaa0a713127ad86793322ef65e78d6ae4b2beb8aee9a469156e69accb275b"
+        },
+        {
+          "source": {
+            "dat_offset": 3146356,
+            "size": 5419890,
+            "compression": "method4",
+            "decoded_size": 12033968,
+            "sha256": "4cf46a8ba6af3881e998e3eb89d3c584b0a28777bd4ec1a790ce294189901f0a"
+          },
           "offset": 2785888,
           "size": 172,
           "sha256": "b87e2351cbff1c9b51e03153375800c66e2a2db5506ebbec5ad64a64c6a3e054"
@@ -13556,9 +13834,93 @@
             "decoded_size": 12033968,
             "sha256": "4cf46a8ba6af3881e998e3eb89d3c584b0a28777bd4ec1a790ce294189901f0a"
           },
+          "offset": 2788516,
+          "size": 80,
+          "sha256": "f232ef8d8120764912c60edbd9f6fcb995c8857ebf1b363d3ec190f4c7cbafdf"
+        },
+        {
+          "source": {
+            "dat_offset": 3146356,
+            "size": 5419890,
+            "compression": "method4",
+            "decoded_size": 12033968,
+            "sha256": "4cf46a8ba6af3881e998e3eb89d3c584b0a28777bd4ec1a790ce294189901f0a"
+          },
+          "offset": 2788676,
+          "size": 148,
+          "sha256": "1406cc57afd6f87b0bc4df83c0de0c0d7fd3364e26fd030ae2a56b9ef0953a71"
+        },
+        {
+          "source": {
+            "dat_offset": 3146356,
+            "size": 5419890,
+            "compression": "method4",
+            "decoded_size": 12033968,
+            "sha256": "4cf46a8ba6af3881e998e3eb89d3c584b0a28777bd4ec1a790ce294189901f0a"
+          },
+          "offset": 2788824,
+          "size": 332,
+          "sha256": "9ec229106b961703d4aebc3ce413d4c902f48119fbb365198c76424d9b0dada6"
+        },
+        {
+          "source": {
+            "dat_offset": 3146356,
+            "size": 5419890,
+            "compression": "method4",
+            "decoded_size": 12033968,
+            "sha256": "4cf46a8ba6af3881e998e3eb89d3c584b0a28777bd4ec1a790ce294189901f0a"
+          },
+          "offset": 2789156,
+          "size": 156,
+          "sha256": "d98267b07cffc6e429a22c2aa7e37dd69f222ab0e26c1f300e3454c62155a5cc"
+        },
+        {
+          "source": {
+            "dat_offset": 3146356,
+            "size": 5419890,
+            "compression": "method4",
+            "decoded_size": 12033968,
+            "sha256": "4cf46a8ba6af3881e998e3eb89d3c584b0a28777bd4ec1a790ce294189901f0a"
+          },
+          "offset": 2789360,
+          "size": 56,
+          "sha256": "2362f45c036081a55bf6f751d442352581b980c201b6401e2a92bb80c7d70142"
+        },
+        {
+          "source": {
+            "dat_offset": 3146356,
+            "size": 5419890,
+            "compression": "method4",
+            "decoded_size": 12033968,
+            "sha256": "4cf46a8ba6af3881e998e3eb89d3c584b0a28777bd4ec1a790ce294189901f0a"
+          },
           "offset": 2792892,
           "size": 92,
           "sha256": "88d3b629ef21d9722d6c5bac10869faef651e42a34d96d38cb57e7fc0beb1781"
+        },
+        {
+          "source": {
+            "dat_offset": 3146356,
+            "size": 5419890,
+            "compression": "method4",
+            "decoded_size": 12033968,
+            "sha256": "4cf46a8ba6af3881e998e3eb89d3c584b0a28777bd4ec1a790ce294189901f0a"
+          },
+          "offset": 2793684,
+          "size": 5820,
+          "sha256": "1180114fbb77fa4ca1c5180efde195915744bc60f8b4ef57daf39e8050e91464"
+        },
+        {
+          "source": {
+            "dat_offset": 3146356,
+            "size": 5419890,
+            "compression": "method4",
+            "decoded_size": 12033968,
+            "sha256": "4cf46a8ba6af3881e998e3eb89d3c584b0a28777bd4ec1a790ce294189901f0a"
+          },
+          "offset": 2802228,
+          "size": 108,
+          "sha256": "1e08a4c2c8242ff42f09758a02a12f8c21c59cdd57dcfa56d8227feb9fe14549"
         },
         {
           "source": {
@@ -13592,6 +13954,18 @@
             "decoded_size": 12033968,
             "sha256": "4cf46a8ba6af3881e998e3eb89d3c584b0a28777bd4ec1a790ce294189901f0a"
           },
+          "offset": 8286832,
+          "size": 48,
+          "sha256": "5708fd255d85af8cdbd7c4cfdc0f4d73ce23a1f51d9322133616182bd14d1f2b"
+        },
+        {
+          "source": {
+            "dat_offset": 3146356,
+            "size": 5419890,
+            "compression": "method4",
+            "decoded_size": 12033968,
+            "sha256": "4cf46a8ba6af3881e998e3eb89d3c584b0a28777bd4ec1a790ce294189901f0a"
+          },
           "offset": 8291128,
           "size": 24,
           "sha256": "8e527fe8ebacaa9484bdab83625d0c6980d2845d908faab58eb86bd6f4521d7e"
@@ -13607,6 +13981,18 @@
           "offset": 8293200,
           "size": 24,
           "sha256": "ff791747f0cee8649d3f05b464ceb2d2b8b24a6eb8fdc7307be4ce79c508cafd"
+        },
+        {
+          "source": {
+            "dat_offset": 3146356,
+            "size": 5419890,
+            "compression": "method4",
+            "decoded_size": 12033968,
+            "sha256": "4cf46a8ba6af3881e998e3eb89d3c584b0a28777bd4ec1a790ce294189901f0a"
+          },
+          "offset": 8293320,
+          "size": 24,
+          "sha256": "227400e377fb6daa45bae73fc8c9b122de5032ad030aeeba5c1b013b292c0ec2"
         },
         {
           "source": {
@@ -13787,6 +14173,54 @@
           "offset": 35620,
           "size": 28,
           "sha256": "a406816aea5d245a3b3bd830177fbd6c49ad7d2801006e68d416d2cfbae219ea"
+        },
+        {
+          "source": {
+            "dat_offset": 164468,
+            "size": 131072,
+            "compression": "raw",
+            "decoded_size": 131072,
+            "sha256": "f774c70373f0628c4b87a521d253af641e8cee4fcb892b531614de05ddec2847"
+          },
+          "offset": 8636,
+          "size": 92,
+          "sha256": "452f3cf081f7690921147cad69db0b49d1f274771e4882a21faf90bcbc87ec48"
+        },
+        {
+          "source": {
+            "dat_offset": 164468,
+            "size": 131072,
+            "compression": "raw",
+            "decoded_size": 131072,
+            "sha256": "f774c70373f0628c4b87a521d253af641e8cee4fcb892b531614de05ddec2847"
+          },
+          "offset": 9296,
+          "size": 16,
+          "sha256": "e95e91a99fd37a9d9da00c411c84d2546a799708184a59eccfd68c7b8d6de666"
+        },
+        {
+          "source": {
+            "dat_offset": 164468,
+            "size": 131072,
+            "compression": "raw",
+            "decoded_size": 131072,
+            "sha256": "f774c70373f0628c4b87a521d253af641e8cee4fcb892b531614de05ddec2847"
+          },
+          "offset": 9572,
+          "size": 32,
+          "sha256": "d4e98b95472bc641caf4613875f09da691528c17a859fd66383a071e9fec0cc3"
+        },
+        {
+          "source": {
+            "dat_offset": 164468,
+            "size": 131072,
+            "compression": "raw",
+            "decoded_size": 131072,
+            "sha256": "f774c70373f0628c4b87a521d253af641e8cee4fcb892b531614de05ddec2847"
+          },
+          "offset": 20788,
+          "size": 52,
+          "sha256": "2f7dacc08151dbf276c5c798d759e0ffc36677efa3fc542393e203818c8864c1"
         }
       ],
       "banks": {
@@ -13896,6 +14330,34 @@
             "what": "Use the card-resident setup register-bank accessors"
           }
         ]
+      },
+      "secondary_release": [
+        1,
+        2,
+        3
+      ],
+      "stock_selector": {
+        "ram_edits": [
+          {
+            "address": 11984,
+            "old": 4181722112,
+            "new": 3533963264,
+            "what": "Decode section 4 to scratch DRAM at 0x20000000 instead of its own address (ldr x0, [x0, #8] becomes mov x0, #0x20000000 in the reset stage's section 4 load at 0x2ea0/0x2ed0 (5.30: 0x2e90/0x2ec0)), so the copy of section 4 that the card put in RAM stays and runs. With selector 1 the stage loads the section table and section 0 from the installed flash, and the running firmware loads the later sections from it."
+          }
+        ],
+        "cleared": [
+          {
+            "address": 17565696,
+            "size": 221472,
+            "what": "Controller payload cache: only the preloaded selector needs it in RAM; with selector 1 the firmware reads the payload from the installed flash. The card that booted an X-T5 body carried zeros here."
+          },
+          {
+            "address": 84398080,
+            "size": 14876672,
+            "what": "Overlays: with selector 1 the running firmware decodes them from the installed flash, also when RAM already holds them. On an X-T5 body a card with the overlay bytes here stayed black and the same card with zeros booted."
+          }
+        ],
+        "transfer_clock_divider": 4
       }
     },
     "cold_start": null,

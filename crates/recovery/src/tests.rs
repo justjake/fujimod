@@ -208,15 +208,15 @@ fn xt5_431_startup_is_the_stock_selector_startup() {
     assert_eq!(stock.transfer_clock_divider, Some(4));
     assert!(stock.ram_edits.iter().all(|e| !e.what.is_empty()));
     assert!(stock.cleared.iter().all(|c| !c.what.is_empty()));
-    // No other bundled recipe names one, except the X-H2 5.30's (its SD card start also runs
-    // the stock setup, card-handoff.toml), the GFX100RF 1.14's (the same startup on a
+    // No other bundled recipe names one, except the X-H2 5.30's and 5.33's (their SD card starts
+    // also run the stock setup, card-handoff.toml), the GFX100RF 1.14's (the same startup on a
     // reset stage that decodes section 6 in a shared routine), the X-S20 3.30's, and the
     // GFX100 II 2.50's (which booted a real body with this stock-selector startup).
     let catalog = fujimod_catalog::ReferenceCatalog::bundled().unwrap();
     for id in catalog.firmware_ids().filter(|id| {
         !matches!(
             *id,
-            "xt5-431" | "xh2-530" | "gfx100rf-114" | "xs20-330" | "gfx100ii-250"
+            "xt5-431" | "xh2-530" | "xh2-533" | "gfx100rf-114" | "xs20-330" | "gfx100ii-250"
         )
     }) {
         if let Some(other) = Recipe::bundled(id).unwrap() {
