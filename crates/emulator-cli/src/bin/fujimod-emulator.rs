@@ -924,6 +924,7 @@ fn run_exr2(mut boot_options: Boot) -> Result<Outcome, String> {
         capability_reply: None,
         phone: None,
         sd_card_transfer_ticks: first.transfer_ticks,
+        lens: None,
         card_layout: first.layout.clone(),
         card_initialization_fault: first.initialization_fault.clone(),
         data_cache_checked: Vec::new(),
@@ -1465,6 +1466,7 @@ fn run_window(mut options: Boot) -> Result<Outcome, String> {
             .access_point
             .clone()
             .map(serde_json::Value::Object),
+        lens: None,
     };
     let selection = options.resolved.reference.clone();
     let mut camera = boot::open_request(options.resolved.clone(), request)?;
