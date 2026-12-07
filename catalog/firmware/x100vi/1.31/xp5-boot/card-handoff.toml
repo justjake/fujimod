@@ -18,6 +18,9 @@ secondary_wake_entry = 0x0
 
 # The shared ROM-start fragment's values (catalog/soc/xp5/rom-start.toml), which follow the
 # X100VI loader-start preload (wake cause bit 2, physical power switch). Scripted, not measured.
+# Register 0 also sets bit 6, the NP-W126S battery the body declares
+# (catalog/bodies/x100vi/body.json): these registers replace the body's, so without it a card
+# start reports an NP-W126 and the shooting screen asks for an NP-W126S.
 [power_controller_registers]
-"0" = 0x8200
+"0" = 0x8240
 "10" = 0x10
