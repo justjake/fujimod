@@ -2712,7 +2712,8 @@
       "event": 22,
       "debug_key": "POP",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "flash_pop_up_lever"
       },
       "scanner": {
         "index": 45,
