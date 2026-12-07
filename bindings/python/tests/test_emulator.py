@@ -273,6 +273,7 @@ def test_board_from_inputs_forwards_overlay_ids_and_flash_seeds(
             "discovery": False,
             "quantum": None,
             "instruction_rate": None,
+            "handover_cache": None,
         }
     ]
     board.close()
