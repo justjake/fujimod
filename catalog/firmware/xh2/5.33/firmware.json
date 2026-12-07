@@ -11,6 +11,13 @@
     "size": 110302544,
     "sha256": "6f9d3d86e5a93ffc3666712e31c9bb83cb798bfaec581fa27fc5a21882546d58"
   },
+  "boot_rom": {
+    "content": {
+      "size": 65536,
+      "sha256": "41d68e8cf37b5fb6ba14238fe678eb106cf7c471075ec8e71e8d838afab859eb"
+    },
+    "address": 4293918720
+  },
   "layouts": {
     "profiles": {
       "xh2-533": {
