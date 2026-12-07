@@ -129,6 +129,8 @@ pub struct Run {
     /// Scripted key presses: `t=SECONDS:KEY;...` (a leading `-` on KEY releases it).
     pub keys: Option<String>,
     pub gpio: Option<String>,
+    /// External ADC changes: `(milliseconds after start, channel, sample)`.
+    pub adcs: Vec<(u64, u8, u16)>,
     /// Plug an HDMI sink into the body's HDMI connector this many guest milliseconds after start.
     pub hdmi_connect_at_ms: Option<u64>,
     pub pokes: Vec<String>,
@@ -197,6 +199,7 @@ impl Run {
             cards: Default::default(),
             keys: None,
             gpio: None,
+            adcs: Vec::new(),
             hdmi_connect_at_ms: None,
             pokes: Vec::new(),
             press: None,
@@ -251,6 +254,49 @@ const INTERACTIVE_QUANTUM: usize = 1000;
 /// Host-time cadence of status lines, so a slow run is visibly alive.
 const WALL_STATUS_EVERY: Duration = Duration::from_secs(10);
 
+/// ADC actions are external levels, independent of the named control panel.
+struct AdcSchedule {
+    events: VecDeque<(u64, u64, u8, u16)>,
+}
+
+impl AdcSchedule {
+    fn new(mut actions: Vec<(u64, u8, u16)>, start: u64, ticks_per_second: u64) -> Self {
+        actions.sort_by_key(|action| action.0);
+        Self {
+            events: actions
+                .into_iter()
+                .map(|(at_ms, channel, sample)| {
+                    let at = start.saturating_add(crate::host::duration_ticks(
+                        Duration::from_millis(at_ms),
+                        ticks_per_second,
+                    ));
+                    (at, at_ms, channel, sample)
+                })
+                .collect(),
+        }
+    }
+
+    fn next_tick(&self) -> Option<u64> {
+        self.events.front().map(|event| event.0)
+    }
+
+    fn advance(
+        &mut self,
+        now: u64,
+        mut apply: impl FnMut(u8, u16) -> Result<(), String>,
+    ) -> Result<(), String> {
+        while let Some(&(at, at_ms, channel, sample)) = self.events.front() {
+            if at > now {
+                break;
+            }
+            apply(channel, sample)?;
+            self.events.pop_front();
+            eprintln!("FUJIMOD XP5 adc: {channel}={sample} at {at_ms} ms (tick {now})");
+        }
+        Ok(())
+    }
+}
+
 /// The stopped state of one prepared XP5 run, driven by a native frontend.
 pub struct RunHost {
     configuration: ResolvedConfiguration,
@@ -282,6 +328,7 @@ pub struct RunHost {
     hashes: Vec<(u64, u64)>,
     card_write_back: Vec<super::loader_card::WriteBack>,
     timed_gpio: VecDeque<(u64, u64, (u8, u8, bool))>,
+    timed_adcs: AdcSchedule,
     hdmi_connect_at: Option<u64>,
     timed_pokes: VecDeque<(u64, u64, (u64, u32))>,
     timed_pictures: VecDeque<(u64, u64, fujimod_emulator_session::SceneChange)>,
@@ -318,6 +365,7 @@ impl RunHost {
             cards,
             keys: key_script,
             gpio: gpio_spec,
+            adcs,
             hdmi_connect_at_ms,
             pokes,
             press,
@@ -574,6 +622,7 @@ impl RunHost {
             .into_iter()
             .map(|(at_ms, level)| (millisecond_tick(at_ms), at_ms, level))
             .collect();
+        let timed_adcs = AdcSchedule::new(adcs, start, ticks_per_second);
         let timed_pokes = timed_pokes
             .into_iter()
             .map(|(at_ms, write)| (millisecond_tick(at_ms), at_ms, write))
@@ -651,6 +700,7 @@ impl RunHost {
             hashes,
             card_write_back,
             timed_gpio,
+            timed_adcs,
             hdmi_connect_at,
             timed_pokes,
             timed_pictures,
@@ -689,6 +739,7 @@ impl RunHost {
             latest_frame,
             rec_observer,
             timed_gpio,
+            timed_adcs,
             hdmi_connect_at,
             timed_pokes,
             timed_pictures,
@@ -731,6 +782,15 @@ impl RunHost {
             poke_word(&session.board, address, value)?;
             eprintln!("FUJIMOD XP5 poke: {address:#x}={value:#x} at {at_ms} ms (tick {now})");
         }
+        timed_adcs.advance(now, |channel, sample| {
+            let node = session.node(&format!("{:#x}", fujimod_emulator_xp5_io::adc::BASE))?;
+            session
+                .board
+                .edit_capability::<dyn fujimod_emulator_devices::capability::AnalogInputs, _>(
+                    node,
+                    |adc| adc.set_sample(usize::from(channel), sample),
+                )
+        })?;
         while timed_pictures.front().is_some_and(|item| item.0 <= now) {
             let (_, at_ms, change) = timed_pictures.pop_front().unwrap();
             session.change_scene(&change)?;
@@ -753,6 +813,7 @@ impl RunHost {
             next_patch,
             *hdmi_connect_at,
             timed_gpio.front().map(|item| item.0),
+            timed_adcs.next_tick(),
             timed_pokes.front().map(|item| item.0),
             timed_pictures.front().map(|item| item.0),
             watch_after.map(|item| item.0),
@@ -1154,6 +1215,81 @@ fn post_mortem(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn adc_schedule_orders_external_levels_at_relative_guest_ticks() {
+        use fujimod_emulator_devices::capability::AnalogInputs;
+        let mut adc = fujimod_emulator_xp5_io::adc::Adc::new([4095; 15]).unwrap();
+        // Deliberately out of order; same-time changes retain their input order.
+        let mut schedule = AdcSchedule::new(
+            vec![(20, 2, 900), (0, 3, 0), (10, 2, 100), (10, 2, 200)],
+            500,
+            2_000,
+        );
+        let mut applied = Vec::new();
+        for (now, deadline, expected) in [
+            (499, Some(500), 4095),
+            (500, Some(520), 4095),
+            (519, Some(520), 4095),
+            (520, Some(540), 200),
+            (539, Some(540), 200),
+            (540, None, 900),
+        ] {
+            schedule
+                .advance(now, |channel, sample| {
+                    adc.set_sample(usize::from(channel), sample)?;
+                    applied.push((now, channel, sample));
+                    Ok(())
+                })
+                .unwrap();
+            assert_eq!(schedule.next_tick(), deadline);
+            assert_eq!(adc.samples()[2], expected);
+            for channel in (0..15).filter(|channel| ![2, 3].contains(channel)) {
+                assert_eq!(adc.samples()[channel], 4095);
+            }
+        }
+        assert_eq!(adc.samples()[3], 0);
+        assert_eq!(
+            applied,
+            [(500, 3, 0), (520, 2, 100), (520, 2, 200), (540, 2, 900)]
+        );
+    }
+
+    #[test]
+    fn adc_schedule_preserves_device_bounds_and_a_failed_action() {
+        use fujimod_emulator_devices::capability::AnalogInputs;
+        for (channel, sample) in [(15, 0), (255, 4095), (0, 4096), (14, u16::MAX)] {
+            let mut adc = fujimod_emulator_xp5_io::adc::Adc::new([123; 15]).unwrap();
+            let mut schedule = AdcSchedule::new(vec![(0, channel, sample), (1, 1, 0)], 7, 1000);
+            assert!(
+                schedule
+                    .advance(8, |channel, sample| {
+                        adc.set_sample(usize::from(channel), sample)
+                    })
+                    .is_err()
+            );
+            assert_eq!(adc.samples(), vec![123; 15]);
+            assert_eq!(schedule.next_tick(), Some(7));
+            assert_eq!(schedule.events.len(), 2);
+        }
+        let mut adc = fujimod_emulator_xp5_io::adc::Adc::new([123; 15]).unwrap();
+        let mut schedule = AdcSchedule::new(vec![(0, 0, 0), (0, 14, 4095)], 0, 1000);
+        schedule
+            .advance(0, |channel, sample| {
+                adc.set_sample(usize::from(channel), sample)
+            })
+            .unwrap();
+        assert_eq!(adc.samples()[0], 0);
+        assert_eq!(adc.samples()[14], 4095);
+        assert_eq!(schedule.next_tick(), None);
+    }
+
+    #[test]
+    fn adc_schedule_uses_saturating_guest_time_conversion() {
+        let schedule = AdcSchedule::new(vec![(u64::MAX, 0, 0)], 100, u64::MAX);
+        assert_eq!(schedule.next_tick(), Some(u64::MAX));
+        assert_eq!(AdcSchedule::new(Vec::new(), 100, 1000).next_tick(), None);
+    }
 
     #[test]
     fn new_control_key_names_parse() {

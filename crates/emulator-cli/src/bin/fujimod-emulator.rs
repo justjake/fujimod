@@ -429,6 +429,10 @@ struct Actions {
 }
 
 impl Actions {
+    fn admit_xp5(&self) -> Result<(), String> {
+        self.refuse("XP5", true, false, true, true, true)
+    }
+
     fn from_list(actions: &[fujimod_camera::Action]) -> Result<Self, String> {
         use fujimod_camera::ActionInput;
         let mut built = Self::default();
@@ -525,7 +529,7 @@ impl Actions {
         }
         if !adc && !self.adcs.is_empty() {
             return Err(format!(
-                "adc actions need an application-profile run, not {generation}"
+                "adc actions need an XP5 or application-profile run, not {generation}"
             ));
         }
         if !timed_pictures && self.pictures.iter().any(|picture| picture.0 != 0) {
@@ -1140,9 +1144,7 @@ fn run_xp5(boot_options: Boot) -> Result<Outcome, String> {
             ("save_card", run_options.save_card.is_some()),
         ],
     )?;
-    boot_options
-        .actions
-        .refuse("XP5", true, false, true, false, true)?;
+    boot_options.actions.admit_xp5()?;
     if boot_options.camera.nand_image.is_some() {
         return Err("camera.nand_image does not apply to XP5 runs".into());
     }
@@ -1174,6 +1176,7 @@ fn run_xp5(boot_options: Boot) -> Result<Outcome, String> {
         cards: boot_options.named_cards(),
         keys: boot_options.actions.keys(),
         gpio,
+        adcs: boot_options.actions.adcs.clone(),
         hdmi_connect_at_ms: boot_options.actions.hdmi_at_ms,
         pokes: boot_options
             .actions
@@ -2020,6 +2023,24 @@ mod tests {
         ]))
         .unwrap();
         assert!(Actions::from_list(&misaligned.0).is_err());
+    }
+
+    #[test]
+    fn xp5_admits_adc_actions_at_start_and_later_guest_times() {
+        for at_ms in [0, 1, 2500] {
+            let list: fujimod_camera::Actions = serde_json::from_value(serde_json::json!([
+                {"at_ms": at_ms, "adc": {"channel": 2, "sample": 840}}
+            ]))
+            .unwrap();
+            let actions = Actions::from_list(&list.0).unwrap();
+            assert_eq!(actions.adcs, [(at_ms, 2, 840)]);
+            assert_eq!(actions.admit_xp5(), Ok(()));
+            assert!(
+                actions
+                    .refuse("EXR II", false, false, false, false, false)
+                    .is_err()
+            );
+        }
     }
 
     #[test]
