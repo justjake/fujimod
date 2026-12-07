@@ -747,6 +747,16 @@ mod tests {
     }
 
     #[test]
+    fn micron_power_on_aperture_reads_use_eight_dummy_cycles() {
+        let (_, mut controller) = mt35xu();
+        controller.state.regs[0x44 / 4] = 0x0b;
+        controller.state.regs[0x74 / 4] = 8;
+        assert!(controller.check_aperture_read().is_ok());
+        controller.state.regs[0x74 / 4] = 20;
+        assert!(controller.check_aperture_read().is_err());
+    }
+
+    #[test]
     fn inherited_dummy_cycles_stand_in_for_an_earlier_stage_write() {
         let (_, controller) = mt35xu();
         let mut controller = controller.inherit_volatile_dummy_cycles(20).unwrap();
