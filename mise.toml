@@ -36,6 +36,10 @@ run = "python scripts/git/commit.py"
 description = "Rebase the topic branch onto its pull request's base (main without one) and push with --force-with-lease"
 run = "python scripts/git/rebase.py"
 
+[tasks.pr-screenshots]
+description = "Publish screenshots for a pull request on the pr-screenshots branch and print their Markdown"
+run = "python scripts/git/pr_screenshots.py"
+
 [tasks.hooks-install]
 description = "Install the worktree guard and LFS Git hooks"
 run = "python scripts/git/install_hooks.py"
