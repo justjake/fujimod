@@ -237,6 +237,102 @@ fn xt30_control_records_validate_physical_ownership_and_local_shutter_levels() {
 }
 
 #[test]
+fn xt20_control_links_complete_the_generated_inputs_and_validate() {
+    use fujimod_catalog_controls::{
+        ElectricalInput, FirmwareControlIds, FirmwareControlLinks, PhysicalControls,
+    };
+    use std::collections::BTreeSet;
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../catalog");
+    let read = |path: &str| -> Value {
+        serde_json::from_slice(&fs::read(root.join(path)).unwrap()).unwrap()
+    };
+    let body = read("bodies/xt20/body.json");
+    let physical =
+        PhysicalControls::decode_document(&read("bodies/xt20/controls.json"), "xt20 controls")
+            .unwrap();
+    let generated = FirmwareControlIds::decode_document(
+        &read("firmware/xt20/2.11/control-ids.generated.json"),
+        "xt20 generated control IDs",
+    )
+    .unwrap();
+    let links: FirmwareControlLinks =
+        serde_json::from_value(read("firmware/xt20/2.11/control-links.json")).unwrap();
+    let selection = fujimod_catalog::ReferenceCatalog::load(&root)
+        .unwrap()
+        .resolve_firmware("xt20-211")
+        .unwrap();
+    let loaded =
+        FirmwareControlIds::decode_document(selection.control_ids.as_ref().unwrap(), "xt20")
+            .unwrap();
+    let connections: BTreeSet<&str> = body["connections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["id"].as_str().unwrap())
+        .collect();
+    loaded.validate(&physical, &connections).unwrap();
+
+    // Every link lands on its input; the generated file alone leaves it unset.
+    let input = |ids: &FirmwareControlIds, id: &str| {
+        ids.inputs
+            .iter()
+            .find(|input| input.id == id)
+            .cloned()
+            .unwrap()
+    };
+    for link in &links.inputs {
+        let (before, after) = (input(&generated, &link.id), input(&loaded, &link.id));
+        if let Some(electrical) = &link.electrical {
+            assert_eq!(before.electrical, None, "{}", link.id);
+            assert_eq!(after.electrical.as_ref(), Some(electrical), "{}", link.id);
+        }
+        if let Some(target) = &link.target {
+            assert_ne!(&before.target, target, "{}", link.id);
+            assert_eq!(&after.target, target, "{}", link.id);
+        }
+    }
+
+    // The ladder keys, GPIO contacts and dial positions the links supply.
+    let connection = |key: &str| {
+        let input = loaded
+            .inputs
+            .iter()
+            .find(|input| input.debug_key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("{key}"));
+        match input.electrical.as_ref() {
+            Some(
+                ElectricalInput::Adc { connection_id, .. }
+                | ElectricalInput::Gpio { connection_id, .. }
+                | ElectricalInput::GpioContacts { connection_id, .. },
+            ) => connection_id.clone(),
+            other => panic!("{key}: {other:?}"),
+        }
+    };
+    for (keys, expected) in [
+        (
+            &["UP", "DOWN", "LEFT", "RIGHT", "EXE_M", "K_Q", "DISP_B"][..],
+            "controls-adc-3",
+        ),
+        (&["DRV-PANO", "DRV-BKT", "DRV-MOV"], "controls-adc-1"),
+        (&["S-B", "S-1/125", "S-A"], "controls-adc-6"),
+        (&["E-D-3.0", "E-D=0", "E-D=C"], "controls-adc-7"),
+        (&["K_PLAY"], "controls-gpio-11-5"),
+        (&["DELETE"], "controls-gpio-0-14"),
+        (&["VIEW"], "controls-gpio-0-15"),
+        (&["S1"], "controls-gpio-0-0"),
+        (&["S2"], "controls-gpio-0-1"),
+        (
+            &["MF_AF_A", "MF_AF_C", "MF_AF_M"],
+            "controls-contacts-10-9-10-10",
+        ),
+    ] {
+        for key in keys {
+            assert_eq!(connection(key), expected, "{key}");
+        }
+    }
+}
+
+#[test]
 fn firmware_versions_load_without_execution_profiles_and_agree_with_located_bulk_identities() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../catalog");
     let disk = fujimod_catalog::ReferenceCatalog::load(&root).unwrap();

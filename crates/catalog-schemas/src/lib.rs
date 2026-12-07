@@ -306,6 +306,12 @@ pub fn generated_documents() -> BTreeMap<&'static str, Value> {
             fujimod_catalog_controls::CONTROL_IDS_SCHEMA_URI,
         ),
     );
+    documents.insert(
+        "control-links.schema.json",
+        schema::<fujimod_catalog_controls::FirmwareControlLinks>(
+            fujimod_catalog_controls::CONTROL_LINKS_SCHEMA_URI,
+        ),
+    );
     documents
 }
 
