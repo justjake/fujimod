@@ -106,8 +106,7 @@ export const CASES: CaseMeta[] = [
     pkg: 'blur',
     title: 'Under a rounded clip',
     tags: ['clip', 'radius'],
-    expect:
-      'Move the pane. Its fill, rim, and blur stay inside the rounded parent.',
+    expect: 'Move the pane. Its fill, rim, and blur stay inside the rounded parent.',
     steps: ['Move', 'Back'],
   },
   {
@@ -479,7 +478,7 @@ export const CASES: CaseMeta[] = [
     title: 'Live and sampled springs',
     tags: ['sampling', 'spring'],
     expect:
-      "The blue dot runs the FOCAL_FLUID_SPRING_BOUNCY spring. The orange dot follows its sampled curve. Watch how far each overshoots and when they settle on the way across and back.",
+      'The blue dot runs the FOCAL_FLUID_SPRING_BOUNCY spring. The orange dot follows its sampled curve. Watch how far each overshoots and when they settle on the way across and back.',
     steps: ['Across', 'Back'],
   },
   {
@@ -506,7 +505,7 @@ export const CASES: CaseMeta[] = [
     title: 'Hidden and shown',
     tags: ['transition', 'visibility'],
     expect:
-      "Show the toast to drop it into view. Hide it during entry to reverse the motion from its current position.",
+      'Show the toast to drop it into view. Hide it during entry to reverse the motion from its current position.',
     steps: ['Show', 'Hide', 'Show, hide mid-way'],
   },
   {
@@ -515,7 +514,7 @@ export const CASES: CaseMeta[] = [
     title: 'Blur under glass',
     tags: ['layout', 'blurReplace'],
     expect:
-      "Add a reminder to see it sharpen under the glass. Remove it to see it blur in place as the other rows move.",
+      'Add a reminder to see it sharpen under the glass. Remove it to see it blur in place as the other rows move.',
     steps: ['Add', 'Remove'],
   },
   {

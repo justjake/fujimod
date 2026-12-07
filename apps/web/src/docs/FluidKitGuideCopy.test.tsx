@@ -19,7 +19,9 @@ test('documents the C fields, enums and defaults for native glass', () => {
   dispose = render(() => <FluidKitCompare />, host);
   const customize = host.querySelector('#customize')!;
   const example = customize.querySelector('pre code')?.textContent;
-  expect(example).toMatch(/FOCAL_FLUID_GLASS\("select",[\s\S]*FOCAL_FLUID_STRETCH_X[\s\S]*\)\s*\{\s*FOCAL_FLUID_GLASS_LABEL\(/);
+  expect(example).toMatch(
+    /FOCAL_FLUID_GLASS\("select",[\s\S]*FOCAL_FLUID_STRETCH_X[\s\S]*\)\s*\{\s*FOCAL_FLUID_GLASS_LABEL\(/,
+  );
   expect(customize.textContent).toContain('.variants.transparency');
   expect(customize.textContent).toContain('FOCAL_GLASS_BACKDROP');
   const colors = host.querySelector('#colors pre code')?.textContent;
@@ -38,8 +40,11 @@ test.each(fluidKitPages)('$title presents its native guide and local section lin
   dispose = render(() => <FluidKitCompare />, host);
   const article = host.querySelector('article.sdk-component')!;
   expect(article.querySelector('h1')?.textContent).toBe(guide.title);
-  expect(article.textContent).not.toMatch(/tailwind|@fluidkit\/|npm install|pnpm add|\b(?:React|Svelte|Vue)\b|stylesheet|@starting-style|--(?:lb|fk)-/i);
+  expect(article.textContent).not.toMatch(
+    /tailwind|@fluidkit\/|npm install|pnpm add|\b(?:React|Svelte|Vue)\b|stylesheet|@starting-style|--(?:lb|fk)-/i,
+  );
   for (const link of article.querySelectorAll<HTMLAnchorElement>('a[href*="#"]')) {
-    if (link.pathname === location.pathname) expect(article.querySelector(link.hash)).not.toBeNull();
+    if (link.pathname === location.pathname)
+      expect(article.querySelector(link.hash)).not.toBeNull();
   }
 });

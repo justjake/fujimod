@@ -88,7 +88,9 @@ function readPlaygroundTheme(): PlaygroundTheme {
   const theme = document.documentElement.dataset.theme;
   if (theme === 'light' || theme === 'dark') return theme;
   return typeof window.matchMedia === 'function' &&
-    window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    window.matchMedia('(prefers-color-scheme: dark)').matches
+    ? 'dark'
+    : 'light';
 }
 
 function ComponentDocs(props: { page: (typeof fluidKitPages)[number] }) {
@@ -113,12 +115,25 @@ function ComponentDocs(props: { page: (typeof fluidKitPages)[number] }) {
         {(section) => (
           <section class="fluid-kit-section" id={section.id}>
             <h2>{section.title}</h2>
-            <Show when={section.content}>{(content) => <Markdown text={content()} typeHref={sdkTypeHref} />}</Show>
+            <Show when={section.content}>
+              {(content) => <Markdown text={content()} typeHref={sdkTypeHref} />}
+            </Show>
             <For each={section.examples}>
               {(example) => {
                 const preview = previewFor(example.component, example.preview);
                 return (
-                  <Show when={preview}>
+                  <Show
+                    when={preview}
+                    fallback={
+                      <Show when={example.caseId}>
+                        {(caseId) => (
+                          <a id={caseId()} href={fluidKitUpstream + '/playground/#' + caseId()}>
+                            {example.title} (upstream example)
+                          </a>
+                        )}
+                      </Show>
+                    }
+                  >
                     {(found) => (
                       <div
                         class={section.tiles ? 'fluid-kit-tile' : 'fluid-kit-example'}
@@ -160,7 +175,11 @@ function ComponentDocs(props: { page: (typeof fluidKitPages)[number] }) {
                     <Show
                       when={focalComponents.find((component) => component.slug === item.component)}
                     >
-                      {(entry) => <li><a href={componentHref(entry()) + '#api'}>{item.name}</a></li>}
+                      {(entry) => (
+                        <li>
+                          <a href={componentHref(entry()) + '#api'}>{item.name}</a>
+                        </li>
+                      )}
                     </Show>
                   )}
                 </For>
@@ -212,9 +231,10 @@ function Playground() {
     };
     readHash();
     resize();
-    const colorScheme = typeof window.matchMedia === 'function'
-      ? window.matchMedia('(prefers-color-scheme: dark)')
-      : undefined;
+    const colorScheme =
+      typeof window.matchMedia === 'function'
+        ? window.matchMedia('(prefers-color-scheme: dark)')
+        : undefined;
     window.addEventListener('hashchange', readHash);
     narrow.addEventListener('change', resize);
     colorScheme?.addEventListener('change', updateTheme);
@@ -296,10 +316,7 @@ function Playground() {
                         onClick={() => {
                           setSpeed(option.value);
                           try {
-                            window.localStorage.setItem(
-                              PLAYGROUND_SPEED_KEY,
-                              String(option.value),
-                            );
+                            window.localStorage.setItem(PLAYGROUND_SPEED_KEY, String(option.value));
                           } catch {
                             // The selected speed still applies for this page visit.
                           }
@@ -401,9 +418,22 @@ export default function FluidKitCompare() {
   return (
     <SiteFrame class="sdk-docs">
       <DocsLayout home={sdkHome} sections={sdkDirectory} path={path}>
-        <Show when={component} fallback={reference
-          ? <ComponentReference component={reference} breadcrumbs={[{ title: 'Fluid Kit', href: fluidKitRoot }, { title: 'C API', href: fluidKitRoot + '#api' }]} />
-          : path === fluidKitPlayground ? <Playground /> : undefined}>
+        <Show
+          when={component}
+          fallback={
+            reference ? (
+              <ComponentReference
+                component={reference}
+                breadcrumbs={[
+                  { title: 'Fluid Kit', href: fluidKitRoot },
+                  { title: 'C API', href: fluidKitRoot + '#api' },
+                ]}
+              />
+            ) : path === fluidKitPlayground ? (
+              <Playground />
+            ) : undefined
+          }
+        >
           {(found) => <ComponentDocs page={found()} />}
         </Show>
       </DocsLayout>

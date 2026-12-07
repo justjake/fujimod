@@ -1,10 +1,7 @@
 import { Show, createSignal } from 'solid-js';
 import webPackage from '../../package.json' with { type: 'json' };
 import type { CaseMeta } from './fluid-kit-cases';
-import {
-  fluidKitUpstreamRevision,
-  fluidKitUpstreamVersion,
-} from './fluid-kit-cases';
+import { fluidKitUpstreamRevision, fluidKitUpstreamVersion } from './fluid-kit-cases';
 import type { FocalPreview } from './sdk-data';
 
 type PlaygroundSpeed = 1 | 0.25 | 0.1;

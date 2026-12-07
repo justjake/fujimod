@@ -158,10 +158,14 @@ test('local preparation gates qualification and stages complete runtime bundles'
         {
           slug: 'group',
           declarations: [],
-          previews: [{
-            slug: 'rows', page: '/docs/sdk/focal/group/rows/preview.html', photo: true,
-            assets: ['preview-initial.webp', 'preview-aurora.webp', 'preview-aurora-dark.webp'],
-          }],
+          previews: [
+            {
+              slug: 'rows',
+              page: '/docs/sdk/focal/group/rows/preview.html',
+              photo: true,
+              assets: ['preview-initial.webp', 'preview-aurora.webp', 'preview-aurora-dark.webp'],
+            },
+          ],
         },
       ],
     });

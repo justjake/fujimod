@@ -23,10 +23,16 @@ const root = resolve(process.argv[2] || 'dist/client');
 const errorRoutes: string[] = Object.values(errorPages);
 const routes = siteRoutes(root).filter((route) => !errorRoutes.includes(route));
 const sdk = readSdkDocs(resolve(root, sdkDocsPath));
-const references = new Map(sdk?.components.map((component) => [componentHref(component), component]));
-const typeTargets = new Map(sdk?.components.flatMap((component) =>
-  component.declarations.filter((d) => ['struct', 'enum', 'typedef'].includes(d.kind))
-    .map((d) => [d.name, componentHref(component) + '#' + d.name] as const)));
+const references = new Map(
+  sdk?.components.map((component) => [componentHref(component), component]),
+);
+const typeTargets = new Map(
+  sdk?.components.flatMap((component) =>
+    component.declarations
+      .filter((d) => ['struct', 'enum', 'typedef'].includes(d.kind))
+      .map((d) => [d.name, componentHref(component) + '#' + d.name] as const),
+  ),
+);
 const chapters = manualChapters();
 const manualPage = chapters[0]?.pages[0];
 assert.ok(manualPage, 'Expected a generated manual page');
@@ -111,18 +117,29 @@ try {
             sections.map((section) => ({
               id: section.id,
               code: section.querySelector('pre code')?.textContent,
-              links: [...section.querySelectorAll('a.sdk-type-link')].map((a) => [a.textContent, a.getAttribute('href')]),
-            })));
+              links: [...section.querySelectorAll('a.sdk-type-link')].map((a) => [
+                a.textContent,
+                a.getAttribute('href'),
+              ]),
+            })),
+          );
           assert.equal(new Set(declarations.map((d) => d.id)).size, component.declarations.length);
           for (const [i, symbol] of component.declarations.entries()) {
             const { id, code, links } = declarations[i];
             assert.equal(code, symbol.signature, route + '#' + id);
-            if (typeTargets.get(symbol.name) === route + '#' + symbol.name && symbol.kind !== 'function')
+            if (
+              typeTargets.get(symbol.name) === route + '#' + symbol.name &&
+              symbol.kind !== 'function'
+            )
               assert.equal(id, symbol.name);
             for (const [name, href] of links) assert.equal(href, typeTargets.get(name!), name!);
             for (const member of symbol.members) {
               for (const name of member.type.match(/[A-Za-z_]\w*/g) ?? []) {
-                if (typeTargets.has(name)) assert.ok(links.some(([text]) => text === name), symbol.name + ' references ' + name);
+                if (typeTargets.has(name))
+                  assert.ok(
+                    links.some(([text]) => text === name),
+                    symbol.name + ' references ' + name,
+                  );
               }
             }
           }
@@ -154,15 +171,30 @@ try {
         if (guide) {
           const expected = guide.sections.map((section) => section.id);
           if (!expected.includes('api')) expected.push('api');
-          const ids = await page.locator('.fluid-kit-section[id]').evaluateAll((items) => items.map((item) => item.id));
+          const ids = await page
+            .locator('.fluid-kit-section[id]')
+            .evaluateAll((items) => items.map((item) => item.id));
           assert.deepEqual(ids, expected);
-          assert.deepEqual(await page.getByRole('navigation', { name: 'On this page' }).getByRole('link').evaluateAll(
-            (links) => links.map((link) => new URL(link.getAttribute('href')!, location.href).hash.slice(1)),
-          ), ids);
+          assert.deepEqual(
+            await page
+              .getByRole('navigation', { name: 'On this page' })
+              .getByRole('link')
+              .evaluateAll((links) =>
+                links.map((link) =>
+                  new URL(link.getAttribute('href')!, location.href).hash.slice(1),
+                ),
+              ),
+            ids,
+          );
         }
         if (route === '/docs/fluid-kit/core/' && sdk) {
-          const motion = page.locator('#spring pre code a').filter({ hasText: /^Focal_FluidMotion$/ });
-          assert.equal(await motion.first().getAttribute('href'), typeTargets.get('Focal_FluidMotion'));
+          const motion = page
+            .locator('#spring pre code a')
+            .filter({ hasText: /^Focal_FluidMotion$/ });
+          assert.equal(
+            await motion.first().getAttribute('href'),
+            typeTargets.get('Focal_FluidMotion'),
+          );
         }
         if (route === '/docs/fluid-kit/blur/' && sdk) {
           const groups = page.locator('#groups');
@@ -205,7 +237,9 @@ try {
             ['springs', 'FOCAL_FLUID_SPRING_'],
             ['transitions', 'Focal_FluidTransition_'],
           ]) {
-            const names = await page.locator(`#${section} table tbody tr td:first-child`).allTextContents();
+            const names = await page
+              .locator(`#${section} table tbody tr td:first-child`)
+              .allTextContents();
             assert.equal(names.length, 4);
             assert.ok(names.every((name) => name.startsWith(prefix)));
           }
@@ -589,17 +623,30 @@ try {
         ['CHECK AGAIN', 'CONNECT WI-FI', 'DOWNLOAD', 'RESTART TO UPDATE'],
       );
       const directory = docs.getByRole('navigation', { name: 'SDK', exact: true });
-      await docs.getByRole('navigation', { name: 'Pages' }).getByRole('link', { name: 'SDK', exact: true }).click();
+      await docs
+        .getByRole('navigation', { name: 'Pages' })
+        .getByRole('link', { name: 'SDK', exact: true })
+        .click();
       await docs.waitForURL(base + '/docs/');
       await directory.getByRole('link', { name: 'FocalUI', exact: true }).click();
       await docs.waitForURL(base + '/docs/sdk/focal/');
       assert.equal(await directory.locator('[aria-current="page"]').innerText(), 'FocalUI');
       const pageLinks = directory.locator('a:not([href*="#"])');
-      const sdkPaths = await pageLinks.evaluateAll((links) => links.map((link) => link.getAttribute('href')));
+      const sdkPaths = await pageLinks.evaluateAll((links) =>
+        links.map((link) => link.getAttribute('href')),
+      );
       await directory.getByRole('link', { name: 'Liquid Blur', exact: true }).click();
       await docs.waitForURL(base + '/docs/fluid-kit/blur/');
-      assert.deepEqual(await pageLinks.evaluateAll((links) => links.map((link) => link.getAttribute('href'))), sdkPaths);
-      assert.equal(await directory.getByRole('link', { name: 'Liquid Blur', exact: true }).getAttribute('aria-current'), 'page');
+      assert.deepEqual(
+        await pageLinks.evaluateAll((links) => links.map((link) => link.getAttribute('href'))),
+        sdkPaths,
+      );
+      assert.equal(
+        await directory
+          .getByRole('link', { name: 'Liquid Blur', exact: true })
+          .getAttribute('aria-current'),
+        'page',
+      );
       await directory.getByRole('link', { name: 'FocalUI', exact: true }).click();
       await docs.waitForURL(base + '/docs/sdk/focal/');
       if (sdk) {
@@ -607,10 +654,15 @@ try {
         await docs.goto(base + '/docs/fluid-kit/');
         const libraryLinks = docs.locator('article a[href^="/docs/fluid-kit/api/"]');
         assert.deepEqual(
-          (await libraryLinks.evaluateAll((links) => links.map((link) => link.getAttribute('href')))).sort(
-            (a, b) => (a ?? '').localeCompare(b ?? '', 'en'),
-          ),
-          sdk.components.filter(isFluidKit).map(componentHref).sort((a, b) => a.localeCompare(b, 'en')),
+          (
+            await libraryLinks.evaluateAll((links) =>
+              links.map((link) => link.getAttribute('href')),
+            )
+          ).sort((a, b) => (a ?? '').localeCompare(b ?? '', 'en')),
+          sdk.components
+            .filter(isFluidKit)
+            .map(componentHref)
+            .sort((a, b) => a.localeCompare(b, 'en')),
         );
         for (const component of sdk.components) {
           const path = componentHref(component);
@@ -706,7 +758,9 @@ try {
         assert.match(await total.locator('.sdk-preview-source code').innerText(), /Focal_|FOCAL_/);
         assert.equal(await total.locator('iframe').isVisible(), false);
         await total.getByRole('tab', { name: 'Preview', exact: true }).click();
-        assert.ok(await total.locator('iframe').evaluate((frame, previous) => frame === previous, original));
+        assert.ok(
+          await total.locator('iframe').evaluate((frame, previous) => frame === previous, original),
+        );
         await original.dispose();
         await touchPage.goto(base + fluidKitPlayground + '#layout-pill');
         const layoutCase = touchPage.locator('#layout-pill iframe');

@@ -90,10 +90,13 @@ test('carrying a deployed site verifies every asset and the runtime Camera API',
       {
         slug: 'group',
         declarations: [],
-        previews: [{
-          slug: 'rows', page: '/docs/sdk/focal/group/rows/preview.html',
-          assets: ['preview-initial.webp', 'preview-aurora.webp', 'preview-aurora-dark.webp'],
-        }],
+        previews: [
+          {
+            slug: 'rows',
+            page: '/docs/sdk/focal/group/rows/preview.html',
+            assets: ['preview-initial.webp', 'preview-aurora.webp', 'preview-aurora-dark.webp'],
+          },
+        ],
       },
     ],
   });

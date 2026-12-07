@@ -34,10 +34,13 @@ export function parseSdkDocs(json: string): FocalSdkDocs {
   const docs = JSON.parse(json) as FocalSdkDocs | null;
   if (docs?.schema !== 1 || !Array.isArray(docs.components))
     throw Error('FocalUI SDK docs have an unknown schema.');
-  if (docs.sharedAssets !== undefined &&
-      (!Array.isArray(docs.sharedAssets) || docs.sharedAssets.length !== 2 ||
-       !docs.sharedAssets.includes('inter-latin-standard-normal.woff2') ||
-       !docs.sharedAssets.includes('inter-LICENSE.txt')))
+  if (
+    docs.sharedAssets !== undefined &&
+    (!Array.isArray(docs.sharedAssets) ||
+      docs.sharedAssets.length !== 2 ||
+      !docs.sharedAssets.includes('inter-latin-standard-normal.woff2') ||
+      !docs.sharedAssets.includes('inter-LICENSE.txt'))
+  )
     throw Error('Invalid shared SDK font assets.');
   const components = new Set<string>();
   for (const component of docs.components) {
