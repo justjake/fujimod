@@ -1,8 +1,8 @@
 use super::*;
 use fujimod_catalog_settings::{
     ConfigurationWindow, NamedSetting, NamedSettingWrite, ProfileField, ProfileFieldSource,
-    ProfileRecord, SETTINGS_SCHEMA_URI, SectionLength, SettingsBank, SettingsField,
-    SettingsProfile, SettingsSection, SettingsSource,
+    ProfileRecord, SETTINGS_SCHEMA_URI, SavedConfiguration, SavedRead, SectionLength, SettingsBank,
+    SettingsField, SettingsProfile, SettingsSection, SettingsSource,
 };
 
 /// An update holding one literal-only method-4 stream, stored inverted.
@@ -287,6 +287,7 @@ fn configuration_windows_feed_derived_fields_and_place_no_bank() {
         bytes: 0x20,
         sha256: "unused window cache key".into(),
         basis: "Sample configuration copy.".into(),
+        saved: None,
     });
     layout.defaults = None;
     layout.fields.clear();
@@ -310,6 +311,7 @@ fn configuration_windows_feed_derived_fields_and_place_no_bank() {
     let requested = BTreeMap::from([("setup".into(), "done".into())]);
     let settings = build(&layout, &flash, &requested, None).unwrap();
     assert_eq!(settings.bank, None);
+    assert!(settings.saved_configuration.is_empty());
     let profile = settings.profile.unwrap();
     assert_eq!(profile.header[11], 7);
     let record = &profile.records[0];
@@ -803,4 +805,85 @@ fn compound_named_settings_validate_values_stores_bounds_and_overlaps() {
         .clear();
     set(&mut copied, "done", vec![write("main", 3, vec![1])]);
     assert!(copied.validate().is_err());
+}
+
+/// A configuration setting is carried by the saved copy: the window,
+/// zero-filled to the copy's reads, with the requested byte, at the flash
+/// offsets the reads name. Without such a request no copy is placed.
+#[test]
+fn configuration_settings_place_the_saved_copy_of_the_store() {
+    let (source, mut layout) = profile_fixture();
+    let flash = flash_image(&source, 4).unwrap();
+    layout.bank = None;
+    layout.defaults = None;
+    layout.fields.clear();
+    layout.sections.clear();
+    layout.configuration = Some(ConfigurationWindow {
+        flash_offset: 0x10,
+        bytes: 0x20,
+        sha256: "unused window cache key".into(),
+        basis: "Sample configuration copy.".into(),
+        saved: Some(SavedConfiguration {
+            flash_offset: 0x1000,
+            reads: vec![
+                SavedRead {
+                    offset: 0,
+                    bytes: 0x30,
+                },
+                SavedRead {
+                    offset: 0x40,
+                    bytes: 0x8,
+                },
+            ],
+            basis: "Sample saved copy.".into(),
+        }),
+    });
+    layout.settings.insert(
+        "debug".into(),
+        NamedSetting {
+            store: "configuration".into(),
+            offset: 0x1d,
+            values: BTreeMap::from([("off".into(), vec![0]), ("on".into(), vec![1])]),
+            mask: None,
+            additional_writes: BTreeMap::new(),
+        },
+    );
+    layout.validate().unwrap();
+    let setup = BTreeMap::from([("setup".into(), "done".into())]);
+    let plain = build(&layout, &flash, &setup, None).unwrap();
+    assert!(plain.saved_configuration.is_empty());
+    let mut requested = setup.clone();
+    requested.insert("debug".into(), "on".into());
+    let settings = build(&layout, &flash, &requested, None).unwrap();
+    assert_eq!(settings.profile, plain.profile);
+    let [(first, head), (second, tail)] = settings.saved_configuration.as_slice() else {
+        panic!("one range per saved read");
+    };
+    assert_eq!(
+        (*first, head.len(), *second, tail.len()),
+        (0x1000, 0x30, 0x1040, 8)
+    );
+    let mut expected = flash[0x10..0x30].to_vec();
+    expected[0x1d] = 1;
+    expected.resize(0x30, 0);
+    assert_eq!(head, &expected);
+    assert_eq!(tail, &vec![0; 8]);
+
+    let mut outside = layout.clone();
+    outside.settings.get_mut("debug").unwrap().offset = 0x38;
+    assert!(outside.validate().is_err());
+    let mut unsaved = layout.clone();
+    unsaved.configuration.as_mut().unwrap().saved = None;
+    assert!(unsaved.validate().is_err());
+    let mut overlapping = layout.clone();
+    overlapping
+        .configuration
+        .as_mut()
+        .unwrap()
+        .saved
+        .as_mut()
+        .unwrap()
+        .reads[1]
+        .offset = 0x2f;
+    assert!(overlapping.validate().is_err());
 }

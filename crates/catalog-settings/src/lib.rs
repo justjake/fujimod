@@ -44,7 +44,7 @@ pub struct FirmwareSettings {
     pub bank: Option<SettingsBank>,
     /// The update window the firmware copies into its erased configuration
     /// store, for firmware without a bank. Derived profile fields read it as
-    /// the `bank` store; it is never placed in flash.
+    /// the `bank` store; it is placed in flash only as part of a saved copy.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub configuration: Option<ConfigurationWindow>,
     /// Stock default values applied to an otherwise zero bank, when the
@@ -267,6 +267,66 @@ pub struct ConfigurationWindow {
     pub sha256: String,
     /// The stock copy that fills the configuration store from this window.
     pub basis: String,
+    /// The camera's saved copy of the configuration store, when located.
+    /// Settings in the `configuration` store are carried by this copy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saved: Option<SavedConfiguration>,
+}
+
+/// The flash copy of the configuration store that stock firmware reads at
+/// startup and keeps when its signature is valid, instead of copying the
+/// window. The copy is an image of the store: store offset N is flash offset
+/// `flash_offset + N`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify)
+)]
+pub struct SavedConfiguration {
+    /// Offset of store offset 0 in the installed flash image.
+    pub flash_offset: u64,
+    /// The store ranges the stock initializer reads from the copy, in order.
+    pub reads: Vec<SavedRead>,
+    /// The stock reads and the signature check that accepts the copy.
+    pub basis: String,
+}
+
+/// One store range the stock initializer reads from the saved copy.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify)
+)]
+pub struct SavedRead {
+    /// Store offset of the first byte read.
+    pub offset: u64,
+    /// Bytes read.
+    pub bytes: u64,
+}
+
+impl SavedConfiguration {
+    /// The store extent the reads cover: the end of the last range.
+    pub fn extent(&self) -> u64 {
+        self.reads
+            .iter()
+            .map(|read| read.offset.saturating_add(read.bytes))
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// Whether `size` bytes at store `offset` lie inside one read.
+    pub fn covers(&self, offset: u64, size: u64) -> bool {
+        self.reads.iter().any(|read| {
+            offset >= read.offset
+                && offset
+                    .checked_add(size)
+                    .is_some_and(|end| end <= read.offset + read.bytes)
+        })
+    }
 }
 
 /// One journal record: stock defaults and fixed bytes, sealed with one parity
@@ -456,6 +516,24 @@ impl FirmwareSettings {
                 {
                     return fail("configuration window with bank contents or settings");
                 }
+                if let Some(saved) = &window.saved {
+                    let mut end = 0;
+                    for read in &saved.reads {
+                        if read.bytes == 0
+                            || read.offset < end
+                            || read.offset.checked_add(read.bytes).is_none()
+                        {
+                            return fail("saved configuration reads are empty or overlap");
+                        }
+                        end = read.offset + read.bytes;
+                    }
+                    if saved.reads.is_empty()
+                        || saved.basis.is_empty()
+                        || saved.flash_offset.checked_add(end).is_none()
+                    {
+                        return fail("saved configuration without reads or basis");
+                    }
+                }
                 window.bytes
             }
             // X-Processor 4 RAM journal profile: no flash bank, no configuration
@@ -506,6 +584,12 @@ impl FirmwareSettings {
             // table. A profile layout names it for configuration-byte settings
             // such as the debug gate; the profile builder does not place it.
             stores.insert("ram", (0x48_0000, BTreeSet::new()));
+        }
+        let saved = self.configuration.as_ref().and_then(|w| w.saved.as_ref());
+        if let Some(saved) = saved {
+            // The configuration store as the stock initializer leaves it,
+            // carried in flash by the saved copy.
+            stores.insert("configuration", (saved.extent(), BTreeSet::new()));
         }
         if let Some(profile) = profile {
             let size = profile.header.size;
@@ -636,6 +720,11 @@ impl FirmwareSettings {
             };
             if !placed {
                 return fail("named setting is empty, uneven, unstored or overlaps a field");
+            }
+            if setting.store == "configuration"
+                && !saved.is_some_and(|saved| saved.covers(setting.offset, size as u64))
+            {
+                return fail("configuration setting outside the saved copy's reads");
             }
         }
         // Preserve the existing primary-field rules while rejecting every byte
