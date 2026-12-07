@@ -37,6 +37,17 @@
     ]
   },
   "boot": {
+    "sd": {
+      "usb": false,
+      "hold": [
+        {
+          "id": "iso_button"
+        },
+        {
+          "id": "movie_recording_button"
+        }
+      ]
+    },
     "firmware_update": {
       "hold": [
         {
@@ -45,6 +56,7 @@
       ]
     },
     "service": {
+      "usb": true,
       "hold": [
         {
           "id": "focus_stick.up"
