@@ -1999,6 +1999,40 @@ mod tests {
     }
 
     #[test]
+    fn another_engines_portable_state_restores_through_import() {
+        let source = mapped_el1();
+        write(&source, Register::Pstate, 0x3c5);
+        write(&source, Register::X(7), 0x1234_5678_9abc_def0);
+        write(&source, Register::Sp, 0x1800);
+        write(&source, sys(0xc208), 0x1700);
+        write(&source, sys(0xc200), 4);
+        write(&source, sys(0xc201), 0x400);
+        write(&source, Register::Pc, 0x500);
+        source.write_register(Register::V(3), &[0xa5; 16]).unwrap();
+        let state = arm64::checkpoint::State::capture(&source).unwrap();
+        let portable = state.encode_portable().unwrap();
+        assert!(portable.starts_with(arm64::checkpoint::PORTABLE_MAGIC));
+
+        let target = mapped_el1();
+        let imported = target.import_snapshot(&portable).unwrap();
+        target.restore(imported.as_ref()).unwrap();
+        assert_eq!(read(&target, Register::Pstate), 0x3c5);
+        assert_eq!(read(&target, Register::Pc), 0x500);
+        assert_eq!(read(&target, Register::X(7)), 0x1234_5678_9abc_def0);
+        assert_eq!(read(&target, Register::Sp), 0x1800);
+        assert_eq!(read(&target, sys(0xc208)), 0x1700);
+        assert_eq!(read(&target, sys(0xc201)), 0x400);
+        let mut vector = [0; 16];
+        target.read_register(Register::V(3), &mut vector).unwrap();
+        assert_eq!(vector, [0xa5; 16]);
+
+        // A portable body that does not parse is refused, not read as a document.
+        let mut broken = portable.clone();
+        broken.truncate(portable.len() - 1);
+        assert!(target.import_snapshot(&broken).is_err());
+    }
+
+    #[test]
     fn checkpoint_captures_native_stores_without_store_callbacks() {
         let core = mapped_el1();
         let tracker = memory::pages::Tracker::new(0x2000);

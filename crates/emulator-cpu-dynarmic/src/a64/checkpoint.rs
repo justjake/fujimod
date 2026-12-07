@@ -39,13 +39,14 @@ impl Saved {
         }))
     }
 
-    pub(super) fn import(core: &Core, mut bytes: &[u8]) -> Result<Box<dyn Snapshot>, String> {
-        let document: Document =
-            ciborium::from_reader(&mut bytes).map_err(|e| format!("A64 snapshot decode: {e}"))?;
-        if document.schema != 1 || !bytes.is_empty() {
-            return Err("invalid A64 snapshot envelope".into());
-        }
-        let Architecture::ArmV8A(state) = document.architecture;
+    /// Accept this engine's document or another engine's portable state
+    /// ([`ArchitecturalState::encode_portable`]), as an engine switch hands
+    /// over. Both pass the same checks; state this core cannot hold is refused.
+    pub(super) fn import(core: &Core, bytes: &[u8]) -> Result<Box<dyn Snapshot>, String> {
+        let state = match ArchitecturalState::decode_portable(bytes)? {
+            Some(state) => state,
+            None => Self::decode_document(bytes)?,
+        };
         state.validate(core)?;
         let pstate = state.pstate();
         // The native system state models NZCV, PAN, DAIF and the active mode.
@@ -56,6 +57,16 @@ impl Saved {
             owner: core.identity,
             state,
         }))
+    }
+
+    fn decode_document(mut bytes: &[u8]) -> Result<ArchitecturalState, String> {
+        let document: Document =
+            ciborium::from_reader(&mut bytes).map_err(|e| format!("A64 snapshot decode: {e}"))?;
+        if document.schema != 1 || !bytes.is_empty() {
+            return Err("invalid A64 snapshot envelope".into());
+        }
+        let Architecture::ArmV8A(state) = document.architecture;
+        Ok(state)
     }
 
     pub(super) fn restore(core: &Core, snapshot: &dyn Snapshot) -> Result<(), String> {
