@@ -62,6 +62,43 @@ impl Board {
 
 #[pymethods]
 impl Board {
+    /// Install a built emulator mod (its `manifest.json` or the directory holding it) between
+    /// run slices, with every core stopped. The manifest must be an emulator build of the
+    /// firmware the caller names: the board opened from a graph does not know its firmware, so
+    /// the identity is the caller's, and the stock word every hook site must hold in guest RAM
+    /// is the check against the booted image. The load-ready word must already hold the
+    /// declared value; before it does, nothing is written. The payload goes into reservations
+    /// that must read as zero, then the hook words are attached all or none; a refused attach
+    /// leaves the payload in those reservations. Returns the loader's report (placement,
+    /// attachment, translation state and the manifest's symbols as the guest holds them) as
+    /// JSON.
+    fn xp5_install_mod(
+        &mut self,
+        build: &str,
+        firmware_id: &str,
+        firmware_sha256: &str,
+    ) -> PyResult<String> {
+        use fujimod_emulator_boot::mod_loader;
+        let opened = self.xp5_opened_mut("mod install")?;
+        let target = mod_loader::Target {
+            id: firmware_id,
+            sha256: firmware_sha256,
+            model: fujimod_emulator_cpu::Model::ArmV8A,
+        };
+        // The stock words are compared against guest RAM below, before anything is written.
+        let mut loaded =
+            mod_loader::prepare(target, &[build.to_owned()], |_, _| Ok(())).map_err(error)?;
+        let board = &opened.session.board;
+        let machine = mod_loader::BoardMachine(board);
+        loaded.advance(&machine, board.now(), &[]).map_err(error)?;
+        let report = loaded.report(&machine);
+        if report["attached"] != true {
+            return Err(error(
+                "the mod's load-ready word does not hold its value yet; nothing was written".into(),
+            ));
+        }
+        Ok(report.to_string())
+    }
     fn xp5_gpio_input(&mut self, port: usize, pin: usize, high: bool) -> PyResult<()> {
         let Some(Backend::Xp5(opened)) = self.backend.as_mut() else {
             return Err(PyValueError::new_err(
