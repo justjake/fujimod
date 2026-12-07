@@ -3,6 +3,15 @@ version = 1
 firmware = "xt50-132"
 load_firmware = true
 
+# Input word 15 (+0x17c) bit 31 is busy, as on X-E5. The stop check
+# 0x033c8898 reports stopped when word 0 bit 0 is set or bit 31 is clear;
+# 0x0338f150 then skips unregistering the sensor frame callbacks. Constant
+# zero readback leaks callback registrations across live-view restarts.
+# INFERRED: busy follows the engine enable and word 0 stop bit without delay.
+[[window_options]]
+base = 0xff946000
+set = { busy_status = true }
+
 # Low Normal memory and the arenas declared by stock 0x3172d7c and 0x30d26ac.
 [[ram]]
 base = 0
