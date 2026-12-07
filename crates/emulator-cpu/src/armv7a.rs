@@ -267,6 +267,22 @@ pub fn data_cache_set_way(word: u32) -> bool {
         && (word >> 12) & 15 != 15
 }
 
+/// A stage 1 address translation of the current security state, MCR p15, 0,
+/// Rt, c7, c8, {0-3} (ATS1CPR, ATS1CPW, ATS1CUR, ATS1CUW): the address
+/// register, the checked access and whether PL0 permissions apply.
+pub fn stage1_address_translation(word: u32) -> Option<(u32, crate::Access, bool)> {
+    if word >> 28 == 15 || word & 0x0fff_0f9f != 0x0e07_0f18 {
+        return None;
+    }
+    let operation = (word >> 5) & 3;
+    let access = if operation & 1 == 0 {
+        crate::Access::Read
+    } else {
+        crate::Access::Write
+    };
+    Some(((word >> 12) & 15, access, operation & 2 != 0))
+}
+
 /// Instructions after which a counted backend must end its block, so pending
 /// interrupts and translation changes take effect at the next instruction:
 /// CPSR writes and exception returns (`rprofile::arm_irq_mask_source` covers

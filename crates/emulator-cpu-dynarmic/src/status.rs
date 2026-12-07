@@ -183,6 +183,36 @@ impl Core {
                 irq_check: false,
             }));
         }
+        if !user && let Some((rt, access, unprivileged)) = armv7a::stage1_address_translation(word)
+        {
+            if rt == 15 {
+                return Err("unpredictable ARM address translation operand".into());
+            }
+            let mut first_level = None;
+            let walked = self.shared.walk_descriptors_with_user_access(
+                self.reg(rt),
+                1,
+                access,
+                unprivileged,
+                |_, value| {
+                    first_level.get_or_insert(value);
+                },
+            )?;
+            // Monitor mode is Secure whatever SCR.NS says.
+            let non_secure = cpsr & MODE != 0x16
+                && unsafe { ffi::dynarmic_get_cp15(self.inst, 0, 1, 1, 0) } & 1 != 0;
+            let par = armv7a::mmu::short_descriptor_par(walked, first_level, non_secure);
+            // PAR is 64 bits wide; the 32-bit format clears the high word.
+            unsafe {
+                ffi::dynarmic_set_cp15(self.inst, 0, 7, 4, 0, par);
+                ffi::dynarmic_set_cp15(self.inst, 0, 15, 7, 7, 0);
+            }
+            return Ok(Some(StatusOutcome {
+                next,
+                context_changed: false,
+                irq_check: false,
+            }));
+        }
         let vfp_status = body & 0x0fff_0fff;
         if matches!(vfp_status, 0x0ee8_0a10 | 0x0ef8_0a10) {
             let rd = (word >> 12) & 15;

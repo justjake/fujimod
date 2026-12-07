@@ -37,7 +37,7 @@ fn backends(program: &[u32]) -> [Box<dyn Cpu>; 2] {
     ];
     let code: Vec<u8> = program.iter().flat_map(|word| word.to_le_bytes()).collect();
     for cpu in &cpus {
-        cpu.map_zeroed(0, 0x4000, 7).unwrap();
+        cpu.map_zeroed(0, 0x10000, 7).unwrap();
         cpu.write_memory(CODE.into(), &code).unwrap();
         put(&**cpu, arm::CPSR, 0x1d3);
         for r in 0..13 {
@@ -150,6 +150,89 @@ fn wide_translation_registers_alias_their_32_bit_views_like_unicorn() {
     assert_eq!(
         [r[9], r[7], r[8], r[10], r[11], r[0], r[12]],
         [0x101, 0x103, 0x105, 0x102, 0x104, 0x104, 0x105]
+    );
+    assert_eq!(registers(&**dynarmic), r);
+}
+
+/// ATS1CPR, ATS1CPW, ATS1CUR and ATS1CUW through a short-descriptor table:
+/// the PAR each leaves for a mapped section, an NS section, a small page, a
+/// supersection, a permission fault and two translation faults.
+#[test]
+fn stage1_address_translations_match_unicorn() {
+    const TABLE: u32 = 0x8000;
+    const COARSE: u32 = 0xc000;
+    let program = [
+        0xe3a0_0902, // mov r0, #0x8000
+        0xee02_0f10, // mcr p15, 0, r0, c2, c0, 0 (TTBR0)
+        0xe3a0_0000, // mov r0, #0
+        0xee02_0f50, // mcr p15, 0, r0, c2, c0, 2 (TTBCR)
+        0xe3a0_0001, // mov r0, #1
+        0xee03_0f10, // mcr p15, 0, r0, c3, c0, 0 (DACR: domain 0 client)
+        0xee11_0f10, // mrc p15, 0, r0, c1, c0, 0
+        0xe380_0001, // orr r0, r0, #1
+        0xee01_0f10, // mcr p15, 0, r0, c1, c0, 0 (MMU on)
+        0xf57f_f06f, // isb
+        0xee07_1f38, // mcr p15, 0, r1, c7, c8, 1 (ATS1CPW)
+        0xee17_7f14, // mrc p15, 0, r7, c7, c4, 0 (PAR)
+        0xee07_1f58, // mcr p15, 0, r1, c7, c8, 2 (ATS1CUR)
+        0xee17_8f14, // mrc p15, 0, r8, c7, c4, 0
+        0xee07_2f18, // mcr p15, 0, r2, c7, c8, 0 (ATS1CPR)
+        0xee17_9f14, // mrc p15, 0, r9, c7, c4, 0
+        0xee07_3f38, // mcr p15, 0, r3, c7, c8, 1 (ATS1CPW)
+        0xee17_af14, // mrc p15, 0, r10, c7, c4, 0
+        0xee07_4f78, // mcr p15, 0, r4, c7, c8, 3 (ATS1CUW)
+        0xee17_bf14, // mrc p15, 0, r11, c7, c4, 0
+        0xee07_5f18, // mcr p15, 0, r5, c7, c8, 0 (ATS1CPR)
+        0xee17_cf14, // mrc p15, 0, r12, c7, c4, 0
+        0xee07_6f18, // mcr p15, 0, r6, c7, c8, 0 (ATS1CPR)
+        0xee17_0f14, // mrc p15, 0, r0, c7, c4, 0
+        NOP,
+    ];
+    let mut table: Vec<(u32, u32)> = vec![
+        (0, 0x0000_0c02),           // identity section, AP 3
+        (1, 0x0040_0402),           // to 0x00400000, AP 1 (PL1 only)
+        (2, 0x0010_0c02 | 1 << 19), // to 0x00100000, NS
+        (3, COARSE | 1),            // coarse table
+    ];
+    // Index 4 stays a translation fault. A supersection at 0x01000000 to 0x02000000.
+    table.extend((16..32).map(|index| (index, 0x0200_0c02 | 1 << 18)));
+    let cpus = backends(&program);
+    for cpu in &cpus {
+        for (index, descriptor) in &table {
+            cpu.write_memory(u64::from(TABLE + 4 * index), &descriptor.to_le_bytes())
+                .unwrap();
+        }
+        // A small page to 0x5000, AP 3; the next page is a translation fault.
+        cpu.write_memory(COARSE.into(), &0x5032_u32.to_le_bytes())
+            .unwrap();
+        for (r, address) in [
+            0x0010_0123,
+            0x0020_0456,
+            0x0030_0789,
+            0x0030_1000,
+            0x0040_0000,
+            0x0123_4567,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            put(&**cpu, arm::CORE[r + 1], address);
+        }
+        run(&**cpu, program.len() - 1).unwrap();
+    }
+    let [unicorn, dynarmic] = &cpus;
+    let r = registers(&**unicorn);
+    assert_eq!(
+        [r[7], r[8], r[9], r[10], r[11], r[12], r[0]],
+        [
+            0x0040_0000,
+            0x1b,
+            0x0010_0200,
+            0x5000,
+            0xf,
+            0xb,
+            0x0200_0002
+        ]
     );
     assert_eq!(registers(&**dynarmic), r);
 }
