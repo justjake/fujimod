@@ -252,7 +252,12 @@ image that booted an X-T5 body from an SD card (SHA-256 `4aa12ffc...85cb7aa1`). 
 was hand-made: it ran no board operations, read at divider 4, set up the flash at entry and woke no
 core. An earlier build of this startup, which ran the recipe's board operations and read at
 divider 1, left an X-T5 body black with the same image; which of the two it was is not separated.
-The `marble_init.bin` this builder writes has run in the emulator only.
+The `marble_init.bin` this builder writes has run in the emulator only. On a GFX100 II 2.50 body,
+`sd-boot-v1-startup gfx100ii-250` builds the same stock-selector startup (one edit at `0x31ec`,
+divider 4, controller payload cache and overlays cleared; unpatched `marble_init.bin`
+`c9f917e6...4271541b`, `ffboot.bin` `4c067665...37699df1`), and cards built from this recipe
+(including with `--ram-patches`) started the camera from its SD card slot (slot 2) while leaving
+internal flash stock.
 
 The packager places its loader above the stock stack, and the stock stack has to lie above the
 setup that the boot header copies to SRAM: a stack inside the copy is refused. A recipe whose
