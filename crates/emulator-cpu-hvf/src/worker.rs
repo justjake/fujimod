@@ -2351,16 +2351,26 @@ impl Processor {
             progress =
                 self.update_interactive_progress(started, scale, skipped, use_worker_clock)?;
             let exit = unsafe { *self.exit };
-            if self.shared.stop.load(Ordering::Acquire)
-                || start.as_ref().is_some_and(|cohort| cohort.start.closed())
-            {
+            if self.shared.stop.load(Ordering::Acquire) {
                 return Ok(Exit::Stopped);
             }
-            if self.interactive_budget_spent(progress, scale)? {
-                if let Some(start) = &start {
-                    start.close()?;
+            // A native synchronous exit has already entered its instruction.
+            // Deliver or complete it even if that entry exhausted the time
+            // budget. Dropping it here leaves PC at the trapped instruction;
+            // a budget shorter than one native exit would then retry forever.
+            // A debug single-step exit has already retired its instruction,
+            // and cancellation carries no synchronous access to complete.
+            let synchronous = exit.reason == 1 && exit.exception.syndrome >> 26 != 0x32;
+            if !synchronous {
+                if start.as_ref().is_some_and(|cohort| cohort.start.closed()) {
+                    return Ok(Exit::Stopped);
                 }
-                return Ok(Exit::Stopped);
+                if self.interactive_budget_spent(progress, scale)? {
+                    if let Some(start) = &start {
+                        start.close()?;
+                    }
+                    return Ok(Exit::Stopped);
+                }
             }
             match exit.reason {
                 0 => continue,
