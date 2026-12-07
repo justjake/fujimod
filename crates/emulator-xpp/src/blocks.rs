@@ -276,6 +276,13 @@ const DEVELOP_DESTINATION_STRIDE: u64 = 0x20;
 const DEVELOP_RAW_DESTINATION: u64 = 0x28;
 const DEVELOP_RAW_DESTINATION_STRIDE: u64 = 0x2c;
 const DEVELOP_RAW_OUTPUT: u32 = 0x010c_0c02;
+/// Second pass of X-T20 2.11 RAW conversion: after developing the RAF mosaic
+/// with the shot's mode (0x01666602), the firmware runs the engine again on
+/// that packed 4:2:2 output, 24 lines in, writing one stride less 128 pixels
+/// past its own source. What the pass changes is not decoded; it is declared
+/// to keep the picture, with output line `y` from input line `y + 1` like
+/// the RAW pass, which puts an ACROS conversion on the shot's lines.
+const DEVELOP_PICTURE_PASS: u32 = 0x013a_3a01;
 const RESIZE_INPUT: u64 = 0x08;
 const RESIZE_OUTPUT: u64 = 0x14;
 const RESIZE_STEP_X: u64 = 0x18;
@@ -292,6 +299,12 @@ const RESIZE_PACKED_422: u32 = 0x1100_0002;
 /// picture to the display. Their effect is not modeled; the layout is
 /// declared packed 4:2:2 as well.
 const RESIZE_PACKED_422_PLAYBACK: u32 = 0x1111_0002;
+/// One 8-bit plane in and out, without the packed 4:2:2 bits: X-T20 2.11 RAW
+/// conversion runs it at step 1 over a whole 6000x4000 picture, 6000-byte
+/// destination rows from 6160-byte source rows, when converting a RAF the
+/// camera shot (TTArtisan AF 27/2.8, ISO 200, 1/11 s). What the plane holds is
+/// not decoded; it is resampled one byte per pixel.
+const RESIZE_PLANE: u32 = 0x0000_0002;
 /// Picture a live-view output unit writes at each frame.
 #[derive(Clone, Debug, PartialEq)]
 enum Picture {
@@ -403,6 +416,9 @@ pub struct Block {
     /// The still tone unit's words (matrix, curves and brightness table of the
     /// still law), for a development job.
     tone: Option<Published>,
+    /// The still YCbCr unit's words (chroma pair and luma bands of the still
+    /// law), for a development job.
+    ycbcr: Option<Published>,
     /// The configured phase applies to the raster named by the sensor port.
     /// Other source addresses carry the zero-phase X-Trans memory layout.
     readout_port: Option<crate::imaging::ReadoutPort>,
@@ -463,6 +479,7 @@ impl Block {
             published: None,
             color: None,
             tone: None,
+            ycbcr: None,
             readout_port: None,
             film_exposure: None,
             film_light: None,
@@ -545,6 +562,17 @@ impl Block {
         self.tone = Some(words);
         Ok(self)
     }
+    /// Develop with the chroma pair and luma bands of the still YCbCr unit's
+    /// published words in place of the color unit's.
+    pub fn with_ycbcr(mut self, words: Published) -> Result<Self, String> {
+        if self.tone.is_none() {
+            return Err(
+                "Only a development job with a still tone unit reads a still YCbCr unit".into(),
+            );
+        }
+        self.ycbcr = Some(words);
+        Ok(self)
+    }
     fn publish(&self) {
         if let Some(words) = &self.published {
             *words.lock().unwrap() = self.state.words.clone();
@@ -596,12 +624,16 @@ impl Block {
         )?;
         Ok(Some(true))
     }
-    /// Complete the in-place RAW sensor-correction pass. The secondary
-    /// port starts one stride and 128 samples before the input port. Both
-    /// refer to the sensor's U16 raster, which already contains the
-    /// declared sample levels. Preserve that raster's coordinates and CFA
-    /// phase when approximating the corrections as identity.
-    fn finish_raw_output(&self) -> Result<(), String> {
+    /// Complete the in-place RAW sensor-correction pass, approximating the
+    /// corrections as identity. The secondary port starts one stride and 128
+    /// samples before the input port, so each output line lands where input
+    /// already read lies. Output line `y` takes input line `y + 1` (the last
+    /// line repeats): X-T20 2.11 writes the RAF from 22 lines below the input
+    /// and 128 samples back, names its picture at (16, 16), and crops a shot
+    /// at input (40, 16), so only that move puts the shot's picture at the
+    /// RAF's named crop. The line is declared from that agreement and the
+    /// picture pass's, not decoded from a register.
+    fn finish_raw_output(&self, cx: &mut Cx<'_>) -> Result<(), String> {
         let word = |offset| self.state.words.get(&offset).copied().unwrap_or(0);
         let (lines, width) = crate::development::size(word(DEVELOP_SIZE));
         let row_bytes = 2 * width as u64;
@@ -623,6 +655,17 @@ impl Block {
         {
             return Err("Unmodeled still RAW output geometry".into());
         }
+        let input = cx.ram_bytes(
+            source,
+            (source_stride * (lines as u64 - 1) + row_bytes) as usize,
+        )?;
+        for y in 0..lines as u64 {
+            let from = source_stride * (y + 1).min(lines as u64 - 1);
+            cx.ram_write(
+                destination + y * destination_stride,
+                &input[from as usize..(from + row_bytes) as usize],
+            )?;
+        }
         Ok(())
     }
 
@@ -638,47 +681,73 @@ impl Block {
                     && word(DEVELOP_DESTINATION) == 0
                     && word(DEVELOP_DESTINATION_STRIDE) == 0
                 {
-                    return self.finish_raw_output();
+                    return self.finish_raw_output(cx);
                 }
                 let (lines, width) = crate::development::size(word(DEVELOP_SIZE));
                 let source = address(DEVELOP_SOURCE);
                 let source_stride = stride(DEVELOP_SOURCE_STRIDE);
-                let raw = cx.ram_bytes(source, source_stride * (lines - 1) + 2 * width)?;
-                let phase = if self.readout_port.as_ref().is_some_and(|port| {
-                    !port.lock().unwrap().contains(source, source_stride as u64)
-                }) {
-                    (0, 0)
+                if word(DEVELOP_MODE) == DEVELOP_PICTURE_PASS {
+                    // Packed 4:2:2: four bytes per pixel pair.
+                    let row = 4 * width.div_ceil(2);
+                    let picture = cx.ram_bytes(source, source_stride * (lines - 1) + row)?;
+                    let rows = (0..lines)
+                        .map(|y| {
+                            let from = (y + 1).min(lines - 1) * source_stride;
+                            picture[from..from + row].to_vec()
+                        })
+                        .collect();
+                    (
+                        rows,
+                        address(DEVELOP_DESTINATION),
+                        stride(DEVELOP_DESTINATION_STRIDE),
+                    )
                 } else {
-                    phase
-                };
-                let phase = (usize::from(phase.0), usize::from(phase.1));
-                let film = match &self.color {
-                    Some((words, reference)) => {
-                        let words = words.lock().unwrap();
-                        let still = self.tone.as_ref().map(|tone| tone.lock().unwrap());
-                        Some((
-                            crate::development::film(still.as_deref(), &words)?,
-                            crate::development::white_balance(&words, *reference)?,
-                        ))
-                    }
-                    None => None,
-                };
-                let rows = crate::development::develop(
-                    &raw,
-                    source_stride,
-                    lines,
-                    width,
-                    phase,
-                    film.as_ref().map(|(film, factors)| (film, *factors)),
-                )?;
-                (
-                    rows,
-                    address(DEVELOP_DESTINATION),
-                    stride(DEVELOP_DESTINATION_STRIDE),
-                )
+                    let raw = cx.ram_bytes(source, source_stride * (lines - 1) + 2 * width)?;
+                    let phase = if self.readout_port.as_ref().is_some_and(|port| {
+                        !port.lock().unwrap().contains(source, source_stride as u64)
+                    }) {
+                        (0, 0)
+                    } else {
+                        phase
+                    };
+                    let phase = (usize::from(phase.0), usize::from(phase.1));
+                    let film = match &self.color {
+                        Some((words, reference)) => {
+                            let words = words.lock().unwrap();
+                            let still = self.tone.as_ref().map(|tone| tone.lock().unwrap());
+                            let ycbcr = self.ycbcr.as_ref().map(|ycbcr| ycbcr.lock().unwrap());
+                            Some((
+                                crate::development::still_film(
+                                    still.as_deref(),
+                                    ycbcr.as_deref(),
+                                    &words,
+                                )?,
+                                crate::development::white_balance(&words, *reference)?,
+                            ))
+                        }
+                        None => None,
+                    };
+                    let rows = crate::development::develop(
+                        &raw,
+                        source_stride,
+                        lines,
+                        width,
+                        phase,
+                        film.as_ref().map(|(film, factors)| (film, *factors)),
+                    )?;
+                    (
+                        rows,
+                        address(DEVELOP_DESTINATION),
+                        stride(DEVELOP_DESTINATION_STRIDE),
+                    )
+                }
             }
             Work::Resize => {
-                if ![RESIZE_PACKED_422, RESIZE_PACKED_422_PLAYBACK].contains(&word(RESIZE_FORMAT)) {
+                let plane = word(RESIZE_FORMAT) == RESIZE_PLANE;
+                if !plane
+                    && ![RESIZE_PACKED_422, RESIZE_PACKED_422_PLAYBACK]
+                        .contains(&word(RESIZE_FORMAT))
+                {
                     return Err(format!(
                         "Unmodeled resizer format {:#x}",
                         word(RESIZE_FORMAT)
@@ -701,11 +770,16 @@ impl Block {
                     step_x,
                     step_y,
                 };
+                let bytes_per_pixel = if plane { 1 } else { 2 };
                 let source = cx.ram_bytes(
                     address(RESIZE_SOURCE),
-                    scale.stride * (lines - 1) + 2 * width,
+                    scale.stride * (lines - 1) + bytes_per_pixel * width,
                 )?;
-                let rows = crate::development::resample(&source, scale)?;
+                let rows = if plane {
+                    crate::development::resample_plane(&source, scale)?
+                } else {
+                    crate::development::resample(&source, scale)?
+                };
                 (
                     rows,
                     address(RESIZE_DESTINATION),
@@ -1778,7 +1852,7 @@ mod tests {
         };
         let reference = [1138, 604, 1096];
         let words = Published::default();
-        let value = std::sync::Arc::new(AtomicU32::new(0));
+        let value = std::sync::Arc::new(AtomicU32::new(crate::statistics::UNPUBLISHED));
         let light = std::sync::Arc::new(AtomicU32::new(LIGHT_UNIT));
         let block = || Block::new(BASE, 0x200, vec![(0, 1)], Some(frames)).unwrap();
         let film = || {
@@ -1814,14 +1888,14 @@ mod tests {
             [2000, 4000, 16383]
         );
         // The scene light is a second scale on the same light.
-        value.store(0, Ordering::Relaxed);
+        value.store(crate::statistics::UNPUBLISHED, Ordering::Relaxed);
         light.store(LIGHT_UNIT / 2, Ordering::Relaxed);
         assert_eq!(
             unit.scaled_film_light([1000, 2000, 16383]),
             [500, 1000, 8192]
         );
         // The developed frame brightens with the exposure and keeps its
-        // declared light while the value is 0.
+        // declared light while the value is unpublished.
         let mut all = crate::development::tests::provia();
         all.insert(0x100, reference[0] | reference[1] << 16);
         all.insert(0x104, reference[2]);
@@ -1840,7 +1914,7 @@ mod tests {
         value.store(2 * 1566, Ordering::Relaxed);
         let brighter = frame(&mut unit, &mut h, 20);
         assert!(brighter > declared, "{brighter} vs {declared}");
-        value.store(0, Ordering::Relaxed);
+        value.store(crate::statistics::UNPUBLISHED, Ordering::Relaxed);
         assert_eq!(frame(&mut unit, &mut h, 30), declared);
         // Only a film picture takes the two scales.
         let plain = block().with_live_view_image(3, [73, 114, 138]).unwrap();
@@ -1992,7 +2066,7 @@ mod tests {
     }
 
     #[test]
-    fn an_in_place_raw_output_job_preserves_the_sensor_mosaic() {
+    fn an_in_place_raw_output_job_moves_the_mosaic_to_its_port_a_line_up() {
         use fujimod_emulator_devices::test_host::advance;
 
         const BASE: u64 = 0xfff98000;
@@ -2000,7 +2074,10 @@ mod tests {
         const STRIDE: u32 = 640;
         const DESTINATION: u32 = 0x1000;
         const SOURCE: u32 = DESTINATION + STRIDE + 256;
-        host.ram[0x1000..0x2000].fill(0x5a);
+        let mosaic: Vec<u8> = (0..6 * STRIDE as usize)
+            .map(|i| (i * 7 % 251) as u8)
+            .collect();
+        host.ram[SOURCE as usize..SOURCE as usize + mosaic.len()].copy_from_slice(&mosaic);
         let mut engine = Block::new(BASE, 0x1000, vec![], None)
             .unwrap()
             .with_job(Job {
@@ -2029,7 +2106,12 @@ mod tests {
         advance(&mut engine, &mut host, 9);
         assert_eq!(engine.state.jobs, 0);
         advance(&mut engine, &mut host, 10);
-        assert!(host.ram[0x1000..0x2000].iter().all(|&byte| byte == 0x5a));
+        // 6 lines of 304 samples: output line y is input line y + 1, the last repeated.
+        for y in 0..6 {
+            let at = DESTINATION as usize + y * STRIDE as usize;
+            let from = (y + 1).min(5) * STRIDE as usize;
+            assert_eq!(host.ram[at..at + 608], mosaic[from..from + 608], "line {y}");
+        }
         assert_eq!(engine.state.jobs, 1);
         assert_eq!(engine.state.status, 1);
 
@@ -2046,6 +2128,51 @@ mod tests {
         engine.advance(&mut cx);
         assert_eq!(cx.refusal(), Some("Unmodeled still RAW output geometry"));
         assert_eq!(engine.state.jobs, 1);
+    }
+
+    #[test]
+    fn the_raw_conversion_picture_pass_keeps_its_picture_a_line_up() {
+        use fujimod_emulator_devices::test_host::advance;
+        const BASE: u64 = 0xfff98000;
+        const STRIDE: usize = 32;
+        const SOURCE: usize = 0x1000;
+        // RAW conversion's geometry: one stride less 128 pixels past its own
+        // source; here less 4 pixels, so the output overlaps its input.
+        const DESTINATION: usize = SOURCE + STRIDE - 8;
+        let mut h = TestHost::new();
+        let picture: Vec<u8> = (0..4 * STRIDE).map(|i| (i * 7 % 251) as u8).collect();
+        h.ram[SOURCE..SOURCE + picture.len()].copy_from_slice(&picture);
+        let mut engine = Block::new(BASE, 0x1000, vec![(0, 1)], None)
+            .unwrap()
+            .with_job(Job {
+                start: (DEVELOP_CONTROL, 1),
+                status: None,
+                stop: Some((0, 1)),
+                irq: 130,
+                ticks: 10,
+            })
+            .unwrap()
+            .with_work(Work::Develop { phase: (0, 0) })
+            .unwrap();
+        for (register, value) in [
+            (DEVELOP_SOURCE, SOURCE as u32),
+            (DEVELOP_SOURCE_STRIDE, STRIDE as u32 / 2),
+            // 4 lines of 11 pixels: 6 pairs, 24 bytes.
+            (DEVELOP_SIZE, (3 << 16) | 10),
+            (DEVELOP_MODE, DEVELOP_PICTURE_PASS),
+            (DEVELOP_DESTINATION, DESTINATION as u32),
+            (DEVELOP_DESTINATION_STRIDE, STRIDE as u32 / 2),
+        ] {
+            write(&mut engine, &mut h, BASE + register, value);
+        }
+        write(&mut engine, &mut h, BASE + DEVELOP_CONTROL, 1);
+        advance(&mut engine, &mut h, 10);
+        assert_eq!(engine.state.status, 1);
+        for y in 0..4 {
+            let at = DESTINATION + y * STRIDE;
+            let from = (y + 1).min(3) * STRIDE;
+            assert_eq!(h.ram[at..at + 24], picture[from..from + 24], "line {y}");
+        }
     }
 
     #[test]
