@@ -435,7 +435,7 @@
           ],
           "title": "AUTOFOCUS SETTING",
           "kind": "page",
-          "order": 48,
+          "order": 49,
           "stock": true,
           "anchor": "shooting-menu--autofocus-setting",
           "cameras": [
@@ -558,7 +558,7 @@
           ],
           "title": "MF SNAP FOCUS",
           "kind": "value",
-          "order": 50,
+          "order": 51,
           "stock": false,
           "anchor": "shooting-menu--mf-snap-focus",
           "cameras": [
@@ -592,7 +592,7 @@
           ],
           "title": "ZONE FOCUS",
           "kind": "page",
-          "order": 51,
+          "order": 52,
           "stock": false,
           "anchor": "shooting-menu--zone-focus",
           "cameras": [
@@ -1548,7 +1548,7 @@
           ],
           "title": "DIGITAL FOCAL LENGTH",
           "kind": "value",
-          "order": 56,
+          "order": 57,
           "stock": true,
           "anchor": "shooting-menu--digital-focal-length",
           "cameras": [
@@ -1684,7 +1684,7 @@
           ],
           "title": "INTERVAL TIMER SHOOTING",
           "kind": "value",
-          "order": 61,
+          "order": 62,
           "stock": true,
           "anchor": "shooting-menu--interval-timer-shooting",
           "cameras": [
@@ -1913,7 +1913,7 @@
           ],
           "title": "HIDE FILM SIMULATION",
           "kind": "page",
-          "order": 40,
+          "order": 41,
           "stock": false,
           "anchor": "shooting-menu--hide-film-simulation",
           "cameras": [
@@ -2000,7 +2000,7 @@
           ],
           "title": "EDIT/SAVE FILM SIMULATION",
           "kind": "command",
-          "order": 39,
+          "order": 40,
           "stock": false,
           "anchor": "shooting-menu--edit-save-film-simulation",
           "cameras": [
@@ -2471,7 +2471,7 @@
           ],
           "title": "SMOOTH SKIN EFFECT",
           "kind": "value",
-          "order": 67,
+          "order": 27,
           "stock": false,
           "anchor": "shooting-menu--smooth-skin-effect",
           "cameras": [
@@ -2529,7 +2529,7 @@
           ],
           "title": "D RANGE PRIORITY",
           "kind": "value",
-          "order": 28,
+          "order": 29,
           "stock": false,
           "anchor": "shooting-menu--d-range-priority",
           "cameras": [
@@ -2586,7 +2586,7 @@
           ],
           "title": "TONE CURVE",
           "kind": "command",
-          "order": 29,
+          "order": 30,
           "stock": false,
           "anchor": "shooting-menu--tone-curve",
           "cameras": [
@@ -2616,9 +2616,38 @@
           "path": [
             "SHOOTING MENU"
           ],
+          "title": "SHADOW TONE",
+          "kind": "info",
+          "order": 32,
+          "stock": false,
+          "anchor": "shooting-menu--shadow-tone",
+          "cameras": [
+            "X-E2",
+            "X-E2S",
+            "X70"
+          ],
+          "paths": [
+            [
+              "SHOOTING MENU",
+              "SHADOW TONE"
+            ]
+          ],
+          "summary": null,
+          "options": [],
+          "credits": {
+            "premiere": false,
+            "inspired": [],
+            "thanks": []
+          },
+          "media": null
+        },
+        {
+          "path": [
+            "SHOOTING MENU"
+          ],
           "title": "COLOR",
           "kind": "value",
-          "order": 32,
+          "order": 33,
           "stock": true,
           "anchor": "shooting-menu--color",
           "cameras": [
@@ -2872,7 +2901,7 @@
           ],
           "title": "CLARITY",
           "kind": "value",
-          "order": 35,
+          "order": 36,
           "stock": false,
           "anchor": "shooting-menu--clarity",
           "cameras": [
@@ -2978,7 +3007,7 @@
           ],
           "title": "HALATION",
           "kind": "page",
-          "order": 42,
+          "order": 43,
           "stock": false,
           "anchor": "shooting-menu--halation",
           "cameras": [
@@ -3202,7 +3231,7 @@
           ],
           "title": "LIGHT LEAKS",
           "kind": "page",
-          "order": 43,
+          "order": 44,
           "stock": false,
           "anchor": "shooting-menu--light-leaks",
           "cameras": [
@@ -3384,7 +3413,7 @@
           ],
           "title": "FILM BORDERS",
           "kind": "page",
-          "order": 44,
+          "order": 45,
           "stock": false,
           "anchor": "shooting-menu--film-borders",
           "cameras": [
@@ -3525,7 +3554,7 @@
           ],
           "title": "NEGATIVE",
           "kind": "value",
-          "order": 45,
+          "order": 46,
           "stock": false,
           "anchor": "shooting-menu--negative",
           "cameras": [
@@ -3570,7 +3599,7 @@
           ],
           "title": "DATE STAMP",
           "kind": "page",
-          "order": 46,
+          "order": 47,
           "stock": false,
           "anchor": "shooting-menu--date-stamp",
           "cameras": [
@@ -3815,7 +3844,7 @@
           ],
           "title": "HIGH ISO NR",
           "kind": "value",
-          "order": 34,
+          "order": 35,
           "stock": true,
           "anchor": "shooting-menu--high-iso-nr",
           "cameras": [
@@ -4022,6 +4051,190 @@
         },
         {
           "path": [
+            "SHOOTING MENU"
+          ],
+          "title": "MATTE",
+          "kind": "page",
+          "order": 11,
+          "stock": false,
+          "anchor": "shooting-menu--matte",
+          "cameras": [
+            "X-E2",
+            "X-E2S",
+            "X70"
+          ],
+          "paths": [
+            [
+              "SHOOTING MENU",
+              "MATTE"
+            ]
+          ],
+          "summary": "Add a solid border around saved JPEG photographs.",
+          "options": [],
+          "credits": {
+            "premiere": false,
+            "inspired": [],
+            "thanks": []
+          },
+          "media": null
+        },
+        {
+          "path": [
+            "SHOOTING MENU",
+            "MATTE"
+          ],
+          "title": "MATTE",
+          "kind": "value",
+          "order": 0,
+          "stock": false,
+          "anchor": "shooting-menu--matte--matte",
+          "cameras": [
+            "X-E2",
+            "X-E2S",
+            "X70"
+          ],
+          "paths": [
+            [
+              "SHOOTING MENU",
+              "MATTE",
+              "MATTE"
+            ]
+          ],
+          "summary": null,
+          "options": [],
+          "credits": {
+            "premiere": false,
+            "inspired": [],
+            "thanks": []
+          },
+          "media": null
+        },
+        {
+          "path": [
+            "SHOOTING MENU",
+            "MATTE"
+          ],
+          "title": "MATTE COLOR",
+          "kind": "value",
+          "order": 1,
+          "stock": false,
+          "anchor": "shooting-menu--matte--matte-color",
+          "cameras": [
+            "X-E2",
+            "X-E2S",
+            "X70"
+          ],
+          "paths": [
+            [
+              "SHOOTING MENU",
+              "MATTE",
+              "MATTE COLOR"
+            ]
+          ],
+          "summary": null,
+          "options": [],
+          "credits": {
+            "premiere": false,
+            "inspired": [],
+            "thanks": []
+          },
+          "media": null
+        },
+        {
+          "path": [
+            "SHOOTING MENU",
+            "MATTE"
+          ],
+          "title": "BORDER SIZE",
+          "kind": "value",
+          "order": 2,
+          "stock": false,
+          "anchor": "shooting-menu--matte--border-size",
+          "cameras": [
+            "X-E2",
+            "X-E2S",
+            "X70"
+          ],
+          "paths": [
+            [
+              "SHOOTING MENU",
+              "MATTE",
+              "BORDER SIZE"
+            ]
+          ],
+          "summary": null,
+          "options": [],
+          "credits": {
+            "premiere": false,
+            "inspired": [],
+            "thanks": []
+          },
+          "media": null
+        },
+        {
+          "path": [
+            "SHOOTING MENU",
+            "MATTE"
+          ],
+          "title": "SHRINK TO FIT",
+          "kind": "value",
+          "order": 3,
+          "stock": false,
+          "anchor": "shooting-menu--matte--shrink-to-fit",
+          "cameras": [
+            "X-E2",
+            "X-E2S",
+            "X70"
+          ],
+          "paths": [
+            [
+              "SHOOTING MENU",
+              "MATTE",
+              "SHRINK TO FIT"
+            ]
+          ],
+          "summary": null,
+          "options": [],
+          "credits": {
+            "premiere": false,
+            "inspired": [],
+            "thanks": []
+          },
+          "media": null
+        },
+        {
+          "path": [
+            "SHOOTING MENU",
+            "MATTE"
+          ],
+          "title": "MATTE ASPECT RATIO",
+          "kind": "value",
+          "order": 4,
+          "stock": false,
+          "anchor": "shooting-menu--matte--matte-aspect-ratio",
+          "cameras": [
+            "X-E2",
+            "X-E2S",
+            "X70"
+          ],
+          "paths": [
+            [
+              "SHOOTING MENU",
+              "MATTE",
+              "MATTE ASPECT RATIO"
+            ]
+          ],
+          "summary": null,
+          "options": [],
+          "credits": {
+            "premiere": false,
+            "inspired": [],
+            "thanks": []
+          },
+          "media": null
+        },
+        {
+          "path": [
             "SET-UP",
             "SAVE DATA SET-UP"
           ],
@@ -4063,7 +4276,7 @@
           ],
           "title": "PIXEL MAPPING",
           "kind": "value",
-          "order": 12,
+          "order": 13,
           "stock": false,
           "anchor": "shooting-menu--pixel-mapping",
           "cameras": [
@@ -4355,7 +4568,7 @@
           ],
           "title": "EDIT/SAVE CUSTOM SETTING",
           "kind": "page",
-          "order": 36,
+          "order": 37,
           "stock": false,
           "anchor": "shooting-menu--edit-save-custom-setting",
           "cameras": [
@@ -5543,7 +5756,7 @@
           ],
           "title": "DISPOSABLE CAMERA MODE",
           "kind": "page",
-          "order": 58,
+          "order": 59,
           "stock": false,
           "anchor": "shooting-menu--disposable-camera-mode",
           "cameras": [
@@ -5755,7 +5968,7 @@
           ],
           "title": "MOVIE SET-UP",
           "kind": "page",
-          "order": 66,
+          "order": 67,
           "stock": true,
           "anchor": "shooting-menu--movie-set-up",
           "cameras": [
@@ -8131,9 +8344,110 @@
       "path": [
         "SHOOTING MENU"
       ],
+      "title": "MATTE",
+      "kind": "page",
+      "order": 11,
+      "stock": false,
+      "anchor": "shooting-menu--matte",
+      "cameras": [
+        "X-E2",
+        "X-E2S",
+        "X70"
+      ],
+      "page": "image-size-and-image-quality"
+    },
+    {
+      "path": [
+        "SHOOTING MENU",
+        "MATTE"
+      ],
+      "title": "MATTE",
+      "kind": "value",
+      "order": 0,
+      "stock": false,
+      "anchor": "shooting-menu--matte--matte",
+      "cameras": [
+        "X-E2",
+        "X-E2S",
+        "X70"
+      ],
+      "page": "image-size-and-image-quality"
+    },
+    {
+      "path": [
+        "SHOOTING MENU",
+        "MATTE"
+      ],
+      "title": "MATTE COLOR",
+      "kind": "value",
+      "order": 1,
+      "stock": false,
+      "anchor": "shooting-menu--matte--matte-color",
+      "cameras": [
+        "X-E2",
+        "X-E2S",
+        "X70"
+      ],
+      "page": "image-size-and-image-quality"
+    },
+    {
+      "path": [
+        "SHOOTING MENU",
+        "MATTE"
+      ],
+      "title": "BORDER SIZE",
+      "kind": "value",
+      "order": 2,
+      "stock": false,
+      "anchor": "shooting-menu--matte--border-size",
+      "cameras": [
+        "X-E2",
+        "X-E2S",
+        "X70"
+      ],
+      "page": "image-size-and-image-quality"
+    },
+    {
+      "path": [
+        "SHOOTING MENU",
+        "MATTE"
+      ],
+      "title": "SHRINK TO FIT",
+      "kind": "value",
+      "order": 3,
+      "stock": false,
+      "anchor": "shooting-menu--matte--shrink-to-fit",
+      "cameras": [
+        "X-E2",
+        "X-E2S",
+        "X70"
+      ],
+      "page": "image-size-and-image-quality"
+    },
+    {
+      "path": [
+        "SHOOTING MENU",
+        "MATTE"
+      ],
+      "title": "MATTE ASPECT RATIO",
+      "kind": "value",
+      "order": 4,
+      "stock": false,
+      "anchor": "shooting-menu--matte--matte-aspect-ratio",
+      "cameras": [
+        "X-E2",
+        "X-E2S",
+        "X70"
+      ],
+      "page": "image-size-and-image-quality"
+    },
+    {
+      "path": [
+        "SHOOTING MENU"
+      ],
       "title": "PIXEL MAPPING",
       "kind": "value",
-      "order": 12,
+      "order": 13,
       "stock": false,
       "anchor": "shooting-menu--pixel-mapping",
       "cameras": [
@@ -8341,9 +8655,25 @@
       "path": [
         "SHOOTING MENU"
       ],
+      "title": "SMOOTH SKIN EFFECT",
+      "kind": "value",
+      "order": 27,
+      "stock": false,
+      "anchor": "shooting-menu--smooth-skin-effect",
+      "cameras": [
+        "X-E2",
+        "X-E2S",
+        "X70"
+      ],
+      "page": "color"
+    },
+    {
+      "path": [
+        "SHOOTING MENU"
+      ],
       "title": "D RANGE PRIORITY",
       "kind": "value",
-      "order": 28,
+      "order": 29,
       "stock": false,
       "anchor": "shooting-menu--d-range-priority",
       "cameras": [
@@ -8359,7 +8689,7 @@
       ],
       "title": "TONE CURVE",
       "kind": "command",
-      "order": 29,
+      "order": 30,
       "stock": false,
       "anchor": "shooting-menu--tone-curve",
       "cameras": [
@@ -8373,9 +8703,25 @@
       "path": [
         "SHOOTING MENU"
       ],
+      "title": "SHADOW TONE",
+      "kind": "info",
+      "order": 32,
+      "stock": false,
+      "anchor": "shooting-menu--shadow-tone",
+      "cameras": [
+        "X-E2",
+        "X-E2S",
+        "X70"
+      ],
+      "page": "tone"
+    },
+    {
+      "path": [
+        "SHOOTING MENU"
+      ],
       "title": "COLOR",
       "kind": "value",
-      "order": 32,
+      "order": 33,
       "stock": true,
       "anchor": "shooting-menu--color",
       "cameras": [
@@ -8391,7 +8737,7 @@
       ],
       "title": "HIGH ISO NR",
       "kind": "value",
-      "order": 34,
+      "order": 35,
       "stock": true,
       "anchor": "shooting-menu--high-iso-nr",
       "cameras": [
@@ -8407,7 +8753,7 @@
       ],
       "title": "CLARITY",
       "kind": "value",
-      "order": 35,
+      "order": 36,
       "stock": false,
       "anchor": "shooting-menu--clarity",
       "cameras": [
@@ -8423,7 +8769,7 @@
       ],
       "title": "EDIT/SAVE CUSTOM SETTING",
       "kind": "page",
-      "order": 36,
+      "order": 37,
       "stock": false,
       "anchor": "shooting-menu--edit-save-custom-setting",
       "cameras": [
@@ -8991,7 +9337,7 @@
       ],
       "title": "EDIT/SAVE FILM SIMULATION",
       "kind": "command",
-      "order": 39,
+      "order": 40,
       "stock": false,
       "anchor": "shooting-menu--edit-save-film-simulation",
       "cameras": [
@@ -9007,7 +9353,7 @@
       ],
       "title": "HIDE FILM SIMULATION",
       "kind": "page",
-      "order": 40,
+      "order": 41,
       "stock": false,
       "anchor": "shooting-menu--hide-film-simulation",
       "cameras": [
@@ -9023,7 +9369,7 @@
       ],
       "title": "HALATION",
       "kind": "page",
-      "order": 42,
+      "order": 43,
       "stock": false,
       "anchor": "shooting-menu--halation",
       "cameras": [
@@ -9090,7 +9436,7 @@
       ],
       "title": "LIGHT LEAKS",
       "kind": "page",
-      "order": 43,
+      "order": 44,
       "stock": false,
       "anchor": "shooting-menu--light-leaks",
       "cameras": [
@@ -9157,7 +9503,7 @@
       ],
       "title": "FILM BORDERS",
       "kind": "page",
-      "order": 44,
+      "order": 45,
       "stock": false,
       "anchor": "shooting-menu--film-borders",
       "cameras": [
@@ -9207,7 +9553,7 @@
       ],
       "title": "NEGATIVE",
       "kind": "value",
-      "order": 45,
+      "order": 46,
       "stock": false,
       "anchor": "shooting-menu--negative",
       "cameras": [
@@ -9223,7 +9569,7 @@
       ],
       "title": "DATE STAMP",
       "kind": "page",
-      "order": 46,
+      "order": 47,
       "stock": false,
       "anchor": "shooting-menu--date-stamp",
       "cameras": [
@@ -9307,7 +9653,7 @@
       ],
       "title": "AUTOFOCUS SETTING",
       "kind": "page",
-      "order": 48,
+      "order": 49,
       "stock": true,
       "anchor": "shooting-menu--autofocus-setting",
       "cameras": [
@@ -9351,7 +9697,7 @@
       ],
       "title": "MF SNAP FOCUS",
       "kind": "value",
-      "order": 50,
+      "order": 51,
       "stock": false,
       "anchor": "shooting-menu--mf-snap-focus",
       "cameras": [
@@ -9365,7 +9711,7 @@
       ],
       "title": "ZONE FOCUS",
       "kind": "page",
-      "order": 51,
+      "order": 52,
       "stock": false,
       "anchor": "shooting-menu--zone-focus",
       "cameras": [
@@ -9439,7 +9785,7 @@
       ],
       "title": "DIGITAL FOCAL LENGTH",
       "kind": "value",
-      "order": 56,
+      "order": 57,
       "stock": true,
       "anchor": "shooting-menu--digital-focal-length",
       "cameras": [
@@ -9453,7 +9799,7 @@
       ],
       "title": "DISPOSABLE CAMERA MODE",
       "kind": "page",
-      "order": 58,
+      "order": 59,
       "stock": false,
       "anchor": "shooting-menu--disposable-camera-mode",
       "cameras": [
@@ -9520,7 +9866,7 @@
       ],
       "title": "INTERVAL TIMER SHOOTING",
       "kind": "value",
-      "order": 61,
+      "order": 62,
       "stock": true,
       "anchor": "shooting-menu--interval-timer-shooting",
       "cameras": [
@@ -9535,7 +9881,7 @@
       ],
       "title": "MOVIE SET-UP",
       "kind": "page",
-      "order": 66,
+      "order": 67,
       "stock": true,
       "anchor": "shooting-menu--movie-set-up",
       "cameras": [
@@ -9593,22 +9939,6 @@
         "X70"
       ],
       "page": "movie-recording"
-    },
-    {
-      "path": [
-        "SHOOTING MENU"
-      ],
-      "title": "SMOOTH SKIN EFFECT",
-      "kind": "value",
-      "order": 67,
-      "stock": false,
-      "anchor": "shooting-menu--smooth-skin-effect",
-      "cameras": [
-        "X-E2",
-        "X-E2S",
-        "X70"
-      ],
-      "page": "color"
     },
     {
       "path": [
