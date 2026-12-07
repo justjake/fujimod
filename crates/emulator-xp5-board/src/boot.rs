@@ -2929,22 +2929,40 @@ pub fn dynarmic_a64_selected(engine: RunEngine) -> bool {
     }
 }
 
+/// Whether an XP5 board runs in fixed scheduler windows: in strict interactive
+/// runs, as `FUJIMOD_XP5_PARALLEL_WINDOWS` (1 or 0) says, otherwise when its
+/// A53 cores run on the Hypervisor engine (`hvf`) or Dynarmic A64 (`a64`) and
+/// its processors support windows on this host (`supported`).
+pub fn fixed_windows(
+    hvf: bool,
+    a64: bool,
+    mode: Mode,
+    policy: fujimod_emulator_cpu::ExecutionPolicy,
+    supported: bool,
+) -> bool {
+    mode == Mode::Strict
+        && policy == fujimod_emulator_cpu::ExecutionPolicy::Interactive
+        && match std::env::var("FUJIMOD_XP5_PARALLEL_WINDOWS").as_deref() {
+            Ok("1") => true,
+            Ok("0") => false,
+            _ => (hvf || a64) && supported,
+        }
+}
+
 /// Whether an XP5 board on `engine` opened with this mode and policy runs its
 /// A53 cores at guest EL0 and EL1 only: on the Hypervisor engine, or on
-/// Dynarmic A64 in fixed scheduler windows. A start that enters above EL1
-/// runs those stages on Unicorn first and hands the cores over. The windows
-/// also need processors that support them; an XP5 board with Dynarmic A64
-/// available runs its M4 companion on Dynarmic, which does.
+/// Dynarmic A64, which `open` selects only together with fixed windows.
+/// `supported` is whether its processors support windows on this host
+/// (`factory::Graph::supports_parallel_windows`). A start that enters above
+/// EL1 runs those stages on Unicorn first and hands the cores over.
 pub fn a53_el1_only(
     engine: RunEngine,
     mode: Mode,
     policy: fujimod_emulator_cpu::ExecutionPolicy,
+    supported: bool,
 ) -> bool {
     engine == RunEngine::Hypervisor
-        || (dynarmic_a64_selected(engine)
-            && mode == Mode::Strict
-            && policy == fujimod_emulator_cpu::ExecutionPolicy::Interactive
-            && std::env::var("FUJIMOD_XP5_PARALLEL_WINDOWS").as_deref() != Ok("0"))
+        || (dynarmic_a64_selected(engine) && fixed_windows(false, true, mode, policy, supported))
 }
 
 /// Open a caller-described XP5 board using FujiMod's standard bus, CPU factory
@@ -2958,16 +2976,9 @@ pub fn open(
     let hvf = options.engine == RunEngine::Hypervisor;
     // A handover source runs every exception level on Unicorn.
     let a64 = options.windows_as.is_none() && dynarmic_a64_selected(options.engine);
-    let window_setting = std::env::var("FUJIMOD_XP5_PARALLEL_WINDOWS");
-    let windows_for = |hvf: bool, a64: bool| {
-        options.mode == Mode::Strict
-            && policy == fujimod_emulator_cpu::ExecutionPolicy::Interactive
-            && match window_setting.as_deref() {
-                Ok("1") => true,
-                Ok("0") => false,
-                _ => (hvf || a64) && options.processors.supports_parallel_windows(),
-            }
-    };
+    let supported = options.processors.supports_parallel_windows();
+    let windows_for =
+        |hvf: bool, a64: bool| fixed_windows(hvf, a64, options.mode, policy, supported);
     let parallel_windows = windows_for(hvf, a64);
     // Device domains follow the board this one hands its state to: a windowed
     // board has none, so a handover source runs without them too.
@@ -3077,6 +3088,7 @@ pub fn open(
 #[cfg(test)]
 mod domain_selection_tests {
     use super::{assign_window_domains, device_windows};
+    use fujimod_catalog_configuration::RunEngine;
     use fujimod_catalog_resolution::ResolvedConfiguration;
     use fujimod_emulator::board::bus::{Bus, Mode};
     use fujimod_emulator_devices::graph::{DeviceGraph, DeviceWindow};
@@ -3118,6 +3130,46 @@ mod domain_selection_tests {
         crate::board::register_all(&mut graph, windows, &mut resources, &mut unknown).unwrap();
         assign_window_domains(&mut graph, windows).unwrap();
         graph
+    }
+
+    #[test]
+    fn a53_cores_run_el1_only_on_hypervisor_or_dynarmic_a64_in_windows() {
+        use fujimod_emulator_cpu::ExecutionPolicy::{Exact, Interactive};
+        // The Hypervisor engine always runs EL0 and EL1 only.
+        for supported in [false, true] {
+            assert!(super::a53_el1_only(
+                RunEngine::Hypervisor,
+                Mode::Strict,
+                Exact,
+                supported
+            ));
+        }
+        // Unicorn leaves the A53 cores to Dynarmic A64 only in strict
+        // interactive windows, which need processors that support them.
+        assert!(!super::a53_el1_only(
+            RunEngine::Unicorn,
+            Mode::Strict,
+            Exact,
+            true
+        ));
+        assert!(!super::a53_el1_only(
+            RunEngine::Unicorn,
+            Mode::Discovery,
+            Interactive,
+            true
+        ));
+        if std::env::var_os("FUJIMOD_XP5_PARALLEL_WINDOWS").is_none() {
+            assert!(!super::a53_el1_only(
+                RunEngine::Unicorn,
+                Mode::Strict,
+                Interactive,
+                false
+            ));
+            assert_eq!(
+                super::a53_el1_only(RunEngine::Unicorn, Mode::Strict, Interactive, true),
+                super::dynarmic_a64_selected(RunEngine::Unicorn)
+            );
+        }
     }
 
     #[test]

@@ -448,7 +448,7 @@ impl RunHost {
         }
         // A start that enters at EL3 on an EL1-only engine runs those stages on Unicorn first.
         let engines =
-            super::handover::engines(&configuration, request.mode, request.execution_policy)
+            super::handover::engines(&configuration, request.mode, request.execution_policy)?
                 .filter(|_| snapshot.is_none());
         let (camera, origin) = if let Some(engines) = engines {
             let handed = super::handover::open(

@@ -1205,10 +1205,12 @@ pub fn open_request(
 /// Open an XP5 start. A start that enters above EL1 on a board whose A53
 /// cores run EL0 and EL1 only runs those stages on Unicorn first and hands
 /// the cores over (`xp5::handover`); any other start opens as `open` does.
+/// The EL3 stages are bounded in guest time only: an opened camera has no run
+/// budget, so it carries no wall limit and no power-on origin.
 #[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
 pub fn open_xp5(resolved: ResolvedConfiguration, startup: xp5::Startup) -> Result<Camera, String> {
     if startup.handover.is_none()
-        && xp5::handover::needed(&resolved, startup.mode, startup.execution_policy)
+        && xp5::handover::needed(&resolved, startup.mode, startup.execution_policy)?
     {
         return Ok(xp5::handover::open(&resolved, startup, None)?.camera);
     }
