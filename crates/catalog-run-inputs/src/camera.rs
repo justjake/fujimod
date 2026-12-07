@@ -140,6 +140,13 @@ pub struct CameraDescription {
     /// Virtual ticks of one image output DMA, in place of the body's timing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image_work_data_ticks: Option<u64>,
+    /// Physical RAM ranges whose accesses the processors' data-cache model
+    /// follows, so a stale or dirty line exposed through the uncached alias of
+    /// that memory is refused. Omitted, nothing is checked (every load and
+    /// store of a checked range takes a slow path). A checked camera runs the
+    /// Unicorn CPU backend, boots without the boot cache, and is EXR II only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub data_cache_checked: Vec<DataCacheRange>,
     /// Catalog overlays of the firmware's run configuration.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub overlays: Vec<String>,
@@ -154,6 +161,17 @@ pub struct CameraDescription {
     /// Host path of a checkpoint file to restore instead of booting.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snapshot: Option<String>,
+}
+
+/// A physical RAM range: `size` bytes from `address`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct DataCacheRange {
+    /// First byte of the range.
+    pub address: u64,
+    /// Length in bytes; at least one.
+    pub size: u64,
 }
 
 /// A CPU execution policy.
