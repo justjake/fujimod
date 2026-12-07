@@ -112,20 +112,6 @@ fn slice_end(now: u64, ticks: u64, next_patch: Option<u64>) -> u64 {
     next_patch.map_or(end, |at| end.min(at.max(now + 1)))
 }
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn a_slice_stops_at_the_next_patch() {
-        use super::slice_end;
-        assert_eq!(slice_end(100, 50, None), 150);
-        assert_eq!(slice_end(100, 0, None), 101);
-        assert_eq!(slice_end(100, 50, Some(120)), 120);
-        assert_eq!(slice_end(100, 50, Some(400)), 150);
-        // A patch already due still moves the guest on.
-        assert_eq!(slice_end(100, 50, Some(90)), 101);
-    }
-}
-
 impl Run for Live {
     fn session(&self) -> &fujimod_emulator_session::Session {
         &self.camera.session
@@ -165,5 +151,19 @@ impl Run for Live {
             "guest_ticks": self.camera.session.board.now(),
             "instructions": self.camera.session.board.instruction_counts(),
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_slice_stops_at_the_next_patch() {
+        use super::slice_end;
+        assert_eq!(slice_end(100, 50, None), 150);
+        assert_eq!(slice_end(100, 0, None), 101);
+        assert_eq!(slice_end(100, 50, Some(120)), 120);
+        assert_eq!(slice_end(100, 50, Some(400)), 150);
+        // A patch already due still moves the guest on.
+        assert_eq!(slice_end(100, 50, Some(90)), 101);
     }
 }
