@@ -5,7 +5,7 @@
 //! No slave, general-call, ten-bit, stretching, arbitration or electrical model
 //! is provided. Unsupported operations refuse before effects. Idle recovery
 //! drives virtual pulled-high lines only; it is not a sub-byte waveform model.
-use fujimod_emulator_devices::{Cx, Device, Record, Value as Field};
+use fujimod_emulator_devices::{Cx, Device, Record, Value as Field, checkpoint::Checkpoint};
 use fujimod_emulator_parts_controls::i2c::touch_chip::{Profile as TouchProfile, TouchChip};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -257,6 +257,20 @@ struct Snapshot {
     irq: u32,
     profile: Profile,
     factory: Value,
+    state: State,
+}
+/// Exact checkpoint of the controller and its peer. Unlike the diagnostic
+/// `Snapshot`, it also carries the pending host IRQ synchronization so a
+/// restore reproduces the same output level and deadline behavior.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CheckpointState {
+    version: u8,
+    base: u64,
+    irq: u32,
+    profile: Profile,
+    factory: Value,
+    irq_dirty: bool,
     state: State,
 }
 
@@ -883,6 +897,39 @@ impl Device for ByteI2c {
             .as_ref()
             .and_then(|chip| chip.next_deadline(now));
         pending.into_iter().chain(touch).min()
+    }
+    fn checkpoint(&self) -> Result<Checkpoint, String> {
+        Checkpoint::encode(
+            self.name(),
+            &CheckpointState {
+                version: 1,
+                base: self.base,
+                irq: self.irq,
+                profile: self.profile.clone(),
+                factory: self.factory.clone(),
+                irq_dirty: self.irq_dirty,
+                state: self.state.clone(),
+            },
+        )
+    }
+    fn validate_checkpoint(&self, data: &Checkpoint) -> Result<(), String> {
+        let saved: CheckpointState = data.decode(self.name())?;
+        if saved.version != 1
+            || saved.base != self.base
+            || saved.irq != self.irq
+            || saved.profile != self.profile
+            || saved.factory != self.factory
+        {
+            return Err("Changed byte I2C checkpoint binding".into());
+        }
+        self.validate(&saved.state)
+    }
+    fn restore_checkpoint(&mut self, data: &Checkpoint) -> Result<(), String> {
+        self.validate_checkpoint(data)?;
+        let saved: CheckpointState = data.decode(self.name())?;
+        self.state = saved.state;
+        self.irq_dirty = saved.irq_dirty;
+        Ok(())
     }
     fn save(&self) -> Value {
         serde_json::to_value(Snapshot {
