@@ -5529,6 +5529,39 @@
         {
           "path": [
             "SHOOTING MENU",
+            "EDIT/SAVE CUSTOM SETTING",
+            "SETTING CONTROL"
+          ],
+          "title": "MATTE",
+          "kind": "value",
+          "order": 10,
+          "stock": false,
+          "anchor": "shooting-menu--edit-save-custom-setting--setting-control--matte",
+          "cameras": [
+            "X-E2",
+            "X-E2S",
+            "X70"
+          ],
+          "paths": [
+            [
+              "SHOOTING MENU",
+              "EDIT/SAVE CUSTOM SETTING",
+              "SETTING CONTROL",
+              "MATTE"
+            ]
+          ],
+          "summary": null,
+          "options": [],
+          "credits": {
+            "premiere": false,
+            "inspired": [],
+            "thanks": []
+          },
+          "media": null
+        },
+        {
+          "path": [
+            "SHOOTING MENU",
             "EDIT/SAVE CUSTOM SETTING"
           ],
           "title": "ENTER AUTHOR INFO",
@@ -9271,6 +9304,24 @@
       "order": 9,
       "stock": false,
       "anchor": "shooting-menu--edit-save-custom-setting--setting-control--date-stamp",
+      "cameras": [
+        "X-E2",
+        "X-E2S",
+        "X70"
+      ],
+      "page": "edit-save-custom-setting"
+    },
+    {
+      "path": [
+        "SHOOTING MENU",
+        "EDIT/SAVE CUSTOM SETTING",
+        "SETTING CONTROL"
+      ],
+      "title": "MATTE",
+      "kind": "value",
+      "order": 10,
+      "stock": false,
+      "anchor": "shooting-menu--edit-save-custom-setting--setting-control--matte",
       "cameras": [
         "X-E2",
         "X-E2S",
