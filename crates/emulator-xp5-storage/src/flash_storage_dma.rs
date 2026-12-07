@@ -72,11 +72,7 @@ impl Dma {
         // The boot-setup stage's own flash read channel never writes it, so its reset value 0 is
         // accepted on either medium.
         let r = &mut self.state.channels[n];
-        let mode_ok = match (n, r[11]) {
-            (0, 0 | 3 | 5) => true,
-            (_, 0 | 5) => true,
-            _ => false,
-        };
+        let mode_ok = matches!((n, r[11]), (0, 3) | (_, 0 | 5));
         if r[0] != 0 || r[12] != 2 || r[13] != 0 || !mode_ok {
             return Err(format!(
                 "unsupported DMA channel mode: channel {n} word0 {:#x} mode {:#x} word12 {:#x} word13 {:#x}",
