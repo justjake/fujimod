@@ -159,11 +159,11 @@ impl Device for FrameClock {
     }
 }
 
-use fujimod_framebuffer_xpp::LAYER_BUFFER;
+use fujimod_framebuffer_xpp::ROW_SKIP;
 #[cfg(test)]
 use fujimod_framebuffer_xpp::{
-    CONTROL, LAYER_ENABLE, LAYER_ORIGIN, LAYER_SIZE, OSD_ENABLE, OUTPUT_SIZE, PACKED_422,
-    VIDEO_BUFFER, VIDEO_ENABLE, VIDEO_FORMAT, VIDEO_SIZE,
+    CONTROL, GROUP_MODE, LAYER_BUFFER, LAYER_ORIGIN, LAYER_SIZE, OSD_ENABLE, OUTPUT_SIZE,
+    PACKED_422, VIDEO_BUFFER, VIDEO_ENABLE, VIDEO_FORMAT, VIDEO_SIZE, WINDOW_ENABLE,
 };
 
 /// Host output index and capture period of a scanned-out display output.
@@ -294,7 +294,7 @@ impl Output {
         {
             return Err("Invalid display output window".into());
         }
-        if scanout.is_some_and(|s| s.period == 0 || size <= LAYER_BUFFER + 12) {
+        if scanout.is_some_and(|s| s.period == 0 || size <= ROW_SKIP + 12) {
             return Err("Invalid display output scanout".into());
         }
         Ok(Self {
@@ -740,10 +740,11 @@ mod tests {
             ram: vec![0; 0x100],
             ..Screen::default()
         };
-        // Two 2 x 1 layers, stored alpha, blue, green, red: opaque red, then
-        // half-covering white.
-        host.ram[0x40..0x48].copy_from_slice(&[255, 0, 0, 255, 0, 0, 0, 0]);
-        host.ram[0x80..0x88].copy_from_slice(&[128, 255, 255, 255, 0, 0, 0, 0]);
+        // Window 0, 1 x 1 opaque red, over window 1, 2 x 1 half-covering
+        // white (stored alpha, blue, green, red). The map is zero, so window
+        // 0 is on top and hides window 1 under its pixel.
+        host.ram[0x40..0x44].copy_from_slice(&[255, 0, 0, 255]);
+        host.ram[0x80..0x88].copy_from_slice(&[128, 255, 255, 255, 128, 255, 255, 255]);
         let write = |out: &mut Output, host: &mut Screen, offset: u64, value: u32| {
             out.write(
                 &mut Cx::new(host, 0, 0, 0),
@@ -760,9 +761,10 @@ mod tests {
         );
         write(&mut out, &mut host, CONTROL, OSD_ENABLE);
         write(&mut out, &mut host, OUTPUT_SIZE, 0x1_0000);
-        write(&mut out, &mut host, LAYER_ENABLE, 3);
-        for (layer, buffer) in [(0, 0x40), (4, 0x80)] {
-            write(&mut out, &mut host, LAYER_SIZE + layer, 0x1_0000);
+        write(&mut out, &mut host, GROUP_MODE, 1);
+        write(&mut out, &mut host, WINDOW_ENABLE, 0x11);
+        for (layer, size, buffer) in [(0, 0, 0x40), (4, 0x1_0000, 0x80)] {
+            write(&mut out, &mut host, LAYER_SIZE + layer, size);
             write(&mut out, &mut host, LAYER_BUFFER + layer, buffer);
         }
         host.now = 25;
@@ -770,7 +772,7 @@ mod tests {
         assert_eq!(out.next_deadline(25), Some(30));
         let frame = host.frames.last().unwrap();
         assert_eq!((frame.width, frame.height, frame.sequence), (2, 1, 1));
-        assert_eq!(frame.rgba.as_ref(), &[255, 128, 128, 255, 0, 0, 0, 255]);
+        assert_eq!(frame.rgba.as_ref(), &[255, 0, 0, 255, 128, 128, 128, 255]);
         let saved = out.save();
         host.now = 30;
         out.advance(&mut Cx::new(&mut host, 0, 0, 0));
@@ -778,13 +780,13 @@ mod tests {
         assert_eq!(host.frames[1], host.frames[0]);
         assert!(Arc::ptr_eq(&host.frames[1].rgba, &host.frames[0].rgba));
 
-        // The bottom layer turns opaque blue.
-        host.ram[0x40..0x44].copy_from_slice(&[255, 255, 0, 0]);
+        // The bottom window turns opaque blue.
+        host.ram[0x84..0x88].copy_from_slice(&[255, 255, 0, 0]);
         host.now = 40;
         out.advance(&mut Cx::new(&mut host, 0, 0, 0));
         let frame = host.frames.last().unwrap();
         assert_eq!((host.frames.len(), frame.sequence), (3, 2));
-        assert_eq!(frame.rgba.as_ref(), &[128, 128, 255, 255, 0, 0, 0, 255]);
+        assert_eq!(frame.rgba.as_ref(), &[255, 0, 0, 255, 0, 0, 255, 255]);
 
         out.restore(&saved).unwrap();
         host.now = 30;
@@ -835,7 +837,8 @@ mod tests {
             host.frames.last().unwrap().rgba.as_ref(),
             &[255, 0, 0, 255, 255, 0, 0, 255]
         );
-        write(&mut out, &mut host, LAYER_ENABLE, 1);
+        write(&mut out, &mut host, GROUP_MODE, 1);
+        write(&mut out, &mut host, WINDOW_ENABLE, 1);
         write(&mut out, &mut host, LAYER_SIZE, 0x1_0000);
         write(&mut out, &mut host, LAYER_BUFFER, 0x80);
         host.now = 20;
@@ -899,7 +902,8 @@ mod tests {
             (VIDEO_FORMAT, PACKED_422),
             (VIDEO_SIZE, 0),
             (VIDEO_BUFFER, 0),
-            (LAYER_ENABLE, 1),
+            (GROUP_MODE, 1),
+            (WINDOW_ENABLE, 1),
             (LAYER_SIZE, 0x1_0000),
             (LAYER_BUFFER, 0x40),
         ] {
@@ -951,7 +955,8 @@ mod tests {
             (VIDEO_FORMAT, PACKED_422),
             (VIDEO_SIZE, 0x3_0001),
             (VIDEO_BUFFER, 0x80),
-            (LAYER_ENABLE, 1),
+            (GROUP_MODE, 1),
+            (WINDOW_ENABLE, 1),
             (LAYER_SIZE, 0x2_0001),
             (LAYER_BUFFER, 0x40),
         ] {
@@ -1000,7 +1005,8 @@ mod tests {
             (VIDEO_FORMAT, PACKED_422),
             (VIDEO_SIZE, 0x1_0000),
             (VIDEO_BUFFER, 0x20),
-            (LAYER_ENABLE, 1),
+            (GROUP_MODE, 1),
+            (WINDOW_ENABLE, 1),
             (LAYER_SIZE, 0x1_0000),
             (LAYER_BUFFER, 0x80),
         ] {
