@@ -148,6 +148,16 @@ space its memory plan reaches) and generated files only, one per generator. It d
 or stubs. Firmware identity includes its body and version; firmware IDs are
 selectors, never file locations.
 
+The one other hand-authored file, `control-links.json`, links located
+inputs in `control-ids.generated.json` to the body's controls and
+connections where the control-ID generator has not produced the link yet.
+Each entry names a generated input by ID, sets its electrical
+interpretation, its claim or both, and states its basis. The loader joins
+the links to the generated inputs and refuses a link to an input the
+generator did not locate, an electrical interpretation the generator
+already set, or a claim the generator already makes, so a regeneration
+that produces the same facts fails until the links are removed.
+
 ## Emulation
 
 `../configurations/emulator/processors/<soc>.json` holds what the emulator

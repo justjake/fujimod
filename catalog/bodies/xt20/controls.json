@@ -39,12 +39,13 @@
       250
     ]
   },
+  "analog_levels": 1024,
   "boot": {
     "sd": {
       "usb": false,
       "hold": [
         {
-          "id": "front_command_dial.press"
+          "id": "rear_command_dial.press"
         },
         {
           "id": "delete_button"
@@ -189,6 +190,9 @@
       "location": "rear",
       "manual_page": 52,
       "icon": "delete",
+      "connection_ids": [
+        "controls-gpio-0-14"
+      ],
       "assignable": false,
       "pushable": true,
       "default_function": "Delete the selected picture.",
@@ -222,6 +226,9 @@
       "location": "rear",
       "manual_page": 16,
       "face": "DISP/BACK",
+      "connection_ids": [
+        "controls-adc-3"
+      ],
       "assignable": false,
       "pushable": true,
       "default_function": "Control indicators in the viewfinder and LCD monitor; go back from menus.",
@@ -239,6 +246,9 @@
       "location": "top",
       "manual_page": 6,
       "short_name": "DRIVE",
+      "connection_ids": [
+        "controls-adc-1"
+      ],
       "assignable": false,
       "pushable": false,
       "positions": [
@@ -382,6 +392,9 @@
       "location": "top",
       "manual_page": 5,
       "short_name": "EV",
+      "connection_ids": [
+        "controls-adc-7"
+      ],
       "assignable": false,
       "pushable": false,
       "positions": [
@@ -531,6 +544,9 @@
       "location": "front",
       "manual_page": 78,
       "short_name": "FOCUS",
+      "connection_ids": [
+        "controls-contacts-10-9-10-10"
+      ],
       "assignable": false,
       "pushable": false,
       "positions": [
@@ -585,6 +601,7 @@
       "manual_page": 8,
       "short_name": "FRONT DIAL",
       "connection_ids": [
+        "controls-adc-4",
         "controls-encoder-front"
       ],
       "assignable": false,
@@ -597,16 +614,16 @@
           "kind": "steps",
           "decrease": {
             "kind": "debug_key",
-            "name": "CMD_LEFT"
+            "name": "CMD2_L"
           },
           "increase": {
             "kind": "debug_key",
-            "name": "CMD_RIGHT"
+            "name": "CMD2_R"
           }
         },
         "press": {
           "kind": "debug_key",
-          "name": "CMD_PUSH"
+          "name": "CMD2_PUSH"
         }
       }
     },
@@ -640,6 +657,9 @@
       "location": "rear",
       "manual_page": 20,
       "face": "MENU/OK",
+      "connection_ids": [
+        "controls-adc-3"
+      ],
       "assignable": false,
       "pushable": true,
       "default_function": "Display menus or confirm the selected item.",
@@ -657,6 +677,9 @@
       "location": "rear",
       "manual_page": 51,
       "icon": "playback",
+      "connection_ids": [
+        "controls-gpio-11-5"
+      ],
       "assignable": false,
       "pushable": true,
       "default_function": "Start playback and display pictures.",
@@ -705,6 +728,9 @@
       "location": "rear",
       "manual_page": 243,
       "face": "Q",
+      "connection_ids": [
+        "controls-adc-3"
+      ],
       "assignable": false,
       "pushable": true,
       "default_function": "Open the quick menu.",
@@ -723,7 +749,6 @@
       "manual_page": 9,
       "short_name": "REAR DIAL",
       "connection_ids": [
-        "controls-adc-4",
         "controls-encoder-rear"
       ],
       "assignable": true,
@@ -736,16 +761,16 @@
           "kind": "steps",
           "decrease": {
             "kind": "debug_key",
-            "name": "CMD2_L"
+            "name": "CMD_LEFT"
           },
           "increase": {
             "kind": "debug_key",
-            "name": "CMD2_R"
+            "name": "CMD_RIGHT"
           }
         },
         "press": {
           "kind": "debug_key",
-          "name": "CMD2_PUSH"
+          "name": "CMD_PUSH"
         }
       }
     },
@@ -754,6 +779,9 @@
       "location": "rear",
       "manual_page": 248,
       "short_name": "DOWN",
+      "connection_ids": [
+        "controls-adc-3"
+      ],
       "assignable": true,
       "pushable": true,
       "default_function": "Move the selection down; Fn5 is assigned to focus-frame selection by default.",
@@ -771,6 +799,9 @@
       "location": "rear",
       "manual_page": 248,
       "short_name": "LEFT",
+      "connection_ids": [
+        "controls-adc-3"
+      ],
       "assignable": true,
       "pushable": true,
       "default_function": "Move the selection left; Fn3 is assigned to film simulation by default.",
@@ -788,6 +819,9 @@
       "location": "rear",
       "manual_page": 248,
       "short_name": "RIGHT",
+      "connection_ids": [
+        "controls-adc-3"
+      ],
       "assignable": true,
       "pushable": true,
       "default_function": "Move the selection right; Fn4 is assigned to flash mode by default.",
@@ -805,6 +839,9 @@
       "location": "rear",
       "manual_page": 248,
       "short_name": "UP",
+      "connection_ids": [
+        "controls-adc-3"
+      ],
       "assignable": true,
       "pushable": true,
       "default_function": "Move the selection up; Fn2 is assigned to AF mode by default.",
@@ -822,6 +859,10 @@
       "location": "top",
       "manual_page": 50,
       "short_name": "SHUTTER",
+      "connection_ids": [
+        "controls-gpio-0-0",
+        "controls-gpio-0-1"
+      ],
       "assignable": false,
       "pushable": true,
       "default_function": "Half-press to focus and lock focus and exposure; press fully to take a picture.",
@@ -853,6 +894,9 @@
       "location": "top",
       "manual_page": 5,
       "short_name": "SPEED",
+      "connection_ids": [
+        "controls-adc-6"
+      ],
       "assignable": false,
       "pushable": false,
       "positions": [
@@ -981,7 +1025,12 @@
               "asserted": true
             },
             {
-              "id": "180X"
+              "id": "180X",
+              "key": {
+                "kind": "scanner_row",
+                "row": "row-54"
+              },
+              "asserted": true
             },
             {
               "id": "125",
@@ -1072,6 +1121,9 @@
       "location": "rear",
       "manual_page": 14,
       "face": "VIEW/MODE",
+      "connection_ids": [
+        "controls-gpio-0-15"
+      ],
       "assignable": false,
       "pushable": true,
       "default_function": "Cycle through viewfinder and LCD display modes.",

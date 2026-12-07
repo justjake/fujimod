@@ -1,0 +1,838 @@
+{
+  "$defs": {
+    "AdcCondition": {
+      "description": "Scanner state a callback requires before an analog interval counts.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "No listed scanner row holds its stable pressed state.",
+          "properties": {
+            "kind": {
+              "const": "rows_inactive",
+              "type": "string"
+            },
+            "rows": {
+              "description": "Scanner row indices of the same table, excluding the input's own row.",
+              "items": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "rows"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The input's own scanner row already holds its stable pressed state.",
+          "properties": {
+            "kind": {
+              "const": "self_active",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "AdcEncoderCalibration": {
+      "additionalProperties": false,
+      "description": "Configuration-byte offsets used by a calibrated analog phase decoder.",
+      "properties": {
+        "centers": {
+          "description": "Little-endian u16 center offsets, one for each channel.",
+          "items": {
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "direction": {
+          "description": "Byte selecting normal or reversed native direction.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "edges_per_step": {
+          "description": "Byte holding accepted edges per native direction event.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "hysteresis": {
+          "description": "Byte holding the Schmitt half-band width.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "offset": {
+          "description": "Little-endian signed u16 center adjustment offset.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "centers",
+        "offset",
+        "hysteresis",
+        "edges_per_step",
+        "direction"
+      ],
+      "type": "object"
+    },
+    "AdcInterval": {
+      "description": "Bounds of one accepted analog interval.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "Sample values stored directly in the firmware's input predicate.",
+          "properties": {
+            "kind": {
+              "const": "literal",
+              "type": "string"
+            },
+            "lower": {
+              "description": "Inclusive lower sample value.",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "unless": {
+              "description": "Unconditional intervals whose samples the firmware excludes from this one.",
+              "items": {
+                "$ref": "#/$defs/AdcInterval"
+              },
+              "type": "array"
+            },
+            "upper": {
+              "description": "Inclusive upper sample value.",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "when": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AdcCondition"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Scanner state the firmware requires before the interval counts, when present."
+            }
+          },
+          "required": [
+            "kind",
+            "lower",
+            "upper"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Byte offsets of little-endian u16 bounds in the loaded configuration.",
+          "properties": {
+            "kind": {
+              "const": "configuration_u16",
+              "type": "string"
+            },
+            "lower": {
+              "description": "Byte offset of the inclusive lower sample value.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "unless": {
+              "description": "Unconditional intervals whose samples the firmware excludes from this one.",
+              "items": {
+                "$ref": "#/$defs/AdcInterval"
+              },
+              "type": "array"
+            },
+            "upper": {
+              "description": "Byte offset of the inclusive upper sample value.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "when": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AdcCondition"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Scanner state the firmware requires before the interval counts, when present."
+            }
+          },
+          "required": [
+            "kind",
+            "lower",
+            "upper"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "AdcTerm": {
+      "additionalProperties": false,
+      "description": "One ADC connection and the band required by a compound callback.",
+      "properties": {
+        "connection_id": {
+          "description": "Body connection carrying this sample.",
+          "type": "string"
+        },
+        "interval": {
+          "$ref": "#/$defs/AdcInterval",
+          "description": "Unconditional interval tested on this sample."
+        }
+      },
+      "required": [
+        "connection_id",
+        "interval"
+      ],
+      "type": "object"
+    },
+    "ElectricalInput": {
+      "description": "Located electrical meaning, separate from scanner table operands.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "A callback whose Boolean result is the conjunction of several ADC bands.",
+          "properties": {
+            "callback": {
+              "description": "Located callback evaluating all terms.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "expected_result": {
+              "description": "Callback result interpreted as an active input.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "adc_conjunction",
+              "type": "string"
+            },
+            "terms": {
+              "description": "Every term must hold for the callback to return one.",
+              "items": {
+                "$ref": "#/$defs/AdcTerm"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "terms",
+            "callback",
+            "expected_result"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Analog input interpreted using located sample bands or calibration offsets.",
+          "properties": {
+            "callback": {
+              "description": "Firmware callback evaluating the input, when present.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "connection_id": {
+              "description": "Body connection carrying this analog input.",
+              "type": "string"
+            },
+            "expected_result": {
+              "description": "Callback result interpreted as active, when present.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "intervals": {
+              "description": "Accepted analog intervals and the source of their bounds.",
+              "items": {
+                "$ref": "#/$defs/AdcInterval"
+              },
+              "type": "array"
+            },
+            "kind": {
+              "const": "adc",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "connection_id",
+            "intervals"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Digital contact interpreted by a located scanner predicate.",
+          "properties": {
+            "connection_id": {
+              "description": "Body connection carrying this digital input.",
+              "type": "string"
+            },
+            "expected_level": {
+              "description": "Logic level interpreted as active.",
+              "type": "boolean"
+            },
+            "kind": {
+              "const": "gpio",
+              "type": "string"
+            },
+            "scanner": {
+              "$ref": "#/$defs/GpioScanner",
+              "description": "Firmware interpretation of the contact."
+            }
+          },
+          "required": [
+            "kind",
+            "connection_id",
+            "expected_level",
+            "scanner"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Conjunction of the ordered digital contacts in one body connection.",
+          "properties": {
+            "callback": {
+              "description": "Firmware callback evaluating the conjunction.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "connection_id": {
+              "description": "Body connection carrying all of the contacts, in predicate order.",
+              "type": "string"
+            },
+            "expected_levels": {
+              "description": "Required logic level of each contact.",
+              "items": {
+                "type": "boolean"
+              },
+              "type": "array"
+            },
+            "kind": {
+              "const": "gpio_contacts",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "connection_id",
+            "expected_levels",
+            "callback"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Physical encoder interpreted by a located quadrature decoder.",
+          "properties": {
+            "connection_id": {
+              "description": "Body connection carrying the encoder phases.",
+              "type": "string"
+            },
+            "decoder_event": {
+              "description": "Decoder-local direction event, distinct from the UI event.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "guard": {
+              "description": "Located decoder guard address.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "gpio_quadrature",
+              "type": "string"
+            },
+            "phase_map": {
+              "description": "Decoder phase mapping.",
+              "items": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "maxItems": 4,
+              "minItems": 4,
+              "type": "array"
+            },
+            "reset": {
+              "description": "Decoder reset counters and phase state.",
+              "items": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "maxItems": 4,
+              "minItems": 4,
+              "type": "array"
+            },
+            "threshold": {
+              "description": "Located decoder activation threshold.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "transitions": {
+              "description": "Decoder transition values.",
+              "items": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "maxItems": 16,
+              "minItems": 16,
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "connection_id",
+            "phase_map",
+            "transitions",
+            "reset",
+            "decoder_event",
+            "guard",
+            "threshold"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Physical encoder whose decoder emits each accepted transition without a latch.",
+          "properties": {
+            "connection_id": {
+              "description": "Ordered body connection carrying the two encoder phases.",
+              "type": "string"
+            },
+            "decoder_event": {
+              "description": "Decoder-local direction event, distinct from the UI event.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "guard": {
+              "description": "Located decoder guard address.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "gpio_transition",
+              "type": "string"
+            },
+            "phase_map": {
+              "description": "Decoder phase mapping.",
+              "items": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "maxItems": 4,
+              "minItems": 4,
+              "type": "array"
+            },
+            "threshold": {
+              "description": "Located decoder activation threshold.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "transitions": {
+              "description": "Decoder transition values indexed by new phase, then old phase.",
+              "items": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "maxItems": 16,
+              "minItems": 16,
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "connection_id",
+            "phase_map",
+            "transitions",
+            "decoder_event",
+            "guard",
+            "threshold"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Calibrated analog phase decoder with a native edge accumulator.",
+          "properties": {
+            "calibration_offsets": {
+              "$ref": "#/$defs/AdcEncoderCalibration",
+              "description": "Configuration offsets for thresholds, edge count, and direction."
+            },
+            "connection_id": {
+              "description": "Ordered body connection carrying the two analog channels.",
+              "type": "string"
+            },
+            "decoder_event": {
+              "description": "Decoder-local direction event, distinct from the UI event.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "adc_transition",
+              "type": "string"
+            },
+            "phase_map": {
+              "description": "Decoder phase mapping.",
+              "items": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "maxItems": 4,
+              "minItems": 4,
+              "type": "array"
+            },
+            "transitions": {
+              "description": "Decoder transition values indexed by new phase, then old phase.",
+              "items": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "maxItems": 16,
+              "minItems": 16,
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "connection_id",
+            "phase_map",
+            "transitions",
+            "decoder_event",
+            "calibration_offsets"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Physical encoder whose firmware counts whole phase cycles, one event per cycle.",
+          "properties": {
+            "connection_id": {
+              "description": "Body connection carrying the encoder phases.",
+              "type": "string"
+            },
+            "cycle_sign": {
+              "description": "Sign of the physical phase cycle that produces this input's event.",
+              "format": "int8",
+              "maximum": 127,
+              "minimum": -128,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "gpio_fixed_cycle",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "connection_id",
+            "cycle_sign"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Contact reported as bits of a serial status register and tested by a scanner callback.",
+          "properties": {
+            "active_value": {
+              "description": "Masked status value while the input is active.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "connection_id": {
+              "description": "Body connection carrying the status bits.",
+              "type": "string"
+            },
+            "endpoint": {
+              "description": "Firmware serial endpoint selector.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "serial_status",
+              "type": "string"
+            },
+            "mask": {
+              "description": "Status bits tested by the firmware.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "register": {
+              "description": "Status register read by the firmware.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "connection_id",
+            "endpoint",
+            "register",
+            "mask",
+            "active_value"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "GpioScanner": {
+      "description": "Firmware scanner predicates used for digital keys.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "Direct GPIO comparison using the declared expected logic level.",
+          "properties": {
+            "kind": {
+              "const": "direct",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Combined scanner predicate with its firmware-selected source and bounds.",
+          "properties": {
+            "kind": {
+              "const": "combined",
+              "type": "string"
+            },
+            "lower": {
+              "description": "Lower comparison operand.",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "source": {
+              "description": "Scanner source selector.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "upper": {
+              "description": "Upper comparison operand.",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "source",
+            "lower",
+            "upper"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "InputLink": {
+      "additionalProperties": false,
+      "description": "The facts linked by hand to one generated located input.",
+      "properties": {
+        "basis": {
+          "description": "How the link was established.",
+          "type": "string"
+        },
+        "electrical": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ElectricalInput"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The body connection and predicate the input reads."
+        },
+        "id": {
+          "description": "Identity of the generated located input.",
+          "type": "string"
+        },
+        "target": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/InputTarget"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The physical control or connection that owns the input."
+        }
+      },
+      "required": [
+        "id",
+        "basis"
+      ],
+      "type": "object"
+    },
+    "InputTarget": {
+      "description": "Ownership of a generated input record without a control alias map.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "Input claimed by a canonical physical control identity.",
+          "properties": {
+            "control_id": {
+              "description": "Exact control identity, including a pad direction where applicable.",
+              "type": "string"
+            },
+            "kind": {
+              "const": "control",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "control_id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Card, cable, door, or other connection detector.",
+          "properties": {
+            "connection_id": {
+              "description": "Exact connection identity declared by the body.",
+              "type": "string"
+            },
+            "kind": {
+              "const": "connection",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "connection_id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Located firmware input which no documented physical control claims.",
+          "properties": {
+            "kind": {
+              "const": "unclaimed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    }
+  },
+  "$id": "https://fujimod.com/schemas/control-links.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Hand-authored links from one firmware's located inputs to the body's\ncontrols and connections, for links its control-ID generator has not\nproduced. The catalog loader joins each link to the generated input with\nthe same ID: a link sets an electrical interpretation only where the\ngenerated input has none, and a claim only where it differs from the\ngenerated one, so a regeneration that produces the same fact makes the\nlink fail to load until it is removed.",
+  "properties": {
+    "$schema": {
+      "const": "https://fujimod.com/schemas/control-links.schema.json",
+      "description": "Stable schema identifier for this document.",
+      "type": "string"
+    },
+    "firmware_id": {
+      "description": "Firmware whose located inputs these links complete.",
+      "type": "string"
+    },
+    "id": {
+      "description": "Stable document identity.",
+      "type": "string"
+    },
+    "inputs": {
+      "description": "One entry per linked input, in the generated file's input order.",
+      "items": {
+        "$ref": "#/$defs/InputLink"
+      },
+      "type": "array"
+    },
+    "schema": {
+      "description": "Document format version.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "$schema",
+    "schema",
+    "id",
+    "firmware_id",
+    "inputs"
+  ],
+  "title": "FirmwareControlLinks",
+  "type": "object"
+}

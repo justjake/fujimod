@@ -460,16 +460,51 @@ pub fn adc_levels(
     key: &fujimod_catalog_wiring::AnalogKey,
     calibration: Option<&dyn Calibration>,
 ) -> Result<(u16, u16), String> {
+    adc_levels_from(key, calibration, None)
+}
+
+/// [`adc_levels`] for a channel that reads `current` now. On a shifted
+/// ladder, the shift whose band or rest holds `current` is kept, so a press
+/// and its release leave the shifting control (the X-T20's AUTO lever)
+/// where it is; without one, the first shift is used.
+pub fn adc_levels_from(
+    key: &fujimod_catalog_wiring::AnalogKey,
+    calibration: Option<&dyn Calibration>,
+    current: Option<u16>,
+) -> Result<(u16, u16), String> {
     let levels = key.analog_levels;
     let mask = |interval: &AdcInterval| {
         panel::interval_mask(interval, calibration, levels).map_err(|panel::Unresolved(why)| why)
     };
+    let sample =
+        |level: u64| u16::try_from(level).map_err(|_| "ADC level exceeds 16 bits".to_owned());
+    let limit = u64::from(levels);
+    if !key.shifted.is_empty() {
+        let shifts = key
+            .shifted
+            .iter()
+            .map(|shift| Ok((mask(&shift.band)?, mask(&shift.rest)?)))
+            .collect::<Result<Vec<_>, String>>()?;
+        let (band, rest) = current
+            .and_then(|current| {
+                shifts.iter().find(|(band, rest)| {
+                    band.contains(u64::from(current)) || rest.contains(u64::from(current))
+                })
+            })
+            .unwrap_or(&shifts[0]);
+        let pressed = band
+            .level(limit, limit)
+            .ok_or("the key's ADC band is empty")?;
+        let released = rest
+            .level(current.map_or(limit, u64::from), limit)
+            .ok_or("the ladder's rest band is empty")?;
+        return Ok((sample(pressed)?, sample(released)?));
+    }
     let mut others = mask::Mask::default();
     for interval in &key.others {
         others = others.union(&mask(interval)?);
     }
     let band = mask(&key.band)?;
-    let limit = u64::from(levels);
     let pressed = band
         .difference(&others)
         .level(limit, limit)
@@ -478,8 +513,6 @@ pub fn adc_levels(
         .difference(&band.union(&others))
         .level(limit - 1, limit)
         .ok_or("every ADC level reads as an input")?;
-    let sample =
-        |level: u64| u16::try_from(level).map_err(|_| "ADC level exceeds 16 bits".to_owned());
     Ok((sample(pressed)?, sample(released)?))
 }
 
@@ -684,6 +717,7 @@ mod tests {
             others: vec![literal(300, 399)],
             calibration: None,
             analog_levels: 1024,
+            shifted: Vec::new(),
         };
         assert_eq!(super::adc_levels(&key, None), Ok((149, 1023)));
         // A band that claims the top pushes the rest level into the longest free run.
@@ -694,6 +728,45 @@ mod tests {
         assert_eq!(super::adc_levels(&key, None), Ok((179, 649)));
         key.others = vec![literal(0, 1023)];
         assert!(super::adc_levels(&key, None).is_err());
+    }
+
+    #[test]
+    fn a_shifted_ladder_keeps_the_shift_the_channel_reads() {
+        let literal = |lower, upper| AdcInterval::Literal {
+            lower,
+            upper,
+            when: None,
+            unless: Vec::new(),
+        };
+        let shift = |band, rest| fujimod_catalog_wiring::ShiftedBand { band, rest };
+        let key = fujimod_catalog_wiring::AnalogKey {
+            channel: 4,
+            band: literal(100, 120),
+            // The shifting control's own wide bands enclose the key's bands.
+            others: vec![literal(0, 120), literal(500, 620)],
+            calibration: None,
+            analog_levels: 1024,
+            shifted: vec![
+                shift(literal(100, 120), literal(0, 50)),
+                shift(literal(600, 620), literal(500, 550)),
+            ],
+        };
+        let within = |level: u16, low: u16, high: u16| (low..=high).contains(&level);
+        // No current sample: the first shift.
+        let (down, up) = super::adc_levels_from(&key, None, None).unwrap();
+        assert!(within(down, 100, 120) && within(up, 0, 50), "{down} {up}");
+        // Resting in the second shift: press and release stay in it.
+        assert_eq!(
+            super::adc_levels_from(&key, None, Some(520))
+                .map(|(down, up)| (within(down, 600, 620), up)),
+            Ok((true, 520))
+        );
+        // Pressed in the second shift: the release returns to its rest.
+        let (down, up) = super::adc_levels_from(&key, None, Some(610)).unwrap();
+        assert!(
+            within(down, 600, 620) && within(up, 500, 550),
+            "{down} {up}"
+        );
     }
 
     #[test]
@@ -722,6 +795,7 @@ mod tests {
             others: vec![configuration(0x10, 0x12), configuration(0x18, 0x1a)],
             calibration: None,
             analog_levels: 4096,
+            shifted: Vec::new(),
         };
         let calibration: &dyn super::Calibration = &image;
         assert_eq!(super::adc_levels(&key, Some(calibration)), Ok((245, 4095)));
