@@ -7,4 +7,6 @@ export const isFluidKit = (component: FocalComponent) =>
   component.header.startsWith('focal/fluid-kit/');
 
 export const componentHref = (component: FocalComponent) =>
-  (isFluidKit(component) ? fluidKitRoot + 'api/' : focalRoot + 'components/') + component.slug + '/';
+  (isFluidKit(component) ? fluidKitRoot + 'api/' : focalRoot + 'components/') +
+  component.slug +
+  '/';

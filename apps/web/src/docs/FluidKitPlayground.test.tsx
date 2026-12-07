@@ -16,7 +16,8 @@ afterEach(() => {
 
 test('keeps the Morph guide sort example separate from its playground preview', () => {
   const morph = fluidKitPages.find((page) => page.slug === 'morph')!;
-  const capsule = morph.sections.flatMap((section) => section.examples ?? [])
+  const capsule = morph.sections
+    .flatMap((section) => section.examples ?? [])
     .find((example) => example.caseId === 'morph-capsule');
   expect(capsule?.preview).toBe('a-sort-pill-moving-into-its-menu');
   expect(capsule?.playgroundPreview).toBe('sort-menu');
@@ -42,9 +43,14 @@ test('offers persisted backdrop choices and forwards theme-aware changes to the 
   const group = host.querySelector('[role="group"][aria-label="Backdrop"]');
   expect(group).not.toBeNull();
   expect([...group!.querySelectorAll('button')].map((button) => button.textContent)).toEqual([
-    'Aurora', 'Stripes', 'Photo', 'Plain',
+    'Aurora',
+    'Stripes',
+    'Photo',
+    'Plain',
   ]);
-  const plain = [...group!.querySelectorAll('button')].find((button) => button.textContent === 'Plain')!;
+  const plain = [...group!.querySelectorAll('button')].find(
+    (button) => button.textContent === 'Plain',
+  )!;
   plain.click();
   await new Promise((resolve) => setTimeout(resolve, 0));
   expect(plain.getAttribute('aria-pressed')).toBe('true');

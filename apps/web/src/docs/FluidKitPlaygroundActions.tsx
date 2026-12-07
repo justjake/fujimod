@@ -198,11 +198,7 @@ export const fluidKitPlaygroundDrivers: Readonly<Record<string, ActionDriver>> =
   },
   'lift-scrolled': {
     labels: ['Scroll', 'Lift', 'Close'],
-    actions: [
-      { targetId: 'lift:scroll' },
-      { targetId: 'lift:open' },
-      { targetId: 'lift:close' },
-    ],
+    actions: [{ targetId: 'lift:scroll' }, { targetId: 'lift:open' }, { targetId: 'lift:close' }],
   },
   'morph-corner': morphDriver,
   'morph-upward': morphDriver,

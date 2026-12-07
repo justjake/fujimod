@@ -45,7 +45,8 @@ export const fluidKitPages: readonly Page[] = [
   {
     slug: 'blur',
     title: 'Liquid Blur',
-    intro: 'Draw a translucent pane over artwork, or join neighboring panes into one glass surface.',
+    intro:
+      'Draw a translucent pane over artwork, or join neighboring panes into one glass surface.',
     sections: [
       {
         id: 'start',
@@ -227,7 +228,6 @@ FOCAL_FLUID_GLASS("warm", .width = 176, .height = 48,
         content:
           'Use the pane and group declarations for layout and interaction. Use `Focal_FluidGlassVariants_resolve` for the calibrated material values, and `Focal_FluidBlobBuild` when you need the merged geometry by itself.',
       },
-
     ],
     api: [
       { name: 'Glass and Glass Group', component: 'fluid-glass' },
@@ -238,7 +238,8 @@ FOCAL_FLUID_GLASS("warm", .width = 176, .height = 48,
   {
     slug: 'morph',
     title: 'Morph',
-    intro: 'Animate a surface between named states while its position, corners, and content change.',
+    intro:
+      'Animate a surface between named states while its position, corners, and content change.',
     sections: [
       {
         id: 'start',
@@ -1056,7 +1057,8 @@ Use a stable label ID inside the content of a [Morph](/docs/fluid-kit/morph/) st
   {
     slug: 'core',
     title: 'Core',
-    intro: 'Use the spring solver, motion state, box geometry, and gesture helpers directly from C.',
+    intro:
+      'Use the spring solver, motion state, box geometry, and gesture helpers directly from C.',
     sections: [
       {
         id: 'setup',

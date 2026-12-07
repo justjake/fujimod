@@ -62,7 +62,10 @@ export default function App() {
         ? Recovery
         : path === '/device/' || path === '/device'
           ? Device
-          : path === '/docs/' || path === '/docs' || path === fluidKitRoot || path + '/' === fluidKitRoot
+          : path === '/docs/' ||
+              path === '/docs' ||
+              path === fluidKitRoot ||
+              path + '/' === fluidKitRoot
             ? DocsOverview
             : path === '/docs/design/' || path === '/docs/design'
               ? DesignIndex
@@ -77,12 +80,12 @@ export default function App() {
                       ? PlaybackFeature
                       : path.startsWith(fluidKitRoot)
                         ? FluidKitCompare
-                      : path.startsWith('/docs/sdk/')
-                        ? SdkDocs
-                        : isManualPath(path)
-                          ? Manual
-                          : path === '/'
-                            ? Home
-                            : undefined;
+                        : path.startsWith('/docs/sdk/')
+                          ? SdkDocs
+                          : isManualPath(path)
+                            ? Manual
+                            : path === '/'
+                              ? Home
+                              : undefined;
   return Page ? <Guarded page={() => <Page />} /> : <ErrorPage status={404} />;
 }

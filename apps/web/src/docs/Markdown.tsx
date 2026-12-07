@@ -59,7 +59,12 @@ function linkedWords(text: string, typeHref?: TypeHref): JSX.Element {
   for (const match of text.matchAll(/\b[A-Za-z_]\w*\b/g)) {
     const href = typeHref(match[0]);
     if (!href) continue;
-    parts.push(text.slice(start, match.index), <a class="sdk-type-link" href={href}>{match[0]}</a>);
+    parts.push(
+      text.slice(start, match.index),
+      <a class="sdk-type-link" href={href}>
+        {match[0]}
+      </a>,
+    );
     start = match.index + match[0].length;
   }
   return parts.length ? [...parts, text.slice(start)] : text;
@@ -84,7 +89,11 @@ export function highlightC(source: string, typeHref?: TypeHref): JSX.Element[] {
     const href = typeHref?.(token);
     // A struct tag and a function can have the same spelling in C.
     if (href && !/^\s*(?:\{|\((?!\s*\*))/.test(source.slice(index + token.length))) {
-      output.push(<a class="sdk-type-link" href={href}>{token}</a>);
+      output.push(
+        <a class="sdk-type-link" href={href}>
+          {token}
+        </a>,
+      );
     } else if (kind === 'tok-comment') {
       output.push(<span class={kind}>{linkedWords(token, typeHref)}</span>);
     } else {
@@ -105,17 +114,27 @@ function Inline(props: { text: string; depth?: number; typeHref?: TypeHref }) {
     <For each={parts()}>
       {(part) => {
         if (part.startsWith('`') && part.endsWith('`'))
-          return <code class="sdk-inline-code">{linkedWords(part.slice(1, -1), props.typeHref)}</code>;
+          return (
+            <code class="sdk-inline-code">{linkedWords(part.slice(1, -1), props.typeHref)}</code>
+          );
         if (part.startsWith('**') && part.endsWith('**'))
           return (
             <strong>
-              <Inline text={part.slice(2, -2)} depth={(props.depth ?? 0) + 1} typeHref={props.typeHref} />
+              <Inline
+                text={part.slice(2, -2)}
+                depth={(props.depth ?? 0) + 1}
+                typeHref={props.typeHref}
+              />
             </strong>
           );
         if (part.startsWith('*') && part.endsWith('*'))
           return (
             <em>
-              <Inline text={part.slice(1, -1)} depth={(props.depth ?? 0) + 1} typeHref={props.typeHref} />
+              <Inline
+                text={part.slice(1, -1)}
+                depth={(props.depth ?? 0) + 1}
+                typeHref={props.typeHref}
+              />
             </em>
           );
         const link = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(part);
@@ -199,7 +218,9 @@ function Code(props: { text: string; lang?: string; typeHref?: TypeHref }) {
   return (
     <pre class="sdk-code">
       <code>
-        {props.lang === 'text' || props.lang === 'sh' ? props.text : highlightC(props.text, props.typeHref)}
+        {props.lang === 'text' || props.lang === 'sh'
+          ? props.text
+          : highlightC(props.text, props.typeHref)}
       </code>
     </pre>
   );
