@@ -34,7 +34,6 @@ use std::{
     fs,
     io::{Read, Write},
     path::{Path, PathBuf},
-    sync::OnceLock,
     time::SystemTime,
 };
 
@@ -46,9 +45,9 @@ const SUFFIX: &str = ".handover.zst";
 /// The state subdirectory holding handover saves.
 pub(crate) const DIRECTORY: &str = "handover-cache";
 /// Set to `0` to run the EL3 stages every time.
-pub(crate) const ENABLE_ENV: &str = "FUJIMOD_HANDOVER_CACHE";
+const ENABLE_ENV: &str = "FUJIMOD_HANDOVER_CACHE";
 /// Bounds the whole handover cache, in bytes.
-pub(crate) const MAX_ENV: &str = "FUJIMOD_HANDOVER_CACHE_MAX";
+const MAX_ENV: &str = "FUJIMOD_HANDOVER_CACHE_MAX";
 /// Environment that names places or bounds, not behaviour.
 const NEUTRAL_ENV: &[&str] = &[
     "FUJIMOD_STATE_DIR",
@@ -57,6 +56,15 @@ const NEUTRAL_ENV: &[&str] = &[
     ENABLE_ENV,
     MAX_ENV,
 ];
+
+/// Host inputs for reusing an XP5 engine handover.
+pub struct HandoverCache {
+    pub state_directory: PathBuf,
+    pub max_bytes: u64,
+    pub executable: PathBuf,
+    /// Legacy emulator switches that can change the startup behavior.
+    pub environment: Vec<(String, String)>,
+}
 
 /// What a save holds besides the checkpoint.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -77,25 +85,19 @@ pub(crate) struct Entry {
 }
 
 impl Entry {
-    /// The entry for this start, or `None` when the cache is turned off.
+    /// The entry for this start.
     pub fn for_start(
         configuration: &ResolvedConfiguration,
         request: &Startup,
-    ) -> Result<Option<Self>, String> {
-        if std::env::var(ENABLE_ENV).is_ok_and(|value| value.trim() == "0") {
-            return Ok(None);
-        }
-        let environment = std::env::vars().collect::<Vec<_>>();
-        let key = identity(configuration, request, build_identity(), &environment)?;
-        let state = match std::env::var_os("FUJIMOD_STATE_DIR") {
-            Some(path) if !path.is_empty() => PathBuf::from(path),
-            _ => PathBuf::from("/tmp/fujimod"),
-        };
-        Ok(Some(Self::at(
-            &state,
+        cache: &HandoverCache,
+    ) -> Result<Self, String> {
+        let build = hex(&hash_file(&cache.executable)?);
+        let key = identity(configuration, request, &build, &cache.environment)?;
+        Ok(Self::at(
+            &cache.state_directory,
             &configuration.configuration.firmware_id,
             &key,
-        )))
+        ))
     }
 
     pub fn at(state: &Path, firmware: &str, key: &str) -> Self {
@@ -126,7 +128,12 @@ impl Entry {
     }
 
     /// Write a save. A directory that refuses it leaves the run unaffected.
-    pub fn store(&self, boundary: &Boundary, checkpoint: &[u8]) -> Result<u64, String> {
+    pub fn store(
+        &self,
+        boundary: &Boundary,
+        checkpoint: &[u8],
+        max_bytes: u64,
+    ) -> Result<u64, String> {
         let compressed = zstd::encode_all(encode(boundary, checkpoint).as_slice(), COMPRESSION)
             .map_err(|error| error.to_string())?;
         fs::create_dir_all(&self.directory)
@@ -142,7 +149,7 @@ impl Entry {
             let _ = fs::remove_file(&temporary);
             return Err(format!("{}: {error}", path.display()));
         }
-        evict(&self.directory, limit(), &self.file);
+        evict(&self.directory, max_bytes, &self.file);
         Ok(compressed.len() as u64)
     }
 
@@ -203,14 +210,6 @@ fn decode(mut bytes: Vec<u8>) -> Option<(Boundary, Vec<u8>)> {
     Some((boundary, bytes))
 }
 
-fn limit() -> u64 {
-    std::env::var(MAX_ENV)
-        .ok()
-        .and_then(|value| value.trim().parse::<u64>().ok())
-        .filter(|bytes| *bytes > 0)
-        .unwrap_or(4 << 30)
-}
-
 /// Delete leftover temporary files and saves of other formats.
 fn clean(directory: &Path) {
     let Ok(entries) = fs::read_dir(directory) else {
@@ -260,18 +259,6 @@ fn evict(directory: &Path, limit: u64, keep: &str) {
             total = total.saturating_sub(size);
         }
     }
-}
-
-/// The running executable's SHA-256, or the package version when it cannot be read.
-fn build_identity() -> &'static str {
-    static IDENTITY: OnceLock<String> = OnceLock::new();
-    IDENTITY.get_or_init(|| {
-        std::env::current_exe()
-            .ok()
-            .and_then(|path| hash_file(&path).ok())
-            .map(|digest| format!("exe:{}", hex(&digest)))
-            .unwrap_or_else(|| format!("version:{}", env!("CARGO_PKG_VERSION")))
-    })
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -493,7 +480,7 @@ mod tests {
             .collect::<Vec<_>>();
         let entry = Entry::at(&state, "xh2-533", "aaaa");
         assert_eq!(entry.load(), None, "an empty cache misses");
-        entry.store(&boundary, &checkpoint).unwrap();
+        entry.store(&boundary, &checkpoint, 4 << 30).unwrap();
         assert_eq!(entry.load(), Some((boundary.clone(), checkpoint.clone())));
         let other = Entry::at(&state, "xh2-533", "bbbb");
         assert_eq!(other.load(), None, "another key misses");

@@ -65,8 +65,11 @@ export default function App() {
     const receive = photo.frames.bind(photo);
     photo.frames = (listener) =>
       receive((frame) => {
-        if (!split || !('bitmap' in frame) || (frame.width === split.width && frame.height === split.height))
+        if (!split || !('bitmap' in frame)) return listener(frame);
+        if (frame.width === split.width && frame.height === split.height) {
+          setViewfinderLive(false);
           return listener(frame);
+        }
         if (!viewfinder) return;
         if (viewfinder.width !== frame.width || viewfinder.height !== frame.height) {
           viewfinder.width = frame.width;
@@ -291,15 +294,25 @@ export default function App() {
       >
         <Show when={!state().idle && screens().length}>
           <section class="screen-strip" aria-label="Other screens">
-            <For each={screens()}>{(screen) => (
-              <div class={["screen-tile", { live: !!screen.streamed && viewfinderLive() }]} style={{ 'aspect-ratio': screen.aspect }}>
-                <Show when={screen.streamed}>
-                  <canvas ref={(element) => { viewfinder = element; }} aria-label={screen.name} />
-                </Show>
-                <strong>{screen.name}</strong>
-                <span>{screen.status}</span>
-              </div>
-            )}</For>
+            <For each={screens()}>
+              {(screen) => (
+                <div
+                  class={['screen-tile', { live: !!screen.streamed && viewfinderLive() }]}
+                  style={{ 'aspect-ratio': screen.aspect }}
+                >
+                  <Show when={screen.streamed}>
+                    <canvas
+                      ref={(element) => {
+                        viewfinder = element;
+                      }}
+                      aria-label={screen.name}
+                    />
+                  </Show>
+                  <strong>{screen.name}</strong>
+                  <span>{screen.status}</span>
+                </div>
+              )}
+            </For>
           </section>
         </Show>
         <Show when={state().idle}>

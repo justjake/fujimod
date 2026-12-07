@@ -2942,7 +2942,7 @@ pub fn open(
                 _ => (hvf || a64) && options.processors.supports_parallel_windows(),
             }
     };
-    let parallel_windows = windows_for(hvf);
+    let parallel_windows = options.windows_as.is_none() && windows_for(hvf);
     // Device domains follow the board this one hands its state to: a windowed
     // board has none, so a handover source runs without them too.
     let device_domains = !options.windows_as.map_or(parallel_windows, |engine| {

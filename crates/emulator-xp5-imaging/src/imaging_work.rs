@@ -854,6 +854,28 @@ mod tests {
         assert_eq!(work.next_deadline(host.now), None);
         assert_eq!(work.save()["state"]["frames"], 1);
     }
+    #[test]
+    fn movdc_stop_at_frame_end_delivers_one_last_frame() {
+        let mut work = Work::movdc(BASE, 1000, 128)
+            .unwrap()
+            .with_stop_at_frame_end();
+        let mut host = RecordingHost {
+            ram_base: 0x1_0000_0100,
+            ram: vec![0x55; 160],
+            ..Default::default()
+        };
+        setup(&mut work, &mut host, 0xb);
+        work.write(&mut Cx::new(&mut host, 0, 0, 0), BASE + 4, 4, 0);
+        assert_eq!(work.next_deadline(0), Some(1_000_000));
+
+        host.now = 1_000_000;
+        work.advance(&mut Cx::new(&mut host, 0, 0, 0));
+        assert_eq!(work.save()["state"]["frames"], 1);
+        assert_eq!(&host.ram[16..32], &[128; 16]);
+        assert!(host.irqs.contains(&(171, true)));
+        assert_eq!(work.next_deadline(host.now), None);
+    }
+
     /// The two-plane output latches its addresses at the frame start: addresses written while
     /// a frame is in progress are the next frame's. A checkpoint without a latch (taken before
     /// the latch existed) takes the addresses at the frame end, and so does the packed output.

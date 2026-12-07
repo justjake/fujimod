@@ -9,11 +9,11 @@
 //! A53 cores restores as saved; the cores travel as backend-neutral ARMv8-A
 //! state. The EL3 firmware left behind is not carried: a later SMC, HVC or
 //! return to EL3 stops the Hypervisor run with an error.
-use super::handover_cache::{Boundary, Entry};
+use super::handover_cache::{Boundary, Entry, HandoverCache};
 use super::{Handover, Startup};
 use fujimod_catalog_configuration::{RunEngine, RunStart};
 use fujimod_catalog_resolution::ResolvedConfiguration;
-use fujimod_emulator::board::Board;
+use fujimod_emulator::board::{Board, factory};
 use fujimod_emulator_cpu::{Model, Register, arm64::checkpoint::State};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -29,18 +29,22 @@ const SCR_EL3_ROUTING: u64 = 0b1110;
 /// HCR_EL2 VM, FMO, IMO, AMO, TGE: stage-2 or exception routing to EL2.
 const HCR_EL2_TRAPS: u64 = 1 | 0b111 << 3 | 1 << 27;
 
-/// Whether a Hypervisor run of this configuration starts above EL1 and so
-/// runs its first stages on Unicorn.
-pub(crate) fn needed(configuration: &ResolvedConfiguration) -> bool {
-    configuration
-        .configuration
-        .execution
-        .as_ref()
-        .is_some_and(|execution| execution.engine == RunEngine::Hypervisor)
-        && matches!(
-            configuration.start,
-            RunStart::Rom | RunStart::SdCard | RunStart::Setup
-        )
+pub(crate) struct Engines {
+    source: RunEngine,
+    target: RunEngine,
+}
+
+/// Pick the startup and continuation engines for an XP5 start entering at EL3.
+pub(crate) fn engines(configuration: &ResolvedConfiguration) -> Option<Engines> {
+    if !matches!(
+        configuration.start,
+        RunStart::Rom | RunStart::SdCard | RunStart::Setup
+    ) {
+        return None;
+    }
+    let target = configuration.configuration.execution.as_ref()?.engine;
+    let source = factory::aarch64_el3_bootstrap(target)?;
+    Some(Engines { source, target })
 }
 
 /// The Hypervisor session and the boundary its run is measured from.
@@ -113,19 +117,23 @@ fn check_el3_configuration(board: &Board, core: usize) -> Result<(), String> {
 pub(crate) fn open(
     configuration: &ResolvedConfiguration,
     request: Startup,
+    engines: Engines,
     wall: Option<Duration>,
+    cache: Option<&HandoverCache>,
 ) -> Result<Handed, String> {
     let wall_start = Instant::now();
     let deadline = wall.and_then(|wall| wall_start.checked_add(wall));
-    let entry = match Entry::for_start(configuration, &request) {
-        Ok(entry) => entry,
-        Err(error) => {
-            eprintln!("FUJIMOD XP5 handover cache: not used: {error}");
-            None
-        }
-    };
+    let entry = cache.and_then(
+        |cache| match Entry::for_start(configuration, &request, cache) {
+            Ok(entry) => Some((entry, cache.max_bytes)),
+            Err(error) => {
+                eprintln!("FUJIMOD XP5 handover cache: not used: {error}");
+                None
+            }
+        },
+    );
     let keyed = wall_start.elapsed();
-    if let Some(entry) = &entry {
+    if let Some((entry, _)) = &entry {
         match entry.load() {
             Some((boundary, saved)) => match resume(configuration, request.clone(), &saved) {
                 Ok(camera) => {
@@ -159,9 +167,9 @@ pub(crate) fn open(
         }
     }
     let mut source = configuration.clone();
-    source.override_engine(RunEngine::Unicorn)?;
+    source.override_engine(engines.source)?;
     let mut source_request = request.clone();
-    source_request.handover = Some(Handover::Source);
+    source_request.handover = Some(Handover::Source(engines.target));
     let crate::Camera {
         mut session,
         ticks_per_second,
@@ -263,7 +271,7 @@ pub(crate) fn open(
         stage_wall.as_secs_f64(),
         wall_start.elapsed().as_secs_f64(),
     );
-    if let Some(entry) = &entry {
+    if let Some((entry, max_bytes)) = &entry {
         let saving = Instant::now();
         let boundary = Boundary {
             origin: origin.clone(),
@@ -272,7 +280,7 @@ pub(crate) fn open(
         };
         match saved
             .to_bytes()
-            .and_then(|bytes| entry.store(&boundary, &bytes))
+            .and_then(|bytes| entry.store(&boundary, &bytes, *max_bytes))
         {
             Ok(size) => eprintln!(
                 "FUJIMOD XP5 handover cache: saved {} ({size} bytes) in {:.3} s",
@@ -325,13 +333,15 @@ mod tests {
         configuration
             .override_engine(RunEngine::Hypervisor)
             .unwrap();
-        assert!(needed(&configuration));
+        let handover = engines(&configuration).unwrap();
+        assert_eq!(handover.source, RunEngine::Unicorn);
+        assert_eq!(handover.target, RunEngine::Hypervisor);
         configuration.override_engine(RunEngine::Unicorn).unwrap();
-        assert!(!needed(&configuration));
+        assert!(engines(&configuration).is_none());
         // The loader start enters the operating system at EL1 and stays on HVF.
         let mut loader = ResolvedConfiguration::bundled("xh2-533").unwrap();
         loader.override_engine(RunEngine::Hypervisor).unwrap();
         assert_eq!(loader.start, RunStart::Loader);
-        assert!(!needed(&loader));
+        assert!(engines(&loader).is_none());
     }
 }

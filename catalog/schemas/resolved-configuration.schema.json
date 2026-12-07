@@ -5139,17 +5139,17 @@
           },
           "type": "array"
         },
-        "gpio_feedback": {
-          "description": "Connections between GPIO output and input pads.",
-          "items": {
-            "$ref": "#/$defs/GpioFeedback"
-          },
-          "type": "array"
-        },
         "frame_end_stop_blocks": {
           "description": "MOVDC blocks that finish the frame in progress when the start bit is cleared (cause bit\n0 at its end, no next frame) instead of dropping it: the stop the firmware's frame count\nwaits for.",
           "items": {
             "type": "string"
+          },
+          "type": "array"
+        },
+        "gpio_feedback": {
+          "description": "Connections between GPIO output and input pads.",
+          "items": {
+            "$ref": "#/$defs/GpioFeedback"
           },
           "type": "array"
         },

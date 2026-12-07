@@ -761,9 +761,10 @@ phase 3 to 2 to 0 to 1 to 3 is one 0x8c detent.",
             key: Key::AfOn,
             pin: Pin { port: 15, pin: 7 },
             active_high: false,
-            basis: "X-H2 5.30 scanner row 25 (UI event 8233, KEY_FUNC_AF_ON in the key-name switch \
+            basis:
+                "X-H2 5.30 scanner row 25 (UI event 8233, KEY_FUNC_AF_ON in the key-name switch \
 0x1141ee4) reads GPIO 15.7 low."
-                .into(),
+                    .into(),
         },
     ];
     Ok(())
@@ -2072,10 +2073,12 @@ mod tests {
             assert_eq!((front.rest_phase, front.edges_per_step), (3, -1));
             // Neither encoder shares a pad or channel with a key.
             assert!(options.gpio_keys.iter().all(|key| key.pin.port != 9));
-            assert!(options.ladders.iter().all(|ladder| !matches!(
-                ladder.wire,
-                ladders::Wire::Adc { channel: 1 | 2 }
-            )));
+            assert!(
+                options
+                    .ladders
+                    .iter()
+                    .all(|ladder| !matches!(ladder.wire, ladders::Wire::Adc { channel: 1 | 2 }))
+            );
         }
     }
 

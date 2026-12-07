@@ -174,9 +174,10 @@ the EL3 stages (an X-H2 5.33 SD card start skips about a minute of Unicorn).
 - A save is used only when it imports into the new session, whose definition
   must equal the saved one; one that does not restore is deleted and the EL3
   stages run again.
-- `FUJIMOD_HANDOVER_CACHE=0` turns it off. It holds at most
-  `FUJIMOD_HANDOVER_CACHE_MAX` bytes (4 GiB by default), least recently used
-  saves going first.
+- The emulator CLI enables the handover cache by default.
+  `FUJIMOD_HANDOVER_CACHE=0` turns it off and `FUJIMOD_HANDOVER_CACHE_MAX`
+  sets its per-firmware size limit (4 GiB by default). When the cache needs
+  space, it evicts the least recently used saves first.
 
 ## Callers
 

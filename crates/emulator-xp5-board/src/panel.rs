@@ -371,7 +371,14 @@ pub fn compile(
         let cases = (0u32..1 << ids.len())
             .map(|held| Case {
                 positions: (0..ids.len())
-                    .map(|i| if held & (1 << i) != 0 { PRESSED } else { RELEASED }.into())
+                    .map(|i| {
+                        if held & (1 << i) != 0 {
+                            PRESSED
+                        } else {
+                            RELEASED
+                        }
+                        .into()
+                    })
                     .collect(),
                 signals: vec![gpio(
                     key.pin,
@@ -1047,10 +1054,16 @@ mod tests {
             let tilted = switches.transition(id, "pressed").unwrap();
             let signals = tilted.signals().unwrap();
             assert!(signals.contains(&analog(14, value)), "{id}");
-            assert!(signals.contains(&lever(false)), "{id} leaves the lever contact open");
+            assert!(
+                signals.contains(&lever(false)),
+                "{id} leaves the lever contact open"
+            );
             let released = tilted.transition(id, "released").unwrap();
             let signals = released.signals().unwrap();
-            assert!(signals.contains(&analog(14, 4095)) && signals.contains(&lever(true)), "{id}");
+            assert!(
+                signals.contains(&analog(14, 4095)) && signals.contains(&lever(true)),
+                "{id}"
+            );
         }
         let push = switches.transition("focus_stick", "pressed").unwrap();
         let signals = push.signals().unwrap();

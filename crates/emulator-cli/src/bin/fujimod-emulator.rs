@@ -1086,7 +1086,28 @@ fn run_xp5(boot_options: Boot) -> Result<Outcome, String> {
             .join(",")
     });
     let gui = boot_options.gui;
+    let handover_cache = std::env::current_exe()
+        .ok()
+        .filter(|_| !std::env::var("FUJIMOD_HANDOVER_CACHE").is_ok_and(|value| value.trim() == "0"))
+        .map(|executable| xp5::HandoverCache {
+            state_directory: emulator::StateDir::from_env().path().to_owned(),
+            max_bytes: std::env::var("FUJIMOD_HANDOVER_CACHE_MAX")
+                .ok()
+                .and_then(|value| value.trim().parse().ok())
+                .filter(|&bytes| bytes > 0)
+                .unwrap_or(4 << 30),
+            executable,
+            environment: std::env::vars_os()
+                .map(|(name, value)| {
+                    (
+                        name.to_string_lossy().into_owned(),
+                        value.to_string_lossy().into_owned(),
+                    )
+                })
+                .collect(),
+        });
     let run = xp5::Run {
+        handover_cache,
         configuration: boot_options.resolved.clone(),
         load_snapshot: boot_options.path(&run_options.load_snapshot),
         save_snapshot: boot_options.path(&run_options.save_snapshot),

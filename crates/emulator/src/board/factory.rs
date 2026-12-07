@@ -76,6 +76,14 @@ pub struct Graph {
 /// is a reservation whose pages are committed only as code is generated.
 pub const TRANSLATION_CACHE_BYTES: u32 = 128 << 20;
 
+/// An alternate AArch64 engine for EL3 startup when the requested engine starts at EL1.
+pub fn aarch64_el3_bootstrap(engine: RunEngine) -> Option<RunEngine> {
+    match engine {
+        RunEngine::Hypervisor => Some(RunEngine::Unicorn),
+        RunEngine::Unicorn => None,
+    }
+}
+
 pub struct Options {
     pub engine: RunEngine,
     translation_cache_size_bytes: Option<u32>,
