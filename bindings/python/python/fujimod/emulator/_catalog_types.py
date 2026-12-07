@@ -1436,6 +1436,7 @@ class ConfigurationWindow(TypedDict, total=False):
     basis: Required[str]
     bytes: Required[int]
     flash_offset: Required[int]
+    saved: NotRequired[SavedConfiguration | None]
     sha256: Required[str]
 
 
@@ -7464,6 +7465,17 @@ type RunWifiSdioProfile = Literal[
     "mt5931-no-peers",
     "declared-wifi-sdio-one-function-enumeration-unmeasured",
 ]
+
+
+class SavedConfiguration(TypedDict, total=False):
+    basis: Required[str]
+    flash_offset: Required[int]
+    reads: Required[list[SavedRead]]
+
+
+class SavedRead(TypedDict, total=False):
+    bytes: Required[int]
+    offset: Required[int]
 
 
 type ScannerInputKind = Literal[

@@ -13,7 +13,21 @@
     "flash_offset": 786432,
     "bytes": 814080,
     "sha256": "b286b715dcbe46b76cfb9fc8c566fcd25eb349d81e84c94735cc2dbd5f970c85",
-    "basis": "At startup the stock configuration initializer zero-fills the configuration store when its stored signature is invalid and, when the firmware image enables it, copies these installed flash bytes to store offset 0."
+    "basis": "At startup the stock configuration initializer zero-fills the configuration store when its stored signature is invalid and, when the firmware image enables it, copies these installed flash bytes to store offset 0.",
+    "saved": {
+      "flash_offset": 114819072,
+      "reads": [
+        {
+          "offset": 0,
+          "bytes": 2228224
+        },
+        {
+          "offset": 7602176,
+          "bytes": 196544
+        }
+      ],
+      "basis": "Before its signature check the stock initializer reads the saved copy through 0x1495e88 (store offset 0) and 0x1495c34, from first block 0x36c (17-bit blocks, image word 0x1ad2978); it keeps the copy when keys 0x202/0x203 hold 0xaa55."
+    }
   },
   "defaults": null,
   "fields": [],
@@ -676,6 +690,18 @@
       "offset": 1034,
       "values": {
         "en": [
+          1
+        ]
+      }
+    },
+    "debug": {
+      "store": "configuration",
+      "offset": 247,
+      "values": {
+        "off": [
+          0
+        ],
+        "on": [
           1
         ]
       }

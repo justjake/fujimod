@@ -43,6 +43,17 @@
           "minimum": 0,
           "type": "integer"
         },
+        "saved": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SavedConfiguration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The camera's saved copy of the configuration store, when located.\nSettings in the `configuration` store are carried by this copy."
+        },
         "sha256": {
           "description": "Build/cache identity of the window; unused when loading settings.",
           "type": "string"
@@ -381,6 +392,58 @@
         "defaults_offset",
         "parity_offset",
         "fields"
+      ],
+      "type": "object"
+    },
+    "SavedConfiguration": {
+      "additionalProperties": false,
+      "description": "The flash copy of the configuration store that stock firmware reads at\nstartup and keeps when its signature is valid, instead of copying the\nwindow. The copy is an image of the store: store offset N is flash offset\n`flash_offset + N`.",
+      "properties": {
+        "basis": {
+          "description": "The stock reads and the signature check that accepts the copy.",
+          "type": "string"
+        },
+        "flash_offset": {
+          "description": "Offset of store offset 0 in the installed flash image.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "reads": {
+          "description": "The store ranges the stock initializer reads from the copy, in order.",
+          "items": {
+            "$ref": "#/$defs/SavedRead"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "flash_offset",
+        "reads",
+        "basis"
+      ],
+      "type": "object"
+    },
+    "SavedRead": {
+      "additionalProperties": false,
+      "description": "One store range the stock initializer reads from the saved copy.",
+      "properties": {
+        "bytes": {
+          "description": "Bytes read.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "offset": {
+          "description": "Store offset of the first byte read.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "offset",
+        "bytes"
       ],
       "type": "object"
     },
@@ -728,7 +791,7 @@
           "type": "null"
         }
       ],
-      "description": "The update window the firmware copies into its erased configuration\nstore, for firmware without a bank. Derived profile fields read it as\nthe `bank` store; it is never placed in flash."
+      "description": "The update window the firmware copies into its erased configuration\nstore, for firmware without a bank. Derived profile fields read it as\nthe `bank` store; it is placed in flash only as part of a saved copy."
     },
     "defaults": {
       "anyOf": [
