@@ -8,8 +8,9 @@
     "kind": "loader"
   },
   "dram_address_space": {
-    "limit_bytes": 536870912,
-    "basis": "Declared virtual address-space limit used for the Discovery run; physical DRAM size is unknown."
+    "limit_bytes": 4026531840,
+    "bus_limit_bytes": 4294967296,
+    "basis": "Provisional address-space limits copied from the X-T4 2.12 sibling: 0xf0000000 for processors and 0x100000000 for bus masters. The X-E4 2.01 still memory plan has not been located, and installed DRAM capacity is unknown."
   },
   "update": {
     "size": 50136328,
