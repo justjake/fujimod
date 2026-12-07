@@ -611,18 +611,31 @@ mod tests {
         let mut bus = Bus::from_graph_one_bus(Mode::Strict, graph).unwrap();
         let input = bus.device_dyn_mut(id).unwrap();
         let mut host = RecordingHost::default();
-        let mut cx = Cx::new(&mut host, 0, 0, id);
 
-        assert_eq!(input.read(&mut cx, 0xff94617c, 4), 0);
+        assert_eq!(
+            input.read(&mut Cx::new(&mut host, 0, 0, id), 0xff94617c, 4),
+            0
+        );
         for _ in 0..8 {
-            input.write(&mut cx, 0xff946140, 4, 0x12c00002);
-            input.write(&mut cx, 0xff946004, 4, 1);
+            {
+                let mut cx = Cx::new(&mut host, 0, 0, id);
+                input.write(&mut cx, 0xff946140, 4, 0x12c00002);
+                input.write(&mut cx, 0xff946004, 4, 1);
+                assert_eq!(input.read(&mut cx, 0xff94617c, 4), 1 << 31);
+            }
+            // Completing and acknowledging a frame leaves the engine enabled.
+            host.now += 1_000_000;
+            let mut cx = Cx::new(&mut host, 0, 0, id);
+            input.advance(&mut cx);
+            assert_eq!(input.read(&mut cx, 0xff94610c, 4), 1);
+            input.write(&mut cx, 0xff94610c, 4, 0);
             assert_eq!(input.read(&mut cx, 0xff94617c, 4), 1 << 31);
             input.write(&mut cx, 0xff946140, 4, 0x12c00003);
             assert_eq!(input.read(&mut cx, 0xff94617c, 4), 0);
             input.write(&mut cx, 0xff946004, 4, 0);
             input.write(&mut cx, 0xff946140, 4, 0x12c00002);
             assert_eq!(input.read(&mut cx, 0xff94617c, 4), 0);
+            assert_eq!(cx.refusal(), None);
         }
     }
 
