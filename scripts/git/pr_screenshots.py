@@ -22,7 +22,9 @@ ATTEMPTS = 5
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*\.(png|jpe?g|webp|gif)$")
 
 
-def git(*args: str, cwd: Path, env: dict[str, str] | None = None, input: str | None = None) -> str:
+def git(
+    *args: str, cwd: Path, env: dict[str, str] | None = None, input: str | None = None
+) -> str:
     return subprocess.run(
         ["git", *args],
         cwd=cwd,
@@ -71,14 +73,21 @@ def publish(root: Path, pr: int, files: list[Path]) -> tuple[str, list[str]]:
                 git("read-tree", parent, cwd=root, env=env)
             else:
                 git("read-tree", "--empty", cwd=root, env=env)
-            listing = "".join(f"100644 {b}\t{p}\n" for b, p in zip(blobs, paths, strict=True))
+            listing = "".join(
+                f"100644 {b}\t{p}\n" for b, p in zip(blobs, paths, strict=True)
+            )
             git("update-index", "--index-info", cwd=root, env=env, input=listing)
             tree = git("write-tree", cwd=root, env=env)
         finally:
             index.unlink(missing_ok=True)
         message = f"Screenshots for pull request {pr}"
         commit = git(
-            "commit-tree", tree, *(["-p", parent] if parent else []), "-m", message, cwd=root
+            "commit-tree",
+            tree,
+            *(["-p", parent] if parent else []),
+            "-m",
+            message,
+            cwd=root,
         )
         pushed = subprocess.run(
             ["git", "push", "-q", "origin", f"{commit}:{REF}"],
@@ -93,7 +102,8 @@ def publish(root: Path, pr: int, files: list[Path]) -> tuple[str, list[str]]:
 
 def markdown(repo: str, commit: str, paths: list[str]) -> str:
     return "\n\n".join(
-        f"![{Path(p).stem}](https://github.com/{repo}/blob/{commit}/{p}?raw=true)" for p in paths
+        f"![{Path(p).stem}](https://github.com/{repo}/blob/{commit}/{p}?raw=true)"
+        for p in paths
     )
 
 

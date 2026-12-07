@@ -5,7 +5,9 @@ from pr_screenshots import BRANCH, github_repo, markdown, publish
 
 
 def run(*args: str, cwd: Path) -> str:
-    return subprocess.run(args, cwd=cwd, check=True, text=True, capture_output=True).stdout
+    return subprocess.run(
+        args, cwd=cwd, check=True, text=True, capture_output=True
+    ).stdout
 
 
 def checkout(tmp_path: Path) -> Path:
@@ -38,7 +40,10 @@ def test_screenshots_land_on_their_branch_and_keep_earlier_ones(tmp_path: Path) 
     files = run("git", "ls-tree", "-r", "--name-only", second, cwd=remote).split()
     assert files == ["7/phone.png", "8/desktop.png"]
     shown = subprocess.run(
-        ["git", "show", f"{first}:7/phone.png"], cwd=remote, check=True, capture_output=True
+        ["git", "show", f"{first}:7/phone.png"],
+        cwd=remote,
+        check=True,
+        capture_output=True,
     )
     assert shown.stdout == b"\x89PNG one"
     # The checkout's own branch, index and files are untouched.
