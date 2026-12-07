@@ -399,6 +399,14 @@ mod tests {
                 supported
                     && fujimod_emulator_xp5_board::boot::dynarmic_a64_selected(RunEngine::Unicorn)
             );
+            // A Dynarmic companion allows windows, so a host with Dynarmic A64
+            // hands the cores over.
+            configuration
+                .override_cpu_backend(RunCpuBackend::Dynarmic)
+                .unwrap();
+            if fujimod_emulator_xp5_board::boot::dynarmic_a64_selected(RunEngine::Unicorn) {
+                assert!(needed(&configuration, Mode::Strict, interactive).unwrap());
+            }
             configuration
                 .override_cpu_backend(RunCpuBackend::Unicorn)
                 .unwrap();
