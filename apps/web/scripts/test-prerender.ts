@@ -9,9 +9,11 @@ import { resolve, sep, extname } from 'node:path';
 import { chromium, webkit } from 'playwright';
 import assert from 'node:assert/strict';
 import { siteRoutes } from './prerender.ts';
+import { componentHref, isFluidKit } from '../src/docs/sdk-routes.ts';
 import { readSdkDocs, sdkDocsPath } from './sdk-docs.ts';
 import { manualChapters, manualMenuRows, manualPageAt } from '../src/docs/manual-data.ts';
 import { manualMenus, manualPagePath, manualRoot } from '../src/docs/manual-routes.ts';
+import { fluidKitPageAt, fluidKitPlayground } from '../src/docs/fluid-kit-pages.ts';
 import { textPagePath } from '../src/text/routes.ts';
 import { errorPages } from '../src/error-pages/routes.ts';
 import credits from '../src/text/credits.generated.json' with { type: 'json' };
@@ -21,6 +23,10 @@ const root = resolve(process.argv[2] || 'dist/client');
 const errorRoutes: string[] = Object.values(errorPages);
 const routes = siteRoutes(root).filter((route) => !errorRoutes.includes(route));
 const sdk = readSdkDocs(resolve(root, sdkDocsPath));
+const references = new Map(sdk?.components.map((component) => [componentHref(component), component]));
+const typeTargets = new Map(sdk?.components.flatMap((component) =>
+  component.declarations.filter((d) => ['struct', 'enum', 'typedef'].includes(d.kind))
+    .map((d) => [d.name, componentHref(component) + '#' + d.name] as const)));
 const chapters = manualChapters();
 const manualPage = chapters[0]?.pages[0];
 assert.ok(manualPage, 'Expected a generated manual page');
@@ -77,15 +83,238 @@ const server = createServer(async (req, res) => {
 await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
 const base = `http://127.0.0.1:${(server.address() as import('node:net').AddressInfo).port}`;
 try {
+  if (sdk) {
+    const checked = new Set<string>();
+    for (const component of sdk.components) {
+      for (const preview of component.previews) {
+        for (const asset of preview.assets) {
+          const path = `/${sdkDocsPath}/${component.slug}/${preview.slug}/${asset}`;
+          if (checked.has(path)) continue;
+          checked.add(path);
+          const response = await fetch(base + path, { method: 'HEAD' });
+          assert.equal(response.status, 200, `SDK preview asset: ${path}`);
+          assert.match(response.headers.get('content-type') ?? '', /^image\/webp\b/, path);
+        }
+      }
+    }
+  }
   for (const type of [chromium, webkit]) {
     const browser = await type.launch({ headless: true });
     try {
       const noJs = await browser.newContext({ javaScriptEnabled: false });
       for (const route of routes) {
         const page = await noJs.newPage();
-        assert.equal((await page.goto(base + route))?.status(), 200);
+        assert.equal((await page.goto(base + route))?.status(), 200, `Prerender route: ${route}`);
+        const component = references.get(route);
+        if (component) {
+          const declarations = await page.locator('.sdk-declaration').evaluateAll((sections) =>
+            sections.map((section) => ({
+              id: section.id,
+              code: section.querySelector('pre code')?.textContent,
+              links: [...section.querySelectorAll('a.sdk-type-link')].map((a) => [a.textContent, a.getAttribute('href')]),
+            })));
+          assert.equal(new Set(declarations.map((d) => d.id)).size, component.declarations.length);
+          for (const [i, symbol] of component.declarations.entries()) {
+            const { id, code, links } = declarations[i];
+            assert.equal(code, symbol.signature, route + '#' + id);
+            if (typeTargets.get(symbol.name) === route + '#' + symbol.name && symbol.kind !== 'function')
+              assert.equal(id, symbol.name);
+            for (const [name, href] of links) assert.equal(href, typeTargets.get(name!), name!);
+            for (const member of symbol.members) {
+              for (const name of member.type.match(/[A-Za-z_]\w*/g) ?? []) {
+                if (typeTargets.has(name)) assert.ok(links.some(([text]) => text === name), symbol.name + ' references ' + name);
+              }
+            }
+          }
+        }
         const header = page.locator('.site-header');
         assert.equal(await header.count(), 1);
+        if (route === fluidKitPlayground) {
+          assert.equal(
+            await page.getByRole('heading', { name: 'Playground', level: 1 }).count(),
+            1,
+          );
+          const cases = page.getByRole('navigation', { name: 'Cases' });
+          assert.deepEqual(await cases.locator('strong').allTextContents(), [
+            'Blur',
+            'Morph',
+            'Indicator',
+            'Drag',
+            'Lift',
+            'Layout',
+            'Motion',
+          ]);
+          assert.equal(await cases.getByRole('link').count(), 52);
+          assert.equal(
+            await cases.locator('a[aria-current]').getAttribute('href'),
+            fluidKitPlayground + '#blur-dock',
+          );
+        }
+        const guide = fluidKitPageAt(route);
+        if (guide) {
+          const expected = guide.sections.map((section) => section.id);
+          if (!expected.includes('api')) expected.push('api');
+          const ids = await page.locator('.fluid-kit-section[id]').evaluateAll((items) => items.map((item) => item.id));
+          assert.deepEqual(ids, expected);
+          assert.deepEqual(await page.getByRole('navigation', { name: 'On this page' }).getByRole('link').evaluateAll(
+            (links) => links.map((link) => new URL(link.getAttribute('href')!, location.href).hash.slice(1)),
+          ), ids);
+        }
+        if (route === '/docs/fluid-kit/core/' && sdk) {
+          const motion = page.locator('#spring pre code a').filter({ hasText: /^Focal_FluidMotion$/ });
+          assert.equal(await motion.first().getAttribute('href'), typeTargets.get('Focal_FluidMotion'));
+        }
+        if (route === '/docs/fluid-kit/blur/' && sdk) {
+          const groups = page.locator('#groups');
+          for (const [title, component, preview, upstream] of [
+            ['Group: split and dock', 'fluid-glass', 'group-split-and-dock', 'blur-dock'],
+            ['Group: stretch', 'fluid-glass', 'group-stretch', 'blur-stretch'],
+            ['Group: drops', 'fluid-glass', 'drag-the-drops', 'blur-drops'],
+          ]) {
+            const example = groups.locator('#' + upstream);
+            assert.equal(
+              await example.locator('iframe').getAttribute('src'),
+              `/docs/sdk/focal/${component}/${preview}/preview.html`,
+            );
+            assert.equal(await example.getByRole('heading', { name: title }).count(), 1);
+            assert.equal(
+              await example.getByRole('link', { name: 'Open in playground' }).getAttribute('href'),
+              fluidKitPlayground + '#' + upstream,
+            );
+          }
+        }
+        if (route === '/docs/fluid-kit/indicator/' && sdk) {
+          for (const [anchor, title, preview] of [
+            ['indicator-menu', 'Menu: separator and disabled', 'a-menu-with-a-moving-highlight'],
+            ['indicator-tabs', 'Tabs', 'segmented-tabs-with-a-moving-thumb'],
+          ]) {
+            const example = page.locator('#' + anchor);
+            assert.equal(
+              await example.locator('iframe').getAttribute('src'),
+              `/docs/sdk/focal/fluid-indicator/${preview}/preview.html`,
+            );
+            assert.equal(await example.getByRole('heading', { name: title }).count(), 1);
+            assert.equal(
+              await example.getByRole('link', { name: 'Open in playground' }).getAttribute('href'),
+              fluidKitPlayground + '#' + anchor,
+            );
+          }
+        }
+        if (route === '/docs/fluid-kit/motion/' && sdk) {
+          for (const [section, prefix] of [
+            ['springs', 'FOCAL_FLUID_SPRING_'],
+            ['transitions', 'Focal_FluidTransition_'],
+          ]) {
+            const names = await page.locator(`#${section} table tbody tr td:first-child`).allTextContents();
+            assert.equal(names.length, 4);
+            assert.ok(names.every((name) => name.startsWith(prefix)));
+          }
+        }
+        if (route === '/docs/fluid-kit/text/' && sdk) {
+          const examples = page.locator('#examples');
+          assert.deepEqual(
+            await examples
+              .locator('iframe')
+              .evaluateAll((frames) =>
+                frames.map((frame) => [frame.getAttribute('title'), frame.getAttribute('src')]),
+              ),
+            [
+              ['On glass', '/docs/sdk/focal/fluid-text/on-glass/preview.html'],
+              ['Tabs with counts', '/docs/sdk/focal/fluid-text/tabs-with-counts/preview.html'],
+              ['A total', '/docs/sdk/focal/fluid-text/a-total/preview.html'],
+            ],
+          );
+        }
+        if (route === '/docs/fluid-kit/drag/' && sdk) {
+          const demos = await page
+            .locator('#examples iframe')
+            .evaluateAll((frames) =>
+              frames.map((frame) => [frame.getAttribute('title'), frame.getAttribute('src')]),
+            );
+          assert.deepEqual(
+            demos,
+            [
+              ['Snap points', 'card-on-a-three-stop-rail'],
+              ['Bounds and rubber', 'ball-in-a-frame'],
+              ['Switch', 'wi-fi-switch'],
+              ['Sheet with a list', 'a-sheet-with-a-list-inside'],
+              ['Nested handles', 'slider-inside-a-draggable-card'],
+              ['Swipe actions', 'mail-actions-revealed-by-a-swipe'],
+              ['Switches', 'switches-that-follow-the-finger'],
+              ['A slider', 'sliders-with-glass-thumbs'],
+              ['Picture in picture', 'picture-in-picture-that-snaps-to-corners'],
+              ['A sheet between snap points', 'a-sheet-dragged-between-its-snap-points'],
+              ['Drag by the handle', 'a-card-dragged-by-its-grabber'],
+            ].map(([title, preview]) => [
+              title,
+              `/docs/sdk/focal/fluid-drag/${preview}/preview.html`,
+            ]),
+          );
+        }
+        if (route === '/docs/fluid-kit/morph/' && sdk) {
+          for (const [section, previews] of [
+            [
+              'examples',
+              [
+                'a-button-unfolding-into-a-panel',
+                'a-solid-pill-opening-into-glass',
+                'share-from-a-glass-toolbar',
+                'corner-menu',
+                'upward',
+                'into-a-field',
+                'a-menu-melting-out-of-the-dock',
+                'a-glass-toolbar-button-opening-its-menu',
+                'squircles',
+                'far',
+                'edges',
+              ],
+            ],
+            ['match', ['a-sort-pill-moving-into-its-menu']],
+            ['states', ['a-player-in-three-states']],
+          ] as const) {
+            assert.deepEqual(
+              await page
+                .locator('#' + section + ' iframe')
+                .evaluateAll((frames) => frames.map((frame) => frame.getAttribute('src'))),
+              previews.map((preview) => '/docs/sdk/focal/fluid-morph/' + preview + '/preview.html'),
+            );
+          }
+        }
+        if (route === '/docs/fluid-kit/lift/' && sdk) {
+          const demos = await page
+            .locator('#examples iframe')
+            .evaluateAll((frames) =>
+              frames.map((frame) => [frame.getAttribute('title'), frame.getAttribute('src')]),
+            );
+          for (const [title, preview] of [
+            ['Photos', 'photos-lifted-from-a-grid'],
+            ['A message', 'a-message-lifted-with-reactions'],
+            ['An app icon', 'an-app-icon-opening-its-menu'],
+          ]) {
+            assert.deepEqual(
+              demos.filter(([name]) => name === title),
+              [[title, `/docs/sdk/focal/fluid-lift/${preview}/preview.html`]],
+            );
+          }
+        }
+        if (route === '/docs/fluid-kit/layout/' && sdk) {
+          for (const [anchor, title, preview] of [
+            ['layout-list', 'List: add, remove, shuffle', 'add-remove-and-shuffle-reminders'],
+            ['layout-grid', 'Grid filtered', 'grid-filtered'],
+            ['layout-accordion', 'Sections that open', 'sections-opening-in-place'],
+          ]) {
+            const example = page.locator('#' + anchor);
+            assert.equal(await example.getByRole('heading', { name: title }).count(), 1);
+            assert.equal(
+              await example.locator('iframe').getAttribute('src'),
+              '/docs/sdk/focal/fluid-layout/' + preview + '/preview.html',
+            );
+            assert.equal(
+              await example.getByRole('link', { name: 'Open in playground' }).getAttribute('href'),
+              fluidKitPlayground + '#' + anchor,
+            );
+          }
+        }
         const manual = manualPageAt(route);
         if (manual) {
           const anchors = await page
@@ -118,6 +347,7 @@ try {
         }
         assert.deepEqual(await header.locator('nav a').allTextContents(), [
           'Manual',
+          'SDK',
           'Emulator',
           'Safety',
           'Dev Tools',
@@ -296,11 +526,10 @@ try {
         chapters.flatMap((chapter) => chapter.pages.map((link) => [link.href, link.summary])),
       );
       assert.equal(await docs.locator('main video').count(), 0);
-      assert.equal(await sidebar.locator('.docs-home').count(), 0);
+      assert.equal(await sidebar.locator('a[href^="/docs/fluid-kit/"]').count(), 0);
       await sidebar.locator(`a[href="${manualPage.href}"]`).click();
       await docs.waitForURL(base + manualPage.href);
       assert.equal(await sidebar.locator('[aria-current="page"]').innerText(), manualPage.title);
-      assert.equal(await sidebar.locator('.docs-home').count(), 0);
       assert.equal(await docs.locator('.manual-introduction ol').count(), 1);
       await sidebar.getByRole('link', { name: 'Menu index' }).click();
       await docs.waitForURL(base + manualMenus);
@@ -359,11 +588,32 @@ try {
           .allTextContents(),
         ['CHECK AGAIN', 'CONNECT WI-FI', 'DOWNLOAD', 'RESTART TO UPDATE'],
       );
-      await docs.goto(base + '/docs/sdk/focal/');
-      assert.equal(await docs.getByRole('navigation', { name: 'FocalUI' }).count(), 1);
+      const directory = docs.getByRole('navigation', { name: 'SDK', exact: true });
+      await docs.getByRole('navigation', { name: 'Pages' }).getByRole('link', { name: 'SDK', exact: true }).click();
+      await docs.waitForURL(base + '/docs/');
+      await directory.getByRole('link', { name: 'FocalUI', exact: true }).click();
+      await docs.waitForURL(base + '/docs/sdk/focal/');
+      assert.equal(await directory.locator('[aria-current="page"]').innerText(), 'FocalUI');
+      const pageLinks = directory.locator('a:not([href*="#"])');
+      const sdkPaths = await pageLinks.evaluateAll((links) => links.map((link) => link.getAttribute('href')));
+      await directory.getByRole('link', { name: 'Liquid Blur', exact: true }).click();
+      await docs.waitForURL(base + '/docs/fluid-kit/blur/');
+      assert.deepEqual(await pageLinks.evaluateAll((links) => links.map((link) => link.getAttribute('href'))), sdkPaths);
+      assert.equal(await directory.getByRole('link', { name: 'Liquid Blur', exact: true }).getAttribute('aria-current'), 'page');
+      await directory.getByRole('link', { name: 'FocalUI', exact: true }).click();
+      await docs.waitForURL(base + '/docs/sdk/focal/');
       if (sdk) {
+        assert.equal(await docs.locator('main a[href^="/docs/fluid-kit/api/"]').count(), 0);
+        await docs.goto(base + '/docs/fluid-kit/');
+        const libraryLinks = docs.locator('article a[href^="/docs/fluid-kit/api/"]');
+        assert.deepEqual(
+          (await libraryLinks.evaluateAll((links) => links.map((link) => link.getAttribute('href')))).sort(
+            (a, b) => (a ?? '').localeCompare(b ?? '', 'en'),
+          ),
+          sdk.components.filter(isFluidKit).map(componentHref).sort((a, b) => a.localeCompare(b, 'en')),
+        );
         for (const component of sdk.components) {
-          const path = `/${sdkDocsPath}/components/${component.slug}/`;
+          const path = componentHref(component);
           const html = await readFile(resolve(root, path.slice(1), 'index.html'), 'utf8');
           assert.ok(html.includes('class="sdk-component"'), path);
           for (const preview of component.previews) {
@@ -437,6 +687,119 @@ try {
       await touchPage.screenshot({ path: resolve(hoverProof, `${type.name()}-touch.png`) });
       await touchPage.touchscreen.tap(4, 4);
       await touchPage.locator('.catalog-card.on').waitFor({ state: 'detached' });
+      if (sdk) {
+        await touchPage.goto(base + '/docs/sdk/focal/');
+        const contents = touchPage.getByRole('navigation', { name: 'SDK', exact: true });
+        const trigger = touchPage.getByRole('button', { name: 'Contents', exact: true });
+        await trigger.tap();
+        await contents.getByRole('button', { name: 'Close contents' }).tap();
+        assert.equal(await contents.isVisible(), false);
+        await trigger.tap();
+        await contents.getByRole('link', { name: 'Jump to Fluid Kit' }).tap();
+        await contents.locator('a[href="/docs/fluid-kit/text/"]').tap();
+        await touchPage.waitForURL(base + '/docs/fluid-kit/text/');
+        await touchPage.goto(base + '/docs/fluid-kit/text/#a-total');
+        const total = touchPage.locator('#a-total figure');
+        const original = await total.locator('iframe').elementHandle();
+        assert.ok(original);
+        await total.getByRole('tab', { name: 'Source', exact: true }).click();
+        assert.match(await total.locator('.sdk-preview-source code').innerText(), /Focal_|FOCAL_/);
+        assert.equal(await total.locator('iframe').isVisible(), false);
+        await total.getByRole('tab', { name: 'Preview', exact: true }).click();
+        assert.ok(await total.locator('iframe').evaluate((frame, previous) => frame === previous, original));
+        await original.dispose();
+        await touchPage.goto(base + fluidKitPlayground + '#layout-pill');
+        const layoutCase = touchPage.locator('#layout-pill iframe');
+        await layoutCase.scrollIntoViewIfNeeded();
+        await layoutCase
+          .contentFrame()
+          .locator('#status[data-state="ready"]')
+          .waitFor({ state: 'attached' });
+        const picker = touchPage.locator('.fluid-kit-case-picker');
+        const openPicker = async () => {
+          if (!(await picker.evaluate((el) => el.hasAttribute('open'))))
+            await picker.locator('summary').click();
+        };
+        await openPicker();
+        assert.equal(
+          await picker.locator('a[aria-current]').getAttribute('href'),
+          fluidKitPlayground + '#layout-pill',
+        );
+        const search = picker.getByRole('searchbox');
+        await search.fill('no such case');
+        await picker.getByText('No case matches.').waitFor();
+        await search.fill('motion');
+        await picker.locator('a[href$="#motion-glass"]').click();
+        await touchPage.waitForURL(base + fluidKitPlayground + '#motion-glass');
+        const motionCase = touchPage.locator('#motion-glass iframe');
+        await motionCase.scrollIntoViewIfNeeded();
+        await motionCase
+          .contentFrame()
+          .locator('#status[data-state="ready"]')
+          .waitFor({ state: 'attached' });
+        assert.equal(await touchPage.locator('.fluid-kit-playground iframe').count(), 1);
+        const motionFrame = motionCase.contentFrame();
+        await motionFrame.locator('#status').evaluate((status) => {
+          status.setAttribute('data-before-loss', '');
+          const gl = document.querySelector('canvas')?.getContext('webgl');
+          const extension = gl?.getExtension('WEBGL_lose_context');
+          if (!extension) throw new Error('Preview context loss is unavailable.');
+          extension.loseContext();
+        });
+        await motionFrame.locator('#status[data-state="ready"]:not([data-before-loss])').waitFor({
+          state: 'attached',
+        });
+        await touchPage.goBack();
+        await layoutCase.waitFor();
+        await openPicker();
+        await search.fill('');
+        assert.equal(
+          await picker.locator('a[aria-current]').getAttribute('href'),
+          fluidKitPlayground + '#layout-pill',
+        );
+
+        await touchPage.goto(base + '/docs/fluid-kit/lift/#examples');
+        const demo = touchPage.locator('iframe[title="A message"]');
+        await demo.scrollIntoViewIfNeeded();
+        const frame = demo.contentFrame();
+        await frame.locator('#status[data-state="ready"]').waitFor({ state: 'attached' });
+        const canvas = frame.locator('canvas');
+        const box = await canvas.boundingBox();
+        const element = await canvas.elementHandle();
+        const preview = await element.ownerFrame();
+        assert.ok(box && preview);
+        const sample = (node: Element) => {
+          const canvas = node as HTMLCanvasElement;
+          const gl = canvas.getContext('webgl');
+          if (!gl) throw new Error('Lift preview has no WebGL context');
+          const pixel = new Uint8Array(4);
+          gl.readPixels(8, canvas.height - 9, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+          return pixel[0];
+        };
+        const idleRed = await element.evaluate(sample);
+        assert.ok(idleRed > 50, 'Lift photo backdrop renders');
+        await touchPage.mouse.move(
+          box.x + (box.width * 164) / 440,
+          box.y + (box.height * 152) / 400,
+        );
+        await touchPage.mouse.down();
+        // Idle geometry can stay unchanged for the entire hold; the scrim must appear before up.
+        await preview.waitForFunction(
+          ({ canvas, threshold }) => {
+            const gl = canvas.getContext('webgl');
+            if (!gl) return false;
+            const pixel = new Uint8Array(4);
+            gl.readPixels(8, canvas.height - 9, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+            return pixel[0] < threshold;
+          },
+          {
+            canvas: element as import('playwright').ElementHandle<HTMLCanvasElement>,
+            threshold: idleRed - 12,
+          },
+          { timeout: 5000 },
+        );
+        await touchPage.mouse.up();
+      }
       await touch.close();
       const context = await browser.newContext();
       const preview = await context.newPage();

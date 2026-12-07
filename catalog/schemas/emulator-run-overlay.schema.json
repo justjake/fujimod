@@ -5516,6 +5516,26 @@
             "browser_camera"
           ],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Select the display output period in the run's virtual clock ticks.",
+          "properties": {
+            "frame_ticks": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "display_timing",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "frame_ticks"
+          ],
+          "type": "object"
         }
       ]
     },

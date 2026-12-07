@@ -427,6 +427,9 @@ impl RunOverlay {
                 execution.instructions_per_tick.validate()
             }
             RunOverlayChange::BrowserCamera { browser_camera } => browser_camera.validate(),
+            RunOverlayChange::DisplayTiming { frame_ticks: 0 } => {
+                Err("run display frame period must be positive".into())
+            }
             _ => Ok(()),
         }
     }
@@ -461,6 +464,8 @@ pub enum RunOverlayChange {
     Execution { execution: RunExecution },
     /// Attach a virtual card, still-capture policy and preview cadence.
     BrowserCamera { browser_camera: RunBrowserCamera },
+    /// Select the display output period in the run's virtual clock ticks.
+    DisplayTiming { frame_ticks: u64 },
 }
 
 /// Startup policy and synthetic external inputs selected together.

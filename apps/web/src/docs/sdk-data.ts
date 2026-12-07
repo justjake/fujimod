@@ -14,6 +14,9 @@ export type FocalPreview = {
   width: number;
   height: number;
   page: string;
+  assets: readonly string[];
+  actions?: readonly string[];
+  photo?: boolean;
 };
 export type FocalComponent = {
   title: string;
@@ -25,6 +28,7 @@ export type FocalComponent = {
 };
 export interface FocalSdkDocs {
   schema: 1;
+  sharedAssets?: readonly string[];
   components: readonly FocalComponent[];
 }
 
