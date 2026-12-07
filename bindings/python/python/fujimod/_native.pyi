@@ -87,6 +87,7 @@ class emulator:
             capability_reply: bytes | None = None,
             camera_settings: Mapping[str, str] = ...,
             flash_seeds: Sequence[tuple[int, str | PathLike[str]]] = ...,
+            execution_policy: str | None = None,
             engine: str | None = None,
             cpu_backend: str | None = None,
             manifest: str | PathLike[str] | None = None,
