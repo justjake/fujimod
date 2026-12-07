@@ -40,14 +40,16 @@ fn main() {
     }
     files.sort();
     let out = PathBuf::from(env::var_os("OUT_DIR").expect("output directory"));
-    let browser = env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("emscripten");
-    // Stream the JSON records from one compressed frame in the browser build.
-    let mut packed = browser.then(|| {
+    let wasm = env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("wasm32");
+    // Stream the JSON records from one compressed frame in Wasm builds. The
+    // browser module is limited to 25 MiB by Cloudflare Workers, and the raw
+    // catalog alone is larger than that.
+    let mut packed = wasm.then(|| {
         let file =
             fs::File::create(out.join("bundled_catalog.zst")).expect("create packed catalog");
         zstd::stream::write::Encoder::new(file, 9).expect("start packed catalog")
     });
-    let document_type = if browser { "usize" } else { "&str" };
+    let document_type = if wasm { "usize" } else { "&str" };
     let mut source =
         format!("const BUNDLED_CATALOG: &[(ReferenceKind, &str, {document_type})] = &[\n");
     for path in files {

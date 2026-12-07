@@ -3571,17 +3571,17 @@ impl ReferenceCatalog {
             firmware_versions: crate::firmware_versions::FirmwareVersions::bundled()?.releases,
             ..Self::default()
         };
-        #[cfg(target_os = "emscripten")]
+        #[cfg(target_arch = "wasm32")]
         let mut packed = {
             let bytes = include_bytes!(concat!(env!("OUT_DIR"), "/bundled_catalog.zst"));
             zrip::FrameDecoder::new(bytes.as_slice())
         };
-        #[cfg(target_os = "emscripten")]
+        #[cfg(target_arch = "wasm32")]
         let mut document = Vec::new();
         let mut soc_documents: Vec<(PathBuf, Soc)> = Vec::new();
         let mut block_rows: BTreeMap<String, Vec<SocBlock>> = BTreeMap::new();
         for &(kind, path, source) in BUNDLED_CATALOG {
-            #[cfg(target_os = "emscripten")]
+            #[cfg(target_arch = "wasm32")]
             let bytes = {
                 use std::io::Read;
                 document.resize(source, 0);
@@ -3590,7 +3590,7 @@ impl ReferenceCatalog {
                 })?;
                 document.as_slice()
             };
-            #[cfg(not(target_os = "emscripten"))]
+            #[cfg(not(target_arch = "wasm32"))]
             let bytes = source.as_bytes();
             match kind {
                 ReferenceKind::Ip => {
