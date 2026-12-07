@@ -1,0 +1,38 @@
+{
+  "$schema": "https://fujimod.com/schemas/rec-readiness.generated.schema.json",
+  "schema": 1,
+  "id": "xs20-330-rec-readiness",
+  "firmware_id": "xs20-330",
+  "firmware_sha256": "ca1c02452f8eb7763a5a4d2b042665dd10156d63dfa63b8da316e0385889ea8b",
+  "ui_mode": {
+    "address": 39997144,
+    "bytes": 4
+  },
+  "pending_mode": {
+    "address": 39997156,
+    "bytes": 4
+  },
+  "system_mode": {
+    "address": 40487800,
+    "bytes": 4
+  },
+  "menu_active": {
+    "address": 37664336,
+    "bytes": 4
+  },
+  "rec_ui_mode": 3,
+  "rec_system_mode": 1,
+  "settle_milliseconds": 2000,
+  "identity_checks": [
+    {
+      "address": 21578976,
+      "size": 36,
+      "sha256": "2104cf5e3cc99354937556ec8896527c085bf44841f42524a8b101374db83f85"
+    },
+    {
+      "address": 48250840,
+      "size": 180,
+      "sha256": "dffeda8c575b169d432e01c7a2529904dce01313303244ab257210f6b2442952"
+    }
+  ]
+}
