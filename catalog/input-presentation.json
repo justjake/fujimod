@@ -316,6 +316,10 @@
       "label": "Sub-command dial",
       "text": "Sub-command dial"
     },
+    "sub_command_dial.press": {
+      "label": "Sub-command dial press",
+      "text": "Sub-command press"
+    },
     "sub_command_dial.increase": {
       "label": "Sub-command dial right",
       "text": "Sub-command right"
