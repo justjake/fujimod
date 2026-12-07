@@ -141,8 +141,9 @@ target/release/fujimod-emulator boot \
 
 Other hosts can select `engine: "unicorn"`; the all-Unicorn run is substantially
 slower during RAM initialization. Host time limits are checked between guest
-windows and can overrun during a long window. Portable snapshots currently
-cannot save the M4 device domain.
+windows and can overrun during a long window. Portable snapshots now include
+the M4 companion-device domain. A successful export alone does not qualify
+restoring a complete firmware session; check resumed execution separately.
 
 The run report and stop reason determine the progress reached. In particular,
 `counts_as_boot: true` means the run is eligible as strict evidence, not that
@@ -371,7 +372,9 @@ this reproduction. These limits are distinct from strict peripheral refusals.
 
 ### Regression checks
 
-The final build also starts unmodified X-T5 4.31 and X100VI 1.31 updates to
+The following receipt records revision `b596498` on 2026-12-07; its counts
+and startup observations are historical, not validation of later revisions.
+That build also starts unmodified X-T5 4.31 and X100VI 1.31 updates to
 their language setup screens in strict Hypervisor/Unicorn runs of 3 and 5
 guest seconds respectively, with no failures or unmodeled accesses. These
 are startup smoke checks, not full capture regressions. Earlier X100VI
@@ -749,6 +752,8 @@ export; it is not an isolated serialization benchmark. Total wall time is
 153.94 seconds for four guest seconds. Removing the large JSON allocation
 does not resolve the runtime cost of emulation.
 
+The following receipt records revision `a3bc9a8` on 2026-12-07; its counts
+and failures are historical, not results for later revisions.
 The affected boot, CLI, device, display and storage suites pass 368 tests;
 the emulator core passes 424 tests with two ignored and the existing A53/M4
 quiescence assertion failing in both ordinary and single-test-thread suite
