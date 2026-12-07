@@ -2021,6 +2021,7 @@ mod tests {
         assert_eq!(read(&target, Register::X(7)), 0x1234_5678_9abc_def0);
         assert_eq!(read(&target, Register::Sp), 0x1800);
         assert_eq!(read(&target, sys(0xc208)), 0x1700);
+        assert_eq!(read(&target, sys(0xc200)), 4);
         assert_eq!(read(&target, sys(0xc201)), 0x400);
         let mut vector = [0; 16];
         target.read_register(Register::V(3), &mut vector).unwrap();
