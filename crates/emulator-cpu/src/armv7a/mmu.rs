@@ -141,6 +141,35 @@ impl Mmu {
     }
 }
 
+/// The 32-bit PAR an ATS1C* operation leaves (short-descriptor format, no
+/// memory attribute fields), from the walk's result and the first-level
+/// descriptor it read (`None` with the MMU off). Success holds PA[31:12], or
+/// PA[31:24] and SS for a supersection, and NS when the core is Non-secure or
+/// the descriptor's NS bit is set; a fault holds FS and F.
+pub fn short_descriptor_par(
+    walked: Result<u64, u32>,
+    first_level: Option<u32>,
+    non_secure: bool,
+) -> u32 {
+    match walked {
+        Ok(physical) => {
+            let physical = physical as u32;
+            let (supersection, descriptor_ns) = match first_level {
+                Some(first) if first & 3 == 1 => (false, first & (1 << 3) != 0),
+                Some(first) => (first & (1 << 18) != 0, first & (1 << 19) != 0),
+                None => (false, false),
+            };
+            let address = if supersection {
+                (physical & 0xff00_0000) | 2
+            } else {
+                physical & 0xffff_f000
+            };
+            address | (u32::from(non_secure || descriptor_ns) << 9)
+        }
+        Err(status) => ((status & (1 << 10)) >> 5) | ((status & 15) << 1) | 1,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
