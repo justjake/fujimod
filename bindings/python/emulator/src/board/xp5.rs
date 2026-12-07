@@ -63,12 +63,15 @@ impl Board {
 #[pymethods]
 impl Board {
     /// Install a built emulator mod (its `manifest.json` or the directory holding it) between
-    /// run slices, with every core stopped. The manifest must be an emulator build of the given
-    /// firmware; its load-ready word must already hold the declared value, and every hook site
-    /// must hold its stock word in guest RAM. The payload is placed into free reservations and
-    /// the hook words attached in one step, or nothing is written. Returns the loader's report
-    /// (placement, attachment, translation state and the manifest's symbols as the guest holds
-    /// them) as JSON.
+    /// run slices, with every core stopped. The manifest must be an emulator build of the
+    /// firmware the caller names: the board opened from a graph does not know its firmware, so
+    /// the identity is the caller's, and the stock word every hook site must hold in guest RAM
+    /// is the check against the booted image. The load-ready word must already hold the
+    /// declared value; before it does, nothing is written. The payload goes into reservations
+    /// that must read as zero, then the hook words are attached all or none; a refused attach
+    /// leaves the payload in those reservations. Returns the loader's report (placement,
+    /// attachment, translation state and the manifest's symbols as the guest holds them) as
+    /// JSON.
     fn xp5_install_mod(
         &mut self,
         build: &str,

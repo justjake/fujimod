@@ -694,17 +694,21 @@ impl Recipe {
                         )
                     })?;
                     let mut ram = image::transform(&inverted, plan)?;
+                    let cleared = setup
+                        .stock_selector
+                        .as_ref()
+                        .filter(|_| storage.is_none() && !options.internal_flash)
+                        .map(|stock| stock.cleared.as_slice());
                     if let Some(overlay) = overlay {
-                        if let Some(stock) = setup
-                            .stock_selector
-                            .as_ref()
-                            .filter(|_| storage.is_none() && !options.internal_flash)
-                        {
-                            xp5::refuse_cleared_overlay(overlay, &stock.cleared)?;
+                        if let Some(cleared) = cleared {
+                            xp5::refuse_cleared_overlay(overlay, cleared)?;
                         }
                         image::overlay(&mut ram, plan, overlay)?;
                     }
                     if let Some(patches) = ram_patches {
+                        if let Some(cleared) = cleared {
+                            xp5::refuse_cleared_patches(patches, cleared)?;
+                        }
                         patches.apply(&mut ram)?;
                     }
                     if options.internal_flash {

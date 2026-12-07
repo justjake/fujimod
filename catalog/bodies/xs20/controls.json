@@ -206,10 +206,20 @@
         "kind": "lever",
         "positions": [
           {
-            "id": "raised"
+            "id": "raised",
+            "key": {
+              "kind": "debug_key",
+              "name": "POP"
+            },
+            "asserted": true
           },
           {
-            "id": "lowered"
+            "id": "lowered",
+            "key": {
+              "kind": "debug_key",
+              "name": "POP"
+            },
+            "asserted": false
           }
         ]
       }

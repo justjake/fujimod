@@ -1063,9 +1063,10 @@ class Session:
     ) -> dict[str, object]:
         """Install a built emulator mod between run slices and return the loader's report.
 
-        The build is a `manifest.json` or the directory holding one, built for this firmware.
-        Its load-ready word must already hold the declared value; the payload is placed and
-        the hook words attached at once, or nothing is written.
+        The build is a `manifest.json` or the directory holding one, built for the firmware
+        the caller names; every hook site's stock word is checked in guest RAM. Before the
+        load-ready word holds its value nothing is written. The hook words are attached all or
+        none; a refused attach leaves the payload in its reservations.
         """
         if not isinstance(firmware_id, str) or not firmware_id:
             raise TypeError("XP5 mod install needs a firmware id")
