@@ -110,6 +110,49 @@ fn register(register: ProcessorRegister) -> Register {
     }
 }
 
+fn factory_model(
+    architecture: ProcessorArchitecture,
+    model: ProcessorModel,
+) -> Result<Model, String> {
+    match (architecture, model) {
+        (ProcessorArchitecture::Arm32, ProcessorModel::CortexR5f) => Ok(Model::CortexR5F),
+        (ProcessorArchitecture::Arm32, ProcessorModel::CortexA7) => Ok(Model::CortexA7),
+        (ProcessorArchitecture::Aarch64, ProcessorModel::CortexA53) => Ok(Model::ArmV8A),
+        (ProcessorArchitecture::Aarch64, ProcessorModel::CortexM4) => Ok(Model::CortexM4),
+        _ => Err("processor model does not match its SoC architecture".into()),
+    }
+}
+
+/// The backend a processor of `model` gets when the graph is assembled with `cpu_backend`.
+fn processor_backend(model: ProcessorModel, cpu_backend: RunCpuBackend) -> RunCpuBackend {
+    if supports_dynarmic(model) {
+        cpu_backend
+    } else {
+        RunCpuBackend::Unicorn
+    }
+}
+
+/// Whether the SoC's processors, assembled with `cpu_backend`, can run in fixed
+/// windows on this host: the graph `assemble_with_starts` builds answers
+/// `factory::Graph::supports_parallel_windows` the same way.
+pub fn supports_parallel_windows(
+    selection: &ResolvedSelection,
+    cpu_backend: RunCpuBackend,
+) -> Result<bool, String> {
+    let soc = &selection.soc;
+    let processors = soc
+        .processors
+        .iter()
+        .map(|processor| {
+            Ok((
+                factory_model(soc.architecture.clone(), processor.model)?,
+                processor_backend(processor.model, cpu_backend),
+            ))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    Ok(factory::windows_supported(processors))
+}
+
 fn supports_dynarmic(model: ProcessorModel) -> bool {
     matches!(
         model,
@@ -126,13 +169,7 @@ fn build_processor(
     architecture: ProcessorArchitecture,
     cpu_backend: RunCpuBackend,
 ) -> Result<factory::Processor, String> {
-    let model = match (architecture, processor.model) {
-        (ProcessorArchitecture::Arm32, ProcessorModel::CortexR5f) => Model::CortexR5F,
-        (ProcessorArchitecture::Arm32, ProcessorModel::CortexA7) => Model::CortexA7,
-        (ProcessorArchitecture::Aarch64, ProcessorModel::CortexA53) => Model::ArmV8A,
-        (ProcessorArchitecture::Aarch64, ProcessorModel::CortexM4) => Model::CortexM4,
-        _ => return Err("processor model does not match its SoC architecture".into()),
-    };
+    let model = factory_model(architecture, processor.model)?;
     let rprofile = processor
         .rprofile
         .as_ref()
@@ -167,11 +204,7 @@ fn build_processor(
         .transpose()?;
     Ok(factory::Processor {
         model,
-        cpu_backend: if supports_dynarmic(processor.model) {
-            cpu_backend
-        } else {
-            RunCpuBackend::Unicorn
-        },
+        cpu_backend: processor_backend(processor.model, cpu_backend),
         registers: registers.to_vec(),
         released,
         parked_until_sgi,

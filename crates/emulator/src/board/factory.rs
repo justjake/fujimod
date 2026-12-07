@@ -688,21 +688,27 @@ pub const fn dynarmic_a64_available() -> bool {
     ))
 }
 
+/// Whether processors of these models, each on its backend, can run in fixed
+/// windows on this host.
+pub fn windows_supported(processors: impl IntoIterator<Item = (Model, RunCpuBackend)>) -> bool {
+    cfg!(all(
+        not(target_os = "emscripten"),
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    )) && processors.into_iter().all(|(model, backend)| match model {
+        Model::ArmV8A => true,
+        Model::CortexA7 | Model::CortexM4 => backend == RunCpuBackend::Dynarmic,
+        _ => false,
+    })
+}
+
 impl Graph {
     /// Whether the declared processors can run in fixed windows on this host.
     pub fn supports_parallel_windows(&self) -> bool {
-        cfg!(all(
-            not(target_os = "emscripten"),
-            any(target_arch = "aarch64", target_arch = "x86_64")
-        )) && self
-            .processors
-            .iter()
-            .all(|processor| match processor.model {
-                Model::ArmV8A => true,
-                Model::CortexA7 => processor.cpu_backend == RunCpuBackend::Dynarmic,
-                Model::CortexM4 => processor.cpu_backend == RunCpuBackend::Dynarmic,
-                _ => false,
-            })
+        windows_supported(
+            self.processors
+                .iter()
+                .map(|processor| (processor.model, processor.cpu_backend)),
+        )
     }
 
     /// Whether every A-profile core starts below EL3. The Dynarmic A64

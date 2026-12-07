@@ -15,7 +15,7 @@
 //! a later SMC, HVC or return to EL3 stops the receiving run with an error.
 use super::handover_cache::{Boundary, Entry, HandoverCache};
 use super::{Handover, Startup};
-use fujimod_catalog_configuration::{RunEngine, RunStart};
+use fujimod_catalog_configuration::{RunCpuBackend, RunEngine, RunStart};
 use fujimod_catalog_resolution::ResolvedConfiguration;
 use fujimod_emulator::board::{Board, bus::Mode};
 use fujimod_emulator_cpu::{ExecutionPolicy, Model, Register, arm64::checkpoint::State};
@@ -44,22 +44,11 @@ pub(crate) fn engines(
     configuration: &ResolvedConfiguration,
     mode: Mode,
     policy: ExecutionPolicy,
-) -> Option<Engines> {
-    if !matches!(
-        configuration.start,
-        RunStart::Rom | RunStart::SdCard | RunStart::Setup
-    ) {
-        return None;
-    }
-    let target = configuration
-        .configuration
-        .execution
-        .as_ref()
-        .map_or(RunEngine::Unicorn, |execution| execution.engine);
-    fujimod_emulator_xp5_board::boot::a53_el1_only(target, mode, policy).then_some(Engines {
+) -> Result<Option<Engines>, String> {
+    Ok(needed(configuration, mode, policy)?.then(|| Engines {
         source: RunEngine::Unicorn,
-        target,
-    })
+        target: engine(configuration),
+    }))
 }
 
 /// Whether a run of this configuration in `mode` under `policy` starts above
@@ -69,11 +58,24 @@ pub(crate) fn needed(
     configuration: &ResolvedConfiguration,
     mode: Mode,
     policy: ExecutionPolicy,
-) -> bool {
-    matches!(
+) -> Result<bool, String> {
+    if !matches!(
         configuration.start,
         RunStart::Rom | RunStart::SdCard | RunStart::Setup
-    ) && fujimod_emulator_xp5_board::boot::a53_el1_only(engine(configuration), mode, policy)
+    ) {
+        return Ok(false);
+    }
+    // The receiving board decides from the same processor graph.
+    let supported = fujimod_emulator_board_graph::supports_parallel_windows(
+        &configuration.reference,
+        crate::cpu_backend(configuration),
+    )?;
+    Ok(fujimod_emulator_xp5_board::boot::a53_el1_only(
+        engine(configuration),
+        mode,
+        policy,
+        supported,
+    ))
 }
 
 /// The receiving session and the boundary its run is measured from.
@@ -371,26 +373,30 @@ mod tests {
         configuration
             .override_engine(RunEngine::Hypervisor)
             .unwrap();
-        let interactive = ExecutionPolicy::Interactive;
-        let handover = engines(&configuration, Mode::Strict, interactive).unwrap();
+        let handover = engines(&configuration, Mode::Strict, interactive)
+            .unwrap()
+            .unwrap();
         assert_eq!(handover.source, RunEngine::Unicorn);
         assert_eq!(handover.target, RunEngine::Hypervisor);
-        assert!(engines(&configuration, Mode::Strict, ExecutionPolicy::Exact).is_some());
-        // Unicorn hands over only to Dynarmic A64, which needs strict
-        // interactive windows.
+        assert!(needed(&configuration, Mode::Strict, interactive).unwrap());
+        assert!(needed(&configuration, Mode::Strict, ExecutionPolicy::Exact).unwrap());
+        // On Unicorn only Dynarmic A64 in strict interactive windows takes the
+        // cores; exact and discovery runs never hand over.
         configuration.override_engine(RunEngine::Unicorn).unwrap();
-        let a64 = fujimod_emulator_xp5_board::boot::dynarmic_a64_selected(RunEngine::Unicorn)
-            && std::env::var("FUJIMOD_XP5_PARALLEL_WINDOWS").as_deref() != Ok("0");
-        assert_eq!(
-            engines(&configuration, Mode::Strict, interactive).is_some(),
-            a64
-        );
-        assert!(engines(&configuration, Mode::Strict, ExecutionPolicy::Exact).is_none());
-        assert!(engines(&configuration, Mode::Discovery, interactive).is_none());
+        assert!(!needed(&configuration, Mode::Strict, ExecutionPolicy::Exact).unwrap());
+        assert!(!needed(&configuration, Mode::Discovery, interactive).unwrap());
+        // A companion on Unicorn rules windows out, so the A53 cores stay on
+        // Unicorn and keep their EL3 start.
+        if std::env::var_os("FUJIMOD_XP5_PARALLEL_WINDOWS").is_none() {
+            configuration
+                .override_cpu_backend(RunCpuBackend::Unicorn)
+                .unwrap();
+            assert!(!needed(&configuration, Mode::Strict, interactive).unwrap());
+        }
         // The loader start enters the operating system at EL1 and needs none.
         let mut loader = ResolvedConfiguration::bundled("xh2-533").unwrap();
         loader.override_engine(RunEngine::Hypervisor).unwrap();
         assert_eq!(loader.start, RunStart::Loader);
-        assert!(engines(&loader, Mode::Strict, interactive).is_none());
+        assert!(!needed(&loader, Mode::Strict, interactive).unwrap());
     }
 }
