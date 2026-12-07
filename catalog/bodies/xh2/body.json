@@ -165,16 +165,16 @@
       "spi2",
       "spi8"
     ],
-    "unobserved_interrupt_blocks": [
-      "spi5"
+    "idle_status_blocks": [
+      "input"
     ],
     "frame_end_stop_blocks": [
       "movdc0",
       "movdc1",
       "movdc2"
     ],
-    "idle_status_blocks": [
-      "input"
+    "unobserved_interrupt_blocks": [
+      "spi5"
     ],
     "sd_clock_steps": [
       {
