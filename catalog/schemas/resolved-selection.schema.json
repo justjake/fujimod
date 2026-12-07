@@ -27279,6 +27279,39 @@
       ],
       "type": "object"
     },
+    "ResetDaylightPicture": {
+      "additionalProperties": false,
+      "description": "Declared conversion of a display-referred sRGB photo, lit by daylight, to\nthe camera's per-site light.",
+      "properties": {
+        "basis": {
+          "description": "Declared basis.",
+          "type": "string"
+        },
+        "color_matrix": {
+          "description": "The camera's D65 color matrix, CIE XYZ to camera (R, G, B), row by\nrow, in ten-thousandths (the DNG `ColorMatrix` form).",
+          "items": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "maxItems": 9,
+          "minItems": 9,
+          "type": "array"
+        },
+        "white": {
+          "description": "Light of a white surface's green sites, on the sensor's 16383 scale:\nthe exposure a photo's white is read at.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "basis",
+        "color_matrix",
+        "white"
+      ],
+      "type": "object"
+    },
     "ResetDiagnostic": {
       "additionalProperties": false,
       "description": "Declared diagnostics facts.",
@@ -28187,6 +28220,17 @@
             }
           ],
           "description": "Per-site light of the declared wall in camera space, in the same units\nas `linear_rgb`. A caller's picture declared as camera raw light is\nrelative to it: the zone sums divide by this radiance instead of\n`linear_rgb`, and the white-balance references act as flat gains."
+        },
+        "daylight": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResetDaylightPicture"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How the camera's picture, an ordinary photo lit by daylight, becomes\nthe camera's own light: the camera's color matrix and the light of a\nwhite surface. The converted picture is then relative to\n`camera_raw_radiance`, which it needs."
         },
         "linear_rgb": {
           "description": "14-bit linear light of every pixel at the reference white balance.",
