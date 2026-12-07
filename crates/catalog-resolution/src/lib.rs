@@ -225,6 +225,7 @@ impl ResolvedConfiguration {
         validate_selection(&configuration, inputs.as_ref(), &reference)?;
         let mut applied = BTreeSet::new();
         let mut changed = BTreeSet::new();
+        let mut display_frame_ticks = None;
         configuration.overlays.clear();
         for overlay_id in overlay_ids {
             if !applied.insert(overlay_id.as_str()) {
@@ -359,8 +360,20 @@ impl ResolvedConfiguration {
                     browser_camera.validate()?;
                     configuration.browser_camera = Some(browser_camera);
                 }
+                RunOverlayChange::DisplayTiming { frame_ticks } => {
+                    if display_frame_ticks.replace(frame_ticks).is_some() {
+                        return Err("run overlays change the display period more than once".into());
+                    }
+                }
             }
             configuration.overlays.push(overlay.id);
+        }
+        if let Some(frame_ticks) = display_frame_ticks {
+            let preset = configuration
+                .preset
+                .as_mut()
+                .ok_or("run display timing requires a device preset")?;
+            preset.factory_options.display_frame_ticks = Some(frame_ticks);
         }
         let resolved = Self {
             configuration,

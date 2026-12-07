@@ -3,6 +3,7 @@ import './error-log';
 import { Errored, lazy, Loading } from 'solid-js';
 import { getRequestEvent, type JSX } from '@solidjs/web';
 import { isDevToolsPath } from './dev-tools/routes';
+import { fluidKitRoot } from './docs/sdk-routes';
 import { isManualPath } from './docs/manual-routes';
 import { textPagePath } from './text/routes';
 import { CrashPage, ErrorPage } from './error-pages/ErrorPage';
@@ -16,6 +17,7 @@ const ReleasePersonalNotePreview = import.meta.env.DEV
   ? lazy(() => import('./development/release-personal-note'))
   : undefined;
 const SdkDocs = lazy(() => import('./docs/Page'));
+const FluidKitCompare = lazy(() => import('./docs/FluidKitCompare'));
 const Manual = lazy(() => import('./docs/Manual'));
 const DocsOverview = lazy(() => import('./docs/Overview'));
 const DesignIndex = lazy(() => import('./docs/design/Index'));
@@ -60,7 +62,7 @@ export default function App() {
         ? Recovery
         : path === '/device/' || path === '/device'
           ? Device
-          : path === '/docs/' || path === '/docs'
+          : path === '/docs/' || path === '/docs' || path === fluidKitRoot || path + '/' === fluidKitRoot
             ? DocsOverview
             : path === '/docs/design/' || path === '/docs/design'
               ? DesignIndex
@@ -73,6 +75,8 @@ export default function App() {
                     ? CustomSettingsEditorFeature
                     : path === '/features/playback/' || path === '/features/playback'
                       ? PlaybackFeature
+                      : path.startsWith(fluidKitRoot)
+                        ? FluidKitCompare
                       : path.startsWith('/docs/sdk/')
                         ? SdkDocs
                         : isManualPath(path)

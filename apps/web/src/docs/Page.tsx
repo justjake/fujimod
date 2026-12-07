@@ -2,87 +2,51 @@ import { For, Show } from 'solid-js';
 import { getRequestEvent } from '@solidjs/web';
 import { SiteFrame } from '../ui/SiteFrame';
 import { DocsLayout } from './DocsLayout';
-import { focalComponents, type FocalApiDeclaration, type FocalComponent } from './sdk-data';
+import { componentHref, isFluidKit, focalRoot as sdkRoot } from './sdk-routes';
+import { ComponentReference } from './ComponentReference';
+import { sdkDirectory, sdkHome } from './sdk-directory';
+import { focalComponents } from './sdk-data';
+import { focalGroups } from './focal-groups';
 import FocalUIPreview from './FocalUIPreview';
-import { Markdown, highlightC } from './Markdown';
 import './docs.css';
+
+const coreComponents = focalComponents.filter((entry) => !isFluidKit(entry));
+const groups = focalGroups(coreComponents);
 
 function currentPath(): string {
   return new URL(getRequestEvent()?.request.url ?? window.location.href).pathname;
 }
 
-function slugFromPath(path: string): string | undefined {
-  return /^\/docs\/sdk\/focal\/components\/([^/]+)\/?$/.exec(path)?.[1];
-}
-
-function componentAt(path: string): FocalComponent | undefined {
-  const slug = slugFromPath(path);
-  return slug ? focalComponents.find((component) => component.slug === slug) : undefined;
-}
-
-function declarationSignature(declaration: FocalApiDeclaration): string {
-  return declaration.signature;
-}
-
-const sdkRoot = '/docs/sdk/focal/';
-const chapters = [
-  {
-    title: 'Components',
-    pages: focalComponents.map((component) => ({
-      title: component.title,
-      href: `${sdkRoot}components/${component.slug}/`,
-    })),
-  },
-];
-
-function Members(props: { declaration: FocalApiDeclaration }) {
+function Index() {
   return (
-    <Show when={props.declaration.members.length}>
-      <dl class="sdk-members">
-        <For each={props.declaration.members}>
-          {(member) => (
-            <div class="sdk-member">
-              <dt>
-                <code>{member.name}</code>
-                <Show when={member.type}>
-                  <span class="sdk-member-type">{member.type}</span>
-                </Show>
-              </dt>
-              <dd>
-                <Markdown text={member.comment} inline />
-              </dd>
-            </div>
-          )}
-        </For>
-      </dl>
-    </Show>
-  );
-}
-
-function ComponentPage(props: { component: FocalComponent }) {
-  return (
-    <article class="sdk-component">
-      <header class="sdk-component-header">
-        <h1>{props.component.title}</h1>
-        <p class="sdk-header-name">{props.component.header}</p>
-      </header>
-      <Show when={props.component.summary}>
-        <div class="sdk-summary">
-          <Markdown text={props.component.summary} />
-        </div>
-      </Show>
-      <For each={props.component.previews}>{(preview) => <FocalUIPreview preview={preview} />}</For>
-      <For each={props.component.declarations}>
-        {(declaration) => (
-          <section class="sdk-declaration" id={declaration.name}>
-            <h2>{declaration.name}</h2>
-            <pre>
-              <code>{highlightC(declarationSignature(declaration))}</code>
-            </pre>
-            <Show when={declaration.comment}>
-              <Markdown text={declaration.comment} />
+    <article class="sdk-index">
+      <h1>FocalUI</h1>
+      <nav class="sdk-mobile-nav sdk-jumps" aria-label="SDK groups">
+        <For each={groups}>{(group) => <a href={`${sdkRoot}#${group.id}`}>{group.title}</a>}</For>
+      </nav>
+      <For each={groups}>
+        {(group) => (
+          <section class="sdk-index-group" id={group.id} aria-labelledby={`${group.id}-title`}>
+            <h2 id={`${group.id}-title`}>{group.title}</h2>
+            <Show when={group.description}>
+              <p>{group.description}</p>
             </Show>
-            <Members declaration={declaration} />
+            <Show
+              when={
+                group.components.find((component) => component.slug === group.example)?.previews[0]
+              }
+            >
+              {(preview) => <FocalUIPreview preview={preview()} />}
+            </Show>
+            <ul>
+              <For each={group.components}>
+                {(component) => (
+                  <li>
+                    <a href={componentHref(component)}>{component.title}</a>
+                  </li>
+                )}
+              </For>
+            </ul>
           </section>
         )}
       </For>
@@ -90,43 +54,18 @@ function ComponentPage(props: { component: FocalComponent }) {
   );
 }
 
-function Index() {
-  return (
-    <article class="sdk-index">
-      <h1>FocalUI</h1>
-      <ul>
-        <For each={focalComponents}>
-          {(component) => (
-            <li>
-              <a href={`/docs/sdk/focal/components/${component.slug}/`}>
-                <h2>{component.title}</h2>
-                <Show when={component.summary}>
-                  <p>
-                    <Markdown text={component.summary.split('\n\n')[0]} inline />
-                  </p>
-                </Show>
-              </a>
-            </li>
-          )}
-        </For>
-      </ul>
-    </article>
-  );
-}
-
 export default function Docs() {
   const path = currentPath();
-  const component = componentAt(path);
+  const normalized = path.endsWith('/') ? path : path + '/';
+  const component = coreComponents.find((entry) => componentHref(entry) === normalized);
+  const breadcrumbs = [{ title: 'FocalUI', href: sdkRoot }];
+  const group = component && groups.find((group) => group.components.includes(component));
+  if (group) breadcrumbs.push({ title: group.title, href: sdkRoot + '#' + group.id });
   return (
     <SiteFrame class="sdk-docs">
-      <DocsLayout
-        title="FocalUI"
-        home={{ title: 'FocalUI', href: sdkRoot }}
-        chapters={chapters}
-        path={path}
-      >
+      <DocsLayout home={sdkHome} sections={sdkDirectory} path={path}>
         <Show when={component} fallback={<Index />}>
-          {(found) => <ComponentPage component={found()} />}
+          {(found) => <ComponentReference component={found()} breadcrumbs={breadcrumbs} />}
         </Show>
       </DocsLayout>
     </SiteFrame>
