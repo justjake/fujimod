@@ -21,6 +21,14 @@ impl Boot for CatalogBoot {
         if !inputs.flash_seeds.is_empty() && !matches!(resolved.inputs, Some(RunInputs::Xp5(_))) {
             return Err("flash seeds require an XP5 run configuration".into());
         }
+        let execution_policy = inputs
+            .execution_policy
+            .as_deref()
+            .map(fujimod_emulator_cpu::ExecutionPolicy::parse)
+            .transpose()?;
+        if execution_policy.is_some() && !matches!(resolved.inputs, Some(RunInputs::Xp5(_))) {
+            return Err("an opening execution policy requires an XP5 run configuration".into());
+        }
         if let Some(engine) = &inputs.engine {
             resolved.override_engine(
                 engine
@@ -131,7 +139,7 @@ impl Boot for CatalogBoot {
                     output: None,
                     mode,
                     quantum: inputs.quantum,
-                    execution_policy: Default::default(),
+                    execution_policy: execution_policy.unwrap_or_default(),
                     camera_settings: inputs.camera_settings,
                     flash_seeds: inputs.flash_seeds,
                     handover: None,

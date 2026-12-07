@@ -241,6 +241,7 @@ def test_board_from_inputs_forwards_overlay_ids_and_flash_seeds(
         update="update.dat",
         boot_rom="boot.rom",
         flash_seeds=((0x4000, "seed.dat"),),
+        execution_policy="interactive",
         cpu_backend=cpu_backend,
     )
     assert calls == [
@@ -264,6 +265,7 @@ def test_board_from_inputs_forwards_overlay_ids_and_flash_seeds(
             "capability_reply": None,
             "camera_settings": {},
             "flash_seeds": [(0x4000, "seed.dat")],
+            "execution_policy": "interactive",
             "engine": None,
             "cpu_backend": cpu_backend,
             "manifest": None,

@@ -38,6 +38,9 @@ pub struct Inputs {
     /// Named camera settings of the user profile an XP5 loader start boots with.
     pub camera_settings: std::collections::BTreeMap<String, String>,
     pub flash_seeds: Vec<(u64, PathBuf)>,
+    /// The CPU execution policy an XP5 board opens with (`exact` or
+    /// `interactive`); it decides the scheduler windows and engine handover.
+    pub execution_policy: Option<String>,
 }
 
 /// A native catalog session with its processor-specific physical input handle.
