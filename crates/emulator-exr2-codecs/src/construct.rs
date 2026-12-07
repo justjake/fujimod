@@ -10,6 +10,7 @@ pub fn register(constructors: &mut Constructors) {
     constructors.add("lz", lz);
     constructors.add("jpeg-encoder", jpeg_encoder);
     constructors.add("jpeg-decoder", jpeg_decoder);
+    constructors.add("exr-pro-jpeg", exr_pro_jpeg);
 }
 
 fn lz(builder: Builder<'_>, model: Model) -> Result<Built, String> {
@@ -67,4 +68,22 @@ fn jpeg_decoder(_builder: Builder<'_>, model: Model) -> Result<Built, String> {
         let options: crate::jpeg::decoder::Options = decode(options)?;
         Box::new(jpeg::Decoder::new(options, route(irq)?)?)
     }))
+}
+
+fn exr_pro_jpeg(builder: Builder<'_>, model: Model) -> Result<Built, String> {
+    let Builder { windows, .. } = builder;
+    let Model::ExrProJpeg { options } = model else {
+        return Err("constructor called for another model kind".into());
+    };
+    let options: crate::jpeg::exr_pro::Options = decode(options)?;
+    let mut pages: Vec<_> = windows.iter().map(|w| (w.base, w.size)).collect();
+    pages.sort();
+    let mut expected = vec![(options.codec_base, 0x1000), (options.dma_base, 0x1000)];
+    expected.sort();
+    if pages != expected {
+        return Err("EXR Pro JPEG requires exactly its codec and DMA pages".into());
+    }
+    route(options.codec_irq)?;
+    route(options.dma_irq)?;
+    Ok(Built::Device(Box::new(jpeg::ExrProJpeg::new(options)?)))
 }

@@ -3,7 +3,7 @@
 //! Quantizer rounding is measured for q=1..3; other uploaded nonzero byte
 //! quantizers use the same declared arithmetic. No system image library;
 //! decoding uses the pure Rust zune-jpeg.
-mod tables;
+pub mod tables;
 use fujimod_perf::{DeviceWorkCounter, add_work};
 use tables::*;
 
