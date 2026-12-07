@@ -108,6 +108,23 @@ pub fn request(camera: &CameraDescription, base: &Path) -> Result<Request, Strin
         audio_input_profile: camera.audio_input_profile.clone(),
         raw_readback_ticks: camera.raw_readback_ticks,
         image_work_data_ticks: camera.image_work_data_ticks,
+        data_cache_checked: camera
+            .data_cache_checked
+            .iter()
+            .map(|range| {
+                range
+                    .address
+                    .checked_add(range.size)
+                    .filter(|_| range.size > 0)
+                    .map(|end| (range.address, end))
+                    .ok_or_else(|| {
+                        format!(
+                            "data_cache_checked range {:#x}+{:#x} is empty or overflows",
+                            range.address, range.size
+                        )
+                    })
+            })
+            .collect::<Result<_, _>>()?,
         settings: camera.settings.clone(),
         clock_seconds_2000: camera.date.as_deref().map(clock_seconds).transpose()?,
         scene: camera.scene.as_deref().map(path),
@@ -301,6 +318,41 @@ mod tests {
             request(&none, base).unwrap().firmware,
             FirmwareChoice::Empty
         );
+    }
+
+    #[test]
+    fn data_cache_ranges_become_physical_begin_end_pairs() {
+        let described = |ranges: serde_json::Value| -> Result<Request, String> {
+            let camera: CameraDescription = serde_json::from_value(
+                serde_json::json!({"body": "x70", "data_cache_checked": ranges}),
+            )
+            .unwrap();
+            request(&camera, Path::new("."))
+        };
+        let none: CameraDescription =
+            serde_json::from_value(serde_json::json!({"body": "x70"})).unwrap();
+        assert!(
+            request(&none, Path::new("."))
+                .unwrap()
+                .data_cache_checked
+                .is_empty()
+        );
+        let built = described(serde_json::json!([
+            {"address": 0x39_0000, "size": 0x27_0000},
+            {"address": 0x1f4_0000, "size": 0xc_0000},
+        ]))
+        .unwrap();
+        assert_eq!(
+            built.data_cache_checked,
+            vec![(0x39_0000, 0x60_0000), (0x1f4_0000, 0x200_0000)]
+        );
+        for bad in [
+            serde_json::json!([{"address": 16, "size": 0}]),
+            serde_json::json!([{"address": u64::MAX, "size": 2}]),
+        ] {
+            let error = described(bad).err().unwrap();
+            assert!(error.contains("empty or overflows"), "{error}");
+        }
     }
 
     #[test]

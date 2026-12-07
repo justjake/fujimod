@@ -241,6 +241,67 @@ fn decoder_selection(
     Ok(fujimod_emulator::board::decoder::Choice { processors, dma })
 }
 
+/// Sort `ranges` and merge those that overlap or touch, dropping empty ones.
+///
+/// A firmware target may declare one region twice or list adjacent regions;
+/// the data-cache model wants disjoint `[begin, end)` ranges.
+pub fn merge_ranges(ranges: &[(u64, u64)]) -> Vec<(u64, u64)> {
+    let mut sorted: Vec<(u64, u64)> = ranges.iter().copied().filter(|r| r.0 < r.1).collect();
+    sorted.sort_unstable();
+    let mut merged: Vec<(u64, u64)> = Vec::with_capacity(sorted.len());
+    for (begin, end) in sorted {
+        match merged.last_mut() {
+            Some(last) if begin <= last.1 => last.1 = last.1.max(end),
+            _ => merged.push((begin, end)),
+        }
+    }
+    merged
+}
+
+/// Make every processor's data-cache model follow `ranges`, physical
+/// `[begin, end)` byte ranges, so a stale or dirty line exposed through the
+/// uncached alias of that memory is refused instead of passing silently.
+///
+/// The caches are built with an empty checked list, which checks nothing:
+/// following every load and store to RAM costs a slow-path callback each, so a
+/// run names the memory it wants checked. An empty `ranges` leaves the graph as
+/// it is. A graph whose processors have no data-cache model is refused, so a
+/// requested check can never silently be a no-op. The check needs the Unicorn
+/// backend; Dynarmic cannot model it and the board build says so.
+pub fn check_data_cache(graph: &mut factory::Graph, ranges: &[(u64, u64)]) -> Result<(), String> {
+    if ranges.is_empty() {
+        return Ok(());
+    }
+    if let Some(&(begin, end)) = ranges
+        .iter()
+        .find(|&&(begin, end)| begin >= end || end > 1 << 32)
+    {
+        return Err(format!(
+            "invalid checked data-cache range {begin:#x}..{end:#x}"
+        ));
+    }
+    let merged = merge_ranges(ranges);
+    let mut checked = 0;
+    for processor in &mut graph.processors {
+        if let Some(cache) = processor
+            .rprofile
+            .as_mut()
+            .and_then(|rprofile| rprofile.data_cache.as_mut())
+        {
+            cache.checked = merged.clone();
+            checked += 1;
+        }
+    }
+    if checked == 0 {
+        return Err(
+            "a data-cache check was requested, but no processor of this board has a \
+                    data-cache model"
+                .into(),
+        );
+    }
+    Ok(())
+}
+
 /// Construct and validate the processor/address graph for one resolved body.
 pub fn assemble(
     selection: &ResolvedSelection,
@@ -605,6 +666,23 @@ pub fn value(
                     },
                 })
             });
+            let mut rprofile = rprofile;
+            // The checked ranges are run input, not catalog data: a board
+            // rebuilt from this value must keep following them.
+            if let Some(cache) = processor
+                .rprofile
+                .as_ref()
+                .and_then(|state| state.data_cache.as_ref())
+                .filter(|cache| !cache.checked.is_empty())
+                && let Some(profile) = rprofile.as_mut()
+            {
+                profile["data_cache"] = json!({
+                    "line_bytes": cache.line_bytes,
+                    "sets": cache.sets,
+                    "ways": cache.ways,
+                    "checked": cache.checked,
+                });
+            }
             let mut value = json!({
                 "model": processor_model(processor.model),
                 "released": processor.released,
@@ -765,6 +843,107 @@ mod tests {
             aprofile: None,
             evidence: vec![],
         }
+    }
+
+    #[test]
+    fn ranges_are_sorted_merged_and_emptied_of_nothing() {
+        assert_eq!(merge_ranges(&[]), vec![]);
+        // One region declared twice, adjacent regions and a contained one.
+        assert_eq!(
+            merge_ranges(&[
+                (0x200, 0x300),
+                (0x100, 0x200),
+                (0x100, 0x200),
+                (0x120, 0x180),
+                (0x400, 0x400),
+                (0x500, 0x600),
+            ]),
+            vec![(0x100, 0x300), (0x500, 0x600)]
+        );
+    }
+
+    fn x70_graph() -> factory::Graph {
+        let selection = fujimod_catalog::ReferenceCatalog::bundled()
+            .unwrap()
+            .resolve("x70", "x70-110")
+            .unwrap();
+        assemble(
+            &selection,
+            selection.body.dram_bytes.unwrap(),
+            RunInstructionRate {
+                numerator: 24,
+                denominator: 1,
+            },
+            None,
+            RunCpuBackend::Unicorn,
+        )
+        .unwrap()
+    }
+
+    fn checked(graph: &factory::Graph) -> Vec<Vec<(u64, u64)>> {
+        graph
+            .processors
+            .iter()
+            .map(|processor| {
+                processor
+                    .rprofile
+                    .as_ref()
+                    .and_then(|rprofile| rprofile.data_cache.as_ref())
+                    .map(|cache| cache.checked.clone())
+                    .unwrap()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_catalog_graph_checks_nothing_until_asked() {
+        let mut graph = x70_graph();
+        assert_eq!(checked(&graph), vec![vec![], vec![]]);
+        check_data_cache(&mut graph, &[]).unwrap();
+        assert_eq!(checked(&graph), vec![vec![], vec![]]);
+    }
+
+    #[test]
+    fn every_core_follows_the_merged_ranges() {
+        let mut graph = x70_graph();
+        // The X-E2 targets declare a region twice; the spill regions touch no one.
+        check_data_cache(
+            &mut graph,
+            &[
+                (0x1f4_0000, 0x1f4_0000 + 0xc_0000),
+                (0x39_0000, 0x39_0000 + 0x27_0000),
+                (0x39_0000, 0x39_0000 + 0x27_0000),
+            ],
+        )
+        .unwrap();
+        let expected = vec![(0x39_0000, 0x60_0000), (0x1f4_0000, 0x200_0000)];
+        assert_eq!(checked(&graph), vec![expected.clone(), expected]);
+    }
+
+    #[test]
+    fn invalid_ranges_are_refused_and_change_nothing() {
+        for bad in [(0x100, 0x100), (0x200, 0x100), (0, (1 << 32) + 1)] {
+            let mut graph = x70_graph();
+            let error = check_data_cache(&mut graph, &[(0x10, 0x20), bad]).unwrap_err();
+            assert!(
+                error.contains("invalid checked data-cache range"),
+                "{error}"
+            );
+            assert_eq!(checked(&graph), vec![vec![], vec![]]);
+        }
+    }
+
+    #[test]
+    fn a_board_without_a_data_cache_model_refuses_the_check() {
+        let mut graph = x70_graph();
+        for processor in &mut graph.processors {
+            processor.rprofile = None;
+        }
+        let error = check_data_cache(&mut graph, &[(0x10, 0x20)]).unwrap_err();
+        assert!(
+            error.contains("no processor of this board has a data-cache model"),
+            "{error}"
+        );
     }
 
     #[test]
