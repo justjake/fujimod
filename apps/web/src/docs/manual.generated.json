@@ -4069,7 +4069,7 @@
               "MATTE"
             ]
           ],
-          "summary": "Add a solid border around saved JPEG photographs.",
+          "summary": "Add a solid border around saved JPEG photographs. By default, each custom setting saves its own MATTE values. Recalling an older custom setting leaves the current MATTE values in place.",
           "options": [],
           "credits": {
             "premiere": false,
