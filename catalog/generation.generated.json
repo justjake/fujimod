@@ -6767,8 +6767,20 @@
           "status": "unavailable",
           "errors": [
             {
-              "locator": "inputs",
-              "reason": "firmware image not available"
+              "locator": "service_entry",
+              "reason": "ui_dispatch_events_from_mode_flags: 0 verified results from 1 candidates (No unique physical-key/JIGBOOT/S2 branch chain)"
+            },
+            {
+              "locator": "service_exit.jig_deinit_link",
+              "reason": "Defaults completion/action slot verified; full UI/SYS deinit routing is not yet located"
+            },
+            {
+              "locator": "ff80_limits",
+              "reason": "static value differs from the emulator-confirmed value"
+            },
+            {
+              "locator": "framebuffer",
+              "reason": "Runtime scanout is required; static inspection cannot confirm a live framebuffer"
             }
           ]
         },
