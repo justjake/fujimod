@@ -53,5 +53,15 @@
       "label": "2",
       "basis": "GFX100 II specifications: a CFexpress Type B slot (1) and an SD card slot (2, UHS-II)."
     }
+  ],
+  "parts": [
+    "gfx100ii-serial-nor"
+  ],
+  "wiring": [
+    {
+      "source_id": "flash",
+      "target_id": "gfx100ii-serial-nor",
+      "signal": "storage"
+    }
   ]
 }
