@@ -330,8 +330,9 @@ every other failure without an armed fallback halts with the cores held and the 
 restore that does not verify (`-106`) halts with the gate still in place. The loader records the status of the fallback and
 the CRCs it measured in the last words of its binding.
 
-`sd-boot-v1-startup` and `sd-boot-v1-ram-startup` accept `--ram-overlay FILE` (XP5), a JSON
-description of bytes to add to the RAM image before it is packaged, so the loader's length and
+`sd-boot-v1-startup` accepts `--ram-overlay FILE` for EXR, EXR Pro and XP5. The XP5-only
+`sd-boot-v1-ram-startup` also accepts it. The JSON overlay describes bytes to add to the RAM
+image before it is packaged, so the loader's length and
 CRC checks cover them (`Recipe::build_startup_with_overlay` and `image::Overlay` are the library
 forms). It lists `regions` (`name`, `address`, `size`, `file`, `sha256`; each file is a basename in
 the description's directory) and `edits` (`address`, `old`, `new`, `what`). A region must lie in
