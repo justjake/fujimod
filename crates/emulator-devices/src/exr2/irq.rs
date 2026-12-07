@@ -715,8 +715,11 @@ impl Device for InterruptController {
                 if self.edge_latch == EdgeLatch::Enabled {
                     edges &= self.state.enabled[group];
                 }
-                self.state.pending[group] |=
-                    edges | self.inputs.0.levels[group].load(Ordering::Relaxed) & !edge_lines;
+                let levels = self.inputs.0.levels[group].load(Ordering::Relaxed);
+                // A level line is pending only while its input is high: one
+                // that falls before it is taken no longer requests.
+                self.state.pending[group] &= !(falls & !levels & !edge_lines);
+                self.state.pending[group] |= edges | levels & !edge_lines;
             }
             self.publish(cx);
         }
@@ -1034,5 +1037,26 @@ mod edge_latch_tests {
         assert_eq!(pending(&mut d, &mut host), 0);
         inputs.level(42, false).unwrap();
         assert_eq!(pending(&mut d, &mut host), 1 << 10);
+    }
+
+    #[test]
+    fn a_level_line_that_falls_before_it_is_taken_stops_requesting() {
+        // The X-E2S lens transfer enables DMA completion line 94 (cleared)
+        // while the previous transfer's completion is still high, then resets
+        // the channel. Another input changing in between must not leave 94
+        // pending once its level falls.
+        let (mut d, inputs) = controller(EdgeLatch::Always);
+        let mut host = TestHost::new();
+        inputs.level(42, true).unwrap();
+        assert_eq!(pending(&mut d, &mut host), 1 << 10);
+        assert!(d.write_register(0xe4, 1 << 10).is_ok());
+        inputs.pulse(43).unwrap();
+        assert_eq!(pending(&mut d, &mut host), 3 << 10);
+        inputs.level(42, false).unwrap();
+        assert_eq!(pending(&mut d, &mut host), 1 << 11);
+        // A software request for a level line stays until it is cleared.
+        assert!(d.write_register(0xc4, 1 << 10).is_ok());
+        inputs.pulse(43).unwrap();
+        assert_eq!(pending(&mut d, &mut host), 3 << 10);
     }
 }
