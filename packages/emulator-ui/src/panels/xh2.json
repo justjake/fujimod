@@ -33,27 +33,21 @@
           "id": "iso_button",
           "variant": "key",
           "className": "a-iso",
-          "face": [
-            "ISO"
-          ]
+          "face": ["ISO"]
         },
         {
           "kind": "control",
           "id": "wb_button",
           "variant": "key",
           "className": "a-wb",
-          "face": [
-            "WB"
-          ]
+          "face": ["WB"]
         },
         {
           "kind": "control",
           "id": "fn1_button",
           "variant": "key",
           "className": "a-fn1",
-          "face": [
-            "Fn1"
-          ]
+          "face": ["Fn1"]
         },
         {
           "kind": "control",
@@ -92,9 +86,7 @@
           "id": "drive_delete_button",
           "variant": "key",
           "className": "a-drive",
-          "face": [
-            "DRIVE"
-          ]
+          "face": ["DRIVE"]
         },
         {
           "kind": "control",
@@ -108,28 +100,21 @@
           "id": "view_mode_button",
           "variant": "key",
           "className": "a-view",
-          "face": [
-            "VIEW",
-            "MODE"
-          ]
+          "face": ["VIEW", "MODE"]
         },
         {
           "kind": "control",
           "id": "secondary_monitor_backlight_button",
           "variant": "key",
           "className": "a-light",
-          "face": [
-            "LIGHT"
-          ]
+          "face": ["LIGHT"]
         },
         {
           "kind": "control",
           "id": "afon_button",
           "variant": "key",
           "className": "a-afon",
-          "face": [
-            "AF-ON"
-          ]
+          "face": ["AF-ON"]
         },
         {
           "kind": "command",
@@ -157,26 +142,19 @@
           "id": "ael_button",
           "variant": "key",
           "className": "a-ael",
-          "face": [
-            "AEL"
-          ]
+          "face": ["AEL"]
         },
         {
           "kind": "control",
           "id": "q_button",
           "variant": "key",
           "className": "a-q",
-          "face": [
-            "Q"
-          ]
+          "face": ["Q"]
         },
         {
           "kind": "dpad",
           "className": "a-pad",
-          "face": [
-            "MENU",
-            "OK"
-          ],
+          "face": ["MENU", "OK"],
           "bindings": {
             "up": "selector_up_button",
             "down": "selector_down_button",
@@ -191,10 +169,7 @@
           "id": "disp_back_button",
           "variant": "key",
           "className": "a-disp",
-          "face": [
-            "DISP",
-            "BACK"
-          ]
+          "face": ["DISP", "BACK"]
         }
       ]
     },
@@ -210,18 +185,14 @@
           "id": "fn2_button",
           "variant": "key",
           "className": "a-fn2",
-          "face": [
-            "Fn2"
-          ]
+          "face": ["Fn2"]
         },
         {
           "kind": "control",
           "id": "fn3_button",
           "variant": "key",
           "className": "a-fn3",
-          "face": [
-            "Fn3"
-          ]
+          "face": ["Fn3"]
         },
         {
           "kind": "control",
@@ -235,9 +206,7 @@
           "id": "bluetooth_button",
           "variant": "key",
           "className": "a-bt",
-          "face": [
-            "BT"
-          ]
+          "face": ["BT"]
         }
       ]
     }

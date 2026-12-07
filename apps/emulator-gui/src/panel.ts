@@ -8,7 +8,7 @@ import {
 import { defaultLayout } from '@fujimod/emulator-ui/ui/default-layout';
 import { bodyPanel } from '@fujimod/emulator-ui/panels';
 
-/** A camera screen the window does not stream, shown as a tile under the LCD. */
+/** A secondary screen shown as a tile under the rear LCD. */
 export interface OtherScreen {
   name: string;
   status: string;
@@ -42,7 +42,11 @@ const OTHER_SCREENS: Record<string, OtherScreen[]> = {
 /** The body's other screens (for `xh2`, also `x-h2`, `xh2-520`). */
 export function otherScreens(body: string): OtherScreen[] {
   const key = body.toLowerCase().replace(/[^a-z0-9]/g, '');
-  return OTHER_SCREENS[key] ?? Object.entries(OTHER_SCREENS).find(([id]) => key.startsWith(id))?.[1] ?? [];
+  return (
+    OTHER_SCREENS[key] ??
+    Object.entries(OTHER_SCREENS).find(([id]) => key.startsWith(id))?.[1] ??
+    []
+  );
 }
 
 /**
@@ -56,7 +60,7 @@ export function nativePanel(
   inputs: ControlInput[],
   controls: PhysicalControls,
 ): DevicePanel {
-  const device = bodyPanel(body) ?? bodyPanel(controls.body_id);
+  const device = bodyPanel(body);
   if (
     device?.schema === DEVICE_PANEL_SCHEMA &&
     (device.body === 'xh2' || unknownDevicePanelInputIds(device, inputs).length === 0)

@@ -103,6 +103,8 @@ fn shared_boot_summary(
 pub struct Run {
     pub configuration: ResolvedConfiguration,
     pub load_snapshot: Option<PathBuf>,
+    /// Reuse the checkpoint at the end of the EL3 stages when configured.
+    pub handover_cache: Option<super::HandoverCache>,
     pub save_snapshot: Option<PathBuf>,
     /// The original update file.
     pub update: crate::FirmwareFile,
@@ -173,6 +175,7 @@ impl Run {
         Self {
             configuration,
             load_snapshot: None,
+            handover_cache: None,
             save_snapshot: None,
             update: update.into(),
             manifest: None,
@@ -291,6 +294,7 @@ impl RunHost {
         let Run {
             mut configuration,
             load_snapshot,
+            handover_cache,
             save_snapshot,
             update,
             manifest,
@@ -432,8 +436,15 @@ impl RunHost {
             configuration.override_cpu_backend(snapshot.cpu_backend()?)?;
         }
         // A Hypervisor start that enters at EL3 runs those stages on Unicorn first.
-        let (camera, origin) = if snapshot.is_none() && super::handover::needed(&configuration) {
-            let handed = super::handover::open(&configuration, request, wall_seconds)?;
+        let engines = super::handover::engines(&configuration).filter(|_| snapshot.is_none());
+        let (camera, origin) = if let Some(engines) = engines {
+            let handed = super::handover::open(
+                &configuration,
+                request,
+                engines,
+                wall_seconds,
+                handover_cache.as_ref(),
+            )?;
             (handed.camera, Some((handed.origin, handed.deadline)))
         } else {
             (

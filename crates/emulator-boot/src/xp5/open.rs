@@ -1450,8 +1450,10 @@ pub(crate) fn open_from(
         aprofile,
         images,
         scene,
-        windows_as: (handover == Some(super::Handover::Source))
-            .then_some(fujimod_catalog_configuration::RunEngine::Hypervisor),
+        windows_as: match handover {
+            Some(super::Handover::Source(engine)) => Some(engine),
+            _ => None,
+        },
     })?;
     session.board.set_report_tick_rate(ticks_per_second);
     if let Some((options, names)) = panel {
