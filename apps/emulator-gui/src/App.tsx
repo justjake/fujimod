@@ -11,7 +11,7 @@ import { nativePanel } from './panel';
 import { RemoteEngine } from '@fujimod/emulator-ui/engine/remote';
 import { ViewportControls } from '@fujimod/emulator-ui/ViewportControls';
 import type { NativeCamera, NativeCatalog, NativeSessionState } from './native';
-import type { BootChoice, LauncherCamera, LaunchRequest } from './launch';
+import type { BootChoice, LauncherCamera, LauncherSetup, LaunchRequest } from './launch';
 import { desktopBridge } from './desktop';
 import '@fujimod/emulator-ui/viewport-controls.css';
 import './app.css';
@@ -20,6 +20,7 @@ export default function App() {
   const bridge = desktopBridge();
   const [state, setState] = createSignal(sessionState(), { equals: false });
   const [cameras, setCameras] = createSignal<LauncherCamera[]>([]);
+  const [setups, setSetups] = createSignal<LauncherSetup[]>([]);
   const [firmware, setFirmware] = createSignal('');
   const [boot, setBoot] = createSignal<BootChoice>('stock');
   const [sdCard, setSdCard] = createSignal('');
@@ -158,6 +159,19 @@ export default function App() {
     }
   }
 
+  async function openSetup(path: string | undefined) {
+    if (!bridge || !path || busy()) return;
+    setBusy(true);
+    setLauncherError('');
+    try {
+      await startCamera(await bridge.openSetup(path));
+    } catch (error) {
+      setLauncherError(shownError(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function openCamera(request: LaunchRequest) {
     if (!bridge || busy()) return;
     setBusy(true);
@@ -188,6 +202,10 @@ export default function App() {
         setCameras(rows);
         setFirmware(rows[0]?.firmware ?? '');
       })
+      .catch((error) => setLauncherError(shownError(error)));
+    void bridge
+      .launcherSetups()
+      .then(setSetups)
       .catch((error) => setLauncherError(shownError(error)));
     void bridge.connection().then(async (endpoint) => {
       if (!endpoint) return;
@@ -350,6 +368,30 @@ export default function App() {
               >
                 {busy() ? 'Opening…' : 'Open camera'}
               </button>
+              <section class="setups" aria-labelledby="setups-title">
+                <h3 id="setups-title">Setups</h3>
+                <For each={setups()}>
+                  {(setup) => (
+                    <button
+                      type="button"
+                      class="setup"
+                      disabled={busy()}
+                      title={setup.path}
+                      onClick={() => void openSetup(setup.path)}
+                    >
+                      <strong>{setup.name}</strong>
+                      <span>{setup.body}</span>
+                    </button>
+                  )}
+                </For>
+                <button
+                  type="button"
+                  disabled={busy()}
+                  onClick={() => void bridge!.chooseSetup().then((path) => openSetup(path))}
+                >
+                  Open setup…
+                </button>
+              </section>
               <Show when={launcherError()}>
                 <p class="error" role="alert">
                   {launcherError()}

@@ -5,7 +5,7 @@ use fujimod_emulator_boot::xp5::RunHost;
 use fujimod_emulator_cpu::ExecutionPolicy;
 use serde::{Deserialize, Serialize};
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -340,15 +340,6 @@ fn open_with_builder(request: OpenCameraRequest) -> Result<(LaunchedCamera, Runn
                 .map_err(|error| error.to_string())
         })
         .transpose()?;
-    let body = resolved.reference.body.id.clone();
-    let model = body.to_uppercase();
-    let configuration = resolved.configuration.id.clone();
-    let firmware = resolved.reference.firmware.id.clone();
-    let engine = resolved
-        .configuration
-        .execution
-        .map(|execution| execution.engine);
-    let selection = resolved.reference.clone();
     camera_request.cards.sd_card = sd_card;
     if resolved.configuration.cpu_backend() != RunCpuBackend::Dynarmic {
         camera_request.policy = ExecutionPolicy::Interactive;
@@ -363,28 +354,178 @@ fn open_with_builder(request: OpenCameraRequest) -> Result<(LaunchedCamera, Runn
         preset,
     };
     let state = StateDir::from_env();
+    serve_on_session_thread(move || {
+        camera::open(&library, &state, camera_request).map_err(|error| error.to_string())
+    })
+}
+
+/// A camera setup the launcher lists: a camera description in the firmware
+/// library's `setups` directory.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LauncherSetup {
+    /// The description file.
+    path: String,
+    /// The file's name without `.json`.
+    name: String,
+    /// The catalog body it opens.
+    body: String,
+}
+
+/// The firmware library's directory of camera setups.
+const SETUPS_DIRECTORY: &str = "setups";
+
+/// Camera setups in `directory`: every `.json` file that is a camera
+/// description, by name. A missing directory lists none; a file that is not a
+/// description is left out and logged.
+fn setup_rows(directory: &Path) -> Vec<LauncherSetup> {
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return Vec::new();
+    };
+    let mut rows: Vec<LauncherSetup> = entries
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "json")
+        })
+        .filter_map(|path| match read_setup(&path) {
+            Ok(description) => Some(LauncherSetup {
+                name: path
+                    .file_stem()
+                    .map(|stem| stem.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
+                path: path.display().to_string(),
+                body: description.body,
+            }),
+            Err(error) => {
+                log_session(format!("setup skipped: {error}"));
+                None
+            }
+        })
+        .collect();
+    rows.sort_by(|a, b| a.name.cmp(&b.name));
+    rows
+}
+
+/// Read a camera setup file.
+fn read_setup(path: &Path) -> Result<camera::CameraDescription, String> {
+    let text =
+        std::fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    fujimod_catalog_configuration::parse_json(&text, &path.display().to_string())
+}
+
+#[tauri::command]
+fn launcher_setups() -> Result<Vec<LauncherSetup>, String> {
+    let library = Library::from_env().map_err(|error| error.to_string())?;
+    Ok(setup_rows(&library.path().join(SETUPS_DIRECTORY)))
+}
+
+#[tauri::command]
+async fn choose_setup() -> Option<String> {
+    rfd::AsyncFileDialog::new()
+        .add_filter("Camera setup", &["json"])
+        .pick_file()
+        .await
+        .map(|file| file.path().display().to_string())
+}
+
+/// Open the camera a setup file describes, restoring its snapshot when it
+/// names one, and serve it live.
+fn open_from_setup(path: &Path) -> Result<(LaunchedCamera, Running), String> {
+    let description = read_setup(path)?;
+    let base = path.parent().map(Path::to_path_buf).unwrap_or_default();
+    let library = Library::from_env().map_err(|error| error.to_string())?;
+    let mut request = camera::Request::from_description(&description, &base)
+        .map_err(|error| error.to_string())?;
+    if description.execution_policy.is_none()
+        && camera::plan(&library, &request.camera)
+            .map_err(|error| error.to_string())?
+            .resolved
+            .configuration
+            .cpu_backend()
+            != RunCpuBackend::Dynarmic
+    {
+        request.camera.policy = ExecutionPolicy::Interactive;
+    }
+    let snapshot = description
+        .snapshot
+        .as_deref()
+        .map(|snapshot| fujimod_emulator_camera::description::resolve(&base, snapshot));
+    let state = StateDir::from_env();
+    serve_on_session_thread(move || match snapshot {
+        // As the camera MCP server restores one: the snapshot names its own
+        // CPU backend and execution policy, and replaces the booted state.
+        Some(snapshot) => {
+            let snapshot = fujimod_emulator_boot::SnapshotFile::read(&snapshot)?;
+            request.camera.cpu_backend = Some(snapshot.cpu_backend()?);
+            request.camera.policy = snapshot.execution_policy()?;
+            let mut opened = camera::open_unbooted(&library, &state, request)
+                .map_err(|error| error.to_string())?;
+            snapshot.restore(&mut opened.camera.camera.session)?;
+            Ok(opened)
+        }
+        None => camera::open(&library, &state, request).map_err(|error| error.to_string()),
+    })
+}
+
+#[tauri::command]
+async fn open_setup(
+    path: String,
+    state: tauri::State<'_, AppState>,
+) -> Result<LaunchedCamera, String> {
+    let (launched, running) = open_from_setup(Path::new(&path))?;
+    let previous = state
+        .running
+        .lock()
+        .map_err(|_| "emulator state is poisoned".to_owned())?
+        .replace(running);
+    drop(previous);
+    Ok(launched)
+}
+
+/// Open a camera on its own session thread and serve it live until the app
+/// stops it. Returns once the camera has opened, or with the reason it did
+/// not.
+fn serve_on_session_thread(
+    open: impl FnOnce() -> Result<camera::Opened, String> + Send + 'static,
+) -> Result<(LaunchedCamera, Running), String> {
     let room = fujimod_emulator_gui::Room::loopback()?;
     let endpoint = room.endpoint().url.clone();
     let stop = Arc::new(AtomicBool::new(false));
     let thread_stop = stop.clone();
-    let (report, received) = std::sync::mpsc::channel::<Result<(), String>>();
+    let (report, received) = std::sync::mpsc::channel::<Result<LaunchedCamera, String>>();
+    let thread_endpoint = endpoint.clone();
     let thread = thread::Builder::new()
         .name("fujimod-emulator-session".into())
         .spawn(move || {
-            log_session(format!("session: opening camera engine={:?}", engine));
-            let opened = match camera::open(&library, &state, camera_request) {
-                Ok(opened) => {
-                    let _ = report.send(Ok(()));
-                    opened
-                }
+            log_session("session: opening camera");
+            let opened = match open() {
+                Ok(opened) => opened,
                 Err(error) => {
                     log_session(format!("session: {error}"));
-                    let error = error.to_string();
                     let _ = report.send(Err(error.clone()));
                     return Err(error);
                 }
             };
-            log_session(format!("session: camera opened cached={}", opened.cached));
+            let resolved = &opened.resolved;
+            let body = resolved.reference.body.id.clone();
+            let _ = report.send(Ok(LaunchedCamera {
+                id: thread_endpoint.clone(),
+                configuration: resolved.configuration.id.clone(),
+                model: body.to_uppercase(),
+                body,
+                firmware: resolved.reference.firmware.id.clone(),
+                endpoint: thread_endpoint,
+            }));
+            log_session(format!(
+                "session: camera opened engine={:?} cached={}",
+                resolved
+                    .configuration
+                    .execution
+                    .map(|execution| execution.engine),
+                opened.cached
+            ));
+            let selection = opened.resolved.reference.clone();
             fujimod_emulator_gui::serve(
                 fujimod_emulator_gui::Live::new(opened.into_camera(), selection),
                 room,
@@ -398,25 +539,16 @@ fn open_with_builder(request: OpenCameraRequest) -> Result<(LaunchedCamera, Runn
         thread: Some(thread),
     };
     match received.recv() {
-        Ok(Ok(())) => {}
+        Ok(Ok(launched)) => Ok((launched, running)),
         Ok(Err(error)) => {
             drop(running);
-            return Err(error);
+            Err(error)
         }
         Err(_) => {
             drop(running);
-            return Err("The camera thread stopped before the boot finished.".into());
+            Err("The camera thread stopped before the boot finished.".into())
         }
     }
-    let launched = LaunchedCamera {
-        id: endpoint.clone(),
-        configuration,
-        body,
-        model,
-        firmware,
-        endpoint,
-    };
-    Ok((launched, running))
 }
 
 /// Accept a session that another process serves in a loopback share room.
@@ -434,6 +566,37 @@ fn checked_endpoint(endpoint: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_launcher_lists_the_camera_descriptions_in_a_setups_directory() {
+        let directory = std::env::temp_dir().join(format!(
+            "fujimod-setups-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(directory.join("B Setup.json"), r#"{"body": "xt20"}"#).unwrap();
+        std::fs::write(
+            directory.join("A Setup.json"),
+            r#"{"body": "x70", "snapshot": "rec.snap"}"#,
+        )
+        .unwrap();
+        // Not camera descriptions.
+        std::fs::write(directory.join("Notes.json"), r#"{"title": "notes"}"#).unwrap();
+        std::fs::write(directory.join("README.txt"), "setups").unwrap();
+        let rows = setup_rows(&directory);
+        std::fs::remove_dir_all(&directory).unwrap();
+        let summary: Vec<_> = rows
+            .iter()
+            .map(|row| (row.name.as_str(), row.body.as_str()))
+            .collect();
+        assert_eq!(summary, [("A Setup", "x70"), ("B Setup", "xt20")]);
+        assert!(rows[0].path.ends_with("A Setup.json"));
+        assert!(
+            setup_rows(&directory).is_empty(),
+            "a missing directory lists none"
+        );
+    }
 
     #[test]
     fn a_session_endpoint_is_a_loopback_share_room() {
@@ -703,6 +866,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             launcher_cameras,
             choose_sd_card,
             open_camera,
+            launcher_setups,
+            choose_setup,
+            open_setup,
             connect,
             connection,
             launch_connection,
