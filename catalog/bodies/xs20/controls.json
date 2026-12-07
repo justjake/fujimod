@@ -37,6 +37,17 @@
     ]
   },
   "boot": {
+    "sd": {
+      "hold": [
+        {
+          "id": "iso_button"
+        },
+        {
+          "id": "movie_recording_button"
+        }
+      ],
+      "usb": false
+    },
     "firmware_update": {
       "hold": [
         {

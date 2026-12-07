@@ -68,6 +68,22 @@ fn confirmed_combinations_load_from_controls() {
                 .collect::<Vec<_>>(),
             ["quick_menu_button", "front_command_dial.press"]
         );
+        let xs20 = catalog
+            .resolve_firmware("xs20-330")
+            .unwrap()
+            .physical_controls
+            .unwrap();
+        let xs20 =
+            fujimod_catalog_controls::PhysicalControls::decode_document(&xs20, "xs20").unwrap();
+        assert_eq!(
+            xs20.boot[&BootMode::Sd]
+                .hold
+                .iter()
+                .map(|input| input.id.as_str())
+                .collect::<Vec<_>>(),
+            ["iso_button", "movie_recording_button"]
+        );
+        assert_eq!(xs20.boot[&BootMode::Sd].usb, Some(false));
         let xe3 = catalog.resolve_firmware("xe3-132").unwrap();
         let xe3 = fujimod_catalog_controls::PhysicalControls::decode_document(
             xe3.physical_controls.as_ref().unwrap(),
