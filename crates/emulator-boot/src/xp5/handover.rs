@@ -388,6 +388,17 @@ mod tests {
         // A companion on Unicorn rules windows out, so the A53 cores stay on
         // Unicorn and keep their EL3 start.
         if std::env::var_os("FUJIMOD_XP5_PARALLEL_WINDOWS").is_none() {
+            // With the default companion, the host decides.
+            let supported = fujimod_emulator_board_graph::supports_parallel_windows(
+                &configuration.reference,
+                crate::cpu_backend(&configuration),
+            )
+            .unwrap();
+            assert_eq!(
+                needed(&configuration, Mode::Strict, interactive).unwrap(),
+                supported
+                    && fujimod_emulator_xp5_board::boot::dynarmic_a64_selected(RunEngine::Unicorn)
+            );
             configuration
                 .override_cpu_backend(RunCpuBackend::Unicorn)
                 .unwrap();
