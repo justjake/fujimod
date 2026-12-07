@@ -39,7 +39,7 @@ def github_repo(url: str) -> str:
     m = re.search(r"github\.com[:/]([^/]+/[^/]+?)(?:\.git)?/?$", url)
     if not m:
         raise SystemExit(f"origin is not a GitHub repository: {url}")
-    return m.group(1)
+    return str(m.group(1))
 
 
 def publish(root: Path, pr: int, files: list[Path]) -> tuple[str, list[str]]:
@@ -71,7 +71,7 @@ def publish(root: Path, pr: int, files: list[Path]) -> tuple[str, list[str]]:
                 git("read-tree", parent, cwd=root, env=env)
             else:
                 git("read-tree", "--empty", cwd=root, env=env)
-            listing = "".join(f"100644 {b}\t{p}\n" for b, p in zip(blobs, paths))
+            listing = "".join(f"100644 {b}\t{p}\n" for b, p in zip(blobs, paths, strict=True))
             git("update-index", "--index-info", cwd=root, env=env, input=listing)
             tree = git("write-tree", cwd=root, env=env)
         finally:
