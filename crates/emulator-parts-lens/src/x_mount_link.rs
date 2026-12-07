@@ -29,6 +29,8 @@ const FOCUS_POSITION: u16 = 0x21;
 const FOCUS_SPEED: u16 = 0x54;
 const FOCUS_FLAGS: u16 = 0x55;
 const FOCUS_TARGET: u16 = 0x56;
+/// Two-bit lens state request: echoed, and the ready line is held busy like an operation.
+const STATE_REQUEST: u16 = 0x40;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Packet(pub(crate) u32);
@@ -329,6 +331,7 @@ impl Link {
             (FOCUS_RING, 0) => Ok(Some(self.configuration.focus_ring)),
             (DETAIL_STATUS, 0) => Ok(Some(self.configuration.detail_status)),
             (CONTROL20, value @ 0..=1) => Ok(Some(value)),
+            (STATE_REQUEST, value @ 0..=3) => Ok(Some(value)),
             (READ_CATALOG, selector) => self
                 .configuration
                 .read_catalogs
@@ -427,7 +430,10 @@ impl Link {
                 self.state.staged_focus = Some(target.clamp(drive.limits[0], drive.limits[1]));
                 self.state.staged_operation = true;
             }
-            family if self.configuration.operation_families.contains(&family) => {
+            family
+                if family == STATE_REQUEST
+                    || self.configuration.operation_families.contains(&family) =>
+            {
                 self.state.staged_operation = true;
             }
             _ => {}

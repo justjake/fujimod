@@ -766,3 +766,13 @@ fn without_a_focus_drive_focus_requests_refuse() {
         .contains("request is unmodeled")
     );
 }
+
+#[test]
+fn a_state_request_is_echoed_and_holds_ready_busy_from_its_sync() {
+    let mut link = Link::new(configuration()).unwrap();
+    let mut time = 0;
+    assert_eq!(exchange(&mut link, STATE_REQUEST, 1, 0, &mut time), 1);
+    assert_eq!(link.operations(), 0);
+    exchange(&mut link, SYNC, 0, 1, &mut time);
+    assert_eq!(link.operations(), 1);
+}
