@@ -372,7 +372,7 @@ this reproduction. These limits are distinct from strict peripheral refusals.
 
 ### Regression checks
 
-The following receipt records revision `b596498` on 2026-12-07; its counts
+The following receipt was recorded in revision `b596498`; its counts
 and startup observations are historical, not validation of later revisions.
 That build also starts unmodified X-T5 4.31 and X100VI 1.31 updates to
 their language setup screens in strict Hypervisor/Unicorn runs of 3 and 5
@@ -752,7 +752,7 @@ export; it is not an isolated serialization benchmark. Total wall time is
 153.94 seconds for four guest seconds. Removing the large JSON allocation
 does not resolve the runtime cost of emulation.
 
-The following receipt records revision `a3bc9a8` on 2026-12-07; its counts
+The following receipt was recorded in revision `a3bc9a8`; its counts
 and failures are historical, not results for later revisions.
 The affected boot, CLI, device, display and storage suites pass 368 tests;
 the emulator core passes 424 tests with two ignored and the existing A53/M4
