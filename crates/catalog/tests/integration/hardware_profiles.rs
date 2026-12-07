@@ -75,6 +75,29 @@ fn x70_board_connects_window_analysis_completion() {
 }
 
 #[test]
+fn xe2s_board_answers_the_phase_detection_extractor() {
+    // Stock AF writes the extractor control word 0xfff24004 at PC 0x92f008.
+    let value: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../catalog/bodies/xe2s/body.json")).unwrap();
+    let board = &value["hardware"]["board"];
+    let node = board["construction"]["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["model"]["kind"] == "phase-detection")
+        .expect("phase-detection node");
+    assert!(node["windows"].as_array().unwrap().iter().any(|w| {
+        let base = w["base"].as_u64().unwrap();
+        (base..base + w["size"].as_u64().unwrap()).contains(&0xfff2_4004)
+    }));
+    assert_eq!(
+        board["native_device_inputs"]["phase_detection"]["kind"],
+        "phase-detection"
+    );
+    body("xe2s").validate("xe2s").unwrap();
+}
+
+#[test]
 fn a_construction_node_input_is_checked_with_its_body() {
     let mut body = body("xe2");
     body.validate("xe2").unwrap();

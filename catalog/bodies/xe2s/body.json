@@ -950,6 +950,28 @@
               "rom",
               "loader"
             ],
+            "dependencies": [],
+            "name": "phase_detection",
+            "windows": [
+              {
+                "base": 4294066176,
+                "size": 208
+              },
+              {
+                "base": 4294070276,
+                "size": 164
+              }
+            ],
+            "model": {
+              "kind": "phase-detection",
+              "routes": "imaging_routes"
+            }
+          },
+          {
+            "boot_entries": [
+              "rom",
+              "loader"
+            ],
             "dependencies": [
               "peripheral_16_parameters"
             ],
@@ -2320,6 +2342,12 @@
         "face_detector": {
           "kind": "face-detector",
           "mode": "configuration"
+        },
+        "phase_detection": {
+          "kind": "phase-detection",
+          "arithmetic": "aperture_sad",
+          "data_ticks": 1800,
+          "stop_ticks": 2
         },
         "graphics": {
           "kind": "vector-gpu",
