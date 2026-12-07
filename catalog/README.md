@@ -173,6 +173,34 @@ firmware without one opens from its body and firmware records alone.
 Mods read register addresses and firmware numbers from C headers generated
 from these records, never from hand-copied constants.
 
+## Adding a body
+
+A new camera starts as two records and grows as research establishes facts.
+The X-T20 (`bodies/xt20`, firmware `2.11`) is a worked example.
+
+1. **Start the records.** `mise run catalog-format -- new-body ID --soc SOC
+   --manual-url URL --manual-title TITLE --manual-page N` writes
+   `bodies/<id>/body.json` (the processor and one SD card slot to confirm)
+   and `bodies/<id>/controls.json` (the manual and a shutter button whose
+   wiring is unknown), in canonical form, and checks that the catalog loads
+   with them.
+2. **Controls from the manual.** Add each button, dial and switch with its
+   manual page, markings and behavior. A behavior that names the firmware's
+   key (`{"kind": "debug_key", "name": "EXE_M"}`) lets timed `--actions`
+   presses reach it once its wiring is known.
+3. **Board facts.** Fill `body.json` as the hardware is understood: the
+   connections controls drive (for example, a resistor ladder on one ADC
+   channel that carries several buttons), parts, display and storage. Each
+   fact keeps its basis.
+4. **Firmware.** `firmware/<body>/<version>/firmware.json` names the update's
+   identity and how it starts; generated files beside it come from their
+   generators, never from hand edits.
+5. **A run configuration** (`../configurations/emulator/<firmware-id>/`) holds
+   session defaults and overlays, when the firmware needs any.
+6. **A camera description** (`schemas/emulator-camera.generated.schema.json`)
+   opens the body with its firmware files, picture and snapshot from the
+   command line.
+
 ## Writing records
 
 Hand-authored records and generated records never share a file. Hand-authored
