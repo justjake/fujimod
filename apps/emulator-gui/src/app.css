@@ -46,10 +46,10 @@ p {
   min-height: 0;
   background: #000;
 }
-.stage #lcd-source.flat {
-  inset: 0;
+.window .stage:not(.idle, :fullscreen, .stage-fullscreen) #lcd-source.flat {
+  inset: 0 0 28px;
   width: 100%;
-  height: 100%;
+  height: calc(100% - 28px);
   background: #000;
   object-fit: contain;
 }
