@@ -1,5 +1,292 @@
 [
   {
+    "firmware_id": "gfx100ii-250",
+    "source_size": 163184655,
+    "source_sha256": "b5bba32fd98dc5f2364852d1007d1fe6c004216e601972d5760aae7f1254d6b1",
+    "update_filename": "GXUP0006.DAT",
+    "generation": "xp5",
+    "plan": {
+      "size": 115789824,
+      "entry": 0,
+      "regions": [
+        {
+          "name": "reset stage",
+          "address": 0,
+          "source": {
+            "dat_offset": 262844,
+            "size": 131072,
+            "compression": "raw",
+            "decoded_size": 131072,
+            "sha256": "558c4e670ceec6df6ae50ade3182161a0d0ccdaf944d7567ac6a2b0c9965e512"
+          }
+        },
+        {
+          "name": "cold section table",
+          "address": 18350080,
+          "source": {
+            "dat_offset": 3408572,
+            "size": 2048,
+            "compression": "raw",
+            "decoded_size": 2048,
+            "sha256": "93c42e22267b8c773ad4522a7a2af94b352fe2d80565779456ca524347ee2287"
+          }
+        },
+        {
+          "name": "section0",
+          "address": 262144,
+          "source": {
+            "dat_offset": 524988,
+            "size": 123584,
+            "compression": "raw",
+            "decoded_size": 123584,
+            "sha256": "61cffb8823bf3086155cdbbef2d5a4f5e72c8bb57c17180758dfd1df519fc242"
+          }
+        },
+        {
+          "name": "section1",
+          "address": 6553600,
+          "source": {
+            "dat_offset": 40108732,
+            "size": 4063232,
+            "compression": "method4",
+            "decoded_size": 7802464,
+            "sha256": "3285fe7dbdce4c5f8dfe96584b9ebe0986e4d75e2d8f911ee33dbc9ca3c32e76"
+          }
+        },
+        {
+          "name": "section2",
+          "address": 16121856,
+          "source": {
+            "dat_offset": 44958396,
+            "size": 691251,
+            "compression": "raw",
+            "decoded_size": 691251,
+            "sha256": "2503dde2421942fd6deb6620e890cd48ac4fa29f5f9ce19ddf2a78060187baaf"
+          }
+        },
+        {
+          "name": "section4",
+          "address": 18616320,
+          "source": {
+            "dat_offset": 4850364,
+            "size": 7864320,
+            "compression": "method4",
+            "decoded_size": 28693740,
+            "sha256": "7e508c3131df4f3751edd3204a8a8e4fabbb7d082b41c9149fb20a06efb903fa",
+            "initialized_prefix": {
+              "size": 12800000,
+              "sha256": "1ab14b5b050f14d3f586504f10e13fc44fcee8ba7fea523b264046b07fce2d9d"
+            }
+          }
+        },
+        {
+          "name": "section5",
+          "address": 47263744,
+          "source": {
+            "dat_offset": 12714684,
+            "size": 9830400,
+            "compression": "method4",
+            "decoded_size": 22593536,
+            "sha256": "e24ab1925328fd70830dc91229fb1eee22ed2b1a8e2f8caf63bb9e0bdd320c8e"
+          }
+        },
+        {
+          "name": "overlays",
+          "address": 100364288,
+          "source": {
+            "dat_offset": 22545084,
+            "size": 7864320,
+            "compression": "method4",
+            "decoded_size": 15425536,
+            "sha256": "f0b1d799db0a64723599753e48b5fb7f836b487f354cf533bd813eeaa5c1f9ec"
+          }
+        },
+        {
+          "name": "controller payload cache",
+          "address": 18352128,
+          "source": {
+            "dat_offset": 3539644,
+            "size": 209408,
+            "compression": "raw",
+            "decoded_size": 209408,
+            "sha256": "e541b7c2d51130ff7f28a4898daa964a2e7485f9677e0fb0286071d48ee42196"
+          }
+        }
+      ],
+      "bss": [
+        {
+          "name": "section0",
+          "address": 385728,
+          "size": 4623680
+        },
+        {
+          "name": "section4",
+          "address": 31416320,
+          "size": 15847424
+        },
+        {
+          "name": "section5",
+          "address": 69857280,
+          "size": 30507008
+        }
+      ],
+      "edits": [
+        {
+          "address": 74992,
+          "old": 1,
+          "new": 0,
+          "what": "select stock preloaded table/sections and skip reset load wait"
+        }
+      ]
+    },
+    "packaging": null,
+    "exr": null,
+    "setup": null,
+    "xp5": {
+      "prefix": {
+        "dat_offset": 700,
+        "size": 262144,
+        "compression": "raw",
+        "decoded_size": 262144,
+        "sha256": "3882a6e5005089c9a99c6a6ceb60f69072f71df197ab3b3a4075db040bd8b2cf"
+      },
+      "low_length": 73728,
+      "length_flags": 0,
+      "base": 4286578688,
+      "stack": 4286668544,
+      "bootstrap_offset": 2128,
+      "initialize_offset": 2184,
+      "continuation": 4026694928,
+      "gate_offset": 2168,
+      "initializer": {
+        "address": 4286578824,
+        "size": 932,
+        "sha256": "0314e0bce48d907d08eb0774b149b943b6a64c8eb0d66701ec94d936fb9a10f8"
+      },
+      "delay": {
+        "address": 4286582968,
+        "size": 160,
+        "sha256": "b1cf8c5fb3a842b77ffc65f35233f940e053e1e67e6d3e63d63b8962b8aebaa5"
+      },
+      "reset_dat": 262844,
+      "reset_copy_size": 81920,
+      "selector": 74992,
+      "flash": {
+        "controller": 4287668224,
+        "aperture": 4026531840,
+        "window_mask": 4160749568,
+        "clock": 4288778304,
+        "clock_commit": 4288778368,
+        "pins": [
+          {
+            "address": 4287672320,
+            "value": 131074
+          },
+          {
+            "address": 4287672324,
+            "value": 983055
+          },
+          {
+            "address": 4287672328,
+            "value": 1073692671
+          },
+          {
+            "address": 4287672332,
+            "value": 1426412805
+          },
+          {
+            "address": 4287672336,
+            "value": 22348117
+          },
+          {
+            "address": 4287672340,
+            "value": 1072840690
+          }
+        ]
+      },
+      "lamp": {
+        "pio_base": 4287655936,
+        "clock_address": 4287677208,
+        "clock_mask": 131072,
+        "reset_address": 4287678764,
+        "reset_mask": 65536,
+        "green_port": 8,
+        "red_port": 6,
+        "pin": 2
+      },
+      "board": {
+        "host": 4288348160,
+        "timeout_setting": 14,
+        "operations": []
+      },
+      "proofs": [
+        {
+          "source": {
+            "dat_offset": 524988,
+            "size": 123584,
+            "compression": "raw",
+            "decoded_size": 123584,
+            "sha256": "61cffb8823bf3086155cdbbef2d5a4f5e72c8bb57c17180758dfd1df519fc242"
+          },
+          "offset": 0,
+          "size": 32768,
+          "sha256": "c746d657769b66afd6f4fa02d5536bd53e63e133f5a0667a1c0ab54ee64dac36"
+        }
+      ],
+      "banks": {
+        "copies": [],
+        "edits": []
+      },
+      "stock_selector": {
+        "transfer_clock_divider": 4,
+        "ram_edits": [
+          {
+            "address": 12780,
+            "old": 4181722112,
+            "new": 3533963264,
+            "what": "Decode section 4 to scratch DRAM at 0x20000000 instead of its own address (ldr x0, [x0, #8] becomes mov x0, #0x20000000 at reset+0x31ec), keeping card-loaded section 4 intact in RAM."
+          }
+        ],
+        "cleared": [
+          {
+            "address": 18352128,
+            "size": 209408,
+            "what": "Controller payload cache: with selector 1 the firmware reads it from installed flash."
+          },
+          {
+            "address": 100364288,
+            "size": 15425536,
+            "what": "Overlays: with selector 1 the running firmware decodes them from installed flash."
+          }
+        ]
+      }
+    },
+    "cold_start": null,
+    "file_api": null,
+    "sd_boot_combination": {
+      "usb": false,
+      "hold": [
+        {
+          "id": "rear_command_dial.press"
+        },
+        {
+          "id": "afon_button"
+        }
+      ]
+    },
+    "firmware_update": {
+      "hold": [
+        {
+          "id": "disp_back_button"
+        }
+      ]
+    },
+    "updater": null,
+    "missing": [
+      "version-independent stock updater acceptance"
+    ]
+  },
+  {
     "firmware_id": "gfx100rf-113",
     "source_size": 106613548,
     "source_sha256": "33ad2dc787defdbdac3bb0a95e914407f768b0532f119cfac1e034c18648397f",

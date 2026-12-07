@@ -210,12 +210,15 @@ fn xt5_431_startup_is_the_stock_selector_startup() {
     assert!(stock.cleared.iter().all(|c| !c.what.is_empty()));
     // No other bundled recipe names one, except the X-H2 5.30's (its SD card start also runs
     // the stock setup, card-handoff.toml), the GFX100RF 1.14's (the same startup on a
-    // reset stage that decodes section 6 in a shared routine) and the X-S20 3.30's.
+    // reset stage that decodes section 6 in a shared routine), the X-S20 3.30's, and the
+    // GFX100 II 2.50's (which booted a real body with this stock-selector startup).
     let catalog = fujimod_catalog::ReferenceCatalog::bundled().unwrap();
-    for id in catalog
-        .firmware_ids()
-        .filter(|id| !matches!(*id, "xt5-431" | "xh2-530" | "gfx100rf-114" | "xs20-330"))
-    {
+    for id in catalog.firmware_ids().filter(|id| {
+        !matches!(
+            *id,
+            "xt5-431" | "xh2-530" | "gfx100rf-114" | "xs20-330" | "gfx100ii-250"
+        )
+    }) {
         if let Some(other) = Recipe::bundled(id).unwrap() {
             assert!(
                 other.xp5.is_none_or(|setup| setup.stock_selector.is_none()),
@@ -223,6 +226,37 @@ fn xt5_431_startup_is_the_stock_selector_startup() {
             );
         }
     }
+}
+
+#[test]
+fn gfx100ii_250_startup_is_the_stock_selector_startup() {
+    let recipe = Recipe::bundled("gfx100ii-250").unwrap().unwrap();
+    let setup = recipe.xp5.as_ref().unwrap();
+    assert!(setup.card_boot.is_none());
+    assert!(setup.stock_stack.is_none());
+    let stock = setup
+        .stock_selector
+        .as_ref()
+        .expect("GFX100 II 2.50 names a stock-selector startup");
+    let edits: Vec<_> = stock
+        .ram_edits
+        .iter()
+        .map(|e| (e.address, e.old, e.new))
+        .collect();
+    assert_eq!(edits, [(0x31ec, 0xf940_0400, 0xd2a4_0000)]);
+    assert!(0x31ec < setup.reset_copy_size && setup.selector == 0x124f0);
+    let plan = recipe.plan.as_ref().unwrap();
+    let region = |name: &str| {
+        let region = plan.regions.iter().find(|r| r.name == name).unwrap();
+        (region.address, region.source.decoded_size)
+    };
+    let cleared: Vec<_> = stock.cleared.iter().map(|c| (c.address, c.size)).collect();
+    assert_eq!(
+        cleared,
+        [region("controller payload cache"), region("overlays")]
+    );
+    assert_eq!(cleared[1].0 + cleared[1].1, plan.size);
+    assert_eq!(stock.transfer_clock_divider, Some(4));
 }
 
 /// A recipe declares the stock stack's extent exactly when the bootstrap puts the stack inside
