@@ -340,7 +340,7 @@
           ],
           "title": "PHOTOMETRY",
           "kind": "value",
-          "order": 17,
+          "order": 18,
           "stock": true,
           "anchor": "shooting-menu--photometry",
           "cameras": [
@@ -435,7 +435,7 @@
           ],
           "title": "AUTOFOCUS SETTING",
           "kind": "page",
-          "order": 46,
+          "order": 48,
           "stock": true,
           "anchor": "shooting-menu--autofocus-setting",
           "cameras": [
@@ -558,7 +558,7 @@
           ],
           "title": "MF SNAP FOCUS",
           "kind": "value",
-          "order": 48,
+          "order": 50,
           "stock": false,
           "anchor": "shooting-menu--mf-snap-focus",
           "cameras": [
@@ -592,7 +592,7 @@
           ],
           "title": "ZONE FOCUS",
           "kind": "page",
-          "order": 49,
+          "order": 51,
           "stock": false,
           "anchor": "shooting-menu--zone-focus",
           "cameras": [
@@ -833,7 +833,7 @@
           ],
           "title": "PROGRAM AE",
           "kind": "value",
-          "order": 14,
+          "order": 15,
           "stock": false,
           "anchor": "shooting-menu--program-ae",
           "cameras": [
@@ -929,7 +929,7 @@
           ],
           "title": "SHAPE & ASPECT",
           "kind": "page",
-          "order": 8,
+          "order": 9,
           "stock": false,
           "anchor": "shooting-menu--shape-aspect",
           "cameras": [
@@ -1548,7 +1548,7 @@
           ],
           "title": "DIGITAL FOCAL LENGTH",
           "kind": "value",
-          "order": 54,
+          "order": 56,
           "stock": true,
           "anchor": "shooting-menu--digital-focal-length",
           "cameras": [
@@ -1684,7 +1684,7 @@
           ],
           "title": "INTERVAL TIMER SHOOTING",
           "kind": "value",
-          "order": 59,
+          "order": 61,
           "stock": true,
           "anchor": "shooting-menu--interval-timer-shooting",
           "cameras": [
@@ -1844,7 +1844,7 @@
           ],
           "title": "FILM SIMULATION",
           "kind": "value",
-          "order": 21,
+          "order": 22,
           "stock": true,
           "anchor": "shooting-menu--film-simulation",
           "cameras": [
@@ -1913,7 +1913,7 @@
           ],
           "title": "HIDE FILM SIMULATION",
           "kind": "page",
-          "order": 38,
+          "order": 40,
           "stock": false,
           "anchor": "shooting-menu--hide-film-simulation",
           "cameras": [
@@ -2000,7 +2000,7 @@
           ],
           "title": "EDIT/SAVE FILM SIMULATION",
           "kind": "command",
-          "order": 37,
+          "order": 39,
           "stock": false,
           "anchor": "shooting-menu--edit-save-film-simulation",
           "cameras": [
@@ -2039,7 +2039,7 @@
           ],
           "title": "MONOCHROMATIC COLOR",
           "kind": "page",
-          "order": 22,
+          "order": 23,
           "stock": false,
           "anchor": "shooting-menu--monochromatic-color",
           "cameras": [
@@ -2369,7 +2369,7 @@
           ],
           "title": "COLOR CHROME EFFECT",
           "kind": "value",
-          "order": 24,
+          "order": 25,
           "stock": false,
           "anchor": "shooting-menu--color-chrome-effect",
           "cameras": [
@@ -2420,7 +2420,7 @@
           ],
           "title": "COLOR CHROME FX BLUE",
           "kind": "value",
-          "order": 25,
+          "order": 26,
           "stock": false,
           "anchor": "shooting-menu--color-chrome-fx-blue",
           "cameras": [
@@ -2471,7 +2471,7 @@
           ],
           "title": "SMOOTH SKIN EFFECT",
           "kind": "value",
-          "order": 65,
+          "order": 67,
           "stock": false,
           "anchor": "shooting-menu--smooth-skin-effect",
           "cameras": [
@@ -2529,7 +2529,7 @@
           ],
           "title": "D RANGE PRIORITY",
           "kind": "value",
-          "order": 27,
+          "order": 28,
           "stock": false,
           "anchor": "shooting-menu--d-range-priority",
           "cameras": [
@@ -2586,7 +2586,7 @@
           ],
           "title": "TONE CURVE",
           "kind": "command",
-          "order": 28,
+          "order": 29,
           "stock": false,
           "anchor": "shooting-menu--tone-curve",
           "cameras": [
@@ -2618,7 +2618,7 @@
           ],
           "title": "COLOR",
           "kind": "value",
-          "order": 31,
+          "order": 32,
           "stock": true,
           "anchor": "shooting-menu--color",
           "cameras": [
@@ -2712,7 +2712,7 @@
           ],
           "title": "GRAIN EFFECT",
           "kind": "page",
-          "order": 23,
+          "order": 24,
           "stock": false,
           "anchor": "shooting-menu--grain-effect",
           "cameras": [
@@ -2872,7 +2872,7 @@
           ],
           "title": "CLARITY",
           "kind": "value",
-          "order": 34,
+          "order": 35,
           "stock": false,
           "anchor": "shooting-menu--clarity",
           "cameras": [
@@ -2978,7 +2978,7 @@
           ],
           "title": "HALATION",
           "kind": "page",
-          "order": 40,
+          "order": 42,
           "stock": false,
           "anchor": "shooting-menu--halation",
           "cameras": [
@@ -3202,7 +3202,7 @@
           ],
           "title": "LIGHT LEAKS",
           "kind": "page",
-          "order": 41,
+          "order": 43,
           "stock": false,
           "anchor": "shooting-menu--light-leaks",
           "cameras": [
@@ -3384,7 +3384,7 @@
           ],
           "title": "FILM BORDERS",
           "kind": "page",
-          "order": 42,
+          "order": 44,
           "stock": false,
           "anchor": "shooting-menu--film-borders",
           "cameras": [
@@ -3525,7 +3525,7 @@
           ],
           "title": "NEGATIVE",
           "kind": "value",
-          "order": 43,
+          "order": 45,
           "stock": false,
           "anchor": "shooting-menu--negative",
           "cameras": [
@@ -3570,7 +3570,7 @@
           ],
           "title": "DATE STAMP",
           "kind": "page",
-          "order": 44,
+          "order": 46,
           "stock": false,
           "anchor": "shooting-menu--date-stamp",
           "cameras": [
@@ -3815,7 +3815,7 @@
           ],
           "title": "HIGH ISO NR",
           "kind": "value",
-          "order": 33,
+          "order": 34,
           "stock": true,
           "anchor": "shooting-menu--high-iso-nr",
           "cameras": [
@@ -3917,7 +3917,7 @@
           ],
           "title": "IMAGE SIZE",
           "kind": "value",
-          "order": 7,
+          "order": 8,
           "stock": true,
           "anchor": "shooting-menu--image-size",
           "cameras": [
@@ -3949,7 +3949,7 @@
           ],
           "title": "IMAGE QUALITY",
           "kind": "value",
-          "order": 9,
+          "order": 10,
           "stock": true,
           "anchor": "shooting-menu--image-quality",
           "cameras": [
@@ -4063,7 +4063,7 @@
           ],
           "title": "PIXEL MAPPING",
           "kind": "value",
-          "order": 11,
+          "order": 12,
           "stock": false,
           "anchor": "shooting-menu--pixel-mapping",
           "cameras": [
@@ -4355,7 +4355,7 @@
           ],
           "title": "EDIT/SAVE CUSTOM SETTING",
           "kind": "page",
-          "order": 35,
+          "order": 36,
           "stock": false,
           "anchor": "shooting-menu--edit-save-custom-setting",
           "cameras": [
@@ -5543,7 +5543,7 @@
           ],
           "title": "DISPOSABLE CAMERA MODE",
           "kind": "page",
-          "order": 56,
+          "order": 58,
           "stock": false,
           "anchor": "shooting-menu--disposable-camera-mode",
           "cameras": [
@@ -5755,7 +5755,7 @@
           ],
           "title": "MOVIE SET-UP",
           "kind": "page",
-          "order": 64,
+          "order": 66,
           "stock": true,
           "anchor": "shooting-menu--movie-set-up",
           "cameras": [
@@ -7965,7 +7965,7 @@
       ],
       "title": "IMAGE SIZE",
       "kind": "value",
-      "order": 7,
+      "order": 8,
       "stock": true,
       "anchor": "shooting-menu--image-size",
       "cameras": [
@@ -7981,7 +7981,7 @@
       ],
       "title": "SHAPE & ASPECT",
       "kind": "page",
-      "order": 8,
+      "order": 9,
       "stock": false,
       "anchor": "shooting-menu--shape-aspect",
       "cameras": [
@@ -8117,7 +8117,7 @@
       ],
       "title": "IMAGE QUALITY",
       "kind": "value",
-      "order": 9,
+      "order": 10,
       "stock": true,
       "anchor": "shooting-menu--image-quality",
       "cameras": [
@@ -8133,7 +8133,7 @@
       ],
       "title": "PIXEL MAPPING",
       "kind": "value",
-      "order": 11,
+      "order": 12,
       "stock": false,
       "anchor": "shooting-menu--pixel-mapping",
       "cameras": [
@@ -8149,7 +8149,7 @@
       ],
       "title": "PROGRAM AE",
       "kind": "value",
-      "order": 14,
+      "order": 15,
       "stock": false,
       "anchor": "shooting-menu--program-ae",
       "cameras": [
@@ -8163,7 +8163,7 @@
       ],
       "title": "PHOTOMETRY",
       "kind": "value",
-      "order": 17,
+      "order": 18,
       "stock": true,
       "anchor": "shooting-menu--photometry",
       "cameras": [
@@ -8178,7 +8178,7 @@
       ],
       "title": "FILM SIMULATION",
       "kind": "value",
-      "order": 21,
+      "order": 22,
       "stock": true,
       "anchor": "shooting-menu--film-simulation",
       "cameras": [
@@ -8194,7 +8194,7 @@
       ],
       "title": "MONOCHROMATIC COLOR",
       "kind": "page",
-      "order": 22,
+      "order": 23,
       "stock": false,
       "anchor": "shooting-menu--monochromatic-color",
       "cameras": [
@@ -8244,7 +8244,7 @@
       ],
       "title": "GRAIN EFFECT",
       "kind": "page",
-      "order": 23,
+      "order": 24,
       "stock": false,
       "anchor": "shooting-menu--grain-effect",
       "cameras": [
@@ -8311,7 +8311,7 @@
       ],
       "title": "COLOR CHROME EFFECT",
       "kind": "value",
-      "order": 24,
+      "order": 25,
       "stock": false,
       "anchor": "shooting-menu--color-chrome-effect",
       "cameras": [
@@ -8327,7 +8327,7 @@
       ],
       "title": "COLOR CHROME FX BLUE",
       "kind": "value",
-      "order": 25,
+      "order": 26,
       "stock": false,
       "anchor": "shooting-menu--color-chrome-fx-blue",
       "cameras": [
@@ -8343,7 +8343,7 @@
       ],
       "title": "D RANGE PRIORITY",
       "kind": "value",
-      "order": 27,
+      "order": 28,
       "stock": false,
       "anchor": "shooting-menu--d-range-priority",
       "cameras": [
@@ -8359,7 +8359,7 @@
       ],
       "title": "TONE CURVE",
       "kind": "command",
-      "order": 28,
+      "order": 29,
       "stock": false,
       "anchor": "shooting-menu--tone-curve",
       "cameras": [
@@ -8375,7 +8375,7 @@
       ],
       "title": "COLOR",
       "kind": "value",
-      "order": 31,
+      "order": 32,
       "stock": true,
       "anchor": "shooting-menu--color",
       "cameras": [
@@ -8391,7 +8391,7 @@
       ],
       "title": "HIGH ISO NR",
       "kind": "value",
-      "order": 33,
+      "order": 34,
       "stock": true,
       "anchor": "shooting-menu--high-iso-nr",
       "cameras": [
@@ -8407,7 +8407,7 @@
       ],
       "title": "CLARITY",
       "kind": "value",
-      "order": 34,
+      "order": 35,
       "stock": false,
       "anchor": "shooting-menu--clarity",
       "cameras": [
@@ -8423,7 +8423,7 @@
       ],
       "title": "EDIT/SAVE CUSTOM SETTING",
       "kind": "page",
-      "order": 35,
+      "order": 36,
       "stock": false,
       "anchor": "shooting-menu--edit-save-custom-setting",
       "cameras": [
@@ -8991,7 +8991,7 @@
       ],
       "title": "EDIT/SAVE FILM SIMULATION",
       "kind": "command",
-      "order": 37,
+      "order": 39,
       "stock": false,
       "anchor": "shooting-menu--edit-save-film-simulation",
       "cameras": [
@@ -9007,7 +9007,7 @@
       ],
       "title": "HIDE FILM SIMULATION",
       "kind": "page",
-      "order": 38,
+      "order": 40,
       "stock": false,
       "anchor": "shooting-menu--hide-film-simulation",
       "cameras": [
@@ -9023,7 +9023,7 @@
       ],
       "title": "HALATION",
       "kind": "page",
-      "order": 40,
+      "order": 42,
       "stock": false,
       "anchor": "shooting-menu--halation",
       "cameras": [
@@ -9090,7 +9090,7 @@
       ],
       "title": "LIGHT LEAKS",
       "kind": "page",
-      "order": 41,
+      "order": 43,
       "stock": false,
       "anchor": "shooting-menu--light-leaks",
       "cameras": [
@@ -9157,7 +9157,7 @@
       ],
       "title": "FILM BORDERS",
       "kind": "page",
-      "order": 42,
+      "order": 44,
       "stock": false,
       "anchor": "shooting-menu--film-borders",
       "cameras": [
@@ -9207,7 +9207,7 @@
       ],
       "title": "NEGATIVE",
       "kind": "value",
-      "order": 43,
+      "order": 45,
       "stock": false,
       "anchor": "shooting-menu--negative",
       "cameras": [
@@ -9223,7 +9223,7 @@
       ],
       "title": "DATE STAMP",
       "kind": "page",
-      "order": 44,
+      "order": 46,
       "stock": false,
       "anchor": "shooting-menu--date-stamp",
       "cameras": [
@@ -9307,7 +9307,7 @@
       ],
       "title": "AUTOFOCUS SETTING",
       "kind": "page",
-      "order": 46,
+      "order": 48,
       "stock": true,
       "anchor": "shooting-menu--autofocus-setting",
       "cameras": [
@@ -9351,7 +9351,7 @@
       ],
       "title": "MF SNAP FOCUS",
       "kind": "value",
-      "order": 48,
+      "order": 50,
       "stock": false,
       "anchor": "shooting-menu--mf-snap-focus",
       "cameras": [
@@ -9365,7 +9365,7 @@
       ],
       "title": "ZONE FOCUS",
       "kind": "page",
-      "order": 49,
+      "order": 51,
       "stock": false,
       "anchor": "shooting-menu--zone-focus",
       "cameras": [
@@ -9439,7 +9439,7 @@
       ],
       "title": "DIGITAL FOCAL LENGTH",
       "kind": "value",
-      "order": 54,
+      "order": 56,
       "stock": true,
       "anchor": "shooting-menu--digital-focal-length",
       "cameras": [
@@ -9453,7 +9453,7 @@
       ],
       "title": "DISPOSABLE CAMERA MODE",
       "kind": "page",
-      "order": 56,
+      "order": 58,
       "stock": false,
       "anchor": "shooting-menu--disposable-camera-mode",
       "cameras": [
@@ -9520,7 +9520,7 @@
       ],
       "title": "INTERVAL TIMER SHOOTING",
       "kind": "value",
-      "order": 59,
+      "order": 61,
       "stock": true,
       "anchor": "shooting-menu--interval-timer-shooting",
       "cameras": [
@@ -9535,7 +9535,7 @@
       ],
       "title": "MOVIE SET-UP",
       "kind": "page",
-      "order": 64,
+      "order": 66,
       "stock": true,
       "anchor": "shooting-menu--movie-set-up",
       "cameras": [
@@ -9600,7 +9600,7 @@
       ],
       "title": "SMOOTH SKIN EFFECT",
       "kind": "value",
-      "order": 65,
+      "order": 67,
       "stock": false,
       "anchor": "shooting-menu--smooth-skin-effect",
       "cameras": [
