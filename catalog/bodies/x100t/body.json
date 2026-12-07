@@ -2023,6 +2023,8 @@
             "model": {
               "kind": "image-input",
               "edges": "capture_19_phase_edges",
+              "memory_outputs": "capture_41_memory_outputs",
+              "parameters": "capture_22_parameters",
               "phase_irqs": [
                 {
                   "core": 0,
