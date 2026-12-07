@@ -387,6 +387,34 @@ mod tests {
     }
 
     #[test]
+    fn xm5_boot_attaches_the_x_mount_lens_to_ssp0() {
+        let state = BootState::for_firmware("xm5-130", None)
+            .unwrap()
+            .with_catalog_windows(
+                &fujimod_catalog_resolution::ResolvedConfiguration::bundled("xm5-130").unwrap(),
+            )
+            .unwrap();
+        let lens = state
+            .device
+            .iter()
+            .find(|window| window.base == 0xff91_0000)
+            .expect("X-M5 lens bus");
+        assert_eq!(lens.kind, "pl022");
+        let wire = &lens.options["wire"];
+        assert_eq!(wire["kind"].as_str(), Some("x-mount-lens"));
+        assert_eq!(wire["lens"].as_str(), Some("xf18-55"));
+        let pad = |key: &str| {
+            let pin = &wire[key];
+            (pin["port"].as_integer(), pin["pin"].as_integer())
+        };
+        assert_eq!(pad("detect"), (Some(0), Some(11)));
+        assert_eq!(pad("ready"), (Some(14), Some(1)));
+        assert_eq!(wire["ready_mux"].as_integer(), Some(3));
+        assert_eq!(wire["ready_low_line"].as_integer(), Some(131));
+        assert_eq!(wire["ready_high_line"].as_integer(), Some(115));
+    }
+
+    #[test]
     fn every_bundled_manifest_marks_its_dram_from_zero() {
         for (firmware, end) in [
             ("x100vi-131", 0xc000_0000),
