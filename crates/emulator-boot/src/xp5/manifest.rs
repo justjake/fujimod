@@ -583,6 +583,50 @@ mod tests {
     }
 
     #[test]
+    fn xt50_input_reports_busy_across_repeated_start_stop_cycles() {
+        use fujimod_emulator::board::bus::{Bus, Mode};
+        use fujimod_emulator_devices::graph::DeviceGraph;
+        use fujimod_emulator_devices::test_host::recording::RecordingHost;
+        use fujimod_emulator_devices::{Cx, xp5::pins::Pins};
+
+        let resolved =
+            fujimod_catalog_resolution::ResolvedConfiguration::bundled("xt50-132").unwrap();
+        let state = BootState::for_firmware("xt50-132", None)
+            .unwrap()
+            .with_catalog_windows(&resolved)
+            .unwrap();
+        let input = state
+            .device
+            .into_iter()
+            .find(|window| window.kind == "imaging-input")
+            .unwrap();
+        let mut graph = DeviceGraph::new();
+        fujimod_emulator_xp5_board::board::imaging::register_all(
+            &mut graph,
+            &[input],
+            &Pins::shared(),
+        )
+        .unwrap();
+        let id = graph.at(0xff946000).unwrap();
+        let mut bus = Bus::from_graph_one_bus(Mode::Strict, graph).unwrap();
+        let input = bus.device_dyn_mut(id).unwrap();
+        let mut host = RecordingHost::default();
+        let mut cx = Cx::new(&mut host, 0, 0, id);
+
+        assert_eq!(input.read(&mut cx, 0xff94617c, 4), 0);
+        for _ in 0..8 {
+            input.write(&mut cx, 0xff946140, 4, 0x12c00002);
+            input.write(&mut cx, 0xff946004, 4, 1);
+            assert_eq!(input.read(&mut cx, 0xff94617c, 4), 1 << 31);
+            input.write(&mut cx, 0xff946140, 4, 0x12c00003);
+            assert_eq!(input.read(&mut cx, 0xff94617c, 4), 0);
+            input.write(&mut cx, 0xff946004, 4, 0);
+            input.write(&mut cx, 0xff946140, 4, 0x12c00002);
+            assert_eq!(input.read(&mut cx, 0xff94617c, 4), 0);
+        }
+    }
+
+    #[test]
     fn xh2s_movie_pipeline_pairs_raw12_with_input_frame_timing() {
         use fujimod_catalog_configuration::RunScene;
         let resolved =
