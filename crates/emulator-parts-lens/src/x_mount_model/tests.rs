@@ -169,6 +169,7 @@ fn focus_moves_to_its_target_and_feedback_reports_it() {
     time += 20 * MS;
     port.tick(time, true);
     assert!(port.ready_high());
+    assert_eq!(port.reported_focus(), None);
     assert_eq!(request(&mut port, FEEDBACK, 0, &mut time), 2000);
     // Absolute target 2400 at 40 units/ms: 10 ms of motion.
     request(&mut port, FOCUS_TARGET, 2400, &mut time);
@@ -177,11 +178,17 @@ fn focus_moves_to_its_target_and_feedback_reports_it() {
     let (position, target) = port.focus(time);
     assert_eq!(target, 2400);
     assert!(position > 2000 && position < 2400, "{position}");
+    // A read inside the move is what the body holds until it reads again.
+    let inside = request(&mut port, FEEDBACK, 0, &mut time);
+    assert!(inside > 2000 && inside < 2400, "{inside}");
+    assert_eq!(port.reported_focus(), Some(inside));
     let end = port.next_event_tick(time, true).unwrap();
     time = end;
     port.tick(time, true);
     assert!(port.ready_high(), "settled motion releases ready");
+    assert_eq!(port.reported_focus(), Some(inside));
     assert_eq!(request(&mut port, FEEDBACK, 0, &mut time), 2400);
+    assert_eq!(port.reported_focus(), Some(2400));
     // The target is signed and clamps at the range ends.
     request(&mut port, FOCUS_TARGET, (-400i16) as u16, &mut time);
     time += 200 * MS;

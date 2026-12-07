@@ -977,6 +977,70 @@ struct InternalFlash {
     ram_edits: Vec<image::Edit>,
 }
 
+/// Refuse an overlay region or edit inside a cleared extent of a stock-selector startup. The
+/// startup zeroes those extents after the overlay is applied and the running firmware loads them
+/// from the installed flash, so a mod byte there would never run.
+pub(crate) fn refuse_cleared_overlay(overlay: &image::Overlay, cleared: &[Cleared]) -> Result<()> {
+    let spans = overlay
+        .regions
+        .iter()
+        .map(|region| {
+            (
+                region.address,
+                region.bytes.len(),
+                format!("{}: RAM overlay", region.name),
+            )
+        })
+        .chain(
+            overlay
+                .edits
+                .iter()
+                .map(|edit| (edit.address, 4, format!("{}: RAM overlay", edit.what))),
+        );
+    refuse_cleared(spans, cleared)
+}
+
+/// RAM patches are applied before the stock-selector startup zeroes its cleared extents, so a
+/// patch inside one would be lost.
+pub(crate) fn refuse_cleared_patches(
+    patches: &crate::ram_patch::RamPatches,
+    cleared: &[Cleared],
+) -> Result<()> {
+    let spans = patches
+        .words
+        .iter()
+        .map(|edit| (edit.address as usize, 4, "RAM word edit".to_owned()))
+        .chain(patches.payloads.iter().map(|payload| {
+            (
+                payload.address as usize,
+                payload.bytes.len(),
+                "RAM payload".to_owned(),
+            )
+        }));
+    refuse_cleared(spans, cleared)
+}
+
+fn refuse_cleared(
+    spans: impl Iterator<Item = (usize, usize, String)>,
+    cleared: &[Cleared],
+) -> Result<()> {
+    for (address, size, what) in spans {
+        let end = address.saturating_add(size);
+        if let Some(extent) = cleared.iter().find(|extent| {
+            address < end
+                && extent.size > 0
+                && address < extent.address.saturating_add(extent.size)
+                && extent.address < end
+        }) {
+            return Err(image::Error::Invalid(format!(
+                "{what} at {address:#x} lies in an extent the stock-selector startup clears: {}",
+                extent.what
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// Zero the cleared extents of a stock-selector image. Each is whole words after the reset
 /// stage and inside the image; none overlaps another or an edit.
 fn clear_ram(
@@ -2546,6 +2610,51 @@ mod tests {
                 "{bad:#x}"
             );
         }
+    }
+
+    #[test]
+    fn stock_selector_startup_refuses_an_overlay_in_a_cleared_extent() {
+        let (_, setup, _) = stock_selector_fixture();
+        let cleared = &setup.stock_selector.as_ref().unwrap().cleared;
+        let region = |address| image::Overlay {
+            regions: vec![image::OverlayRegion {
+                name: "mod".into(),
+                address,
+                bytes: vec![1; 0x10],
+            }],
+            edits: vec![],
+        };
+        // The region ends where the extent starts, then starts where it ends.
+        refuse_cleared_overlay(&region(0x1ff0), cleared).unwrap();
+        refuse_cleared_overlay(&region(0x2800), cleared).unwrap();
+        let error = refuse_cleared_overlay(&region(0x1ff8), cleared).unwrap_err();
+        assert!(error.to_string().contains("mod: RAM overlay at 0x1ff8"));
+        let hook = image::Overlay {
+            regions: vec![],
+            edits: vec![image::Edit {
+                address: 0x27fc,
+                old: 0,
+                new: 1,
+                what: "hook".into(),
+            }],
+        };
+        let error = refuse_cleared_overlay(&hook, cleared).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("loaded from the installed flash")
+        );
+        let patches = |address| crate::ram_patch::RamPatches {
+            words: vec![crate::ram_patch::WordEdit {
+                address,
+                old: 0,
+                new: 1,
+            }],
+            payloads: vec![],
+        };
+        refuse_cleared_patches(&patches(0x1ffc), cleared).unwrap();
+        let error = refuse_cleared_patches(&patches(0x2000), cleared).unwrap_err();
+        assert!(error.to_string().contains("RAM word edit at 0x2000"));
     }
 
     #[test]
