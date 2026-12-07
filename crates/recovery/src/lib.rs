@@ -102,6 +102,13 @@ pub enum Generation {
     Xp4,
     Xp5,
 }
+impl Generation {
+    /// Whether a startup card of this generation applies a RAM overlay: the EXR and EXR Pro
+    /// image is packaged whole into `ffuser.bin`, and XP5 packages its image after the overlay.
+    pub fn takes_ram_overlay(&self) -> bool {
+        matches!(self, Generation::Exr | Generation::ExrPro | Generation::Xp5)
+    }
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Proof {
@@ -463,9 +470,9 @@ impl Recipe {
             .packaging
             .package_bytes(&inverted, located.plan.entry, ram)
     }
-    /// `build_startup_with_options` with `overlay` applied to the XP5 RAM image before it is
-    /// packaged, so the loader's length and CRC checks cover it. With `internal_flash` the
-    /// result is the boot files alone, as from `build_boot_files`.
+    /// `build_startup_with_options` with `overlay` applied to the EXR, EXR Pro or XP5 RAM image
+    /// before it is packaged, so the loader's length and CRC checks cover it. With
+    /// `internal_flash` the result is the boot files alone, as from `build_boot_files`.
     pub fn build_startup_with_overlay(
         &self,
         source: &[u8],
@@ -473,8 +480,8 @@ impl Recipe {
         overlay: &image::Overlay,
     ) -> Result<Vec<File>> {
         require(
-            matches!(self.generation, Generation::Xp5),
-            "RAM overlays require XP5",
+            self.generation.takes_ram_overlay(),
+            "RAM overlays require EXR, EXR Pro or XP5",
         )?;
         let files = self.startup_inputs(source, options, None, Some(overlay), None)?;
         if options.internal_flash {
@@ -580,8 +587,8 @@ impl Recipe {
             "Alternate DDR header requires X-Processor Pro SD startup",
         )?;
         require(
-            overlay.is_none() || matches!(self.generation, Generation::Xp5),
-            "RAM overlays require XP5",
+            overlay.is_none() || self.generation.takes_ram_overlay(),
+            "RAM overlays require EXR, EXR Pro or XP5",
         )?;
         require(
             ram_patches.is_none_or(|patches| patches.is_empty())
@@ -638,6 +645,9 @@ impl Recipe {
                     })?;
                     let mut ram = image::transform(&inverted, plan)?;
                     green_led::preserve_loader_green(self, source, &mut ram)?;
+                    if let Some(overlay) = overlay {
+                        image::overlay(&mut ram, plan, overlay)?;
+                    }
                     let mut files = exr::package(api, header, &inverted, plan, ram)?;
                     early_led::stage(self, source, &mut files[1].bytes, 0, 0, 0xffff)?;
                     files

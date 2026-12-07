@@ -91,7 +91,7 @@ fn take_fallback_wait(
     Ok(Some(value))
 }
 
-/// Remove `--ram-overlay FILE` from the arguments (only the XP5 startup commands take it).
+/// Remove `--ram-overlay FILE` from the arguments (only the startup commands take it).
 fn take_ram_overlay(
     args: &mut Vec<String>,
     allowed: bool,
@@ -635,7 +635,7 @@ mod tests {
     }
 
     #[test]
-    fn ram_overlay_is_taken_out_only_for_the_xp5_startup_commands() {
+    fn ram_overlay_is_taken_out_only_for_startup_commands() {
         let mut values = args(&[
             "camera",
             "--ram-overlay",

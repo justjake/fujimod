@@ -436,3 +436,13 @@ fn updater_proofs_past_a_card_end_are_left_to_the_flash() {
     changed[0x210] ^= 1;
     assert!(contract.verify(&changed, true).is_err());
 }
+
+#[test]
+fn ram_overlays_apply_to_the_whole_image_generations_only() {
+    for generation in [Generation::Exr, Generation::ExrPro, Generation::Xp5] {
+        assert!(generation.takes_ram_overlay(), "{generation:?}");
+    }
+    for generation in [Generation::Exr2, Generation::Xpp, Generation::Xp4] {
+        assert!(!generation.takes_ram_overlay(), "{generation:?}");
+    }
+}
