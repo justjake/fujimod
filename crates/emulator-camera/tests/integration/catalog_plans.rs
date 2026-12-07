@@ -30,6 +30,8 @@ const NO_START: &str = "declares no start";
 
 /// Every bundled firmware and what its plan reaches.
 const EXPECTED: &[(&str, Expected)] = &[
+    ("gfx100ii-250", Gap(NO_XP5_INPUTS)),
+    ("gfx100ii-251", Gap(NO_XP5_INPUTS)),
     ("gfx100rf-112", Gap(NO_XP5_INPUTS)),
     ("gfx100rf-114", Gap(NO_XP5_INPUTS)),
     ("gfx100s-213", Gap(PLAN)),
