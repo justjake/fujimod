@@ -1082,10 +1082,10 @@ mod tests {
         ))
         .unwrap();
         fn bound(node: &serde_json::Value, ids: &mut Vec<String>) {
-            if node["kind"] == "control" {
-                if let Some(id) = node["id"].as_str() {
-                    ids.push(id.to_owned());
-                }
+            if node["kind"] == "control"
+                && let Some(id) = node["id"].as_str()
+            {
+                ids.push(id.to_owned());
             }
             if let Some(bindings) = node["bindings"].as_object() {
                 ids.extend(
