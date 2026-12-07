@@ -20,6 +20,7 @@ pub mod i2c;
 pub mod imaging;
 pub mod keys;
 pub mod lens;
+pub mod picture;
 pub mod power;
 pub mod resets;
 pub mod sd;

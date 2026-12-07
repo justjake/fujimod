@@ -45,6 +45,22 @@ pub struct Spec {
     pub cpus: Vec<board::armv7a::Config>,
     pub gic: Gic,
     pub nodes: Vec<Node>,
+    /// The board's picture is a daylight photo the models read as the
+    /// camera's light ([`crate::picture`]).
+    #[serde(default)]
+    pub picture_daylight: Option<PictureDaylight>,
+}
+/// A daylight photo's conversion to the camera's light, and the wall
+/// radiance in camera space the zone statistics measure it against.
+#[derive(Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PictureDaylight {
+    /// CIE XYZ to camera (R, G, B), row by row, in ten-thousandths.
+    pub color_matrix: [i32; 9],
+    /// Light of a white surface's green sites on the sensor's 16383 scale.
+    pub white: u16,
+    /// The declared wall's light per site in camera space.
+    pub radiance: [u16; 3],
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -774,6 +790,14 @@ pub fn build(
         } => image.film.as_ref().map(|film| film.linear_rgb),
         _ => None,
     });
+    let daylight = spec
+        .picture_daylight
+        .map(|d| crate::picture::Daylight::new(d.color_matrix, d.white).map(std::sync::Arc::new))
+        .transpose()?;
+    // Without a declared picture, the zone sums follow the board's picture,
+    // measured against the wall's camera-space radiance for a daylight photo
+    // and against the film's light otherwise.
+    let board_radiance = spec.picture_daylight.map(|d| d.radiance).or(film_radiance);
     let mut zone_source = None;
     for node in &spec.nodes {
         if let Model::ImagingControl {
@@ -1138,6 +1162,9 @@ pub fn build(
                         let reference = reference
                             .ok_or("a still color unit needs a reference white balance")?;
                         model = model.with_color(words.clone(), reference)?;
+                        if let Some(daylight) = &daylight {
+                            model = model.with_picture_daylight(daylight.clone())?;
+                        }
                         if tone.is_some() {
                             model = model.with_tone(tone_words.clone())?;
                         }
@@ -1185,6 +1212,9 @@ pub fn build(
                                 model = model.with_film_scene_light(statistics::SceneLight {
                                     value: scene_light.clone(),
                                 })?;
+                                if let Some(daylight) = &daylight {
+                                    model = model.with_picture_daylight(daylight.clone())?;
+                                }
                                 match film.picture {
                                     Some(picture) => model.with_film_picture(
                                         picture.width,
@@ -1254,6 +1284,8 @@ pub fn build(
                             sums: scene,
                             radiance: *radiance,
                         })?;
+                    } else if let Some(radiance) = board_radiance {
+                        model = model.with_board_picture(radiance, daylight.clone())?;
                     }
                     model = model.with_scene_light(statistics::SceneLight {
                         value: scene_light.clone(),
@@ -1494,6 +1526,9 @@ pub fn build(
                             let tile_phase =
                                 tile_phase.ok_or("A sensor frame needs its X-Trans tile phase")?;
                             control = control.with_sensor_frame(&profile, tile_phase)?;
+                            if let Some(daylight) = &daylight {
+                                control = control.with_picture_daylight(daylight.clone())?;
+                            }
                             if let Some(port) = &readout_port {
                                 control = control.with_readout_port(port.clone());
                             }
