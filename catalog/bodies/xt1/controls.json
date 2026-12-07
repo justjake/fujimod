@@ -350,9 +350,6 @@
       "location": "front",
       "manual_page": 61,
       "short_name": "FOCUS",
-      "connection_ids": [
-        "controls-adc-2"
-      ],
       "assignable": false,
       "pushable": false,
       "positions": [
@@ -425,9 +422,6 @@
       "location": "front",
       "manual_page": 53,
       "short_name": "METER",
-      "connection_ids": [
-        "controls-adc-7"
-      ],
       "assignable": false,
       "pushable": false,
       "positions": [
@@ -586,9 +580,6 @@
       "location": "rear",
       "manual_page": 8,
       "short_name": "REAR DIAL",
-      "connection_ids": [
-        "controls-encoder-3-8-3-9"
-      ],
       "assignable": true,
       "pushable": false,
       "default_function": "Adjust aperture by default when using a lens without an aperture ring; command-dial roles can be changed in the setup menu. Rotate to zoom during playback and manual-focus checking.",

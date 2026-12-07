@@ -4003,13 +4003,7 @@
           "upper": 1
         }
       },
-      "electrical": {
-        "kind": "adc",
-        "connection_id": "controls-adc-7",
-        "intervals": [{"kind": "literal", "lower": 131, "upper": 385}],
-        "callback": null,
-        "expected_result": null
-      }
+      "electrical": null
     },
     {
       "id": "row-24",
@@ -4029,13 +4023,7 @@
           "upper": 1
         }
       },
-      "electrical": {
-        "kind": "adc",
-        "connection_id": "controls-adc-7",
-        "intervals": [{"kind": "literal", "lower": 391, "upper": 730}],
-        "callback": null,
-        "expected_result": null
-      }
+      "electrical": null
     },
     {
       "id": "row-25",
@@ -4055,13 +4043,7 @@
           "upper": 1
         }
       },
-      "electrical": {
-        "kind": "adc",
-        "connection_id": "controls-adc-7",
-        "intervals": [{"kind": "literal", "lower": 733, "upper": 935}],
-        "callback": null,
-        "expected_result": null
-      }
+      "electrical": null
     },
     {
       "id": "row-26",
@@ -4081,13 +4063,7 @@
           "upper": 1
         }
       },
-      "electrical": {
-        "kind": "adc",
-        "connection_id": "controls-adc-2",
-        "intervals": [{"kind": "literal", "lower": 784, "upper": 1023}],
-        "callback": null,
-        "expected_result": null
-      }
+      "electrical": null
     },
     {
       "id": "row-27",
@@ -4107,13 +4083,7 @@
           "upper": 1
         }
       },
-      "electrical": {
-        "kind": "adc",
-        "connection_id": "controls-adc-2",
-        "intervals": [{"kind": "literal", "lower": 0, "upper": 242}],
-        "callback": null,
-        "expected_result": null
-      }
+      "electrical": null
     },
     {
       "id": "row-28",
@@ -4133,13 +4103,7 @@
           "upper": 1
         }
       },
-      "electrical": {
-        "kind": "adc",
-        "connection_id": "controls-adc-2",
-        "intervals": [{"kind": "literal", "lower": 243, "upper": 783}],
-        "callback": null,
-        "expected_result": null
-      }
+      "electrical": null
     },
     {
       "id": "row-29",
@@ -6291,11 +6255,7 @@
         "control_id": "rear_command_dial"
       },
       "scanner": null,
-      "electrical": {
-        "kind": "gpio_fixed_cycle",
-        "connection_id": "controls-encoder-3-8-3-9",
-        "cycle_sign": 1
-      }
+      "electrical": null
     },
     {
       "id": "debug-45",
@@ -6306,11 +6266,7 @@
         "control_id": "rear_command_dial"
       },
       "scanner": null,
-      "electrical": {
-        "kind": "gpio_fixed_cycle",
-        "connection_id": "controls-encoder-3-8-3-9",
-        "cycle_sign": -1
-      }
+      "electrical": null
     },
     {
       "id": "debug-52",
