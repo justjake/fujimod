@@ -467,6 +467,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(config.start, fujimod_catalog_configuration::RunStart::Setup);
+        let identity = config.reference.firmware.boot_rom.as_ref().unwrap();
+        assert_eq!(identity.address, ROM_BASE);
+        assert_eq!(identity.content.size, ROM_SIZE as u64);
+        assert_eq!(identity.content.sha256, ROM_SHA256);
         let rom = start(false, vec![]).unwrap();
         assert_eq!(rom.source_straps, 2);
     }
