@@ -460,6 +460,18 @@ mod tests {
     }
 
     #[test]
+    fn x_h2_533_setup_overlay_selects_internal_flash() {
+        let config = fujimod_catalog_resolution::ResolvedConfiguration::with_overlays(
+            "xh2-533",
+            &["xh2-533-setup-start".into()],
+        )
+        .unwrap();
+        assert_eq!(config.start, fujimod_catalog_configuration::RunStart::Setup);
+        let rom = start(false, vec![]).unwrap();
+        assert_eq!(rom.source_straps, 2);
+    }
+
+    #[test]
     fn the_xh2_card_handoff_declares_the_stock_setup_it_runs() {
         let handoff = Handoff::for_firmware("xh2-530").unwrap().unwrap();
         assert_eq!(
