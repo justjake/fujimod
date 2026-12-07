@@ -103,11 +103,70 @@ fn fixture() -> (Vec<u8>, FirmwareSettings) {
                 store: "bank".into(),
                 offset: 0xf7,
                 values: BTreeMap::from([("off".into(), vec![0]), ("on".into(), vec![1])]),
+                mask: None,
                 additional_writes: BTreeMap::new(),
             },
         )]),
     };
     (update(&section, 4, 0x10), layout)
+}
+
+#[test]
+fn masked_settings_share_a_byte_and_replace_only_their_bits() {
+    let (source, mut layout) = fixture();
+    let flash = flash_image(&source, 4).unwrap();
+    let masked = |values: [(&str, u8); 2], mask| NamedSetting {
+        store: "bank".into(),
+        offset: 0x300,
+        values: values
+            .into_iter()
+            .map(|(n, v)| (n.into(), vec![v]))
+            .collect(),
+        mask: Some(mask),
+        additional_writes: BTreeMap::new(),
+    };
+    layout
+        .settings
+        .insert("low".into(), masked([("a", 0x01), ("b", 0x02)], 0x03));
+    layout
+        .settings
+        .insert("high".into(), masked([("x", 0x10), ("y", 0x20)], 0x30));
+    layout.validate().unwrap();
+    let stock = build(&layout, &flash, &BTreeMap::new(), None)
+        .unwrap()
+        .bank
+        .unwrap()
+        .bytes[0x300];
+    let requested = BTreeMap::from([("low".into(), "b".into()), ("high".into(), "y".into())]);
+    let bank = build(&layout, &flash, &requested, None)
+        .unwrap()
+        .bank
+        .unwrap();
+    assert_eq!(bank.bytes[0x300], stock & !0x33 | 0x22);
+    assert_eq!(value(&layout, &bank.bytes, "low").as_deref(), Some("b"));
+    assert_eq!(value(&layout, &bank.bytes, "high").as_deref(), Some("y"));
+
+    let mut overlapping = layout.clone();
+    overlapping
+        .settings
+        .insert("wide".into(), masked([("p", 0x04), ("q", 0x08)], 0x0f));
+    assert!(overlapping.validate().is_err());
+    let mut outside = layout.clone();
+    outside
+        .settings
+        .insert("loose".into(), masked([("p", 0x40), ("q", 0x80)], 0x40));
+    assert!(outside.validate().is_err());
+    for name in ["early", "whole"] {
+        let mut whole = layout.clone();
+        whole.settings.insert(
+            name.into(),
+            NamedSetting {
+                mask: None,
+                ..masked([("p", 0x40), ("q", 0x80)], 0xc0)
+            },
+        );
+        assert!(whole.validate().is_err());
+    }
 }
 
 #[test]
@@ -209,6 +268,7 @@ fn profile_fixture_marked(marker: u8) -> (Vec<u8>, FirmwareSettings) {
                     .into_iter()
                     .map(|(n, v)| (n.into(), vec![v]))
                     .collect(),
+                mask: None,
                 additional_writes: BTreeMap::new(),
             },
         );
@@ -281,6 +341,7 @@ fn configuration_windows_feed_derived_fields_and_place_no_bank() {
             store: "bank".into(),
             offset: 0,
             values: BTreeMap::from([("on".into(), vec![1])]),
+            mask: None,
             additional_writes: BTreeMap::new(),
         },
     );
