@@ -43,12 +43,12 @@
         {
           "id": "flash-reader",
           "title": "Flash reader located",
-          "result": "stale"
+          "result": "pass"
         },
         {
           "id": "state-regions",
           "title": "State-dump regions located",
-          "result": "stale"
+          "result": "pass"
         },
         {
           "id": "restart-facts",
@@ -83,6 +83,11 @@
         {
           "id": "boot-patch-facts",
           "title": "Boot-patch triggers, clears and free spaces located",
+          "result": "inapplicable"
+        },
+        {
+          "id": "xpp-sd-boot-v2-facts",
+          "title": "XPP SD boot v2 ROM and release handoff located",
           "result": "inapplicable"
         }
       ],
@@ -133,17 +138,17 @@
           "id": "flash-reader",
           "label": "Flash reader located",
           "stage": "flash-reader",
-          "result": "stale",
-          "passed": 0,
-          "total": 0
+          "result": "pass",
+          "passed": 1,
+          "total": 1
         },
         {
           "id": "state-regions",
           "label": "State-dump regions located",
           "stage": "state-regions",
-          "result": "stale",
-          "passed": 0,
-          "total": 0
+          "result": "pass",
+          "passed": 1,
+          "total": 1
         },
         {
           "id": "restart-facts",
@@ -246,6 +251,21 @@
         {
           "id": "sd-boot-v2-fujimod-boots-in-emulator",
           "title": "SD boot v2: FujiMod boots from an SD card in the emulator",
+          "result": "inapplicable"
+        },
+        {
+          "id": "xpp-sd-boot-v2-rom-handoff",
+          "title": "XPP SD boot v2 reaches flash handoff from ROM",
+          "result": "inapplicable"
+        },
+        {
+          "id": "xpp-sd-boot-v2-rec",
+          "title": "XPP SD boot v2 confirms the release in REC",
+          "result": "inapplicable"
+        },
+        {
+          "id": "xpp-sd-boot-v2-stock-fallback",
+          "title": "XPP stock updater and JIG with a release SD card",
           "result": "inapplicable"
         }
       ],
@@ -639,6 +659,11 @@
         {
           "id": "sd-boot-v2-fujimod-built",
           "title": "SD boot v2: FujiMod release built",
+          "result": "inapplicable"
+        },
+        {
+          "id": "xpp-sd-boot-v2-release-store",
+          "title": "XPP SD boot v2 release store verified",
           "result": "inapplicable"
         }
       ],
@@ -1192,6 +1217,14 @@
           "total": 1
         },
         {
+          "id": "walkthroughs/focus-bkt",
+          "label": "focus-bkt",
+          "stage": "walkthroughs",
+          "result": "not-run",
+          "passed": 0,
+          "total": 1
+        },
+        {
           "id": "walkthroughs/sd-boot-v2-stage1-internal-flash-install",
           "label": "sd-boot-v2-stage1-internal-flash-install",
           "stage": "walkthroughs",
@@ -1210,14 +1243,6 @@
         {
           "id": "walkthroughs/internal-data-backup",
           "label": "internal-data-backup",
-          "stage": "walkthroughs",
-          "result": "not-run",
-          "passed": 0,
-          "total": 1
-        },
-        {
-          "id": "walkthroughs/welcome-sheet",
-          "label": "welcome-sheet",
           "stage": "walkthroughs",
           "result": "not-run",
           "passed": 0,
@@ -1290,6 +1315,14 @@
         {
           "id": "walkthroughs/sd-autostart",
           "label": "sd-autostart",
+          "stage": "walkthroughs",
+          "result": "not-run",
+          "passed": 0,
+          "total": 1
+        },
+        {
+          "id": "walkthroughs/focus-stacking",
+          "label": "focus-stacking",
           "stage": "walkthroughs",
           "result": "not-run",
           "passed": 0,
@@ -1865,6 +1898,15 @@
           "milestone": true
         },
         {
+          "id": "mod-build/focus-bkt",
+          "label": "focus-bkt links",
+          "stage": "mod-build",
+          "result": "not-run",
+          "passed": 0,
+          "total": 1,
+          "milestone": true
+        },
+        {
           "id": "mod-build/sd-boot-v2-stage1-internal-flash-install",
           "label": "sd-boot-v2-stage1-internal-flash-install links",
           "stage": "mod-build",
@@ -1885,15 +1927,6 @@
         {
           "id": "mod-build/internal-data-backup",
           "label": "internal-data-backup links",
-          "stage": "mod-build",
-          "result": "not-run",
-          "passed": 0,
-          "total": 1,
-          "milestone": true
-        },
-        {
-          "id": "mod-build/welcome-sheet",
-          "label": "welcome-sheet links",
           "stage": "mod-build",
           "result": "not-run",
           "passed": 0,
@@ -1980,6 +2013,15 @@
           "passed": 0,
           "total": 1,
           "milestone": true
+        },
+        {
+          "id": "mod-build/focus-stacking",
+          "label": "focus-stacking links",
+          "stage": "mod-build",
+          "result": "not-run",
+          "passed": 0,
+          "total": 1,
+          "milestone": true
         }
       ]
     },
@@ -2011,6 +2053,21 @@
         {
           "id": "sd-boot-v2-autostart-installs-on-camera",
           "title": "SD boot v2: autostart installs on a camera",
+          "result": "inapplicable"
+        },
+        {
+          "id": "xpp-sd-boot-v2-autostart-observed-on-camera",
+          "title": "XPP Automatic Boot observed on a camera",
+          "result": "inapplicable"
+        },
+        {
+          "id": "xpp-sd-boot-v2-boots-on-camera",
+          "title": "XPP SD boot v2 release boots on a camera",
+          "result": "inapplicable"
+        },
+        {
+          "id": "xpp-sd-boot-v2-automatic-boot-on-camera",
+          "title": "XPP Automatic Boot release qualified on camera",
           "result": "inapplicable"
         },
         {
@@ -2192,10 +2249,10 @@
     "ae-bkt-setting": "not-run",
     "multiple-exposure-control": "not-run",
     "interval-timer": "not-run",
+    "focus-bkt": "not-run",
     "sd-boot-v2-stage1-internal-flash-install": "not-run",
     "ota-update": "not-run",
     "internal-data-backup": "not-run",
-    "welcome-sheet": "not-run",
     "hardware-divide": "not-run",
     "hardware-divide-history": "not-run",
     "live-view-speedups": "not-run",
@@ -2204,6 +2261,7 @@
     "language-font-guard": "not-run",
     "fast-processing": "not-run",
     "boot-setup": "not-run",
-    "sd-autostart": "not-run"
+    "sd-autostart": "not-run",
+    "focus-stacking": "not-run"
   }
 }
