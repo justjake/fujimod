@@ -267,6 +267,7 @@ impl Camera {
                     if let Err(error) = shown.viewer.show(&frames) {
                         eprintln!("camera window: {error}");
                     }
+                    shown.viewer.finish_step(self);
                     if self.progress() == before {
                         shown.stopped = Some("no guest progress".into());
                     }

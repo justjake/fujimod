@@ -133,8 +133,7 @@ pub fn serve<R: Run>(
         run.step()?;
         let frames = run.frames()?;
         viewer.show(&frames)?;
-        viewer.publish_metrics(&run);
-        viewer.hold_to_real_time(&run);
+        viewer.finish_step(&run);
     }
     run.finish()
 }
@@ -380,6 +379,12 @@ impl Viewer {
             let _ = video.sender.send(VideoFrame { data, duration });
         }
         Ok(())
+    }
+
+    /// Publish the run's speed and apply its speed limit after a live guest step.
+    pub fn finish_step(&mut self, run: &dyn Run) {
+        self.publish_metrics(run);
+        self.hold_to_real_time(run);
     }
 
     /// In real time, wait while the guest is ahead of the wall clock, at most a frame.
