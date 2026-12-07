@@ -742,6 +742,20 @@ impl Recipe {
                             options.hold_units()?,
                             options.fallback_wait_seconds,
                         )?
+                    } else if options.prepare_installed_flash
+                        && storage.is_none()
+                        && setup.card_boot.is_some()
+                        && setup.stock_selector.is_none()
+                    {
+                        // A recipe with card-resident setup, started with the installed flash
+                        // attached and no unit storage image: the full RAM image alone.
+                        xp5::package_flash_attached(
+                            &inverted,
+                            setup,
+                            ram,
+                            options.hold_units()?,
+                            options.stop,
+                        )?
                     } else if setup.stock_selector.is_some() && storage.is_none() {
                         // The recipe's own startup: the preloaded selector does not boot this body.
                         xp5::package_stock_selector(
