@@ -161,6 +161,32 @@ select,
   color: #111;
   font-weight: 600;
 }
+.setups {
+  display: grid;
+  gap: 8px;
+}
+.setups h3 {
+  margin: 6px 0 0;
+  color: #aeaeb2;
+  font-size: 12px;
+  font-weight: 400;
+}
+.launcher .setup {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  text-align: left;
+}
+.setup strong {
+  overflow: hidden;
+  color: #f2f2f7;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.setup span {
+  color: #8e8e93;
+}
 .launcher button:disabled {
   cursor: default;
   opacity: 0.45;

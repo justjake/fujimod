@@ -147,7 +147,7 @@ Users:
 `ControlInput` list. Inputs still decide what is supported and which positions
 exist; the face, icon and caption of each node come from `marking`. Grouping
 into D-pads and command controls reads `behavior.kind` instead of id suffixes.
-Device panels such as `devices/x70/panel.json` keep their explicit nodes.
+Body panels such as `src/panels/x70.json` keep their explicit nodes.
 
 The session controller receives the body's `PhysicalControls` with the boot
 configuration from the web app, which reads them from the catalog.

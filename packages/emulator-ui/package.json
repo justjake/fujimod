@@ -8,6 +8,8 @@
     "./EmulatorWorkspace": "./src/EmulatorWorkspace.tsx",
     "./Feedback": "./src/Feedback.tsx",
     "./LoadingAssets": "./src/LoadingAssets.tsx",
+    "./panels": "./src/panels/index.ts",
+    "./panels/*.json": "./src/panels/*.json",
     "./ViewportControls": "./src/ViewportControls.tsx",
     "./archive": "./src/archive.ts",
     "./engine/api": "./src/engine/api.ts",
