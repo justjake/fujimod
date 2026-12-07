@@ -38,6 +38,15 @@ pub(crate) struct Engines {
     target: RunEngine,
 }
 
+/// The engine a configuration runs on.
+fn engine(configuration: &ResolvedConfiguration) -> RunEngine {
+    configuration
+        .configuration
+        .execution
+        .as_ref()
+        .map_or(RunEngine::Unicorn, |execution| execution.engine)
+}
+
 /// Pick the startup and continuation engines for an XP5 start entering at EL3
 /// on a board whose A53 cores run EL0 and EL1 only in this mode and policy.
 pub(crate) fn engines(
