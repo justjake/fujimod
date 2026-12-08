@@ -58,7 +58,7 @@
         {
           "id": "card-files",
           "title": "Optional card file access located",
-          "result": "pass"
+          "result": "stale"
         },
         {
           "id": "controls",
@@ -68,7 +68,7 @@
         {
           "id": "settings-layout",
           "title": "Settings layout located",
-          "result": "pass"
+          "result": "stale"
         },
         {
           "id": "sd-facts",
@@ -83,6 +83,11 @@
         {
           "id": "boot-patch-facts",
           "title": "Boot-patch triggers, clears and free spaces located",
+          "result": "inapplicable"
+        },
+        {
+          "id": "xpp-sd-boot-v2-facts",
+          "title": "XPP SD boot v2 ROM and release handoff located",
           "result": "inapplicable"
         }
       ],
@@ -158,9 +163,9 @@
           "id": "card-files",
           "label": "Optional card file access located",
           "stage": "card-files",
-          "result": "pass",
-          "passed": 1,
-          "total": 1
+          "result": "stale",
+          "passed": 0,
+          "total": 0
         },
         {
           "id": "controls",
@@ -175,7 +180,7 @@
           "id": "settings-layout",
           "label": "Settings layout located",
           "stage": "settings-layout",
-          "result": "pass",
+          "result": "stale",
           "passed": 1,
           "total": 1,
           "milestone": true
@@ -232,7 +237,7 @@
         {
           "id": "stock",
           "title": "Stock features reproduced",
-          "result": "not-run"
+          "result": "partial"
         },
         {
           "id": "sd-boot-v1-stock-boots-in-emulator",
@@ -247,6 +252,21 @@
         {
           "id": "sd-boot-v2-fujimod-boots-in-emulator",
           "title": "SD boot v2: FujiMod boots from an SD card in the emulator",
+          "result": "inapplicable"
+        },
+        {
+          "id": "xpp-sd-boot-v2-rom-handoff",
+          "title": "XPP SD boot v2 reaches flash handoff from ROM",
+          "result": "inapplicable"
+        },
+        {
+          "id": "xpp-sd-boot-v2-rec",
+          "title": "XPP SD boot v2 confirms the release in REC",
+          "result": "inapplicable"
+        },
+        {
+          "id": "xpp-sd-boot-v2-stock-fallback",
+          "title": "XPP stock updater and JIG with a release SD card",
           "result": "inapplicable"
         }
       ],
@@ -273,8 +293,8 @@
           "id": "stock/record-picture",
           "label": "Record picture",
           "stage": "stock",
-          "result": "not-run",
-          "passed": 0,
+          "result": "pass",
+          "passed": 1,
           "total": 1,
           "milestone": true
         },
@@ -340,8 +360,8 @@
           "id": "stock/playback-picture",
           "label": "Playback picture",
           "stage": "stock",
-          "result": "not-run",
-          "passed": 0,
+          "result": "pass",
+          "passed": 1,
           "total": 1,
           "milestone": true
         },
@@ -373,8 +393,8 @@
           "id": "stock/sd",
           "label": "SD",
           "stage": "stock",
-          "result": "not-run",
-          "passed": 0,
+          "result": "pass",
+          "passed": 1,
           "total": 1,
           "milestone": true
         },
@@ -607,7 +627,7 @@
         {
           "id": "language-font-bank",
           "title": "Language font bank located and kept out of mod memory",
-          "result": "pass"
+          "result": "stale"
         },
         {
           "id": "mod-memory",
@@ -617,17 +637,17 @@
         {
           "id": "mod-target",
           "title": "Mod target generated from facts",
-          "result": "pass"
+          "result": "stale"
         },
         {
           "id": "mod-build",
           "title": "Every shipped mod built",
-          "result": "pass"
+          "result": "stale"
         },
         {
           "id": "mod-effect",
           "title": "First mod effect observed in the emulator",
-          "result": "pass"
+          "result": "stale"
         },
         {
           "id": "walkthroughs",
@@ -637,7 +657,7 @@
         {
           "id": "sd-boot-v1-fujimod-built",
           "title": "SD boot v1: FujiMod SD image built",
-          "result": "not-run"
+          "result": "stale"
         },
         {
           "id": "firmware-update-fujimod-built",
@@ -648,6 +668,11 @@
           "id": "sd-boot-v2-fujimod-built",
           "title": "SD boot v2: FujiMod release built",
           "result": "inapplicable"
+        },
+        {
+          "id": "xpp-sd-boot-v2-release-store",
+          "title": "XPP SD boot v2 release store verified",
+          "result": "inapplicable"
         }
       ],
       "steps": [
@@ -655,9 +680,9 @@
           "id": "language-font-bank",
           "label": "Language font bank located and kept out of mod memory",
           "stage": "language-font-bank",
-          "result": "pass",
-          "passed": 1,
-          "total": 1
+          "result": "stale",
+          "passed": 0,
+          "total": 0
         },
         {
           "id": "mod-memory",
@@ -672,7 +697,7 @@
           "id": "mod-target",
           "label": "Mod target generated from facts",
           "stage": "mod-target",
-          "result": "pass",
+          "result": "stale",
           "passed": 1,
           "total": 1,
           "milestone": true
@@ -681,15 +706,15 @@
           "id": "mod-build",
           "label": "Every shipped mod built",
           "stage": "mod-build",
-          "result": "pass",
-          "passed": 1,
-          "total": 1
+          "result": "stale",
+          "passed": 0,
+          "total": 0
         },
         {
           "id": "mod-effect",
           "label": "First mod effect observed in the emulator",
           "stage": "mod-effect",
-          "result": "pass",
+          "result": "stale",
           "passed": 1,
           "total": 1,
           "milestone": true
@@ -698,9 +723,9 @@
           "id": "sd-boot-v1-fujimod-built",
           "label": "SD boot v1: FujiMod SD image built",
           "stage": "sd-boot-v1-fujimod-built",
-          "result": "not-run",
-          "passed": 0,
-          "total": 0,
+          "result": "stale",
+          "passed": 1,
+          "total": 1,
           "milestone": true
         },
         {
@@ -1200,6 +1225,14 @@
           "total": 1
         },
         {
+          "id": "walkthroughs/focus-bkt",
+          "label": "focus-bkt",
+          "stage": "walkthroughs",
+          "result": "not-run",
+          "passed": 0,
+          "total": 1
+        },
+        {
           "id": "walkthroughs/sd-boot-v2-stage1-internal-flash-install",
           "label": "sd-boot-v2-stage1-internal-flash-install",
           "stage": "walkthroughs",
@@ -1218,14 +1251,6 @@
         {
           "id": "walkthroughs/internal-data-backup",
           "label": "internal-data-backup",
-          "stage": "walkthroughs",
-          "result": "not-run",
-          "passed": 0,
-          "total": 1
-        },
-        {
-          "id": "walkthroughs/welcome-sheet",
-          "label": "welcome-sheet",
           "stage": "walkthroughs",
           "result": "not-run",
           "passed": 0,
@@ -1304,6 +1329,22 @@
           "total": 1
         },
         {
+          "id": "walkthroughs/focus-stacking",
+          "label": "focus-stacking",
+          "stage": "walkthroughs",
+          "result": "not-run",
+          "passed": 0,
+          "total": 1
+        },
+        {
+          "id": "walkthroughs/restart-keeps-settings",
+          "label": "restart-keeps-settings",
+          "stage": "walkthroughs",
+          "result": "not-run",
+          "passed": 0,
+          "total": 1
+        },
+        {
           "id": "mod-build/live-view-custom-settings-editor",
           "label": "Live view custom settings editor",
           "stage": "mod-build",
@@ -1336,7 +1377,7 @@
           "id": "mod-build/fujimod",
           "label": "fujimod links",
           "stage": "mod-build",
-          "result": "pass",
+          "result": "stale",
           "passed": 1,
           "total": 1,
           "milestone": true
@@ -1426,7 +1467,7 @@
           "id": "mod-build/film-sims",
           "label": "film-sims links",
           "stage": "mod-build",
-          "result": "pass",
+          "result": "stale",
           "passed": 1,
           "total": 1,
           "milestone": true
@@ -1714,7 +1755,7 @@
           "id": "mod-build/hide-films",
           "label": "hide-films links",
           "stage": "mod-build",
-          "result": "pass",
+          "result": "stale",
           "passed": 1,
           "total": 1,
           "milestone": true
@@ -1873,6 +1914,15 @@
           "milestone": true
         },
         {
+          "id": "mod-build/focus-bkt",
+          "label": "focus-bkt links",
+          "stage": "mod-build",
+          "result": "not-run",
+          "passed": 0,
+          "total": 1,
+          "milestone": true
+        },
+        {
           "id": "mod-build/sd-boot-v2-stage1-internal-flash-install",
           "label": "sd-boot-v2-stage1-internal-flash-install links",
           "stage": "mod-build",
@@ -1893,15 +1943,6 @@
         {
           "id": "mod-build/internal-data-backup",
           "label": "internal-data-backup links",
-          "stage": "mod-build",
-          "result": "not-run",
-          "passed": 0,
-          "total": 1,
-          "milestone": true
-        },
-        {
-          "id": "mod-build/welcome-sheet",
-          "label": "welcome-sheet links",
           "stage": "mod-build",
           "result": "not-run",
           "passed": 0,
@@ -1984,8 +2025,26 @@
           "id": "mod-build/sd-autostart",
           "label": "sd-autostart links",
           "stage": "mod-build",
-          "result": "pass",
+          "result": "stale",
           "passed": 1,
+          "total": 1,
+          "milestone": true
+        },
+        {
+          "id": "mod-build/focus-stacking",
+          "label": "focus-stacking links",
+          "stage": "mod-build",
+          "result": "not-run",
+          "passed": 0,
+          "total": 1,
+          "milestone": true
+        },
+        {
+          "id": "mod-build/restart-keeps-settings",
+          "label": "restart-keeps-settings links",
+          "stage": "mod-build",
+          "result": "not-run",
+          "passed": 0,
           "total": 1,
           "milestone": true
         }
@@ -2019,6 +2078,21 @@
         {
           "id": "sd-boot-v2-autostart-installs-on-camera",
           "title": "SD boot v2: autostart installs on a camera",
+          "result": "inapplicable"
+        },
+        {
+          "id": "xpp-sd-boot-v2-autostart-observed-on-camera",
+          "title": "XPP Automatic Boot observed on a camera",
+          "result": "inapplicable"
+        },
+        {
+          "id": "xpp-sd-boot-v2-boots-on-camera",
+          "title": "XPP SD boot v2 release boots on a camera",
+          "result": "inapplicable"
+        },
+        {
+          "id": "xpp-sd-boot-v2-automatic-boot-on-camera",
+          "title": "XPP Automatic Boot release qualified on camera",
           "result": "inapplicable"
         },
         {
@@ -2080,7 +2154,9 @@
   ],
   "stock": {
     "record-picture": {
-      "result": "not-run"
+      "result": "pass",
+      "passed": 1,
+      "total": 1
     },
     "record-movie": {
       "result": "not-run"
@@ -2098,7 +2174,9 @@
       "result": "not-run"
     },
     "playback-picture": {
-      "result": "not-run"
+      "result": "pass",
+      "passed": 4,
+      "total": 4
     },
     "playback-movie": {
       "result": "not-run"
@@ -2110,7 +2188,9 @@
       "result": "not-run"
     },
     "sd": {
-      "result": "not-run"
+      "result": "pass",
+      "passed": 2,
+      "total": 2
     },
     "card-slots": {
       "result": "not-run"
@@ -2181,10 +2261,10 @@
     "ae-bkt-setting": "not-run",
     "multiple-exposure-control": "not-run",
     "interval-timer": "not-run",
+    "focus-bkt": "not-run",
     "sd-boot-v2-stage1-internal-flash-install": "not-run",
     "ota-update": "not-run",
     "internal-data-backup": "not-run",
-    "welcome-sheet": "not-run",
     "hardware-divide": "not-run",
     "hardware-divide-history": "not-run",
     "live-view-speedups": "not-run",
@@ -2193,6 +2273,8 @@
     "language-font-guard": "not-run",
     "fast-processing": "not-run",
     "boot-setup": "not-run",
-    "sd-autostart": "not-run"
+    "sd-autostart": "not-run",
+    "focus-stacking": "not-run",
+    "restart-keeps-settings": "not-run"
   }
 }
