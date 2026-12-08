@@ -49,6 +49,22 @@ test('site asset manifests name only staged paths with sizes and hashes', () => 
   assert.throws(() => validateSiteAssets({ schema: 1, files: [{ ...file, sha256: 'x' }] }), /hash/);
 });
 
+test('SDK docs built before preview backdrops still carry forward', () => {
+  const docs = (assets?: unknown) =>
+    JSON.stringify({
+      schema: 1,
+      components: [
+        {
+          slug: 'group',
+          declarations: [],
+          previews: [{ slug: 'rows', page: '/docs/sdk/focal/group/rows/preview.html', assets }],
+        },
+      ],
+    });
+  assert.ok(sdkDocsFiles(parseSdkDocs(docs())).every((name) => !name.endsWith('.webp')));
+  assert.throws(() => parseSdkDocs(docs(['preview-initial.webp'])), /Invalid FocalUI SDK preview/);
+});
+
 test('carrying a deployed site verifies every asset and the runtime Camera API', async () => {
   const declarations = await readFile(
     new URL('../../../bindings/javascript/emulator/camera.generated.ts', import.meta.url),

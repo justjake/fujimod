@@ -60,12 +60,13 @@ export function parseSdkDocs(json: string): FocalSdkDocs {
         !slug.test(preview.slug) ||
         previews.has(preview.slug) ||
         preview.page !== `/${sdkDocsPath}/${component.slug}/${preview.slug}/preview.html` ||
-        !Array.isArray(preview.assets) ||
-        preview.assets.length !== 3 ||
-        preview.assets.some(
-          (asset: unknown) => typeof asset !== 'string' || !backdropAssets.has(asset),
-        ) ||
-        new Set(preview.assets).size !== preview.assets.length ||
+        (preview.assets !== undefined &&
+          (!Array.isArray(preview.assets) ||
+            preview.assets.length !== 3 ||
+            preview.assets.some(
+              (asset: unknown) => typeof asset !== 'string' || !backdropAssets.has(asset),
+            ) ||
+            new Set(preview.assets).size !== preview.assets.length)) ||
         (preview.photo !== undefined && typeof preview.photo !== 'boolean')
       )
         throw Error(`Invalid FocalUI SDK preview: ${component.slug}`);
@@ -81,7 +82,7 @@ export function sdkDocsFiles(docs: FocalSdkDocs): string[] {
     ...(docs.sharedAssets ?? []),
     ...docs.components.flatMap((component) =>
       component.previews.flatMap((preview) => {
-        const names = [...previewAssets, ...preview.assets];
+        const names = [...previewAssets, ...(preview.assets ?? [])];
         return names.map((name) => `${component.slug}/${preview.slug}/${name}`);
       }),
     ),

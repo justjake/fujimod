@@ -139,7 +139,8 @@ try {
       assert.ok(await page.getByRole('button', { name: 'Disable debug mode' }).isDisabled());
       assert.equal(await page.getByRole('button', { name: 'Enable debug mode' }).count(), 1);
       const log = page.getByRole('region', { name: 'Connection log' });
-      assert.ok((await log.innerText()).includes('Device info'), 'identity exchange is logged');
+      // Offscreen log rows skip rendering (content-visibility), so read the DOM text.
+      assert.ok((await log.textContent())?.includes('Device info'), 'identity exchange is logged');
       // One camera: no camera column and no camera filters.
       assert.equal(await page.locator('.cl-camera').count(), 0);
       assert.equal(await page.getByRole('group', { name: 'Log cameras' }).count(), 0);
@@ -151,7 +152,10 @@ try {
 
       await page.getByLabel('Console command', { exact: true }).fill('help');
       await page.getByRole('button', { name: 'Send', exact: true }).click();
-      await log.getByText('Fuji console ready', { exact: false }).first().waitFor();
+      await log
+        .getByText('Fuji console ready', { exact: false })
+        .first()
+        .waitFor({ state: 'attached' });
 
       // Download all is a zip: a manifest plus a folder per camera of binary files.
       await page.locator('.files .tree', { hasText: 'configuration.bin' }).waitFor();
