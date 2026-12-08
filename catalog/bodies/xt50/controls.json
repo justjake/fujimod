@@ -441,12 +441,33 @@
       "location": "front",
       "manual_page": 121,
       "icon": "flash",
+      "connection_ids": [
+        "flash-pop-up-detect"
+      ],
       "assignable": false,
       "pushable": false,
+      "positions": [
+        {
+          "id": "closed",
+          "label": "Closed"
+        },
+        {
+          "id": "raised",
+          "label": "Raised"
+        }
+      ],
       "default_function": "Pop up the flash.",
       "mechanical": false,
       "behavior": {
-        "kind": "lever"
+        "kind": "lever",
+        "positions": [
+          {
+            "id": "closed"
+          },
+          {
+            "id": "raised"
+          }
+        ]
       }
     },
     "fn1_button": {
@@ -488,15 +509,15 @@
       "pushable": false,
       "positions": [
         {
-          "id": "S (AF-S)",
+          "id": "S",
           "label": "S (AF-S)"
         },
         {
-          "id": "C (AF-C)",
+          "id": "C",
           "label": "C (AF-C)"
         },
         {
-          "id": "M (manual)",
+          "id": "M",
           "label": "M (manual)"
         }
       ],
@@ -506,13 +527,13 @@
         "kind": "switch",
         "positions": [
           {
-            "id": "S (AF-S)"
+            "id": "S"
           },
           {
-            "id": "C (AF-C)"
+            "id": "C"
           },
           {
-            "id": "M (manual)"
+            "id": "M"
           }
         ]
       }

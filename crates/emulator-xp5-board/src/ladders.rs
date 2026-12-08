@@ -160,8 +160,6 @@ pub struct GpioSwitch {
     pub pin: Pin,
     pub high: String,
     pub low: String,
-    /// Declared initial physical position; later positions are external inputs.
-    pub initial_high: bool,
     pub basis: String,
 }
 

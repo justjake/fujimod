@@ -57,6 +57,8 @@ pub struct Idle<'a> {
     pub adc: &'a [u16],
     /// The power controller's current value of a register.
     pub register: &'a dyn Fn(u8) -> Result<u16, String>,
+    /// The level a GPIO input pad currently presents.
+    pub gpio: &'a dyn Fn(Pin) -> Result<bool, String>,
 }
 
 pub use fujimod_emulator_session::inputs::Panel;
@@ -419,7 +421,7 @@ pub fn compile(
             label: label.clone(),
             kind: "switch".into(),
             positions: vec![switch.low.clone(), switch.high.clone()],
-            initial: if switch.initial_high {
+            initial: if (idle.gpio)(switch.pin)? {
                 &switch.high
             } else {
                 &switch.low
@@ -730,6 +732,7 @@ pub fn connect(
         &Idle {
             adc: &samples,
             register: &register,
+            gpio: &|pin| inputs.gpio_level(usize::from(pin.port), usize::from(pin.pin)),
         },
         ticks_per_second,
     )?;
@@ -773,6 +776,7 @@ mod tests {
             &Idle {
                 adc: &adc,
                 register: &|_| Ok(0),
+                gpio: &|_| Ok(true),
             },
             1_000_000_000,
         )
@@ -814,6 +818,7 @@ mod tests {
             &Idle {
                 adc: &adc,
                 register: &|_| Ok(0),
+                gpio: &|_| Ok(true),
             },
             1_000_000_000,
         )
@@ -825,6 +830,199 @@ mod tests {
             node: "adc".into(),
             channel,
             value,
+        }
+    }
+
+    /// The body's panel at the run's own ADC samples, with GPIO pads at the levels `pad` reports.
+    fn run_panel(configuration: &str, pad: &dyn Fn(Pin) -> Result<bool, String>) -> Panel {
+        let resolved = ResolvedConfiguration::bundled(configuration).unwrap();
+        let options = crate::ladder_controls::ladders(&resolved).unwrap().unwrap();
+        let names = crate::ladder_controls::panel_names(&resolved).unwrap();
+        let Some(fujimod_catalog_configuration::RunInputs::Xp5(inputs)) = resolved.inputs.as_ref()
+        else {
+            panic!("{configuration} has XP5 inputs");
+        };
+        let adc = inputs
+            .blocks
+            .iter()
+            .find_map(|block| match block {
+                fujimod_catalog_configuration::application::ApplicationBlockInput::Adc {
+                    samples,
+                    ..
+                } => Some(samples.clone()),
+                _ => None,
+            })
+            .unwrap();
+        compile(
+            &options,
+            &names,
+            &Nodes {
+                adc: "adc".into(),
+                gpio: "gpio".into(),
+                power: ("spi".into(), 0),
+                rear_dial: Some("rear-dial".into()),
+                front_dial: Some("front-dial".into()),
+                fn_dial: Some("fn-dial".into()),
+            },
+            &Idle {
+                adc: &adc,
+                register: &|_| Ok(0),
+                gpio: pad,
+            },
+            1_000_000_000,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn xt50_latched_positions_are_the_catalog_position_ids() {
+        let resolved = ResolvedConfiguration::bundled("xt50-132").unwrap();
+        let document = resolved.reference.physical_controls.unwrap();
+        let catalog =
+            fujimod_catalog_controls::PhysicalControls::decode_document(&document, "xt50").unwrap();
+        let panel = run_panel("xt50-132", &|_| Ok(true));
+        let mut latched = Vec::new();
+        for control in &panel.wiring.controls {
+            if matches!(control.kind.as_str(), "switch" | "dial") {
+                let ids: Vec<&str> = catalog
+                    .control(&control.id)
+                    .unwrap()
+                    .control
+                    .positions
+                    .iter()
+                    .map(|position| position.id.as_str())
+                    .collect();
+                let mut positions: Vec<&str> =
+                    control.positions.iter().map(String::as_str).collect();
+                let mut sorted = ids.clone();
+                positions.sort_unstable();
+                sorted.sort_unstable();
+                assert_eq!(positions, sorted, "{}", control.id);
+                latched.push(control.id.as_str());
+            }
+        }
+        latched.sort_unstable();
+        assert_eq!(
+            latched,
+            [
+                "auto_mode_selector_lever",
+                "flash_pop_up_lever",
+                "focus_mode_selector",
+                "power_switch"
+            ]
+        );
+    }
+
+    #[test]
+    fn xt50_connected_gpio_switches_read_the_boards_pads() {
+        use crate::definition::Definition;
+        use fujimod_catalog_configuration::RunEngine;
+        use fujimod_emulator::board::{bus::Mode, factory};
+        use fujimod_emulator_devices::graph::DeviceWindow;
+        use serde_json::json;
+
+        let resolved = ResolvedConfiguration::bundled("xt50-132").unwrap();
+        let memory = crate::boot::RunMemory::new([crate::boot::RunRam {
+            base: 0,
+            size: 0x6800_0000,
+            dram: true,
+        }])
+        .unwrap();
+        // The catalog's own GPIO, ADC and power-controller SPI windows: what `connect` reads.
+        let windows: Vec<_> = crate::boot::device_windows(&resolved, &memory)
+            .unwrap()
+            .into_iter()
+            .filter(|window| {
+                matches!(window.kind.as_str(), "gpio" | "adc")
+                    || window.kind == "spi-controller"
+                        && window.options.to_string().contains("power-controller")
+            })
+            // One A-profile core serves every window: no companion domain is declared.
+            .map(|window| DeviceWindow {
+                domain: None,
+                ..window
+            })
+            .collect();
+        let gpio = windows
+            .iter()
+            .find(|window| window.kind == "gpio")
+            .map(|window| format!("{:#x}", window.base))
+            .unwrap();
+        let value = json!({"kind":"xp5","boot_entry":"rom","windows":windows,"controls":null,
+            "storage":null,"companion":null,"displays":[],"interrupts":null,"aprofile":[]});
+        let graph = || -> factory::Graph {
+            serde_json::from_value(json!({"processors":[{
+                "model":"armv8a","released":true,"registers":[],
+                "mprofile":null,"rprofile":null}],
+            "ram":[{"base":0x10000,"size":0x10000}],"mappings":[],"dma_mappings":[],
+            "peripherals":[],"decoders":[],"instructions_per_tick":[1,1]}))
+            .unwrap()
+        };
+        let open = |flash_raised: bool| {
+            let definition: Definition = serde_json::from_value(value.clone()).unwrap();
+            let (mut session, mut inputs) = definition
+                .open(
+                    graph(),
+                    &BTreeMap::new(),
+                    RunEngine::Unicorn,
+                    Mode::Strict,
+                    value.clone(),
+                )
+                .unwrap();
+            inputs.gpio(&mut session, 13, 5, flash_raised).unwrap();
+            inputs.gpio(&mut session, 15, 7, !flash_raised).unwrap();
+            connect(
+                &mut session,
+                &mut inputs,
+                crate::ladder_controls::ladders(&resolved).unwrap().unwrap(),
+                crate::ladder_controls::panel_names(&resolved).unwrap(),
+                gpio.clone(),
+                1_000_000_000,
+            )
+            .unwrap();
+            session.control_state().unwrap()
+        };
+        // Each initial position is the level the board's own GPIO pads present at connection.
+        for (raised, flash, auto) in [(false, "closed", "AUTO"), (true, "raised", "manual")] {
+            let positions = open(raised).positions;
+            assert_eq!(positions["flash_pop_up_lever"], flash);
+            assert_eq!(positions["auto_mode_selector_lever"], auto);
+        }
+    }
+
+    #[test]
+    fn xt50_gpio_switches_start_at_the_pads_run_level() {
+        // The body supplies GPIO 13.5 low (flash closed); GPIO 15.7 is pulled high (AUTO).
+        let flash = Pin { port: 13, pin: 5 };
+        let auto = Pin { port: 15, pin: 7 };
+        let initial = |panel: &Panel, id: &str| {
+            panel
+                .wiring
+                .controls
+                .iter()
+                .find(|control| control.id == id)
+                .unwrap()
+                .initial
+                .clone()
+        };
+        let run = run_panel("xt50-132", &|pin| Ok(pin != flash));
+        let manual = run_panel("xt50-132", &|pin| Ok(pin != auto));
+        assert_eq!(initial(&run, "auto_mode_selector_lever"), "AUTO");
+        assert_eq!(initial(&manual, "auto_mode_selector_lever"), "manual");
+        assert_eq!(initial(&run, "flash_pop_up_lever"), "closed");
+        assert_eq!(initial(&manual, "flash_pop_up_lever"), "raised");
+        // Each initial position presents the pad level it was read from.
+        let switches = SwitchPanel::new(manual.wiring).unwrap();
+        for (id, position, pin, high) in [
+            ("auto_mode_selector_lever", "manual", auto, false),
+            ("flash_pop_up_lever", "raised", flash, true),
+        ] {
+            assert_eq!(switches.positions()[id], position);
+            assert!(switches.signals().unwrap().contains(&Signal::Gpio {
+                node: "gpio".into(),
+                pin,
+                high,
+            }));
         }
     }
 
@@ -849,6 +1047,7 @@ mod tests {
             &Idle {
                 adc: &adc,
                 register: &|_| Ok(0),
+                gpio: &|_| Ok(true),
             },
             1_000_000_000,
         )
@@ -1114,6 +1313,7 @@ mod tests {
             &Idle {
                 adc: &[4095; 15],
                 register: &|_| Ok(0),
+                gpio: &|_| Ok(true),
             },
             1_000_000_000,
         )
@@ -1210,6 +1410,7 @@ mod tests {
             &Idle {
                 adc: &[4095; 15],
                 register: &|_| Ok(0),
+                gpio: &|_| Ok(true),
             },
             1_000_000_000,
         )
@@ -1333,6 +1534,7 @@ mod tests {
             &Idle {
                 adc: &adc,
                 register: &|_| Ok(0),
+                gpio: &|_| Ok(true),
             },
             1_000_000_000,
         )
@@ -1396,6 +1598,7 @@ mod tests {
             &Idle {
                 adc: &[4095; 15],
                 register: &|_| Ok(0),
+                gpio: &|_| Ok(true),
             },
             1_000_000_000,
         )
@@ -1463,6 +1666,7 @@ mod tests {
             &Idle {
                 adc: &[4095; 15],
                 register: &|_| Ok(0),
+                gpio: &|_| Ok(true),
             },
             1_000_000_000,
         )

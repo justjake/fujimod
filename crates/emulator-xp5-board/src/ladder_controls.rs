@@ -244,11 +244,19 @@ fn extension(
                 pin: Pin { port: 15, pin: 7 },
                 high: "AUTO".into(),
                 low: "manual".into(),
-                initial_high: true,
                 basis: "X-T50 1.32 scanner table 0x1d4cbc0 rows 67/68 read GPIO 15.7 \
                         high/low for physical keys 0x12b/0x12c. Decoder 0x1252734 names \
-                        them KEY_CODE_SR_AUTO and KEY_CODE_SR_MANUAL. Initial AUTO \
-                        preserves the previous released-high input."
+                        them KEY_CODE_SR_AUTO and KEY_CODE_SR_MANUAL."
+                    .into(),
+            });
+            options.gpio_switches.push(ladders::GpioSwitch {
+                name: "flash".into(),
+                pin: Pin { port: 13, pin: 5 },
+                high: "raised".into(),
+                low: "closed".into(),
+                basis: "X-T50 1.32 scanner row 69 at 0x1d4d688 (physical key 0x4e, \
+                        KEY_CODE_FLASH_POPUP) selects GPIO 13.5 asserted high: a high pad \
+                        reports the built-in flash raised, a low pad reports it closed."
                     .into(),
             });
             options.switches.push(ladders::RegisterSwitch {
@@ -1350,6 +1358,7 @@ fn extension_ids(
             &[
                 ("power", "power_switch"),
                 ("auto", "auto_mode_selector_lever"),
+                ("flash", "flash_pop_up_lever"),
                 ("focus", "focus_mode_selector"),
             ],
         ),
