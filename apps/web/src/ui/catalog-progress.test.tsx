@@ -2,6 +2,7 @@ import { render } from '@solidjs/web';
 import { flush } from 'solid-js';
 import { afterEach, expect, test } from 'vite-plus/test';
 import generations from '../../devices/generations.generated.json';
+import releaseBodies from '../../devices/release-bodies.generated.json';
 import { started } from './camera-progress';
 import { cameraProgress, progressDocuments } from './catalog-progress';
 import { CameraTable } from './cameras';
@@ -15,7 +16,16 @@ afterEach(() => {
 function homepageTable() {
   const host = document.createElement('div');
   document.body.append(host);
-  dispose = render(() => <CameraTable columns={generations} progress={cameraProgress} />, host);
+  dispose = render(
+    () => (
+      <CameraTable
+        columns={generations}
+        progress={cameraProgress}
+        released={new Set(releaseBodies)}
+      />
+    ),
+    host,
+  );
   flush();
   return host;
 }
@@ -66,4 +76,16 @@ test('every started model has a processor group', () => {
   const listed = new Set(generations.flat().flatMap((group) => group.models));
   for (const document of Object.values(cameraProgress).filter(started))
     expect(listed, document.model).toContain(document.model);
+});
+
+test('every body the release ships is outlined in the homepage table', () => {
+  const shipped = Object.values(cameraProgress).filter((document) =>
+    releaseBodies.includes(document.firmware_id),
+  );
+  expect(shipped.map((document) => document.firmware_id).sort()).toEqual([...releaseBodies].sort());
+  const host = homepageTable();
+  const outlined = [...host.querySelectorAll('.progress-row.released .name')].map(
+    (name) => name.textContent,
+  );
+  expect(outlined.sort()).toEqual(shipped.map((document) => document.model).sort());
 });
