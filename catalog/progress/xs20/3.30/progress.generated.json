@@ -5,8 +5,8 @@
   "model": "X-S20",
   "version": "3.30",
   "facts": {
-    "located": 21,
-    "total": 22
+    "located": 25,
+    "total": 27
   },
   "boot_rom": null,
   "tracks": [
@@ -38,7 +38,7 @@
         {
           "id": "bulk-source",
           "title": "Bulk read source located",
-          "result": "stale"
+          "result": "pass"
         },
         {
           "id": "flash-reader",
@@ -58,12 +58,12 @@
         {
           "id": "card-files",
           "title": "Optional card file access located",
-          "result": "stale"
+          "result": "not-run"
         },
         {
           "id": "controls",
           "title": "Physical controls mapped to firmware inputs",
-          "result": "stale"
+          "result": "pass"
         },
         {
           "id": "settings-layout",
@@ -130,9 +130,9 @@
           "id": "bulk-source",
           "label": "Bulk read source located",
           "stage": "bulk-source",
-          "result": "stale",
-          "passed": 0,
-          "total": 0
+          "result": "pass",
+          "passed": 1,
+          "total": 1
         },
         {
           "id": "flash-reader",
@@ -162,7 +162,7 @@
           "id": "card-files",
           "label": "Optional card file access located",
           "stage": "card-files",
-          "result": "stale",
+          "result": "not-run",
           "passed": 0,
           "total": 0
         },
@@ -170,7 +170,7 @@
           "id": "controls",
           "label": "Physical controls mapped to firmware inputs",
           "stage": "controls",
-          "result": "stale",
+          "result": "pass",
           "passed": 1,
           "total": 1,
           "milestone": true
@@ -236,7 +236,7 @@
         {
           "id": "stock",
           "title": "Stock features reproduced",
-          "result": "partial"
+          "result": "not-run"
         },
         {
           "id": "sd-boot-v1-stock-boots-in-emulator",
@@ -292,7 +292,7 @@
           "id": "stock/record-picture",
           "label": "Record picture",
           "stage": "stock",
-          "result": "pass",
+          "result": "stale",
           "passed": 1,
           "total": 1,
           "milestone": true
@@ -301,15 +301,15 @@
           "id": "stock/record-movie",
           "label": "Record movie",
           "stage": "stock",
-          "result": "pass",
-          "passed": 1,
+          "result": "stale",
+          "passed": 0,
           "total": 1
         },
         {
           "id": "stock/control-input",
           "label": "Control input",
           "stage": "stock",
-          "result": "pass",
+          "result": "stale",
           "passed": 1,
           "total": 1,
           "milestone": true
@@ -335,24 +335,23 @@
           "id": "stock/focus",
           "label": "Focus",
           "stage": "stock",
-          "result": "pass",
-          "passed": 1,
+          "result": "stale",
+          "passed": 0,
           "total": 1
         },
         {
           "id": "stock/lens",
           "label": "Lens",
           "stage": "stock",
-          "result": "partial",
-          "passed": 2,
-          "total": 3,
-          "detail": "2 of 3"
+          "result": "stale",
+          "passed": 0,
+          "total": 1
         },
         {
           "id": "stock/film-simulations",
           "label": "Film simulations",
           "stage": "stock",
-          "result": "fail",
+          "result": "stale",
           "passed": 0,
           "total": 1
         },
@@ -360,7 +359,7 @@
           "id": "stock/playback-picture",
           "label": "Playback picture",
           "stage": "stock",
-          "result": "pass",
+          "result": "stale",
           "passed": 1,
           "total": 1,
           "milestone": true
@@ -369,31 +368,31 @@
           "id": "stock/playback-movie",
           "label": "Playback movie",
           "stage": "stock",
-          "result": "pass",
-          "passed": 1,
+          "result": "stale",
+          "passed": 0,
           "total": 1
         },
         {
           "id": "stock/develop-raw",
           "label": "Develop RAW",
           "stage": "stock",
-          "result": "pass",
-          "passed": 1,
+          "result": "stale",
+          "passed": 0,
           "total": 1
         },
         {
           "id": "stock/ibis",
           "label": "IBIS",
           "stage": "stock",
-          "result": "pass",
-          "passed": 1,
+          "result": "stale",
+          "passed": 0,
           "total": 1
         },
         {
           "id": "stock/sd",
           "label": "SD",
           "stage": "stock",
-          "result": "pass",
+          "result": "stale",
           "passed": 1,
           "total": 1,
           "milestone": true
@@ -455,7 +454,7 @@
         {
           "id": "camera-fast-memory",
           "title": "Memory capture measured at 8 MiB/s or more",
-          "result": "stale"
+          "result": "pass"
         },
         {
           "id": "camera-fast-flash",
@@ -470,12 +469,12 @@
         {
           "id": "camera-debug-card",
           "title": "Debug access enabled by an SD boot gate card",
-          "result": "not-run"
+          "result": "pass"
         },
         {
           "id": "camera-normal",
           "title": "FF80 answers in normal mode",
-          "result": "not-run"
+          "result": "pass"
         },
         {
           "id": "camera-restart",
@@ -548,9 +547,9 @@
           "id": "camera-fast-memory",
           "label": "Memory capture measured at 8 MiB/s or more",
           "stage": "camera-fast-memory",
-          "result": "stale",
-          "passed": 0,
-          "total": 0
+          "result": "pass",
+          "passed": 1,
+          "total": 1
         },
         {
           "id": "camera-fast-flash",
@@ -572,17 +571,17 @@
           "id": "camera-debug-card",
           "label": "Debug access enabled by an SD boot gate card",
           "stage": "camera-debug-card",
-          "result": "not-run",
-          "passed": 0,
-          "total": 0
+          "result": "pass",
+          "passed": 1,
+          "total": 1
         },
         {
           "id": "camera-normal",
           "label": "FF80 answers in normal mode",
           "stage": "camera-normal",
-          "result": "not-run",
-          "passed": 0,
-          "total": 0
+          "result": "pass",
+          "passed": 1,
+          "total": 1
         },
         {
           "id": "camera-restart",
@@ -619,7 +618,7 @@
         {
           "id": "language-font-bank",
           "title": "Language font bank located and kept out of mod memory",
-          "result": "stale"
+          "result": "pass"
         },
         {
           "id": "mod-memory",
@@ -672,9 +671,9 @@
           "id": "language-font-bank",
           "label": "Language font bank located and kept out of mod memory",
           "stage": "language-font-bank",
-          "result": "stale",
-          "passed": 0,
-          "total": 0
+          "result": "pass",
+          "passed": 1,
+          "total": 1
         },
         {
           "id": "mod-memory",
@@ -1249,24 +1248,8 @@
           "total": 1
         },
         {
-          "id": "walkthroughs/hardware-divide",
-          "label": "hardware-divide",
-          "stage": "walkthroughs",
-          "result": "not-run",
-          "passed": 0,
-          "total": 1
-        },
-        {
           "id": "walkthroughs/hardware-divide-history",
           "label": "hardware-divide-history",
-          "stage": "walkthroughs",
-          "result": "not-run",
-          "passed": 0,
-          "total": 1
-        },
-        {
-          "id": "walkthroughs/live-view-speedups",
-          "label": "live-view-speedups",
           "stage": "walkthroughs",
           "result": "not-run",
           "passed": 0,
@@ -1323,6 +1306,14 @@
         {
           "id": "walkthroughs/focus-stacking",
           "label": "focus-stacking",
+          "stage": "walkthroughs",
+          "result": "not-run",
+          "passed": 0,
+          "total": 1
+        },
+        {
+          "id": "walkthroughs/restart-keeps-settings",
+          "label": "restart-keeps-settings",
           "stage": "walkthroughs",
           "result": "not-run",
           "passed": 0,
@@ -1934,26 +1925,8 @@
           "milestone": true
         },
         {
-          "id": "mod-build/hardware-divide",
-          "label": "hardware-divide links",
-          "stage": "mod-build",
-          "result": "not-run",
-          "passed": 0,
-          "total": 1,
-          "milestone": true
-        },
-        {
           "id": "mod-build/hardware-divide-history",
           "label": "hardware-divide-history links",
-          "stage": "mod-build",
-          "result": "not-run",
-          "passed": 0,
-          "total": 1,
-          "milestone": true
-        },
-        {
-          "id": "mod-build/live-view-speedups",
-          "label": "live-view-speedups links",
           "stage": "mod-build",
           "result": "not-run",
           "passed": 0,
@@ -2022,6 +1995,15 @@
           "passed": 0,
           "total": 1,
           "milestone": true
+        },
+        {
+          "id": "mod-build/restart-keeps-settings",
+          "label": "restart-keeps-settings links",
+          "stage": "mod-build",
+          "result": "not-run",
+          "passed": 0,
+          "total": 1,
+          "milestone": true
         }
       ]
     },
@@ -2033,12 +2015,12 @@
         {
           "id": "boot-rom-loads-sd-card-on-camera",
           "title": "Boot ROM: loads an SD card on a camera",
-          "result": "not-run"
+          "result": "pass"
         },
         {
           "id": "sd-boot-v1-stock-boots-on-camera",
           "title": "SD boot v1: stock firmware boots from an SD card on a camera",
-          "result": "not-run"
+          "result": "pass"
         },
         {
           "id": "sd-boot-v1-fujimod-boots-on-camera",
@@ -2086,18 +2068,18 @@
           "id": "boot-rom-loads-sd-card-on-camera",
           "label": "Boot ROM: loads an SD card on a camera",
           "stage": "boot-rom-loads-sd-card-on-camera",
-          "result": "not-run",
-          "passed": 0,
-          "total": 0,
+          "result": "pass",
+          "passed": 1,
+          "total": 1,
           "milestone": true
         },
         {
           "id": "sd-boot-v1-stock-boots-on-camera",
           "label": "SD boot v1: stock firmware boots from an SD card on a camera",
           "stage": "sd-boot-v1-stock-boots-on-camera",
-          "result": "not-run",
-          "passed": 0,
-          "total": 0
+          "result": "pass",
+          "passed": 1,
+          "total": 1
         },
         {
           "id": "sd-boot-v1-fujimod-boots-on-camera",
@@ -2129,57 +2111,57 @@
   ],
   "stock": {
     "record-picture": {
-      "result": "pass",
+      "result": "stale",
       "passed": 1,
       "total": 1
     },
     "record-movie": {
-      "result": "pass",
+      "result": "stale",
       "passed": 2,
       "total": 2
     },
     "control-input": {
-      "result": "pass",
+      "result": "stale",
       "passed": 34,
       "total": 34
     },
     "focus": {
-      "result": "pass",
+      "result": "stale",
       "passed": 4,
       "total": 4
     },
     "lens": {
-      "result": "partial",
+      "result": "stale",
       "passed": 2,
       "total": 3
     },
     "film-simulations": {
-      "result": "fail",
+      "result": "stale",
       "passed": 0,
       "total": 15
     },
     "playback-picture": {
-      "result": "pass",
+      "result": "stale",
       "passed": 4,
       "total": 4
     },
     "playback-movie": {
-      "result": "pass",
+      "result": "stale",
       "passed": 4,
       "total": 4
     },
     "develop-raw": {
-      "result": "pass",
+      "result": "stale",
       "passed": 3,
       "total": 3
     },
     "ibis": {
-      "result": "pass",
+      "result": "stale",
       "passed": 3,
       "total": 3
     },
     "sd": {
-      "result": "pass",
+      "result": "stale",
       "passed": 2,
       "total": 2
     },
@@ -2253,15 +2235,16 @@
     "sd-boot-v2-stage1-internal-flash-install": "not-run",
     "ota-update": "not-run",
     "internal-data-backup": "not-run",
-    "hardware-divide": "not-run",
+    "hardware-divide": "inapplicable",
     "hardware-divide-history": "not-run",
-    "live-view-speedups": "not-run",
+    "live-view-speedups": "inapplicable",
     "eye-sensor-delay": "not-run",
     "video-bitrate": "not-run",
     "language-font-guard": "not-run",
     "fast-processing": "not-run",
     "boot-setup": "not-run",
     "sd-autostart": "not-run",
-    "focus-stacking": "not-run"
+    "focus-stacking": "not-run",
+    "restart-keeps-settings": "not-run"
   }
 }
