@@ -1056,10 +1056,15 @@ fn xe2s_viewfinder_panel_accepts_stock_eye_sensor_switch_words() {
     // selects GPIO11/1 low and shifts 16-bit words with control 0xe0 and
     // configuration 0x18.
     let spec = prepare("xe2s-111", &[]).unwrap();
-    assert_eq!(spi1_shift(&spec, &[(11, 1 << 17)], 0xe0, 0x18, 0x1234), None);
-    assert!(spi1_shift(&spec, &[(11, 1 << 17 | 1 << 1)], 0xe0, 0x18, 0x1234)
-        .unwrap()
-        .contains("no attached SPI route"));
+    assert_eq!(
+        spi1_shift(&spec, &[(11, 1 << 17)], 0xe0, 0x18, 0x1234),
+        None
+    );
+    assert!(
+        spi1_shift(&spec, &[(11, 1 << 17 | 1 << 1)], 0xe0, 0x18, 0x1234)
+            .unwrap()
+            .contains("no attached SPI route")
+    );
 }
 
 #[test]
