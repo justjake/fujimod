@@ -1034,6 +1034,12 @@ pub struct GuestBlockCount {
     pub idle_instructions: u64,
     pub key_instructions: u64,
 }
+/// General registers x0..x7 captured when a watched address was entered.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
+pub struct GuestEntrySample {
+    pub address: u64,
+    pub registers: [u64; 8],
+}
 #[derive(Clone, Copy)]
 pub enum Hook {
     Instruction {
@@ -1194,6 +1200,16 @@ pub trait Cpu {
     /// Mark the phase for subsequent guest block entries.
     fn guest_profile_phase(&self, _phase: GuestProfilePhase) -> Result<(), String> {
         Ok(())
+    }
+    /// Watch these function entry addresses during the next guest profile and keep
+    /// the registers of their first entries. Backends without entry observations
+    /// ignore it.
+    fn watch_guest_entries(&self, _addresses: &[u64]) -> Result<(), String> {
+        Ok(())
+    }
+    /// The registers captured at watched entries of the profile that just finished.
+    fn take_guest_entry_samples(&self) -> Result<Vec<GuestEntrySample>, String> {
+        Ok(Vec::new())
     }
     /// Finish an active guest profile and return its per-block totals.
     fn finish_guest_profile(&self) -> Result<Option<Vec<GuestBlockCount>>, String> {

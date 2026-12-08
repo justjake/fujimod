@@ -100,13 +100,26 @@ impl Cpu for Core {
         fn protect(&self,address:u64,bytes:usize,permissions:u32)->Result<(),String>;
     }
     fn start_guest_profile(&self) -> Result<(), String> {
-        self.execution.cpu.start_guest_profile()
+        self.execution.cpu.start_guest_profile()?;
+        if let Err(error) = self.begin_entry_capture() {
+            let _ = self.execution.cpu.finish_guest_profile();
+            return Err(error);
+        }
+        Ok(())
     }
     fn guest_profile_phase(&self, phase: GuestProfilePhase) -> Result<(), String> {
         self.execution.cpu.guest_profile_phase(phase)
     }
     fn finish_guest_profile(&self) -> Result<Option<Vec<GuestBlockCount>>, String> {
+        self.end_entry_capture()?;
         self.execution.cpu.finish_guest_profile()
+    }
+    fn watch_guest_entries(&self, addresses: &[u64]) -> Result<(), String> {
+        *self.execution.guest_watch.borrow_mut() = addresses.to_vec();
+        Ok(())
+    }
+    fn take_guest_entry_samples(&self) -> Result<Vec<GuestEntrySample>, String> {
+        Ok(std::mem::take(&mut *self.execution.guest_samples.borrow_mut()))
     }
     fn features(&self) -> Features {
         Features {
