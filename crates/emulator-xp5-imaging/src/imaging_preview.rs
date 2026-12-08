@@ -657,6 +657,13 @@ impl Device for Rifp {
                         Ok(())
                     }
                     Some(picture) => job.scale(cx, Some(picture)),
+                    None if !still.develop => {
+                        cx.log(
+                            "RIFP run for an inline RESZ start: the RAW develop needs \
+                             XT5_STILL_PATH=real; nothing written",
+                        );
+                        Ok(())
+                    }
                     None => Err(format!(
                         "RESZ inline start waited for a RIFP run without an output address \
                          (+0x40 {:#x}, +0x44 {:#x}): a pure inline stream is not modelled",
