@@ -372,7 +372,7 @@ impl Link {
             (APERTURE_RING, payload) => payload == self.configuration.aperture_ring,
             (FOCUS_RING, payload) => payload == self.configuration.focus_ring,
             (DETAIL_STATUS, payload) => payload == self.configuration.detail_status,
-            (CONTROL20, 0..=1) => true,
+            (CONTROL20, 0..=1) | (STATE_REQUEST, 0..=3) => true,
             (family, payload) => self.configuration.fixed_reply(family) == Some(payload),
         }
     }

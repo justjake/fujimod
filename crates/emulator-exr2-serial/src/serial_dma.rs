@@ -67,7 +67,7 @@ pub(crate) struct Transport {
     serial: byte_fifo::ByteFifo,
     dma: peripheral::PeripheralChannels,
     routing: Option<routing::Block98500>,
-    uart: Option<crate::uart::transmitter::Transmitter>,
+    uart: Option<fujimod_emulator_exr2_uart::transmitter::Transmitter>,
 }
 impl Transport {
     pub(crate) fn windows(&self) -> &[(u64, u64)] {
@@ -117,7 +117,9 @@ impl Transport {
         let uart = wiring
             .uart
             .as_ref()
-            .map(|u| crate::uart::transmitter::Transmitter::new(u.base, u.byte_ticks))
+            .map(|u| {
+                fujimod_emulator_exr2_uart::transmitter::Transmitter::new(u.base, u.byte_ticks)
+            })
             .transpose()?;
         if let (Some(route), Some(uart)) = (&wiring.uart, &uart) {
             connections.insert(

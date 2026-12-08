@@ -245,6 +245,10 @@ struct State {
     priorities: Vec<Option<u8>>,
     active: Vec<Source>,
     reset: [u32; 2],
+    /// Pending bits a software request or a pulse set; a level input falling
+    /// leaves them pending.
+    #[serde(default)]
+    latched: [u32; 4],
 }
 
 #[derive(Serialize, Deserialize)]
@@ -317,6 +321,7 @@ impl InterruptController {
                 priorities: vec![None; 128],
                 active: Vec::with_capacity(16),
                 reset: [0; 2],
+                latched: [0; 4],
             },
         };
         controller.rebuild_configuration();
@@ -491,6 +496,7 @@ impl InterruptController {
             0xc0..=0xcc => {
                 let group = (offset - 0xc0) / 4;
                 self.state.pending[group as usize] |= value;
+                self.state.latched[group as usize] |= value;
                 for output in &self.software {
                     if output.line / 32 == group && value & (1 << (output.line % 32)) != 0 {
                         output.pulse.0.store(true, Ordering::Relaxed);
@@ -717,9 +723,12 @@ impl Device for InterruptController {
                 }
                 let levels = self.inputs.0.levels[group].load(Ordering::Relaxed);
                 // A level line is pending only while its input is high: one
-                // that falls before it is taken no longer requests.
-                self.state.pending[group] &= !(falls & !levels & !edge_lines);
+                // that falls before it is taken no longer requests, unless a
+                // software request or a pulse also set it.
+                let latched = self.state.latched[group] & self.state.pending[group] | edges;
+                self.state.pending[group] &= !(falls & !levels & !edge_lines & !latched);
                 self.state.pending[group] |= edges | levels & !edge_lines;
+                self.state.latched[group] = latched;
             }
             self.publish(cx);
         }
@@ -1058,5 +1067,15 @@ mod edge_latch_tests {
         assert!(d.write_register(0xc4, 1 << 10).is_ok());
         inputs.pulse(43).unwrap();
         assert_eq!(pending(&mut d, &mut host), 3 << 10);
+        // ... including while the line's input rises and falls.
+        inputs.level(42, true).unwrap();
+        inputs.level(42, false).unwrap();
+        assert_eq!(pending(&mut d, &mut host), 3 << 10);
+        // A pulse on a level line stays after its level falls.
+        assert!(d.write_register(0xe4, 3 << 10).is_ok());
+        inputs.level(42, true).unwrap();
+        inputs.pulse(42).unwrap();
+        inputs.level(42, false).unwrap();
+        assert_eq!(pending(&mut d, &mut host), 1 << 10);
     }
 }

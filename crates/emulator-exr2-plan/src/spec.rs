@@ -10,20 +10,6 @@ pub enum BootEntry {
     Loader,
 }
 
-/// A lens attached to an X-mount connector.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct AttachedLens {
-    pub configuration: serde_json::Value,
-    pub startup_ticks: u64,
-    /// Ticks after startup until the lens returns its ready output high; absent keeps it low.
-    #[serde(default)]
-    pub busy_ticks: Option<u64>,
-    /// Ticks each started lens operation holds the ready output low; absent reports none.
-    #[serde(default)]
-    pub operation_ticks: Option<u64>,
-}
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Plan {
@@ -255,9 +241,10 @@ pub enum Model {
         pins: serde_json::Value,
         gpio: String,
         controllers: Vec<String>,
-        /// The lens on the mount, a run input; absent, the mount is empty.
+        /// The lens description file of the lens on the mount, a run input;
+        /// absent, the mount is empty.
         #[serde(default)]
-        lens: Option<AttachedLens>,
+        lens: Option<std::path::PathBuf>,
     },
     SerialDma {
         options: serde_json::Value,

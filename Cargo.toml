@@ -108,6 +108,7 @@ members = [
   "crates/emulator-exr2-storage",
   "crates/emulator-exr2-codecs",
   "crates/emulator-exr2-serial",
+  "crates/emulator-exr2-uart",
   "crates/emulator-exr2-audio",
   "crates/emulator-exr2-gpu",
   "crates/emulator-exr2-i2c",
@@ -242,6 +243,7 @@ fujimod-emulator-exr2-companion = { path = "crates/emulator-exr2-companion", ver
 fujimod-emulator-exr2-storage = { path = "crates/emulator-exr2-storage", version = "0.1.0" }
 fujimod-emulator-exr2-codecs = { path = "crates/emulator-exr2-codecs", version = "0.1.0" }
 fujimod-emulator-exr2-serial = { path = "crates/emulator-exr2-serial", version = "0.1.0" }
+fujimod-emulator-exr2-uart = { path = "crates/emulator-exr2-uart", version = "0.1.0" }
 fujimod-emulator-exr2-audio = { path = "crates/emulator-exr2-audio", version = "0.1.0" }
 fujimod-emulator-exr2-gpu = { path = "crates/emulator-exr2-gpu", version = "0.1.0" }
 fujimod-emulator-exr2-i2c = { path = "crates/emulator-exr2-i2c", version = "0.1.0" }

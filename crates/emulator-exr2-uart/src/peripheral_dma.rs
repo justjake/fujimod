@@ -37,7 +37,7 @@ impl PeripheralDma {
     pub fn start(&mut self, registers: &mut WordMap) -> u64 {
         self.generation += 1;
         self.busy = true;
-        registers.insert(super::super::uart::BASE + 0xc, 0);
+        registers.insert(crate::BASE + 0xc, 0);
         self.generation
     }
     pub fn complete(&mut self, generation: u64, registers: &mut WordMap) -> bool {
@@ -45,7 +45,7 @@ impl PeripheralDma {
             return false;
         }
         self.busy = false;
-        registers.insert(super::super::uart::BASE + 0xc, 1);
+        registers.insert(crate::BASE + 0xc, 1);
         registers.insert(BASE + 0x24, 0x40);
         true
     }

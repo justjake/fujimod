@@ -775,4 +775,21 @@ fn a_state_request_is_echoed_and_holds_ready_busy_from_its_sync() {
     assert_eq!(link.operations(), 0);
     exchange(&mut link, SYNC, 0, 1, &mut time);
     assert_eq!(link.operations(), 1);
+    // A checkpoint taken while the echo is queued restores.
+    assert_eq!(
+        word(
+            &mut link,
+            Packet::encode(2, STATE_REQUEST, false).0,
+            &mut time
+        ),
+        0
+    );
+    assert_eq!(
+        word(&mut link, Packet::encode(0x0a10, 0, true).0, &mut time),
+        Packet::encode(0x0800, STATE_REQUEST, true).0
+    );
+    let saved = link.save();
+    let mut restored = Link::new(configuration()).unwrap();
+    restored.restore(&saved).unwrap();
+    assert_eq!(restored.save(), saved);
 }

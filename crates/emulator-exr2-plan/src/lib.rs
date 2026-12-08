@@ -14,8 +14,8 @@ use fujimod_emulator_devices::{
 };
 use fujimod_emulator_exr2_resources::{CoreInterrupts, Resources};
 pub use spec::{
-    Adapter, AttachedLens, BootEntry, Card, FocusAxis, InputSignal, Iris, Model, Node, Plan,
-    Sensor, SensorControls, SerialEndpoint, SerialRoute, SoftwareOutput, WireKind,
+    Adapter, BootEntry, Card, FocusAxis, InputSignal, Iris, Model, Node, Plan, Sensor,
+    SensorControls, SerialEndpoint, SerialRoute, SoftwareOutput, WireKind,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;

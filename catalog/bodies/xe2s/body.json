@@ -2343,12 +2343,6 @@
           "kind": "face-detector",
           "mode": "configuration"
         },
-        "phase_detection": {
-          "kind": "phase-detection",
-          "arithmetic": "aperture_sad",
-          "data_ticks": 1800,
-          "stop_ticks": 2
-        },
         "graphics": {
           "kind": "vector-gpu",
           "ram_bytes": 536870912,
@@ -2577,6 +2571,12 @@
           "kind": "jpeg-decoder",
           "completion_ticks": 1000,
           "reset_ticks": 2
+        },
+        "phase_detection": {
+          "kind": "phase-detection",
+          "arithmetic": "aperture_sad",
+          "data_ticks": 1800,
+          "stop_ticks": 2
         },
         "power_peripherals": {
           "kind": "power",

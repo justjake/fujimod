@@ -2,6 +2,12 @@ use super::*;
 use fujimod_catalog_configuration::Exr2RunScene;
 use fujimod_catalog_controls::{ElectricalInput, InputTarget};
 
+impl Prepared {
+    fn plan(&self) -> Plan {
+        Plan::parse(&serde_json::to_vec(&self.devices_value).unwrap()).unwrap()
+    }
+}
+
 /// The reference X70's NAND sections in the catalog.
 fn reference_camera() -> CameraSections {
     CameraSections::Directory(PathBuf::from(concat!(
@@ -107,7 +113,6 @@ fn x70_movie_start_reaches_the_avc_codec_and_isp_diagnostics() {
 #[test]
 fn display_timing_does_not_publish_an_output_hold_wire() {
     let prepared = prepare("x70-110-rec", &[]).unwrap();
-    assert!(!prepared.plan.wires.contains_key("display_output_hold"));
     assert!(
         prepared.devices_value["wires"]
             .get("display_output_hold")
@@ -1090,7 +1095,7 @@ fn video_encoder_backend_is_selected_in_the_prepared_graph() {
         assert_eq!(model(&run, "avc_codec")["options"]["backend"], name);
         assert_eq!(model(&run, "avc_codec")["irq"], json!({"core":0,"line":75}));
         assert_eq!(
-            run.plan
+            run.plan()
                 .nodes
                 .iter()
                 .find(|n| n.name == "avc_codec")
@@ -1114,7 +1119,7 @@ fn declared_pcm_input_selects_one_duplex_audio_channel_in_the_prepared_graph() {
         .factory_options
         .audio_input_profile = Some(RunAudioInputProfile::DeclaredSilentStereoPcm48000);
     let run = prepared(resolved).unwrap();
-    assert!(!run.plan.nodes.iter().any(|node| node.name == "audio_dma"));
+    assert!(!run.plan().nodes.iter().any(|node| node.name == "audio_dma"));
     assert_eq!(
         model(&run, "audio_registers")["kind"],
         "serial-audio-duplex"
@@ -1128,7 +1133,7 @@ fn declared_pcm_input_selects_one_duplex_audio_channel_in_the_prepared_graph() {
         0
     );
     assert_eq!(
-        run.plan
+        run.plan()
             .nodes
             .iter()
             .find(|node| node.name == "audio_registers")

@@ -80,16 +80,7 @@ fn x_mount_lens(builder: Builder<'_>, model: Model) -> Result<Built, String> {
         let transport: crate::serial_dma::Options = decode(transport)?;
         let pins: crate::x_mount_connector::Options = decode(pins)?;
         let lens = lens
-            .map(|lens| -> Result<_, String> {
-                Ok((
-                    decode(lens.configuration)?,
-                    fujimod_emulator_parts_lens::x_mount_lens::Timing {
-                        startup_ticks: lens.startup_ticks,
-                        busy_ticks: lens.busy_ticks,
-                        operation_ticks: lens.operation_ticks,
-                    },
-                ))
-            })
+            .map(|file| fujimod_emulator_parts_lens::x_mount_lens::load(&file))
             .transpose()?;
         let device = crate::x_mount_connector::XMountLens::new(
             transport,
@@ -229,12 +220,16 @@ fn serial_dma_link(builder: Builder<'_>, model: Model) -> Result<Built, String> 
         .into_iter()
         .map(|(mappings, device)| (Some(mappings), device))
         .collect::<Vec<_>>();
-    assert_eq!(devices.len(), 3);
-    // Serial, request selector and DMA wake one another.
+    // Serial and DMA wake one another; the request selector and a shared
+    // UART wake the DMA, which comes last.
+    let dma = devices.len() - 1;
     Ok(Built::Nodes {
         devices,
         public: 0,
-        edges: vec![(2, 0), (0, 2), (2, 1)],
+        edges: (0..dma)
+            .map(|block| (dma, block))
+            .chain([(0, dma)])
+            .collect(),
     })
 }
 

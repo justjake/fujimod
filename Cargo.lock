@@ -2453,6 +2453,7 @@ dependencies = [
  "fujimod-emulator-devices",
  "fujimod-emulator-exr2-board",
  "fujimod-emulator-models",
+ "fujimod-emulator-parts-lens",
  "fujimod-emulator-session",
  "fujimod-remote",
  "fujimod-workspace-hack",
@@ -2625,6 +2626,7 @@ dependencies = [
  "fujimod-emulator-devices",
  "fujimod-emulator-exr2-plan",
  "fujimod-emulator-exr2-serial",
+ "fujimod-emulator-exr2-uart",
  "fujimod-emulator-parts-io",
  "fujimod-workspace-hack",
  "serde",
@@ -2859,6 +2861,7 @@ dependencies = [
  "fujimod-emulator-devices",
  "fujimod-emulator-exr2-plan",
  "fujimod-emulator-exr2-resources",
+ "fujimod-emulator-exr2-uart",
  "fujimod-emulator-parts-io",
  "fujimod-emulator-parts-lens",
  "fujimod-emulator-parts-word-registers",
@@ -2889,6 +2892,16 @@ dependencies = [
  "fujimod-emulator-devices",
  "fujimod-emulator-exr2-plan",
  "fujimod-emulator-exr2-resources",
+ "fujimod-workspace-hack",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "fujimod-emulator-exr2-uart"
+version = "0.1.0"
+dependencies = [
+ "fujimod-emulator-devices",
  "fujimod-workspace-hack",
  "serde",
  "serde_json",

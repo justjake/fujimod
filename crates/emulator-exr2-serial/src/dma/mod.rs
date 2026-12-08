@@ -5,4 +5,3 @@ pub mod controller;
 pub mod memory;
 pub mod peripheral;
 pub mod routing;
-pub mod uart;
