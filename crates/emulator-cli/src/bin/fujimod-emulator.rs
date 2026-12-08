@@ -35,7 +35,9 @@ firmware_files names them.\n\
 ACTIONS is a list of timed inputs (catalog/schemas/emulator-actions.generated.schema.json), each\n\
 {\"at_ms\": MS} and one of press ({control, hold_ms}), hold ({control}), release ({control}),\n\
 set ({control, position}), gpio ({port, pin, high}), poke ({address, value}),\n\
-power_input ({register, value}), hdmi ({connected: true}), adc ({channel, sample}),\n\
+power_input ({register, value}), hdmi ({connected: true}), usb ({connected: true}),\n\
+usb_enumerate ({}, XP5: a host enumerates the port and the run prints the descriptors),\n\
+adc ({channel, sample}),\n\
 picture (a picture spec, as\n\
 the description's picture), picture_ev (stops) or picture_focus (N, N% or none).\n\
 Each of CAMERA and ACTIONS is a file path, - for standard input (one of them at most), or inline\n\
@@ -411,6 +413,8 @@ struct Actions {
     /// `(at_ms, channel, sample)`.
     adcs: Vec<(u64, u8, u16)>,
     hdmi_at_ms: Option<u64>,
+    usb_at_ms: Option<u64>,
+    usb_enumerate_at_ms: Option<u64>,
 }
 
 impl Actions {
@@ -463,6 +467,19 @@ impl Actions {
                         return Err("an HDMI sink is connected once".into());
                     }
                 }
+                ActionInput::Usb(cable) => {
+                    if !cable.connected {
+                        return Err("only plugging in a USB cable is modeled".into());
+                    }
+                    if built.usb_at_ms.replace(at).is_some() {
+                        return Err("a USB cable is plugged in once".into());
+                    }
+                }
+                ActionInput::UsbEnumerate(_) => {
+                    if built.usb_enumerate_at_ms.replace(at).is_some() {
+                        return Err("the USB port is enumerated once".into());
+                    }
+                }
             }
         }
         Ok(built)
@@ -493,6 +510,11 @@ impl Actions {
         if !is_xp5 && self.hdmi_at_ms.is_some() {
             return Err(format!(
                 "hdmi actions need an XP5 HDMI transmitter, not {generation}"
+            ));
+        }
+        if !is_xp5 && (self.usb_at_ms.is_some() || self.usb_enumerate_at_ms.is_some()) {
+            return Err(format!(
+                "usb and usb_enumerate actions need an XP5 run, not {generation}"
             ));
         }
         if !power && !self.power.is_empty() {
@@ -1124,6 +1146,8 @@ fn run_xp5(boot_options: Boot) -> Result<Outcome, String> {
         keys: boot_options.actions.keys(),
         gpio,
         hdmi_connect_at_ms: boot_options.actions.hdmi_at_ms,
+        usb_connect_at_ms: boot_options.actions.usb_at_ms,
+        usb_enumerate_at_ms: boot_options.actions.usb_enumerate_at_ms,
         pokes: boot_options
             .actions
             .pokes
@@ -1844,6 +1868,8 @@ mod tests {
             {"at_ms": 22300, "power_input": {"register": 0, "value": 33920}},
             {"at_ms": 300, "adc": {"channel": 1, "sample": 100}},
             {"at_ms": 500, "hdmi": {"connected": true}},
+            {"at_ms": 600, "usb": {"connected": true}},
+            {"at_ms": 900, "usb_enumerate": {}},
             {"at_ms": 0, "picture": "bars"},
             {"at_ms": 4000, "picture": "card.bmp"},
             {"at_ms": 4500, "picture_ev": -1.5},
@@ -1859,6 +1885,8 @@ mod tests {
         assert_eq!(actions.power, ["22300:0=33920"]);
         assert_eq!(actions.adcs, [(300, 1, 100)]);
         assert_eq!(actions.hdmi_at_ms, Some(500));
+        assert_eq!(actions.usb_at_ms, Some(600));
+        assert_eq!(actions.usb_enumerate_at_ms, Some(900));
         assert_eq!(
             actions.pictures,
             [
@@ -1898,6 +1926,43 @@ mod tests {
         ]))
         .unwrap();
         assert!(Actions::from_list(&misaligned.0).is_err());
+    }
+
+    /// The USB cable and the host's enumeration are XP5 actions, each given once,
+    /// and only plugging the cable in is modeled.
+    #[test]
+    fn usb_actions_are_xp5_actions_given_once() {
+        let list = |value: serde_json::Value| {
+            let list: fujimod_camera::Actions = serde_json::from_value(value).unwrap();
+            Actions::from_list(&list.0)
+        };
+        let usb = list(serde_json::json!([
+            {"at_ms": 1000, "usb": {"connected": true}},
+            {"at_ms": 1500, "usb_enumerate": {}}
+        ]))
+        .unwrap();
+        assert!(usb.refuse("XP5", true, false, true, false, true).is_ok());
+        let error = usb
+            .refuse("EXR II", false, false, false, false, false)
+            .unwrap_err();
+        assert!(error.contains("usb and usb_enumerate"), "{error}");
+        assert!(
+            usb.refuse("application-profile", false, true, true, true, false)
+                .is_err()
+        );
+        for refused in [
+            serde_json::json!([{"at_ms": 0, "usb": {"connected": false}}]),
+            serde_json::json!([
+                {"at_ms": 0, "usb": {"connected": true}},
+                {"at_ms": 10, "usb": {"connected": true}}
+            ]),
+            serde_json::json!([{"at_ms": 0, "usb_enumerate": {}}, {"at_ms": 5, "usb_enumerate": {}}]),
+        ] {
+            assert!(list(refused.clone()).is_err(), "{refused}");
+        }
+        let unknown: Result<fujimod_camera::Actions, _> =
+            serde_json::from_value(serde_json::json!([{"at_ms": 0, "usb_enumerate": {"port": 1}}]));
+        assert!(unknown.is_err());
     }
 
     #[test]

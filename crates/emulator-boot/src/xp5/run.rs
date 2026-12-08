@@ -129,6 +129,11 @@ pub struct Run {
     pub gpio: Option<String>,
     /// Plug an HDMI sink into the body's HDMI connector this many guest milliseconds after start.
     pub hdmi_connect_at_ms: Option<u64>,
+    /// Plug a USB cable from a data host into the body's USB port this many guest milliseconds
+    /// after start.
+    pub usb_connect_at_ms: Option<u64>,
+    /// Enumerate the USB port as a host does, this many guest milliseconds after start.
+    pub usb_enumerate_at_ms: Option<u64>,
     pub pokes: Vec<String>,
     pub press: Option<String>,
     /// Timed dial and switch positions: `CONTROL=POSITION[@MS][,...]`.
@@ -191,6 +196,8 @@ impl Run {
             keys: None,
             gpio: None,
             hdmi_connect_at_ms: None,
+            usb_connect_at_ms: None,
+            usb_enumerate_at_ms: None,
             pokes: Vec::new(),
             press: None,
             settings: None,
@@ -275,6 +282,8 @@ pub struct RunHost {
     card_write_back: Vec<super::loader_card::WriteBack>,
     timed_gpio: VecDeque<(u64, u64, (u8, u8, bool))>,
     hdmi_connect_at: Option<u64>,
+    usb_connect_at: Option<u64>,
+    usb_enumerate_at: Option<u64>,
     timed_pokes: VecDeque<(u64, u64, (u64, u32))>,
     timed_pictures: VecDeque<(u64, u64, fujimod_emulator_session::SceneChange)>,
     watch_pcs: Vec<u64>,
@@ -310,6 +319,8 @@ impl RunHost {
             keys: key_script,
             gpio: gpio_spec,
             hdmi_connect_at_ms,
+            usb_connect_at_ms,
+            usb_enumerate_at_ms,
             pokes,
             press,
             settings,
@@ -582,6 +593,13 @@ impl RunHost {
             return Err("--hdmi-connect-at requires a board with an HDMI transmitter".into());
         }
         let hdmi_connect_at = hdmi_connect_at_ms.map(millisecond_tick);
+        if usb_enumerate_at_ms.is_some()
+            && usb_connect_at_ms.is_none_or(|at| Some(at) > usb_enumerate_at_ms)
+        {
+            return Err("usb_enumerate needs a usb cable plugged in at or before it".into());
+        }
+        let usb_connect_at = usb_connect_at_ms.map(millisecond_tick);
+        let usb_enumerate_at = usb_enumerate_at_ms.map(millisecond_tick);
         let watch_after = watch_after_ms.map(|ms| (millisecond_tick(ms), ms));
         let interrupted = Arc::new(AtomicBool::new(false));
         let signal = interrupted.clone();
@@ -646,6 +664,8 @@ impl RunHost {
             card_write_back,
             timed_gpio,
             hdmi_connect_at,
+            usb_connect_at,
+            usb_enumerate_at,
             timed_pokes,
             timed_pictures,
             watch_pcs,
@@ -684,6 +704,8 @@ impl RunHost {
             rec_observer,
             timed_gpio,
             hdmi_connect_at,
+            usb_connect_at,
+            usb_enumerate_at,
             timed_pokes,
             timed_pictures,
             watch_pcs,
@@ -701,6 +723,11 @@ impl RunHost {
         if hdmi_connect_at.is_some_and(|at| now >= at) {
             inputs.hdmi_cable(session, true)?;
             *hdmi_connect_at = None;
+        }
+        if usb_connect_at.is_some_and(|at| now >= at) {
+            inputs.usb_cable(session, true)?;
+            *usb_connect_at = None;
+            eprintln!("FUJIMOD XP5 usb: cable plugged in (tick {now})");
         }
         let next_patch = patches.advance(&session.board, now, *start, *ticks_per_second)?;
         if let Some(loaded) = fujimod.as_mut() {
@@ -746,6 +773,8 @@ impl RunHost {
         let until = [
             next_patch,
             *hdmi_connect_at,
+            *usb_connect_at,
+            *usb_enumerate_at,
             timed_gpio.front().map(|item| item.0),
             timed_pokes.front().map(|item| item.0),
             timed_pictures.front().map(|item| item.0),
@@ -827,6 +856,47 @@ impl RunHost {
 
     pub fn board(&self) -> &Board {
         &self.session.board
+    }
+
+    /// Run the scripted host enumeration once its guest time is reached and
+    /// report what the device answered. A failure is reported, not fatal, so
+    /// the run's other outputs stay comparable.
+    pub fn enumerate_usb_when_due(&mut self) {
+        let now = self.session.board.now();
+        if !self.usb_enumerate_at.is_some_and(|at| now >= at) {
+            return;
+        }
+        self.usb_enumerate_at = None;
+        let result = (|| {
+            let ports = self.session.usb_ports();
+            let [port] = ports.as_slice() else {
+                return Err(format!("this camera has {} USB ports", ports.len()));
+            };
+            let port = port.clone();
+            let mut guest = UsbRun(self);
+            fujimod_emulator_session::usb_host::UsbHost::new(&mut guest, &port, USB_HOST_TIMEOUT)?
+                .enumerate()
+        })();
+        let at = self.session.board.now();
+        match result {
+            Ok(found) => {
+                let hex =
+                    |bytes: &[u8]| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
+                eprintln!(
+                    "FUJIMOD XP5 usb: enumerated (tick {now}..{at}) device={} manufacturer={:?} product={:?} serial_present={}",
+                    hex(&found.device),
+                    found.manufacturer,
+                    found.product,
+                    found.serial.is_some()
+                );
+                for (n, configuration) in found.configurations.iter().enumerate() {
+                    eprintln!("FUJIMOD XP5 usb: configuration[{n}]={}", hex(configuration));
+                }
+            }
+            Err(error) => {
+                eprintln!("FUJIMOD XP5 usb: enumeration failed (tick {now}..{at}): {error}")
+            }
+        }
     }
 
     pub fn board_mut(&mut self) -> &mut Board {
@@ -1030,12 +1100,41 @@ pub fn run_boot(run: Run) -> Result<Value, String> {
     let mut host = RunHost::open(run)?;
     let outcome = loop {
         match host.step() {
-            Ok(true) => drop(host.take_frames()),
+            Ok(true) => {
+                drop(host.take_frames());
+                host.enumerate_usb_when_due();
+            }
             Ok(false) => break Ok(()),
             Err(error) => break Err(error),
         }
     };
     host.finish(outcome)
+}
+
+/// Wall time the scripted USB host waits for one device step; the guest runs
+/// far slower than a camera, so this is generous.
+const USB_HOST_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// The run as the USB host's guest: waiting advances it one slice.
+struct UsbRun<'a>(&'a mut RunHost);
+
+impl fujimod_emulator_session::usb_host::UsbGuest for UsbRun<'_> {
+    fn session(&self) -> &Session {
+        &self.0.session
+    }
+
+    fn session_mut(&mut self) -> &mut Session {
+        &mut self.0.session
+    }
+
+    fn settle(&mut self) -> Result<(), String> {
+        if self.0.step()? {
+            drop(self.0.take_frames());
+            Ok(())
+        } else {
+            Err("the run ended while the USB host waited".into())
+        }
+    }
 }
 
 /// Limit the memory allocated for any one physical dump.
