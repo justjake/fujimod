@@ -1972,6 +1972,32 @@ mod tests {
     }
 
     #[test]
+    fn portable_state_keeps_the_active_stack_pointer_over_a_stale_banked_register() {
+        // At EL1t the active stack pointer is SP_EL0. An engine that holds it apart
+        // from the banked registers can capture an old SP_EL0; the active value wins.
+        let source = mapped_el1();
+        write(&source, Register::Pstate, 0x3c4);
+        write(&source, Register::Sp, 0x1800);
+        let bytes = arm64::checkpoint::State::capture(&source)
+            .unwrap()
+            .encode_portable()
+            .unwrap();
+        let mut json: serde_json::Value = serde_json::from_slice(&bytes[8..]).unwrap();
+        let index = arm64::checkpoint::SYSTEM
+            .iter()
+            .position(|&encoding| encoding == 0xc208)
+            .unwrap();
+        json["system"][index] = 0x1700.into();
+        let mut stale = arm64::checkpoint::PORTABLE_MAGIC.to_vec();
+        serde_json::to_writer(&mut stale, &json).unwrap();
+
+        let target = mapped_el1();
+        let imported = target.import_snapshot(&stale).unwrap();
+        target.restore(imported.as_ref()).unwrap();
+        assert_eq!(read(&target, Register::Sp), 0x1800);
+    }
+
+    #[test]
     fn portable_a64_checkpoint_restores_banked_and_vector_state() {
         let source = mapped_el1();
         write(&source, Register::Pstate, 0x3c5);
