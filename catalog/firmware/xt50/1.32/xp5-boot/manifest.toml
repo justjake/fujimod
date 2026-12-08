@@ -1,4 +1,4 @@
-# Reconstructed loader EL3 -> EL1t handoff; see ../README.md.
+# Reconstructed loader EL3 -> EL1t handoff.
 version = 1
 firmware = "xt50-132"
 load_firmware = true
