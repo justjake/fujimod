@@ -395,3 +395,5 @@ mod interception_tests {
 
 #[cfg(test)]
 mod accounting_tests;
+#[cfg(test)]
+mod guest_profile_tests;
