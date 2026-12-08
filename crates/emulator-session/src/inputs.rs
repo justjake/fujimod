@@ -160,13 +160,10 @@ impl Session {
                     mask,
                     value,
                 } => {
-                    self.board.edit_capability::<dyn SerialStatus, _>(
-                        self.node(node)?,
-                        |serial| {
-                            let old = serial.status_value(*route, *register)?;
-                            serial.status_input(*route, *register, (old & !mask) | value)
-                        },
-                    )?;
+                    self.board
+                        .edit_capability::<dyn SerialStatus, _>(self.node(node)?, |serial| {
+                            serial.status_input_bits(*route, *register, *mask, *value)
+                        })?;
                 }
             }
         }

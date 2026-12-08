@@ -91,6 +91,18 @@ impl Capability for dyn RotaryInput {
 pub trait SerialStatus {
     fn status_value(&self, route: usize, register: u8) -> Result<u16, String>;
     fn status_input(&mut self, route: usize, register: u8, value: u16) -> Result<(), String>;
+    /// Drive only the `mask` bits of a status register, so the endpoint knows
+    /// which bits the outside world owns.
+    fn status_input_bits(
+        &mut self,
+        route: usize,
+        register: u8,
+        mask: u16,
+        value: u16,
+    ) -> Result<(), String> {
+        let old = self.status_value(route, register)?;
+        self.status_input(route, register, (old & !mask) | value)
+    }
 }
 impl Capability for dyn SerialStatus {
     fn of(device: &dyn Device) -> Option<&Self> {
