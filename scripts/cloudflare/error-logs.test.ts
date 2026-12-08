@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { errorKey, errorRecord, groupErrors, readComplete, type ErrorRecord } from './error-logs.ts';
+import {
+  errorKey,
+  errorRecord,
+  groupErrors,
+  readComplete,
+  type ErrorRecord,
+} from './error-logs.ts';
 
 await test('one failure groups together across builds and browsers’ minified names', () => {
   assert.equal(
@@ -12,8 +18,12 @@ await test('one failure groups together across builds and browsers’ minified n
     'TypeError: _.body is not async iterable',
   );
   assert.equal(
-    errorKey('Failed to fetch dynamically imported module: https://fujimod.com/assets/x70-BS_bxsJs.js'),
-    errorKey('Failed to fetch dynamically imported module: https://fujimod.com/assets/x70-CuBZ1KWI.js'),
+    errorKey(
+      'Failed to fetch dynamically imported module: https://fujimod.com/assets/x70-BS_bxsJs.js',
+    ),
+    errorKey(
+      'Failed to fetch dynamically imported module: https://fujimod.com/assets/x70-CuBZ1KWI.js',
+    ),
   );
   assert.notEqual(errorKey('Error: Emulator closed.'), errorKey('Error: Load failed'));
 });
@@ -52,10 +62,16 @@ await test('a sampled window is read again in halves until every event is read',
     const inside = events.filter((time) => time >= from && time < to);
     reads.push(to - from);
     // Like Workers Logs, a long window answers with a sample.
-    return { events: to - from > 1_000_000 ? inside.filter((_, i) => i % 10 === 0) : inside, total: inside.length };
+    return {
+      events: to - from > 1_000_000 ? inside.filter((_, i) => i % 10 === 0) : inside,
+      total: inside.length,
+    };
   };
   const result = await readComplete({ from: 0, to: 4_000_000 }, read);
-  assert.deepEqual([...result].sort((a, b) => a - b), events);
+  assert.deepEqual(
+    [...result].sort((a, b) => a - b),
+    events,
+  );
   assert.ok(reads.length > 1);
 });
 

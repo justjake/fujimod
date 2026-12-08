@@ -226,7 +226,7 @@ async function readWindow(token: string, window: Window): Promise<WindowResult<T
 }
 
 async function mapLimited<T, R>(items: readonly T[], limit: number, map: (item: T) => Promise<R>) {
-  const results: R[] = new Array(items.length);
+  const results: R[] = [];
   let next = 0;
   await Promise.all(
     Array.from({ length: Math.min(limit, items.length) }, async () => {
@@ -406,7 +406,8 @@ async function main() {
       )
     : all;
   const groups = groupErrors(records);
-  if (values.json) console.log(JSON.stringify({ from, to, incomplete, groups, analytics }, null, 2));
+  if (values.json)
+    console.log(JSON.stringify({ from, to, incomplete, groups, analytics }, null, 2));
   else printReport(groups, analytics, from, to, records.length, incomplete);
 }
 
