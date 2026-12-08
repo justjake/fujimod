@@ -76,7 +76,7 @@ const CSSELR: u16 = 0xd000;
 /// A stopped EL0/EL1 core as any engine that implements ARMv8-A EL0/EL1 can
 /// install it. Engines own their native snapshot formats; this one exists so an
 /// engine switch never parses another engine's format. No exclusive
-/// reservation is carried: a store-exclusive pending across the switch fails.
+/// reservation is carried; board transfer refuses a boundary with one live.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Portable {

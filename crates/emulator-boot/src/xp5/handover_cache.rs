@@ -114,8 +114,9 @@ pub struct HandoverCache {
 }
 
 impl HandoverCache {
-    /// `directory` holds the saves; `max_bytes` bounds them, least recently
-    /// used first; `native` names the exact emulator build.
+    /// `directory` holds the saves; `max_bytes` is a per-firmware eviction
+    /// budget, least recently used first. The newest save is retained even
+    /// when it alone exceeds the budget. `native` names the exact emulator build.
     pub fn new(directory: PathBuf, max_bytes: u64, native: NativeIdentity) -> Result<Self, String> {
         if directory.as_os_str().is_empty() {
             return Err("handover cache directory is empty".into());

@@ -970,7 +970,7 @@ fn five_unicorn_cores_share_ram_and_service_the_same_deadline_as_exact() {
             .collect();
         assert_eq!(words, [1, 2, 3, 4, 5]);
         let state = board.state.borrow();
-        assert_eq!(state.instructions, vec![4, 4, 4, 4, 3]);
+        assert_eq!(state.instructions, vec![4, 4, 4, 4, 3], "policy={policy:?}");
         let sample = samples(&board, device);
         assert_eq!(sample, [(200, 1)]);
         let pcs: Vec<_> = (0..5)

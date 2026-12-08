@@ -91,14 +91,18 @@ impl Keyframe {
                  transfer at a boundary without one"
                 .into());
         }
-        let exclusive = receiver
+        let receiver_state = receiver
             .state
             .try_borrow()
-            .map_err(|_| "engine switch requires a stopped board")?
+            .map_err(|_| "engine switch requires a stopped board")?;
+        let receiver_monitors = receiver_state
             .exclusive
             .lock()
-            .map_err(|_| "exclusive monitors poisoned")?
-            .export_checkpoint();
+            .map_err(|_| "exclusive monitors poisoned")?;
+        if receiver_monitors.active() {
+            return Err("engine switch refused: receiver has a live exclusive reservation".into());
+        }
+        let exclusive = receiver_monitors.export_checkpoint();
         blobs[header.processors] = exclusive.into();
         Ok(Encoded::encode(KIND, &header)?
             .with_blobs(blobs)
