@@ -193,6 +193,15 @@ pub struct Registers {
     pub rx_kind: Option<RxKind>,
 }
 
+/// The secondary bus's contract for the other USB cable state: what its
+/// attached charge parts answer while the cable is in that state.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct CableContract {
+    pub profile: Option<Profile>,
+    pub secondary: secondary::Contract,
+    pub parts: BusParts,
+}
+
 fn fail<T>(message: impl Into<String>) -> Result<T> {
     Err(Unsupported(message.into()))
 }
@@ -231,6 +240,23 @@ impl Registers {
             rx_byte: None,
             rx_kind: None,
         }
+    }
+
+    /// No transfer is shifting, scheduled or waiting for its interrupt.
+    pub fn idle(&self) -> bool {
+        !self.busy && self.pending.is_empty() && self.post_irq.is_empty()
+    }
+
+    /// Answer with `other`'s attached parts and keep the current ones in it,
+    /// as a USB cable changes. Parts change only between transfers.
+    pub fn exchange_cable_contract(&mut self, other: &mut CableContract) -> Result<()> {
+        if !self.idle() {
+            return fail("USB cable changed during a bus1 transfer");
+        }
+        std::mem::swap(&mut self.profile, &mut other.profile);
+        std::mem::swap(&mut self.secondary, &mut other.secondary);
+        std::mem::swap(&mut self.parts, &mut other.parts);
+        Ok(())
     }
 
     pub fn offset(&self, address: u64, size: u32) -> Result<u32> {

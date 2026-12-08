@@ -1868,50 +1868,53 @@ fn apply_usb_endpoints(
     Ok(())
 }
 
-/// A connected cable: the secondary bus's cable-powered register replies.
-fn apply_connected_usb(
+/// The secondary bus follows the USB cable: the stock disconnected replies
+/// while it is unplugged, the body's declared replies while it is connected.
+fn apply_cable_usb(
     recipe: &mut Value,
     name: &str,
     body: &fujimod_catalog::profiles::BodyBoard,
 ) -> Result<(), String> {
-    let controllers = body.controllers.as_ref();
-    match name {
-        "control_bus1" => {
-            let Some(bus) = controllers.and_then(|controllers| controllers.control_bus1.as_ref())
-            else {
-                return Ok(());
-            };
-            let replies = &bus.replies;
-            let prefixes = replies
-                .pwic_read_prefixes
-                .iter()
-                .map(|(register, hex)| {
-                    let bytes = (0..hex.len())
-                        .step_by(2)
-                        .map(|at| {
-                            hex.get(at..at + 2)
-                                .and_then(|pair| u8::from_str_radix(pair, 16).ok())
-                                .ok_or_else(|| format!("PWIC read prefix {hex} is not hex bytes"))
-                        })
-                        .collect::<Result<Vec<u8>, String>>()?;
-                    Ok(json!([register, bytes]))
-                })
-                .collect::<Result<Vec<Value>, String>>()?;
-            recipe["options"]["profile"] = json!(bus.profile);
-            recipe["options"]["transfer_ticks"] = json!(bus.transfer_ticks);
-            let parts = &mut recipe["options"]["parts"];
-            parts["register_address"] = json!(replies.register_address);
-            parts["pwic_address"] = json!(replies.pwic_address);
-            parts["register_modes"] = json!(replies.register_modes);
-            parts["pwic_modes"] = json!(replies.pwic_modes);
-            parts["register_values"] = json!(replies.register_values);
-            parts["register_masks"] = json!(replies.register_write_masks);
-            parts["pwic_values"] = json!(replies.pwic_values);
-            parts["pwic_masks"] = json!(replies.pwic_write_masks);
-            parts["pwic_read_prefixes"] = json!(prefixes);
-        }
-        _ => {}
+    if name != "control_bus1" {
+        return Ok(());
     }
+    let controllers = body.controllers.as_ref();
+    let Some(bus) = controllers.and_then(|controllers| controllers.control_bus1.as_ref()) else {
+        return Ok(());
+    };
+    let replies = &bus.replies;
+    let prefixes = replies
+        .pwic_read_prefixes
+        .iter()
+        .map(|(register, hex)| {
+            let bytes = (0..hex.len())
+                .step_by(2)
+                .map(|at| {
+                    hex.get(at..at + 2)
+                        .and_then(|pair| u8::from_str_radix(pair, 16).ok())
+                        .ok_or_else(|| format!("PWIC read prefix {hex} is not hex bytes"))
+                })
+                .collect::<Result<Vec<u8>, String>>()?;
+            Ok(json!([register, bytes]))
+        })
+        .collect::<Result<Vec<Value>, String>>()?;
+    recipe["options"]["transfer_ticks"] = json!(bus.transfer_ticks);
+    recipe["options"]["parts"]["connected"] = Value::Null;
+    let mut parts = recipe["options"]["parts"].clone();
+    parts
+        .as_object_mut()
+        .ok_or("secondary bus parts are not an object")?
+        .remove("kind");
+    parts["register_address"] = json!(replies.register_address);
+    parts["pwic_address"] = json!(replies.pwic_address);
+    parts["register_modes"] = json!(replies.register_modes);
+    parts["pwic_modes"] = json!(replies.pwic_modes);
+    parts["register_values"] = json!(replies.register_values);
+    parts["register_masks"] = json!(replies.register_write_masks);
+    parts["pwic_values"] = json!(replies.pwic_values);
+    parts["pwic_masks"] = json!(replies.pwic_write_masks);
+    parts["pwic_read_prefixes"] = json!(prefixes);
+    recipe["options"]["cable_connected"] = json!({"profile": bus.profile, "parts": parts});
     Ok(())
 }
 
@@ -1998,14 +2001,8 @@ fn apply_run_inputs(
             // X70 implementation policy in this module.
         }
         "control_bus1" => {
-            // The secondary charge state and the USB cable wire come from the
-            // same run input, so a connected cable selects the declared
-            // connected secondary profile. The disconnected stock profile stays
-            // in place otherwise.
-            if inputs.usb.connected {
-                recipe["options"]["profile"] = json!("declared-bus1-register-replies-unmeasured");
-                recipe["options"]["parts"]["connected"] = json!(true);
-            }
+            // The secondary charge state follows the USB cable wire; the body
+            // declares the connected replies (apply_cable_usb).
         }
         "live_frames" => {
             let s1 = inputs
@@ -2293,9 +2290,7 @@ pub(super) fn assemble(
         }
         if let Some(body) = board(selection) {
             apply_usb_endpoints(&mut recipe, rule.name, selection, body)?;
-            if inputs.usb.connected {
-                apply_connected_usb(&mut recipe, rule.name, body)?;
-            }
+            apply_cable_usb(&mut recipe, rule.name, body)?;
         }
         if rule.name == "statistics"
             && let Some(ticks) = configuration

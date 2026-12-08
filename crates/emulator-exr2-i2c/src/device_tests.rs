@@ -586,3 +586,44 @@ fn extra_register_targets_swap_in_on_addressing_and_keep_the_bridge_registers() 
     assert_eq!(bridge.snapshot()[2], 0x30);
     assert_eq!(bridge.snapshot()[1], 0);
 }
+
+#[test]
+fn cable_following_bus_answers_with_the_parts_for_the_present_cable() {
+    let mut host = Services::default();
+    let (_, controllers) = controllers(&mut host, 102);
+    let parts = json!({"register_address":10,"pwic_address":null,"register_modes":[9],
+        "pwic_modes":[1],"register_values":[[2,0]],"register_masks":[],"pwic_values":[],
+        "pwic_masks":[],"pwic_read_prefixes":[],"topology":[10],"connected":null});
+    let mut disconnected = parts.clone();
+    disconnected["kind"] = json!("secondary");
+    let options = serde_json::from_value(json!({
+        "base":0xfff85040u32,"irq":102,"modes":[9],"transfer_ticks":4,
+        "profile":"usbcharge-disconnected-zero-registers","parts":disconnected,
+        "cable_connected":{"profile":"declared-bus1-register-replies-unmeasured","parts":parts}}))
+    .unwrap();
+    let cable = fujimod_emulator_devices::signals::Level::new(false);
+    let mut bus = I2cController::new(
+        options,
+        Wiring {
+            controllers,
+            cable: Some(cable.clone()),
+            bridge: None,
+        },
+    )
+    .unwrap();
+    let profile = |bus: &I2cController| bus.save()["engine"]["profile"].clone();
+    assert_eq!(profile(&bus), json!("UsbDisconnected"));
+    cable.drive(true);
+    write(&mut bus, &mut host, 0xfff85050, 9).unwrap();
+    assert_eq!(profile(&bus), json!("DeclaredSecondary"));
+    assert_eq!(
+        bus.save()["other_cable"]["profile"],
+        json!("UsbDisconnected")
+    );
+    let saved = bus.checkpoint().unwrap();
+    cable.drive(false);
+    write(&mut bus, &mut host, 0xfff85050, 9).unwrap();
+    assert_eq!(profile(&bus), json!("UsbDisconnected"));
+    bus.restore_checkpoint(&saved).unwrap();
+    assert_eq!(profile(&bus), json!("DeclaredSecondary"));
+}

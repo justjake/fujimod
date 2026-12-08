@@ -22,6 +22,18 @@ pub struct Options {
     #[serde(default, deserialize_with = "profile")]
     pub profile: Option<Profile>,
     pub parts: Parts,
+    /// Secondary bus only: the attached parts while a USB cable is
+    /// connected. With it the bus follows the cable instead of holding one
+    /// declared state.
+    #[serde(default)]
+    pub cable_connected: Option<CableConnected>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CableConnected {
+    #[serde(deserialize_with = "profile")]
+    pub profile: Option<Profile>,
+    pub parts: Box<Secondary>,
 }
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
@@ -77,7 +89,54 @@ fn byte_map(words: &WordMap) -> bool {
     words.items().all(|(r, v)| r <= 255 && v <= 255)
 }
 impl Options {
+    /// The controller and, when declared, its parts for a connected USB
+    /// cable. Both contracts follow the cable sampled on the wire, so neither
+    /// declares a fixed `connected` state.
+    pub(super) fn build_with_cable(
+        mut self,
+    ) -> Result<(Registers, Option<super::CableContract>), String> {
+        let Some(attached) = self.cable_connected.take() else {
+            return Ok((self.build()?, None));
+        };
+        let Parts::Secondary(disconnected) = &self.parts else {
+            return Err("only the secondary I2C bus follows a USB cable".into());
+        };
+        if disconnected.connected.is_some()
+            || attached.parts.connected.is_some()
+            || !matches!(
+                self.profile,
+                Some(Profile::UsbDisconnected | Profile::Pwic61 | Profile::PwicStartup)
+            )
+            || attached.profile != Some(Profile::DeclaredSecondary)
+        {
+            return Err(
+                "a cable-following I2C bus needs a disconnected profile, declared connected \
+                 replies and no fixed cable state"
+                    .into(),
+            );
+        }
+        let connected = Options {
+            base: self.base,
+            irq: self.irq,
+            modes: self.modes.clone(),
+            transfer_ticks: self.transfer_ticks,
+            profile: attached.profile,
+            parts: Parts::Secondary(attached.parts),
+            cable_connected: None,
+        }
+        .build()?;
+        let contract = super::CableContract {
+            profile: connected.profile,
+            secondary: connected.secondary,
+            parts: connected.parts,
+        };
+        Ok((self.build()?, Some(contract)))
+    }
+
     pub(super) fn build(self) -> Result<Registers, String> {
+        if self.cable_connected.is_some() {
+            return Err("a cable-following I2C bus is built with its controller".into());
+        }
         if self.base & 0x3f != 0
             || self.base.checked_add(0x40).is_none()
             || self.irq >= 128
