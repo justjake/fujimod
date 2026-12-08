@@ -446,6 +446,19 @@ mod tests {
         assert_ne!(base, key(&configuration, &request, "build-b", &[]));
         let behaviour = [("FUJIMOD_POLL_LOOPS".to_owned(), "0".to_owned())];
         assert_ne!(base, key(&configuration, &request, "build-a", &behaviour));
+        // The EL3 stages read `XT5_*` inputs too: the erased flash blocks of
+        // the installed image change what they run on, so each value keys.
+        let erased = |value: &str| [("XT5_FLASH_ERASED".to_owned(), value.to_owned())];
+        let with_erased = key(&configuration, &request, "build-a", &erased("0x0-0x1000"));
+        assert_ne!(base, with_erased);
+        assert_ne!(
+            with_erased,
+            key(&configuration, &request, "build-a", &erased("0x1000-0x2000"))
+        );
+        assert_eq!(
+            with_erased,
+            key(&configuration, &request, "build-a", &erased("0x0-0x1000"))
+        );
         fs::write(directory.join("marble_init.bin"), b"stage two").unwrap();
         assert_ne!(base, key(&configuration, &request, "build-a", &[]));
         fs::write(directory.join("marble_init.bin"), b"stage one").unwrap();
