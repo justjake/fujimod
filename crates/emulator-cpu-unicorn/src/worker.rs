@@ -55,6 +55,7 @@ pub struct CpuWorker {
     mprofile_batch: Cell<Option<MProfileBatchCallback>>,
     external_mprofile: bool,
     external_aprofile: bool,
+    counted_aprofile: bool,
     external_store_gate: RefCell<Option<(Option<exclusive::Shared>, bool)>>,
     /// A device domain adopted onto this worker's thread.
     domain_adopted: Cell<bool>,
@@ -406,6 +407,7 @@ fn spawn_engine(
         }
     );
     let external_aprofile = matches!(config, EngineConfig::ExternalAprofile { .. });
+    let counted_aprofile = matches!(config, EngineConfig::Aprofile { .. });
     let board_exclusives = external_aprofile
         || matches!(
             config,
@@ -471,6 +473,7 @@ fn spawn_engine(
                 mprofile_batch: Cell::new(None),
                 external_mprofile,
                 external_aprofile,
+                counted_aprofile,
                 external_store_gate: RefCell::new(None),
                 domain_adopted: Cell::new(false),
                 domain_response: ready.domain_response,
@@ -3341,10 +3344,11 @@ impl Cpu for CpuWorker {
         self.validate_run(run)?;
         if self.running.get() {
             self.request_worker_pause();
-            // The accounting flag is only sampled by the hook and at a block
-            // entry. A core looping through translated blocks notices the
-            // engine's own wakeup instead, which every block entry tests.
-            if !self.external_mprofile && !self.external_aprofile {
+            // Counted A-profile blocks sample the shared pause flag before
+            // debiting their instructions. A second native wakeup could arrive
+            // after that debit and skip the block's body, charging unexecuted
+            // instructions. Other native engines still need their own wakeup.
+            if !self.external_mprofile && !self.external_aprofile && !self.counted_aprofile {
                 Library::request_pause(self.identity).map_err(ExecutionError::Backend)?;
             }
         }
@@ -6541,6 +6545,75 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn aprofile_pause_at_block_entry_counts_only_executed_instructions() {
+        struct Pause<'a> {
+            cpu: &'a CpuWorker,
+            run: Cell<Option<RunToken>>,
+            calls: Cell<usize>,
+        }
+        unsafe fn pause(_: Block, data: *mut c_void) {
+            let probe = unsafe { &*data.cast::<Pause<'_>>() };
+            probe.calls.set(probe.calls.get() + 1);
+            probe.cpu.request_pause(probe.run.get().unwrap()).unwrap();
+        }
+        for policy in [ExecutionPolicy::Exact, ExecutionPolicy::Interactive] {
+            let cpu = spawn_aprofile(0, 1 << 20, SharedMemory::default()).unwrap();
+            cpu.set_execution_policy(policy).unwrap();
+            cpu.map_zeroed(0x1000, 0x1000, 7).unwrap();
+            // Three adds and a branch to the next block. The register and PC
+            // independently identify whether this four-instruction block ran.
+            write_words(
+                &cpu,
+                0x1000,
+                &[
+                    0x9100_0400,
+                    0x9100_0400,
+                    0x9100_0400,
+                    0x1400_0001,
+                    0x1400_0000,
+                ],
+            );
+            let mut probe = Pause {
+                cpu: &cpu,
+                run: Cell::new(None),
+                calls: Cell::new(0),
+            };
+            let hook = unsafe {
+                cpu.install_hook(Hook::Block {
+                    range: HookRange::All,
+                    callback: pause,
+                    data: (&mut probe as *mut Pause<'_>).cast(),
+                })
+                .unwrap()
+            };
+            let run = cpu
+                .start_run(Run {
+                    begin: 0x1000,
+                    until: None,
+                    watchdog_us: 0,
+                    instructions: Some(64),
+                })
+                .unwrap();
+            probe.run.set(Some(run));
+            assert!(matches!(
+                poll_to_completion(&cpu, run).unwrap(),
+                Exit::Stopped
+            ));
+            let pc = read_scalar(&cpu, Register::Pc).unwrap();
+            let adds = read_scalar(&cpu, Register::X(0)).unwrap();
+            let progress = cpu.instruction_progress().unwrap();
+            assert_eq!(probe.calls.get(), 1, "{policy:?}");
+            // A pause may stop at this entry or the next. It must never charge
+            // the admitted block when native execution skipped its body.
+            assert!(
+                matches!((pc, adds, progress), (0x1000, 0, 0) | (0x1010, 3, 4)),
+                "{policy:?}: pc={pc:#x}, adds={adds}, progress={progress}"
+            );
+            cpu.remove_hook(hook).unwrap();
         }
     }
 
