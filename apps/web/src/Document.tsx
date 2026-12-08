@@ -2,6 +2,7 @@ import { NoHydration, Show } from 'solid-js';
 import type { JSX } from '@solidjs/web';
 import { getRequestEvent, HydrationScript } from '@solidjs/web';
 import { featureMedia } from './home/feature-media';
+import { siteOrigin } from './site-origin';
 import { renderedErrorStatus } from './error-pages/routes';
 // Only the server renders the head. Keep reference catalogs out of hydration.
 const head = import.meta.env.SSR ? await import('./page-metadata') : undefined;
@@ -34,7 +35,7 @@ export default function Document(props: { children: JSX.Element; developmentEntr
               <>
                 <meta
                   property="og:image"
-                  content={`${head?.siteOrigin}/artifacts/docs/${media().still}`}
+                  content={`${siteOrigin}/artifacts/docs/${media().still}`}
                 />
                 <meta property="og:image:type" content="image/webp" />
                 <meta property="og:image:width" content="720" />
@@ -45,7 +46,7 @@ export default function Document(props: { children: JSX.Element; developmentEntr
                 />
                 <meta
                   name="twitter:image"
-                  content={`${head?.siteOrigin}/artifacts/docs/${media().still}`}
+                  content={`${siteOrigin}/artifacts/docs/${media().still}`}
                 />
                 <meta
                   name="twitter:image:alt"

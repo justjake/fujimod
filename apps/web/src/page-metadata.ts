@@ -3,6 +3,7 @@ import { componentHref, isFluidKit } from './docs/sdk-routes';
 import { focalComponents } from './docs/sdk-data';
 import { isManualPath } from './docs/manual-routes';
 import { textPagePath, textPages } from './text/routes';
+import { siteOrigin } from './site-origin';
 
 // The head is rendered on the server. Keep the manual data out of the shared client entry.
 const manualPageTitle = import.meta.env.SSR
@@ -65,8 +66,6 @@ const pages = {
     description: 'Approve a Fujimod camera connection with the code shown on the camera.',
   },
 };
-
-export const siteOrigin = 'https://fujimod.com';
 
 export function pageMetadata(path: string) {
   const textRoute = textPagePath(path);

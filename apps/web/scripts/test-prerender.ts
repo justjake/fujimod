@@ -23,6 +23,8 @@ const root = resolve(process.argv[2] || 'dist/client');
 const errorRoutes: string[] = Object.values(errorPages);
 const routes = siteRoutes(root).filter((route) => !errorRoutes.includes(route));
 const sdk = readSdkDocs(resolve(root, sdkDocsPath));
+// Fluid Kit pages show their Focal ports only when the SDK docs include Fluid Kit components.
+const fluidKitSdk = sdk?.components.some(isFluidKit) ? sdk : undefined;
 const references = new Map(
   sdk?.components.map((component) => [componentHref(component), component]),
 );
@@ -187,7 +189,7 @@ try {
             ids,
           );
         }
-        if (route === '/docs/fluid-kit/core/' && sdk) {
+        if (route === '/docs/fluid-kit/core/' && fluidKitSdk) {
           const motion = page
             .locator('#spring pre code a')
             .filter({ hasText: /^Focal_FluidMotion$/ });
@@ -196,7 +198,7 @@ try {
             typeTargets.get('Focal_FluidMotion'),
           );
         }
-        if (route === '/docs/fluid-kit/blur/' && sdk) {
+        if (route === '/docs/fluid-kit/blur/' && fluidKitSdk) {
           const groups = page.locator('#groups');
           for (const [title, component, preview, upstream] of [
             ['Group: split and dock', 'fluid-glass', 'group-split-and-dock', 'blur-dock'],
@@ -215,7 +217,7 @@ try {
             );
           }
         }
-        if (route === '/docs/fluid-kit/indicator/' && sdk) {
+        if (route === '/docs/fluid-kit/indicator/' && fluidKitSdk) {
           for (const [anchor, title, preview] of [
             ['indicator-menu', 'Menu: separator and disabled', 'a-menu-with-a-moving-highlight'],
             ['indicator-tabs', 'Tabs', 'segmented-tabs-with-a-moving-thumb'],
@@ -232,7 +234,7 @@ try {
             );
           }
         }
-        if (route === '/docs/fluid-kit/motion/' && sdk) {
+        if (route === '/docs/fluid-kit/motion/' && fluidKitSdk) {
           for (const [section, prefix] of [
             ['springs', 'FOCAL_FLUID_SPRING_'],
             ['transitions', 'Focal_FluidTransition_'],
@@ -244,7 +246,7 @@ try {
             assert.ok(names.every((name) => name.startsWith(prefix)));
           }
         }
-        if (route === '/docs/fluid-kit/text/' && sdk) {
+        if (route === '/docs/fluid-kit/text/' && fluidKitSdk) {
           const examples = page.locator('#examples');
           assert.deepEqual(
             await examples
@@ -259,7 +261,7 @@ try {
             ],
           );
         }
-        if (route === '/docs/fluid-kit/drag/' && sdk) {
+        if (route === '/docs/fluid-kit/drag/' && fluidKitSdk) {
           const demos = await page
             .locator('#examples iframe')
             .evaluateAll((frames) =>
@@ -285,7 +287,7 @@ try {
             ]),
           );
         }
-        if (route === '/docs/fluid-kit/morph/' && sdk) {
+        if (route === '/docs/fluid-kit/morph/' && fluidKitSdk) {
           for (const [section, previews] of [
             [
               'examples',
@@ -314,7 +316,7 @@ try {
             );
           }
         }
-        if (route === '/docs/fluid-kit/lift/' && sdk) {
+        if (route === '/docs/fluid-kit/lift/' && fluidKitSdk) {
           const demos = await page
             .locator('#examples iframe')
             .evaluateAll((frames) =>
@@ -331,7 +333,7 @@ try {
             );
           }
         }
-        if (route === '/docs/fluid-kit/layout/' && sdk) {
+        if (route === '/docs/fluid-kit/layout/' && fluidKitSdk) {
           for (const [anchor, title, preview] of [
             ['layout-list', 'List: add, remove, shuffle', 'add-remove-and-shuffle-reminders'],
             ['layout-grid', 'Grid filtered', 'grid-filtered'],
@@ -750,6 +752,8 @@ try {
         await contents.getByRole('link', { name: 'Jump to Fluid Kit' }).tap();
         await contents.locator('a[href="/docs/fluid-kit/text/"]').tap();
         await touchPage.waitForURL(base + '/docs/fluid-kit/text/');
+      }
+      if (fluidKitSdk) {
         await touchPage.goto(base + '/docs/fluid-kit/text/#a-total');
         const total = touchPage.locator('#a-total figure');
         const original = await total.locator('iframe').elementHandle();
