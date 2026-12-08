@@ -2521,6 +2521,7 @@ dependencies = [
  "fujimod-workspace-hack",
  "postcard",
  "serde",
+ "serde_json",
 ]
 
 [[package]]
