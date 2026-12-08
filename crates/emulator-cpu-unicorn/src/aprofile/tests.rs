@@ -596,3 +596,24 @@ fn a32_thumb_code_runs_one_counted_instruction_per_block() {
         assert_eq!(value(&cpu, arm::CORE[3]), if budget == 6 { 5 } else { 0 });
     }
 }
+#[test]
+fn guest_profile_is_forwarded_to_the_block_counter() {
+    let cpu = cpu();
+    // Four ADDs and a backward branch to the start: one block entered each iteration.
+    code(
+        &cpu,
+        &[0x91000400, 0x91000400, 0x91000400, 0x91000400, 0x17fffffc],
+    );
+    cpu.start_guest_profile().unwrap();
+    assert!(cpu.start_guest_profile().is_err());
+    run(&cpu, 0x1000, 15);
+    cpu.guest_profile_phase(GuestProfilePhase::Key).unwrap();
+    run(&cpu, 0x1000, 15);
+    let blocks = cpu.finish_guest_profile().unwrap().unwrap();
+    let entry = blocks
+        .iter()
+        .find(|block| block.address == 0x1000)
+        .expect("the loop block is profiled through the wrapper");
+    assert!(entry.idle_instructions > 0 && entry.key_instructions > 0);
+    assert!(cpu.finish_guest_profile().unwrap().is_none());
+}
