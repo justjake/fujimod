@@ -100,3 +100,25 @@ test('a file whose bytes differ from the release is refused', async () => {
     ),
   ).rejects.toThrow(/integrity/);
 });
+
+test('a response body without async iteration, as in Safari, still downloads', async () => {
+  const data = new TextEncoder().encode('stage 2');
+  const fetcher = (async () => {
+    const response = new Response(data.slice());
+    Object.defineProperty(response.body, Symbol.asyncIterator, { value: undefined });
+    return response;
+  }) as typeof fetch;
+  const zip = await buildCard(
+    [
+      {
+        path: 'FFBOOT.BIN',
+        from: 'release',
+        asset: 'A.BIN',
+        sha256: await sha256(data),
+        bytes: data.length,
+      },
+    ],
+    { assetBase: 'https://fujimod.test/releases/1/', fetcher },
+  );
+  expect(zip.size).toBeGreaterThan(data.length);
+});
