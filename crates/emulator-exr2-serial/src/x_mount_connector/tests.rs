@@ -393,11 +393,10 @@ fn a_mounted_lens_presents_its_contacts_before_power() {
 }
 
 #[test]
-fn contacts_exclude_the_ready_pad() {
-    let mut options = options();
-    options.contacts = vec![Contact {
-        pin: Pin { port: 0, pin: 7 },
-        high: true,
-    }];
-    assert!(options.validate().is_err());
+fn contacts_exclude_the_ready_pad_and_output_only_ports() {
+    for pin in [Pin { port: 0, pin: 7 }, Pin { port: 16, pin: 0 }] {
+        let mut options = options();
+        options.contacts = vec![Contact { pin, high: true }];
+        assert!(options.validate().is_err());
+    }
 }

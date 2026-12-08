@@ -6,7 +6,7 @@ use fujimod_emulator_devices::{
     Cx, Device, Record, Value, WordMap, exr2::gpio::Pads, graph::Mapping, parts::pins::Pins,
 };
 use fujimod_emulator_exr2_plan::serial::Options;
-use fujimod_emulator_exr2_serial::{dma::uart::PeripheralDma, uart};
+use fujimod_emulator_exr2_uart::{self as uart, peripheral_dma::PeripheralDma};
 use fujimod_emulator_parts_io::spi::{Endpoint, FixedInput, FixedOptions, Shift};
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex};

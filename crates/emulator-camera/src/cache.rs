@@ -379,8 +379,11 @@ fn identity(request: &Request, plan: &Plan) -> Result<String, OpenError> {
         part(&seconds.to_le_bytes());
     }
     if let Some(lens) = &request.lens {
+        let lens = fujimod_emulator_parts_lens::x_mount_lens::load(lens)
+            .and_then(|lens| serde_json::to_vec(&lens).map_err(|error| error.to_string()))
+            .map_err(|failure| OpenError::at(Stage::BootRom, format!("lens: {failure}")))?;
         part(b"lens");
-        part(&Sha256::digest(lens.to_string().as_bytes()));
+        part(&Sha256::digest(lens));
     }
     if let Some(scene) = &request.scene {
         part(b"scene");

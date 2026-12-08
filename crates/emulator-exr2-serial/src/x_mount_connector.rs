@@ -88,6 +88,9 @@ impl Options {
         }
         for (i, contact) in self.contacts.iter().enumerate() {
             contact.pin.validate()?;
+            if contact.pin.port >= 16 {
+                return Err("X-mount contacts require input pads".into());
+            }
             if contact.pin == self.ready.pin
                 || self.contacts[..i]
                     .iter()

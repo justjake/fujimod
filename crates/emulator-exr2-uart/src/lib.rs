@@ -1,6 +1,7 @@
-//! UART register bank at FFF46080: retained control, W1C transmit status.
+//! EXR II loader UART at FFF46080: retained control, W1C transmit status.
 //! Direct writes and all receiver data remain unresolved; only the DMA
 //! transport of opaque DMA-addressed bytes is modeled.
+pub mod peripheral_dma;
 use fujimod_emulator_devices::WordMap;
 use fujimod_emulator_devices::record::{Result, Unsupported};
 pub const BASE: u32 = 0xfff46080;
@@ -29,7 +30,7 @@ pub fn write(offset: u32, value: u32, registers: &mut WordMap) -> Result<()> {
 
 /// The UART at FFF46080 as a DMA transmit peer: each byte the DMA stores into
 /// +4 shifts out for the declared byte time, and the shifter's completion sets
-/// the W1C transmit status at +0xc. The transmit request is asserted while the
+/// the W1C transmit status at +0xc; each new byte clears it. The transmit request is asserted while the
 /// shifter is idle. Bytes are opaque; receive and direct CPU writes refuse.
 pub mod transmitter {
     use fujimod_emulator_devices::dma::{Direction, Port, SharedPort};
@@ -89,6 +90,9 @@ pub mod transmitter {
             let done = now
                 .checked_add(shared.byte_ticks)
                 .ok_or("EXR II UART shift deadline overflow")?;
+            // Transmit done reads clear while a byte shifts, so it is set
+            // only once the shifter goes idle with no next byte.
+            shared.state.status &= !1;
             shared.state.idle_since = None;
             shared.state.shifting_until = Some(done);
             shared.state.transmitted += 1;
@@ -207,5 +211,21 @@ pub mod transmitter {
                     .state
             ))
         }
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn transmit_done_is_set_only_once_the_last_byte_shifts_out() {
+        let uart = Transmitter::new(0x1000, 10).unwrap();
+        {
+            let port = uart.port();
+            let mut port = port.lock().unwrap();
+            port.transmit(0, 1, 0x41).unwrap();
+            port.transmit(10, 1, 0x42).unwrap();
+        }
+        let mut shared = uart.shared.lock().unwrap();
+        assert_eq!(shared.state.status, 0);
+        shared.state.settle(20);
+        assert_eq!(shared.state.status, 1);
     }
 }
