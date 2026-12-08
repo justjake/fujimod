@@ -251,7 +251,11 @@ impl Device for Dma {
                 let v = (v & self.state.enabled) | future;
                 for c in 0..8 {
                     let bit = 1 << c;
-                    if v & bit != 0 && self.state.start & bit == 0 {
+                    // The request latch and an accepted transfer have distinct
+                    // lifetimes. Clearing a request does not abort its copy;
+                    // explicit channel disable or controller reset does that.
+                    // Reassertion while busy must not submit a second copy.
+                    if v & bit != 0 && self.state.start & bit == 0 && self.state.busy & bit == 0 {
                         if self.state.global != 3 {
                             cx.fail(format!("DMA start during global drain: ch{c}, requests{v:#x}, start{:#x}, enabled{:#x}", self.state.start, self.state.enabled));
                             return;
@@ -264,9 +268,6 @@ impl Device for Dma {
                         self.state.generation[c] += 1;
                         // Timing is an explicit functional approximation, not measured silicon latency.
                         cx.schedule(now + 1000, (self.state.generation[c] << 3) | c as u64);
-                    } else if v & bit == 0 && self.state.start & bit != 0 {
-                        self.state.busy &= !bit;
-                        self.state.generation[c] += 1;
                     }
                 }
                 self.state.start = v;
@@ -387,7 +388,10 @@ mod tests {
         assert_eq!(h.ram[16], 0xff);
         let (d, at, t) = h.events[0];
         h.now = at;
-        wr(&mut bus, &mut h, 4, 0); // Stop makes the first deadline stale.
+        // Explicit disable stops the transfer and makes its deadline stale.
+        wr(&mut bus, &mut h, 0x20, 0x10000);
+        wr(&mut bus, &mut h, 4, 0);
+        wr(&mut bus, &mut h, 0x20, 0x10001);
         wr(&mut bus, &mut h, 4, 1);
         bus.event(&mut Cx::new(&mut h, 0, 0, 0), d, t).unwrap();
         assert_eq!(h.ram[16], 0xff);
@@ -477,6 +481,131 @@ mod tests {
             }
         }
         wr(bus, h, 0x10, 3);
+    }
+    fn two_channel_fixture() -> (TestBus, RecordingHost) {
+        let storage = std::sync::Arc::new(std::sync::Mutex::new(
+            flash_storage::Storage::new((0..32).collect()).unwrap(),
+        ));
+        let mut bus = TestBus::default();
+        bus.register(
+            BASE,
+            0x1000,
+            Box::new(Dma::new(crate::flash_storage::Medium::Nor(storage))),
+        )
+        .unwrap();
+        let mut host = RecordingHost {
+            ram: vec![0xff; 64],
+            ..RecordingHost::default()
+        };
+        setup_two_channels(&mut bus, &mut host);
+        wr(&mut bus, &mut host, 0x20, 0x30003);
+        (bus, host)
+    }
+    fn check_shared_request_rmw(first_tick: u64, second_tick: u64) {
+        let (mut bus, mut h) = two_channel_fixture();
+        // Both CPUs read the shared request register before either writes.
+        let first_request = rd(&mut bus, &mut h, 4);
+        let second_request = rd(&mut bus, &mut h, 4);
+        h.now = first_tick;
+        wr(&mut bus, &mut h, 4, first_request | 1);
+        h.now = second_tick;
+        bus.write(
+            &mut Cx::new(&mut h, 1, 0, 0),
+            BASE + 4,
+            4,
+            second_request | 2,
+        )
+        .unwrap();
+        for (device, at, token) in h.events.clone() {
+            h.now = at;
+            bus.event(&mut Cx::new(&mut h, 0, 0, 0), device, token)
+                .unwrap();
+        }
+        assert_eq!(
+            &h.ram[16..20],
+            &[0, 1, 2, 3],
+            "ticks {first_tick}/{second_tick}"
+        );
+        assert_eq!(&h.ram[24..28], &[4, 5, 6, 7]);
+        assert_eq!(rd(&mut bus, &mut h, 0x18), 3);
+        assert!(h.irq);
+        wr(&mut bus, &mut h, 0x1c, 0x10001);
+        assert!(
+            h.irq,
+            "the other channel still has an unacknowledged completion"
+        );
+        wr(&mut bus, &mut h, 0x1c, 0x20002);
+        assert!(!h.irq);
+    }
+    #[test]
+    fn later_tick_request_rmw_preserves_both_accepted_transfers() {
+        check_shared_request_rmw(100, 101);
+    }
+    #[test]
+    fn same_tick_request_rmw_preserves_both_accepted_transfers() {
+        check_shared_request_rmw(100, 100);
+    }
+    #[test]
+    fn earlier_tick_request_rmw_preserves_both_accepted_transfers() {
+        check_shared_request_rmw(101, 100);
+    }
+    #[test]
+    fn request_reassertion_does_not_duplicate_an_accepted_transfer() {
+        let (mut bus, mut h) = two_channel_fixture();
+        wr(&mut bus, &mut h, 4, 1);
+        wr(&mut bus, &mut h, 4, 0);
+        assert_eq!(rd(&mut bus, &mut h, 4), 0);
+        assert_eq!(
+            bus.write(&mut Cx::new(&mut h, 0, 0, 0), BASE + 0x108, 4, 8),
+            Err("reconfiguring active DMA".into())
+        );
+        // A checkpoint must preserve the accepted transfer independently of
+        // the currently deasserted request register.
+        let saved = bus.save();
+        bus.restore(&saved).unwrap();
+        wr(&mut bus, &mut h, 4, 1);
+        assert_eq!(h.events.len(), 1);
+        let (device, at, token) = h.events[0];
+        h.now = at;
+        bus.event(&mut Cx::new(&mut h, 0, 0, 0), device, token)
+            .unwrap();
+        assert_eq!(&h.ram[16..20], &[0, 1, 2, 3]);
+        assert_eq!(rd(&mut bus, &mut h, 0x108), flash_storage::BASE + 4);
+        assert_eq!(rd(&mut bus, &mut h, 0x11c), 20);
+        assert_eq!(rd(&mut bus, &mut h, 0x18), 1);
+        assert!(h.irq);
+    }
+    #[test]
+    fn restored_transfer_completes_with_its_request_deasserted() {
+        let (mut bus, mut h) = two_channel_fixture();
+        wr(&mut bus, &mut h, 4, 1);
+        wr(&mut bus, &mut h, 4, 0);
+        let saved = bus.save();
+        bus.restore(&saved).unwrap();
+        let (device, at, token) = h.events[0];
+        h.now = at;
+        bus.event(&mut Cx::new(&mut h, 0, 0, 0), device, token)
+            .unwrap();
+        assert_eq!(&h.ram[16..20], &[0, 1, 2, 3]);
+        assert_eq!(rd(&mut bus, &mut h, 4), 0);
+        assert_eq!(rd(&mut bus, &mut h, 0x18), 1);
+        assert!(h.irq);
+    }
+    #[test]
+    fn explicit_stop_cancels_accepted_transfer_after_request_deassertion() {
+        for (offset, value) in [(0, 0), (0x20, 0x10000)] {
+            let (mut bus, mut h) = two_channel_fixture();
+            wr(&mut bus, &mut h, 4, 1);
+            wr(&mut bus, &mut h, 4, 0);
+            wr(&mut bus, &mut h, offset, value);
+            let (device, at, token) = h.events[0];
+            h.now = at;
+            bus.event(&mut Cx::new(&mut h, 0, 0, 0), device, token)
+                .unwrap();
+            assert_eq!(&h.ram[16..20], &[0xff; 4]);
+            assert_eq!(rd(&mut bus, &mut h, 0x18), 0);
+            assert!(!h.irq);
+        }
     }
     #[test]
     fn an_older_start_write_preserves_a_request_from_a_later_tick() {
