@@ -373,6 +373,132 @@ fn resume(
 mod tests {
     use super::*;
 
+    /// The EL3 stages of an SD card start run on Unicorn for about half an hour
+    /// of host time, so this runs only with the start files: `FUJIMOD_TEST_XP5_UPDATE`
+    /// (the X-H2 5.33 update), `FUJIMOD_TEST_XP5_BOOT_ROM` (the XP5 mask ROM) and
+    /// `FUJIMOD_TEST_XP5_CARD_DIR` (a directory holding `marble_init.bin` and
+    /// `ffboot.bin` built from that update), on a host with Dynarmic A64.
+    #[cfg(feature = "dynarmic-a64")]
+    #[test]
+    fn dynarmic_a64_takes_the_cores_and_a_second_start_resumes_the_saved_handover() {
+        use crate::FirmwareFile;
+        use crate::media::{CardFile, CardInsert};
+        let (Some(update), Some(boot_rom), Some(card)) = (
+            std::env::var_os("FUJIMOD_TEST_XP5_UPDATE"),
+            std::env::var_os("FUJIMOD_TEST_XP5_BOOT_ROM"),
+            std::env::var_os("FUJIMOD_TEST_XP5_CARD_DIR"),
+        ) else {
+            eprintln!("skipped: set FUJIMOD_TEST_XP5_UPDATE, _BOOT_ROM and _CARD_DIR");
+            return;
+        };
+        if !fujimod_emulator_xp5_board::boot::dynarmic_a64_selected(RunEngine::Unicorn) {
+            eprintln!("skipped: Dynarmic A64 is not available on this host");
+            return;
+        }
+        let card = std::path::PathBuf::from(card);
+        let state =
+            std::env::temp_dir().join(format!("fujimod-handover-a64-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&state);
+        std::fs::create_dir_all(&state).unwrap();
+        let mut configuration =
+            ResolvedConfiguration::with_overlays("xh2-533", &["xh2-533-sd-card-start".into()])
+                .unwrap();
+        configuration.override_engine(RunEngine::Unicorn).unwrap();
+        configuration
+            .override_cpu_backend(RunCpuBackend::Dynarmic)
+            .unwrap();
+        let request = Startup {
+            update: FirmwareFile::Path(update.into()),
+            manifest: None,
+            boot_rom: Some(FirmwareFile::Path(boot_rom.into())),
+            cards: [(
+                1,
+                CardInsert::with_files(vec![
+                    (
+                        "marble_init.bin".into(),
+                        CardFile::Path(card.join("marble_init.bin")),
+                    ),
+                    ("ffboot.bin".into(), CardFile::Path(card.join("ffboot.bin"))),
+                ]),
+            )]
+            .into(),
+            scene: None,
+            output: Some(state.join("run")),
+            mode: Mode::Strict,
+            execution_policy: ExecutionPolicy::Interactive,
+            quantum: Some(1000),
+            camera_settings: Default::default(),
+            flash_seeds: Vec::new(),
+            handover: None,
+        };
+        let cache = HandoverCache {
+            state_directory: state.clone(),
+            max_bytes: 4 << 30,
+            executable: std::env::current_exe().unwrap(),
+            environment: Vec::new(),
+        };
+        let start = |cache: &HandoverCache| {
+            let engines = engines(&configuration, Mode::Strict, ExecutionPolicy::Interactive)
+                .unwrap()
+                .expect("an SD card start on Dynarmic A64 hands over");
+            assert_eq!(engines.source, RunEngine::Unicorn);
+            assert_eq!(engines.target, RunEngine::Unicorn);
+            let began = Instant::now();
+            let handed = open(&configuration, request.clone(), engines, None, Some(cache)).unwrap();
+            (handed, began.elapsed())
+        };
+        let saves = || {
+            walk(&state)
+                .into_iter()
+                .filter(|path| path.to_string_lossy().ends_with(".handover.zst"))
+                .count()
+        };
+        fn walk(directory: &std::path::Path) -> Vec<std::path::PathBuf> {
+            let mut found = Vec::new();
+            for entry in std::fs::read_dir(directory).into_iter().flatten().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    found.extend(walk(&path));
+                } else {
+                    found.push(path);
+                }
+            }
+            found
+        }
+
+        // First start: the EL3 stages run on Unicorn, the A53 cores arrive on
+        // Dynarmic A64 at EL0 or EL1, and the handover is saved.
+        let (first, first_time) = start(&cache);
+        let board = &first.camera.session.board;
+        assert!(
+            a53_levels(board)
+                .unwrap()
+                .iter()
+                .all(|&(_, level)| level <= 1)
+        );
+        assert_eq!(saves(), 1, "the first start saves one handover");
+        let (now, counts) = (board.now(), board.instruction_counts());
+        drop(first);
+
+        // Second start: the save is found, the EL3 stages do not run again and
+        // the board resumes at the same guest time and instruction counts.
+        let (second, second_time) = start(&cache);
+        let board = &second.camera.session.board;
+        assert_eq!((board.now(), board.instruction_counts()), (now, counts));
+        assert!(
+            a53_levels(board)
+                .unwrap()
+                .iter()
+                .all(|&(_, level)| level <= 1)
+        );
+        assert_eq!(saves(), 1, "a hit saves nothing new");
+        assert!(
+            second_time < first_time / 4,
+            "{second_time:?} against {first_time:?}"
+        );
+        std::fs::remove_dir_all(&state).unwrap();
+    }
+
     #[test]
     fn starts_above_el1_hand_over_to_an_el1_only_engine() {
         let interactive = ExecutionPolicy::Interactive;
