@@ -1607,8 +1607,11 @@ impl Board {
         )
         .map_err(|e| error(e.to_string()))
     }
-    fn start_guest_profile(&self) -> PyResult<()> {
-        self.board()?.start_guest_profile().map_err(error)
+    #[pyo3(signature = (watch=None))]
+    fn start_guest_profile(&self, watch: Option<Vec<u64>>) -> PyResult<()> {
+        self.board()?
+            .start_guest_profile_watching(&watch.unwrap_or_default())
+            .map_err(error)
     }
     fn guest_profile(&self) -> PyResult<String> {
         serde_json::to_string(&self.board()?.guest_profile()).map_err(|e| error(e.to_string()))
