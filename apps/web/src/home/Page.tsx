@@ -9,7 +9,6 @@ import { ReleasePersonalNote } from '../ui/ReleasePersonalNote';
 import { CameraTable } from '../ui/cameras';
 import { cameraProgress } from '../ui/catalog-progress';
 import generations from '../../devices/generations.generated.json';
-import owners from '../../devices/owners.json';
 import { ReleaseNotes } from '../cameras/ReleaseNotes';
 import { loadLiveReleases, releaseData, releaseDate } from '../release-data';
 import { SiteFrame } from '../ui/SiteFrame';
@@ -185,7 +184,6 @@ export default function Home() {
           <CameraTable
             columns={generations}
             progress={cameraProgress}
-            owners={owners}
             released={new Set(state.release?.firmwares.map((firmware) => firmware.id))}
           />
         </main>

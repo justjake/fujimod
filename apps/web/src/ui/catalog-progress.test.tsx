@@ -15,10 +15,7 @@ afterEach(() => {
 function homepageTable() {
   const host = document.createElement('div');
   document.body.append(host);
-  dispose = render(
-    () => <CameraTable columns={generations} progress={cameraProgress} owners={[]} />,
-    host,
-  );
+  dispose = render(() => <CameraTable columns={generations} progress={cameraProgress} />, host);
   flush();
   return host;
 }
