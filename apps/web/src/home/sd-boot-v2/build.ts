@@ -24,7 +24,10 @@ async function fetchChecked(
   if (!response.ok || !response.body) throw Error(`Download failed: ${url.pathname}`);
   const data = new Uint8Array(bytes);
   let length = 0;
-  for await (const chunk of response.body) {
+  // Safari's ReadableStream is not async iterable; read it explicitly.
+  const reader = response.body.getReader();
+  for (let read = await reader.read(); !read.done; read = await reader.read()) {
+    const chunk = read.value;
     if (length + chunk.byteLength > bytes)
       throw Error(`${url.pathname} failed its integrity check.`);
     data.set(chunk, length);
