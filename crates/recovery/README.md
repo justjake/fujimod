@@ -257,15 +257,7 @@ The `marble_init.bin` this builder writes has run in the emulator only. On a GFX
 divider 4, controller payload cache and overlays cleared; unpatched `marble_init.bin`
 `c9f917e6...4271541b`, `ffboot.bin` `4c067665...37699df1`), and cards built from this recipe
 (including with `--ram-patches`) started the camera from its SD card slot (slot 2) while leaving
-internal flash stock. On an X-H2S 7.30 body, `sd-boot-v1-startup xh2s-730` builds the same startup
-(one edit at `0x2e9c`, divider 4, controller payload cache and overlays cleared; `marble_init.bin`
-`a0cf1189...c4600d`, `ffboot.bin` `a84a741c...cb51d`). With only those two files on a FAT32 OWC
-Atlas Pro 128 GB UHS-II card in the SD slot (no update file), the camera started with the ISO +
-movie record hold: the lamp stayed green for about 12 s, then the camera came up in normal operation
-and the stock firmware turned the lamp off, with internal flash left stock. The same card with
-`ffboot.bin` renamed stayed green with a dark screen for 4 minutes, so the start ran the card's
-image. A first attempt with the complete card was switched off during the green phase and looked
-like a black-screen failure.
+internal flash stock.
 
 The packager places its loader above the stock stack, and the stock stack has to lie above the
 setup that the boot header copies to SRAM: a stack inside the copy is refused. A recipe whose

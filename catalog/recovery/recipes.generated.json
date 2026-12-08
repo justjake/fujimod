@@ -15520,10 +15520,50 @@
         }
       ]
     },
-    "updater": null,
-    "missing": [
-      "version-independent stock updater acceptance"
-    ]
+    "updater": {
+      "public_version": [
+        7,
+        48
+      ],
+      "version_getter": {
+        "address": 24883944,
+        "size": 88,
+        "sha256": "b1feffc08235ca82d8772399cf4fb5915321b74dce2e447608e6247d544ff2e1"
+      },
+      "configuration": {
+        "kind": "reader",
+        "address": 24881600
+      },
+      "getter_arguments": 1,
+      "comparison": {
+        "address": 49030240,
+        "size": 568,
+        "sha256": "79267e994cad8fb2ed4d301c597ef8ab1127ca49f93f4091b5954f259313438f"
+      },
+      "target_major": 42406400,
+      "target_minor": 42406404,
+      "current_major": 42406408,
+      "current_minor": 42406412,
+      "version_producer": {
+        "address": 52053008,
+        "size": 164,
+        "sha256": "74a4f62341ef7d140504ce6a512dfbce96100e3c2a7797df90f2dc7dfd63811f"
+      },
+      "producer_stop": 52053044,
+      "version_context_pointer": 67693856,
+      "version_context": 42405872,
+      "current_major_setter": {
+        "address": 52058464,
+        "size": 56,
+        "sha256": "d7c69c8c7e22ed2971adfb09643af2b84fac5fef6af4b5977c948b66149589e3"
+      },
+      "current_minor_setter": {
+        "address": 52058520,
+        "size": 56,
+        "sha256": "1e7d9cbe82fe66b4e71b51e366b74ebcc98969b681a241e514c4eddac3994e0c"
+      }
+    },
+    "missing": []
   },
   {
     "firmware_id": "xm1-101",

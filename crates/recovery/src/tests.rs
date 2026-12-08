@@ -274,6 +274,8 @@ fn gfx100ii_250_startup_is_the_stock_selector_startup() {
 #[test]
 fn xh2s_730_startup_is_the_stock_selector_startup() {
     let recipe = Recipe::bundled("xh2s-730").unwrap().unwrap();
+    assert!(recipe.missing_facts().is_empty());
+    assert!(recipe.updater.is_some());
     let setup = recipe.xp5.as_ref().unwrap();
     assert!(setup.card_boot.is_none());
     assert!(setup.stock_stack.is_none());
