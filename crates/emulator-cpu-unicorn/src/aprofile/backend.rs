@@ -99,6 +99,15 @@ impl Cpu for Core {
         fn memory_regions(&self)->Result<Vec<MemoryRegion>,String>;
         fn protect(&self,address:u64,bytes:usize,permissions:u32)->Result<(),String>;
     }
+    fn start_guest_profile(&self) -> Result<(), String> {
+        self.execution.cpu.start_guest_profile()
+    }
+    fn guest_profile_phase(&self, phase: GuestProfilePhase) -> Result<(), String> {
+        self.execution.cpu.guest_profile_phase(phase)
+    }
+    fn finish_guest_profile(&self) -> Result<Option<Vec<GuestBlockCount>>, String> {
+        self.execution.cpu.finish_guest_profile()
+    }
     fn features(&self) -> Features {
         Features {
             architectural_exits: true,
