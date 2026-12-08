@@ -3163,18 +3163,16 @@ mod domain_selection_tests {
             Interactive,
             true
         ));
-        if std::env::var_os("FUJIMOD_XP5_PARALLEL_WINDOWS").is_none() {
-            assert!(!super::a53_el1_only(
-                RunEngine::Unicorn,
-                Mode::Strict,
-                Interactive,
-                false
-            ));
-            assert_eq!(
-                super::a53_el1_only(RunEngine::Unicorn, Mode::Strict, Interactive, true),
-                super::dynarmic_a64_selected(RunEngine::Unicorn)
-            );
-        }
+        assert!(!super::a53_el1_only(
+            RunEngine::Unicorn,
+            Mode::Strict,
+            Interactive,
+            false
+        ));
+        assert_eq!(
+            super::a53_el1_only(RunEngine::Unicorn, Mode::Strict, Interactive, true),
+            super::dynarmic_a64_selected(RunEngine::Unicorn)
+        );
     }
 
     #[test]

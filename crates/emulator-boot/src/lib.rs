@@ -1209,12 +1209,11 @@ pub fn open_request(
 /// budget, so it carries no wall limit and no power-on origin.
 #[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
 pub fn open_xp5(resolved: ResolvedConfiguration, startup: xp5::Startup) -> Result<Camera, String> {
-    if startup.handover.is_none() {
-        if let Some(engines) =
+    if startup.handover.is_none()
+        && let Some(engines) =
             xp5::handover::engines(&resolved, startup.mode, startup.execution_policy)?
-        {
-            return Ok(xp5::handover::open(&resolved, startup, engines, None, None)?.camera);
-        }
+    {
+        return Ok(xp5::handover::open(&resolved, startup, engines, None, None)?.camera);
     }
     open(resolved, StartupInputs::Xp5(startup))
 }
