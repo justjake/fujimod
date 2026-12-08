@@ -30,6 +30,10 @@ nothing for a public repository.
 The `main` rulesets require `CI required` from GitHub Actions and one approving
 review from a code owner (`.github/CODEOWNERS`); a push does not dismiss an
 approval. With auto-merge on, a pull request lands by rebase once both hold.
+PR CI result and the 15-minute [PR approved sweep](.github/workflows/pr-approved-sweep.yml)
+land a ready pull request once its head commit passes CI and an admin has
+approved it, at that commit or an earlier one, unless a later commit changes
+`.github/` or an admin's latest review requests changes.
 Rebase is the only merge method and merged branches are deleted, so GitHub
 retargets pull requests stacked on one to `main`. An admin cannot approve their
 own pull request, so PR CI's **Merge** job lands an admin's pull request with
