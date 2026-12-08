@@ -61,8 +61,16 @@ origin, at most 16 KiB, 30 per minute per IP) and writes it to Workers Logs with
 `console.log`; nothing is stored elsewhere. Observability is enabled in
 `wrangler.jsonc`.
 
-In the dashboard, open Workers & Pages › `fujimod-usb-sharing` › Logs and filter
-on `source = website-client`. Each entry describes one browser, not the Worker:
+Read them with `mise run error-logs` (`--hours N`, `--grep REGEX`, `--json`). It
+reports every error from both Workers' logs (these browser records, and Worker
+exceptions and error-level lines), Worker invocations that failed and HTTP 5xx
+answers to visitors, for up to the last seven days. Errors are grouped by message
+with minified names, asset hashes, IDs and numbers removed, so one failure is one
+group whatever each browser calls it; read the whole list rather than searching
+for one wording. Workers Logs samples long query windows, so the tool reads short
+windows and splits any window that returns fewer events than it holds.
+
+Each entry describes one browser, not the Worker:
 
 - `message`: `[browser 3f2a9c10 · Safari 27.0.1 · iOS 390×844] error on
   /dev-tools/: TypeError: …`. The bracketed ID is the first eight characters of
