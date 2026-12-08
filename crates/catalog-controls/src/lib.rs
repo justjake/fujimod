@@ -240,6 +240,9 @@ pub enum ControlIcon {
 pub enum ControlRole {
     /// Relative command dial used to change the selected value.
     CommandControl,
+    /// Button that starts and stops movie recording in the stock firmware's
+    /// default assignment, whatever its face says.
+    MovieRecord,
 }
 
 /// Body surfaces used to locate a physical control in a manual.

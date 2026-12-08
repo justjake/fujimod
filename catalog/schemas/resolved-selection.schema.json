@@ -11386,6 +11386,11 @@
           "const": "command_control",
           "description": "Relative command dial used to change the selected value.",
           "type": "string"
+        },
+        {
+          "const": "movie_record",
+          "description": "Button that starts and stops movie recording in the stock firmware's\ndefault assignment, whatever its face says.",
+          "type": "string"
         }
       ]
     },

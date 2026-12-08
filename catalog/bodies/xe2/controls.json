@@ -421,6 +421,7 @@
       "assignable": true,
       "pushable": true,
       "default_function": "Start or stop movie recording; in playback mode, the button provides Wi-Fi access.",
+      "role": "movie_record",
       "mechanical": false,
       "behavior": {
         "kind": "button",
