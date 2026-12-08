@@ -4025,6 +4025,28 @@
           },
           "type": "array"
         },
+        "dial_counters": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DialCounters"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "General-timer channels the command dials clock with their detent pulses."
+        },
+        "focus_servo": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FocusServo"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A fixed lens's focus motor that the companion core servos: its drive, encoder and\nhome pad."
+        },
         "frame_end_stop_blocks": {
           "description": "MOVDC blocks that finish the frame in progress when the start bit is cleared (cause bit\n0 at its end, no next frame) instead of dropping it: the stop the firmware's frame count\nwaits for.",
           "items": {
@@ -9233,6 +9255,31 @@
       ],
       "type": "object"
     },
+    "DialCounters": {
+      "additionalProperties": false,
+      "description": "General-timer channels clocked by the command dials' detent pulses instead of the timer\nclock.",
+      "properties": {
+        "basis": {
+          "description": "How the channels were established.",
+          "type": "string"
+        },
+        "channels": {
+          "description": "General-timer channels, 0 to 15.",
+          "items": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "channels",
+        "basis"
+      ],
+      "type": "object"
+    },
     "DisplayAssembly": {
       "additionalProperties": false,
       "description": "A body display assembly.",
@@ -9478,6 +9525,59 @@
         "output",
         "infinity_position",
         "steps_per_mm"
+      ],
+      "type": "object"
+    },
+    "FocusServo": {
+      "additionalProperties": false,
+      "description": "A fixed lens's focus motor: the companion core drives it with one extended-timer PWM\nchannel, counts its encoder on a general-timer channel and finds home on a GPIO pad.",
+      "properties": {
+        "basis": {
+          "description": "How the wiring was established.",
+          "type": "string"
+        },
+        "drive_channel": {
+          "description": "Extended-timer general channel whose PWM drives the motor bridge.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "drive_connection_ids": {
+          "description": "Connections whose GPIO pads carry the PWM to the bridge.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "home_connection_id": {
+          "description": "Connection whose one GPIO pad is the lens's home sensor.",
+          "type": "string"
+        },
+        "part_id": {
+          "description": "Installed focus-motor part.",
+          "type": "string"
+        },
+        "position_channel": {
+          "description": "General-timer channel counting the motor's encoder.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "position_inverted": {
+          "description": "The counter falls while the motor turns in the direction its drive calls forward.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "part_id",
+        "drive_channel",
+        "drive_connection_ids",
+        "position_channel",
+        "position_inverted",
+        "home_connection_id",
+        "basis"
       ],
       "type": "object"
     },
