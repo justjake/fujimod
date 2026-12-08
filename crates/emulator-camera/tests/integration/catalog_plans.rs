@@ -32,8 +32,8 @@ const NO_START: &str = "declares no start";
 const EXPECTED: &[(&str, Expected)] = &[
     ("gfx100ii-250", Gap(NO_XP5_INPUTS)),
     ("gfx100ii-251", Gap(NO_XP5_INPUTS)),
-    ("gfx100rf-112", Gap(NO_XP5_INPUTS)),
-    ("gfx100rf-114", Gap(NO_XP5_INPUTS)),
+    ("gfx100rf-112", Started(Xp5)),
+    ("gfx100rf-114", Started(Xp5)),
     ("gfx100s-213", Gap(PLAN)),
     ("gfx50r-311", Gap(PLAN)),
     ("x100f-212", Gap(NO_DRAM)),
