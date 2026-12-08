@@ -249,6 +249,36 @@ fn stop_cancels_in_flight_bytes_without_late_target_or_interrupt_effects() {
 }
 
 #[test]
+fn idle_control_without_mss_keeps_the_staged_address() {
+    // A driver may stage the address, then write BCR with MSS clear (for
+    // example to set INTE) before the START. Nothing is in flight, so the
+    // write cancels no byte and the START sends the staged address.
+    let mut h = TestHost::new();
+    let mut c = controller();
+    put(&mut c, &mut h, CCR, 0x2c);
+    put(&mut c, &mut h, DAR, 0x1c << 1);
+    put(&mut c, &mut h, BCR, BCR_INTE);
+    put(&mut c, &mut h, BCR, 0x52);
+    complete(&mut c, &mut h);
+    assert_eq!(get(&mut c, &mut h, BSR), BSR_BB | BSR_TRX | BSR_FBT);
+    assert_eq!(c.bus().log, ["start 0x1c false"]);
+
+    // A STOP that cancels an in-flight address byte still leaves nothing
+    // staged: a new START needs a newly written address.
+    put(&mut c, &mut h, BCR, 0x40);
+    put(&mut c, &mut h, DAR, 0x1c << 1);
+    put(&mut c, &mut h, BCR, 0x52);
+    // A checkpoint cannot stage a byte while another is in flight.
+    let mut broken = c.save();
+    broken["controller"]["staged"] = true.into();
+    assert!(c.restore(&broken).is_err());
+    put(&mut c, &mut h, BCR, 0x40);
+    assert!(c.state.pending.is_none());
+    assert!(refused(&mut c, &mut h, BCR, 0x52).contains("staged address"));
+    assert_eq!(c.bus().log, ["start 0x1c false", "stop", "stop"]);
+}
+
+#[test]
 fn receive_data_is_read_once_per_byte() {
     let mut h = TestHost::new();
     let mut c = controller();

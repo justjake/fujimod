@@ -249,13 +249,21 @@ impl Device for Dma {
                 let now = cx.now();
                 let future = self.state.start & !self.started_by(now);
                 let v = (v & self.state.enabled) | future;
+                // The request latch and an accepted transfer have distinct
+                // lifetimes. Clearing a request does not abort its copy;
+                // explicit channel disable or controller reset does that. A new
+                // request edge on a busy channel is unmodeled: it is refused
+                // whole, so no request is latched without a transfer.
+                let reasserted = v & !self.state.start & self.state.busy;
+                if reasserted != 0 {
+                    cx.unsupported(format!(
+                        "DMA request {reasserted:#x} reasserted while its transfer is busy"
+                    ));
+                    return;
+                }
                 for c in 0..8 {
                     let bit = 1 << c;
-                    // The request latch and an accepted transfer have distinct
-                    // lifetimes. Clearing a request does not abort its copy;
-                    // explicit channel disable or controller reset does that.
-                    // Reassertion while busy must not submit a second copy.
-                    if v & bit != 0 && self.state.start & bit == 0 && self.state.busy & bit == 0 {
+                    if v & bit != 0 && self.state.start & bit == 0 {
                         if self.state.global != 3 {
                             cx.fail(format!("DMA start during global drain: ch{c}, requests{v:#x}, start{:#x}, enabled{:#x}", self.state.start, self.state.enabled));
                             return;
@@ -550,7 +558,7 @@ mod tests {
         check_shared_request_rmw(101, 100);
     }
     #[test]
-    fn request_reassertion_does_not_duplicate_an_accepted_transfer() {
+    fn request_reassertion_while_busy_is_refused_and_not_latched() {
         let (mut bus, mut h) = two_channel_fixture();
         wr(&mut bus, &mut h, 4, 1);
         wr(&mut bus, &mut h, 4, 0);
@@ -563,17 +571,36 @@ mod tests {
         // the currently deasserted request register.
         let saved = bus.save();
         bus.restore(&saved).unwrap();
-        wr(&mut bus, &mut h, 4, 1);
+        // A new request edge while the channel is busy is unmodeled: it is
+        // refused and leaves no request latched for a transfer never queued.
+        let mut cx = Cx::new(&mut h, 0, 0, 0);
+        bus.write(&mut cx, BASE + 4, 4, 1).unwrap_err();
+        assert!(cx.is_unmodeled());
+        assert_eq!(rd(&mut bus, &mut h, 4), 0);
         assert_eq!(h.events.len(), 1);
+        // The guest waits for the accepted transfer, which completes once.
+        assert_eq!(rd(&mut bus, &mut h, 8), 1);
         let (device, at, token) = h.events[0];
         h.now = at;
         bus.event(&mut Cx::new(&mut h, 0, 0, 0), device, token)
             .unwrap();
+        assert_eq!(rd(&mut bus, &mut h, 8), 0);
         assert_eq!(&h.ram[16..20], &[0, 1, 2, 3]);
+        assert_eq!(&h.ram[20..24], &[0xff; 4]);
         assert_eq!(rd(&mut bus, &mut h, 0x108), flash_storage::BASE + 4);
         assert_eq!(rd(&mut bus, &mut h, 0x11c), 20);
         assert_eq!(rd(&mut bus, &mut h, 0x18), 1);
         assert!(h.irq);
+        // After completion, a request edge queues a real second transfer.
+        wr(&mut bus, &mut h, 0x1c, 0x10001);
+        wr(&mut bus, &mut h, 4, 1);
+        assert_eq!(h.events.len(), 2);
+        let (device, at, token) = h.events[1];
+        h.now = at;
+        bus.event(&mut Cx::new(&mut h, 0, 0, 0), device, token)
+            .unwrap();
+        assert_eq!(&h.ram[20..24], &[4, 5, 6, 7]);
+        assert_eq!(rd(&mut bus, &mut h, 0x18), 1);
     }
     #[test]
     fn restored_transfer_completes_with_its_request_deasserted() {
