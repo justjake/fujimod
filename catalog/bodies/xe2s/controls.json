@@ -507,6 +507,7 @@
       "assignable": true,
       "pushable": true,
       "default_function": "Starts movie recording by default; function-button roles are assignable. In playback, the button provides Wi-Fi functions.",
+      "role": "movie_record",
       "mechanical": false,
       "behavior": {
         "kind": "button",

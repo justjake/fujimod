@@ -2583,7 +2583,7 @@ class ControlPosition(TypedDict, total=False):
     label: NotRequired[str | None]
 
 
-type ControlRole = Literal["command_control"]
+type ControlRole = Literal["command_control", "movie_record"]
 
 
 type ControlSurface = Literal["top", "rear", "front", "bottom", "lens", "left", "right"]
