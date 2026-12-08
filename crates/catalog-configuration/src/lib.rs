@@ -20,8 +20,9 @@ pub const RUN_OVERLAY_SCHEMA_URI: &str =
 
 include!(concat!(env!("OUT_DIR"), "/bundled_configurations.rs"));
 
-/// A run asset's bytes by name (`configurations/emulator/assets/<name>.bin`):
-/// the statistics windows and lens registrations a scene presents.
+/// A run asset's bytes by name (`configurations/emulator/assets/<name>.bin`
+/// or `.edid`): the statistics windows and lens registrations a scene
+/// presents, and the HDMI display a cable connects.
 pub fn bundled_asset(name: &str) -> Option<&'static [u8]> {
     BUNDLED_ASSETS
         .iter()

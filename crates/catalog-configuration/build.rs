@@ -76,7 +76,10 @@ fn main() {
             entries
                 .flatten()
                 .map(|entry| entry.path())
-                .filter(|path| path.extension().is_some_and(|extension| extension == "bin"))
+                .filter(|path| {
+                    path.extension()
+                        .is_some_and(|extension| extension == "bin" || extension == "edid")
+                })
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();

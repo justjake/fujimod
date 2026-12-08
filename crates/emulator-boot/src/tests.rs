@@ -1523,6 +1523,34 @@ fn face_results(firmware: &str) {
 }
 
 #[test]
+fn every_exr2_body_has_its_usb_endpoints_and_an_unplugged_hdmi_display() {
+    let display = fujimod_catalog_configuration::bundled_asset("synthetic-hdmi-1080p60").unwrap();
+    assert_eq!(display.len(), 256);
+    for run in ["x70-110-rec", "xe2-411", "xe2s-111"] {
+        let prepared = prepared(ResolvedConfiguration::bundled(run).unwrap()).unwrap();
+        // The endpoint engine is hardware; the cable stays unplugged.
+        let usb = model(&prepared, "usb");
+        assert_eq!(usb["options"]["endpoints"]["packet_bytes"], 512, "{run}");
+        assert!(usb["endpoints"]["irq"].is_object(), "{run}");
+        assert_eq!(
+            prepared.devices_value["wires"]["usb_cable"]["logic-level"], false,
+            "{run}"
+        );
+        let sink = model(&prepared, "hdmisink");
+        assert_eq!(sink["options"]["connected"], false, "{run}");
+        assert_eq!(sink["options"]["edid"], json!(display), "{run}");
+    }
+    // The X-E2 bodies' active-low HDMI cable contact reads unplugged.
+    for run in ["xe2-411", "xe2s-111"] {
+        let prepared = prepared(ResolvedConfiguration::bundled(run).unwrap()).unwrap();
+        let port0 = model(&prepared, "serial_gpio")["options"]["input_levels"][0]
+            .as_u64()
+            .unwrap();
+        assert_ne!(port0 & 0b10, 0, "{run}");
+    }
+}
+
+#[test]
 fn exr2_construction_receives_the_declared_microphone_input() {
     use fujimod_catalog_run_inputs::RunAudioInputProfile;
     let audio = |profile: Option<RunAudioInputProfile>| {

@@ -1800,52 +1800,82 @@ fn board(selection: &ResolvedSelection) -> Option<&fujimod_catalog::profiles::Bo
     selection.body.hardware.as_ref()?.board.as_ref()
 }
 
-/// A connected cable: the USB endpoint engine (layout from the body's board,
-/// interrupt lines from the SoC) and the secondary bus's cable-powered
-/// register replies.
-fn apply_connected_usb(
+/// The USB controller's endpoint engine: the body's declared endpoint layout
+/// with the SoC's controller interrupt lines, as `options.endpoints` and the
+/// model's `endpoints` wiring. The engine is hardware, present whether or not
+/// a cable is attached; the cable is the separate `usb_cable` wire. None when
+/// the body declares no endpoint layout or the SoC no USB interrupt lines.
+pub(super) fn usb_endpoints(
+    selection: &ResolvedSelection,
+    body: &fujimod_catalog::profiles::BodyBoard,
+) -> Result<Option<(Value, Value)>, String> {
+    /// The largest single endpoint DMA the controller model accepts.
+    const DMA_LIMIT: u32 = 1 << 20;
+    let layout = body
+        .controllers
+        .as_ref()
+        .and_then(|controllers| controllers.usb.as_ref());
+    let registers = usb_interrupt_lines(&selection.soc);
+    let (Some(layout), Some((irq, dma_irq))) = (layout, registers) else {
+        return Ok(None);
+    };
+    let pairs = |rows: &[Vec<u64>]| -> Result<Vec<(u8, u32)>, String> {
+        rows.iter()
+            .map(|row| match row.as_slice() {
+                [address, port] => Ok((
+                    u8::try_from(*address).map_err(|e| e.to_string())?,
+                    u32::try_from(*port).map_err(|e| e.to_string())?,
+                )),
+                _ => Err("USB endpoint rows are address and port pairs".into()),
+            })
+            .collect()
+    };
+    let ram_bytes = selection.body.dram_bytes.ok_or_else(|| {
+        format!(
+            "body {} USB endpoints need the installed DRAM size",
+            selection.body.id
+        )
+    })?;
+    Ok(Some((
+        json!({
+            "transfer_ticks": layout.transfer_ticks,
+            "packet_bytes": layout.packet_bytes,
+            "dma_limit": DMA_LIMIT,
+            "out_endpoints": pairs(&layout.out_endpoints)?,
+            "in_endpoints": pairs(&layout.in_endpoints)?,
+        }),
+        json!({
+            "irq": {"Core": {"core": 0, "line": irq}},
+            "dma_irq": {"Core": {"core": 0, "line": dma_irq}},
+            "ram_bytes": ram_bytes,
+        }),
+    )))
+}
+
+/// The body's USB endpoint engine on its controller node.
+fn apply_usb_endpoints(
     recipe: &mut Value,
     name: &str,
     selection: &ResolvedSelection,
     body: &fujimod_catalog::profiles::BodyBoard,
 ) -> Result<(), String> {
-    /// The largest single endpoint DMA the controller model accepts.
-    const DMA_LIMIT: u32 = 1 << 20;
+    if name == "usb"
+        && let Some((options, wiring)) = usb_endpoints(selection, body)?
+    {
+        recipe["options"]["endpoints"] = options;
+        recipe["endpoints"] = wiring;
+    }
+    Ok(())
+}
+
+/// A connected cable: the secondary bus's cable-powered register replies.
+fn apply_connected_usb(
+    recipe: &mut Value,
+    name: &str,
+    body: &fujimod_catalog::profiles::BodyBoard,
+) -> Result<(), String> {
     let controllers = body.controllers.as_ref();
     match name {
-        "usb" => {
-            let layout = controllers.and_then(|controllers| controllers.usb.as_ref());
-            let registers = usb_interrupt_lines(&selection.soc);
-            let (Some(layout), Some((irq, dma_irq))) = (layout, registers) else {
-                return Ok(());
-            };
-            let pairs = |rows: &[Vec<u64>]| -> Result<Vec<(u8, u32)>, String> {
-                rows.iter()
-                    .map(|row| match row.as_slice() {
-                        [address, port] => Ok((
-                            u8::try_from(*address).map_err(|e| e.to_string())?,
-                            u32::try_from(*port).map_err(|e| e.to_string())?,
-                        )),
-                        _ => Err("USB endpoint rows are address and port pairs".into()),
-                    })
-                    .collect()
-            };
-            recipe["options"]["endpoints"] = json!({
-                "transfer_ticks": layout.transfer_ticks,
-                "packet_bytes": layout.packet_bytes,
-                "dma_limit": DMA_LIMIT,
-                "out_endpoints": pairs(&layout.out_endpoints)?,
-                "in_endpoints": pairs(&layout.in_endpoints)?,
-            });
-            recipe["endpoints"] = json!({
-                "irq": {"Core": {"core": 0, "line": irq}},
-                "dma_irq": {"Core": {"core": 0, "line": dma_irq}},
-                "ram_bytes": selection
-                    .body
-                    .dram_bytes
-                    .ok_or("X70 USB endpoints need the installed DRAM size")?,
-            });
-        }
         "control_bus1" => {
             let Some(bus) = controllers.and_then(|controllers| controllers.control_bus1.as_ref())
             else {
@@ -1881,6 +1911,27 @@ fn apply_connected_usb(
             parts["pwic_read_prefixes"] = json!(prefixes);
         }
         _ => {}
+    }
+    Ok(())
+}
+
+/// The display an HDMI cable connects: the standard 1080p60 monitor
+/// (`configurations/emulator/assets/synthetic-hdmi-1080p60.edid`), unplugged
+/// at power-on. A sink that declares its own EDID keeps it.
+pub(super) fn hdmi_display(options: &mut Value) -> Result<(), String> {
+    const DISPLAY: &str = "synthetic-hdmi-1080p60";
+    if options
+        .get("edid")
+        .and_then(Value::as_array)
+        .is_some_and(|edid| !edid.is_empty())
+    {
+        return Ok(());
+    }
+    let edid = fujimod_catalog_configuration::bundled_asset(DISPLAY)
+        .ok_or_else(|| format!("the {DISPLAY} display EDID is not bundled"))?;
+    options["edid"] = json!(edid);
+    if options.get("connected").is_none() {
+        options["connected"] = json!(false);
     }
     Ok(())
 }
@@ -2237,10 +2288,14 @@ pub(super) fn assemble(
         {
             recipe["options"]["frame_ticks"] = json!(ticks);
         }
-        if inputs.usb.connected
-            && let Some(body) = board(selection)
-        {
-            apply_connected_usb(&mut recipe, rule.name, selection, body)?;
+        if rule.name == "hdmisink" {
+            hdmi_display(&mut recipe["options"])?;
+        }
+        if let Some(body) = board(selection) {
+            apply_usb_endpoints(&mut recipe, rule.name, selection, body)?;
+            if inputs.usb.connected {
+                apply_connected_usb(&mut recipe, rule.name, body)?;
+            }
         }
         if rule.name == "statistics"
             && let Some(ticks) = configuration

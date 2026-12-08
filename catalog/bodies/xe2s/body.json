@@ -3774,6 +3774,37 @@
       ]
     },
     {
+      "id": "hdmi",
+      "kind": "hdmi",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 1,
+          "active_level": false
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "addresses": [
+          {
+            "firmware_id": "xe2s-111",
+            "address": 9958504,
+            "space": "code"
+          },
+          {
+            "firmware_id": "xe2s-111",
+            "address": 9958540,
+            "space": "code"
+          }
+        ]
+      }
+    },
+    {
+      "id": "usb",
+      "kind": "usb"
+    },
+    {
       "id": "controls-adc-5",
       "kind": "control",
       "signals": [

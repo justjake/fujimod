@@ -115,6 +115,33 @@ pub(super) fn assemble(
             node["model"]["options"] = contact_cam(selection, board)?;
         }
     }
+    if let Some((options, wiring)) = super::x70::usb_endpoints(selection, board)? {
+        let usb = node_named(&mut nodes, "usb", &selection.body.id)?;
+        usb["model"]["options"]["endpoints"] = options;
+        usb["model"]["endpoints"] = wiring;
+    }
+    for node in &mut nodes {
+        if node["model"]["kind"] == "hdmi-sink" {
+            super::x70::hdmi_display(&mut node["model"]["options"])?;
+        }
+    }
+    // The HDMI cable is unplugged at power-on: its contacts read inactive.
+    for connection in
+        selection.body.connections.iter().filter(|connection| {
+            connection.kind == fujimod_catalog::reference::ConnectionKind::Hdmi
+        })
+    {
+        for signal in &connection.signals {
+            if let fujimod_catalog::reference::ConnectionSignal::Gpio {
+                port,
+                pin,
+                active_level,
+            } = signal
+            {
+                set_contact_level(&mut nodes, (*port, *pin), false, *active_level)?;
+            }
+        }
+    }
     // A run that declares a virtual card replaces any clock-only node with the
     // card host. The host owns the SDHCI clock and reset windows.
     if let Some(card) = virtual_card {
@@ -550,7 +577,7 @@ fn card_node(
     Ok(())
 }
 
-/// Set one card contact's reset pad level in the constructed GPIO model.
+/// Set one body contact's reset pad level in the constructed GPIO model.
 fn set_contact_level(
     nodes: &mut [Value],
     (port, pin): (u8, u8),
@@ -560,13 +587,13 @@ fn set_contact_level(
     let node = nodes
         .iter_mut()
         .find(|node| node.get("name").and_then(Value::as_str) == Some("serial_gpio"))
-        .ok_or("a card slot needs the body's serial GPIO node")?;
+        .ok_or("a body contact needs the body's serial GPIO node")?;
     let levels = node["model"]["options"]["input_levels"]
         .as_array_mut()
         .ok_or("the serial GPIO node declares no input levels")?;
     let word = levels
         .get_mut(usize::from(port))
-        .ok_or("a card contact names a port outside the GPIO input levels")?;
+        .ok_or("a body contact names a port outside the GPIO input levels")?;
     let mut value = u32::try_from(word.as_u64().unwrap_or(0))
         .map_err(|_| "the GPIO input level exceeds one port word")?;
     if asserted == active_high {
