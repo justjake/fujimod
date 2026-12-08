@@ -352,9 +352,13 @@ mod tests {
 
     #[test]
     fn only_hypervisor_starts_that_enter_above_el1_hand_over() {
-        for overlay in ["x100vi-131-sd-card-start", "x100vi-131-rom-start"] {
+        for (firmware, overlay) in [
+            ("x100vi-131", "x100vi-131-sd-card-start"),
+            ("x100vi-131", "x100vi-131-rom-start"),
+            ("xh2-533", "xh2-533-sd-card-start"),
+        ] {
             let mut configuration =
-                ResolvedConfiguration::with_overlays("x100vi-131", &[overlay.into()]).unwrap();
+                ResolvedConfiguration::with_overlays(firmware, &[overlay.into()]).unwrap();
             configuration
                 .override_engine(RunEngine::Hypervisor)
                 .unwrap();
@@ -363,9 +367,11 @@ mod tests {
             assert!(!needed(&configuration), "{overlay}");
         }
         // The loader start enters the operating system at EL1 and stays on HVF.
-        let mut loader = ResolvedConfiguration::bundled("x100vi-131").unwrap();
-        loader.override_engine(RunEngine::Hypervisor).unwrap();
-        assert_eq!(loader.start, RunStart::Loader);
-        assert!(!needed(&loader));
+        for firmware in ["x100vi-131", "xh2-533"] {
+            let mut loader = ResolvedConfiguration::bundled(firmware).unwrap();
+            loader.override_engine(RunEngine::Hypervisor).unwrap();
+            assert_eq!(loader.start, RunStart::Loader);
+            assert!(!needed(&loader));
+        }
     }
 }

@@ -297,8 +297,9 @@ class Board:
         through its EL3 stages on Unicorn before returning the board at EL1.
         Guest time and instruction counts include those stages. An explicit
         ``handover_cache`` directory reuses that boundary; its key includes
-        the loaded native extension's SHA-256. ``handover_cache_max`` bounds
-        the cache bytes (default 4 GiB). Caching requires Exact policy and
+        the loaded native extension's SHA-256. ``handover_cache_max`` sets a
+        per-firmware eviction budget (default 4 GiB), retaining the newest
+        save even when it alone exceeds the budget. Caching requires Exact policy and
         ``handover_process_settings`` declaring every name in the Rust boot
         API's ``xp5::PROCESS_SETTINGS`` as a string or None (unset). The caller
         must supply the actual process values, held unchanged from before the

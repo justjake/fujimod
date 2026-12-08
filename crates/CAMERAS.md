@@ -163,7 +163,8 @@ and currently accepts only Exact execution.
 
 - The CLI enables it with `--handover-cache DIRECTORY`; the explicit directory
   contains `<firmware>/v2-<key>.handover.zst`. `--handover-cache-max BYTES` sets
-  the per-firmware bound (4 GiB by default). Unspecified caching stays off.
+  a per-firmware eviction budget (4 GiB by default), retaining the newest save
+  even when it alone exceeds the budget. Unspecified caching stays off.
 - The key hashes the resolved configuration, every named input file, card
   options, board mode, policy, quantum, execution options and camera settings.
   A typed native identity hashes the executable for CLI callers or the loaded

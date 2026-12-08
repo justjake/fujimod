@@ -53,7 +53,8 @@ Run flags: --seconds N (guest time), --wall-seconds N (host time), --instruction
 --dump ADDR:LEN[;...], --hash ADDR:LEN[;...],\n\
 --handover-cache DIR [--handover-cache-max BYTES] (an XP5 Hypervisor start\n\
 that enters at EL3 saves the board its EL3 stages reach on Unicorn and reuses it when this\n\
-executable and every input match; 4 GiB by default).\n\
+executable and every input match; per-firmware eviction budget 4 GiB by default,\n\
+retaining the newest save even when it alone exceeds the budget).\n\
 --gui opens the desktop window connected to the session; it applies --patch, timed from the\n\
 window's start.\n\
 boot prints a JSON report; it exits 0 at REC (EXR II, XP5) or at the end of the run, 2 at a stopped\n\
@@ -159,7 +160,8 @@ struct RunFlags {
     /// `--handover-cache`: where a Hypervisor start above EL1 saves and reuses the board its
     /// EL3 stages reach on Unicorn. Off when absent.
     handover_cache: Option<String>,
-    /// `--handover-cache-max`: the bound on that directory's saves, in bytes.
+    /// `--handover-cache-max`: per-firmware eviction budget in bytes; retain
+    /// the newest save even when it alone exceeds the budget.
     handover_cache_max: Option<u64>,
     /// `--picture`: the camera's picture, in place of the description's.
     picture: Option<String>,
@@ -1654,6 +1656,7 @@ fn main() -> ExitCode {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     #[test]
     fn handover_process_settings_refuse_a_value_that_is_not_unicode() {
         use std::os::unix::ffi::OsStringExt;

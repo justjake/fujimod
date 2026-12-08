@@ -106,6 +106,50 @@ fn a_portable_keyframe_refuses_a_live_exclusive_reservation() {
     assert!(error.contains("exclusive reservation"), "{error}");
 }
 
+#[test]
+fn a_portable_keyframe_refuses_a_live_receiver_reservation_without_mutating_either_board() {
+    let mut source = board();
+    let mut receiver = board();
+    source.run_until(13, 17).unwrap();
+    receiver.run_until(27, 17).unwrap();
+    {
+        let state = receiver.state.borrow();
+        let mut monitors = state.exclusive.lock().unwrap();
+        let owner = monitors.register(64).unwrap();
+        monitors.load(owner, 0x1000, 8);
+    }
+    assert!(!source.exclusive_reservation_live().unwrap());
+    assert!(receiver.exclusive_reservation_live().unwrap());
+    let encoded = source.checkpoint(None).unwrap().export().unwrap();
+    let before_source = source.complete_state().unwrap();
+    let before_receiver = receiver.complete_state().unwrap();
+    let monitor_state = |board: &Board| {
+        board
+            .state
+            .borrow()
+            .exclusive
+            .lock()
+            .unwrap()
+            .export_checkpoint()
+    };
+    let source_monitors = monitor_state(&source);
+    let receiver_monitors = monitor_state(&receiver);
+    let result = Keyframe::for_engine(&encoded, &[None, None], &receiver);
+    assert!(
+        result.is_err(),
+        "transfer must not import the receiver's unrelated live reservation"
+    );
+    let error = result.err().unwrap();
+    assert!(
+        error.contains("receiver") && error.contains("exclusive reservation"),
+        "{error}"
+    );
+    assert_eq!(source.complete_state().unwrap(), before_source);
+    assert_eq!(receiver.complete_state().unwrap(), before_receiver);
+    assert_eq!(monitor_state(&source), source_monitors);
+    assert_eq!(monitor_state(&receiver), receiver_monitors);
+}
+
 #[derive(Default, Serialize, Deserialize)]
 struct PendingDma {
     due: Option<u64>,
