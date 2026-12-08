@@ -6,6 +6,7 @@
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": false,
   "main": "worker.ts",
+  "observability": { "enabled": true },
   "assets": {
     "directory": "./dist/client",
     "binding": "ASSETS",

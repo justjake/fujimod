@@ -48,6 +48,10 @@ run = "python scripts/git/install_hooks.py"
 dir = "{{config_root}}/apps/web"
 run = "pnpm run build"
 
+[tasks.error-logs]
+description = "Report every recorded website and Worker error, grouped by message"
+run = "node scripts/cloudflare/error-logs.ts"
+
 [tasks.share]
 description = "Publish a local file and print its public share URL"
 run = "node scripts/cloudflare/share.ts"
