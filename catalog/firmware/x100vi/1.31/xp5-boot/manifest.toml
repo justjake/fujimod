@@ -104,3 +104,14 @@ max_dirty_sectors = 65536
 partition_start = 8192
 sectors_per_cluster = 64
 label = "NO NAME"
+
+# Input engine: +0x17c bit 31 reads as busy, as on the X-E5. The live-view stop check 0x0330f498
+# (accessors 0x0331eaac for +0x140 and 0x0331fc78 for +0x17c, via 0x0318bd34) reports stopped when
+# +0x140 bit 0 is set or bit 31 is clear. Only the not-stopped path (0x032dd744) unregisters the
+# frame callback 0x032e3b7c (0x032dfc80), so a bit 31 that always reads 0 leaks one callback slot
+# per live-view restart. After MENU and back the six-slot list is full and the AE callback of the
+# next shot is lost, which leaves the screen black. INFERRED as on the X-E5: bit 31 reads set while
+# the engine is enabled and +0x140 bit 0 is clear; the firmware never writes +0x17c.
+[[window_options]]
+base = 0xff946000
+set = { busy_status = true }
