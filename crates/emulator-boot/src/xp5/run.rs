@@ -159,7 +159,9 @@ pub struct Run {
     /// Optional additional instructions across all processors.
     pub instruction_limit: Option<u64>,
     /// Stop after this much host time, whatever the guest budgets have reached.
-    /// A start that hands over from Unicorn counts its EL3 stages against it.
+    /// It starts once the first session is open, so reading the firmware,
+    /// cards and scene is not charged. A start that hands over from Unicorn
+    /// counts its EL3 stages against it.
     pub wall_seconds: Option<Duration>,
     /// Save and reuse the board a Hypervisor start reaches after its EL3 stages.
     /// `None` runs those stages every time.
@@ -383,7 +385,6 @@ impl RunHost {
             execution_policy: policy,
             output: run_directory,
         } = run;
-        let deadline = wall_seconds.and_then(|wall| wall_start.checked_add(wall));
         let mode = if discovery {
             fujimod_emulator::board::bus::Mode::Discovery
         } else {
@@ -493,9 +494,13 @@ impl RunHost {
         }
         // A Hypervisor start that enters at EL3 runs those stages on Unicorn first.
         let (camera, origin) = if snapshot.is_none() && super::handover::needed(&configuration) {
-            let (camera, origin) =
-                super::handover::open(&configuration, request, deadline, handover_cache.as_ref())?;
-            (camera, Some(origin))
+            let (camera, origin, deadline) = super::handover::open(
+                &configuration,
+                request,
+                wall_seconds,
+                handover_cache.as_ref(),
+            )?;
+            (camera, Some((origin, deadline)))
         } else {
             (
                 crate::open(configuration.clone(), crate::StartupInputs::Xp5(request))?,
@@ -575,7 +580,7 @@ impl RunHost {
         // A handed-over run counts its guest time and budgets from power-on.
         let start = origin
             .as_ref()
-            .map_or_else(|| session.board.now(), |(tick, _)| *tick);
+            .map_or_else(|| session.board.now(), |((tick, _), _)| *tick);
         let mut phase = super::phase::PhaseRecorder::open(
             &run_directory,
             wall_start,
@@ -639,10 +644,9 @@ impl RunHost {
         ctrlc::set_handler(move || signal.store(true, Ordering::Release))
             .map_err(|error| error.to_string())?;
         let limits = match &origin {
-            // A handed-over run's host deadline counts from the start of the
-            // run, its EL3 stages included.
-            Some((tick, counts)) => crate::host::Limits {
-                wall: deadline,
+            // A handed-over run keeps the host deadline its EL3 stages started.
+            Some(((tick, counts), deadline)) => crate::host::Limits {
+                wall: *deadline,
                 ..crate::host::Limits::from_boundary(
                     *tick,
                     counts,

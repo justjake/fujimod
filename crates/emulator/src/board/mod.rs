@@ -3311,7 +3311,11 @@ impl Board {
             .as_ref()
             .map(|d| d.export_state(sink))
             .transpose()?;
-        fujimod_emulator_devices::state::export::compact(self.state_with_parts(bus, domain), sink)
+        let mut value = self.state_with_parts(bus, domain);
+        // Entries a spin wake executed are charged at the processor's next
+        // turn, so they are state even with no processor held.
+        value["spin_debt"] = json!(s.spins.debt());
+        fujimod_emulator_devices::state::export::compact(value, sink)
     }
     fn state_with_parts(&self, bus: Value, domain: Option<Value>) -> Value {
         let s = self.state.borrow();

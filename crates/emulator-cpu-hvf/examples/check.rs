@@ -5,6 +5,9 @@ mod durable;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 #[path = "check/engine_transfer.rs"]
 mod engine_transfer;
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[path = "check/modeled_translation.rs"]
+mod modeled_translation;
 #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
 fn main() {
     panic!("hvf-check requires macOS ARM64");
@@ -465,6 +468,8 @@ fn main() -> Result<(), String> {
     // Board-level and independent of the vCPU checks below.
     engine_transfer::run()?;
     watched_code_stores()?;
+    // Owns the process's only VM while it runs, so it precedes the shared one.
+    modeled_translation::run_checks()?;
     let vm = Vm::new()?;
     assert!(Vm::new().is_err());
     let cpu = vm.cpu(Model::ArmV8A)?;
