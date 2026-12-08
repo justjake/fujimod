@@ -210,13 +210,20 @@ fn xt5_431_startup_is_the_stock_selector_startup() {
     assert!(stock.cleared.iter().all(|c| !c.what.is_empty()));
     // No other bundled recipe names one, except the X-H2 5.30's and 5.33's (their SD card starts
     // also run the stock setup, card-handoff.toml), the GFX100RF 1.14's (the same startup on a
-    // reset stage that decodes section 6 in a shared routine), the X-S20 3.30's, and the
-    // GFX100 II 2.50's (which booted a real body with this stock-selector startup).
+    // reset stage that decodes section 6 in a shared routine), the X-S20 3.30's, the
+    // GFX100 II 2.50's and the X-H2S 7.30's (both booted a real body with this stock-selector
+    // startup).
     let catalog = fujimod_catalog::ReferenceCatalog::bundled().unwrap();
     for id in catalog.firmware_ids().filter(|id| {
         !matches!(
             *id,
-            "xt5-431" | "xh2-530" | "xh2-533" | "gfx100rf-114" | "xs20-330" | "gfx100ii-250"
+            "xt5-431"
+                | "xh2-530"
+                | "xh2-533"
+                | "gfx100rf-114"
+                | "xs20-330"
+                | "gfx100ii-250"
+                | "xh2s-730"
         )
     }) {
         if let Some(other) = Recipe::bundled(id).unwrap() {
@@ -245,6 +252,42 @@ fn gfx100ii_250_startup_is_the_stock_selector_startup() {
         .collect();
     assert_eq!(edits, [(0x31ec, 0xf940_0400, 0xd2a4_0000)]);
     assert!(0x31ec < setup.reset_copy_size && setup.selector == 0x124f0);
+    let plan = recipe.plan.as_ref().unwrap();
+    let region = |name: &str| {
+        let region = plan.regions.iter().find(|r| r.name == name).unwrap();
+        (region.address, region.source.decoded_size)
+    };
+    let cleared: Vec<_> = stock.cleared.iter().map(|c| (c.address, c.size)).collect();
+    assert_eq!(
+        cleared,
+        [region("controller payload cache"), region("overlays")]
+    );
+    assert_eq!(cleared[1].0 + cleared[1].1, plan.size);
+    assert_eq!(stock.transfer_clock_divider, Some(4));
+}
+
+/// The X-H2S 7.30 reset stage has the X-T5 structure (secondary-core entry testing the selector,
+/// section 4 decoded at 0x2e6c with its destination load at 0x2e9c), so its card carries the
+/// same stock-selector startup as the X-H2 and X-T5: one edit sending section 4's decode to
+/// scratch DRAM, the controller payload cache and overlays cleared, and divider 4. A card built
+/// from this recipe started an X-H2S body from its SD card slot.
+#[test]
+fn xh2s_730_startup_is_the_stock_selector_startup() {
+    let recipe = Recipe::bundled("xh2s-730").unwrap().unwrap();
+    let setup = recipe.xp5.as_ref().unwrap();
+    assert!(setup.card_boot.is_none());
+    assert!(setup.stock_stack.is_none());
+    let stock = setup
+        .stock_selector
+        .as_ref()
+        .expect("X-H2S 7.30 names a stock-selector startup");
+    let edits: Vec<_> = stock
+        .ram_edits
+        .iter()
+        .map(|e| (e.address, e.old, e.new))
+        .collect();
+    assert_eq!(edits, [(0x2e9c, 0xf940_0400, 0xd2a4_0000)]);
+    assert!(0x2e9c < setup.reset_copy_size && setup.selector == 0x11a50);
     let plan = recipe.plan.as_ref().unwrap();
     let region = |name: &str| {
         let region = plan.regions.iter().find(|r| r.name == name).unwrap();
