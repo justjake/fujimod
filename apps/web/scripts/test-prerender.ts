@@ -93,7 +93,7 @@ try {
     const checked = new Set<string>();
     for (const component of sdk.components) {
       for (const preview of component.previews) {
-        for (const asset of preview.assets) {
+        for (const asset of preview.assets ?? []) {
           const path = `/${sdkDocsPath}/${component.slug}/${preview.slug}/${asset}`;
           if (checked.has(path)) continue;
           checked.add(path);
