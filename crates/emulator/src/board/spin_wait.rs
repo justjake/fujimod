@@ -78,8 +78,21 @@ impl Spins {
     pub(super) fn debt(&self) -> &[u64] {
         &self.debt
     }
-    pub(super) fn restore_debt(&mut self, debt: &[u64]) {
-        self.debt.clone_from_slice(debt);
+    /// Refuse saved accounting for another processor count.
+    pub(super) fn validate_debt(&self, debt: &[u64]) -> Result<(), String> {
+        if debt.len() != self.debt.len() {
+            return Err(format!(
+                "keyframe spin debt covers {} processors, the board has {}",
+                debt.len(),
+                self.debt.len()
+            ));
+        }
+        Ok(())
+    }
+    pub(super) fn restore_debt(&mut self, debt: &[u64]) -> Result<(), String> {
+        self.validate_debt(debt)?;
+        self.debt.copy_from_slice(debt);
+        Ok(())
     }
     pub(super) fn counters(&self, core: usize) -> &BTreeMap<&'static str, u64> {
         &self.counters[core]

@@ -238,7 +238,7 @@ impl State {
         }
     }
     fn restore_state(&mut self, saved: &Saved) -> Result<(), String> {
-        self.spins.restore_debt(&saved.spin_debt);
+        self.spins.restore_debt(&saved.spin_debt)?;
         self.execution_policy = saved.execution_policy;
         self.power_off = saved.power_off;
         self.clock_limit = None;
@@ -409,6 +409,7 @@ impl Board {
         {
             return Err("keyframe execution wiring differs".into());
         }
+        state.spins.validate_debt(&saved.saved.spin_debt)?;
         state.bus.validate_checkpoint(&saved.devices)?;
         match (&state.domain, &saved.domain) {
             (None, None) => (),

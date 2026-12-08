@@ -520,3 +520,23 @@ fn independent_cpu_allocations_refuse_instead_of_omitting_live_ram() {
             .contains("outside whole-board")
     );
 }
+
+#[test]
+fn a_keyframe_with_another_spin_debt_length_is_refused_before_restoring() {
+    for grow in [false, true] {
+        let mut board = board();
+        board.run_until(13, 17).unwrap();
+        let mut saved = board.checkpoint(None).unwrap();
+        board.run_until(120, 17).unwrap();
+        let before = board.complete_state().unwrap();
+        if grow {
+            saved.saved.spin_debt.push(0);
+        } else {
+            saved.saved.spin_debt.pop();
+        }
+        let error = board.restore_keyframe(&saved).unwrap_err();
+        assert!(error.contains("spin"), "{error}");
+        assert_eq!(board.complete_state().unwrap(), before);
+        board.run_until(200, 17).unwrap();
+    }
+}

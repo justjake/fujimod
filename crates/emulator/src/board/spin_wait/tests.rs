@@ -342,3 +342,31 @@ fn a_keyframe_with_the_wrong_number_of_spin_debts_is_refused_before_anything_cha
         ExecutionPolicy::Interactive
     );
 }
+
+#[test]
+fn diagnostic_state_export_carries_pending_spin_accounting() {
+    use fujimod_emulator_devices::state::export::{Encoding, Reference, Sink};
+    struct Discard;
+    impl Sink for Discard {
+        fn store(&mut self, encoding: Encoding, bytes: &[u8]) -> Result<Reference, String> {
+            Ok(Reference {
+                path: "state.bin".into(),
+                offset: 0,
+                length: bytes.len(),
+                encoding,
+            })
+        }
+    }
+    let mut board = barrier(true);
+    for tick in (100..10_000).step_by(63) {
+        board.run_until(tick, 64).unwrap();
+        let debt = board.state.borrow().spins.debt.clone();
+        if debt.iter().all(|&n| n == 0) {
+            continue;
+        }
+        let exported = board.export_state(&mut Discard).unwrap();
+        assert_eq!(exported["spin_debt"], serde_json::json!(debt));
+        return;
+    }
+    panic!("the export must cross deferred spin accounting");
+}

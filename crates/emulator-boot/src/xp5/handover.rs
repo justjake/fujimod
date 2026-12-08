@@ -71,7 +71,7 @@ pub fn open_with_handover(
             origin: None,
         });
     }
-    let (camera, origin) = open(&configuration, request, None, cache)?;
+    let (camera, origin, _) = open(&configuration, request, None, cache)?;
     Ok(Handed {
         camera,
         origin: Some(origin),
@@ -157,13 +157,14 @@ fn portable_cores(board: &Board) -> Result<Vec<Option<Arc<[u8]>>>, String> {
 /// Run the EL3 stages on Unicorn and return the Hypervisor camera that
 /// continues from the first boundary where every A53 is at EL0 or EL1, with
 /// the power-on boundary its run counts from. A start whose inputs match a
-/// saved handover resumes the save instead. `deadline` bounds host time.
+/// saved handover resumes the save instead. `wall` bounds host time from the
+/// first opened session; the returned deadline continues it for the run.
 pub(crate) fn open(
     configuration: &ResolvedConfiguration,
     request: Startup,
-    deadline: Option<Instant>,
+    wall: Option<Duration>,
     cache: Option<&HandoverCache>,
-) -> Result<(crate::Camera, (u64, Vec<u64>)), String> {
+) -> Result<(crate::Camera, (u64, Vec<u64>), Option<Instant>), String> {
     let entry = match cache.map(|cache| Entry::for_start(configuration, &request, cache)) {
         Some(Ok(entry)) => Some(entry),
         Some(Err(error)) => {
@@ -174,25 +175,27 @@ pub(crate) fn open(
     };
     if let Some(entry) = &entry {
         match entry.load() {
-            Some((boundary, saved)) => match resume(configuration, request.clone(), &saved) {
-                Ok(camera) => {
-                    eprintln!(
-                        "FUJIMOD XP5 handover cache: resumed {} at {:.3} guest s ({} EL3-stage instructions skipped)",
-                        entry.path().display(),
-                        boundary.tick.saturating_sub(boundary.origin.0) as f64
-                            / camera.ticks_per_second as f64,
-                        boundary.instructions,
-                    );
-                    return Ok((camera, boundary.origin));
+            Some((boundary, saved)) => {
+                match open_then_start(wall, || resume(configuration, request.clone(), &saved)) {
+                    Ok((camera, deadline)) => {
+                        eprintln!(
+                            "FUJIMOD XP5 handover cache: resumed {} at {:.3} guest s ({} EL3-stage instructions skipped)",
+                            entry.path().display(),
+                            boundary.tick.saturating_sub(boundary.origin.0) as f64
+                                / camera.ticks_per_second as f64,
+                            boundary.instructions,
+                        );
+                        return Ok((camera, boundary.origin, deadline));
+                    }
+                    Err(error) => {
+                        eprintln!(
+                            "FUJIMOD XP5 handover cache: {} does not restore ({error}); running the EL3 stages",
+                            entry.path().display()
+                        );
+                        entry.discard();
+                    }
                 }
-                Err(error) => {
-                    eprintln!(
-                        "FUJIMOD XP5 handover cache: {} does not restore ({error}); running the EL3 stages",
-                        entry.path().display()
-                    );
-                    entry.discard();
-                }
-            },
+            }
             None => eprintln!(
                 "FUJIMOD XP5 handover cache: no save at {}",
                 entry.path().display()
@@ -211,12 +214,17 @@ pub(crate) fn open(
     source.override_engine(bootstrap)?;
     let mut source_request = request.clone();
     source_request.handover = Some(Handover::Source(target));
-    let crate::Camera {
-        mut session,
-        ticks_per_second,
-        quantum,
-        ..
-    } = crate::open(source, crate::StartupInputs::Xp5(source_request))?;
+    let (
+        crate::Camera {
+            mut session,
+            ticks_per_second,
+            quantum,
+            ..
+        },
+        deadline,
+    ) = open_then_start(wall, || {
+        crate::open(source, crate::StartupInputs::Xp5(source_request))
+    })?;
     let origin = (session.board.now(), session.board.instruction_counts());
     let mut limits = crate::host::Limits::new(
         &session,
@@ -318,7 +326,20 @@ pub(crate) fn open(
             Err(error) => eprintln!("FUJIMOD XP5 handover cache: not saved: {error}"),
         }
     }
-    Ok((camera, origin))
+    Ok((camera, origin, deadline))
+}
+
+/// Open a session, then start the host wall-clock budget. Opening reads the
+/// firmware, cards and scene; the budget charges only what runs after it.
+fn open_then_start<T>(
+    wall: Option<Duration>,
+    open: impl FnOnce() -> Result<T, String>,
+) -> Result<(T, Option<Instant>), String> {
+    let opened = open()?;
+    Ok((
+        opened,
+        wall.and_then(|wall| Instant::now().checked_add(wall)),
+    ))
 }
 
 /// Open the Hypervisor session and restore a saved handover into it. The
@@ -349,6 +370,33 @@ fn resume(
 mod tests {
     use super::*;
     use fujimod_catalog_configuration::RunEngine;
+
+    #[test]
+    fn the_wall_budget_starts_once_the_session_is_open() {
+        let setup = Duration::from_millis(40);
+        for wall in [
+            Duration::ZERO,
+            Duration::from_millis(10),
+            Duration::from_secs(60),
+        ] {
+            let before = Instant::now();
+            let ((), deadline) = open_then_start(Some(wall), || {
+                std::thread::sleep(setup);
+                Ok(())
+            })
+            .unwrap();
+            let deadline = deadline.unwrap();
+            assert!(
+                deadline >= before + setup + wall,
+                "{wall:?}: setup was charged against the wall budget"
+            );
+        }
+        assert_eq!(open_then_start(None, || Ok(())).unwrap().1, None);
+        assert_eq!(
+            open_then_start::<()>(Some(Duration::ZERO), || Err("unopened".into())).unwrap_err(),
+            "unopened"
+        );
+    }
 
     #[test]
     fn only_hypervisor_starts_that_enter_above_el1_hand_over() {
