@@ -28,6 +28,11 @@ impl super::serial::Endpoint for PowerController {
         }
         let old = self.register(register);
         self.set_register(register, (old & !mask) | value);
+        let n = register as usize;
+        if self.inputs.len() != 128 {
+            self.inputs.resize(128, 0);
+        }
+        self.inputs[n] |= mask;
         Ok(())
     }
     fn input_bits(&self, register: u8) -> Result<u16, String> {
@@ -41,7 +46,10 @@ impl super::serial::Endpoint for PowerController {
     }
     fn validate_checkpoint(&self, saved: &Checkpoint) -> Result<(), String> {
         let state: Self = saved.decode(self.name())?;
-        if state.registers.len() != 128 || state.position >= 4 {
+        if state.registers.len() != 128
+            || state.position >= 4
+            || !matches!(state.inputs.len(), 0 | 128)
+        {
             return Err("invalid power controller checkpoint".into());
         }
         Ok(())
@@ -56,7 +64,10 @@ impl super::serial::Endpoint for PowerController {
     }
     fn restore(&mut self, value: &serde_json::Value) -> Result<(), String> {
         let decoded: Self = serde_json::from_value(value.clone()).map_err(|e| e.to_string())?;
-        if decoded.registers.len() != 128 || decoded.position >= 4 {
+        if decoded.registers.len() != 128
+            || decoded.position >= 4
+            || !matches!(decoded.inputs.len(), 0 | 128)
+        {
             return Err("invalid power controller checkpoint".into());
         }
         *self = decoded;
@@ -81,6 +92,11 @@ pub struct PowerController {
     rtc: Option<Rtc>,
     #[serde(default)]
     now_ns: u64,
+    /// Bits of each register driven from outside (cable, switches). Driver
+    /// writes leave them alone: a status bit reports the outside world, and a
+    /// write that cleared it would hide a cable present before the write.
+    #[serde(default)]
+    inputs: Vec<u16>,
 }
 impl Default for PowerController {
     fn default() -> Self {
@@ -102,6 +118,7 @@ impl PowerController {
             bad_checksums: 0,
             rtc: None,
             now_ns: 0,
+            inputs: vec![0; 128],
         }
     }
     pub fn reset_transfer(&mut self) {
@@ -182,10 +199,14 @@ impl PowerController {
                             ^ 1
                     }
                 } else if write {
-                    self.set_register(
-                        command,
-                        u16::from_be_bytes([self.request[1], self.request[2]]),
-                    );
+                    let held = self
+                        .inputs
+                        .get((command & 0x7f) as usize)
+                        .copied()
+                        .unwrap_or(0);
+                    let value = u16::from_be_bytes([self.request[1], self.request[2]]);
+                    let old = self.register(command);
+                    self.set_register(command, (value & !held) | (old & held));
                     expected
                 } else {
                     !command
@@ -324,6 +345,34 @@ mod tests {
         assert_eq!(m.register(0x12), 0xc305);
         assert!(m.set_input_bits(0x12, 0x30, 0x40).is_err());
         assert!(m.set_input_bits(0x80, 0x30, 0x10).is_err());
+    }
+    #[test]
+    fn driver_write_keeps_external_input_bits() {
+        use crate::serial::Endpoint;
+        fn write(m: &mut PowerController, r: u8, value: u16) {
+            let [hi, lo] = value.to_be_bytes();
+            let command = 0x80 | r;
+            for byte in [
+                command,
+                hi,
+                lo,
+                !(command.wrapping_add(hi).wrapping_add(lo)),
+            ] {
+                m.exchange(byte);
+            }
+        }
+        let mut m = PowerController::new();
+        // Cable present before the driver initialises the supply register.
+        m.set_input_bits(0x12, 0x30, 0x10).unwrap();
+        write(&mut m, 0x12, 0x0100);
+        assert_eq!(m.register(0x12), 0x0110);
+        write(&mut m, 0x12, 0x0330);
+        assert_eq!(m.register(0x12), 0x0310);
+        m.set_input_bits(0x12, 0x30, 0).unwrap();
+        assert_eq!(m.register(0x12), 0x0300);
+        // Registers without inputs stay fully writable.
+        write(&mut m, 0x11, 0xffff);
+        assert_eq!(m.register(0x11), 0xffff);
     }
     #[test]
     fn byte_order_checksum_and_rejected_write() {
