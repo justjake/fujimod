@@ -1437,12 +1437,20 @@ impl Board {
     }
     /// Begin block-level guest observations while all processors are stopped.
     pub fn start_guest_profile(&self) -> Result<(), String> {
+        self.start_guest_profile_watching(&[])
+    }
+    /// Begin the profile and also keep the registers at the first entries of the
+    /// given function addresses on every processor that can observe them.
+    pub fn start_guest_profile_watching(&self, watch: &[u64]) -> Result<(), String> {
         if self.guest_profile_active.get() {
             return Err("guest profile is already active".into());
         }
         let mut started = Vec::<usize>::new();
         for (index, cpu) in self.cpus.iter().enumerate() {
-            if let Err(error) = cpu.start_guest_profile() {
+            let begun = cpu
+                .watch_guest_entries(watch)
+                .and_then(|()| cpu.start_guest_profile());
+            if let Err(error) = begun {
                 for started_index in started {
                     let _ = self.cpus[started_index].finish_guest_profile();
                 }
@@ -1460,7 +1468,10 @@ impl Board {
             .iter()
             .enumerate()
             .filter_map(|(core, cpu)| match cpu.finish_guest_profile() {
-                Ok(Some(blocks)) => Some(serde_json::json!({"core": core, "blocks": blocks})),
+                Ok(Some(blocks)) => {
+                    let entries = cpu.take_guest_entry_samples().unwrap_or_default();
+                    Some(serde_json::json!({"core": core, "blocks": blocks, "entries": entries}))
+                }
                 Ok(None) => None,
                 Err(error) => Some(serde_json::json!({"core": core, "error": error})),
             })
