@@ -2553,6 +2553,9 @@
         "contact_cams": [
           "xe2s-acquisition-contacts"
         ],
+        "serial_outputs": [
+          "xe2s-evf-panel"
+        ],
         "serial_part": [
           "banked-lens"
         ]
@@ -3800,7 +3803,8 @@
     "sd-card",
     "banked-lens",
     "x70-image-sensor",
-    "xe2s-acquisition-contacts"
+    "xe2s-acquisition-contacts",
+    "xe2s-evf-panel"
   ],
   "wiring": [
     {

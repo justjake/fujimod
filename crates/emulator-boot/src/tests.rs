@@ -962,8 +962,16 @@ fn iris_motor_uses_the_body_mechanical_stops_beyond_the_optical_table() {
     );
 }
 
-#[test]
-fn serial_spi1_refuses_a_shift_with_both_chip_selects_low() {
+/// Builds only a run's GPIO and SPI1 nodes, writes `gpio` (port, register
+/// value) pairs, programs SPI1's control and configuration words and shifts
+/// `word`, returning the SPI controller's refusal.
+fn spi1_shift(
+    spec: &Prepared,
+    gpio: &[(u64, u64)],
+    control: u64,
+    configuration: u64,
+    word: u64,
+) -> Option<String> {
     use fujimod_emulator_devices::{Cx, Host, Record};
     struct Clock(u64);
     impl Host for Clock {
@@ -985,42 +993,51 @@ fn serial_spi1_refuses_a_shift_with_both_chip_selects_low() {
     }
     const GPIO: u64 = 0xfff89000;
     const SPI1: u64 = 0xfff84040;
+    let mut document = spec.devices_value.clone();
+    document["nodes"].as_array_mut().unwrap().retain(|n| {
+        ["irq0", "irq1", "clocks", "serial_gpio", "serial_spi1"]
+            .contains(&n["name"].as_str().unwrap())
+    });
+    fujimod_emulator_exr2_board::register_board_builder();
+    fujimod_emulator_models::register();
+    let mut built = Plan::parse(&serde_json::to_vec(&document).unwrap())
+        .unwrap()
+        .build(
+            fujimod_emulator_exr2_resources::Resources::default(),
+            0,
+            &mut RefuseAdapters,
+        )
+        .unwrap();
+    let (gpio_id, spi) = (built.node_ids["serial_gpio"], built.node_ids["serial_spi1"]);
+    let mut host = Clock(0);
+    let mut access = |id: usize, address: u64, value: u64| {
+        let mut cx = Cx::new(&mut host, 0, 0, id);
+        built.graph.nodes[id]
+            .device
+            .write(&mut cx, address, 4, value);
+        cx.take_refusal()
+    };
+    for &(port, value) in gpio {
+        assert_eq!(access(gpio_id, GPIO + port * 0x40, value), None);
+    }
+    assert_eq!(access(spi, SPI1, control), None);
+    assert_eq!(access(spi, SPI1 + 4, configuration), None);
+    access(spi, SPI1 + 0x1c, word)
+}
+
+#[test]
+fn serial_spi1_refuses_a_shift_with_both_chip_selects_low() {
     let spec = prepare("x70-110-rec", &[]).unwrap();
     // Drive the panel select (GPIO11/3) and the shared register-endpoint
     // select (GPIO12/3), then shift a word in one endpoint's transport.
     let shift = |panel_high: bool, configuration: u64, word: u64| {
-        let mut document = spec.devices_value.clone();
-        document["nodes"].as_array_mut().unwrap().retain(|n| {
-            ["irq0", "irq1", "clocks", "serial_gpio", "serial_spi1"]
-                .contains(&n["name"].as_str().unwrap())
-        });
-        fujimod_emulator_exr2_board::register_board_builder();
-        fujimod_emulator_models::register();
-        let mut built = Plan::parse(&serde_json::to_vec(&document).unwrap())
-            .unwrap()
-            .build(
-                fujimod_emulator_exr2_resources::Resources::default(),
-                0,
-                &mut RefuseAdapters,
-            )
-            .unwrap();
-        let (gpio, spi) = (built.node_ids["serial_gpio"], built.node_ids["serial_spi1"]);
-        let mut host = Clock(0);
-        let mut access = |id: usize, address: u64, value: u64| {
-            let mut cx = Cx::new(&mut host, 0, 0, id);
-            built.graph.nodes[id]
-                .device
-                .write(&mut cx, address, 4, value);
-            cx.take_refusal()
-        };
-        assert_eq!(
-            access(gpio, GPIO + 11 * 0x40, 1 << 19 | u64::from(panel_high) << 3),
-            None
-        );
-        assert_eq!(access(gpio, GPIO + 12 * 0x40, 1 << 19), None);
-        assert_eq!(access(spi, SPI1, 0xe0), None);
-        assert_eq!(access(spi, SPI1 + 4, configuration), None);
-        access(spi, SPI1 + 0x1c, word)
+        spi1_shift(
+            &spec,
+            &[(11, 1 << 19 | u64::from(panel_high) << 3), (12, 1 << 19)],
+            0xe0,
+            configuration,
+            word,
+        )
     };
     // Calibrated-register write and MCU register read.
     for (configuration, word) in [(0x30004, 0x8000), (6, 0x4100)] {
@@ -1031,6 +1048,18 @@ fn serial_spi1_refuses_a_shift_with_both_chip_selects_low() {
                 .contains("no attached SPI route")
         );
     }
+}
+
+#[test]
+fn xe2s_viewfinder_panel_accepts_stock_eye_sensor_switch_words() {
+    // X-E2S 1.11 stock's switch to the viewfinder (USB debug key EYE_SEN ON)
+    // selects GPIO11/1 low and shifts 16-bit words with control 0xe0 and
+    // configuration 0x18.
+    let spec = prepare("xe2s-111", &[]).unwrap();
+    assert_eq!(spi1_shift(&spec, &[(11, 1 << 17)], 0xe0, 0x18, 0x1234), None);
+    assert!(spi1_shift(&spec, &[(11, 1 << 17 | 1 << 1)], 0xe0, 0x18, 0x1234)
+        .unwrap()
+        .contains("no attached SPI route"));
 }
 
 #[test]
