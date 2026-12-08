@@ -317,6 +317,7 @@
   "parts": [
     "power-controller",
     "winbond-w35n01jw",
+    "fuel-gauge",
     "control-bus-device-66",
     "control-bus-device-68",
     "serial-command-8-mode3",
@@ -334,6 +335,12 @@
       "source_id": "flash",
       "target_id": "winbond-w35n01jw",
       "signal": "storage"
+    },
+    {
+      "source_id": "i2c1",
+      "target_id": "fuel-gauge",
+      "signal": "serial_data",
+      "address": 54
     },
     {
       "source_id": "i2c1",

@@ -314,6 +314,32 @@ mod tests {
     }
 
     #[test]
+    fn xm5_boot_attaches_the_fuel_gauge_to_i2c1() {
+        let state = BootState::for_firmware("xm5-130", None)
+            .unwrap()
+            .with_catalog_windows(
+                &fujimod_catalog_resolution::ResolvedConfiguration::bundled("xm5-130").unwrap(),
+            )
+            .unwrap();
+        let bus = state
+            .device
+            .iter()
+            .find(|device| device.base == 0xff92_5000)
+            .expect("X-M5 I2C port 1");
+        let targets = bus.options["targets"].as_array().unwrap();
+        let part = |address| {
+            targets
+                .iter()
+                .find(|target| target["address"].as_integer() == Some(address))
+                .map(|target| &target["part"])
+        };
+        assert_eq!(part(0x36).unwrap()["kind"].as_str(), Some("fuel-gauge"));
+        // The firmware's other probes on this bus stay unacknowledged.
+        assert!(part(0x60).is_none());
+        assert!(part(0x67).is_none());
+    }
+
+    #[test]
     fn xh2s_mode_transitions_include_the_mixer_and_filter_scaler() {
         let state = BootState::for_firmware("xh2s-730", None)
             .unwrap()
