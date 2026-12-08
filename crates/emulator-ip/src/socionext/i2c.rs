@@ -22,7 +22,8 @@
 //! acknowledge bit seen on the wire (a target's NACK of an address, or the
 //! master's NACK of a received byte). The interrupt line follows INT and INTE.
 //! Clearing MSS sends a STOP, which takes effect when written and cancels an
-//! unfinished byte. A canceled byte never reaches the target or raises INT.
+//! unfinished byte. A canceled byte never reaches the target or raises INT;
+//! with no byte in flight, a byte written to DAR stays staged for a START.
 //!
 //! An address with no attached target is not acknowledged. Targets acknowledge
 //! every data byte; a write or read the target does not model refuses. Slave
@@ -150,7 +151,7 @@ impl<B: Bus> Controller<B> {
             || state.ccr & CCR_RESERVED != 0
             || state.bcr & (BCR_INT | BCR_GCAA | BCR_BER) != 0
             || (state.phase == Phase::Idle) != (state.bsr & BSR_BB == 0)
-            || state.pending.is_some() && state.int
+            || state.pending.is_some() && (state.int || state.staged)
         {
             return Err("invalid I2C controller checkpoint state".into());
         }
@@ -216,8 +217,10 @@ impl<B: Bus> Controller<B> {
             }
             s.bcr = value;
             s.int = false;
+            // A canceled byte already consumed the staged DAR byte when it was
+            // commanded, and DAR is not writable while it is in flight. With
+            // nothing in flight, a byte written to DAR stays staged.
             s.pending = None;
-            s.staged = false;
             if s.phase != Phase::Idle {
                 s.phase = Phase::Idle;
                 s.bsr = 0;
