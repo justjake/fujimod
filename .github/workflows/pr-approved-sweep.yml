@@ -3,8 +3,9 @@ name: PR approved sweep
 # A fork branch made before PR review existed has no copy of it, so the
 # code owner's approval starts no run there. Every 15 minutes, main's copy
 # lands each ready pull request whose head commit passed CI and that an admin
-# approved at that exact commit, with no admin's latest review requesting
-# changes: the same rule PR CI result applies.
+# approved, at that commit or at an earlier one whose later commits leave
+# .github/ unchanged, with no admin's latest review requesting changes: the
+# same rule PR CI result applies.
 on:
   schedule:
     - cron: '7,22,37,52 * * * *'
@@ -29,6 +30,13 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           admin() { [ "$(gh api "repos/$REPO/collaborators/$1/permission" --jq .permission)" = admin ]; }
+          # An approval carries over to later commits unless they change .github/,
+          # since PR CI runs the pull request's own workflow files.
+          approval_holds() {
+            [ "$1" = "$2" ] && return 0
+            changed=$(gh api "repos/$REPO/compare/$1...$2" --paginate --jq '.files[].filename') || return 1
+            ! grep -q '^\.github/' <<< "$changed"
+          }
           ready='[]'
           while IFS=$'\t' read -r number sha; do
             [ -n "$number" ] || continue
@@ -45,7 +53,7 @@ jobs:
             while IFS=$'\t' read -r user decision commit; do
               [ -n "$user" ] && admin "$user" || continue
               [ "$decision" = CHANGES_REQUESTED ] && { approved=false; break; }
-              [ "$commit" = "$sha" ] && approved=true
+              approval_holds "$commit" "$sha" && approved=true
             done <<< "$decisions"
             [ "$approved" = true ] && ready=$(jq -c --arg n "$number" --arg s "$sha" '. + [{number: $n, sha: $s}]' <<< "$ready")
           done < <(gh api "repos/$REPO/pulls?state=open&base=main&per_page=100" --paginate \

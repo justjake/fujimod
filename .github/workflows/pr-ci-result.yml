@@ -4,8 +4,9 @@ name: PR CI result
 # checking out any code. After PR CI it posts the CI required status for the
 # tested commit. Either way it lands the pull request when its head commit has
 # passed CI and either an admin opened it with auto-merge on, or an admin
-# approved that exact commit. A contributor's ready pull request therefore
-# needs nothing but the code owner's approval.
+# approved it, at that commit or at an earlier one whose later commits leave
+# .github/ unchanged. A contributor's ready pull request therefore needs
+# nothing but the code owner's approval.
 on:
   workflow_run:
     workflows: [PR CI, PR review]
@@ -75,8 +76,14 @@ jobs:
             if [ "$(jq -r '.auto_merge != null' <<< "$pull")" = true ] && admin "$author"; then
               land=true
             elif [ "$(jq -r .draft <<< "$pull")" = false ]; then
-              # Each reviewer's latest decision; an admin's approval counts only
-              # for this exact commit, and any admin's change request blocks.
+              # Each reviewer's latest decision; any admin's change request blocks.
+              # An approval carries over to later commits unless they change .github/,
+              # since PR CI runs the pull request's own workflow files.
+              approval_holds() {
+                [ "$1" = "$2" ] && return 0
+                changed=$(gh api "repos/$REPO/compare/$1...$2" --paginate --jq '.files[].filename') || return 1
+                ! grep -q '^\.github/' <<< "$changed"
+              }
               decisions=$(gh api "repos/$REPO/pulls/$number/reviews" --paginate \
                 --jq '.[] | select(.state == "APPROVED" or .state == "CHANGES_REQUESTED") | [.user.login, .state, .commit_id] | @tsv' |
                 awk -F'\t' '{last[$1]=$2"\t"$3} END {for (u in last) print u"\t"last[u]}')
@@ -84,7 +91,7 @@ jobs:
               while IFS=$'\t' read -r user decision commit; do
                 [ -n "$user" ] && admin "$user" || continue
                 [ "$decision" = CHANGES_REQUESTED ] && { approved=false; break; }
-                [ "$commit" = "$SHA" ] && approved=true
+                approval_holds "$commit" "$SHA" && approved=true
               done <<< "$decisions"
               land=$approved
             fi
