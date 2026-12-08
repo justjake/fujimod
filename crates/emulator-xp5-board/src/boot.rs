@@ -2863,9 +2863,9 @@ pub struct OpenOptions {
     pub images: Vec<MemoryImage>,
     pub scene: Option<Value>,
     /// Lay out scheduler windows and device domains as a board on this engine
-    /// would, instead of `engine`, and run every core on Unicorn. A board that
-    /// hands its state to another engine or CPU backend needs the receiving
-    /// board's device graph.
+    /// would, instead of `engine`, and keep the A53 cores off Dynarmic A64 (the
+    /// M4 still follows `companion_backend`). A board that hands its state to
+    /// another engine or CPU backend needs the receiving board's device graph.
     pub windows_as: Option<RunEngine>,
 }
 
@@ -2974,12 +2974,15 @@ pub fn open(
     let policy = options.execution_policy;
     let mut factory_options = factory::Options::new(options.engine);
     let hvf = options.engine == RunEngine::Hypervisor;
-    // A handover source runs every exception level on Unicorn.
+    // A handover source keeps its A53 cores off Dynarmic A64; its M4 still
+    // follows `companion_backend`.
     let a64 = options.windows_as.is_none() && dynarmic_a64_selected(options.engine);
     let supported = options.processors.supports_parallel_windows();
     let windows_for =
         |hvf: bool, a64: bool| fixed_windows(hvf, a64, options.mode, policy, supported);
-    let parallel_windows = windows_for(hvf, a64);
+    // A handover source runs its stages in order, whatever
+    // `FUJIMOD_XP5_PARALLEL_WINDOWS` says: only the board it hands to has windows.
+    let parallel_windows = options.windows_as.is_none() && windows_for(hvf, a64);
     // Device domains follow the board this one hands its state to: a windowed
     // board has none, so a handover source runs without them too.
     let device_domains = !options.windows_as.map_or(parallel_windows, |engine| {
