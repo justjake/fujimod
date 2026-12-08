@@ -367,6 +367,11 @@ pub enum ActionInput {
     Adc(AdcSample),
     /// Connect an HDMI sink to the body's HDMI connector.
     Hdmi(HdmiSink),
+    /// Plug a USB cable from a data host into the body's USB port.
+    Usb(UsbCable),
+    /// Enumerate the body's USB port as a host does once the cable is in:
+    /// reset, device and configuration descriptors, strings.
+    UsbEnumerate(UsbEnumerate),
     /// Change the picture the camera sees, in the forms of the camera
     /// description's `picture`; a BMP path is relative to the action list.
     Picture(String),
@@ -456,3 +461,18 @@ pub struct HdmiSink {
     /// Whether the sink is connected; only connecting is modeled.
     pub connected: bool,
 }
+
+/// A USB cable from a data host on the body's USB port.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct UsbCable {
+    /// Whether the cable is plugged in; only plugging in is modeled.
+    pub connected: bool,
+}
+
+/// A host's enumeration of the USB port; it takes no options.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct UsbEnumerate {}
