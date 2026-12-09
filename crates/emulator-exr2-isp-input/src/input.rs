@@ -651,8 +651,19 @@ impl ImageInput {
                 }
                 0x154 => self.command_arm(cx, v)?,
                 0x94 if v != 0 => {
-                    if v != 1 || !self.state.command_armed || self.state.r[0x154 / 4] != 0x10001 {
+                    // START with no channel enabled sends nothing and
+                    // completes. X-E2S 1.11 does this when two tasks run the
+                    // command routine at once: the second finds the command
+                    // channel taken, ignores the error and starts anyway.
+                    let idle = self.state.r[0x154 / 4] == 0 && !self.state.command_armed;
+                    if v != 1
+                        || !idle
+                            && (!self.state.command_armed || self.state.r[0x154 / 4] != 0x10001)
+                    {
                         return Err("input command START requires an armed channel".into());
+                    }
+                    if idle {
+                        self.state.command_bytes.clear();
                     }
                     self.state.command_due = Some(due(cx.now(), self.options.command_ticks)?);
                 }
@@ -979,9 +990,11 @@ impl ImageInput {
             self.state.r[0] |= 1;
         }
         if self.state.command_due.is_some_and(|t| now >= t) {
-            self.sensor_timing()?;
-            if let Some(sensor) = &mut self.wiring.sensor {
-                sensor.command(&self.state.command_bytes)?;
+            if !self.state.command_bytes.is_empty() {
+                self.sensor_timing()?;
+                if let Some(sensor) = &mut self.wiring.sensor {
+                    sensor.command(&self.state.command_bytes)?;
+                }
             }
             self.state.command_due = None;
             self.state.command_armed = false;
