@@ -3593,7 +3593,8 @@
       "event": 20505,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "sensitivity_dial"
       },
       "scanner": {
         "index": 80,
@@ -3712,7 +3713,8 @@
       "event": 12347,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "exposure_compensation_dial"
       },
       "scanner": {
         "index": 86,
@@ -3731,7 +3733,8 @@
       "event": 12346,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "exposure_compensation_dial"
       },
       "scanner": {
         "index": 87,
@@ -3890,7 +3893,8 @@
       "event": 12338,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "exposure_compensation_dial"
       },
       "scanner": {
         "index": 95,
@@ -3909,7 +3913,8 @@
       "event": 12337,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "exposure_compensation_dial"
       },
       "scanner": {
         "index": 96,

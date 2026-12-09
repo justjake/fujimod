@@ -432,10 +432,20 @@
               "asserted": true
             },
             {
-              "id": "-5/3"
+              "id": "-5/3",
+              "key": {
+                "kind": "scanner_row",
+                "row": "row-86"
+              },
+              "asserted": true
             },
             {
-              "id": "-4/3"
+              "id": "-4/3",
+              "key": {
+                "kind": "scanner_row",
+                "row": "row-87"
+              },
+              "asserted": true
             },
             {
               "id": "−1",
@@ -494,10 +504,20 @@
               "asserted": true
             },
             {
-              "id": "4/3"
+              "id": "4/3",
+              "key": {
+                "kind": "scanner_row",
+                "row": "row-95"
+              },
+              "asserted": true
             },
             {
-              "id": "5/3"
+              "id": "5/3",
+              "key": {
+                "kind": "scanner_row",
+                "row": "row-96"
+              },
+              "asserted": true
             },
             {
               "id": "+2",
@@ -1082,7 +1102,12 @@
               "asserted": true
             },
             {
-              "id": "160"
+              "id": "160",
+              "key": {
+                "kind": "scanner_row",
+                "row": "row-80"
+              },
+              "asserted": true
             },
             {
               "id": "200",

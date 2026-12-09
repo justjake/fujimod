@@ -17,46 +17,6 @@
       "basis": "A kind_5 scanner row whose callback (0x10c58fc) reads GPIO 0.13; the press reads low, as on the body's other dial and Fn contacts. The locator could not resolve every condition the callback tests, so the row is linked as a one-contact conjunction evaluated by that callback. Located in firmware; the contact itself has not been read on a camera."
     },
     {
-      "id": "row-80",
-      "target": {
-        "kind": "control",
-        "control_id": "sensitivity_dial"
-      },
-      "basis": "Unmeasured position identity. The row is a configuration_u16 band on ADC channel 5, the channel of every named sensitivity row, and its event 20505 lies between ISO_L (20504) and I200 (20506); the only unnamed manual position is 160, so it is probably ISO 160. The firmware's debug-key vocabulary has no name for the event and no camera reading has confirmed which position asserts it, so the dial position stays unbound."
-    },
-    {
-      "id": "row-86",
-      "target": {
-        "kind": "control",
-        "control_id": "exposure_compensation_dial"
-      },
-      "basis": "Unmeasured position identity. The row is a configuration_u16 band on ADC channel 7, the channel of every named exposure compensation row, and its event 12347 falls between the named events of the neighboring one-third steps, so it is inferred to be the −5/3 EV detent. The firmware's debug-key vocabulary has no name for the event and no camera reading has confirmed which detent asserts it, so the dial position stays unbound."
-    },
-    {
-      "id": "row-87",
-      "target": {
-        "kind": "control",
-        "control_id": "exposure_compensation_dial"
-      },
-      "basis": "Unmeasured position identity. The row is a configuration_u16 band on ADC channel 7, the channel of every named exposure compensation row, and its event 12346 falls between the named events of the neighboring one-third steps, so it is inferred to be the −4/3 EV detent. The firmware's debug-key vocabulary has no name for the event and no camera reading has confirmed which detent asserts it, so the dial position stays unbound."
-    },
-    {
-      "id": "row-95",
-      "target": {
-        "kind": "control",
-        "control_id": "exposure_compensation_dial"
-      },
-      "basis": "Unmeasured position identity. The row is a configuration_u16 band on ADC channel 7, the channel of every named exposure compensation row, and its event 12338 falls between the named events of the neighboring one-third steps, so it is inferred to be the +4/3 EV detent. The firmware's debug-key vocabulary has no name for the event and no camera reading has confirmed which detent asserts it, so the dial position stays unbound."
-    },
-    {
-      "id": "row-96",
-      "target": {
-        "kind": "control",
-        "control_id": "exposure_compensation_dial"
-      },
-      "basis": "Unmeasured position identity. The row is a configuration_u16 band on ADC channel 7, the channel of every named exposure compensation row, and its event 12337 falls between the named events of the neighboring one-third steps, so it is inferred to be the +5/3 EV detent. The firmware's debug-key vocabulary has no name for the event and no camera reading has confirmed which detent asserts it, so the dial position stays unbound."
-    },
-    {
       "id": "row-102",
       "electrical": {
         "kind": "gpio_contacts",
