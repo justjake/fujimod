@@ -5,10 +5,10 @@
 use fujimod_emulator_devices::{
     bus::InterruptLine,
     graph::{DeviceGraph, DeviceWindow},
-    parts::{card_contacts::Contacts, sd_card::Card},
+    parts::{card_contacts::Contacts, sd_card::Card, sdio::SdioCard},
 };
 use fujimod_emulator_ip::sdhci::{
-    host::{Options, SdHost, Wiring},
+    host::{CardSlotCard, Options, SdHost, SlotName, Wiring},
     uhs2,
 };
 use fujimod_emulator_storage::fat;
@@ -83,9 +83,11 @@ pub(super) fn register(
         .ok_or("SD host requires explicit card media")?;
     let card = slot.card.take().ok_or("SD card media already has an SD host")?;
     let contacts = slot.contacts.clone();
+    let mut controller = host.controller;
+    controller.name = SlotName::MemoryCard;
     let device = if let Some(irq) = host.irq {
         SdHost::new(
-            host.controller,
+            controller,
             Wiring {
                 card,
                 contacts,
@@ -93,7 +95,37 @@ pub(super) fn register(
             },
         )?
     } else {
-        SdHost::new_polled(host.controller, card, contacts)?
+        SdHost::new_polled(controller, card, contacts)?
+    };
+    graph.register(window.base, window.size, Box::new(device))?;
+    Ok(())
+}
+/// A Wi-Fi part's SDIO slot. Its function card is always fitted and has no
+/// write-protect switch, so the window declares no run input.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SdioHost {
+    controller: Options,
+    irq: Option<u32>,
+}
+pub(super) fn register_sdio(
+    graph: &mut DeviceGraph,
+    window: &DeviceWindow,
+) -> Result<(), String> {
+    let host: SdioHost = toml::Value::Table(window.options.clone())
+        .try_into()
+        .map_err(|e| format!("SDIO host options: {e}"))?;
+    if !matches!(window.size, 0x1000 | 0x1e0) || window.base != host.controller.base {
+        return Err("SDIO host window and controller base differ".into());
+    }
+    let contacts = Contacts::new(true, false);
+    let card = CardSlotCard::Sdio(SdioCard::cyw43455()?);
+    let mut controller = host.controller;
+    controller.name = SlotName::Wifi;
+    let device = if let Some(irq) = host.irq {
+        SdHost::new_slot_card(controller, card, contacts, InterruptLine::Shared(irq))?
+    } else {
+        SdHost::new_polled_slot_card(controller, card, contacts)?
     };
     graph.register(window.base, window.size, Box::new(device))?;
     Ok(())
@@ -193,6 +225,46 @@ mod tests {
                 .unwrap()
                 .contains("Repeated")
         );
+    }
+    #[test]
+    fn the_wifi_slot_fits_its_function_card_and_needs_a_matching_window() {
+        let window = DeviceWindow {
+            base: 0xff9b8000,
+            size: 0x1000,
+            kind: "sdhci-sdio".into(),
+            options: toml::from_str(
+                "irq=276\n[controller]\nbase=0xff9b8000\nprotocol='sdhc'\ntransfer_ticks=4\nclock_ticks=2\nrca=1\nram_bytes=0x80000000",
+            )
+            .unwrap(),
+        };
+        let mut graph = DeviceGraph::new();
+        register_sdio(&mut graph, &window).unwrap();
+        assert!(graph.at(0xff9b8000).is_ok());
+        // The slot takes no card media and its interrupt line is optional.
+        let mut polled = window.clone();
+        assert!(polled.options.remove("irq").is_some());
+        register_sdio(&mut DeviceGraph::new(), &polled).unwrap();
+        let mut narrow = window.clone();
+        narrow.size = 0x100;
+        assert!(
+            register_sdio(&mut DeviceGraph::new(), &narrow)
+                .unwrap_err()
+                .contains("window")
+        );
+        // The controller base is the window base, as for the memory slot.
+        let mut shifted = window.clone();
+        shifted.options["controller"]["base"] = toml::Value::Integer(0xff9b0000);
+        assert!(
+            register_sdio(&mut DeviceGraph::new(), &shifted)
+                .unwrap_err()
+                .contains("differ")
+        );
+        // The slot names its own device; a declaration cannot rename it.
+        let mut named = window.clone();
+        named
+            .options
+            .insert("name".into(), toml::Value::String("wifi".into()));
+        assert!(register_sdio(&mut DeviceGraph::new(), &named).is_err());
     }
     #[test]
     fn uhs2_port_shares_the_slot_contacts_and_needs_its_card_on_a_uhs1_host() {

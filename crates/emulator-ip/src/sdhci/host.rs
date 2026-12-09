@@ -68,8 +68,10 @@ pub struct Options {
     pub clock_ticks: u64,
     pub rca: u16,
     pub ram_bytes: u64,
-    /// The device name this host registers and checkpoints under.
-    #[serde(default)]
+    /// The device name this host registers and checkpoints under. The board
+    /// selects it from the slot it constructs, so a boot declaration cannot
+    /// name a slot something else.
+    #[serde(skip)]
     pub name: SlotName,
     #[serde(default)]
     pub initialization_fault: InitializationFault,
@@ -450,6 +452,14 @@ impl SdHost {
     /// enabled interrupt assertion refuses rather than inventing a route.
     pub fn new_polled(options: Options, card: Card, contacts: Contacts) -> Result<Self, String> {
         Self::construct(options, CardSlotCard::Memory(card), contacts, None)
+    }
+    /// As `new_polled`, around a card that is not a memory medium.
+    pub fn new_polled_slot_card(
+        options: Options,
+        card: CardSlotCard,
+        contacts: Contacts,
+    ) -> Result<Self, String> {
+        Self::construct(options, card, contacts, None)
     }
     /// Construct a host around whichever card occupies the slot, including a
     /// card that is not a memory medium.
