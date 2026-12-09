@@ -1829,6 +1829,37 @@
               "rom",
               "loader"
             ],
+            "dependencies": [
+              "irq0",
+              "irq1"
+            ],
+            "name": "avc_codec",
+            "windows": [
+              {
+                "base": 4294312960,
+                "size": 256
+              },
+              {
+                "base": 4294314752,
+                "size": 1280
+              }
+            ],
+            "model": {
+              "kind": "avc-codec",
+              "options": {
+                "backend": "software"
+              },
+              "irq": {
+                "core": 0,
+                "line": 75
+              }
+            }
+          },
+          {
+            "boot_entries": [
+              "rom",
+              "loader"
+            ],
             "dependencies": [],
             "name": "peripheral_31_jpeg_encoder",
             "windows": [
@@ -2920,6 +2951,7 @@
           "stillisp",
           "imagescaler",
           "imagewarp",
+          "avccodec",
           "jpegencoder",
           "rawreadback",
           "jpegdecoder",
@@ -2959,6 +2991,7 @@
           "stillisp",
           "imagescaler",
           "imagewarp",
+          "avccodec",
           "jpegencoder",
           "rawreadback",
           "jpegdecoder",
@@ -3140,6 +3173,11 @@
           {
             "kind": "ImageWarpControl",
             "name": "imagewarp",
+            "refs": {}
+          },
+          {
+            "kind": "AvcCodecControl",
+            "name": "avccodec",
             "refs": {}
           },
           {
