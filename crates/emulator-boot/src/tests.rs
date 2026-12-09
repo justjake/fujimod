@@ -1403,6 +1403,13 @@ fn exr2_x_trans_bodies_declare_the_avc_codec() {
 }
 
 #[test]
+fn xe2_declares_the_xe2s_x_mount_lens() {
+    let xe2 = prepare("xe2-411", &[]).unwrap();
+    let xe2s = prepare("xe2s-111", &[]).unwrap();
+    assert_eq!(model(&xe2, "lens"), model(&xe2s, "lens"));
+}
+
+#[test]
 fn exr2_construction_declares_the_xe2s_still_chain() {
     let prepared = prepare("xe2s-111", &[]).unwrap();
     let readback = &model(&prepared, "peripheral_13_image_input")["memory_outputs"];
