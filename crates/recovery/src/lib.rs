@@ -22,6 +22,7 @@ use image::{File, Packaging, Plan, Result, require};
 use serde::{Deserialize, Serialize};
 pub use xp4::{ColdStart, FileApi, SdCardRead, Setup, sd_card_fast_read::PackedStage};
 pub use xp5::handoff_result as xp5_handoff_result;
+pub use xp5::speed::{SpeedOptions, apply as apply_speed_options};
 pub use xp5::use_speed_loader;
 pub use xp5::{
     Board as SdBoard, CardLoader as Xp5CardLoader, CodeProof as Xp5CodeProof,
@@ -767,10 +768,11 @@ impl Recipe {
                     } else if options.prepare_installed_flash
                         && storage.is_none()
                         && setup.card_boot.is_some()
-                        && setup.stock_selector.is_none()
                     {
                         // A recipe with card-resident setup, started with the installed flash
-                        // attached and no unit storage image: the full RAM image alone.
+                        // attached and no unit storage image: the full RAM image alone. A recipe
+                        // that also names a stock-selector startup (X100VI 1.31) keeps this
+                        // build for the option and takes the stock selector without it.
                         xp5::package_flash_attached(
                             &inverted,
                             setup,

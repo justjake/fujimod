@@ -259,6 +259,27 @@ divider 4, controller payload cache and overlays cleared; unpatched `marble_init
 (including with `--ram-patches`) started the camera from its SD card slot (slot 2) while leaving
 internal flash stock.
 
+The X100VI 1.31 recipe names a stock-selector startup beside its card-resident setup. `sd-boot-v1-startup
+x100vi-131` builds it without a unit storage image; with `--prepare-installed-flash` it builds the
+flash-attached startup as before, and `sd-boot-v1-sd-card-startup` keeps the card-resident setup. Its
+reset stage decodes section 6 in a shared routine as on the GFX100RF 1.14 (edit at `0x2dbc`), and
+the running firmware decodes section 7 itself on core 1 about 0.5 s after the hand-off (`0x156a7b8`,
+edit at `0x156a834`): both go to scratch DRAM so the card's copies, and any `--ram-overlay` edit in
+them, stay. The controller payload cache and the overlays are cleared; the reset stage has no
+erased tail. The loader keeps its own divider 1. The same startup, built from an image of the
+X100VI 1.32 the same way (the reset stage and both edited words are the same bytes), started an
+X100VI 1.32 body from its SD card with the speed build below: about 3 s from power-on to live view
+with `lz4,sdma` (about 50 s for the raw 110 MB image through the internal-flash startup), and a
+`--ram-overlay` mod in section 6 ran.
+
+`--speed-loader` swaps in the speed build of the default card loader (X-H2 SD boot speed). Its
+options stay off unless `--speed-options` names them: `lz4` packs `ffboot.bin` as one LZ4 block per
+stretch between the request's zero runs (`FCZ1` header: magic, segment count, block sizes) and the
+loader unpacks it from scratch DRAM at `0x30000000` and checks the request's CRC-32 over the
+unpacked image; `hs` switches the card to high speed with CMD6 (the emulator does not model CMD6);
+`sdma` (only with `lz4`) reads by SDMA after a PIO self-test. `xp5::speed` documents the block and
+the format; the packer is a greedy LZ4 encoder without dependencies.
+
 The packager places its loader above the stock stack, and the stock stack has to lie above the
 setup that the boot header copies to SRAM: a stack inside the copy is refused. A recipe whose
 body's header copies past its stack declares the stack's extent in the copy (`xp5.stock_stack`,

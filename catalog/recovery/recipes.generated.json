@@ -6861,7 +6861,35 @@
           "new": 3573751839,
           "what": "Keep bit 2 of the power-on reason, which the preloaded selector otherwise clears and the OS power gate requires"
         }
-      ]
+      ],
+      "stock_selector": {
+        "ram_edits": [
+          {
+            "address": 11708,
+            "old": 4181722720,
+            "new": 3533963264,
+            "what": "Decode section 6 to scratch DRAM at 0x20000000 instead of its own address (ldr x0, [x19, #8] becomes mov x0, #0x20000000 in the reset stage's shared decode routine 0x2d50, whose caller 0x28a8 passes section 6), so the copy of section 6 that the card put in RAM stays and runs. With selector 1 the stage loads the section table and section 0 from the installed flash."
+          },
+          {
+            "address": 22456372,
+            "old": 4181722720,
+            "new": 3533963264,
+            "what": "Decode section 7 to scratch DRAM at 0x20000000 instead of its own address (ldr x0, [x19, #8] becomes mov x0, #0x20000000 in the running firmware's section load 0x156a7b8, which core 1 calls from 0x15ad958 about 0.5 s after the hand-off), so the copy of section 7 that the card put in RAM stays and runs. Without it a mod edit in section 7 was overwritten from the installed flash."
+          }
+        ],
+        "cleared": [
+          {
+            "address": 266240,
+            "size": 221472,
+            "what": "Controller payload cache: only the preloaded selector needs it in RAM; with selector 1 the firmware reads the payload from the installed flash."
+          },
+          {
+            "address": 94887936,
+            "size": 15278080,
+            "what": "Overlays: with selector 1 the running firmware decodes them from the installed flash, also when RAM already holds them. On an X-T5 body a card with the overlay bytes here stayed black and the same card with zeros booted."
+          }
+        ]
+      }
     },
     "cold_start": null,
     "file_api": null,
