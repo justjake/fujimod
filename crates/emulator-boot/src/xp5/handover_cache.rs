@@ -453,7 +453,12 @@ mod tests {
         assert_ne!(base, with_erased);
         assert_ne!(
             with_erased,
-            key(&configuration, &request, "build-a", &erased("0x1000-0x2000"))
+            key(
+                &configuration,
+                &request,
+                "build-a",
+                &erased("0x1000-0x2000")
+            )
         );
         assert_eq!(
             with_erased,
