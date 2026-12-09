@@ -1353,11 +1353,9 @@ impl Execution {
         Ok(())
     }
     fn device(&self, address: u64, bytes: usize) -> Result<(), String> {
-        let data = if self.pending_interrupts.is_some() {
-            (self as *const Self).cast_mut().cast()
-        } else {
-            std::ptr::null_mut()
-        };
+        // Every processor publishes the tick of its device reads: coarse
+        // block guards leave the tick of the last block callback arbitrarily
+        // stale, by an amount that depends on how the code was translated.
         let hook = unsafe {
             self.cpu.install_hook(Hook::Memory {
                 range: HookRange::Inclusive {
@@ -1367,7 +1365,7 @@ impl Execution {
                 read: true,
                 write: true,
                 callback: device,
-                data,
+                data: (self as *const Self).cast_mut().cast(),
             })
         }?;
         self.devices.borrow_mut().insert(address, (bytes, hook));
@@ -1472,10 +1470,13 @@ unsafe fn device(access: Access, _: u64, _: i32, _: i64, data: *mut c_void) {
         if access != Access::Read {
             return;
         }
+        // Inside its own access the reading instruction already counts as
+        // entered; a read sees the clock as that instruction began, the
+        // tick a block callback publishes for the block it opens.
         let tick = execution
             .progress()
             .zip(execution.clock.get())
-            .and_then(|(entries, clock)| clock.after(entries).ok())
+            .and_then(|(entries, clock)| clock.after(entries.saturating_sub(1)).ok())
             .map(|clock| clock.now);
         crate::GuestClockTickScope::publish(tick);
     }
@@ -2511,6 +2512,63 @@ mod interactive_tests {
         assert_eq!(reads.get(), 2);
         assert_eq!(value(&cpu, Register::X(0)), 42);
         assert_eq!(value(&cpu, Register::X(2)), 42);
+    }
+
+    /// Coarse block guards admit most blocks in translated code, so the last
+    /// block callback can be many instructions behind a device read. The
+    /// read still sees the clock of its own instruction.
+    #[test]
+    fn a_clocked_read_after_natively_admitted_blocks_sees_its_own_tick() {
+        const ROUNDS: u64 = 50;
+        let cpu = core();
+        cpu.map_zeroed(0x1000, 0x4000, 7).unwrap();
+        let code = [
+            0x9100_0400u32, // loop: add x0, x0, #1
+            0x1400_0001,    // b . + 4
+            0x9100_0400,    // add x0, x0, #1
+            0x1400_0001,    // b . + 4
+            0xb940_0422,    // ldr w2, [x1, #4]
+            0xf100_0463,    // subs x3, x3, #1
+            0x54ff_ff41,    // b.ne loop
+            0x1400_0000,    // b .
+        ];
+        let bytes: Vec<_> = code.into_iter().flat_map(u32::to_le_bytes).collect();
+        cpu.write_memory(0x1000, &bytes).unwrap();
+        set(&cpu, Register::X(1), 0x8000);
+        let reads = Cell::new(0u32);
+        unsafe {
+            cpu.map_mmio_fast(
+                0x8000,
+                0x1000,
+                Mmio {
+                    read,
+                    write,
+                    data: (&raw const reads).cast_mut().cast(),
+                },
+                vec![FastMmioRead::clocked_u32(
+                    4,
+                    Arc::new(|tick| Some((u32::try_from(tick).ok()?, tick + 1))),
+                )],
+            )
+        }
+        .unwrap();
+        cpu.set_execution_policy(ExecutionPolicy::Interactive)
+            .unwrap();
+        // The first pass translates the code; the second runs it as chained
+        // blocks behind few block callbacks.
+        for _ in 0..2 {
+            set(&cpu, Register::X(3), ROUNDS);
+            cpu.set_guest_clock(Clock {
+                now: 100,
+                phase: 0,
+                ratio: timeline::Ratio::new(1, 1).unwrap(),
+            })
+            .unwrap();
+            run(&cpu, 0x1000, 7 * ROUNDS as usize + 10);
+            assert_eq!(reads.get(), 0);
+            // Four instructions of the last round entered before its read.
+            assert_eq!(value(&cpu, Register::X(2)), 100 + 7 * (ROUNDS - 1) + 4);
+        }
     }
 
     #[test]
