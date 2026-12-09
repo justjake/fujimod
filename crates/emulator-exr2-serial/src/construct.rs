@@ -332,7 +332,9 @@ fn spi_endpoint(
                 )?,
             ));
             resources.clock(&clock)?.attach_power(alarm.clone())?;
-            Box::new(crate::power_endpoint::PowerEndpoint::new(options, alarm)?)
+            Box::new(
+                fujimod_emulator_exr2_system::power_endpoint::PowerEndpoint::new(options, alarm)?,
+            )
         }
         SerialEndpoint::Panel { options } => {
             let options: fujimod_emulator_parts_io::spi::PanelOptions = decode(options)?;
