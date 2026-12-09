@@ -6,7 +6,7 @@ export interface OtaFile {
 export interface SdBootV2Release {
   firmware: string;
   version: string;
-  /** The release date, `YYYY-MM-DD`, and its full commit, when the manifest lists them. */
+  /** The release date, `YYYY-MM-DD`, and its commit (7 to 40 hex digits), when the manifest lists them. */
   date?: string;
   commit?: string;
   /** File layer paths, such as `/firmware.patch`, mapped to their store files. */
@@ -56,7 +56,7 @@ export function validateOtaRelease(value: unknown, firmware: string): SdBootV2Re
     Array.isArray(release.fs) ||
     Object.keys(release.fs).length > 32 ||
     (release.date !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(release.date)) ||
-    (release.commit !== undefined && !/^[0-9a-f]{1,40}$/.test(release.commit))
+    (release.commit !== undefined && !/^[0-9a-f]{7,40}$/.test(release.commit))
   )
     throw Error(`The ${firmware} release manifest is invalid.`);
   const names = new Map<string, string>();
