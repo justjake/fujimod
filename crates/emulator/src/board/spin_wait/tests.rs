@@ -205,3 +205,40 @@ fn a_held_spin_leaves_where_running_it_would() {
         assert_eq!(scalar(held.cpu(0).unwrap(), Register::X(5)).unwrap(), 0x55);
     }
 }
+
+/// A run can end while a processor still owes entries from a walk out of a
+/// held spin: its registers are past them, but they are not yet on its
+/// counter. A keyframe carries that debt, so a board that goes back to it
+/// pays the same debt and ends where a board that never left does.
+#[test]
+fn a_keyframe_carries_the_debt_of_a_walk_out_of_a_spin() {
+    let end = 60_000;
+    let mut owed = 0;
+    for tick in (1_000..end).step_by(1_337) {
+        let mut stayed = barrier(true);
+        stayed.run_until(tick, 1000).unwrap();
+        stayed.run_until(end, 1000).unwrap();
+        let mut returned = barrier(true);
+        returned.run_until(tick, 1000).unwrap();
+        let saved = returned.checkpoint(None).unwrap();
+        if returned
+            .state
+            .borrow()
+            .spins
+            .debt
+            .iter()
+            .any(|&debt| debt != 0)
+        {
+            owed += 1;
+        }
+        // Run on, so the board's own debt moves, then go back.
+        returned.run_until(tick + 777, 1000).unwrap();
+        returned.restore_keyframe(&saved).unwrap();
+        returned.run_until(end, 1000).unwrap();
+        let expected = stayed.complete_state().unwrap();
+        if let Some(message) = returned.complete_state().unwrap().diff(&expected) {
+            panic!("restored at tick {tick}: {message}");
+        }
+    }
+    assert!(owed > 0, "some keyframe is taken while a debt is owed");
+}
