@@ -1,6 +1,7 @@
 # X-T5 4.32: the X-T5 4.31 board with this update's streams. Code addresses cited below are
 # 4.31's; both releases share the loader (0x40000..0x5e280) and the segment table, so the
-# pre-handoff code and the handoff registers are the same.
+# pre-handoff code is the same. The handoff registers are too, except x20: the loader reads it
+# from the executable stream's header (+0x18), and 4.32's entry is 0x14d9b5c, not 4.31's 0x14d9b54.
 #
 # Cold OS boot: EL3 -> EL1t handoff at 0x5847c, after stock 0x58420..0x58478.
 version = 1
