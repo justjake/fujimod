@@ -31,6 +31,10 @@ pub enum Signal {
         mask: u16,
         value: u16,
     },
+    LensApertureRing {
+        node: String,
+        value: u16,
+    },
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -181,6 +185,9 @@ impl SwitchPanel {
                                 .filter(|bit| mask >> bit & 1 != 0)
                                 .map(|bit| format!("serial_status:{node}:{route}:{register}:{bit}"))
                                 .collect()
+                        }
+                        Signal::LensApertureRing { node, .. } => {
+                            vec![format!("lens_aperture_ring:{node}")]
                         }
                     };
                     for key in keys {

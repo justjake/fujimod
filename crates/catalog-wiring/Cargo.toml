@@ -14,6 +14,7 @@ doctest = false
 [dependencies]
 fujimod-catalog.workspace = true
 fujimod-catalog-controls.workspace = true
+fujimod-catalog-construction.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 fujimod-workspace-hack.workspace = true

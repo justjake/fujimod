@@ -217,6 +217,12 @@ struct State {
     /// The last focus move.
     #[serde(default)]
     focus: Option<FocusMove>,
+    /// Aperture-ring position supplied by its physical control after startup.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    aperture_ring: Option<u16>,
+    /// Reported in status until the body reads the aperture-ring value.
+    #[serde(default)]
+    aperture_ring_changed: bool,
 }
 
 pub struct Link {
@@ -282,9 +288,13 @@ impl Link {
                 return Err("X-mount operation family needs one declared fixed reply".into());
             }
         }
+        let state = State {
+            aperture_ring: Some(configuration.aperture_ring),
+            ..State::default()
+        };
         Ok(Self {
             configuration,
-            state: State::default(),
+            state,
         })
     }
     /// Operations started by a sync since power-up.
@@ -295,6 +305,19 @@ impl Link {
     pub fn focus_end(&self) -> Option<u64> {
         self.state.focus.map(|motion| motion.end)
     }
+    /// The aperture-ring position the lens presents.
+    pub fn aperture_ring(&self) -> u16 {
+        self.state
+            .aperture_ring
+            .unwrap_or(self.configuration.aperture_ring)
+    }
+    /// Move the physical ring; status reports the change until the body reads it.
+    pub fn set_aperture_ring(&mut self, ring: u16) {
+        if self.aperture_ring() != ring {
+            self.state.aperture_ring = Some(ring);
+            self.state.aperture_ring_changed = true;
+        }
+    }
     fn focus_position(&self, now: u64) -> Option<i16> {
         let drive = self.configuration.focus?;
         Some(match self.state.focus {
@@ -304,7 +327,9 @@ impl Link {
     }
     /// Explicit external reset; serial-controller FIFO reset is a separate wire.
     pub fn reset(&mut self) {
+        let ring = (self.state.aperture_ring, self.state.aperture_ring_changed);
         self.state = State::default();
+        (self.state.aperture_ring, self.state.aperture_ring_changed) = ring;
     }
     pub fn frame_count(&self) -> u64 {
         self.state.frames
@@ -326,8 +351,15 @@ impl Link {
             (FOCUS_SPEED | FOCUS_FLAGS | FOCUS_TARGET, payload) if focus => Ok(Some(payload)),
             (0, 0) => Ok(None),
             (SYNC, 0) | (IDENTIFICATION, 0) => Ok(Some(0)),
-            (STATUS, 0) => Ok(Some(self.configuration.status)),
-            (APERTURE_RING, 0) => Ok(Some(self.configuration.aperture_ring)),
+            (STATUS, 0) => Ok(Some(
+                self.configuration.status
+                    | if self.state.aperture_ring_changed {
+                        0x10
+                    } else {
+                        0
+                    },
+            )),
+            (APERTURE_RING, 0) => Ok(Some(self.aperture_ring())),
             (FOCUS_RING, 0) => Ok(Some(self.configuration.focus_ring)),
             (DETAIL_STATUS, 0) => Ok(Some(self.configuration.detail_status)),
             (CONTROL20, value @ 0..=1) => Ok(Some(value)),
@@ -368,8 +400,10 @@ impl Link {
             (0, 0) | (SYNC, 0) | (IDENTIFICATION, 0) => true,
             (FOCUS_POSITION | FOCUS_SPEED | FOCUS_FLAGS | FOCUS_TARGET, _) if focus => true,
             (PARAMETERS, payload) => payload == self.configuration.parameters,
-            (STATUS, payload) => payload == self.configuration.status,
-            (APERTURE_RING, payload) => payload == self.configuration.aperture_ring,
+            // A queued reply may predate the ring's latest move, so its
+            // change flag or position is not compared with current state.
+            (STATUS, payload) => payload & !0x10 == self.configuration.status & !0x10,
+            (APERTURE_RING, _) => true,
             (FOCUS_RING, payload) => payload == self.configuration.focus_ring,
             (DETAIL_STATUS, payload) => payload == self.configuration.detail_status,
             (CONTROL20, 0..=1) | (STATE_REQUEST, 0..=3) => true,
@@ -392,6 +426,9 @@ impl Link {
                 catalog: (packet.family() == READ_CATALOG).then_some(packet.payload() as u8),
             });
             self.state.transmit_counter = (self.state.transmit_counter + 1) & 7;
+            if packet.family() == APERTURE_RING {
+                self.state.aperture_ring_changed = false;
+            }
         }
         match packet.family() {
             CONTROL20 => self.state.staged_control20 = Some(packet.payload()),

@@ -41,6 +41,26 @@ fn word(link: &mut Link, input: u32, time: &mut u64) -> u32 {
             .unwrap(),
     )
 }
+fn read_family(link: &mut Link, family: u16, time: &mut u64) -> u16 {
+    let receive = link.state.receive_counter as u16;
+    let transmit = link.state.transmit_counter as u16;
+    assert_eq!(word(link, Packet::encode(0, family, false).0, time), 0);
+    assert_eq!(
+        word(link, Packet::encode(0x0810 | receive << 8, 0, true).0, time),
+        Packet::encode(0x0800, family, true).0
+    );
+    let reply = word(link, 0, time);
+    assert_eq!((reply & 0x7fc0) >> 6, u32::from(family));
+    assert_eq!(
+        word(
+            link,
+            Packet::encode(0x0800 | transmit << 8, family, true).0,
+            time
+        ),
+        Packet::encode(0x0800 | transmit << 8, 0, true).0
+    );
+    (reply >> 16) as u16
+}
 fn startup(link: &mut Link, time: &mut u64) {
     let sync = Packet::encode(0, SYNC, false);
     assert_eq!(word(link, sync.0, time), 0);
@@ -374,6 +394,33 @@ fn status_reads_use_external_data_and_normal_queue_counters() {
             );
         }
     }
+}
+
+#[test]
+fn aperture_ring_changes_raise_status_until_the_ring_is_read() {
+    let mut config = configuration();
+    config.aperture_ring = 0;
+    let mut link = Link::new(config.clone()).unwrap();
+    let mut time = 0;
+    assert_eq!(read_family(&mut link, STATUS, &mut time) & 0x10, 0);
+    link.set_aperture_ring(0);
+    assert_eq!(read_family(&mut link, STATUS, &mut time) & 0x10, 0);
+
+    link.set_aperture_ring(7);
+    assert_eq!(read_family(&mut link, STATUS, &mut time) & 0x10, 0x10);
+    assert_eq!(read_family(&mut link, APERTURE_RING, &mut time), 7);
+    assert_eq!(read_family(&mut link, STATUS, &mut time) & 0x10, 0);
+
+    link.set_aperture_ring(7);
+    assert_eq!(read_family(&mut link, STATUS, &mut time) & 0x10, 0);
+    link.set_aperture_ring(0);
+
+    let saved = link.save();
+    let mut restored = Link::new(config).unwrap();
+    restored.restore(&saved).unwrap();
+    assert_eq!(read_family(&mut restored, STATUS, &mut time) & 0x10, 0x10);
+    assert_eq!(read_family(&mut restored, APERTURE_RING, &mut time), 0);
+    assert_eq!(read_family(&mut restored, STATUS, &mut time) & 0x10, 0);
 }
 
 #[test]

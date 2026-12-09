@@ -2282,6 +2282,8 @@ pub enum ConnectionSignal {
         register: u8,
         mask: u8,
     },
+    /// A contact on a mounted X-mount lens's physical aperture ring.
+    LensApertureRing,
 }
 
 /// Named control signals carried by SoC blocks.
@@ -4852,7 +4854,9 @@ impl ReferenceCatalog {
                             }
                             (block_id, Some(SocBlockKind::SerialController))
                         }
-                        ConnectionSignal::Gpio { .. } | ConnectionSignal::Adc { .. } => continue,
+                        ConnectionSignal::Gpio { .. }
+                        | ConnectionSignal::Adc { .. }
+                        | ConnectionSignal::LensApertureRing => continue,
                     };
                     let block = soc
                         .blocks

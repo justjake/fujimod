@@ -6769,6 +6769,20 @@
             "mask"
           ],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A contact on a mounted X-mount lens's physical aperture ring.",
+          "properties": {
+            "kind": {
+              "const": "lens_aperture_ring",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -20441,6 +20455,28 @@
           "required": [
             "kind",
             "row"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Direct position of a mounted lens's physical aperture ring.",
+          "properties": {
+            "kind": {
+              "const": "lens_aperture_ring",
+              "type": "string"
+            },
+            "value": {
+              "description": "Ring position: 0 is A, then one per third stop from the widest aperture.",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
           ],
           "type": "object"
         }

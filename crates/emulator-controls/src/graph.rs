@@ -189,6 +189,18 @@ impl<'a> Nodes<'a> {
                 }
                 Ok(u64::from(bits == u64::from(*mask)))
             }
+            Target::LensApertureRing { node } => {
+                let lenses: Vec<_> = self
+                    .all
+                    .iter()
+                    .filter(|candidate| kind(candidate) == "x-mount-lens")
+                    .map(|candidate| name(candidate))
+                    .collect();
+                match lenses.as_slice() {
+                    [lens] if lens == node => Ok(0),
+                    _ => Err("Aperture-ring control has no unique lens node".into()),
+                }
+            }
             Target::Analog { channel, .. } => self
                 .adc_samples
                 .get(usize::from(*channel))

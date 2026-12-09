@@ -14,7 +14,8 @@ pub struct Panel {
     pub confirmation: super::contact_driver::Spec,
 }
 use fujimod_emulator_devices::capability::{
-    AnalogInputs, GpioInputs, GravityInput, ProximityInput, SerialStatus, TouchPanel,
+    AnalogInputs, GpioInputs, GravityInput, LensApertureRing, ProximityInput, SerialStatus,
+    TouchPanel,
 };
 
 /// Host-visible controls and their current positions.
@@ -119,6 +120,12 @@ impl Session {
                             serial.status_value(*route, *register).map(|_| ())
                         })?;
                 }
+                Signal::LensApertureRing { node, .. } => {
+                    self.board.inspect_capability::<dyn LensApertureRing, _>(
+                        self.node(node)?,
+                        |ring| ring.aperture_ring().map(|_| ()),
+                    )?;
+                }
             }
         }
         for (node, changes) in pins {
@@ -163,6 +170,12 @@ impl Session {
                     self.board
                         .edit_capability::<dyn SerialStatus, _>(self.node(node)?, |serial| {
                             serial.status_input_bits(*route, *register, *mask, *value)
+                        })?;
+                }
+                Signal::LensApertureRing { node, value } => {
+                    self.board
+                        .edit_capability::<dyn LensApertureRing, _>(self.node(node)?, |ring| {
+                            ring.set_aperture_ring(*value)
                         })?;
                 }
             }

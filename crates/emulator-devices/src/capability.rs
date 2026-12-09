@@ -113,6 +113,22 @@ impl Capability for dyn SerialStatus {
     }
 }
 
+/// A mounted lens's physical aperture ring. The value is the ring's position
+/// code: `0` is A and each third stop above the widest aperture adds one.
+pub trait LensApertureRing {
+    fn aperture_ring(&self) -> Result<u16, String>;
+    /// Move the ring without moving the iris motor.
+    fn set_aperture_ring(&mut self, ring: u16) -> Result<(), String>;
+}
+impl Capability for dyn LensApertureRing {
+    fn of(device: &dyn Device) -> Option<&Self> {
+        device.lens_aperture_ring()
+    }
+    fn of_mut(device: &mut dyn Device) -> Option<&mut Self> {
+        device.lens_aperture_ring_mut()
+    }
+}
+
 /// Backup power supplied to an endpoint on a serial controller.
 pub trait SerialBackupPower {
     fn backup_power_lost(&mut self, route: usize, at: u64) -> Result<(), String>;
