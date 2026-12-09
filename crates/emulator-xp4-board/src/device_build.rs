@@ -94,7 +94,6 @@ pub(crate) fn build(
         sensor_single_read_descriptor,
         imaging_still_scene,
         movdc,
-        movdc_packed10,
         sd_clocks,
         sd_hosts,
         register_banks,
@@ -570,9 +569,7 @@ pub(crate) fn build(
     if !movdc.is_empty() {
         devices
             .get_or_insert_with(devices::Devices::empty)
-            .movdc(movdc, movdc_packed10)?;
-    } else if movdc_packed10 {
-        return Err("movdc_packed10 needs a declared MOVDC output".to_owned());
+            .movdc(movdc)?;
     }
     if let Some((base, irq)) = dmp {
         use fujimod_emulator_ip_dmp::smaph::PixmapReadback;
