@@ -1099,6 +1099,7 @@ mod tests {
             ui_scene_names: None,
             rec_readiness: None,
             application_startup: None,
+            rom_start: None,
             ui_setting_names: None,
             ui_event_codes: None,
             bulk: None,

@@ -1,7 +1,9 @@
 //! Application-profile startup plans with caller-selected firmware and media.
+pub mod rom_start;
+
 use crate::host::Memory;
 use crate::{graph::ProcessorStart, xpp};
-use fujimod_catalog_configuration::{RunEngine, RunInputs};
+use fujimod_catalog_configuration::{RunEngine, RunInputs, RunStart};
 use fujimod_catalog_controls::facts::ConfigurationLocation;
 use fujimod_catalog_resolution::ResolvedConfiguration;
 use fujimod_catalog_wiring::DialCounter;
@@ -34,6 +36,9 @@ pub struct Startup {
     pub second_card: Option<crate::media::CardInsert>,
     /// Settings to place in the plan's NOR journal before boot (XP4); empty places nothing.
     pub camera_settings: BTreeMap<String, String>,
+    /// The boot ROM an XP4 ROM start (`RunStart::Rom`) resets into; every other start refuses
+    /// one.
+    pub boot_rom: Option<crate::FirmwareFile>,
 }
 
 /// Application startup facts. File references are relative to the plan's directory.
@@ -593,7 +598,34 @@ pub fn open(resolved: &ResolvedConfiguration, startup: Startup) -> Result<Starte
     {
         return Err("application update differs from the catalog identity".into());
     }
-    let (document, mut flash, mut images, assets) = match &startup.plan {
+    let rom = match (resolved.start, resolved.reference.soc.id.as_str()) {
+        (RunStart::Rom, "xp4") => {
+            if startup.plan.is_some() {
+                return Err("an XP4 ROM start takes no application startup plan".into());
+            }
+            if !startup.camera_settings.is_empty() {
+                return Err("an XP4 ROM start places no camera settings yet".into());
+            }
+            let file = startup
+                .boot_rom
+                .clone()
+                .ok_or("an XP4 ROM start needs the boot ROM")?;
+            // The start exists to boot the SD card: the strap presents the SD-boot buttons held.
+            Some(rom_start::RomStart::load(
+                resolved,
+                file,
+                rom_start::BootSource::SdCard,
+            )?)
+        }
+        _ if startup.boot_rom.is_some() => {
+            return Err(format!(
+                "the {:?} start of {} does not run the boot ROM",
+                resolved.start, resolved.configuration.id
+            ));
+        }
+        _ => None,
+    };
+    let (document, mut flash, images, assets) = match &startup.plan {
         Some(plan) => {
             let document: PlanFile = serde_json::from_slice(&bytes(Path::new(""), plan)?)
                 .map_err(|error| format!("{}: {error}", plan.display()))?;
@@ -636,6 +668,28 @@ pub fn open(resolved: &ResolvedConfiguration, startup: Startup) -> Result<Starte
             )
         }
         None => catalog_start(resolved, &update)?,
+    };
+    // The ROM boots stage one from the NOR itself: nothing is placed in DRAM, and every core
+    // starts at the reset vector.
+    let (document, mut images) = match (&rom, document) {
+        (
+            Some(rom),
+            Document {
+                card_files,
+                board: Plan::Xp4 { registers, labels },
+            },
+        ) => (
+            Document {
+                card_files,
+                board: Plan::Xp4 {
+                    registers: rom_start::RomStart::registers(registers.len()),
+                    labels,
+                },
+            },
+            vec![(rom_start::ROM_BASE, rom.rom().to_vec())],
+        ),
+        (Some(_), _) => return Err("an XP4 ROM start needs an XP4 board".into()),
+        (None, document) => (document, images),
     };
     let camera_settings = if startup.camera_settings.is_empty() {
         Value::Null
@@ -733,6 +787,7 @@ pub fn open(resolved: &ResolvedConfiguration, startup: Startup) -> Result<Starte
                     card_files,
                     media,
                     second_card: startup.second_card.as_ref(),
+                    rom: rom.as_ref(),
                     mode,
                     engine,
                     quantum,
@@ -863,6 +918,8 @@ struct Xp4Inputs<'a> {
     card_files: Vec<(String, Vec<u8>)>,
     media: Vec<(usize, fujimod_emulator_devices::parts::sd_card::Card)>,
     second_card: Option<&'a crate::media::CardInsert>,
+    /// A boot ROM start's changes to the application board.
+    rom: Option<&'a rom_start::RomStart>,
     mode: Mode,
     engine: RunEngine,
     quantum: usize,
@@ -889,14 +946,21 @@ fn xp4_session(resolved: &ResolvedConfiguration, inputs: Xp4Inputs<'_>) -> Resul
     if let Some(card) = inputs.second_card {
         second_slot(&mut definition, &resolved.reference.body.id, card)?;
     }
+    if let Some(rom) = inputs.rom {
+        rom.apply(&mut definition)?;
+    }
     let rate: (u64, u64) = serde_json::from_value(definition["instructions_per_tick"].clone())
         .map_err(|error| format!("XP4 instruction rate: {error}"))?;
     let rate = fujimod_catalog_configuration::RunInstructionRate {
         numerator: rate.0,
         denominator: rate.1,
     };
+    let mut selection = std::borrow::Cow::Borrowed(&resolved.reference);
+    if inputs.rom.is_some() {
+        rom_start::RomStart::map(selection.to_mut())?;
+    }
     let execution = crate::graph::assemble_with_starts(
-        &resolved.reference,
+        &selection,
         resolved.dram_address_space_limit_bytes()?,
         rate,
         None,
@@ -909,7 +973,7 @@ fn xp4_session(resolved: &ResolvedConfiguration, inputs: Xp4Inputs<'_>) -> Resul
         "engine": inputs.engine,
         "quantum": inputs.quantum,
         "mode": inputs.mode.name(),
-        "execution": crate::graph::value(&resolved.reference, &execution, rate),
+        "execution": crate::graph::value(&selection, &execution, rate),
         "devices": &definition,
     });
     let definition = serde_json::from_value(definition)
@@ -1241,6 +1305,7 @@ mod shared_board_tests {
                 card_files: Vec::new(),
                 media: Vec::new(),
                 second_card: None,
+                rom: None,
                 mode: Mode::Strict,
                 engine: RunEngine::Unicorn,
                 quantum: 1000,
