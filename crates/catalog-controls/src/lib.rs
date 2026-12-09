@@ -296,6 +296,11 @@ pub enum InputBinding {
         /// Generated scanner row identity, such as `row-69`.
         row: String,
     },
+    /// Direct position of a mounted lens's physical aperture ring.
+    LensApertureRing {
+        /// Ring position: 0 is A, then one per third stop from the widest aperture.
+        value: u16,
+    },
 }
 
 /// The actions offered by a physical control's mechanism.
@@ -1423,6 +1428,16 @@ impl PhysicalControls {
             {
                 return Err(format!("physical control {id} repeats a body connection"));
             }
+            if control
+                .behavior
+                .as_ref()
+                .is_some_and(ControlBehavior::has_lens_aperture_ring)
+                && control.connection_ids.is_empty()
+            {
+                return Err(format!(
+                    "physical control {id} has no connection for its lens aperture ring"
+                ));
+            }
             if let Some(behavior) = &control.behavior {
                 behavior.validate()?;
             }
@@ -1486,7 +1501,66 @@ impl PhysicalControls {
 }
 
 impl ControlBehavior {
+    /// Whether any position names a mounted lens's aperture ring.
+    fn has_lens_aperture_ring(&self) -> bool {
+        match self {
+            Self::Switch { positions }
+            | Self::Lever { positions, .. }
+            | Self::Dial {
+                motion: ControlMotion::Positions { positions },
+                ..
+            }
+            | Self::Ring {
+                motion: ControlMotion::Positions { positions },
+                ..
+            } => positions.iter().any(|position| {
+                matches!(position.key, Some(InputBinding::LensApertureRing { .. }))
+            }),
+            _ => false,
+        }
+    }
+
     fn validate(&self) -> Result<(), String> {
+        let mut positions = Vec::new();
+        match self {
+            Self::Switch { positions: bound }
+            | Self::Lever {
+                positions: bound, ..
+            } => positions.extend(bound),
+            Self::Dial {
+                motion: ControlMotion::Positions { positions: bound },
+                ..
+            }
+            | Self::Ring {
+                motion: ControlMotion::Positions { positions: bound },
+                ..
+            } => positions.extend(bound),
+            _ => {}
+        }
+        let lens: Vec<u16> = positions
+            .iter()
+            .filter_map(|position| match &position.key {
+                Some(InputBinding::LensApertureRing { value }) => Some(*value),
+                _ => None,
+            })
+            .collect();
+        if !lens.is_empty() {
+            let Self::Ring {
+                motion: ControlMotion::Positions { positions: bound },
+                ..
+            } = self
+            else {
+                return Err("a mounted lens aperture ring requires ring positions".into());
+            };
+            if lens.len() != bound.len()
+                || bound.iter().any(|position| position.asserted != Some(true))
+                || lens.iter().copied().collect::<BTreeSet<_>>().len() != lens.len()
+            {
+                return Err(
+                    "lens aperture-ring positions must be asserted, direct and distinct".into(),
+                );
+            }
+        }
         match self {
             Self::Shutter { stages } => {
                 if stages.is_empty()
@@ -2031,6 +2105,9 @@ impl FirmwareControlIds {
                     ));
                 }
                 input.event
+            }
+            InputBinding::LensApertureRing { .. } => {
+                return Err("a lens aperture-ring position is not a firmware input".into());
             }
         };
         let mut matches = self.inputs.iter().filter(|input| input.event == event

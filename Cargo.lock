@@ -2304,6 +2304,7 @@ name = "fujimod-catalog-wiring"
 version = "0.1.0"
 dependencies = [
  "fujimod-catalog",
+ "fujimod-catalog-construction",
  "fujimod-catalog-controls",
  "fujimod-workspace-hack",
  "serde",
@@ -3294,9 +3295,11 @@ dependencies = [
  "fujimod-emulator-exr2-images",
  "fujimod-emulator-exr2-io",
  "fujimod-emulator-exr2-resources",
+ "fujimod-emulator-exr2-serial",
  "fujimod-emulator-exr2-storage",
  "fujimod-emulator-imaging",
  "fujimod-emulator-ip",
+ "fujimod-emulator-parts-lens",
  "fujimod-emulator-storage",
  "fujimod-framebuffer",
  "fujimod-perf",

@@ -370,6 +370,51 @@ fn an_empty_mount_drives_no_pad_and_has_no_deadline() {
 }
 
 #[test]
+fn a_panel_aperture_ring_position_sets_the_mounted_lens_ring() {
+    use fujimod_emulator_devices::capability::LensApertureRing;
+    use fujimod_emulator_devices::parts::switch_panel::{
+        Case, Circuit, Control, Signal, Spec, SwitchPanel,
+    };
+    let (mut lens, _, _, _) = setup();
+    let panel = SwitchPanel::new(Spec {
+        controls: vec![Control {
+            id: "aperture_ring".into(),
+            label: "Aperture ring".into(),
+            kind: "ring".into(),
+            positions: vec!["A".into(), "2.8".into()],
+            initial: "A".into(),
+            unavailable: None,
+        }],
+        circuits: vec![Circuit {
+            controls: vec!["aperture_ring".into()],
+            cases: [("A", 0), ("2.8", 7)]
+                .into_iter()
+                .map(|(position, value)| Case {
+                    positions: vec![position.into()],
+                    signals: vec![Signal::LensApertureRing {
+                        node: "lens".into(),
+                        value,
+                    }],
+                })
+                .collect(),
+        }],
+    })
+    .unwrap();
+    assert_eq!(lens.aperture_ring().unwrap(), 0);
+    let next = panel.transition("aperture_ring", "2.8").unwrap();
+    for signal in next.signals().unwrap() {
+        match signal {
+            Signal::LensApertureRing { node, value } => {
+                assert_eq!(node, "lens");
+                lens.set_aperture_ring(value).unwrap();
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+    assert_eq!(lens.aperture_ring().unwrap(), 7);
+}
+
+#[test]
 fn a_mounted_lens_presents_its_contacts_before_power() {
     let mut options = options();
     options.contacts = vec![

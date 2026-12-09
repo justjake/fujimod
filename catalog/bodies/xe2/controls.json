@@ -99,6 +99,292 @@
         }
       }
     },
+    "aperture_ring": {
+      "name": "Aperture ring",
+      "location": "lens",
+      "manual_page": 46,
+      "short_name": "APERTURE",
+      "connection_ids": [
+        "lens-aperture-ring"
+      ],
+      "assignable": false,
+      "pushable": false,
+      "positions": [
+        {
+          "id": "A",
+          "label": "A"
+        },
+        {
+          "id": "1.4",
+          "label": "1.4"
+        },
+        {
+          "id": "F1.6"
+        },
+        {
+          "id": "F1.8"
+        },
+        {
+          "id": "2",
+          "label": "2"
+        },
+        {
+          "id": "F2.2"
+        },
+        {
+          "id": "F2.5"
+        },
+        {
+          "id": "2.8",
+          "label": "2.8"
+        },
+        {
+          "id": "F3.2"
+        },
+        {
+          "id": "F3.6"
+        },
+        {
+          "id": "4",
+          "label": "4"
+        },
+        {
+          "id": "F4.5"
+        },
+        {
+          "id": "F5"
+        },
+        {
+          "id": "5.6",
+          "label": "5.6"
+        },
+        {
+          "id": "F6.4"
+        },
+        {
+          "id": "F7.1"
+        },
+        {
+          "id": "8",
+          "label": "8"
+        },
+        {
+          "id": "F9"
+        },
+        {
+          "id": "F10"
+        },
+        {
+          "id": "11",
+          "label": "11"
+        },
+        {
+          "id": "F13"
+        },
+        {
+          "id": "F14"
+        },
+        {
+          "id": "16",
+          "label": "16"
+        }
+      ],
+      "default_function": "Sets aperture; A lets the camera select aperture.",
+      "mechanical": false,
+      "behavior": {
+        "kind": "ring",
+        "motion": {
+          "kind": "positions",
+          "positions": [
+            {
+              "id": "A",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 0
+              },
+              "asserted": true
+            },
+            {
+              "id": "1.4",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 1
+              },
+              "asserted": true
+            },
+            {
+              "id": "F1.6",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 2
+              },
+              "asserted": true
+            },
+            {
+              "id": "F1.8",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 3
+              },
+              "asserted": true
+            },
+            {
+              "id": "2",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 4
+              },
+              "asserted": true
+            },
+            {
+              "id": "F2.2",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 5
+              },
+              "asserted": true
+            },
+            {
+              "id": "F2.5",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 6
+              },
+              "asserted": true
+            },
+            {
+              "id": "2.8",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 7
+              },
+              "asserted": true
+            },
+            {
+              "id": "F3.2",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 8
+              },
+              "asserted": true
+            },
+            {
+              "id": "F3.6",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 9
+              },
+              "asserted": true
+            },
+            {
+              "id": "4",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 10
+              },
+              "asserted": true
+            },
+            {
+              "id": "F4.5",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 11
+              },
+              "asserted": true
+            },
+            {
+              "id": "F5",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 12
+              },
+              "asserted": true
+            },
+            {
+              "id": "5.6",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 13
+              },
+              "asserted": true
+            },
+            {
+              "id": "F6.4",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 14
+              },
+              "asserted": true
+            },
+            {
+              "id": "F7.1",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 15
+              },
+              "asserted": true
+            },
+            {
+              "id": "8",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 16
+              },
+              "asserted": true
+            },
+            {
+              "id": "F9",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 17
+              },
+              "asserted": true
+            },
+            {
+              "id": "F10",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 18
+              },
+              "asserted": true
+            },
+            {
+              "id": "11",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 19
+              },
+              "asserted": true
+            },
+            {
+              "id": "F13",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 20
+              },
+              "asserted": true
+            },
+            {
+              "id": "F14",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 21
+              },
+              "asserted": true
+            },
+            {
+              "id": "16",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 22
+              },
+              "asserted": true
+            }
+          ]
+        },
+        "endless": false
+      }
+    },
     "battery_chamber_cover_latch": {
       "name": "Battery-chamber cover latch",
       "location": "bottom",

@@ -316,6 +316,14 @@ impl Port {
     pub fn ready_high(&self) -> bool {
         self.0.lock().unwrap().state.phase.ready_high()
     }
+    /// The aperture-ring position the mounted lens presents.
+    pub fn aperture_ring(&self) -> u16 {
+        self.0.lock().unwrap().link.aperture_ring()
+    }
+    /// Move the physical ring; the body reads the new value over the link.
+    pub fn set_aperture_ring(&self, ring: u16) {
+        self.0.lock().unwrap().link.set_aperture_ring(ring);
+    }
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

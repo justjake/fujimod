@@ -285,6 +285,16 @@ impl Device for XMountLens {
     fn name(&self) -> &'static str {
         "exr2-x-mount-lens"
     }
+    fn lens_aperture_ring(
+        &self,
+    ) -> Option<&(dyn fujimod_emulator_devices::capability::LensApertureRing + 'static)> {
+        Some(self)
+    }
+    fn lens_aperture_ring_mut(
+        &mut self,
+    ) -> Option<&mut (dyn fujimod_emulator_devices::capability::LensApertureRing + 'static)> {
+        Some(self)
+    }
     fn read(&mut self, cx: &mut Cx<'_>, address: u64, size: u8) -> u64 {
         self.transport.read(cx, address, size)
     }
@@ -344,6 +354,23 @@ impl Device for XMountLens {
     }
     fn fingerprint(&self) -> Result<Value, String> {
         Ok(self.save())
+    }
+}
+
+impl fujimod_emulator_devices::capability::LensApertureRing for XMountLens {
+    fn aperture_ring(&self) -> Result<u16, String> {
+        // An empty mount has no ring to read; the catalog's default position
+        // remains selectable without a lens installed.
+        Ok(self
+            .port
+            .as_ref()
+            .map_or(0, x_mount_lens::Port::aperture_ring))
+    }
+    fn set_aperture_ring(&mut self, ring: u16) -> Result<(), String> {
+        if let Some(port) = &self.port {
+            port.set_aperture_ring(ring);
+        }
+        Ok(())
     }
 }
 #[cfg(test)]

@@ -201,6 +201,168 @@ fn format() -> fat::Options {
         read_only_files: Vec::new(),
     }
 }
+
+fn lens_session() -> Session {
+    use fujimod_emulator_devices::exr2::{gpio, irq};
+    use fujimod_emulator_devices::graph::Mapping;
+    use fujimod_emulator_devices::parts::pins::Pin;
+    use fujimod_emulator_exr2_serial::{serial_dma, x_mount_connector};
+    use fujimod_emulator_parts_lens::{x_mount_lens, x_mount_link};
+
+    let pad = |port, pin, mux| x_mount_connector::Pad {
+        pin: Pin { port, pin },
+        mux,
+    };
+    let mut levels = [0; 16];
+    levels[0] = 0x80;
+    let gpio = gpio::Gpio::new(
+        gpio::Options {
+            input_levels: levels,
+            output_levels: Vec::new(),
+            high_port_input_levels: None,
+        },
+        gpio::Wiring { irqs: Vec::new() },
+    )
+    .unwrap();
+    let inputs = irq::Inputs::default();
+    let lens = x_mount_connector::XMountLens::new(
+        serial_dma::Options {
+            serial_base: 0x5000,
+            dma_base: 0x4000,
+            routing_base: Some(0x8000),
+            channels: [2, 3],
+            transmit_request: 9,
+            receive_request: 8,
+            frame_ticks: 64,
+            irq_targets: vec![],
+            completion: Default::default(),
+            uart: None,
+        },
+        Some((
+            x_mount_link::Configuration {
+                peer_parameters: 0xb801,
+                parameters: 0xb801,
+                identification: (0..128).collect(),
+                status: 0x80,
+                aperture_ring: 0,
+                focus_ring: 0xffff,
+                detail_status: 0x14,
+                read_catalogs: vec![],
+                fixed_replies: vec![],
+                operation_families: vec![],
+                focus: None,
+            },
+            x_mount_lens::Timing {
+                startup_ticks: 100,
+                busy_ticks: None,
+                operation_ticks: None,
+            },
+        )),
+        x_mount_connector::Options {
+            supplies: [pad(2, 14, 0), pad(2, 15, 0)],
+            reset: Some(pad(2, 12, 0)),
+            ready: pad(0, 7, 1),
+            ready_line: 15,
+            clock: pad(13, 8, 1),
+            transmit: pad(13, 2, 1),
+            receive: pad(13, 5, 1),
+            contacts: vec![],
+        },
+        gpio.pads(),
+        vec![(0, inputs)],
+    )
+    .unwrap();
+    let mappings: Vec<Mapping> = lens
+        .windows()
+        .iter()
+        .map(|&(base, end)| Mapping {
+            base,
+            size: end - base,
+        })
+        .collect();
+    let mut bus = Bus::new(Mode::Strict);
+    let lens_id = bus.register_windows(mappings, Box::new(lens)).unwrap();
+    let graph: factory::Graph = serde_json::from_value(serde_json::json!({
+        "processors":[{"model":"cortex-r5f","registers":[],"released":true,"mprofile":null,"rprofile":{"cp14_identity":21930,"tcm":{"btcm":{"bytes":4096,"reset":1879048193},"atcm":{"bytes":8192,"reset":4294934529u32}}}}],
+        "ram":[{"base":0,"size":4096}],"dma_mappings":[{"address":0,"physical":0,"size":4096,"permissions":3}],
+        "mappings":[{"core":0,"address":0,"physical":0,"size":4096,"permissions":7}],
+        "peripherals":[],"decoders":[],"instructions_per_tick":[24,1]
+    }))
+    .unwrap();
+    let board = graph
+        .build(
+            factory::Options::new(RunEngine::Unicorn).with_translation_cache_size_bytes(1 << 20),
+            bus,
+            None,
+        )
+        .unwrap();
+    Session {
+        definition: serde_json::json!({
+            "devices": {"nodes": [{"name": "lens", "model": {"kind": "x-mount-lens"}}]},
+            "execution": {"mappings": [], "ram": [{"base": 0, "size": 0x1000}]}
+        }),
+        board,
+        controls: None,
+        contact_driver: None,
+        resources: Resources::default(),
+        nodes: BTreeMap::from([("lens".into(), lens_id)]),
+        contacts: BTreeMap::new(),
+        power_cycle: None,
+        window_action: None,
+        recording_frames: Default::default(),
+    }
+}
+
+#[test]
+fn moving_the_aperture_ring_control_sets_the_mounted_lens_ring() {
+    use fujimod_emulator_devices::capability::LensApertureRing;
+    use fujimod_emulator_devices::parts::switch_panel::{Case, Circuit, Control, Signal, Spec};
+    let mut session = lens_session();
+    let case = |position: &str, value| Case {
+        positions: vec![position.into()],
+        signals: vec![Signal::LensApertureRing {
+            node: "lens".into(),
+            value,
+        }],
+    };
+    session
+        .configure_controls(Spec {
+            controls: vec![Control {
+                id: "aperture_ring".into(),
+                label: "Aperture ring".into(),
+                kind: "ring".into(),
+                positions: vec!["A".into(), "2.8".into()],
+                initial: "A".into(),
+                unavailable: None,
+            }],
+            circuits: vec![Circuit {
+                controls: vec!["aperture_ring".into()],
+                cases: vec![case("A", 0), case("2.8", 7)],
+            }],
+        })
+        .unwrap();
+    let ring = |session: &Session| {
+        session
+            .board
+            .inspect_capability::<dyn LensApertureRing, _>(session.node("lens").unwrap(), |ring| {
+                ring.aperture_ring()
+            })
+            .unwrap()
+    };
+    assert_eq!(ring(&session), 0);
+    session.set_position("aperture_ring", "2.8").unwrap();
+    assert_eq!(ring(&session), 7);
+    let saved = session.checkpoint(None).unwrap();
+    session.set_position("aperture_ring", "A").unwrap();
+    assert_eq!(ring(&session), 0);
+    session.restore(&saved).unwrap();
+    assert_eq!(ring(&session), 7);
+    assert_eq!(
+        session.control_state().unwrap().positions["aperture_ring"],
+        "2.8"
+    );
+}
+
 #[test]
 fn card_observations_revision_retention_and_format_are_shared_session_operations() {
     let mut session = card_session();

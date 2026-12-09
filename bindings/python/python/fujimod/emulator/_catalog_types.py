@@ -1466,6 +1466,7 @@ type ConnectionSignal = (
     | ConnectionSignalVariant4
     | ConnectionSignalVariant5
     | ConnectionSignalVariant6
+    | ConnectionSignalVariant7
 )
 
 
@@ -1513,6 +1514,10 @@ class ConnectionSignalVariant6(TypedDict, total=False):
     kind: Required[Literal["serial_status"]]
     mask: Required[int]
     register: Required[int]
+
+
+class ConnectionSignalVariant7(TypedDict, total=False):
+    kind: Required[Literal["lens_aperture_ring"]]
 
 
 class ConstructionActivity(TypedDict, total=False):
@@ -4235,7 +4240,12 @@ class IdentityCheck(TypedDict, total=False):
 type ImageEncoding = Literal["raw", "method4"]
 
 
-type InputBinding = InputBindingVariant0 | InputBindingVariant1 | InputBindingVariant2
+type InputBinding = (
+    InputBindingVariant0
+    | InputBindingVariant1
+    | InputBindingVariant2
+    | InputBindingVariant3
+)
 
 
 class InputBindingVariant0(TypedDict, total=False):
@@ -4251,6 +4261,11 @@ class InputBindingVariant1(TypedDict, total=False):
 class InputBindingVariant2(TypedDict, total=False):
     kind: Required[Literal["scanner_row"]]
     row: Required[str]
+
+
+class InputBindingVariant3(TypedDict, total=False):
+    kind: Required[Literal["lens_aperture_ring"]]
+    value: Required[int]
 
 
 class InputReaders(TypedDict, total=False):

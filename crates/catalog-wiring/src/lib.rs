@@ -11,6 +11,7 @@
 use std::collections::BTreeMap;
 
 use fujimod_catalog::reference::{ConnectionSignal, ResolvedSelection};
+use fujimod_catalog_construction::ConstructionModel;
 use fujimod_catalog_controls::{
     AdcCondition, AdcEncoderCalibration, AdcInterval, ControlBehavior, ControlMotion,
     ElectricalInput, FirmwareControlIds, InputBinding, InputTarget, LocatedInput, PhysicalControl,
@@ -112,6 +113,12 @@ pub enum WireKind {
         register: u8,
         mask: u8,
         active_value: u32,
+    },
+    LensApertureRing {
+        /// Session node carrying the mounted lens.
+        node: String,
+        /// Ring position: 0 is A, then one per third stop from the widest aperture.
+        value: u16,
     },
     GpioQuadrature {
         connection_id: String,
@@ -278,6 +285,17 @@ fn binding_name(binding: &InputBinding) -> Option<&str> {
     match binding {
         InputBinding::DebugKey { name } | InputBinding::NativeInput { name } => Some(name),
         InputBinding::ScannerRow { row } => Some(row),
+        InputBinding::LensApertureRing { .. } => None,
+    }
+}
+
+/// The panel key a binding names.
+fn binding_key(binding: &InputBinding) -> String {
+    match binding {
+        InputBinding::LensApertureRing { value } => format!("lens-aperture-ring-{value}"),
+        binding => binding_name(binding)
+            .expect("firmware bindings have names")
+            .to_owned(),
     }
 }
 
@@ -409,10 +427,9 @@ fn declarations(
     // A scanner-row identity names a generated scanner row, not a firmware
     // key this resolution can locate; such positions are left out.
     positions.retain(|position| {
-        position
-            .key
-            .as_ref()
-            .is_none_or(|key| binding_name(key).is_some())
+        position.key.as_ref().is_none_or(|key| {
+            binding_name(key).is_some() || matches!(key, InputBinding::LensApertureRing { .. })
+        })
     });
     (actions, positions)
 }
@@ -438,10 +455,21 @@ impl Resolver<'_> {
         }
         let (actions, positions) = declarations(id, control.behavior.as_ref());
         let mut located: Vec<(String, &LocatedInput)> = Vec::new();
+        let mut direct: BTreeMap<String, Wire> = BTreeMap::new();
         let mut bind = |control_id: &str, binding: &Option<InputBinding>| -> Result<(), String> {
             let binding = binding
                 .as_ref()
                 .ok_or("Physical action has no located firmware binding")?;
+            if let InputBinding::LensApertureRing { value } = binding {
+                let key = binding_key(binding);
+                if direct
+                    .insert(key.clone(), self.lens_ring_wire(control, *value)?)
+                    .is_none()
+                {
+                    return Ok(());
+                }
+                return Err(format!("Lens aperture-ring position {key} is repeated"));
+            }
             let name =
                 binding_name(binding).ok_or("Physical action has no located firmware binding")?;
             if !located.iter().any(|(known, _)| known == name) {
@@ -477,13 +505,16 @@ impl Resolver<'_> {
             }
         }
         row.keys = located.into_iter().map(|(name, _)| name).collect();
+        for (key, wire) in direct {
+            row.input.insert(key.clone(), vec![wire]);
+            row.keys.push(key);
+        }
         row.actions = actions
             .into_iter()
             .map(|(action, group)| {
                 let keys = group
                     .iter()
-                    .filter_map(|(_, binding)| binding.as_ref().and_then(binding_name))
-                    .map(str::to_owned)
+                    .filter_map(|(_, binding)| binding.as_ref().map(binding_key))
                     .collect();
                 (action, keys)
             })
@@ -492,13 +523,7 @@ impl Resolver<'_> {
             .iter()
             .map(|position| LocatedPosition {
                 position: position.id.clone(),
-                keys: position
-                    .key
-                    .as_ref()
-                    .and_then(binding_name)
-                    .map(str::to_owned)
-                    .into_iter()
-                    .collect(),
+                keys: position.key.as_ref().map(binding_key).into_iter().collect(),
                 active: position.asserted,
             })
             .collect();
@@ -508,6 +533,59 @@ impl Resolver<'_> {
             }
         }
         Ok(row)
+    }
+
+    /// The direct aperture-ring signal a lens-ring position names.
+    fn lens_ring_wire(&self, control: &PhysicalControl, value: u16) -> Result<Wire, String> {
+        let mut connection = None;
+        for id in &control.connection_ids {
+            let signals = self.connection(id)?;
+            if signals
+                .iter()
+                .any(|signal| matches!(signal, ConnectionSignal::LensApertureRing))
+            {
+                if connection.replace(id).is_some() {
+                    return Err(format!(
+                        "Physical control {} has several lens ring connections",
+                        control.name
+                    ));
+                }
+            }
+        }
+        connection.ok_or_else(|| {
+            format!(
+                "Physical control {} has no lens aperture-ring connection",
+                control.name
+            )
+        })?;
+        Ok(Wire {
+            kind: WireKind::LensApertureRing {
+                node: self.lens_node()?,
+                value,
+            },
+            scanner_record: None,
+        })
+    }
+
+    /// The one construction node carrying a mounted lens.
+    fn lens_node(&self) -> Result<String, String> {
+        let nodes = self
+            .selection
+            .body
+            .hardware
+            .as_ref()
+            .and_then(|hardware| hardware.board.as_ref())
+            .and_then(|board| board.construction.as_ref())
+            .map(|construction| construction.nodes.as_slice())
+            .ok_or("Body has no device construction for its lens")?;
+        let mut lenses = nodes
+            .iter()
+            .filter(|node| matches!(&node.model, ConstructionModel::XMountLens { .. }))
+            .map(|node| node.name.clone());
+        match (lenses.next(), lenses.next()) {
+            (Some(node), None) => Ok(node),
+            _ => Err("Body has no unique X-mount lens node".into()),
+        }
     }
 
     /// The one located input a binding names for a control, preferring
@@ -545,6 +623,9 @@ impl Resolver<'_> {
                     )),
                     _ => Err(format!("Firmware scanner row {row} is repeated")),
                 };
+            }
+            InputBinding::LensApertureRing { .. } => {
+                return Err("A lens aperture-ring position has no firmware input".into());
             }
         };
         let event = event.ok_or_else(|| format!("Firmware has no input named {name}"))?;
@@ -1307,6 +1388,39 @@ pub fn dial_step(selection: &ResolvedSelection, name: &str) -> Result<Option<Dia
 #[cfg(test)]
 mod tests {
     use fujimod_catalog::reference::ReferenceCatalog;
+
+    #[test]
+    fn xe2_aperture_rings_resolve_to_their_lens_nodes() {
+        let catalog = ReferenceCatalog::bundled().unwrap();
+        for firmware in ["xe2-411", "xe2s-111"] {
+            let selection = catalog.resolve_firmware(firmware).unwrap();
+            let located = super::locate(&selection).unwrap();
+            let ring = located
+                .controls
+                .iter()
+                .find(|control| control.id == "aperture_ring")
+                .unwrap();
+            assert_eq!(ring.kind, "ring", "{firmware}");
+            assert_eq!(ring.unavailable, None, "{firmware}");
+            assert_eq!(ring.positions.len(), 23, "{firmware}");
+            assert_eq!(ring.positions[0].position, "A", "{firmware}");
+            assert_eq!(ring.positions[22].position, "16", "{firmware}");
+            let mut values: Vec<u16> = ring
+                .input
+                .values()
+                .flatten()
+                .map(|wire| match &wire.kind {
+                    super::WireKind::LensApertureRing { node, value } => {
+                        assert_eq!(node, "lens", "{firmware}");
+                        *value
+                    }
+                    other => panic!("{firmware}: {other:?}"),
+                })
+                .collect();
+            values.sort_unstable();
+            assert_eq!(values, (0..=22).collect::<Vec<_>>(), "{firmware}");
+        }
+    }
 
     #[test]
     fn xt3_command_dial_steps_resolve_to_their_countdown_channels() {
