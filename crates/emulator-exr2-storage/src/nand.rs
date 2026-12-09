@@ -398,7 +398,8 @@ impl NandController {
             0x800001 | 0x802001 | 0x802041 if setup == 0x300000 && column == 0x200 => {
                 self.read_job(cx, offset, 512, true, None, false)
             }
-            0x800033 | 0x802033 | 0x8020f3
+            // 0xc3 is the verify read of 0xf3; without the DMA bits 0x300 both are PIO.
+            0x800033 | 0x802033 | 0x8020f3 | 0x8020c3
                 if matches!(setup, 0x300000 | 0x300001) && column == 0 =>
             {
                 self.read_job(cx, offset, 512, false, None, false)
