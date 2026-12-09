@@ -403,7 +403,7 @@ impl NandController {
             // 0xc3 is the verify read of 0xf3; without the DMA bits 0x300 both are PIO.
             0x800033 | 0x802033 | 0x8020f3 | 0x8020c3
                 if matches!(setup, 0x300000 | 0x300001)
-                    && column % SECTOR_COLUMN == 0
+                    && column.is_multiple_of(SECTOR_COLUMN)
                     && column < 4 * SECTOR_COLUMN =>
             {
                 // A sector's column counts 512 data and 16 spare bytes.
