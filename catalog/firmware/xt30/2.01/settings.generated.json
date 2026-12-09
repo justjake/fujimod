@@ -1234,6 +1234,15 @@
           30
         ]
       }
+    },
+    "auto_power_off": {
+      "store": "main",
+      "offset": 711,
+      "values": {
+        "off": [
+          5
+        ]
+      }
     }
   },
   "sections": []
