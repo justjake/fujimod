@@ -7,10 +7,11 @@
 //! | Offset | Use |
 //! |---|---|
 //! | +0x00 | bit 0 written 0 to stop; reads nonzero once idle (the stop polls it) |
-//! | +0x04 | bit 0 starts a run |
+//! | +0x04 | bit 0 starts a run; it reads 1 until the run finishes |
 //! | +0x08 | mode: bits 2..0 (< 5), flags 4, 8, 12, 16 |
 //! | +0x0c..+0x5fc | configuration words, read back by the driver |
-//! | +0x600..+0x608 | results |
+//! | +0x600..+0x608 | results; +0x600 bits 4..0 count the faces |
+//! | +0x610..+0x6cc | face list: 16 entries of three words |
 //! | +0x6e0, +0x6e4 | configuration words |
 //! | +0x700 | channel flags, bits 0, 4, 8, 16, 20, 24 |
 //! | +0x704 | channel fields, read with +0x700 |
@@ -26,12 +27,22 @@
 //! handler on interrupt line 123. The handler reads +0x730, writes it back
 //! to +0x734 and posts the finished run to the face task.
 //!
+//! The X-S10 3.11 driver also starts runs in mode 4 and polls +0x734 bit 0
+//! for their finish while the interrupt stays enabled and its handler still
+//! clears +0x734; a mode 4 run therefore finishes without raising the line,
+//! or the handler would consume the finish the poll waits for. The driver
+//! sets +0x04 bit 0 for each run without writing it clear in between, so the
+//! start bit clears itself when a run finishes. Between runs it writes
+//! +0x708 with no bits and polls +0x700 until all six channel flags read 1
+//! without arming the channels, so a finished run sets the six flags.
+//!
 //! Modeled: configuration words read back their last write; arming sets
-//! the six channel flags at once; a mode 0 run finishes `run_ticks` after
-//! its start and raises the line until +0x734 bit 0 is cleared. The image
-//! is not read and no face is detected: the result words read zero. The
-//! run time and the arming latency are not measured. Runs in other modes
-//! (the driver also starts mode 4 and polls +0x734) are refused.
+//! the six channel flags at once; a mode 0 or mode 4 run finishes
+//! `run_ticks` after its start, clears the start bit and sets the six
+//! channel flags; a mode 0 run
+//! raises the line until +0x734 bit 0 is cleared. The image is not read and no face is
+//! detected: the result words read zero. The run time and the arming
+//! latency are not measured. Runs in modes 1 to 3 are refused.
 use fujimod_emulator_devices::{Cx, Device};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -53,8 +64,11 @@ const CHANNELS: u32 = 0x0111_0111;
 const MODE_BITS: u32 = 0x1_1117;
 /// Configuration words that read back their last write.
 const CONFIGURATION: &[(u64, u64)] = &[(0x0c, 0x10), (0x14, 0x600), (0x6e0, 0x6e8), (0x710, 0x720)];
-/// Result words; no face is detected, so they read zero.
+/// Result words and the face list; no face is detected, so they read zero.
 const RESULTS: &[u64] = &[0x600, 0x604, 0x608];
+/// The face list the X-S10 3.11 driver reads after a run: 16 entries of
+/// three words.
+const FACES: (u64, u64) = (0x610, 0x6d0);
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -75,6 +89,11 @@ pub struct FaceDetector {
     irq: u32,
     ticks: u64,
     state: State,
+}
+
+/// Whether a run in `mode` is modeled: modes 0 and 4.
+fn runs_in(mode: u32) -> bool {
+    matches!(mode & 7, 0 | 4)
 }
 
 fn configuration(offset: u64) -> bool {
@@ -111,7 +130,7 @@ impl FaceDetector {
             .any(|(o, v)| !configuration(*o) || *v == 0)
             || state.mode & !MODE_BITS != 0
             || state.channels & !CHANNELS != 0
-            || state.due.is_some() && (state.finished || state.mode & 7 != 0)
+            || state.due.is_some() && (state.finished || !runs_in(state.mode))
         {
             return Err("Invalid XP4 face detector checkpoint".into());
         }
@@ -141,7 +160,7 @@ impl Device for FaceDetector {
             CHANNEL_FIELDS => 0,
             FINISHED | FINISHED_CLEAR => u32::from(self.state.finished),
             ARM => u32::from(self.state.armed),
-            o if RESULTS.contains(&o) => 0,
+            o if RESULTS.contains(&o) || (FACES.0..FACES.1).contains(&o) => 0,
             o if configuration(o) => self.state.words.get(&o).copied().unwrap_or(0),
             _ => {
                 cx.unmodeled();
@@ -166,7 +185,7 @@ impl Device for FaceDetector {
             START if value <= 1 => {
                 let start = value == 1;
                 if start && !self.state.start {
-                    if self.state.mode & 7 != 0 {
+                    if !runs_in(self.state.mode) {
                         return cx.fail(format!(
                             "XP4 face detector run in mode {} is not modeled",
                             self.state.mode & 7
@@ -213,8 +232,12 @@ impl Device for FaceDetector {
         }
         self.state.due = None;
         self.state.runs += 1;
+        self.state.start = false;
+        self.state.channels = CHANNELS;
         self.state.finished = true;
-        cx.set_irq(self.irq, true);
+        if self.state.mode & 7 == 0 {
+            cx.set_irq(self.irq, true);
+        }
     }
     fn next_deadline(&self, _now: u64) -> Option<u64> {
         self.state.due
@@ -273,7 +296,7 @@ mod tests {
         assert_eq!(read(&mut d, &mut h, BASE + FINISHED), 1);
         assert_eq!(read(&mut d, &mut h, BASE + FINISHED_CLEAR), 1);
         assert_eq!(read(&mut d, &mut h, BASE + CONTROL), 1);
-        for o in RESULTS {
+        for o in RESULTS.iter().copied().chain((FACES.0..FACES.1).step_by(4)) {
             assert_eq!(read(&mut d, &mut h, BASE + o), 0);
         }
         let saved = d.save();
@@ -284,6 +307,39 @@ mod tests {
         other.restore(&saved).unwrap();
         assert_eq!(read(&mut other, &mut h, BASE + FINISHED), 1);
         assert_eq!(read(&mut other, &mut h, BASE + 0x330), 0x1234);
+    }
+
+    /// The X-S10 3.11 driver sets the start bit for each run without
+    /// writing it clear and polls +0x734 for the finish, in mode 0 and 4.
+    #[test]
+    fn repeated_starts_run_again_once_the_last_run_finished() {
+        let mut d = FaceDetector::new(BASE, 123, 10).unwrap();
+        let mut h = TestHost::new();
+        for (run, mode) in [0u32, 4, 4, 0].into_iter().enumerate() {
+            write(&mut d, &mut h, BASE + MODE, mode);
+            write(&mut d, &mut h, BASE + START, 1);
+            assert_eq!(read(&mut d, &mut h, BASE + START), 1, "run {run}");
+            assert_eq!(read(&mut d, &mut h, BASE + FINISHED_CLEAR), 0);
+            let due = d.next_deadline(0).expect("run started");
+            advance(&mut d, &mut h, due);
+            let line = h.levels.get(&(0, 123)).copied().unwrap_or(false);
+            assert_eq!(line, mode == 0, "run {run} interrupt");
+            assert_eq!(read(&mut d, &mut h, BASE + FINISHED_CLEAR), 1);
+            assert_eq!(read(&mut d, &mut h, BASE + START), 0);
+            assert_eq!(
+                read(&mut d, &mut h, BASE + CHANNEL_FLAGS),
+                u64::from(CHANNELS)
+            );
+            write(&mut d, &mut h, BASE + CHANNEL_CLEAR, 0);
+            assert_eq!(
+                read(&mut d, &mut h, BASE + CHANNEL_FLAGS),
+                u64::from(CHANNELS)
+            );
+            write(&mut d, &mut h, BASE + CHANNEL_CLEAR, CHANNELS);
+            write(&mut d, &mut h, BASE + FINISHED_CLEAR, 1);
+            assert_eq!(read(&mut d, &mut h, BASE + FINISHED_CLEAR), 0);
+        }
+        assert_eq!(d.state.runs, 4);
     }
 
     #[test]
@@ -304,10 +360,12 @@ mod tests {
         let mut h = TestHost::new();
         assert!(refused(&mut d, &mut h, 0x10, None));
         assert!(refused(&mut d, &mut h, 0x600, Some(1)));
+        assert!(refused(&mut d, &mut h, 0x610, Some(1)));
+        assert!(refused(&mut d, &mut h, 0x6d0, None));
         assert!(refused(&mut d, &mut h, 0x800, Some(1)));
         assert!(refused(&mut d, &mut h, CONTROL, Some(1)));
         assert!(refused(&mut d, &mut h, MODE, Some(5)));
-        write(&mut d, &mut h, BASE + MODE, 4);
+        write(&mut d, &mut h, BASE + MODE, 2);
         assert!(refused(&mut d, &mut h, START, Some(1)));
         assert!(
             d.restore(
