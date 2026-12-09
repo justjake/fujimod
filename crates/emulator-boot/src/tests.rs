@@ -1390,6 +1390,19 @@ fn exr2_construction_connects_the_x100t_leaf_shutter_sensor() {
 }
 
 #[test]
+fn exr2_x_trans_bodies_declare_the_avc_codec() {
+    let x70 = prepare("x70-110-rec", &[]).unwrap();
+    for firmware in ["xe2-411", "xe2s-111"] {
+        let run = prepare(firmware, &[]).unwrap();
+        assert_eq!(
+            model(&run, "avc_codec"),
+            model(&x70, "avc_codec"),
+            "{firmware}"
+        );
+    }
+}
+
+#[test]
 fn exr2_construction_declares_the_xe2s_still_chain() {
     let prepared = prepare("xe2s-111", &[]).unwrap();
     let readback = &model(&prepared, "peripheral_13_image_input")["memory_outputs"];
