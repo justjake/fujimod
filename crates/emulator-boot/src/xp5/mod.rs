@@ -18,7 +18,7 @@ mod rom_start;
 mod run;
 
 pub use handover_cache::HandoverCache;
-pub use run::{Run, RunHost, run_boot};
+pub use run::{Run, RunHost, UsbClient, UsbReply, UsbRequest, run_boot};
 
 use fujimod_catalog_configuration::{RunEngine, RunStart};
 use fujimod_catalog_resolution::ResolvedConfiguration;
