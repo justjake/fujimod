@@ -17,6 +17,7 @@
 #include <atomic>
 #include <optional>
 #include <bit>
+#include <chrono>
 #include <utility>
 #include <ctime>
 #if defined(_WIN32)
@@ -451,9 +452,10 @@ std::uint64_t CP15Impl::WriteACTLR(void* user_arg, std::uint32_t val, std::uint3
 }
 
 std::uint64_t CP15Impl::ReadPhysicalCount(void*, std::uint32_t, std::uint32_t) {
-    timespec now{};
-    clock_gettime(CLOCK_MONOTONIC, &now);
-    const auto ns = static_cast<std::uint64_t>(now.tv_sec) * 1000000000u + static_cast<std::uint64_t>(now.tv_nsec);
+    const auto ns = static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now().time_since_epoch())
+            .count());
     return ns / GenericTimerNs;
 }
 
