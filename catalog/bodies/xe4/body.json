@@ -387,7 +387,37 @@
       "temperature_input": {
         "basis": "Declared virtual ambient temperature of 25 C used by the Discovery run; physical temperature is not measured.",
         "millicelsius": 25000
+      },
+      "gpio_interrupts": {
+        "basis": "Declared from the X-T4 2.12 connector: the X-E4 stock firmware is not known to register pad 15.1, so the X-T4's lens-ready ready-high interrupt is declared here. GIC 166 is asserted while the ready pad is high; the mount declares GIC 182 for the ready-low route. The X-E4 pads and GIC lines are not measured; the only X-E4 evidence is a stock boot with the X-T4 connector wiring injected, where the connector powers, reads one identification record and serves lens traffic with both routes.",
+        "routes": [
+          {
+            "port": 15,
+            "pin": 1,
+            "line": 166,
+            "active_high": true
+          }
+        ]
       }
+    },
+    "xp4_lens_mount": {
+      "controller_id": "spi0",
+      "detect_connection_id": "xe4-lens-detect",
+      "sense_connection_ids": [
+        "xe4-lens-sense-0",
+        "xe4-lens-sense-1",
+        "xe4-lens-sense-2",
+        "xe4-lens-sense-3"
+      ],
+      "supply_connection_ids": [
+        "xe4-lens-supply-0",
+        "xe4-lens-supply-1"
+      ],
+      "ready_connection_id": "xe4-lens-ready",
+      "lens_part_id": "xf16-80-lens",
+      "mounted": true,
+      "miso_high": true,
+      "supply_data_only": true
     }
   },
   "storage_slots": [
@@ -571,9 +601,135 @@
       "evidence": {
         "kind": "stand-in"
       }
+    },
+    {
+      "id": "xe4-lens-detect",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 11,
+          "active_level": false
+        }
+      ],
+      "evidence": {
+        "kind": "stand-in"
+      }
+    },
+    {
+      "id": "xe4-lens-supply-0",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 1,
+          "pin": 12,
+          "active_level": true
+        }
+      ],
+      "evidence": {
+        "kind": "stand-in"
+      }
+    },
+    {
+      "id": "xe4-lens-supply-1",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 1,
+          "pin": 13,
+          "active_level": true
+        }
+      ],
+      "evidence": {
+        "kind": "stand-in"
+      }
+    },
+    {
+      "id": "xe4-lens-sense-0",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 11,
+          "pin": 0,
+          "active_level": true
+        }
+      ],
+      "evidence": {
+        "kind": "stand-in"
+      }
+    },
+    {
+      "id": "xe4-lens-sense-1",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 11,
+          "pin": 1,
+          "active_level": false
+        }
+      ],
+      "evidence": {
+        "kind": "stand-in"
+      }
+    },
+    {
+      "id": "xe4-lens-sense-2",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 11,
+          "pin": 2,
+          "active_level": true
+        }
+      ],
+      "evidence": {
+        "kind": "stand-in"
+      }
+    },
+    {
+      "id": "xe4-lens-sense-3",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 15,
+          "pin": 0,
+          "active_level": true
+        }
+      ],
+      "evidence": {
+        "kind": "stand-in"
+      }
+    },
+    {
+      "id": "xe4-lens-ready",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 15,
+          "pin": 1,
+          "active_level": false
+        },
+        {
+          "kind": "interrupt",
+          "controller_id": "gic-distributor",
+          "line": 182
+        }
+      ],
+      "evidence": {
+        "kind": "stand-in"
+      }
     }
   ],
   "parts": [
-    "xt3-image-sensor"
+    "xt3-image-sensor",
+    "xf16-80-lens"
   ]
 }
