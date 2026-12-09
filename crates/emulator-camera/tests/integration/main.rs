@@ -5,4 +5,5 @@ mod exr2_stock_rec;
 mod support;
 mod x70_image;
 mod x70_options;
+mod xe2s_loader_panel;
 mod xm1_rec;

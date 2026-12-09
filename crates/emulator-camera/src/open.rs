@@ -1066,6 +1066,14 @@ pub(crate) fn construct(
     }
     if let Start::Loader(image) = request.start.clone() {
         place_loader_image(&mut camera.session, image)?;
+        // A loader start returns before REC, so install the same catalog panel
+        // a booted camera gets there.
+        connect_controls(
+            &mut camera.session,
+            &resolved,
+            camera.ticks_per_second,
+            Stage::BootRom,
+        )?;
     }
     let holds = BootHolds {
         resolved: resolved.clone(),
@@ -1244,14 +1252,24 @@ fn finish_boot(
                 .set_position(&control, &position)
                 .map_err(|error| OpenError::at(Stage::Rec, error))?;
         }
-        // The boot panel was compiled before the firmware's calibration existed;
-        // connect again so presses answer the loaded firmware.
-        session.controls = None;
-        session.contact_driver = None;
     }
+    // A panel compiled before the firmware's calibration existed is replaced
+    // so presses answer the loaded firmware.
+    session.controls = None;
+    session.contact_driver = None;
+    connect_controls(session, resolved, ticks_per_second, Stage::Rec)
+}
+
+/// Build and install the catalog's physical-controls panel for this session.
+fn connect_controls(
+    session: &mut Session,
+    resolved: &ResolvedConfiguration,
+    ticks_per_second: u64,
+    stage: Stage,
+) -> Result<(), OpenError> {
     fujimod_emulator_controls::connect(session, &resolved.reference, ticks_per_second)
         .map(|_| ())
-        .map_err(|error| OpenError::at(Stage::Rec, error))
+        .map_err(|error| OpenError::at(stage, error))
 }
 
 /// The boot combination a name selects from the body's controls document.
