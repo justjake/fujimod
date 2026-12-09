@@ -1913,8 +1913,14 @@ mod tests {
         }))
         .unwrap();
         let assets = BTreeMap::from([("flash".to_string(), vec![0xff; 0x1000])]);
-        let mut built = build(graph_at(0x200), spec, &assets, Mode::Strict, RunEngine::Unicorn)
-            .unwrap();
+        let mut built = build(
+            graph_at(0x200),
+            spec,
+            &assets,
+            Mode::Strict,
+            RunEngine::Unicorn,
+        )
+        .unwrap();
         // Write the PL330 request and DMAGO registers, then spin without accessing Channel 2.
         // Each store loads the two literals and branches over them.
         let stores = [
@@ -1926,7 +1932,14 @@ mod tests {
         let stub: Vec<_> = stores
             .into_iter()
             .flat_map(|(address, value)| {
-                [0xe59f_0008, 0xe59f_1008, 0xe580_1000, 0xea00_0001, address, value]
+                [
+                    0xe59f_0008,
+                    0xe59f_1008,
+                    0xe580_1000,
+                    0xea00_0001,
+                    address,
+                    value,
+                ]
             })
             .chain([0xeaff_fffe])
             .flat_map(u32::to_le_bytes)
@@ -1934,7 +1947,8 @@ mod tests {
         let program = crate::capture::tests::program(2);
         built.board.write_physical(0x100, &program).unwrap();
         built.board.write_physical(0x200, &stub).unwrap();
-        built.board
+        built
+            .board
             .write_physical(0x1000, &[1, 2, 3, 4, 5, 6, 7, 8])
             .unwrap();
 
