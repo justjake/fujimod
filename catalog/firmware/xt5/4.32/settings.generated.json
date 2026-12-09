@@ -1,0 +1,50 @@
+{
+  "$schema": "https://fujimod.com/schemas/settings.generated.schema.json",
+  "schema": 1,
+  "id": "xt5-432-settings",
+  "firmware_id": "xt5-432",
+  "source": {
+    "flash_offset": 3145728,
+    "address": 17829888,
+    "size": 11743456,
+    "sha256": "5b2efc49ac1920e852a83320e38954388913887a0d07cdb921ee6d471baf3a2f"
+  },
+  "configuration": {
+    "flash_offset": 786432,
+    "bytes": 814080,
+    "sha256": "5ee63de96d2002bc670b3148c8176879371bfca83605134f993589a40332bd31",
+    "basis": "At startup the stock configuration initializer zero-fills the configuration store when its stored signature is invalid and, when the firmware image enables it, copies these installed flash bytes to store offset 0.",
+    "saved": {
+      "flash_offset": 114819072,
+      "reads": [
+        {
+          "offset": 0,
+          "bytes": 2097152
+        },
+        {
+          "offset": 7602176,
+          "bytes": 196544
+        }
+      ],
+      "basis": "Before its signature check the stock initializer reads the saved copy through 0x14968ac (store offset 0) and 0x1496658, from first block 0x36c (17-bit blocks, image word 0x1ab2b78); it keeps the copy when keys 0x202/0x203 hold 0xaa55."
+    }
+  },
+  "defaults": null,
+  "fields": [],
+  "profile": null,
+  "settings": {
+    "debug": {
+      "store": "configuration",
+      "offset": 247,
+      "values": {
+        "off": [
+          0
+        ],
+        "on": [
+          1
+        ]
+      }
+    }
+  },
+  "sections": []
+}
