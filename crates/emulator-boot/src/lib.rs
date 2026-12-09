@@ -1028,7 +1028,22 @@ pub enum BootRomUse {
 pub fn boot_rom_use(resolved: &ResolvedConfiguration) -> Result<BootRomUse, String> {
     Ok(match startup_path(resolved)? {
         StartupPath::Exr2 => BootRomUse::Required,
-        StartupPath::Application => BootRomUse::Unused,
+        StartupPath::Application => {
+            if resolved.reference.soc.id == "xp4"
+                && fujimod_catalog::reference::ReferenceCatalog::bundled()
+                    .ok()
+                    .and_then(|catalog| {
+                        catalog
+                            .rom_start(&resolved.configuration.firmware_id)
+                            .cloned()
+                    })
+                    .is_some()
+            {
+                BootRomUse::Optional
+            } else {
+                BootRomUse::Unused
+            }
+        }
         StartupPath::Xp5 => xp5::boot_rom_use(&resolved.configuration.firmware_id, resolved.start),
     })
 }
@@ -1181,6 +1196,7 @@ pub fn open_request(
             }
             StartupInputs::Application(application::Startup {
                 update: request.update,
+                boot_rom: request.boot_rom,
                 plan: request.application_plan,
                 discovery: request.discovery,
                 quantum: None,

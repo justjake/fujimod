@@ -22,6 +22,8 @@ use std::{
 /// A checked emulation plan and explicit update file.
 pub struct Startup {
     pub update: crate::FirmwareFile,
+    /// Optional XP4 boot ROM for booting a flash-loader SD card (`ffinit.bin` / `ffboot.bin`) from ROM reset.
+    pub boot_rom: Option<crate::FirmwareFile>,
     /// A caller's startup plan in place of the firmware's catalog application
     /// startup.
     pub plan: Option<PathBuf>,
@@ -637,6 +639,7 @@ pub fn open(resolved: &ResolvedConfiguration, startup: Startup) -> Result<Starte
         }
         None => catalog_start(resolved, &update)?,
     };
+    let mut card_profile_header: Option<Vec<u8>> = None;
     let camera_settings = if startup.camera_settings.is_empty() {
         Value::Null
     } else {
@@ -665,13 +668,18 @@ pub fn open(resolved: &ResolvedConfiguration, startup: Startup) -> Result<Starte
                 .iter_mut()
                 .find(|(base, _)| *base == address)
                 .ok_or("camera settings need the loader handoff image")?;
-            crate::journal_settings::place_catalog_profile(
+            let result = crate::journal_settings::place_catalog_profile(
                 resolved,
                 nor,
                 handoff,
                 offset,
                 &startup.camera_settings,
-            )?
+            )?;
+            let start = offset as usize;
+            if let Some(slice) = handoff.get(start..start + 16) {
+                card_profile_header = Some(slice.to_vec());
+            }
+            result
         } else {
             crate::journal_settings::place(resolved, nor, &startup.camera_settings)?
         }
@@ -704,12 +712,60 @@ pub fn open(resolved: &ResolvedConfiguration, startup: Startup) -> Result<Starte
         Mode::Strict
     };
     let body = &resolved.reference;
+    let rom_boot = match startup.boot_rom {
+        Some(file) => {
+            if body.soc.id != "xp4" {
+                return Err(format!(
+                    "boot ROM startup is not supported for {} application profiles",
+                    body.soc.id
+                ));
+            }
+            let catalog = fujimod_catalog::reference::ReferenceCatalog::bundled()
+                .map_err(|error| format!("bundled catalog: {error}"))?;
+            let facts = catalog
+                .rom_start(&resolved.configuration.firmware_id)
+                .ok_or_else(|| {
+                    format!(
+                        "{} declares no ROM start facts",
+                        resolved.configuration.firmware_id
+                    )
+                })?
+                .clone();
+            let rom = file.read(crate::firmware_file::MAX_BYTES)?;
+            let rom_region = body
+                .soc
+                .memory_regions
+                .iter()
+                .find(|r| r.kind == fujimod_catalog::reference::MemoryKind::Rom)
+                .ok_or("XP4 SoC declares no ROM memory region")?;
+            let rom_size = match rom_region.size {
+                fujimod_catalog::reference::RegionSize::Bytes { bytes } => bytes as usize,
+                _ => return Err("XP4 ROM region has non-fixed size".into()),
+            };
+            if rom.len() != rom_size {
+                return Err(format!(
+                    "boot ROM is {} bytes, expected {rom_size}",
+                    rom.len()
+                ));
+            }
+            if format!("{:x}", Sha256::digest(&rom)) != facts.boot_rom.sha256 {
+                return Err("boot ROM SHA-256 differs from the firmware's rom-start facts".into());
+            }
+            let rom_base = rom_region.base;
+            Some((rom_base, rom, facts))
+        }
+        None => None,
+    };
     let mut board = match (body.soc.id.as_str(), document.board) {
         ("xp4", Plan::Xp4 { registers, labels }) => {
             fujimod_emulator::board::factory::validate_engine(
                 engine,
                 [fujimod_emulator_cpu::Model::CortexA7],
             )?;
+            let registers = match &rom_boot {
+                Some((rom_base, _, _)) => vec![vec![(Register::Pc, *rom_base)]; body.soc.processors.len()],
+                None => registers,
+            };
             let files = files.into_iter().collect::<Vec<_>>();
             let (card_files, media) = match &card_image {
                 Some(image) => (
@@ -733,6 +789,8 @@ pub fn open(resolved: &ResolvedConfiguration, startup: Startup) -> Result<Starte
                     card_files,
                     media,
                     second_card: startup.second_card.as_ref(),
+                    rom_start: rom_boot.as_ref().map(|(_, _, facts)| facts),
+                    card_profile_header: card_profile_header.as_deref(),
                     mode,
                     engine,
                     quantum,
@@ -826,6 +884,12 @@ pub fn open(resolved: &ResolvedConfiguration, startup: Startup) -> Result<Starte
         }
         _ => return Err("application startup plan does not match the selected processor".into()),
     };
+    if let Some((rom_base, rom, _)) = rom_boot {
+        match &board {
+            Board::Shared(session) => session.board.write_physical(rom_base, &rom)?,
+        }
+        images.clear();
+    }
     for (address, data) in images {
         match &board {
             Board::Shared(session) => session.board.write_memory(0, address, &data)?,
@@ -863,6 +927,8 @@ struct Xp4Inputs<'a> {
     card_files: Vec<(String, Vec<u8>)>,
     media: Vec<(usize, fujimod_emulator_devices::parts::sd_card::Card)>,
     second_card: Option<&'a crate::media::CardInsert>,
+    rom_start: Option<&'a fujimod_catalog::rom_start::FirmwareRomStart>,
+    card_profile_header: Option<&'a [u8]>,
     mode: Mode,
     engine: RunEngine,
     quantum: usize,
@@ -886,6 +952,9 @@ fn xp4_session(resolved: &ResolvedConfiguration, inputs: Xp4Inputs<'_>) -> Resul
         })
         .collect();
     let mut definition = xp4::catalog::definition(resolved, inputs.registers, inputs.labels)?;
+    if let Some(rom_start) = inputs.rom_start {
+        apply_xp4_rom_boot(&mut definition, resolved, rom_start, inputs.card_profile_header)?;
+    }
     if let Some(card) = inputs.second_card {
         second_slot(&mut definition, &resolved.reference.body.id, card)?;
     }
@@ -895,7 +964,7 @@ fn xp4_session(resolved: &ResolvedConfiguration, inputs: Xp4Inputs<'_>) -> Resul
         numerator: rate.0,
         denominator: rate.1,
     };
-    let execution = crate::graph::assemble_with_starts(
+    let mut execution = crate::graph::assemble_with_starts(
         &resolved.reference,
         resolved.dram_address_space_limit_bytes()?,
         rate,
@@ -903,6 +972,64 @@ fn xp4_session(resolved: &ResolvedConfiguration, inputs: Xp4Inputs<'_>) -> Resul
         resolved.configuration.cpu_backend(),
         &starts,
     )?;
+    if inputs.rom_start.is_some() {
+        let soc = &resolved.reference.soc;
+        let rom_region = soc
+            .memory_regions
+            .iter()
+            .find(|r| r.kind == fujimod_catalog::reference::MemoryKind::Rom)
+            .ok_or("XP4 SoC declares no ROM memory region")?;
+        let sram_region = soc
+            .memory_regions
+            .iter()
+            .find(|r| r.kind == fujimod_catalog::reference::MemoryKind::Sram)
+            .ok_or("XP4 SoC declares no SRAM memory region")?;
+        let rom_size = match rom_region.size {
+            fujimod_catalog::reference::RegionSize::Bytes { bytes } => bytes as usize,
+            _ => return Err("XP4 ROM region has non-fixed size".into()),
+        };
+        let sram_size = match sram_region.size {
+            fujimod_catalog::reference::RegionSize::Bytes { bytes } => bytes as usize,
+            _ => return Err("XP4 SRAM region has non-fixed size".into()),
+        };
+        let overlaps_rom_or_sram = |base: u64, size: usize| {
+            let end = base.saturating_add(size as u64);
+            (base < rom_region.base + rom_size as u64 && end > rom_region.base)
+                || (base < sram_region.base + sram_size as u64 && end > sram_region.base)
+        };
+        execution.ram.retain(|r| !overlaps_rom_or_sram(r.base, r.size));
+        execution.ram.push(fujimod_emulator::board::factory::Ram {
+            base: rom_region.base,
+            size: rom_size,
+        });
+        execution.ram.push(fujimod_emulator::board::factory::Ram {
+            base: sram_region.base,
+            size: sram_size,
+        });
+        execution
+            .mappings
+            .retain(|m| !overlaps_rom_or_sram(m.address, m.size));
+        for core in 0..execution.processors.len() {
+            execution
+                .mappings
+                .push(fujimod_emulator::board::factory::MemoryMap {
+                    core,
+                    address: rom_region.base,
+                    physical: rom_region.base,
+                    size: rom_size,
+                    permissions: 5,
+                });
+            execution
+                .mappings
+                .push(fujimod_emulator::board::factory::MemoryMap {
+                    core,
+                    address: sram_region.base,
+                    physical: sram_region.base,
+                    size: sram_size,
+                    permissions: 7,
+                });
+        }
+    }
     let record = json!({
         "configuration_id": resolved.configuration.id,
         "firmware_id": resolved.configuration.firmware_id,
@@ -926,6 +1053,142 @@ fn xp4_session(resolved: &ResolvedConfiguration, inputs: Xp4Inputs<'_>) -> Resul
         xp4::shared::DeviceSpace::Declared,
     )
     .map(|(session, _)| session)
+}
+
+/// Configure an XP4 board definition for ROM reset start (`ffinit.bin` / `ffboot.bin`),
+/// mirroring `tools/emulator/prepare/armv7a.py::xp4_rom_boot_options` and
+/// `tools/emulator/prepare/xp4_serial_flash.py::mapped_read_gate`.
+fn apply_xp4_rom_boot(
+    definition: &mut Value,
+    resolved: &ResolvedConfiguration,
+    facts: &fujimod_catalog::rom_start::FirmwareRomStart,
+    card_profile_header: Option<&[u8]>,
+) -> Result<(), String> {
+    let soc = &resolved.reference.soc;
+    let rom_region = soc
+        .memory_regions
+        .iter()
+        .find(|r| r.kind == fujimod_catalog::reference::MemoryKind::Rom)
+        .ok_or("XP4 SoC declares no ROM memory region")?;
+    let sram_region = soc
+        .memory_regions
+        .iter()
+        .find(|r| r.kind == fujimod_catalog::reference::MemoryKind::Sram)
+        .ok_or("XP4 SoC declares no SRAM memory region")?;
+    let rom_size = match rom_region.size {
+        fujimod_catalog::reference::RegionSize::Bytes { bytes } => bytes,
+        _ => return Err("XP4 ROM region has non-fixed size".into()),
+    };
+    let sram_size = match sram_region.size {
+        fujimod_catalog::reference::RegionSize::Bytes { bytes } => bytes,
+        _ => return Err("XP4 SRAM region has non-fixed size".into()),
+    };
+    let (rom_base, sram_base) = (rom_region.base, sram_region.base);
+    let strap_block = soc
+        .blocks
+        .iter()
+        .find(|block| block.id == facts.boot_strap.block_id)
+        .ok_or_else(|| format!("XP4 SoC declares no boot strap block {}", facts.boot_strap.block_id))?;
+
+    if let Some(regions) = definition
+        .get_mut("memory_regions")
+        .and_then(Value::as_array_mut)
+    {
+        regions.retain(|r| {
+            let base = r.get("base").and_then(Value::as_u64).unwrap_or(0);
+            !(sram_base <= base && base < sram_base + sram_size)
+        });
+        regions.push(json!({"base": rom_base, "size": rom_size, "permissions": 5}));
+        regions.push(json!({"base": sram_base, "size": sram_size, "permissions": 7}));
+    }
+
+    if let Some(banks) = definition
+        .get_mut("register_banks")
+        .and_then(Value::as_array_mut)
+    {
+        for bank in &facts.last_write_banks {
+            banks.push(json!([bank.base, bank.end]));
+        }
+    }
+
+    let mut fixed_map: BTreeMap<u64, Vec<Value>> = BTreeMap::new();
+    for block in &facts.fixed_words {
+        let words = block
+            .words
+            .iter()
+            .map(|w| json!([w.offset, w.value]))
+            .collect::<Vec<_>>();
+        fixed_map.insert(block.base, words);
+    }
+    if let Some(blocks) = definition
+        .get_mut("xpp_register_blocks")
+        .and_then(Value::as_array_mut)
+    {
+        blocks.push(json!({
+            "base": strap_block.base,
+            "size": strap_block.size,
+            "idle": [],
+            "frames": null,
+            "job": null,
+            "commands": [],
+            "fixed": [[0, facts.boot_strap.sd_card_word]]
+        }));
+        for block in blocks.iter_mut() {
+            let base = block.get("base").and_then(Value::as_u64).unwrap_or(0);
+            if let Some(extra) = fixed_map.remove(&base)
+                && let Some(fixed) = block.get_mut("fixed").and_then(Value::as_array_mut)
+            {
+                fixed.extend(extra);
+            }
+        }
+    }
+
+    if !facts.power_inputs.is_empty() || card_profile_header.is_some() {
+        let power_key = if definition.get("power_spi").is_some_and(|v| !v.is_null()) {
+            "power_spi"
+        } else {
+            "checksum_power_spi"
+        };
+        if let Some(regs) = definition
+            .get_mut(power_key)
+            .and_then(Value::as_array_mut)
+            .and_then(|arr| arr.get_mut(5))
+            .and_then(Value::as_object_mut)
+        {
+            if let Some(header) = card_profile_header {
+                for (index, chunk) in header.chunks_exact(2).enumerate() {
+                    let key = (0x30 + index).to_string();
+                    let word = u16::from_le_bytes([chunk[0], chunk[1]]);
+                    regs.entry(key).or_insert_with(|| json!(word));
+                }
+            }
+            for input in &facts.power_inputs {
+                regs.insert(input.register.to_string(), json!(input.value));
+            }
+        }
+    }
+
+    if let Ok(soc_json) = serde_json::to_value(soc)
+        && let Some(cycles) = soc_json
+            .pointer("/hardware/emulation/pmu_cycles_per_tick")
+            .and_then(Value::as_u64)
+    {
+        definition["pmu_cycles_per_tick"] = json!(cycles);
+    }
+
+    let window: Vec<u32> = (2u32..10u32).map(|i| 1 | (i << 1)).collect();
+    definition["storage_mapped_read"] = json!({
+        "states": [
+            {"control": [0x0078_0071u32, 0x0008_0041u32], "clock": 0x0800_000bu32, "mode": 0x0010_1002u32, "samples": window, "pad": true},
+            {"control": [0x0078_0071u32, 0x0008_0041u32], "clock": 0x13u32, "mode": 0x0010_1003u32, "samples": window, "pad": true},
+            {"control": [0xffff_ffffu32, 0u32], "clock": 0x13u32, "mode": 0x0010_1003u32, "samples": [0u32], "pad": false},
+            {"control": [0x0078_0078u32, 0x48u32], "clock": 0x1003_34fdu32, "mode": 0x0011_1003u32, "samples": [1u32], "pad": true},
+            {"control": [0x0078_0070u32, 0x0008_0040u32], "clock": 0x1003_38ccu32, "mode": 0x0011_1003u32, "samples": [5u32], "pad": true}
+        ],
+        "miss_byte": 0xa5u8,
+        "pad": [0xfff4_108cu64, 0xffffu32, 0x5545u32]
+    });
+    Ok(())
 }
 
 /// The run's card for SD slot 2 fills the second SD host of an XP4 board
@@ -1169,6 +1432,42 @@ mod tests {
     }
 
     #[test]
+    fn xt3_rom_boot_definition_deserializes() {
+        let resolved = ResolvedConfiguration::bundled("xt3-511").unwrap();
+        let catalog = fujimod_catalog::reference::ReferenceCatalog::bundled().unwrap();
+        let facts = catalog.rom_start("xt3-511").unwrap();
+        let registers = vec![vec![(Register::Pc, 0xfff0_0000)]; resolved.reference.soc.processors.len()];
+        let mut definition = xp4::catalog::definition(&resolved, registers, &[]).unwrap();
+        apply_xp4_rom_boot(&mut definition, &resolved, facts, None).unwrap();
+        let parsed: xp4::Definition = serde_json::from_value(definition).unwrap();
+        assert!(parsed.storage_mapped_read.is_some());
+        let registers = vec![vec![(Register::Pc, 0xfff0_0000)]; resolved.reference.soc.processors.len()];
+        let mut session = xp4_session(
+            &resolved,
+            Xp4Inputs {
+                registers,
+                labels: &[],
+                flash: None,
+                card_files: Vec::new(),
+                media: Vec::new(),
+                second_card: None,
+                rom_start: Some(facts),
+                card_profile_header: None,
+                mode: Mode::Strict,
+                engine: RunEngine::Unicorn,
+                quantum: 1000,
+            },
+        )
+        .unwrap();
+        // Write ARM32 `b .` (0xeafffffe) at ROM reset vector 0xfff00000 and verify fetch/exec works.
+        assert!(session.definition["execution"].is_object());
+        let mut rom = vec![0u8; 0x8000];
+        rom[..4].copy_from_slice(&0xeaff_fffeu32.to_le_bytes());
+        session.board.write_physical(0xfff0_0000, &rom).unwrap();
+        session.board.run_for_instructions(16, 16).unwrap();
+    }
+
+    #[test]
     fn command_dial_step_schedules_a_shared_xp4_countdown_edge() {
         let definition = serde_json::from_value(json!({
             "ram_size": 65536,
@@ -1241,6 +1540,8 @@ mod shared_board_tests {
                 card_files: Vec::new(),
                 media: Vec::new(),
                 second_card: None,
+                rom_start: None,
+                card_profile_header: None,
                 mode: Mode::Strict,
                 engine: RunEngine::Unicorn,
                 quantum: 1000,

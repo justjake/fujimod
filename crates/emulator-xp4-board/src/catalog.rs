@@ -380,26 +380,38 @@ impl Catalog {
                 .iter()
                 .map(|(bus, input)| {
                     let block = self.block(&format!("byte-i2c-{bus}"))?;
-                    if block.device["model"] != "byte_i2c" {
+                    let is_byte_i2c = block.device["model"] == "byte_i2c";
+                    if !is_byte_i2c && block.device["model"] != "register_block" {
                         return Err(format!("{} is not a byte I2C controller", block.id()));
                     }
                     let irq = block
                         .interrupt(None)
                         .ok_or_else(|| format!("{} has no interrupt line", block.id()))?;
-                    let peer = match input["touch_chip"].as_object() {
-                        Some(touch) => {
-                            let mut profile = touch.clone();
-                            profile.remove("basis");
-                            json!({"Touch": profile})
-                        }
-                        None => json!("Empty"),
+                    let peer = if let Some(touch) = input["touch_chip"].as_object() {
+                        let mut profile = touch.clone();
+                        profile.remove("basis");
+                        json!({"Touch": profile})
+                    } else if let Some(reg) = input["register_peer"].as_object() {
+                        json!({
+                            "Register": {
+                                "address": reg["address"],
+                                "registers": reg["registers"],
+                            }
+                        })
+                    } else {
+                        json!("Empty")
+                    };
+                    let byte_ticks = if is_byte_i2c {
+                        block.number("byte_ticks")?
+                    } else {
+                        1
                     };
                     Ok(json!({
                         "base": block.base(),
                         "irq": irq,
                         "profile": {
                             "reset": {"ccr": 0, "adr": 0, "csr": 0, "fsr": 0},
-                            "byte_ticks": block.number("byte_ticks")?,
+                            "byte_ticks": byte_ticks,
                         },
                         "peer": peer,
                     }))
@@ -681,6 +693,11 @@ impl Catalog {
     /// first in that order, the rest in record order.
     fn register_blocks(&self) -> Result<Vec<Value>, String> {
         let mut blocks = self.with_device("register_block");
+        blocks.retain(|b| {
+            !b.id()
+                .strip_prefix("byte-i2c-")
+                .is_some_and(|bus| self.board["byte_i2c_inputs"].get(bus).is_some())
+        });
         blocks.sort_by_key(|b| {
             (
                 b.device["order"].is_null(),

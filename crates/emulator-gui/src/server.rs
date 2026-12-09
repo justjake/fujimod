@@ -439,8 +439,19 @@ impl Viewer {
     }
 
     fn publish_state(&mut self, session: &Session) {
-        let Ok(Some(catalog)) = self.catalog(session) else {
-            return;
+        let catalog = match self.catalog(session) {
+            Ok(Some(catalog)) => catalog,
+            Ok(None) => return,
+            Err(err) => {
+                static LAST: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+                if let Ok(mut guard) = LAST.lock() {
+                    if guard.as_deref() != Some(err.as_str()) {
+                        eprintln!("[emulator-gui] catalog error: {err}");
+                        *guard = Some(err);
+                    }
+                }
+                return;
+            }
         };
         let Ok(state) = session.control_state() else {
             return;

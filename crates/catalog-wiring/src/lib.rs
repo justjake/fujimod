@@ -474,6 +474,8 @@ impl Resolver<'_> {
             if let Some(electrical) = &input.electrical {
                 row.input
                     .insert(name.clone(), vec![self.wire(electrical, input)?]);
+            } else if let Some(wire) = self.fallback_wire(id, control, input) {
+                row.input.insert(name.clone(), vec![wire]);
             }
         }
         row.keys = located.into_iter().map(|(name, _)| name).collect();
@@ -531,14 +533,25 @@ impl Resolver<'_> {
                     .map(|key| key.event),
                 name,
             ),
-            // An unnamed row is found by its identity, claimed by this control.
+            // An unnamed row is found by its identity, claimed by this control (or unclaimed).
             InputBinding::ScannerRow { row } => {
                 let mut rows = self.ids.inputs.iter().filter(|input| {
                     input.id == *row
                         && input.scanner.is_some()
-                        && matches!(&input.target, InputTarget::Control { control_id: owner } if owner == control_id)
+                        && matches!(
+                            &input.target,
+                            InputTarget::Control { control_id: owner } if owner == control_id
+                        )
                 });
-                return match (rows.next(), rows.next()) {
+                if let (Some(input), None) = (rows.next(), rows.next()) {
+                    return Ok(input);
+                }
+                let mut unclaimed = self.ids.inputs.iter().filter(|input| {
+                    input.id == *row
+                        && input.scanner.is_some()
+                        && matches!(&input.target, InputTarget::Unclaimed)
+                });
+                return match (unclaimed.next(), unclaimed.next()) {
                     (Some(input), None) => Ok(input),
                     (None, _) => Err(format!(
                         "Firmware scanner row {row} is not claimed by {control_id}"
@@ -548,7 +561,7 @@ impl Resolver<'_> {
             }
         };
         let event = event.ok_or_else(|| format!("Firmware has no input named {name}"))?;
-        let candidates: Vec<&LocatedInput> = self
+        let mut candidates: Vec<&LocatedInput> = self
             .ids
             .inputs
             .iter()
@@ -559,21 +572,167 @@ impl Resolver<'_> {
                         || input.debug_key.as_deref() == Some(name.as_str()))
             })
             .collect();
+        if candidates.is_empty()
+            || candidates.iter().all(|input| input.scanner.is_none() && input.electrical.is_none())
+        {
+            let unclaimed: Vec<&LocatedInput> = self
+                .ids
+                .inputs
+                .iter()
+                .filter(|input| {
+                    input.event == event
+                        && matches!(&input.target, InputTarget::Unclaimed)
+                        && input.scanner.is_some()
+                        && (!matches!(binding, InputBinding::DebugKey { .. })
+                            || input.debug_key.as_deref() == Some(name.as_str()))
+                })
+                .collect();
+            if !unclaimed.is_empty() {
+                candidates = unclaimed;
+            }
+        }
         let electrical: Vec<&LocatedInput> = candidates
             .iter()
             .copied()
             .filter(|input| input.electrical.is_some())
             .collect();
-        let chosen = if electrical.is_empty() {
-            candidates
-        } else {
+        let chosen = if !electrical.is_empty() {
             electrical
+        } else {
+            let scanned: Vec<&LocatedInput> = candidates
+                .iter()
+                .copied()
+                .filter(|input| input.scanner.is_some())
+                .collect();
+            if !scanned.is_empty() {
+                scanned
+            } else {
+                candidates
+            }
         };
         match chosen.as_slice() {
             [] => Err(format!("Firmware input for {name} is not located")),
             [one] => Ok(one),
+            [first, ..] if first.scanner.is_some() => Ok(first),
             _ => Err(format!("Firmware input for {name} is not unique")),
         }
+    }
+
+    fn fallback_wire(
+        &self,
+        control_id: &str,
+        control: &PhysicalControl,
+        input: &LocatedInput,
+    ) -> Option<Wire> {
+        let scanner = input.scanner.as_ref()?;
+        let scanner_record = Some({
+            let table = &self.ids.scanner;
+            ScannerRecord {
+                address: table.base + u64::from(table.stride) * u64::from(scanner.index),
+                stride: table.stride,
+                physical: scanner.witness.physical_key,
+                kind: scanner.witness.input_kind.raw(),
+                source: scanner.witness.source,
+                lower: scanner.witness.lower,
+                upper: scanner.witness.upper,
+            }
+        });
+        let w = &scanner.witness;
+        match w.input_kind.raw() {
+            1 => {
+                return Some(Wire {
+                    kind: WireKind::Adc {
+                        channel: w.source as u8,
+                        intervals: vec![AdcInterval::ConfigurationU16 {
+                            lower: w.lower,
+                            upper: w.upper,
+                            when: None,
+                            unless: Vec::new(),
+                        }],
+                        expected_result: Some(1),
+                    },
+                    scanner_record,
+                });
+            }
+            2 | 4 => {
+                let port = (w.source >> 16) as u8;
+                let pin = (w.source & 0xffff) as u8;
+                let active_level = if w.input_kind.raw() == 2 {
+                    u8::from(w.upper != 0)
+                } else {
+                    0
+                };
+                return Some(Wire {
+                    kind: WireKind::Gpio {
+                        port,
+                        pin,
+                        active_level,
+                    },
+                    scanner_record,
+                });
+            }
+            _ => {}
+        }
+        // Fallback for kind_5 callbacks: check declared ADC ladders for this control_id.
+        if let Some(ladders) = self
+            .selection
+            .physical_controls
+            .as_ref()
+            .and_then(|c| c.get("ladders"))
+            .and_then(|l| l.as_array())
+        {
+            for ladder in ladders {
+                let Some(channel) = ladder
+                    .pointer("/wire/channel")
+                    .and_then(|v| v.as_u64())
+                    .map(|v| v as u8)
+                else {
+                    continue;
+                };
+                if let Some(rung) = ladder
+                    .get("rungs")
+                    .and_then(|r| r.as_array())
+                    .and_then(|rungs| {
+                        rungs.iter().find(|r| {
+                            r.get("control_id").and_then(|id| id.as_str()) == Some(control_id)
+                        })
+                    })
+                    && let (Some(low), Some(high)) = (
+                        rung.get("band_low").and_then(|v| v.as_u64()),
+                        rung.get("band_high").and_then(|v| v.as_u64()),
+                    )
+                {
+                    return Some(Wire {
+                        kind: WireKind::Adc {
+                            channel,
+                            intervals: vec![AdcInterval::Literal {
+                                lower: low as u16,
+                                upper: high as u16,
+                                when: None,
+                                unless: Vec::new(),
+                            }],
+                            expected_result: Some(1),
+                        },
+                        scanner_record,
+                    });
+                }
+            }
+        }
+        // Fallback for kind_5 callbacks: check single-GPIO body connections on this control.
+        for conn_id in &control.connection_ids {
+            if let Ok([ConnectionSignal::Gpio { port, pin, active_level }]) = self.connection(conn_id)
+            {
+                return Some(Wire {
+                    kind: WireKind::Gpio {
+                        port: *port,
+                        pin: *pin,
+                        active_level: u8::from(*active_level),
+                    },
+                    scanner_record,
+                });
+            }
+        }
+        None
     }
 
     /// The body connection's signals, all of one kind.

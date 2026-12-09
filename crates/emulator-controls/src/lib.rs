@@ -543,6 +543,16 @@ pub fn connect(
             ticks_per_second,
         )?
     };
+    if controls
+        .problems
+        .iter()
+        .any(|p| p.reason.contains("zero-filled") || p.reason.contains("outside the converter range"))
+    {
+        return Err("ADC calibration bands are not loaded yet".into());
+    }
+    if controls.wiring.controls.is_empty() && controls.confirmation.interfaces.is_empty() {
+        return Err("no physical controls are ready yet".into());
+    }
     session.configure_controls(controls.wiring)?;
     if let Err(error) = session.configure_contact_driver(controls.confirmation) {
         // Never leave wiring without its confirmation: a later connect would

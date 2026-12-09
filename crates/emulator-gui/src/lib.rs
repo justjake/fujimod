@@ -138,11 +138,13 @@ impl Run for Live {
         self.read_at = std::time::Instant::now();
         // The wiring is located once the firmware has loaded its configuration.
         if self.camera.session.controls.is_none() {
-            let _ = fujimod_emulator_controls::connect(
+            match fujimod_emulator_controls::connect(
                 &mut self.camera.session,
                 &self.selection,
                 self.camera.ticks_per_second,
-            );
+            ) {
+                Ok(_) | Err(_) => {}
+            }
         }
         fujimod_emulator_boot::lcd_frames(&mut self.camera.session)
     }

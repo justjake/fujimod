@@ -82,5 +82,11 @@
         "native_flash_offset": 10223616
       }
     ]
+  },
+  "generated_facts": {
+    "cfgdata_location": {
+      "address": 65437696,
+      "kind": "direct"
+    }
   }
 }
