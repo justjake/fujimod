@@ -27,3 +27,17 @@ fn output_dma_latency_is_independent_of_the_scene_frame_period() {
         assert_eq!(model(&base, bank)["options"]["clock"]["ticks"], 400000);
     }
 }
+
+#[test]
+fn exr2_output_dma_completes_within_one_live_sensor_frame() {
+    // The X-E2 and X-E2S live sensor frames start every 220015 ticks. An
+    // output bank still busy with one frame skips the next, so a latency of
+    // a whole 400000-tick scene frame completed only every other frame.
+    for firmware in ["xe2-411", "xe2s-111"] {
+        let run = prepare(firmware, &[]).unwrap();
+        for bank in ["image_output_0", "image_output_1"] {
+            let ticks = model(&run, bank)["options"]["clock"]["ticks"].as_u64().unwrap();
+            assert!(ticks < 220015, "{firmware} {bank}: {ticks}");
+        }
+    }
+}
