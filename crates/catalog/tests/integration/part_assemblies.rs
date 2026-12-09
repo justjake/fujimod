@@ -30,3 +30,17 @@ fn lens_counter_and_pad_errors_are_rejected() {
     value["attachment"]["invented"] = true.into();
     assert!(serde_json::from_value::<Part>(value).is_err());
 }
+
+#[test]
+fn xm5_sensor_follows_the_timing_generator_in_its_fast_readout() {
+    let part: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../catalog/parts/xm5-image-sensor/part.json"
+    ))
+    .unwrap();
+    let timing = &part["model"]["interface"]["generator_timing"];
+    assert_eq!(timing["readout"], 17);
+    assert_eq!(timing["shutter_register"], 24);
+    assert_eq!(timing["clock_hz"], 72_000_000);
+    let part: Part = serde_json::from_value(part).unwrap();
+    part.validate(&part.id).unwrap();
+}
