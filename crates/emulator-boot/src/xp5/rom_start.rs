@@ -174,6 +174,12 @@ impl Handoff {
                 ))
                 .map_err(|error| format!("card-handoff.toml: {error}")),
             ),
+            "xt5-432" => Some(
+                toml::from_str(include_str!(
+                    "../../../../catalog/firmware/xt5/4.32/xp5-boot/card-handoff.toml"
+                ))
+                .map_err(|error| format!("card-handoff.toml: {error}")),
+            ),
             "xh2-530" => Some(
                 toml::from_str(include_str!(
                     "../../../../catalog/firmware/xh2/5.30/xp5-boot/card-handoff.toml"
@@ -450,21 +456,24 @@ mod tests {
     }
 
     #[test]
-    fn x_t5_431_rom_overlay_starts_in_the_declared_mask_rom() {
-        let config = fujimod_catalog_resolution::ResolvedConfiguration::with_overlays(
-            "xt5-431",
-            &["xt5-431-rom-start".into()],
-        )
-        .unwrap();
-        assert_eq!(config.start, fujimod_catalog_configuration::RunStart::Rom);
-        assert_eq!(
-            super::super::boot_rom_use("xt5-431", config.start),
-            crate::BootRomUse::Required
-        );
-        let identity = config.reference.firmware.boot_rom.as_ref().unwrap();
-        assert_eq!(identity.address, ROM_BASE);
-        assert_eq!(identity.content.size, ROM_SIZE as u64);
-        assert_eq!(identity.content.sha256, ROM_SHA256);
+    fn x_t5_rom_overlays_start_in_the_declared_mask_rom() {
+        for firmware in ["xt5-431", "xt5-432"] {
+            let config = fujimod_catalog_resolution::ResolvedConfiguration::with_overlays(
+                firmware,
+                &[format!("{firmware}-rom-start")],
+            )
+            .unwrap();
+            assert_eq!(config.start, fujimod_catalog_configuration::RunStart::Rom);
+            assert_eq!(
+                super::super::boot_rom_use(firmware, config.start),
+                crate::BootRomUse::Required
+            );
+            let identity = config.reference.firmware.boot_rom.as_ref().unwrap();
+            assert_eq!(identity.address, ROM_BASE);
+            assert_eq!(identity.content.size, ROM_SIZE as u64);
+            assert_eq!(identity.content.sha256, ROM_SHA256);
+            assert!(Handoff::for_firmware(firmware).unwrap().is_ok());
+        }
     }
 
     #[test]
