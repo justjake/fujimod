@@ -955,8 +955,12 @@ fn xp4_session(resolved: &ResolvedConfiguration, inputs: Xp4Inputs<'_>) -> Resul
         numerator: rate.0,
         denominator: rate.1,
     };
+    let mut selection = std::borrow::Cow::Borrowed(&resolved.reference);
+    if inputs.rom.is_some() {
+        rom_start::RomStart::map(selection.to_mut())?;
+    }
     let execution = crate::graph::assemble_with_starts(
-        &resolved.reference,
+        &selection,
         resolved.dram_address_space_limit_bytes()?,
         rate,
         None,
@@ -969,7 +973,7 @@ fn xp4_session(resolved: &ResolvedConfiguration, inputs: Xp4Inputs<'_>) -> Resul
         "engine": inputs.engine,
         "quantum": inputs.quantum,
         "mode": inputs.mode.name(),
-        "execution": crate::graph::value(&resolved.reference, &execution, rate),
+        "execution": crate::graph::value(&selection, &execution, rate),
         "devices": &definition,
     });
     let definition = serde_json::from_value(definition)

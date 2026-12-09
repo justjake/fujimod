@@ -10,7 +10,7 @@
 //! each boot source presents, the register ranges the first stage writes that no device owns, the
 //! fixed words it reads back as DDR training results, and the power-controller registers at reset.
 //! Each is a declared input with its basis in the catalog; none is read from the running program.
-use fujimod_catalog::rom_start::FirmwareRomStart;
+use fujimod_catalog::{reference::ResolvedSelection, rom_start::FirmwareRomStart};
 use fujimod_catalog_resolution::ResolvedConfiguration;
 use fujimod_emulator_cpu::{Register, arm};
 use serde_json::{Value, json};
@@ -117,6 +117,64 @@ impl RomStart {
         vec![vec![(Register::Arm32(arm::Register::R(15)), ROM_BASE)]; cores]
     }
 
+    /// Map the ROM and the whole boot SRAM on every core. The processor declares them as memory
+    /// regions; the application start maps only the SRAM above the imaging input buffer.
+    pub fn map(selection: &mut ResolvedSelection) -> Result<(), String> {
+        use fujimod_catalog::reference::{AddressMapping, MemoryKind, RegionSize};
+        let soc = &mut selection.soc;
+        let sram_end = SRAM_BASE + SRAM_SIZE;
+        let regions: Vec<(String, u64, u64, u8)> = soc
+            .memory_regions
+            .iter()
+            .filter_map(|region| match region.size {
+                RegionSize::Bytes { bytes }
+                    if region.base >= ROM_BASE && region.base + bytes <= sram_end =>
+                {
+                    let permissions = if region.kind == MemoryKind::Rom {
+                        ROM_PERMISSIONS
+                    } else {
+                        SRAM_PERMISSIONS
+                    } as u8;
+                    Some((region.id.clone(), region.base, bytes, permissions))
+                }
+                _ => None,
+            })
+            .collect();
+        // The regions must cover the ROM and the SRAM without a gap.
+        let mut covered: Vec<(u64, u64)> = regions.iter().map(|r| (r.1, r.1 + r.2)).collect();
+        covered.sort_unstable();
+        let mut end = ROM_BASE;
+        for (base, top) in &covered {
+            if *base > end && !(end == ROM_BASE + ROM_SIZE as u64 && *base == SRAM_BASE) {
+                return Err(format!("the processor declares no memory at {end:#x}"));
+            }
+            end = end.max(*top);
+        }
+        if end < sram_end || !covered.iter().any(|r| r.0 == ROM_BASE) {
+            return Err("the processor's memory regions do not cover the boot ROM and SRAM".into());
+        }
+        let cores: Vec<String> = soc.processors.iter().map(|p| p.id.clone()).collect();
+        for core in &cores {
+            for (id, base, bytes, permissions) in &regions {
+                let mapped = soc
+                    .mappings
+                    .iter()
+                    .any(|m| &m.core == core && m.address == *base && m.physical == *base);
+                if !mapped {
+                    soc.mappings.push(AddressMapping {
+                        id: format!("{id}-{core}"),
+                        core: core.clone(),
+                        address: *base,
+                        physical: *base,
+                        size: RegionSize::Bytes { bytes: *bytes },
+                        permissions: *permissions,
+                    });
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Change an XP4 application board definition into the board the ROM starts on.
     pub fn apply(&self, definition: &mut Value) -> Result<(), String> {
         let object = definition
@@ -146,8 +204,16 @@ impl RomStart {
             .or_insert_with(|| json!([]))
             .as_array_mut()
             .ok_or("XP4 register banks are not a list")?;
+        // A last-write range the board already keeps as register storage stays as it is; only
+        // the uncovered parts are added (the X-T4 ranges span catalog storage windows).
+        let existing: Vec<(u64, u64)> = banks
+            .iter()
+            .filter_map(|bank| Some((bank.get(0)?.as_u64()?, bank.get(1)?.as_u64()?)))
+            .collect();
         for bank in &self.facts.last_write_banks {
-            banks.push(json!([bank.base, bank.end]));
+            for (low, high) in uncovered((bank.base, bank.end), &existing) {
+                banks.push(json!([low, high]));
+            }
         }
 
         let (strap_base, strap_size) = self.strap;
@@ -209,6 +275,27 @@ impl RomStart {
     }
 }
 
+/// The parts of `range` no window in `windows` covers.
+fn uncovered(range: (u64, u64), windows: &[(u64, u64)]) -> Vec<(u64, u64)> {
+    let mut parts = vec![range];
+    for &(low, high) in windows {
+        parts = parts
+            .into_iter()
+            .flat_map(|(a, b)| {
+                if high <= a || b <= low {
+                    vec![(a, b)]
+                } else {
+                    [(a, low.max(a)), (high.min(b), b)]
+                        .into_iter()
+                        .filter(|(x, y)| x < y)
+                        .collect()
+                }
+            })
+            .collect();
+    }
+    parts
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -242,6 +329,41 @@ mod tests {
         let cores = resolved.reference.soc.processors.len();
         fujimod_emulator_xp4_board::catalog::definition(&resolved, RomStart::registers(cores), &[])
             .unwrap()
+    }
+
+    #[test]
+    fn every_core_maps_the_rom_and_the_whole_sram() {
+        let mut selection = resolved("xt3-511").reference;
+        RomStart::map(&mut selection).unwrap();
+        for processor in &selection.soc.processors {
+            let mapped = |address: u64, permissions: u8| {
+                selection.soc.mappings.iter().any(|m| {
+                    m.core == processor.id && m.address == address && m.permissions == permissions
+                })
+            };
+            assert!(mapped(ROM_BASE, 5) && mapped(SRAM_BASE, 7) && mapped(0xfff1_e000, 7));
+        }
+    }
+
+    #[test]
+    fn a_last_write_range_skips_the_storage_already_declared() {
+        assert_eq!(
+            uncovered(
+                (0x100, 0x400),
+                &[(0x80, 0x180), (0x200, 0x280), (0x380, 0x500)]
+            ),
+            [(0x180, 0x200), (0x280, 0x380)]
+        );
+        for id in ["xt3-511", "xt4-212"] {
+            let mut definition = board(id);
+            start(id, BootSource::SdCard)
+                .apply(&mut definition)
+                .unwrap();
+            let mut banks: Vec<(u64, u64)> =
+                serde_json::from_value(definition["register_banks"].clone()).unwrap();
+            banks.sort_unstable();
+            assert!(banks.windows(2).all(|pair| pair[0].1 <= pair[1].0), "{id}");
+        }
     }
 
     #[test]

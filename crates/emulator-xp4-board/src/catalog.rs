@@ -808,7 +808,18 @@ impl Catalog {
             owned.push((clock.0, clock.0 + 2));
         }
         let mut out = Vec::new();
-        for block in self.with_device("register_storage") {
+        // A byte I2C controller with no declared peer is register storage, where reads return
+        // the last write (the X-T3 5.11 boot writes 0xfff3e000..0xfff3e018 on bus 1), unless a
+        // storage block already holds its window.
+        let storage = self.with_device("register_storage");
+        let idle_i2c = self.with_device("byte_i2c").into_iter().filter(|&block| {
+            !self.builds(block)
+                && !storage.iter().any(|other| {
+                    other.base() < block.base() + block.size()
+                        && block.base() < other.base() + other.size()
+                })
+        });
+        for block in storage.iter().copied().chain(idle_i2c) {
             let mut segments = vec![(block.base(), block.base() + block.size())];
             for &(lo, hi) in &owned {
                 segments = segments
