@@ -36,7 +36,9 @@ fn exr2_output_dma_completes_within_one_live_sensor_frame() {
     for firmware in ["xe2-411", "xe2s-111"] {
         let run = prepare(firmware, &[]).unwrap();
         for bank in ["image_output_0", "image_output_1"] {
-            let ticks = model(&run, bank)["options"]["clock"]["ticks"].as_u64().unwrap();
+            let ticks = model(&run, bank)["options"]["clock"]["ticks"]
+                .as_u64()
+                .unwrap();
             assert!(ticks < 220015, "{firmware} {bank}: {ticks}");
         }
     }
