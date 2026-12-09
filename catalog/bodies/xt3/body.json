@@ -820,7 +820,20 @@
           "pin": 13,
           "active_level": false
         }
-      ]
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "xt3-511"
+        ],
+        "addresses": [
+          {
+            "firmware_id": "xt3-511",
+            "address": 17586428,
+            "space": "code"
+          }
+        ]
+      }
     },
     {
       "id": "xt3-rear-dial-count",
@@ -856,7 +869,20 @@
           "pin": 2,
           "active_level": false
         }
-      ]
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "xt3-511"
+        ],
+        "addresses": [
+          {
+            "firmware_id": "xt3-511",
+            "address": 17586372,
+            "space": "code"
+          }
+        ]
+      }
     },
     {
       "id": "xt3-usb",
