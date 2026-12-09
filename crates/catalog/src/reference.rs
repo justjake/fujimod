@@ -3487,6 +3487,9 @@ pub struct ResolvedSelection {
     /// How an X-Processor 4 or X-Processor Pro application starts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub application_startup: Option<crate::application_startup::ApplicationStartup>,
+    /// What an X-Processor 4 firmware needs from a start in its boot ROM.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rom_start: Option<crate::rom_start::FirmwareRomStart>,
     /// Exact stock setting names and their firmware-specific IDs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ui_setting_names: Option<crate::ui_setting_names::UiSettingNames>,
@@ -3716,6 +3719,7 @@ impl ReferenceCatalog {
             ui_scene_names: self.ui_scene_names.get(&firmware.id).cloned(),
             rec_readiness: self.rec_readiness.get(&firmware.id).cloned(),
             application_startup: self.application_startup.get(&firmware.id).cloned(),
+            rom_start: self.rom_start.get(&firmware.id).cloned(),
             ui_setting_names: self.ui_setting_names.get(&firmware.id).cloned(),
             ui_event_codes: self.ui_event_codes.get(&firmware.id).cloned(),
             bulk: self.bulk.get(&firmware.id).cloned(),

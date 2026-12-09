@@ -1227,6 +1227,7 @@ fn run_application(mut options: Boot) -> Result<Outcome, String> {
         card_files: card.files,
         second_card: options.cards.sd_card_2.as_ref().map(Boot::card),
         camera_settings: options.settings.clone(),
+        boot_rom: options.files.boot_rom.clone(),
         discovery: run.discovery,
         quantum: run.quantum,
     };

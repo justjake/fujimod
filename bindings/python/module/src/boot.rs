@@ -81,6 +81,7 @@ impl Boot for CatalogBoot {
                 card_files: card_files(inputs.card_files),
                 second_card: None,
                 camera_settings: inputs.camera_settings,
+                boot_rom: None,
             };
             let mut camera = boot::open(resolved, boot::StartupInputs::Application(startup))?;
             if let Some(path) = inputs.scene {

@@ -1028,6 +1028,11 @@ pub enum BootRomUse {
 pub fn boot_rom_use(resolved: &ResolvedConfiguration) -> Result<BootRomUse, String> {
     Ok(match startup_path(resolved)? {
         StartupPath::Exr2 => BootRomUse::Required,
+        StartupPath::Application
+            if resolved.start == RunStart::Rom && resolved.reference.soc.id == "xp4" =>
+        {
+            BootRomUse::Required
+        }
         StartupPath::Application => BootRomUse::Unused,
         StartupPath::Xp5 => xp5::boot_rom_use(&resolved.configuration.firmware_id, resolved.start),
     })
@@ -1188,6 +1193,7 @@ pub fn open_request(
                 card_files: card.files,
                 second_card,
                 camera_settings: request.camera_settings,
+                boot_rom: request.boot_rom,
             })
         }
     };
