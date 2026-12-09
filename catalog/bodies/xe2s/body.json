@@ -2431,7 +2431,8 @@
           "phase_ticks": 2,
           "command": "packed_writes",
           "command_controls": [
-            0
+            0,
+            196608
           ],
           "phase_ack": "inactive",
           "clock": {

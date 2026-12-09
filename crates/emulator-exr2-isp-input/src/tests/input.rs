@@ -277,6 +277,35 @@ fn clearing_command_start_stops_the_transmitter_and_allows_rearm() {
     assert!(h.irqs.is_empty());
 }
 
+/// X-E2S 1.11, first internal-flash boot after the SD boot v2 automatic
+/// install (stock routine 0x123bde0, START at 0x921eb8): a second task ran
+/// the command routine while the first held the channel, so it set START with
+/// nothing armed. The first task then armed and started its own command.
+#[test]
+fn command_start_with_no_channel_sends_nothing() {
+    let mut h = TestHost::new();
+    let mut d = ImageInput::new(input_options(), input_wiring()).unwrap();
+    write(&mut d, &mut h, 0xfff10094, 1);
+    assert_eq!(d.next_deadline(0), Some(3));
+    advance(&mut d, &mut h, 3);
+    assert_eq!(read(&mut d, &mut h, 0xfff10094), 0);
+    h.ram[0x8a00..0x8a08].copy_from_slice(&[0xe7, 0x12, 0x34, 0, 0, 0, 0, 0]);
+    for (o, v) in [
+        (0x170, 0x101000),
+        (0x174, 0x8a00),
+        (0x15c, 7),
+        (0x9c, 2),
+        (0x154, 0x10001),
+        (0x94, 1),
+    ] {
+        write(&mut d, &mut h, 0xfff10000 + o, v);
+    }
+    assert_eq!(d.next_deadline(3), Some(6));
+    advance(&mut d, &mut h, 6);
+    assert_eq!(read(&mut d, &mut h, 0xfff10094), 0);
+    assert!(h.irqs.is_empty());
+}
+
 #[test]
 fn packed_opcode_writes_still_refuse_nonzero_padding() {
     let mut h = TestHost::new();
