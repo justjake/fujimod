@@ -1136,28 +1136,22 @@ fn xp4_lens_link(selection: &ResolvedSelection) -> Result<Option<lens_link::Conf
     if hz == 0 || !hz.is_multiple_of(1_000_000) {
         return Err("XP4 lens SPI clock needs whole ticks per microsecond".into());
     }
-    let ticks = |us: u64| {
-        us.checked_mul(hz / 1_000_000)
-            .ok_or("XP4 lens timing overflows")
-    };
     let part = selection
         .parts
         .iter()
         .find(|part| part.id == mount.lens_part_id)
         .ok_or("XP4 lens mount needs an installed part")?;
     let PartModel::Peripheral {
-        interface:
-            PeripheralPart::XMountLens {
-                preset,
-                sense_unpowered,
-                startup_us,
-                busy_us,
-                operation_us,
-            },
+        interface: PeripheralPart::XMountLens { lens },
     } = &part.model
     else {
         return Err(format!("Part {} is not an X-mount lens", part.id));
     };
+    let mut lens = serde_json::to_value(lens).map_err(|error| error.to_string())?;
+    lens["schema"] = json!(part.schema);
+    lens["id"] = json!(part.id);
+    let lens: lens_link::Description =
+        serde_json::from_value(lens).map_err(|error| format!("Part {}: {error}", part.id))?;
     let signals = |id: &str| {
         body.connections
             .iter()
@@ -1224,14 +1218,17 @@ fn xp4_lens_link(selection: &ResolvedSelection) -> Result<Option<lens_link::Conf
         },
         supplies: [pad(first)?, pad(second)?],
         sense,
-        sense_unpowered: sense_unpowered.clone(),
-        timing: fujimod_emulator_xp4_io::lens_link::Timing {
-            ticks_per_ms: hz / 1000,
-            startup_ticks: ticks(*startup_us)?,
-            busy_ticks: ticks(*busy_us)?,
-            min_operation_ticks: ticks(*operation_us)?,
-        },
-        lens: preset.clone(),
+        sense_unpowered: lens.electrical.sense_unpowered.clone(),
+        timing: lens_link::Timing::from_description(
+            lens_link::DescriptionTiming {
+                startup_us: lens.timing.startup_us,
+                busy_us: lens.timing.busy_us,
+                operation_us: lens.timing.operation_us,
+            },
+            hz,
+        )?,
+        ticks_per_second: hz,
+        lens,
         mounted: mount.mounted,
         miso_high: mount.miso_high,
         supply_data_only: mount.supply_data_only,

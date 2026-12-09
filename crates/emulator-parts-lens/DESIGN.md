@@ -49,7 +49,7 @@ lens is the same folder passed by path.
 ```json
 {
   "schema": 1,
-  "id": "xf23mmf1.4-r",
+  "id": "xf23mmf1.4-r-lens",
   "name": "XF23mmF1.4 R",
   "source": "captured",
   "optics": {

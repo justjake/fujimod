@@ -1,0 +1,144 @@
+{
+  "$schema": "https://fujimod.com/schemas/part.schema.json",
+  "schema": 1,
+  "id": "xf35mmf2-r-wr-lens",
+  "model": {
+    "kind": "peripheral",
+    "interface": {
+      "kind": "x-mount-lens",
+      "name": "XF35mmF2 R WR",
+      "source": "invented",
+      "optics": {
+        "focal_mm": [
+          35.0,
+          35.0
+        ],
+        "widest_f": [
+          2.0,
+          2.0
+        ],
+        "smallest_f": 16.0,
+        "aperture_ring": true,
+        "stabilizer": false,
+        "closest_focus_cm": 35,
+        "defocus_circle_um": 0
+      },
+      "motion": {
+        "focus": {
+          "min": 0,
+          "max": 2000,
+          "initial": 1000,
+          "units_per_ms": 50
+        },
+        "aperture": {
+          "min": 0,
+          "max": 12,
+          "initial": 0,
+          "units_per_ms": 2
+        }
+      },
+      "link": {
+        "parameters": 47105,
+        "status": 1216,
+        "detail_status": 20,
+        "focus_ring": 65535,
+        "replies": [
+          {
+            "family": 16,
+            "payload": 0
+          },
+          {
+            "family": 17,
+            "payload": 0
+          },
+          {
+            "family": 18,
+            "payload": 0
+          },
+          {
+            "family": 19,
+            "payload": 0
+          },
+          {
+            "family": 21,
+            "payload": 0
+          },
+          {
+            "family": 22,
+            "payload": 0
+          },
+          {
+            "family": 25,
+            "payload": 0
+          },
+          {
+            "family": 43,
+            "payload": 0
+          },
+          {
+            "family": 49,
+            "payload": 0
+          },
+          {
+            "family": 51,
+            "payload": 0
+          },
+          {
+            "family": 62,
+            "payload": 0
+          },
+          {
+            "family": 63,
+            "payload": 0
+          },
+          {
+            "family": 200,
+            "payload": 0
+          },
+          {
+            "family": 201,
+            "payload": 0
+          },
+          {
+            "family": 282,
+            "payload": 0
+          },
+          {
+            "family": 53,
+            "payload": 0
+          }
+        ],
+        "operation_families": []
+      },
+      "records": {
+        "identification": "identification.generated.bin.zst",
+        "extended": "extended.generated.bin.zst",
+        "catalogs": [
+          {
+            "selector": 6,
+            "attributes": 0,
+            "data": "catalog-6.generated.bin.zst"
+          }
+        ]
+      },
+      "electrical": {
+        "sense_unpowered": [
+          true,
+          false,
+          true
+        ]
+      },
+      "timing": {
+        "startup_us": 2000,
+        "busy_us": 20000,
+        "operation_us": 1000
+      },
+      "identity": {
+        "model_code": "EMX3520",
+        "class_code": "XLPSA001",
+        "serial": "EMU3520001",
+        "zoom_steps": 1
+      }
+    }
+  }
+}

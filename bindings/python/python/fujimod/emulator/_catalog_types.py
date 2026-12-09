@@ -5247,12 +5247,16 @@ class PeripheralPartVariant8(TypedDict, total=False):
 
 
 class PeripheralPartVariant9(TypedDict, total=False):
-    busy_us: Required[int]
+    electrical: NotRequired[XMountLensElectrical]
+    identity: NotRequired[XMountLensIdentity | None]
     kind: Required[Literal["x-mount-lens"]]
-    operation_us: Required[int]
-    preset: Required[str]
-    sense_unpowered: Required[list[bool]]
-    startup_us: Required[int]
+    link: Required[XMountLensLink]
+    motion: Required[XMountLensMotion]
+    name: Required[str]
+    optics: Required[XMountLensOptics]
+    records: Required[XMountLensRecords]
+    source: Required[XMountLensSource]
+    timing: Required[XMountLensTiming]
 
 
 class PersistentJournalAppend(TypedDict, total=False):
@@ -7965,6 +7969,74 @@ class WordValue(TypedDict, total=False):
 class XMountContact(TypedDict, total=False):
     high: Required[bool]
     pin: Required[ConstructionPin]
+
+
+class XMountLensAxis(TypedDict, total=False):
+    initial: Required[int]
+    max: Required[int]
+    min: Required[int]
+    units_per_ms: Required[int]
+
+
+class XMountLensCatalog(TypedDict, total=False):
+    attributes: NotRequired[int]
+    data: Required[str]
+    selector: Required[int]
+
+
+class XMountLensElectrical(TypedDict, total=False):
+    sense_unpowered: NotRequired[list[bool]]
+
+
+class XMountLensIdentity(TypedDict, total=False):
+    class_code: Required[str]
+    model_code: Required[str]
+    serial: Required[str]
+    zoom_steps: NotRequired[int]
+
+
+class XMountLensLink(TypedDict, total=False):
+    detail_status: Required[int]
+    focus_ring: Required[int]
+    operation_families: NotRequired[list[int]]
+    parameters: Required[int]
+    replies: NotRequired[list[XMountLensReply]]
+    status: Required[int]
+
+
+class XMountLensMotion(TypedDict, total=False):
+    aperture: Required[XMountLensAxis]
+    focus: Required[XMountLensAxis]
+
+
+class XMountLensOptics(TypedDict, total=False):
+    aperture_ring: Required[bool]
+    closest_focus_cm: Required[int]
+    defocus_circle_um: NotRequired[int]
+    focal_mm: Required[list[int]]
+    smallest_f: Required[int]
+    stabilizer: Required[bool]
+    widest_f: Required[list[int]]
+
+
+class XMountLensRecords(TypedDict, total=False):
+    catalogs: NotRequired[list[XMountLensCatalog]]
+    extended: NotRequired[str | None]
+    identification: Required[str]
+
+
+class XMountLensReply(TypedDict, total=False):
+    family: Required[int]
+    payload: Required[int]
+
+
+type XMountLensSource = Literal["captured", "invented"]
+
+
+class XMountLensTiming(TypedDict, total=False):
+    busy_us: Required[int]
+    operation_us: Required[int]
+    startup_us: Required[int]
 
 
 class XMountPad(TypedDict, total=False):

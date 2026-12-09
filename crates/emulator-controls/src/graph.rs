@@ -190,15 +190,15 @@ impl<'a> Nodes<'a> {
                 Ok(u64::from(bits == u64::from(*mask)))
             }
             Target::LensApertureRing { node } => {
-                let lenses: Vec<_> = self
+                let named: Vec<_> = self
                     .all
                     .iter()
-                    .filter(|candidate| kind(candidate) == "x-mount-lens")
-                    .map(|candidate| name(candidate))
+                    .filter(|candidate| name(candidate) == *node)
                     .collect();
-                match lenses.as_slice() {
-                    [lens] if lens == node => Ok(0),
-                    _ => Err("Aperture-ring control has no unique lens node".into()),
+                match named.as_slice() {
+                    [_] => Ok(0),
+                    [] => Err("Aperture-ring control names no session node".into()),
+                    _ => Err("Aperture-ring control names several session nodes".into()),
                 }
             }
             Target::Analog { channel, .. } => self
@@ -231,5 +231,44 @@ impl<'a> Nodes<'a> {
             [one] => Ok(*one),
             _ => Err("Control observation is not uniquely mapped physical RAM".into()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn nodes(names: &[&str]) -> Nodes<'static> {
+        let mut all = vec![
+            json!({"name": "gpio", "model": {"kind": "gpio", "options": {"input_levels": []}}}),
+            json!({"name": "adc", "model": {"kind": "adc", "options": {"samples": []}}}),
+        ];
+        all.extend(names.iter().map(|name| json!({"name": name})));
+        let definition: &'static Value = Box::leak(Box::new(json!({
+            "devices": {"nodes": all},
+            "execution": {"mappings": [], "ram": []},
+        })));
+        Nodes::new(definition).unwrap()
+    }
+
+    #[test]
+    fn aperture_ring_targets_name_one_session_node() {
+        let nodes = nodes(&["xp4-spi0", "0xff910000"]);
+        for node in ["xp4-spi0", "0xff910000"] {
+            assert_eq!(
+                nodes
+                    .current(&Target::LensApertureRing { node: node.into() })
+                    .ok(),
+                Some(0)
+            );
+        }
+        assert!(
+            nodes
+                .current(&Target::LensApertureRing {
+                    node: "missing".into()
+                })
+                .is_err()
+        );
     }
 }

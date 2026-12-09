@@ -207,7 +207,7 @@ fn lens_session() -> Session {
     use fujimod_emulator_devices::graph::Mapping;
     use fujimod_emulator_devices::parts::pins::Pin;
     use fujimod_emulator_exr2_serial::{serial_dma, x_mount_connector};
-    use fujimod_emulator_parts_lens::{x_mount_lens, x_mount_link};
+    use fujimod_emulator_parts_lens::x_mount;
 
     let pad = |port, pin, mux| x_mount_connector::Pad {
         pin: Pin { port, pin },
@@ -239,23 +239,22 @@ fn lens_session() -> Session {
             uart: None,
         },
         Some((
-            x_mount_link::Configuration {
-                peer_parameters: 0xb801,
-                parameters: 0xb801,
-                identification: (0..128).collect(),
-                status: 0x80,
-                aperture_ring: 0,
-                focus_ring: 0xffff,
-                detail_status: 0x14,
-                read_catalogs: vec![],
-                fixed_replies: vec![],
-                operation_families: vec![],
-                focus: None,
+            {
+                let mut spec = x_mount::Spec::preset("xf18-55").unwrap();
+                spec.identification = (0..128).collect();
+                spec.extended = None;
+                spec.catalogs.clear();
+                spec.link.status = 0x80;
+                spec.link.detail_status = 0x14;
+                spec.link.focus_ring = 0xffff;
+                spec.link.replies.clear();
+                spec.link.operation_families.clear();
+                spec
             },
-            x_mount_lens::Timing {
+            x_mount::Timing {
                 startup_ticks: 100,
-                busy_ticks: None,
-                operation_ticks: None,
+                busy_ticks: 0,
+                operation_ticks: 0,
             },
         )),
         x_mount_connector::Options {
@@ -337,7 +336,7 @@ fn moving_the_aperture_ring_control_sets_the_mounted_lens_ring() {
             }],
             circuits: vec![Circuit {
                 controls: vec!["aperture_ring".into()],
-                cases: vec![case("A", 0), case("2.8", 7)],
+                cases: vec![case("A", 0), case("2.8", 28)],
             }],
         })
         .unwrap();
@@ -351,12 +350,12 @@ fn moving_the_aperture_ring_control_sets_the_mounted_lens_ring() {
     };
     assert_eq!(ring(&session), 0);
     session.set_position("aperture_ring", "2.8").unwrap();
-    assert_eq!(ring(&session), 7);
+    assert_eq!(ring(&session), 1);
     let saved = session.checkpoint(None).unwrap();
     session.set_position("aperture_ring", "A").unwrap();
     assert_eq!(ring(&session), 0);
     session.restore(&saved).unwrap();
-    assert_eq!(ring(&session), 7);
+    assert_eq!(ring(&session), 1);
     assert_eq!(
         session.control_state().unwrap().positions["aperture_ring"],
         "2.8"

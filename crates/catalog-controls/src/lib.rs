@@ -298,7 +298,8 @@ pub enum InputBinding {
     },
     /// Direct position of a mounted lens's physical aperture ring.
     LensApertureRing {
-        /// Ring position: 0 is A, then one per third stop from the widest aperture.
+        /// F-number in tenths: 0 is A, then 14 for F1.4, 160 for F16, and so
+        /// on. The mounted lens turns it into its own stop.
         value: u16,
     },
 }

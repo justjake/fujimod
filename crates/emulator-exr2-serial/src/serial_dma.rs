@@ -9,27 +9,18 @@ use fujimod_emulator_devices::bus::InterruptLine;
 use fujimod_emulator_devices::dma::Direction;
 use fujimod_emulator_devices::{Cx, Device, graph::Mapping};
 use fujimod_emulator_parts_io::serial::{InputLevel, Wire};
-use fujimod_emulator_parts_lens::x_mount_link;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 #[derive(Clone, PartialEq, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Input {
-    Fixed {
-        high: bool,
-    },
-    XMountStartup {
-        configuration: x_mount_link::Configuration,
-    },
+    Fixed { high: bool },
 }
 impl Input {
     fn wire(&self) -> Result<Box<dyn Wire>, String> {
         Ok(match self {
             Self::Fixed { high } => Box::new(InputLevel(*high)),
-            Self::XMountStartup { configuration } => {
-                Box::new(x_mount_link::Link::new(configuration.clone())?)
-            }
         })
     }
 }

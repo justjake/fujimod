@@ -3185,6 +3185,7 @@ dependencies = [
  "libm",
  "serde",
  "serde_json",
+ "zstd",
 ]
 
 [[package]]

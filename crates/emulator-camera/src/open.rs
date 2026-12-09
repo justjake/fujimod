@@ -291,7 +291,8 @@ pub struct Request {
     pub picture_focus: Option<fujimod_emulator_session::SceneFocus>,
     /// A virtual access point attached to the run's MT5931 endpoint.
     pub access_point: Option<serde_json::Map<String, serde_json::Value>>,
-    /// The lens description file of the lens on an EXR II body's X-mount
+    /// The lens part folder (its `part.json` and records) or a standalone lens
+    /// description file beside its records, for an EXR II body's X-mount
     /// connector. `None`: an empty mount.
     pub lens: Option<std::path::PathBuf>,
     /// Internal flash and SD card kept from an earlier open, for a power-on.

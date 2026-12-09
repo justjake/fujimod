@@ -12,15 +12,14 @@
 //!   and the high level another (INTIDs 131 and 115 on the X-T5).
 //!
 //! The wrapped serial controller (PL022 at 0xff910000) carries the lens
-//! protocol to [`x_mount_model::Port`]. Which lens is attached is a run input:
+//! protocol to [`fujimod_emulator_parts_lens::x_mount::Port`]. Which lens is attached is a run input:
 //! the manifest names a default and `XT5_LENS=none|xf18-55|xf23|prime` overrides it.
 //! Electrical meanings and timings are inferred, not measured.
 use fujimod_emulator_devices::checkpoint::Checkpoint;
 use fujimod_emulator_devices::parts::pins::Pin;
 use fujimod_emulator_devices::xp5::pins::{Pins, SharedPins};
 use fujimod_emulator_devices::{Cx, Device};
-use fujimod_emulator_parts_lens::x_mount_link::FixedReply;
-use fujimod_emulator_parts_lens::x_mount_model::{PinLevels, Port, Spec, Timing};
+use fujimod_emulator_parts_lens::x_mount::{FixedReply, PinLevels, Port, Spec, Timing};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -34,12 +33,15 @@ fn default_operation_us() -> u64 {
     1000
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Options {
     /// Default lens: a preset name or "none"; `XT5_LENS` overrides it.
     #[serde(default = "default_lens")]
     pub lens: String,
+    /// The mounted lens description, when the body names its catalog part.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<fujimod_emulator_parts_lens::x_mount::Description>,
     pub detect: Pin,
     pub sense: [Pin; 3],
     pub sense_unpowered: [bool; 3],
@@ -104,12 +106,17 @@ pub fn build_lens(
     if choice == "none" {
         return Ok(None);
     }
-    let mut spec = Spec::preset(choice)
-        .ok_or_else(|| format!("{LENS_ENV}={choice}: expected none, xf18-55, xf23 or prime"))?;
+    let mut spec = match &options.description {
+        Some(description) => {
+            Spec::invented(description).map_err(|error| format!("{LENS_ENV}={choice}: {error}"))?
+        }
+        None => Spec::preset(choice)
+            .ok_or_else(|| format!("{LENS_ENV}={choice}: expected none, xf18-55, xf23 or prime"))?,
+    };
     // Manifest replies add to the preset's declared replies and override them per family.
     for reply in &options.replies {
-        spec.replies.retain(|r| r.family != reply.family);
-        spec.replies.push(*reply);
+        spec.link.replies.retain(|r| r.family != reply.family);
+        spec.link.replies.push(*reply);
     }
     let (startup_us, busy_us) = match std::env::var(READY_ENV) {
         Ok(value) => {
@@ -132,18 +139,15 @@ pub fn build_lens(
     if ticks_per_second < 1000 {
         return Err("X-mount lens needs at least 1000 ticks per second".into());
     }
-    Ok(Some(Port::new(
-        spec,
-        Timing {
-            ticks_per_ms: ticks_per_second / 1000,
-            startup_ticks: ticks(startup_us)?,
-            busy_ticks: ticks(busy_us)?,
-            min_operation_ticks: ticks(options.operation_us)?,
-        },
-    )?))
+    let timing = Timing {
+        startup_ticks: ticks(startup_us)?,
+        busy_ticks: ticks(busy_us)?,
+        operation_ticks: ticks(options.operation_us)?,
+    };
+    Ok(Some(Port::with_timing(spec, timing, ticks_per_second)?))
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Saved {
     options: Options,
@@ -294,6 +298,16 @@ impl Device for Connector {
     fn name(&self) -> &'static str {
         "xp5-x-mount-lens"
     }
+    fn lens_aperture_ring(
+        &self,
+    ) -> Option<&(dyn fujimod_emulator_devices::capability::LensApertureRing + 'static)> {
+        Some(self)
+    }
+    fn lens_aperture_ring_mut(
+        &mut self,
+    ) -> Option<&mut (dyn fujimod_emulator_devices::capability::LensApertureRing + 'static)> {
+        Some(self)
+    }
     fn read(&mut self, cx: &mut Cx<'_>, address: u64, size: u8) -> u64 {
         self.update(cx);
         let value = self.transport.read(cx, address, size);
@@ -373,6 +387,20 @@ impl Device for Connector {
     }
     fn fingerprint(&self) -> Result<Value, String> {
         Ok(self.save())
+    }
+}
+
+impl fujimod_emulator_devices::capability::LensApertureRing for Connector {
+    fn aperture_ring(&self) -> Result<u16, String> {
+        // An empty mount has no ring to read; the catalog's default position
+        // remains selectable without a lens installed.
+        Ok(self.lens.as_ref().map_or(0, Port::aperture_ring))
+    }
+    fn set_aperture_ring(&mut self, f_tenths: u16) -> Result<(), String> {
+        match &self.lens {
+            Some(lens) => lens.set_aperture_ring(f_tenths),
+            None => Ok(()),
+        }
     }
 }
 

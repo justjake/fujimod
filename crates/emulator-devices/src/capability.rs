@@ -113,12 +113,14 @@ impl Capability for dyn SerialStatus {
     }
 }
 
-/// A mounted lens's physical aperture ring. The value is the ring's position
-/// code: `0` is A and each third stop above the widest aperture adds one.
+/// A mounted lens's physical aperture ring. A read returns the ring's stop:
+/// `0` is A and each third stop above the widest aperture adds one. A write
+/// takes the F-number in tenths (`0` is A) and the lens turns it into its
+/// stop, refusing one it does not have.
 pub trait LensApertureRing {
     fn aperture_ring(&self) -> Result<u16, String>;
     /// Move the ring without moving the iris motor.
-    fn set_aperture_ring(&mut self, ring: u16) -> Result<(), String>;
+    fn set_aperture_ring(&mut self, f_tenths: u16) -> Result<(), String>;
 }
 impl Capability for dyn LensApertureRing {
     fn of(device: &dyn Device) -> Option<&Self> {

@@ -2577,6 +2577,41 @@ impl Part {
                     }
                     sampling.evidence.validate()?;
                 }
+                crate::assembly::PeripheralPart::XMountLens { lens } => {
+                    use crate::assembly::XMountLensSource;
+                    let optics = &lens.optics;
+                    let records = &lens.records;
+                    let invented = lens.source == XMountLensSource::Invented;
+                    if lens.name.trim().is_empty()
+                        || lens.timing.startup_us == 0
+                        || lens.timing.busy_us == 0
+                        || lens.timing.operation_us == 0
+                        || !optics.focal_mm.iter().all(|f| f.is_finite() && *f > 0.0)
+                        || !optics.widest_f.iter().all(|f| f.is_finite() && *f >= 1.0)
+                        || !optics.smallest_f.is_finite()
+                        || optics.smallest_f < optics.widest_f[0].max(optics.widest_f[1])
+                        || optics.closest_focus_cm == 0
+                        || records.identification.is_empty()
+                        || invented != lens.identity.is_some()
+                        || records.catalogs.iter().enumerate().any(|(index, catalog)| {
+                            catalog.selector > 15
+                                || catalog.attributes > 31
+                                || catalog.data.is_empty()
+                                || records.catalogs[..index]
+                                    .iter()
+                                    .any(|other| other.selector == catalog.selector)
+                        })
+                        || lens.link.replies.iter().enumerate().any(|(index, reply)| {
+                            reply.family == 0
+                                || reply.family > 0x1ff
+                                || lens.link.replies[..index]
+                                    .iter()
+                                    .any(|other| other.family == reply.family)
+                        })
+                    {
+                        return Err(format!("X-mount lens part {} is invalid", self.id));
+                    }
+                }
                 crate::assembly::PeripheralPart::ImageSensor {
                     read_gate,
                     standby_gate,
