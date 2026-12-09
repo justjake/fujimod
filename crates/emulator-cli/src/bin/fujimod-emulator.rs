@@ -52,7 +52,11 @@ Run flags: --seconds N (guest time), --wall-seconds N (host time), --instruction
 --patch FILE, --stub NAME@ADDR=VALUE..., --discovery, --cpu-backend unicorn|dynarmic, and for XP5\n\
 --manifest FILE, --watch-pcs ADDR[,ADDR...], --watch-writes ADDR:LEN[,...] (physical),\n\
 --watch-reads ADDR:LEN[,...] (processor; one processor runs at a time),\n\
---dump ADDR:LEN[;...], --hash ADDR:LEN[;...].\n\
+--dump ADDR:LEN[;...], --hash ADDR:LEN[;...],\n\
+--handover-cache DIR [--handover-cache-max BYTES] (an XP5 Hypervisor start\n\
+that enters at EL3 saves the board its EL3 stages reach on Unicorn and reuses it when this\n\
+executable and every input match; per-firmware eviction budget 4 GiB by default,\n\
+retaining the newest save even when it alone exceeds the budget).\n\
 --gui opens the desktop window connected to the session; it applies --patch, timed from the\n\
 window's start.\n\
 boot prints a JSON report; it exits 0 at REC (EXR II, XP5) or at the end of the run, 2 at a stopped\n\
@@ -155,6 +159,12 @@ struct RunFlags {
     dump: Option<String>,
     hash: Option<String>,
     cpu_backend: Option<String>,
+    /// `--handover-cache`: where a Hypervisor start above EL1 saves and reuses the board its
+    /// EL3 stages reach on Unicorn. Off when absent.
+    handover_cache: Option<String>,
+    /// `--handover-cache-max`: per-firmware eviction budget in bytes; retain
+    /// the newest save even when it alone exceeds the budget.
+    handover_cache_max: Option<u64>,
     /// `--picture`: the camera's picture, in place of the description's.
     picture: Option<String>,
     /// `--picture-ev`: the picture's brightness in stops, in place of the description's.
@@ -178,7 +188,7 @@ enum Command {
 }
 
 /// Flags that take a value; `--gui` and `--discovery` are switches.
-const VALUED: [&str; 28] = [
+const VALUED: [&str; 30] = [
     "--camera",
     "--actions",
     "--picture",
@@ -207,6 +217,8 @@ const VALUED: [&str; 28] = [
     "--dump",
     "--hash",
     "--cpu-backend",
+    "--handover-cache",
+    "--handover-cache-max",
 ];
 
 fn parse_command(args: impl Iterator<Item = OsString>) -> Result<Option<Command>, String> {
@@ -351,6 +363,11 @@ fn parse_command(args: impl Iterator<Item = OsString>) -> Result<Option<Command>
     run.dump = take("--dump");
     run.hash = take("--hash");
     run.cpu_backend = take("--cpu-backend");
+    run.handover_cache = take("--handover-cache");
+    run.handover_cache_max = number("--handover-cache-max", take("--handover-cache-max"))?;
+    if run.handover_cache_max.is_some() && run.handover_cache.is_none() {
+        return Err("--handover-cache-max requires --handover-cache".into());
+    }
     let arguments = Arguments {
         camera,
         actions,
@@ -418,6 +435,10 @@ struct Actions {
 }
 
 impl Actions {
+    fn admit_xp5(&self) -> Result<(), String> {
+        self.refuse("XP5", true, false, true, true, true)
+    }
+
     fn from_list(actions: &[fujimod_camera::Action]) -> Result<Self, String> {
         use fujimod_camera::ActionInput;
         let mut built = Self::default();
@@ -532,7 +553,7 @@ impl Actions {
         }
         if !adc && !self.adcs.is_empty() {
             return Err(format!(
-                "adc actions need an application-profile run, not {generation}"
+                "adc actions need an XP5 or application-profile run, not {generation}"
             ));
         }
         if !timed_pictures && self.pictures.iter().any(|picture| picture.0 != 0) {
@@ -728,7 +749,6 @@ fn resolve_boot(arguments: &Arguments) -> Result<Boot, String> {
         ("boot", camera.boot.is_some()),
         ("hold", camera.hold.is_some()),
         ("loader_image", camera.loader_image.is_some()),
-        ("flash_image", camera.flash_image.is_some()),
         ("run_to_rec", camera.run_to_rec.is_some()),
         ("boot_cache", camera.boot_cache.is_some()),
         ("snapshot", camera.snapshot.is_some()),
@@ -740,7 +760,11 @@ fn resolve_boot(arguments: &Arguments) -> Result<Boot, String> {
             ));
         }
     }
-    let mut request = emulator::description::request(camera, &base)?;
+    // XP5 boot restores its linear flash through the startup medium, before execution.
+    // Keep it out of the higher-level open API, which models EXR II flash images.
+    let mut startup_camera = camera.clone();
+    startup_camera.flash_image = None;
+    let mut request = emulator::description::request(&startup_camera, &base)?;
     command_line_scene(
         &arguments.run,
         &mut request.picture,
@@ -763,6 +787,20 @@ fn resolve_boot(arguments: &Arguments) -> Result<Boot, String> {
     }
     .map_err(|error| error.to_string())?;
     let plan = emulator::plan(&library, &request).map_err(|error| error.to_string())?;
+    if let Some(image) = &camera.flash_image {
+        if plan.path != StartupPath::Xp5 {
+            return Err("boot camera.flash_image currently requires XP5".into());
+        }
+        let path = emulator::description::resolve(&base, image);
+        let size = std::fs::metadata(&path)
+            .map_err(|error| format!("{}: {error}", path.display()))?
+            .len();
+        if size != 0x0800_0000 {
+            return Err(
+                "an XP5 boot flash_image must contain the complete 128 MiB aperture".into(),
+            );
+        }
+    }
     let rom = emulator::rom_read(
         plan.boot_rom,
         plan.resolved.reference.firmware.boot_rom.is_some(),
@@ -1056,9 +1094,7 @@ fn run_exr2(mut boot_options: Boot) -> Result<Outcome, String> {
     let report = report?;
     if let Some(directory) = directory {
         let path = directory.join("board-state.json");
-        let state =
-            serde_json::to_vec_pretty(&session.board.state()).map_err(|error| error.to_string())?;
-        std::fs::write(&path, state).map_err(|error| format!("{}: {error}", path.display()))?;
+        boot::state_artifact::write_board(&path, &session.board)?;
     }
     if let Some(path) = boot_options.path(&run.save_snapshot) {
         boot::save_snapshot(&session, &path)?;
@@ -1082,6 +1118,48 @@ fn run_exr2(mut boot_options: Boot) -> Result<Outcome, String> {
     })
 }
 
+/// The value or absence of each handover cache process setting, from `read`.
+/// A value that is not Unicode refuses: converting it would key two different
+/// values alike.
+fn stated_process_settings(
+    read: impl Fn(&str) -> Option<OsString>,
+) -> Result<Vec<(String, Option<String>)>, String> {
+    xp5::PROCESS_SETTINGS
+        .iter()
+        .map(|name| {
+            let value = read(name)
+                .map(|value| {
+                    value.into_string().map_err(|_| {
+                        format!("{name} is not Unicode; the handover cache needs it to be")
+                    })
+                })
+                .transpose()?;
+            Ok((name.to_string(), value))
+        })
+        .collect()
+}
+
+/// The handover cache `--handover-cache` names, keyed by this executable's own bytes.
+fn handover_cache(
+    boot_options: &Boot,
+    run_options: &RunFlags,
+) -> Result<Option<xp5::HandoverCache>, String> {
+    let Some(directory) = boot_options.path(&run_options.handover_cache) else {
+        return Ok(None);
+    };
+    let executable = std::env::current_exe().map_err(|error| error.to_string())?;
+    let native = xp5::NativeIdentity::executable_file(&executable)?;
+    // This process runs the board, so its own settings are the ones to state.
+    let settings = stated_process_settings(|name| std::env::var_os(name))?;
+    xp5::HandoverCache::new(
+        directory,
+        run_options.handover_cache_max.unwrap_or(4 << 30),
+        native,
+    )?
+    .with_process_settings(settings)
+    .map(Some)
+}
+
 fn run_xp5(boot_options: Boot) -> Result<Outcome, String> {
     let run_options = boot_options.run.clone();
     boot_options.refuse_run(
@@ -1091,9 +1169,7 @@ fn run_xp5(boot_options: Boot) -> Result<Outcome, String> {
             ("save_card", run_options.save_card.is_some()),
         ],
     )?;
-    boot_options
-        .actions
-        .refuse("XP5", true, false, true, false, true)?;
+    boot_options.actions.admit_xp5()?;
     if boot_options.camera.nand_image.is_some() {
         return Err("camera.nand_image does not apply to XP5 runs".into());
     }
@@ -1109,31 +1185,11 @@ fn run_xp5(boot_options: Boot) -> Result<Outcome, String> {
             .join(",")
     });
     let gui = boot_options.gui;
-    let handover_cache = std::env::current_exe()
-        .ok()
-        .filter(|_| !std::env::var("FUJIMOD_HANDOVER_CACHE").is_ok_and(|value| value.trim() == "0"))
-        .map(|executable| xp5::HandoverCache {
-            state_directory: emulator::StateDir::from_env().path().to_owned(),
-            max_bytes: std::env::var("FUJIMOD_HANDOVER_CACHE_MAX")
-                .ok()
-                .and_then(|value| value.trim().parse().ok())
-                .filter(|&bytes| bytes > 0)
-                .unwrap_or(4 << 30),
-            executable,
-            environment: std::env::vars_os()
-                .map(|(name, value)| {
-                    (
-                        name.to_string_lossy().into_owned(),
-                        value.to_string_lossy().into_owned(),
-                    )
-                })
-                .collect(),
-        });
     let run = xp5::Run {
-        handover_cache,
         configuration: boot_options.resolved.clone(),
         load_snapshot: boot_options.path(&run_options.load_snapshot),
         save_snapshot: boot_options.path(&run_options.save_snapshot),
+        flash_image: boot_options.camera_path(&boot_options.camera.flash_image),
         manifest: boot_options.path(&run_options.manifest),
         watch_pcs: run_options.watch_pcs.clone(),
         watch_writes: run_options.watch_writes.clone(),
@@ -1145,6 +1201,7 @@ fn run_xp5(boot_options: Boot) -> Result<Outcome, String> {
         cards: boot_options.named_cards(),
         keys: boot_options.actions.keys(),
         gpio,
+        adcs: boot_options.actions.adcs.clone(),
         hdmi_connect_at_ms: boot_options.actions.hdmi_at_ms,
         usb_connect_at_ms: boot_options.actions.usb_at_ms,
         usb_enumerate_at_ms: boot_options.actions.usb_enumerate_at_ms,
@@ -1169,6 +1226,7 @@ fn run_xp5(boot_options: Boot) -> Result<Outcome, String> {
         seconds: Boot::duration(run_options.seconds, "seconds")?,
         instruction_limit: run_options.instruction_limit,
         wall_seconds: Boot::duration(run_options.wall_seconds, "wall_seconds")?,
+        handover_cache: handover_cache(&boot_options, &run_options)?,
         status_every: Boot::duration(run_options.status_every, "status_every")?
             .unwrap_or(Duration::from_secs(5)),
         execution_policy,
@@ -1447,10 +1505,8 @@ fn run_application(mut options: Boot) -> Result<Outcome, String> {
     }
     state["cpu_backend"] = serde_json::json!(cpu_backend);
     if let Some(output) = output {
+        let state = boot::state_artifact::write_value(&output.join("board-state.json"), state)?;
         let report = serde_json::to_string_pretty(&state).map_err(|error| error.to_string())?;
-        std::fs::create_dir_all(&output).map_err(|error| error.to_string())?;
-        std::fs::write(output.join("board-state.json"), &report)
-            .map_err(|error| error.to_string())?;
         println!("{report}");
     } else {
         let mut stdout = io::BufWriter::new(io::stdout().lock());
@@ -1474,6 +1530,7 @@ fn run_window(mut options: Boot) -> Result<Outcome, String> {
         cards: options.named_cards(),
         discovery: options.run.discovery,
         execution_policy: ExecutionPolicy::Exact,
+        execution_options: None,
         sd_card_transfer_ticks: None,
         card_layout: None,
         card_initialization_fault: None,
@@ -1625,6 +1682,24 @@ fn main() -> ExitCode {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
+    #[test]
+    fn handover_process_settings_refuse_a_value_that_is_not_unicode() {
+        use std::os::unix::ffi::OsStringExt;
+        let unset = |_: &str| None;
+        let stated = stated_process_settings(unset).unwrap();
+        assert_eq!(stated.len(), xp5::PROCESS_SETTINGS.len());
+        assert!(stated.iter().all(|(_, value)| value.is_none()));
+        let set = |name: &str| (name == "XT5_ADC").then(|| OsString::from("1=0x10"));
+        let stated = stated_process_settings(set).unwrap();
+        assert!(stated.contains(&("XT5_ADC".into(), Some("1=0x10".into()))));
+        // A lossy conversion would key two different values alike.
+        let invalid =
+            |name: &str| (name == "XT5_ADC").then(|| OsString::from_vec(vec![b'1', 0xff]));
+        let error = stated_process_settings(invalid).err().unwrap();
+        assert!(error.contains("XT5_ADC"), "{error}");
+    }
+
     fn args<'a>(args: &'a [&'a str]) -> impl Iterator<Item = OsString> + 'a {
         args.iter().map(OsString::from)
     }
@@ -1723,6 +1798,32 @@ mod tests {
         );
         assert_eq!(boot.run.mods, ["a", "b"]);
         assert!(boot.run.discovery);
+        // The handover cache is off unless named, and its bound needs a directory.
+        assert_eq!(boot.run.handover_cache, None);
+        let cached = arguments(
+            parse_command(args(&[
+                "boot",
+                "--camera",
+                "a.json",
+                "--handover-cache",
+                "saves",
+                "--handover-cache-max",
+                "1048576",
+            ]))
+            .unwrap(),
+        );
+        assert_eq!(cached.run.handover_cache.as_deref(), Some("saves"));
+        assert_eq!(cached.run.handover_cache_max, Some(1 << 20));
+        assert!(
+            parse_command(args(&[
+                "boot",
+                "--camera",
+                "a.json",
+                "--handover-cache-max",
+                "1048576",
+            ]))
+            .is_err()
+        );
         assert!(parse_command(args(&["boot", "--camera", "a", "--seconds", "-1"])).is_err());
         assert!(parse_command(args(&["boot", "--camera", "a", "--trace-limit", "3"])).is_err());
         assert!(
@@ -1732,6 +1833,35 @@ mod tests {
             .is_err()
         );
         assert!(parse_command(args(&["open", "--camera", "a.json", "--output", "out"])).is_err());
+    }
+
+    #[test]
+    fn xp5_accepts_switch_positions_and_hdmi_but_not_raw_power_inputs() {
+        let actions = Actions {
+            positions: vec!["power=OFF@1000".into()],
+            hdmi_at_ms: Some(500),
+            ..Default::default()
+        };
+        assert!(actions.refuse("XP5", true, false, true, true, true).is_ok());
+        assert!(
+            actions
+                .refuse("EXR II", false, false, false, false, false)
+                .is_err()
+        );
+        assert!(
+            actions
+                .refuse("application-profile", false, true, true, true, false)
+                .is_err()
+        );
+        let with_raw_power = Actions {
+            power: vec!["1000:0=1024".into()],
+            ..actions
+        };
+        assert!(
+            with_raw_power
+                .refuse("XP5", true, false, true, true, true)
+                .is_err()
+        );
     }
 
     #[test]
@@ -1963,6 +2093,24 @@ mod tests {
         let unknown: Result<fujimod_camera::Actions, _> =
             serde_json::from_value(serde_json::json!([{"at_ms": 0, "usb_enumerate": {"port": 1}}]));
         assert!(unknown.is_err());
+    }
+
+    #[test]
+    fn xp5_admits_adc_actions_at_start_and_later_guest_times() {
+        for at_ms in [0, 1, 2500] {
+            let list: fujimod_camera::Actions = serde_json::from_value(serde_json::json!([
+                {"at_ms": at_ms, "adc": {"channel": 2, "sample": 840}}
+            ]))
+            .unwrap();
+            let actions = Actions::from_list(&list.0).unwrap();
+            assert_eq!(actions.adcs, [(at_ms, 2, 840)]);
+            assert_eq!(actions.admit_xp5(), Ok(()));
+            assert!(
+                actions
+                    .refuse("EXR II", false, false, false, false, false)
+                    .is_err()
+            );
+        }
     }
 
     #[test]

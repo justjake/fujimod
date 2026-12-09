@@ -151,6 +151,43 @@ runtime is required. The Python package exposes the same construction through
 
 Physical contacts remain independent: clone `fujimod_emulator_devices::parts::card_contacts::Contacts` for host and board wiring, and use `Contacts::set(present, protected)` to change them. An initialization fault does not change card detect, write protection, or media content. Present State reports presence; protected writes, absent-card commands, and contact changes during a transfer refuse execution. `replace_card` requires an idle host and advances the medium revision. EXR II `Model::SdHost.options` and XP5 SD `controller` options accept `initialization_fault: "reject_cmd8"` without changing their contact or interrupt wiring. Session card presence/protection controls remain separate from this construction-time policy.
 
+## Diagnostic board artifacts
+
+Native CLI runs that write `board-state.json` keep large payloads in adjacent
+`board-state-data-NNNNNN.bin` files. The JSON keeps the existing board/device
+structure; a large scalar buffer is replaced by a reference:
+
+```json
+{"$binary":{"path":"board-state-data-000001.bin","offset":0,"length":4096,"encoding":"u8"}}
+```
+
+Offsets and lengths are bytes. `u8` represents a JSON array of integers in
+0..255, `utf8` a string, and `cbor` a numeric/boolean/null array, including
+nested arrays, with values and dimensions preserved. Long text uses `utf8`
+too, so binary data encoded as hex or base64 cannot evade the 128-byte inline
+limit. A register array's encoding describes its saved JSON values, not the
+hardware's register width. `$binary` is reserved for these references.
+
+The JSON and its referenced files travel together. Payload files are unique
+per export, and the JSON is replaced only after the data is written. Existing
+payload files are retained so a reader of an earlier export remains valid.
+Delete a run directory as a unit when its artifacts are no longer needed.
+
+Rust tools can use `fujimod_emulator_boot::state_artifact::Reader::new(json_path)`
+and `Reader::expand(selected_value)` to read only the field under investigation.
+`Reader::bytes(reference)` returns its encoded bytes directly. The
+`state_artifact::read(json_path)` convenience function expands a complete
+artifact and also accepts legacy inline JSON; whole-image expansion can
+allocate large arrays and is unnecessary for routine register inspection.
+Readers reject invalid references, paths outside the artifact directory, and
+out-of-file ranges. These diagnostic files do not replace machine snapshots.
+
+`Board::export_state` takes an explicit binary sink. Devices with large owned
+buffers override `Device::export_state` to avoid constructing JSON numbers
+first; XP5 flash pages and display pixels use this path. Other models retain
+their existing observations through a lossless compaction adapter. Export
+does not issue MMIO, advance virtual time, or restore device state.
+
 ## Durable snapshots
 
 `session.checkpoint(None)?.export()?` returns a versioned binary archive that can

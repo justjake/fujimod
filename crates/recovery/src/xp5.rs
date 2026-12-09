@@ -590,7 +590,8 @@ fn mmio_halfword(address: u64) -> bool {
 /// Whether the loader runs `op` as a board operation: 0 writes a word, 1 changes the masked bits
 /// of a word, 2 waits `value` (or the startup delay when 0), 3 changes the masked bits of a
 /// halfword, 4 polls a halfword until its masked bits equal `value`, 5 reads a word, changes its
-/// masked bits and writes it back as a halfword, and 6 waits `value`.
+/// masked bits and writes it back as a halfword, 6 waits `value`, and 10 polls a word until its
+/// masked bits equal `value` (1,000 attempts with a delay between reads).
 fn board_operation(op: &Operation) -> bool {
     match op.kind {
         0 | 1 => mmio(op.address),
@@ -600,6 +601,7 @@ fn board_operation(op: &Operation) -> bool {
         }
         5 => mmio(op.address) && op.mask <= u16::MAX.into() && op.value & !op.mask == 0,
         6 => op.address == 0 && op.mask == 0 && (1..=1000).contains(&op.value),
+        10 => mmio(op.address) && op.mask != 0 && op.value & !op.mask == 0,
         _ => false,
     }
 }
@@ -1312,6 +1314,71 @@ fn bind_diagnostics(
     Ok(())
 }
 
+/// Select an asset only when it implements every operation the recipe requests.
+/// The standard and internal-flash assets include word polls; the other
+/// published variants predate that operation and must refuse it.
+fn require_word_poll_support(setup: &Setup, name: &str) -> Result<()> {
+    require(
+        setup
+            .board
+            .operations
+            .iter()
+            .chain(&setup.host_prelude)
+            .all(|op| op.kind != 10),
+        &format!("The {name} loader does not support word polls"),
+    )
+}
+
+fn select_loader(
+    setup: &Setup,
+    internal_flash: bool,
+    stock_selector: bool,
+    speed: bool,
+) -> Result<&'static Loader> {
+    Ok(match (setup.card_loader, internal_flash) {
+        (CardLoader::Standard, false) if speed => {
+            require_word_poll_support(setup, "speed")?;
+            &CARD_SPEED
+        }
+        (CardLoader::Standard, false) => &CARD,
+        (CardLoader::Standard, true) => &INTERNAL_FLASH,
+        (CardLoader::Xe5, false) => {
+            require(
+                setup
+                    .board
+                    .operations
+                    .iter()
+                    .chain(&setup.host_prelude)
+                    .all(|op| op.kind != 10),
+                "The X-E5 loader does not support word polls",
+            )?;
+            require(
+                setup.card_boot.is_none() && !stock_selector,
+                "The X-E5 loader does not support card-resident setup or a stock-selector startup",
+            )?;
+            &XE5
+        }
+        (CardLoader::Xm5, false) => {
+            require_word_poll_support(setup, "X-M5")?;
+            require(
+                setup.card_boot.is_none() && !stock_selector,
+                "The X-M5 loader does not support card-resident setup or a stock-selector startup",
+            )?;
+            &XM5
+        }
+        (CardLoader::Xm5, true) => {
+            return Err(image::Error::Invalid(
+                "The X-M5 loader does not support the internal-flash startup binding".into(),
+            ));
+        }
+        (CardLoader::Xe5, true) => {
+            return Err(image::Error::Invalid(
+                "The X-E5 loader does not support the internal-flash startup binding".into(),
+            ));
+        }
+    })
+}
+
 fn package_inner(
     inverted: &[u8],
     setup: &Setup,
@@ -1336,39 +1403,12 @@ fn package_inner(
         "The stock-selector startup is a card-loader startup without card-resident setup",
     )?;
     let prefix = setup.verify(inverted)?;
-    let loader = match (setup.card_loader, internal_flash.is_some()) {
-        (CardLoader::Standard, false)
-            if SPEED_LOADER.load(std::sync::atomic::Ordering::Relaxed) =>
-        {
-            &CARD_SPEED
-        }
-        (CardLoader::Standard, false) => &CARD,
-        (CardLoader::Standard, true) => &INTERNAL_FLASH,
-        (CardLoader::Xe5, false) => {
-            require(
-                setup.card_boot.is_none() && stock_selector.is_none(),
-                "The X-E5 loader does not support card-resident setup or a stock-selector startup",
-            )?;
-            &XE5
-        }
-        (CardLoader::Xm5, false) => {
-            require(
-                setup.card_boot.is_none() && stock_selector.is_none(),
-                "The X-M5 loader does not support card-resident setup or a stock-selector startup",
-            )?;
-            &XM5
-        }
-        (CardLoader::Xm5, true) => {
-            return Err(image::Error::Invalid(
-                "The X-M5 loader does not support the internal-flash startup binding".into(),
-            ));
-        }
-        (CardLoader::Xe5, true) => {
-            return Err(image::Error::Invalid(
-                "The X-E5 loader does not support the internal-flash startup binding".into(),
-            ));
-        }
-    };
+    let loader = select_loader(
+        setup,
+        internal_flash.is_some(),
+        stock_selector.is_some(),
+        SPEED_LOADER.load(std::sync::atomic::Ordering::Relaxed),
+    )?;
     let copied_end = setup.base + setup.low_length as u64;
     let window = extension_window(
         setup.base,
@@ -1816,6 +1856,72 @@ mod tests {
             .operations
             .push(setup.board.operations[0].clone());
         assert!(build(&setup).is_err());
+    }
+
+    #[test]
+    fn xe5_loader_refuses_word_poll_operations_it_cannot_execute() {
+        for prelude in [false, true] {
+            let (data, mut setup, ram) = fixture();
+            setup.card_loader = CardLoader::Xe5;
+            setup.extension_alignment = ExtensionAlignment::Page4KiB;
+            let op = Operation {
+                address: 0xff9b207c,
+                mask: 1,
+                value: 1,
+                kind: 10,
+            };
+            if prelude {
+                setup.host_prelude.push(op);
+            } else {
+                setup.board.operations.push(op);
+            }
+            let error = package(&data, &setup, Some(ram), 0, StartupStop::Continue, false)
+                .err()
+                .expect("unsupported word poll must be refused");
+            assert!(
+                error
+                    .to_string()
+                    .contains("X-E5 loader does not support word polls")
+            );
+        }
+    }
+
+    #[test]
+    fn word_polls_require_a_capable_asset_even_when_speed_is_requested() {
+        for prelude in [false, true] {
+            let (_, mut setup, _) = fixture();
+            let operation = Operation {
+                address: 0xff9b207c,
+                mask: 1,
+                value: 1,
+                kind: 10,
+            };
+            if prelude {
+                setup.host_prelude.push(operation);
+            } else {
+                setup.board.operations.push(operation);
+            }
+            assert!(select_loader(&setup, false, false, false).is_ok());
+            // Internal-flash selection remains independent of the speed flag.
+            for speed in [false, true] {
+                assert!(select_loader(&setup, true, false, speed).is_ok());
+            }
+            for (variant, speed, name) in [
+                (CardLoader::Standard, true, "speed"),
+                (CardLoader::Xe5, false, "X-E5"),
+                (CardLoader::Xm5, false, "X-M5"),
+            ] {
+                setup.card_loader = variant;
+                let error = select_loader(&setup, false, false, speed)
+                    .err()
+                    .expect("this published loader cannot execute word polls");
+                assert!(
+                    error
+                        .to_string()
+                        .contains(&format!("{name} loader does not support word polls"))
+                );
+            }
+        }
     }
 
     #[test]
@@ -3513,6 +3619,30 @@ mod tests {
         });
         let declared = declare(&setup, 0x2000, 0x1000);
         assert!(package(&data, &declared, Some(ram), 0, StartupStop::Continue, false).is_ok());
+    }
+
+    #[test]
+    fn board_word_poll_checks_width_mask_and_expected_bits() {
+        let mut op = Operation {
+            address: 0xff9b207c,
+            mask: 0x10000,
+            value: 0x10000,
+            kind: 10,
+        };
+        assert!(board_operation(&op));
+        op.value = 0;
+        assert!(board_operation(&op));
+        op.address += 2;
+        assert!(!board_operation(&op));
+        op.address = 0xff9b207c;
+        op.mask = 0;
+        assert!(!board_operation(&op));
+        op.mask = 1;
+        op.value = 2;
+        assert!(!board_operation(&op));
+        op.value = 1;
+        op.address = 0x200000;
+        assert!(!board_operation(&op));
     }
 
     #[test]

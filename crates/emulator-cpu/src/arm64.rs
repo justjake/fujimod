@@ -2,6 +2,7 @@
 use super::{Access, Register};
 
 pub mod checkpoint;
+pub mod cortex_a53;
 
 /// Resolve a register name used by AArch64 sessions or their ARM32 companions.
 pub fn register(name: &str) -> Result<Register, String> {
@@ -48,6 +49,10 @@ pub fn system_register(name: &str) -> Result<super::arm::SystemRegister, String>
         "CNTFRQ_EL0" => 0xdf00,
         "MPIDR_EL1" => 0xc005,
         "SCTLR_EL1" => 0xc080,
+        "CCSIDR_EL1" => 0xc800,
+        "CLIDR_EL1" => 0xc801,
+        "CSSELR_EL1" => 0xd000,
+        "CTR_EL0" => 0xd801,
         "CPACR_EL1" => 0xc082,
         "TTBR0_EL1" => 0xc100,
         "TTBR1_EL1" => 0xc101,

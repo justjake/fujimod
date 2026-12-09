@@ -155,6 +155,62 @@ fn a_reused_barrier_strands_no_processor() {
     );
 }
 
+#[test]
+fn disabling_polling_also_disables_scheduler_spin_holding() {
+    let mut configured = barrier(true);
+    configured.set_poll_loops(false).unwrap();
+    let mut reference = barrier(false);
+    reference.set_poll_loops(false).unwrap();
+    configured.run_until(4_000, 64).unwrap();
+    reference.run_until(4_000, 64).unwrap();
+    assert_eq!(
+        configured.complete_state().unwrap(),
+        reference.complete_state().unwrap()
+    );
+    for stats in configured.loop_statistics().unwrap().as_array().unwrap() {
+        assert_eq!(stats["loop_spin_holds"].as_u64().unwrap_or(0), 0);
+    }
+}
+
+#[test]
+fn a_portable_checkpoint_preserves_pending_spin_accounting() {
+    let mut source = barrier(true);
+    let mut observed_debt = false;
+    for tick in (100..10_000).step_by(63) {
+        source.run_until(tick, 64).unwrap();
+        if source.state.borrow().spins.debt.iter().all(|&n| n == 0) {
+            continue;
+        }
+        observed_debt = true;
+        let local = source.checkpoint(None).unwrap();
+        let encoded = local.export().unwrap();
+        let mut restored = barrier(true);
+        let point = restored.import_keyframe(&encoded).unwrap();
+        restored.restore_keyframe(&point).unwrap();
+        for offset in [1, 2, 3, 7, 64, 200] {
+            source.run_until(tick + offset, 64).unwrap();
+            restored.run_until(tick + offset, 64).unwrap();
+            assert_eq!(
+                source.complete_state().unwrap(),
+                restored.complete_state().unwrap()
+            );
+        }
+        source.restore_keyframe(&local).unwrap();
+        for offset in [1, 2, 3, 7, 64, 200] {
+            source.run_until(tick + offset, 64).unwrap();
+        }
+        assert_eq!(
+            source.complete_state().unwrap(),
+            restored.complete_state().unwrap()
+        );
+        break;
+    }
+    assert!(
+        observed_debt,
+        "the checkpoint must cross deferred spin accounting"
+    );
+}
+
 /// Processor 0 spins until processor 1 sets a flag after a counted delay.
 fn flag(enabled: bool) -> Board {
     let board = board(&[CODE + 0x100, CODE + 0x200], |_| {
@@ -204,4 +260,32 @@ fn a_held_spin_leaves_where_running_it_would() {
         }
         assert_eq!(scalar(held.cpu(0).unwrap(), Register::X(5)).unwrap(), 0x55);
     }
+}
+
+#[test]
+fn diagnostic_state_export_carries_pending_spin_accounting() {
+    use fujimod_emulator_devices::state::export::{Encoding, Reference, Sink};
+    struct Discard;
+    impl Sink for Discard {
+        fn store(&mut self, encoding: Encoding, bytes: &[u8]) -> Result<Reference, String> {
+            Ok(Reference {
+                path: "state.bin".into(),
+                offset: 0,
+                length: bytes.len(),
+                encoding,
+            })
+        }
+    }
+    let mut board = barrier(true);
+    for tick in (100..10_000).step_by(63) {
+        board.run_until(tick, 64).unwrap();
+        let debt = board.state.borrow().spins.debt.clone();
+        if debt.iter().all(|&n| n == 0) {
+            continue;
+        }
+        let exported = board.export_state(&mut Discard).unwrap();
+        assert_eq!(exported["spin_debt"], serde_json::json!(debt));
+        return;
+    }
+    panic!("the export must cross deferred spin accounting");
 }

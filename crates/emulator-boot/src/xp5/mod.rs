@@ -17,10 +17,11 @@ mod profile;
 mod rom_start;
 mod run;
 
-pub use handover_cache::HandoverCache;
+pub use handover::{Handed, open_with_handover};
+pub use handover_cache::{HandoverCache, NativeIdentity, PROCESS_SETTINGS};
 pub use run::{Run, RunHost, run_boot};
 
-use fujimod_catalog_configuration::{RunEngine, RunStart};
+use fujimod_catalog_configuration::RunStart;
 use fujimod_catalog_resolution::ResolvedConfiguration;
 use fujimod_emulator::board::bus::Mode;
 use std::{collections::BTreeMap, path::PathBuf};
@@ -38,6 +39,7 @@ pub struct Startup {
     pub output: Option<PathBuf>,
     pub mode: Mode,
     pub execution_policy: fujimod_emulator_cpu::ExecutionPolicy,
+    pub execution_options: fujimod_emulator::board::factory::ExecutionOptions,
     pub quantum: Option<usize>,
     /// Named camera settings (`setup=done`, `language=en`) the loader start boots with, from
     /// the user profile the firmware's settings layout locates. Empty: the flash as installed.
@@ -53,9 +55,9 @@ pub struct Startup {
 /// EL0/EL1 only.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Handover {
-    /// Runs the boot ROM and card stages on Unicorn, with the scheduler windows
-    /// and device graph of the Hypervisor board that will receive its state.
-    Source(RunEngine),
+    /// Runs the boot ROM and card stages on Unicorn, with the device graph of
+    /// the Hypervisor board that will receive its state.
+    Source(fujimod_catalog_configuration::RunEngine),
     /// The Hypervisor board that receives it. Its A53 reset state is an EL1
     /// placeholder; the handed-over state replaces it before anything runs.
     Target,
@@ -108,6 +110,7 @@ pub(super) fn open_startup(
         output: run_directory,
         mode,
         execution_policy,
+        execution_options,
         quantum: quantum_override,
         camera_settings,
         flash_seeds,
@@ -261,6 +264,7 @@ pub(super) fn open_startup(
         run_directory.as_deref(),
         mode,
         execution_policy,
+        execution_options,
         quantum_override,
         rom.as_ref(),
         &loader,

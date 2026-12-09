@@ -259,6 +259,13 @@ class Board:
         flash_seeds: Sequence[tuple[int, str | PathLike[str]]] = (),
         engine: str | None = None,
         cpu_backend: Literal["unicorn", "dynarmic"] | None = None,
+        execution_policy: ExecutionPolicy | None = None,
+        unicorn_workers: bool | None = None,
+        poll_loops: bool | None = None,
+        handover: bool = False,
+        handover_cache: str | PathLike[str] | None = None,
+        handover_cache_max: int | None = None,
+        handover_process_settings: Mapping[str, str | None] | None = None,
         manifest: str | PathLike[str] | None = None,
         application_plan: str | PathLike[str] | None = None,
         discovery: bool = False,
@@ -281,6 +288,24 @@ class Board:
         slot 2 of an XP5 loader start on a body with two slots.
         ``scene`` loads the selected board's scene document.
         ``cpu_backend`` overrides the selected Cortex-A7 or Cortex-R5F engine.
+        ``execution_policy`` selects ``exact`` or ``interactive`` when constructing
+        an XP5 board. If omitted, the XP5 board starts with the exact policy.
+        ``unicorn_workers`` and ``poll_loops`` select per-board XP5 execution
+        options, defaulting to False and True respectively. They never read
+        process environment settings.
+        ``handover=True`` runs an XP5 Hypervisor ROM, SD-card or setup start
+        through its EL3 stages on Unicorn before returning the board at EL1.
+        Guest time and instruction counts include those stages. An explicit
+        ``handover_cache`` directory reuses that boundary; its key includes
+        the loaded native extension's SHA-256. ``handover_cache_max`` sets a
+        per-firmware eviction budget (default 4 GiB), retaining the newest
+        save even when it alone exceeds the budget. Caching requires Exact policy and
+        ``handover_process_settings`` declaring every name in the Rust boot
+        API's ``xp5::PROCESS_SETTINGS`` as a string or None (unset). The caller
+        must supply the actual process values, held unchanged from before the
+        first emulator use; some legacy devices cache them process-wide.
+        This API does not read or set environment variables. Without that
+        declaration or a directory, handover runs uncached.
         ``nand`` and
         ``settings`` supply optional persistent storage inputs. No file path
         is inferred from the selected configuration.
@@ -317,6 +342,39 @@ class Board:
         "en"}``. The profile is built from the update file and the firmware's
         catalog settings layout; absence boots the flash as installed.
         """
+        if type(handover) is not bool:
+            raise TypeError("handover must be bool")
+        if handover_process_settings is not None:
+            if not isinstance(handover_process_settings, Mapping) or any(
+                not isinstance(key, str)
+                or (value is not None and not isinstance(value, str))
+                for key, value in handover_process_settings.items()
+            ):
+                raise TypeError(
+                    "handover_process_settings must map strings to strings or None"
+                )
+            if handover_cache is None:
+                raise ValueError("handover_process_settings requires handover_cache")
+        if handover_cache_max is not None:
+            if handover_cache is None:
+                raise ValueError("handover_cache_max requires handover_cache")
+            if (
+                type(handover_cache_max) is not int
+                or not 0 < handover_cache_max < 1 << 64
+            ):
+                raise ValueError(
+                    "handover_cache_max must be a positive unsigned 64-bit integer"
+                )
+        if handover_cache is not None:
+            if not handover:
+                raise ValueError("handover_cache requires handover=True")
+            handover_cache = cls._input_path(handover_cache, "handover_cache")
+        for name, value in (
+            ("unicorn_workers", unicorn_workers),
+            ("poll_loops", poll_loops),
+        ):
+            if value is not None and type(value) is not bool:
+                raise TypeError(f"{name} must be bool or None")
         configuration_id = cls._identifier(configuration_id, "configuration_id")
         if isinstance(overlays, (str, bytes)) or not isinstance(overlays, Sequence):
             raise TypeError("overlays must be a sequence of catalog overlay IDs")
@@ -415,6 +473,17 @@ class Board:
             flash_seeds=list(flash_seeds),
             engine=engine,
             cpu_backend=cpu_backend,
+            execution_policy=execution_policy,
+            unicorn_workers=unicorn_workers,
+            poll_loops=poll_loops,
+            handover=handover,
+            handover_cache=handover_cache,
+            handover_cache_max=handover_cache_max,
+            handover_process_settings=(
+                None
+                if handover_process_settings is None
+                else dict(handover_process_settings)
+            ),
             manifest=manifest,
             application_plan=application_plan,
             discovery=discovery,
@@ -821,6 +890,24 @@ class Board:
         if policy not in ("exact", "interactive"):
             raise ValueError("execution policy must be 'exact' or 'interactive'")
         self._native.set_execution_policy(policy)
+
+    def configure_aarch64_model(
+        self, core: int, model: Mapping[str, object] | None = None
+    ) -> dict[str, object]:
+        """Select an explicit A53 cache/control model before any guest executes.
+
+        Requires Exact AArch64 EL1 execution. The reference configuration uses
+        32 KiB instruction/data L1 caches and a 1 MiB unified L2, with 64-byte
+        lines. These are virtual inputs, not measurements of a camera. Supply a
+        model to select other supported geometry. The returned configuration is
+        suitable for recording alongside run inputs. Checkpoints retain it and
+        its register state; changing to Interactive is refused.
+        """
+        self._ensure_open()
+        encoded = None if model is None else json.dumps(dict(model))
+        return _json_object(
+            json.loads(self._native.configure_aarch64_model(core, encoded))
+        )
 
     @property
     def native(self) -> _native.Board:

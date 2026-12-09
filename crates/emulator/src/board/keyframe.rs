@@ -24,6 +24,8 @@ struct Saved {
     instructions: Vec<u64>,
     epoch_instructions: Vec<u64>,
     accounted: Vec<u64>,
+    /// Instructions already executed by a spin wake, charged at its next turn.
+    spin_debt: Vec<u64>,
     deadlines: Vec<Option<u64>>,
     generations: Vec<u64>,
     error: Option<String>,
@@ -57,6 +59,7 @@ pub struct Keyframe {
     next_core: usize,
     slice_left: usize,
     quantum: Option<usize>,
+    poll_loops: bool,
     host_pause: bool,
     isolated_core: Option<usize>,
     hooks: Vec<(usize, Option<HookId>)>,
@@ -93,6 +96,9 @@ impl State {
     fn checkpoint_boundary(&self) -> Result<(), String> {
         if self.active_slice.is_some() || self.parallel.is_some() || self.memory_access {
             return Err("keyframe requires a stopped board".into());
+        }
+        if self.spins.any_held() {
+            return Err("keyframe requires all held spins to be settled".into());
         }
         if self.memory.models_data_cache() {
             return Err("keyframes do not support modeled data-cache state".into());
@@ -154,10 +160,9 @@ impl State {
             blocks: _,
             run_entries: _,
             polls: _,
-            // Host-only: every run ends with no processor held in a spin;
-            // entries a walk out of a spin executed past the run's end are
-            // accounted at the processor's next turn.
-            spins: _,
+            // Held processors settle before capture; their uncharged entries
+            // still affect the next turn and must travel with the checkpoint.
+            spins,
             settled: _,
             active_slice: _,
             code_write_deferred: _,
@@ -193,6 +198,7 @@ impl State {
             instructions: instructions.clone(),
             epoch_instructions: epoch_instructions.clone(),
             accounted: accounted.clone(),
+            spin_debt: spins.debt().to_vec(),
             deadlines: deadlines.clone(),
             generations: generations.clone(),
             error: error.clone(),
@@ -218,6 +224,7 @@ impl State {
         }
     }
     fn restore_state(&mut self, saved: &Saved) -> Result<(), String> {
+        self.spins.restore_debt(&saved.spin_debt)?;
         self.execution_policy = saved.execution_policy;
         self.power_off = saved.power_off;
         self.clock_limit = None;
@@ -330,6 +337,7 @@ impl Board {
             next_core: self.next_core.get(),
             slice_left: self.slice_left.get(),
             quantum: self.quantum.get(),
+            poll_loops: self.poll_loops.get(),
             host_pause: self.host_pause.get(),
             isolated_core: self.isolated_core.get(),
             hooks: self.hook_wiring(),
@@ -382,6 +390,7 @@ impl Board {
         {
             return Err("keyframe execution wiring differs".into());
         }
+        state.spins.validate_debt(&saved.saved.spin_debt)?;
         state.bus.validate_checkpoint(&saved.devices)?;
         match (&state.domain, &saved.domain) {
             (None, None) => (),
@@ -418,6 +427,13 @@ impl Board {
             for (cpu, saved) in self.cpus.iter().zip(&saved.processors) {
                 cpu.restore(saved.as_ref())?;
             }
+            // Some backend snapshots carry architecture only. Reapply the
+            // saved board policy even when the receiving board already has
+            // that policy: its CPU backends may still have their initial one.
+            for cpu in self.cpus.iter() {
+                cpu.set_execution_policy(saved.saved.execution_policy)?;
+            }
+            self.set_poll_loops(saved.poll_loops)?;
             // RAM/TCM restoration can invalidate reservations. The complete
             // physical domain rolls back only after every CPU has restored.
             state
@@ -426,6 +442,11 @@ impl Board {
                 .map_err(|_| "exclusive monitors poisoned")?
                 .restore_checkpoint(&saved.exclusive)?;
             state.restore_state(&saved.saved)?;
+            let enable_m4_reads =
+                state.execution_policy == ExecutionPolicy::Interactive && board_loop_window(&state);
+            for read in &self.m4_engine_reads {
+                read.set_enabled(enable_m4_reads);
+            }
             if let (Some(mut domain), Some(saved_domain)) = (state.domain.take(), &saved.domain) {
                 domain.restore_checkpoint(saved_domain, &mut state.timeline)?;
                 state.domain = Some(domain);

@@ -11,11 +11,14 @@ use std::sync::{
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 mod portable;
+const SCTLR_NATIVE_RES1: u64 = (1 << 7) | (1 << 8);
 
 /// Two loaded registers, optional base writeback, and the next PC.
 pub type MmioUpdates = arrayvec::ArrayVec<(Register, u64), 4>;
 
 pub enum Op {
+    ConfigureAarch64Model(arm64::cortex_a53::Config),
+    PollLoops(bool),
     Read(Register),
     Write(Register, Vec<u8>),
     Translate(u64, Access),
@@ -191,6 +194,22 @@ fn fast_counter_read(
     Some((((syndrome >> 5) & 31) as u32, value))
 }
 
+/// Allocated A64 prefetch forms have no modeled memory write. Keep this
+/// narrower than the load/store decoder's rejection set: reserved encodings
+/// and unsupported store families must retain conservative invalidation.
+fn is_prefetch(word: u32) -> bool {
+    word & 0xff00_0000 == 0xd800_0000 // PRFM literal.
+        || word & 0xffc0_0000 == 0xf980_0000 // PRFM unsigned immediate.
+        || word & 0xffe0_0c00 == 0xf880_0000 // PRFUM unscaled immediate.
+        || word & 0xffe0_4c00 == 0xf8a0_4800 // PRFM register, option<1> = 1.
+}
+
+fn zero_block(address: u64, dczid: u64) -> (u64, usize) {
+    // DCZID.BS encodes log2(block size in 32-bit words).
+    let bytes = 4_usize << (dczid & 15);
+    (address & !(bytes as u64 - 1), bytes)
+}
+
 pub fn base_register(r: u8) -> Register {
     if r == 31 {
         Register::Sp
@@ -226,6 +245,39 @@ pub struct Registers {
     system: Vec<(u16, u64)>,
     interrupts: [bool; 2],
     exclusive: fujimod_emulator_cpu::exclusive::Saved,
+    model: Option<arm64::cortex_a53::State>,
+}
+impl Registers {
+    pub(super) fn validate_affinity(&self, expected: Option<u64>) -> Result<(), String> {
+        if self.model.as_ref().map(|model| model.mpidr()) != expected {
+            return Err("HVF snapshot AArch64 model affinity differs".into());
+        }
+        Ok(())
+    }
+    pub(super) fn validate_model(
+        &self,
+        expected: Option<arm64::cortex_a53::Config>,
+    ) -> Result<(), String> {
+        if self.model.as_ref().map(|model| model.config()) != expected {
+            return Err("HVF snapshot AArch64 model configuration differs".into());
+        }
+        if let Some(model) = &self.model {
+            model.validate()?;
+            if !matches!(self.core[ffi::PSTATE as usize] & 0x1f, 4 | 5) {
+                return Err("HVF modeled snapshot requires AArch64 EL1 state".into());
+            }
+            for &register in &[ffi::SCTLR, 0xd000] {
+                let mut saved = model.clone();
+                let value = saved
+                    .access(register, None)?
+                    .ok_or("missing modeled register")?;
+                if !self.system.contains(&(register, value)) {
+                    return Err("HVF snapshot modeled register state differs".into());
+                }
+            }
+        }
+        Ok(())
+    }
 }
 // Architecturally writable EL1 state. Excludes device/GIC acknowledgments,
 // read-only feature registers and the backend's debug instrumentation.
@@ -793,6 +845,8 @@ fn guest_to_host_wait_ns(guest_ns: u64, scale: u64) -> u64 {
 
 struct Processor {
     cpu: u64,
+    /// Native DC ZVA geometry from the configuration that created this vCPU.
+    dczid: u64,
     monitor: fujimod_emulator_cpu::exclusive::Owner,
     exit: *const ffi::Exit,
     vm: Arc<Machine>,
@@ -807,14 +861,15 @@ struct Processor {
     /// Host-only diagnostic: with `FUJIMOD_ACCESS_HISTOGRAM` set, device
     /// reads served in place, by physical address and PC.
     fast_read_histogram: std::cell::RefCell<Option<std::collections::HashMap<(u64, u64), u64>>>,
-    /// Poll rounds of an interactive run (`PollRound`); `FUJIMOD_POLL_LOOPS=0`
-    /// turns them off.
+    /// Caller-selected permission to accelerate proven Interactive poll rounds.
     poll_rounds: bool,
     poll: Option<PollRound>,
     /// Counters: rounds skipped to a device change or the end of a run, and
     /// the guest nanoseconds they charged.
     poll_skips: u64,
     poll_skipped_ns: u64,
+    model: std::cell::RefCell<Option<arm64::cortex_a53::State>>,
+    has_executed: std::cell::Cell<bool>,
 }
 /// A device read served in place: the load's PC and physical address, the
 /// value and the first tick at which a scheduled device event may change it.
@@ -857,11 +912,24 @@ impl Processor {
         }
         let mut cpu = 0;
         let mut exit = std::ptr::null();
+        let mut dczid = 0;
         unsafe {
-            ffi::check(
-                ffi::hv_vcpu_create(&mut cpu, &mut exit, std::ptr::null()),
-                "create vCPU",
-            )?;
+            let config = ffi::hv_vcpu_config_create();
+            if config.is_null() {
+                return Err("HVF create vCPU configuration returned null".into());
+            }
+            let configured = ffi::check(
+                ffi::hv_vcpu_config_get_feature_reg(config, ffi::FEATURE_DCZID_EL0, &mut dczid),
+                "read configured DCZID_EL0",
+            )
+            .and_then(|()| {
+                ffi::check(
+                    ffi::hv_vcpu_create(&mut cpu, &mut exit, config),
+                    "create vCPU",
+                )
+            });
+            ffi::os_release(config);
+            configured?;
         }
         let monitor = vm
             .monitors
@@ -879,6 +947,7 @@ impl Processor {
         };
         let p = Self {
             cpu,
+            dczid,
             monitor,
             exit,
             vm,
@@ -892,10 +961,12 @@ impl Processor {
             fast_read_histogram: std::cell::RefCell::new(
                 std::env::var_os("FUJIMOD_ACCESS_HISTOGRAM").map(|_| Default::default()),
             ),
-            poll_rounds: std::env::var_os("FUJIMOD_POLL_LOOPS").is_none_or(|v| v != "0"),
+            poll_rounds: true,
             poll: None,
             poll_skips: 0,
             poll_skipped_ns: 0,
+            model: Default::default(),
+            has_executed: Default::default(),
         };
         unsafe {
             ffi::check(
@@ -944,6 +1015,77 @@ impl Processor {
             )
         }
     }
+    fn model_el1(&self) -> Result<(), String> {
+        if !matches!(self.reg(ffi::PSTATE)? & 0x1f, 4 | 5) {
+            return Err("configured AArch64 model supports AArch64 EL1 execution only".into());
+        }
+        Ok(())
+    }
+    fn configure_model(&self, config: arm64::cortex_a53::Config) -> Result<(), String> {
+        if self.has_executed.get() || self.model.borrow().is_some() {
+            return Err("AArch64 model must be configured once before execution".into());
+        }
+        self.model_el1()?;
+        let model = arm64::cortex_a53::State::with_affinity(
+            config,
+            self.sys(ffi::SCTLR)?,
+            self.sys(arm64::cortex_a53::MPIDR_EL1)?,
+        )?;
+        self.set_sys(ffi::SCTLR, model.sctlr() | SCTLR_NATIVE_RES1)?;
+        *self.model.borrow_mut() = Some(model);
+        Ok(())
+    }
+    /// ITD/SED control AArch32 EL0, which this bounded model cannot execute.
+    /// Native hosts without AArch32 force these bits to one. Preserve guest
+    /// state separately and project only those inert bits to the native CPU.
+    fn model_access(&self, register: u16, value: Option<u64>) -> Result<Option<u64>, String> {
+        let Some(mut next) = self.model.borrow().clone() else {
+            return Ok(None);
+        };
+        let result = next.access(register, value)?;
+        if result.is_some() && value.is_some() {
+            if register == ffi::SCTLR {
+                self.set_sys(ffi::SCTLR, next.sctlr() | SCTLR_NATIVE_RES1)?;
+            }
+            *self.model.borrow_mut() = Some(next);
+        }
+        Ok(result)
+    }
+    fn check_native_model(&self) -> Result<(), String> {
+        if let Some(model) = self.model.borrow().as_ref() {
+            self.model_el1()?;
+            if (self.sys(ffi::SCTLR)? ^ model.sctlr()) & !SCTLR_NATIVE_RES1 != 0 {
+                return Err("native SCTLR differs from the configured AArch64 model".into());
+            }
+        }
+        Ok(())
+    }
+    fn model_instruction(&self, word: u32, pc: u64) -> Result<bool, String> {
+        if word & 0xffd0_0000 != 0xd510_0000 || self.model.borrow().is_none() {
+            return Ok(false);
+        }
+        let register = (word >> 5) as u16;
+        if !arm64::cortex_a53::State::register(register) {
+            return Ok(false);
+        }
+        self.model_el1()?;
+        let rt = word & 31;
+        let read = word & (1 << 21) != 0;
+        let value = if read {
+            None
+        } else {
+            Some(if rt == 31 { 0 } else { self.reg(rt)? })
+        };
+        let result = self
+            .model_access(register, value)?
+            .ok_or("missing AArch64 model register")?;
+        if read && rt != 31 {
+            self.set_reg(rt, result)?;
+        }
+        self.set_reg(ffi::PC, pc.wrapping_add(4))?;
+        self.shared.progress.fetch_add(1, Ordering::Relaxed);
+        Ok(true)
+    }
     #[inline]
     fn run_vcpu(&self, operation: &'static str) -> Result<(), String> {
         let _native = self
@@ -956,8 +1098,10 @@ impl Processor {
 
     #[inline]
     fn run_native(&self, operation: &'static str) -> Result<(), String> {
+        self.has_executed.set(true);
         let Some(counters) = self.shared.execution_counters.as_ref() else {
-            return unsafe { ffi::check(ffi::hv_vcpu_run(self.cpu), operation) };
+            unsafe { ffi::check(ffi::hv_vcpu_run(self.cpu), operation)? };
+            return self.check_native_model();
         };
 
         // This interval brackets only hv_vcpu_run, including time spent executing guest code.
@@ -966,6 +1110,7 @@ impl Processor {
         let elapsed_ns = started.elapsed().as_nanos().min(u64::MAX as u128) as u64;
         counters.elapsed_ns.fetch_add(elapsed_ns, Ordering::Relaxed);
         ffi::check(result, operation)?;
+        self.check_native_model()?;
         let reason = unsafe { (*self.exit).reason };
         let exception_class = if reason == 1 {
             Some(((unsafe { (*self.exit).exception.syndrome } >> 26) & 0x3f) as u8)
@@ -1031,6 +1176,9 @@ impl Processor {
             Register::Sp => Ok(self.sys(self.sp()?)?.to_le_bytes().to_vec()),
             Register::Arm64System(r) => {
                 let id = r.encoding()?;
+                if let Some(value) = self.model_access(id, None)? {
+                    return Ok(value.to_le_bytes().to_vec());
+                }
                 if id == ffi::MDSCR {
                     return Ok(0u64.to_le_bytes().to_vec());
                 }
@@ -1079,6 +1227,9 @@ impl Processor {
             Register::Sp => self.set_sys(self.sp()?, value),
             Register::Arm64System(r) => {
                 let id = r.encoding()?;
+                if self.model_access(id, Some(value))?.is_some() {
+                    return Ok(());
+                }
                 if id == ffi::MDSCR {
                     return if value == 0 {
                         Ok(())
@@ -1187,11 +1338,23 @@ impl Processor {
         self.set_reg(ffi::PC, pc.wrapping_add(4))?;
         Ok(event)
     }
+    fn native_write_range(&self, mut address: u64, mut bytes: usize) -> Result<(), String> {
+        while bytes != 0 {
+            let n = bytes.min(0x1000 - (address & 0xfff) as usize);
+            match self.translate(address, Access::Write) {
+                Ok(pa) => self.vm.written(Some((pa, n)))?,
+                Err(_) => self.vm.written(None)?,
+            }
+            address = address.wrapping_add(n as u64);
+            bytes -= n;
+        }
+        Ok(())
+    }
     fn observe_native_write(&self, word: u32, pc: u64) -> Result<(), String> {
         if !self.vm.has_exclusive() {
             return Ok(());
         }
-        if word & 0x0a00_0000 == 0x0800_0000 {
+        if word & 0x0a00_0000 == 0x0800_0000 && !is_prefetch(word) {
             // Decode known scalar/SIMD/pair transfers. Unsupported memory
             // families conservatively lose every reservation before entry.
             match arm64::decode_load_store(word, pc, |r| {
@@ -1203,17 +1366,7 @@ impl Processor {
             }) {
                 Ok(d) if !d.load => {
                     for t in d.transfers {
-                        let mut at = t.address;
-                        let mut left = t.size as usize;
-                        while left != 0 {
-                            let n = left.min(0x1000 - (at & 0xfff) as usize);
-                            match self.translate(at, Access::Write) {
-                                Ok(pa) => self.vm.written(Some((pa, n)))?,
-                                Err(_) => self.vm.written(None)?,
-                            }
-                            at = at.wrapping_add(n as u64);
-                            left -= n;
-                        }
+                        self.native_write_range(t.address, t.size as usize)?;
                     }
                 }
                 Ok(_) => (),
@@ -1221,7 +1374,10 @@ impl Processor {
             }
         }
         if word & 0xffff_ffe0 == 0xd50b_7420 {
-            self.vm.written(None)?;
+            let rt = word & 31;
+            let address = if rt == 31 { 0 } else { self.reg(rt)? };
+            let (address, bytes) = zero_block(address, self.dczid);
+            self.native_write_range(address, bytes)?;
         } // DC ZVA
         if word == 0xd69f_03e0 || word & 0xff00_0000 == 0xd400_0000 {
             self.vm.clear_exclusive(self.monitor); // ERET / synchronous exception
@@ -1236,6 +1392,7 @@ impl Processor {
             system: Vec::new(),
             interrupts: [irq, fiq],
             exclusive: self.vm.save_exclusive(self.monitor),
+            model: self.model.borrow().clone(),
         };
         for (r, v) in out.core.iter_mut().enumerate() {
             *v = self.reg(r as u32)?;
@@ -1250,11 +1407,19 @@ impl Processor {
             }
         }
         for &r in SYSTEM {
-            out.system.push((r, self.sys(r)?));
+            out.system.push((
+                r,
+                match self.model_access(r, None)? {
+                    Some(value) => value,
+                    None => self.sys(r)?,
+                },
+            ));
         }
         Ok(out)
     }
     fn restore(&mut self, state: Registers) -> Result<(), String> {
+        state.validate_model(self.model.borrow().as_ref().map(|model| model.config()))?;
+        state.validate_affinity(self.model.borrow().as_ref().map(|model| model.mpidr()))?;
         for (r, v) in state.core.iter().enumerate() {
             self.set_reg(r as u32, *v)?;
         }
@@ -1267,8 +1432,16 @@ impl Processor {
             }
         }
         for (r, v) in state.system {
-            self.set_sys(r, v)?;
+            self.set_sys(
+                r,
+                if r == ffi::SCTLR && state.model.is_some() {
+                    v | SCTLR_NATIVE_RES1
+                } else {
+                    v
+                },
+            )?;
         }
+        *self.model.borrow_mut() = state.model;
         self.interrupts = state.interrupts;
         if self.shared.interrupt_registers.get().is_some() {
             self.shared
@@ -1360,6 +1533,15 @@ impl Processor {
         events: &mpsc::SyncSender<Event>,
         commands: &mpsc::Receiver<Op>,
     ) -> Result<Exit, ExecutionError> {
+        if self.model.borrow().is_some() {
+            if policy != ExecutionPolicy::Exact {
+                return Err("configured AArch64 model requires Exact execution on HVF".into());
+            }
+            self.model_el1()?;
+        }
+        if request.instructions != Some(0) {
+            self.has_executed.set(true);
+        }
         match policy {
             ExecutionPolicy::Exact => {
                 let mdscr = self.sys(ffi::MDSCR)?;
@@ -1729,6 +1911,9 @@ impl Processor {
                     continue;
                 }
             }
+            if self.model.borrow().is_some() {
+                self.model_el1()?;
+            }
             // Clock/PMU and ICC accesses belong to the framework. Decode them
             // before native entry so host clocks or a host GIC cannot leak in.
             let mut bytes = [0; 4];
@@ -1746,17 +1931,14 @@ impl Processor {
                     message,
                 })?;
             let word = u32::from_le_bytes(bytes);
-            let hint = match word {
-                0xd503207f => Some(fujimod_emulator_cpu::Hint::WaitForInterrupt),
-                0xd503205f => Some(fujimod_emulator_cpu::Hint::WaitForEvent),
-                0xd503209f => Some(fujimod_emulator_cpu::Hint::SendEvent),
-                0xd50320bf => Some(fujimod_emulator_cpu::Hint::SendEventLocal),
-                _ => None,
-            };
-            if let Some(hint) = hint {
-                self.set_reg(ffi::PC, pc.wrapping_add(4))?;
-                self.shared.progress.fetch_add(1, Ordering::Relaxed);
-                return Ok(Exit::Hint(hint));
+            if self.model_instruction(word, pc)? {
+                continue;
+            }
+            if arm64::framework_instruction(word) {
+                // The owner must observe clocks and wake peers at this
+                // instruction's entry, before accounting it. Leave both PC
+                // and progress unchanged; the owner completes and charges it.
+                return Ok(Exit::BeforeInstruction(word));
             }
             if let Some(d) =
                 arm64::decode_exclusive(word).map_err(ExecutionError::InvalidInstruction)?
@@ -1776,29 +1958,31 @@ impl Processor {
                 self.shared.progress.fetch_add(1, Ordering::Relaxed);
                 continue;
             }
-            {
-                if word & 0xffd00000 == 0xd5100000 && Self::framework_register((word >> 5) as u16) {
-                    let syndrome = (0x18 << 26)
-                        | (1 << 25)
-                        | ((((word >> 19) & 3) as u64) << 20)
-                        | ((((word >> 5) & 7) as u64) << 17)
-                        | ((((word >> 16) & 7) as u64) << 14)
-                        | ((((word >> 12) & 15) as u64) << 10)
-                        | (((word & 31) as u64) << 5)
-                        | ((((word >> 8) & 15) as u64) << 1)
-                        | ((word >> 21) & 1) as u64;
-                    self.shared.progress.fetch_add(1, Ordering::Relaxed);
-                    let trap = Trap {
-                        syndrome,
-                        virtual_address: 0,
-                        physical_address: 0,
-                    };
-                    self.send_event(events, Event::Trap, "HVF trap owner disconnected")?;
-                    if !self.paused(commands)? {
-                        return Ok(Exit::Trap(trap));
-                    }
-                    continue;
+            // Additional host-input registers (for example AMU and RNG) are
+            // deliberately trapped, but the framework does not emulate them.
+            // Preserve that rejection path rather than returning an instruction
+            // the owner could neither complete nor advance.
+            if word & 0xffd00000 == 0xd5100000 && Self::framework_register((word >> 5) as u16) {
+                let syndrome = (0x18 << 26)
+                    | (1 << 25)
+                    | ((((word >> 19) & 3) as u64) << 20)
+                    | ((((word >> 5) & 7) as u64) << 17)
+                    | ((((word >> 16) & 7) as u64) << 14)
+                    | ((((word >> 12) & 15) as u64) << 10)
+                    | (((word & 31) as u64) << 5)
+                    | ((((word >> 8) & 15) as u64) << 1)
+                    | ((word >> 21) & 1) as u64;
+                self.shared.progress.fetch_add(1, Ordering::Relaxed);
+                let trap = Trap {
+                    syndrome,
+                    virtual_address: 0,
+                    physical_address: 0,
+                };
+                self.send_event(events, Event::Trap, "HVF trap owner disconnected")?;
+                if !self.paused(commands)? {
+                    return Ok(Exit::Trap(trap));
                 }
+                continue;
             }
             self.observe_native_write(word, pc)?;
             let exit = loop {
@@ -2167,16 +2351,26 @@ impl Processor {
             progress =
                 self.update_interactive_progress(started, scale, skipped, use_worker_clock)?;
             let exit = unsafe { *self.exit };
-            if self.shared.stop.load(Ordering::Acquire)
-                || start.as_ref().is_some_and(|cohort| cohort.start.closed())
-            {
+            if self.shared.stop.load(Ordering::Acquire) {
                 return Ok(Exit::Stopped);
             }
-            if self.interactive_budget_spent(progress, scale)? {
-                if let Some(start) = &start {
-                    start.close()?;
+            // A native synchronous exit has already entered its instruction.
+            // Deliver or complete it even if that entry exhausted the time
+            // budget. Dropping it here leaves PC at the trapped instruction;
+            // a budget shorter than one native exit would then retry forever.
+            // A debug single-step exit has already retired its instruction,
+            // and cancellation carries no synchronous access to complete.
+            let synchronous = exit.reason == 1 && exit.exception.syndrome >> 26 != 0x32;
+            if !synchronous {
+                if start.as_ref().is_some_and(|cohort| cohort.start.closed()) {
+                    return Ok(Exit::Stopped);
                 }
-                return Ok(Exit::Stopped);
+                if self.interactive_budget_spent(progress, scale)? {
+                    if let Some(start) = &start {
+                        start.close()?;
+                    }
+                    return Ok(Exit::Stopped);
+                }
             }
             match exit.reason {
                 0 => continue,
@@ -2352,6 +2546,15 @@ impl Processor {
     }
     fn execute(&mut self, op: Op) -> Result<Value, String> {
         match op {
+            Op::PollLoops(enabled) => {
+                self.poll_rounds = enabled;
+                self.poll = None;
+                Ok(Value::Empty)
+            }
+            Op::ConfigureAarch64Model(config) => {
+                self.configure_model(config)?;
+                Ok(Value::Empty)
+            }
             Op::Read(r) => Ok(Value::Bytes(self.read(r)?)),
             Op::Write(r, b) => {
                 self.write(r, &b)?;
@@ -2469,6 +2672,45 @@ pub fn serve(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_zero_footprint_uses_dczid_and_aligns_the_whole_block() {
+        assert_eq!(zero_block(0x123f, 4), (0x1200, 64));
+        assert_eq!(zero_block(0x127f, 5), (0x1200, 128));
+        assert_eq!(zero_block(0x1803, 9), (0x1800, 2048));
+        assert_eq!(zero_block(0x3ffff, 15), (0x20000, 131072));
+        assert_eq!(zero_block(u64::MAX, 4), (u64::MAX - 63, 64));
+    }
+
+    #[test]
+    fn prefetch_recognition_excludes_stores_reserved_modes_and_simd() {
+        for word in [
+            0xd800_0000,
+            0xd8ff_ffff, // Literal, both ends of imm19/prfop.
+            0xf980_0000,
+            0xf9bf_ffff, // Unsigned immediate.
+            0xf880_0000,
+            0xf89f_f3ff, // Unscaled immediate.
+            0xf8a0_4800,
+            0xf8bf_fbff, // Register, legal extend options.
+        ] {
+            assert!(is_prefetch(word), "{word:#010x}");
+        }
+        for word in [
+            0xdc00_0000, // Reserved SIMD literal.
+            0xfd80_0000, // SIMD store.
+            0xf900_0000, // STR X0, [X0].
+            0xf840_0000, // LDUR X0, [X0].
+            0xf880_0400,
+            0xf880_0800,
+            0xf880_0c00, // Unallocated prefetch modes.
+            0xf8a0_0800,
+            0xf8a0_2800, // Reserved register extend options.
+            0xf8a0_0000, // Atomic memory family.
+        ] {
+            assert!(!is_prefetch(word), "{word:#010x}");
+        }
+    }
 
     #[test]
     fn scaled_progress_and_wait_preserve_deadlines_and_unbounded_runs() {

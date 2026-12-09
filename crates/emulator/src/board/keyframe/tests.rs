@@ -5,6 +5,151 @@ use fujimod_emulator_cpu::{Model, arm};
 use fujimod_emulator_devices::{Cx, Device, checkpoint::Checkpoint};
 use serde::{Deserialize, Serialize};
 
+#[test]
+fn polling_choice_is_per_board_and_restored_from_portable_keyframes() {
+    let mut source = board();
+    let mut other = board();
+    source.set_poll_loops(false).unwrap();
+    assert!(!source.poll_loops.get());
+    assert!(other.poll_loops.get());
+    let saved = source.checkpoint(None).unwrap();
+    source.set_poll_loops(true).unwrap();
+    source.restore_keyframe(&saved).unwrap();
+    assert!(
+        !source.poll_loops.get(),
+        "restore must retain the caller's polling choice"
+    );
+    let encoded = saved.export().unwrap();
+    let imported = other.import_keyframe(&encoded).unwrap();
+    other.restore_keyframe(&imported).unwrap();
+    assert!(
+        !other.poll_loops.get(),
+        "portable restore must retain the polling choice"
+    );
+}
+
+// Engine rebinding, adapted from justjake/fujimod#1147 (635e404bc5).
+#[test]
+fn a_portable_keyframe_rebinds_processor_states_and_monitors_to_a_receiver() {
+    let mut source = board();
+    let mut receiver = board();
+    source.run_until(13, 17).unwrap();
+    let encoded = source.checkpoint(None).unwrap().export().unwrap();
+    let counts = source.instruction_counts();
+    // Carrying every state as saved is an identity rebind.
+    let rebound = Keyframe::for_engine(&encoded, &[None, None], &receiver).unwrap();
+    let exclusive = receiver
+        .state
+        .borrow()
+        .exclusive
+        .lock()
+        .unwrap()
+        .export_checkpoint();
+    assert_eq!(&*rebound.blobs()[2], exclusive.as_slice());
+    let boundary = source.complete_state().unwrap();
+    assert!(
+        source
+            .inspect_device::<PendingDma, _>(0, |d| Ok(d.due.is_some()))
+            .unwrap(),
+        "the transfer must cross a pending device deadline"
+    );
+    let imported = receiver.import_keyframe(&rebound).unwrap();
+    receiver.restore_keyframe(&imported).unwrap();
+    assert_eq!(receiver.instruction_counts(), counts);
+    // RAM, clock, instruction counts, interrupt state, scheduled events and
+    // device deadlines all arrive, and both boards continue identically.
+    assert_eq!(receiver.complete_state().unwrap(), boundary);
+    source.run_until(120, 17).unwrap();
+    receiver.run_until(120, 17).unwrap();
+    assert_eq!(
+        receiver.complete_state().unwrap(),
+        source.complete_state().unwrap()
+    );
+    assert_eq!(
+        receiver
+            .inspect_device::<PendingDma, _>(0, |d| Ok(d.completions.clone()))
+            .unwrap()
+            .len(),
+        2
+    );
+    // The replacement count must match the processors, and a replaced state is
+    // what the receiver imports.
+    assert!(Keyframe::for_engine(&encoded, &[None], &receiver).is_err());
+    let garbage: std::sync::Arc<[u8]> = std::sync::Arc::from(&b"not a processor state"[..]);
+    let replaced =
+        Keyframe::for_engine(&encoded, &[Some(garbage.clone()), None], &receiver).unwrap();
+    assert_eq!(replaced.blobs()[0], garbage);
+    assert_eq!(replaced.blobs()[1], encoded.blobs()[1]);
+    assert!(board().import_keyframe(&replaced).is_err());
+}
+
+#[test]
+fn a_portable_keyframe_refuses_a_live_exclusive_reservation() {
+    // The receiver's monitors cannot hold the source engine's reservation, so a
+    // transfer across a load-exclusive would change whether the guest's next
+    // store-exclusive succeeds. It refuses instead.
+    let mut source = board();
+    let receiver = board();
+    source.run_until(13, 17).unwrap();
+    {
+        let state = source.state.borrow();
+        let mut monitors = state.exclusive.lock().unwrap();
+        let owner = monitors.register(64).unwrap();
+        monitors.load(owner, 0x1000, 8);
+    }
+    assert!(source.exclusive_reservation_live().unwrap());
+    assert!(!receiver.exclusive_reservation_live().unwrap());
+    let encoded = source.checkpoint(None).unwrap().export().unwrap();
+    let error = Keyframe::for_engine(&encoded, &[None, None], &receiver)
+        .err()
+        .unwrap();
+    assert!(error.contains("exclusive reservation"), "{error}");
+}
+
+#[test]
+fn a_portable_keyframe_refuses_a_live_receiver_reservation_without_mutating_either_board() {
+    let mut source = board();
+    let mut receiver = board();
+    source.run_until(13, 17).unwrap();
+    receiver.run_until(27, 17).unwrap();
+    {
+        let state = receiver.state.borrow();
+        let mut monitors = state.exclusive.lock().unwrap();
+        let owner = monitors.register(64).unwrap();
+        monitors.load(owner, 0x1000, 8);
+    }
+    assert!(!source.exclusive_reservation_live().unwrap());
+    assert!(receiver.exclusive_reservation_live().unwrap());
+    let encoded = source.checkpoint(None).unwrap().export().unwrap();
+    let before_source = source.complete_state().unwrap();
+    let before_receiver = receiver.complete_state().unwrap();
+    let monitor_state = |board: &Board| {
+        board
+            .state
+            .borrow()
+            .exclusive
+            .lock()
+            .unwrap()
+            .export_checkpoint()
+    };
+    let source_monitors = monitor_state(&source);
+    let receiver_monitors = monitor_state(&receiver);
+    let result = Keyframe::for_engine(&encoded, &[None, None], &receiver);
+    assert!(
+        result.is_err(),
+        "transfer must not import the receiver's unrelated live reservation"
+    );
+    let error = result.err().unwrap();
+    assert!(
+        error.contains("receiver") && error.contains("exclusive reservation"),
+        "{error}"
+    );
+    assert_eq!(source.complete_state().unwrap(), before_source);
+    assert_eq!(receiver.complete_state().unwrap(), before_receiver);
+    assert_eq!(monitor_state(&source), source_monitors);
+    assert_eq!(monitor_state(&receiver), receiver_monitors);
+}
+
 #[derive(Default, Serialize, Deserialize)]
 struct PendingDma {
     due: Option<u64>,
@@ -374,4 +519,24 @@ fn independent_cpu_allocations_refuse_instead_of_omitting_live_ram() {
             .unwrap_err()
             .contains("outside whole-board")
     );
+}
+
+#[test]
+fn a_keyframe_with_another_spin_debt_length_is_refused_before_restoring() {
+    for grow in [false, true] {
+        let mut board = board();
+        board.run_until(13, 17).unwrap();
+        let mut saved = board.checkpoint(None).unwrap();
+        board.run_until(120, 17).unwrap();
+        let before = board.complete_state().unwrap();
+        if grow {
+            saved.saved.spin_debt.push(0);
+        } else {
+            saved.saved.spin_debt.pop();
+        }
+        let error = board.restore_keyframe(&saved).unwrap_err();
+        assert!(error.contains("spin"), "{error}");
+        assert_eq!(board.complete_state().unwrap(), before);
+        board.run_until(200, 17).unwrap();
+    }
 }

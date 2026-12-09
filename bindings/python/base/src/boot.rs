@@ -1,9 +1,18 @@
 //! What the emulator bindings call to prepare and boot catalog runs. The extension module
 //! implements it and installs it, so the emulator bindings depend on no catalog crate and do not
 //! wait for the boot assembly to rebuild.
+use fujimod_emulator_cpu::ExecutionPolicy;
 use fujimod_emulator_session::Session;
 use pyo3::{exceptions::PyRuntimeError, prelude::*};
 use std::{path::PathBuf, sync::OnceLock};
+
+/// Explicit cache inputs, including the extension actually loaded by Python.
+pub struct HandoverCache {
+    pub directory: PathBuf,
+    pub max_bytes: u64,
+    pub native_module: PathBuf,
+    pub process_settings: Option<std::collections::BTreeMap<String, Option<String>>>,
+}
 
 /// Caller-selected files and settings for one catalog run.
 pub struct Inputs {
@@ -19,6 +28,11 @@ pub struct Inputs {
     pub scene: Option<PathBuf>,
     pub engine: Option<String>,
     pub cpu_backend: Option<String>,
+    pub execution_policy: Option<ExecutionPolicy>,
+    pub unicorn_workers: Option<bool>,
+    pub poll_loops: Option<bool>,
+    pub handover: bool,
+    pub handover_cache: Option<HandoverCache>,
     pub manifest: Option<PathBuf>,
     pub application_plan: Option<PathBuf>,
     pub discovery: bool,
@@ -53,7 +67,7 @@ pub enum Opened {
 pub trait Boot: Sync {
     /// The prepared run document as JSON.
     fn prepare(&self, configuration_id: &str, overlays: &[String]) -> Result<String, String>;
-    /// An unexecuted session for the run.
+    /// An unexecuted session, or an EL1 session after an explicitly requested handover.
     fn open(&self, inputs: Inputs) -> Result<Opened, String>;
     /// Run to REC and return the boot report as JSON.
     fn to_rec(&self, session: &mut Session, limit: u64) -> Result<String, String>;

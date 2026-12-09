@@ -124,17 +124,40 @@ impl PanelInputs {
                 })
                 .ok_or_else(|| format!("{} has no position {position}", found.name))?;
             (found.name.clone(), label.label.clone())
-        } else if let Some(found) = self
+        } else if let Some(selector) = self
             .options
-            .switches
+            .analog_selectors
             .iter()
             .find(|s| s.name.eq_ignore_ascii_case(wanted))
         {
-            let label = [&found.set, &found.clear]
+            let label = selector
+                .positions
+                .iter()
+                .find(|p| {
+                    std::iter::once(&p.label)
+                        .chain(&p.aliases)
+                        .any(|l| l.eq_ignore_ascii_case(position.trim()))
+                })
+                .ok_or_else(|| format!("{} has no position {position}", selector.name))?;
+            (selector.name.clone(), label.label.clone())
+        } else if let Some((name, positions)) = self
+            .options
+            .switches
+            .iter()
+            .map(|s| (&s.name, [&s.set, &s.clear]))
+            .chain(
+                self.options
+                    .gpio_switches
+                    .iter()
+                    .map(|s| (&s.name, [&s.high, &s.low])),
+            )
+            .find(|(name, _)| name.eq_ignore_ascii_case(wanted))
+        {
+            let label = positions
                 .into_iter()
                 .find(|l| l.eq_ignore_ascii_case(position.trim()))
-                .ok_or_else(|| format!("{} has no position {position}", found.name))?;
-            (found.name.clone(), label.clone())
+                .ok_or_else(|| format!("{name} has no position {position}"))?;
+            (name.clone(), label.clone())
         } else {
             return Err(format!("this body has no dial or switch {dial}"));
         };

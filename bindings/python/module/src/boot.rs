@@ -18,8 +18,20 @@ impl Boot for CatalogBoot {
             &inputs.configuration_id,
             &inputs.overlays,
         )?;
+        if inputs.handover && !matches!(resolved.inputs, Some(RunInputs::Xp5(_))) {
+            return Err("handover requires an XP5 run configuration".into());
+        }
         if !inputs.flash_seeds.is_empty() && !matches!(resolved.inputs, Some(RunInputs::Xp5(_))) {
             return Err("flash seeds require an XP5 run configuration".into());
+        }
+        if inputs.execution_policy.is_some() && !matches!(resolved.inputs, Some(RunInputs::Xp5(_)))
+        {
+            return Err("execution_policy requires an XP5 run configuration".into());
+        }
+        if (inputs.unicorn_workers.is_some() || inputs.poll_loops.is_some())
+            && !matches!(resolved.inputs, Some(RunInputs::Xp5(_)))
+        {
+            return Err("execution options require an XP5 run configuration".into());
         }
         if let Some(engine) = &inputs.engine {
             resolved.override_engine(
@@ -32,6 +44,24 @@ impl Boot for CatalogBoot {
             resolved.override_cpu_backend(backend.parse()?)?;
         } else if inputs.engine.is_none() && !inputs.discovery {
             boot::prefer_dynarmic(&mut resolved)?;
+        }
+        if inputs.handover
+            && !(resolved
+                .configuration
+                .execution
+                .as_ref()
+                .is_some_and(|execution| {
+                    fujimod_emulator::board::factory::aarch64_el3_bootstrap(execution.engine)
+                        .is_some()
+                })
+                && matches!(
+                    resolved.start,
+                    fujimod_catalog_configuration::RunStart::Rom
+                        | fujimod_catalog_configuration::RunStart::SdCard
+                        | fujimod_catalog_configuration::RunStart::Setup
+                ))
+        {
+            return Err("handover requires a Hypervisor ROM, SD-card or setup start".into());
         }
         if let Some((numerator, denominator)) = inputs.instruction_rate {
             let rate = RunInstructionRate {
@@ -104,39 +134,65 @@ impl Boot for CatalogBoot {
             {
                 return Err("EXR II startup settings do not apply to XP5".into());
             }
-            let mut camera = boot::open(
-                resolved,
-                boot::StartupInputs::Xp5(boot::xp5::Startup {
-                    update: inputs.update.into(),
-                    manifest: inputs.manifest,
-                    boot_rom: inputs.boot_rom.map(Into::into),
-                    cards: [
-                        (1, inputs.card_image, inputs.card_files),
-                        (2, inputs.second_card_image, inputs.second_card_files),
-                    ]
-                    .into_iter()
-                    .filter(|(_, image, files)| image.is_some() || !files.is_empty())
-                    .map(|(slot, image, files)| {
-                        (
-                            slot,
-                            boot::media::CardInsert {
-                                image,
-                                files: card_files(files),
-                                ..Default::default()
-                            },
-                        )
+            let execution_policy = inputs.execution_policy.unwrap_or_default();
+            let startup = boot::xp5::Startup {
+                update: inputs.update.into(),
+                manifest: inputs.manifest,
+                boot_rom: inputs.boot_rom.map(Into::into),
+                cards: [
+                    (1, inputs.card_image, inputs.card_files),
+                    (2, inputs.second_card_image, inputs.second_card_files),
+                ]
+                .into_iter()
+                .filter(|(_, image, files)| image.is_some() || !files.is_empty())
+                .map(|(slot, image, files)| {
+                    (
+                        slot,
+                        boot::media::CardInsert {
+                            image,
+                            files: card_files(files),
+                            ..Default::default()
+                        },
+                    )
+                })
+                .collect(),
+                scene: inputs.scene,
+                output: None,
+                mode,
+                quantum: inputs.quantum,
+                execution_policy,
+                execution_options: fujimod_emulator::board::factory::ExecutionOptions {
+                    unicorn_workers: inputs.unicorn_workers.unwrap_or(false),
+                    poll_loops: inputs.poll_loops.unwrap_or(true),
+                },
+                camera_settings: inputs.camera_settings,
+                flash_seeds: inputs.flash_seeds,
+                handover: None,
+            };
+            let mut camera = if inputs.handover {
+                let cache = inputs
+                    .handover_cache
+                    .map(|cache| {
+                        let declared = boot::xp5::HandoverCache::new(
+                            cache.directory,
+                            cache.max_bytes,
+                            boot::xp5::NativeIdentity::python_extension_file(&cache.native_module)?,
+                        )?;
+                        match cache.process_settings {
+                            Some(settings) => declared.with_process_settings(settings),
+                            None => Ok(declared),
+                        }
                     })
-                    .collect(),
-                    scene: inputs.scene,
-                    output: None,
-                    mode,
-                    quantum: inputs.quantum,
-                    execution_policy: Default::default(),
-                    camera_settings: inputs.camera_settings,
-                    flash_seeds: inputs.flash_seeds,
-                    handover: None,
-                }),
-            )?;
+                    .transpose()?;
+                boot::xp5::open_with_handover(resolved, startup, cache.as_ref())?.camera
+            } else {
+                boot::open(resolved, boot::StartupInputs::Xp5(startup))?
+            };
+            // Startup configures the worker topology. Apply the policy to the live board as well.
+            camera
+                .session
+                .board
+                .set_execution_policy(execution_policy)?;
             let inputs = camera.take_xp5_inputs()?;
             let read_limit = camera.read_limit;
             let session = camera.session;

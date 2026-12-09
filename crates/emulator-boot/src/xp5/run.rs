@@ -103,9 +103,9 @@ fn shared_boot_summary(
 pub struct Run {
     pub configuration: ResolvedConfiguration,
     pub load_snapshot: Option<PathBuf>,
-    /// Reuse the checkpoint at the end of the EL3 stages when configured.
-    pub handover_cache: Option<super::HandoverCache>,
     pub save_snapshot: Option<PathBuf>,
+    /// A complete saved linear flash image, restored before the first instruction.
+    pub flash_image: Option<PathBuf>,
     /// The original update file.
     pub update: crate::FirmwareFile,
     pub manifest: Option<PathBuf>,
@@ -127,6 +127,8 @@ pub struct Run {
     /// Scripted key presses: `t=SECONDS:KEY;...` (a leading `-` on KEY releases it).
     pub keys: Option<String>,
     pub gpio: Option<String>,
+    /// External ADC changes: `(milliseconds after start, channel, sample)`.
+    pub adcs: Vec<(u64, u8, u16)>,
     /// Plug an HDMI sink into the body's HDMI connector this many guest milliseconds after start.
     pub hdmi_connect_at_ms: Option<u64>,
     /// Plug a USB cable from a data host into the body's USB port this many guest milliseconds
@@ -162,7 +164,13 @@ pub struct Run {
     /// Optional additional instructions across all processors.
     pub instruction_limit: Option<u64>,
     /// Stop after this much host time, whatever the guest budgets have reached.
+    /// It starts once the first session is open, so reading the firmware,
+    /// cards and scene is not charged. A start that hands over from Unicorn
+    /// counts its EL3 stages against it.
     pub wall_seconds: Option<Duration>,
+    /// Save and reuse the board a Hypervisor start reaches after its EL3 stages.
+    /// `None` runs those stages every time.
+    pub handover_cache: Option<super::HandoverCache>,
     pub status_every: Duration,
     pub execution_policy: ExecutionPolicy,
     /// Directory for the run's records (display frames, board state, dumps).
@@ -180,8 +188,8 @@ impl Run {
         Self {
             configuration,
             load_snapshot: None,
-            handover_cache: None,
             save_snapshot: None,
+            flash_image: None,
             update: update.into(),
             manifest: None,
             watch_pcs: None,
@@ -195,6 +203,7 @@ impl Run {
             cards: Default::default(),
             keys: None,
             gpio: None,
+            adcs: Vec::new(),
             hdmi_connect_at_ms: None,
             usb_connect_at_ms: None,
             usb_enumerate_at_ms: None,
@@ -213,6 +222,7 @@ impl Run {
             seconds: None,
             instruction_limit: None,
             wall_seconds: None,
+            handover_cache: None,
             status_every: Duration::from_secs(30),
             execution_policy,
             output,
@@ -250,6 +260,49 @@ const INTERACTIVE_QUANTUM: usize = 1000;
 /// Host-time cadence of status lines, so a slow run is visibly alive.
 const WALL_STATUS_EVERY: Duration = Duration::from_secs(10);
 
+/// ADC actions are external levels, independent of the named control panel.
+struct AdcSchedule {
+    events: VecDeque<(u64, u64, u8, u16)>,
+}
+
+impl AdcSchedule {
+    fn new(mut actions: Vec<(u64, u8, u16)>, start: u64, ticks_per_second: u64) -> Self {
+        actions.sort_by_key(|action| action.0);
+        Self {
+            events: actions
+                .into_iter()
+                .map(|(at_ms, channel, sample)| {
+                    let at = start.saturating_add(crate::host::duration_ticks(
+                        Duration::from_millis(at_ms),
+                        ticks_per_second,
+                    ));
+                    (at, at_ms, channel, sample)
+                })
+                .collect(),
+        }
+    }
+
+    fn next_tick(&self) -> Option<u64> {
+        self.events.front().map(|event| event.0)
+    }
+
+    fn advance(
+        &mut self,
+        now: u64,
+        mut apply: impl FnMut(u8, u16) -> Result<(), String>,
+    ) -> Result<(), String> {
+        while let Some(&(at, at_ms, channel, sample)) = self.events.front() {
+            if at > now {
+                break;
+            }
+            apply(channel, sample)?;
+            self.events.pop_front();
+            eprintln!("FUJIMOD XP5 adc: {channel}={sample} at {at_ms} ms (tick {now})");
+        }
+        Ok(())
+    }
+}
+
 /// The stopped state of one prepared XP5 run, driven by a native frontend.
 pub struct RunHost {
     configuration: ResolvedConfiguration,
@@ -281,6 +334,7 @@ pub struct RunHost {
     hashes: Vec<(u64, u64)>,
     card_write_back: Vec<super::loader_card::WriteBack>,
     timed_gpio: VecDeque<(u64, u64, (u8, u8, bool))>,
+    timed_adcs: AdcSchedule,
     hdmi_connect_at: Option<u64>,
     usb_connect_at: Option<u64>,
     usb_enumerate_at: Option<u64>,
@@ -303,8 +357,8 @@ impl RunHost {
         let Run {
             mut configuration,
             load_snapshot,
-            handover_cache,
             save_snapshot,
+            flash_image,
             update,
             manifest,
             watch_pcs,
@@ -318,6 +372,7 @@ impl RunHost {
             cards,
             keys: key_script,
             gpio: gpio_spec,
+            adcs,
             hdmi_connect_at_ms,
             usb_connect_at_ms,
             usb_enumerate_at_ms,
@@ -336,6 +391,7 @@ impl RunHost {
             seconds: limit,
             instruction_limit,
             wall_seconds,
+            handover_cache,
             status_every,
             execution_policy: policy,
             output: run_directory,
@@ -425,9 +481,10 @@ impl RunHost {
             output: Some(run_directory.clone()),
             mode,
             execution_policy: policy,
+            execution_options: Default::default(),
             quantum: quantum_override.or_else(|| interactive_quantum(policy)),
             camera_settings,
-            flash_seeds: Vec::new(),
+            flash_seeds: flash_image.into_iter().map(|path| (0, path)).collect(),
             handover: None,
         };
         let snapshot = load_snapshot
@@ -447,16 +504,14 @@ impl RunHost {
             configuration.override_cpu_backend(snapshot.cpu_backend()?)?;
         }
         // A Hypervisor start that enters at EL3 runs those stages on Unicorn first.
-        let engines = super::handover::engines(&configuration).filter(|_| snapshot.is_none());
-        let (camera, origin) = if let Some(engines) = engines {
-            let handed = super::handover::open(
+        let (camera, origin) = if snapshot.is_none() && super::handover::needed(&configuration) {
+            let (camera, origin, deadline) = super::handover::open(
                 &configuration,
                 request,
-                engines,
                 wall_seconds,
                 handover_cache.as_ref(),
             )?;
-            (handed.camera, Some((handed.origin, handed.deadline)))
+            (camera, Some((origin, deadline)))
         } else {
             (
                 crate::open(configuration.clone(), crate::StartupInputs::Xp5(request))?,
@@ -579,6 +634,7 @@ impl RunHost {
             .into_iter()
             .map(|(at_ms, level)| (millisecond_tick(at_ms), at_ms, level))
             .collect();
+        let timed_adcs = AdcSchedule::new(adcs, start, ticks_per_second);
         let timed_pokes = timed_pokes
             .into_iter()
             .map(|(at_ms, write)| (millisecond_tick(at_ms), at_ms, write))
@@ -606,18 +662,17 @@ impl RunHost {
         ctrlc::set_handler(move || signal.store(true, Ordering::Release))
             .map_err(|error| error.to_string())?;
         let limits = match &origin {
-            // The EL3 stages already spent part of the wall budget.
-            Some(((tick, counts), deadline)) => {
-                let mut limits = crate::host::Limits::from_boundary(
+            // A handed-over run keeps the host deadline its EL3 stages started.
+            Some(((tick, counts), deadline)) => crate::host::Limits {
+                wall: *deadline,
+                ..crate::host::Limits::from_boundary(
                     *tick,
                     counts,
                     instruction_limit,
                     limit,
                     ticks_per_second,
-                )?;
-                limits.wall = *deadline;
-                limits
-            }
+                )?
+            },
             None => crate::host::Limits::new(&session, instruction_limit, limit, ticks_per_second)?
                 .with_wall(wall_seconds),
         };
@@ -663,6 +718,7 @@ impl RunHost {
             hashes,
             card_write_back,
             timed_gpio,
+            timed_adcs,
             hdmi_connect_at,
             usb_connect_at,
             usb_enumerate_at,
@@ -703,6 +759,7 @@ impl RunHost {
             latest_frame,
             rec_observer,
             timed_gpio,
+            timed_adcs,
             hdmi_connect_at,
             usb_connect_at,
             usb_enumerate_at,
@@ -752,6 +809,15 @@ impl RunHost {
             poke_word(&session.board, address, value)?;
             eprintln!("FUJIMOD XP5 poke: {address:#x}={value:#x} at {at_ms} ms (tick {now})");
         }
+        timed_adcs.advance(now, |channel, sample| {
+            let node = session.node(&format!("{:#x}", fujimod_emulator_xp5_io::adc::BASE))?;
+            session
+                .board
+                .edit_capability::<dyn fujimod_emulator_devices::capability::AnalogInputs, _>(
+                    node,
+                    |adc| adc.set_sample(usize::from(channel), sample),
+                )
+        })?;
         while timed_pictures.front().is_some_and(|item| item.0 <= now) {
             let (_, at_ms, change) = timed_pictures.pop_front().unwrap();
             session.change_scene(&change)?;
@@ -776,6 +842,7 @@ impl RunHost {
             *usb_connect_at,
             *usb_enumerate_at,
             timed_gpio.front().map(|item| item.0),
+            timed_adcs.next_tick(),
             timed_pokes.front().map(|item| item.0),
             timed_pictures.front().map(|item| item.0),
             watch_after.map(|item| item.0),
@@ -1008,13 +1075,12 @@ impl RunHost {
             .try_for_each(|back| back.write(&session));
         let output_finish =
             screenshot.map_or_else(|| outputs.finish(), |path| outputs.screenshot(&path));
-        let state = session.board.state();
-        let state_write = serde_json::to_vec_pretty(&state)
-            .map_err(|error| error.to_string())
-            .and_then(|bytes| {
-                std::fs::write(run_directory.join("board-state.json"), bytes)
-                    .map_err(|error| format!("board-state.json: {error}"))
-            });
+        let state = session.board.status_observation()?;
+        let state_write = crate::state_artifact::write_board(
+            &run_directory.join("board-state.json"),
+            &session.board,
+        )
+        .map(|_| ());
         post_mortem(&session.board, &run_directory, &dumps, &hashes);
         if let Some(loaded) = &fujimod {
             let report = loaded.report(&mod_loader::BoardMachine(&session.board));
@@ -1065,7 +1131,10 @@ impl RunHost {
 
 /// The board's refusal, with where every core stood, for run records.
 fn stop_error(board: &Board, policy: ExecutionPolicy, error: String) -> String {
-    let state = board.state();
+    let state = match board.status_observation() {
+        Ok(state) => state,
+        Err(observation) => return format!("{error}; status observation: {observation}"),
+    };
     eprintln!(
         "FUJIMOD XP5 stop: {}",
         shared_boot_summary(&state, board, policy)
@@ -1245,6 +1314,81 @@ fn post_mortem(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn adc_schedule_orders_external_levels_at_relative_guest_ticks() {
+        use fujimod_emulator_devices::capability::AnalogInputs;
+        let mut adc = fujimod_emulator_xp5_io::adc::Adc::new([4095; 15]).unwrap();
+        // Deliberately out of order; same-time changes retain their input order.
+        let mut schedule = AdcSchedule::new(
+            vec![(20, 2, 900), (0, 3, 0), (10, 2, 100), (10, 2, 200)],
+            500,
+            2_000,
+        );
+        let mut applied = Vec::new();
+        for (now, deadline, expected) in [
+            (499, Some(500), 4095),
+            (500, Some(520), 4095),
+            (519, Some(520), 4095),
+            (520, Some(540), 200),
+            (539, Some(540), 200),
+            (540, None, 900),
+        ] {
+            schedule
+                .advance(now, |channel, sample| {
+                    adc.set_sample(usize::from(channel), sample)?;
+                    applied.push((now, channel, sample));
+                    Ok(())
+                })
+                .unwrap();
+            assert_eq!(schedule.next_tick(), deadline);
+            assert_eq!(adc.samples()[2], expected);
+            for channel in (0..15).filter(|channel| ![2, 3].contains(channel)) {
+                assert_eq!(adc.samples()[channel], 4095);
+            }
+        }
+        assert_eq!(adc.samples()[3], 0);
+        assert_eq!(
+            applied,
+            [(500, 3, 0), (520, 2, 100), (520, 2, 200), (540, 2, 900)]
+        );
+    }
+
+    #[test]
+    fn adc_schedule_preserves_device_bounds_and_a_failed_action() {
+        use fujimod_emulator_devices::capability::AnalogInputs;
+        for (channel, sample) in [(15, 0), (255, 4095), (0, 4096), (14, u16::MAX)] {
+            let mut adc = fujimod_emulator_xp5_io::adc::Adc::new([123; 15]).unwrap();
+            let mut schedule = AdcSchedule::new(vec![(0, channel, sample), (1, 1, 0)], 7, 1000);
+            assert!(
+                schedule
+                    .advance(8, |channel, sample| {
+                        adc.set_sample(usize::from(channel), sample)
+                    })
+                    .is_err()
+            );
+            assert_eq!(adc.samples(), vec![123; 15]);
+            assert_eq!(schedule.next_tick(), Some(7));
+            assert_eq!(schedule.events.len(), 2);
+        }
+        let mut adc = fujimod_emulator_xp5_io::adc::Adc::new([123; 15]).unwrap();
+        let mut schedule = AdcSchedule::new(vec![(0, 0, 0), (0, 14, 4095)], 0, 1000);
+        schedule
+            .advance(0, |channel, sample| {
+                adc.set_sample(usize::from(channel), sample)
+            })
+            .unwrap();
+        assert_eq!(adc.samples()[0], 0);
+        assert_eq!(adc.samples()[14], 4095);
+        assert_eq!(schedule.next_tick(), None);
+    }
+
+    #[test]
+    fn adc_schedule_uses_saturating_guest_time_conversion() {
+        let schedule = AdcSchedule::new(vec![(u64::MAX, 0, 0)], 100, u64::MAX);
+        assert_eq!(schedule.next_tick(), Some(u64::MAX));
+        assert_eq!(AdcSchedule::new(Vec::new(), 100, 1000).next_tick(), None);
+    }
 
     #[test]
     fn new_control_key_names_parse() {

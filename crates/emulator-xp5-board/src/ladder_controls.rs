@@ -25,7 +25,7 @@ use fujimod_emulator_devices::parts::pins::Pin;
 
 /// Catalog control identities, including pad directions, and the emulator key
 /// that presses each. A ladder rung on any other identity is refused.
-const CONTROL_KEYS: [(&str, Key); 32] = [
+const CONTROL_KEYS: [(&str, Key); 33] = [
     ("afon_button", Key::AfOn),
     ("fn_button", Key::Fn1),
     ("iso_button", Key::Iso),
@@ -54,6 +54,7 @@ const CONTROL_KEYS: [(&str, Key); 32] = [
     ("play_button", Key::Play),
     ("q_button", Key::Quick),
     ("ael_button", Key::AeLock),
+    ("ae_lock_button", Key::AeLock),
     ("ael_afl_button", Key::AeLock),
     ("af_ae_lock_button", Key::AeLock),
     ("viewfinder_selector", Key::ViewMode),
@@ -97,6 +98,8 @@ pub fn ladders(resolved: &ResolvedConfiguration) -> Result<Option<ladders::Optio
         ladders,
         dials: Vec::new(),
         switches: Vec::new(),
+        gpio_switches: Vec::new(),
+        analog_selectors: Vec::new(),
         rear_dial: None,
         front_dial: None,
         fn_dial: None,
@@ -213,6 +216,62 @@ fn extension(
     inputs: &ApplicationRunInputs,
 ) -> Result<(), String> {
     match body {
+        "xt50" => {
+            options.analog_selectors.push(ladders::AnalogSelector {
+                name: "focus".into(),
+                channels: vec![8, 9],
+                positions: [
+                    ("S", "AF-S", [4095, 0]),
+                    ("C", "AF-C", [0, 0]),
+                    ("M", "MF", [0, 4095]),
+                ]
+                .into_iter()
+                .map(|(label, alias, samples)| ladders::AnalogPosition {
+                    label: label.into(),
+                    aliases: vec![alias.into()],
+                    samples: samples.into(),
+                })
+                .collect(),
+                basis: "X-T50 1.32 decoder 0x14f7a04 compares ADC 8/9 with factory \
+                    values cfg3834/cfg3836 (2048) and hysteresis cfg38d0/cfg38d2 (1024). \
+                    Physical keys 0x52/0x53/0x54 select AF-S/AF-C/MF for high-low, \
+                    low-low and low-high respectively. Rail samples are outside the \
+                    1536..2560 hysteresis bands. MF is verified in the stock overlay."
+                    .into(),
+            });
+            options.gpio_switches.push(ladders::GpioSwitch {
+                name: "auto".into(),
+                pin: Pin { port: 15, pin: 7 },
+                high: "AUTO".into(),
+                low: "manual".into(),
+                basis: "X-T50 1.32 scanner table 0x1d4cbc0 rows 67/68 read GPIO 15.7 \
+                        high/low for physical keys 0x12b/0x12c. Decoder 0x1252734 names \
+                        them KEY_CODE_SR_AUTO and KEY_CODE_SR_MANUAL."
+                    .into(),
+            });
+            options.gpio_switches.push(ladders::GpioSwitch {
+                name: "flash".into(),
+                pin: Pin { port: 13, pin: 5 },
+                high: "raised".into(),
+                low: "closed".into(),
+                basis: "X-T50 1.32 scanner row 69 at 0x1d4d688 (physical key 0x4e, \
+                        KEY_CODE_FLASH_POPUP) selects GPIO 13.5 asserted high: a high pad \
+                        reports the built-in flash raised, a low pad reports it closed."
+                    .into(),
+            });
+            options.switches.push(ladders::RegisterSwitch {
+                name: "power".into(),
+                register: 0,
+                bit: 10,
+                set: "OFF".into(),
+                clear: "ON".into(),
+                basis: "X-T50 1.32 scanner row 14 (physical POWER 0x18) reads the inverted \
+                        bit 10 of power-controller register 0. Callback 0x14f6e88; \
+                        register sampled by 0x14f8b98."
+                    .into(),
+            });
+            Ok(())
+        }
         "xt5" => xt5_extension(options),
         "x100vi" => x100vi_extension(options, inputs),
         "xe5" => xe5_extension(options),
@@ -1294,6 +1353,15 @@ fn extension_ids(
             &[(Key::Quick, "quick_menu_button", "Q (quick menu) button")],
             &[("mode", "mode_dial")],
         ),
+        "xt50" => (
+            &[],
+            &[
+                ("power", "power_switch"),
+                ("auto", "auto_mode_selector_lever"),
+                ("flash", "flash_pop_up_lever"),
+                ("focus", "focus_mode_selector"),
+            ],
+        ),
         "xs20" => (
             &[
                 (
@@ -1540,7 +1608,7 @@ pub fn panel_names(resolved: &ResolvedConfiguration) -> Result<crate::panel::Nam
         Some(control)
             if matches!(
                 body.as_str(),
-                "xt5" | "x100vi" | "xh2" | "xs20" | "xe5" | "xm5"
+                "xt50" | "xt5" | "x100vi" | "xh2" | "xs20" | "xe5" | "xm5"
             ) =>
         {
             Some((
@@ -1631,6 +1699,36 @@ fn adc_sample(inputs: &ApplicationRunInputs, channel: u8) -> Result<u16, String>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn analog_selectors_reject_ambiguous_contacts() {
+        let resolved = ResolvedConfiguration::bundled("xt50-132").unwrap();
+        let options = ladders(&resolved).unwrap().unwrap();
+        let mutations: [fn(&mut ladders::Options); 7] = [
+            |o| o.analog_selectors[0].channels[0] = 1, // Shared with PLAY's ladder.
+            |o| o.analog_selectors[0].channels[1] = 8, // The selector drives a channel twice.
+            |o| o.analog_selectors[0].positions[0].samples.truncate(1),
+            |o| o.analog_selectors[0].positions[0].samples[0] = 4096,
+            |o| o.analog_selectors[0].positions[1].samples = vec![4095, 0],
+            |o| o.analog_selectors[0].positions[0].aliases.push("s".into()),
+            |o| o.analog_selectors[0].name = "auto".into(),
+        ];
+        for mutate in mutations {
+            let mut invalid = options.clone();
+            mutate(&mut invalid);
+            assert!(invalid.validate().is_err());
+        }
+        for firmware in ["xt5-431", "x100vi-131"] {
+            let resolved = ResolvedConfiguration::bundled(firmware).unwrap();
+            assert!(
+                ladders(&resolved)
+                    .unwrap()
+                    .unwrap()
+                    .analog_selectors
+                    .is_empty()
+            );
+        }
+    }
 
     fn xt5() -> ResolvedConfiguration {
         ResolvedConfiguration::bundled("xt5-431").unwrap()
@@ -1742,6 +1840,7 @@ mod tests {
     fn every_mapped_identity_is_a_catalog_control() {
         let bodies = [
             ("xt5-431", "xt5"),
+            ("xt50-132", "xt50"),
             ("xh2-530", "xh2"),
             ("xh2-533", "xh2"),
             ("xh2s-730", "xh2s"),

@@ -42,6 +42,16 @@ fn selected_stack(pstate: u64) -> arm::SystemRegister {
 }
 
 impl Core {
+    fn is_selected_aarch64_stack(&self, register: arm::SystemRegister) -> Result<bool, String> {
+        let encoding = register.encoding()?;
+        if !matches!(encoding, 0xc208 | 0xe208) {
+            return Ok(false);
+        }
+        let mut pstate = [0; 8];
+        self.read_aarch64(Register::Pstate, &mut pstate)?;
+        Ok(selected_stack(u64::from_le_bytes(pstate)).encoding()? == encoding)
+    }
+
     fn aarch64_system(
         &self,
         register: arm::SystemRegister,
@@ -94,6 +104,11 @@ impl Core {
             if out.len() < 8 {
                 return Err("AArch64 system register requires eight bytes".into());
             }
+            // Unicorn keeps the selected stack in its ordinary SP register;
+            // the bank's saved field is current only after switching away.
+            if self.is_selected_aarch64_stack(system)? {
+                return self.read_aarch64(Register::Sp, out);
+            }
             out[..8].copy_from_slice(&self.aarch64_system(system, None)?.to_le_bytes());
             return Ok(8);
         }
@@ -117,6 +132,9 @@ impl Core {
                 .try_into()
                 .map_err(|_| "AArch64 system register requires eight bytes")?;
             self.aarch64_system(system, Some(u64::from_le_bytes(raw)))?;
+            if self.is_selected_aarch64_stack(system)? {
+                self.write_aarch64(Register::Sp, bytes)?;
+            }
             return Ok(());
         }
         let (id, width) = ordinary(register)?;
@@ -266,6 +284,53 @@ mod tests {
             .unwrap();
         assert_eq!(value(&cpu, Register::Sp), stack_el0);
         assert_eq!(value(&cpu, sp_el1), stack_el1);
+    }
+    #[test]
+    fn selected_stack_bank_alias_tracks_host_writes_and_guest_stack_updates() {
+        let cpu = crate::test_support::library()
+            .open(Model::ArmV8A, 1 << 20)
+            .unwrap();
+        cpu.map_zeroed(0x1000, 0x1000, 7).unwrap();
+        // ADD x0,sp,#0; ADD sp,sp,#16; ADD x1,sp,#0.
+        let words = [0x910003e0u32, 0x910043ff, 0x910003e1];
+        for (index, word) in words.iter().enumerate() {
+            cpu.write_memory(0x1000 + index as u64 * 4, &word.to_le_bytes())
+                .unwrap();
+        }
+        let bank = |encoding| Register::Arm64System(arm::SystemRegister::from_encoding(encoding));
+        for (pstate, selected, inactive, next_pstate) in [
+            (0x3c4u64, 0xc208, 0xe208, 0x3c5u64),
+            (0x3c5, 0xe208, 0xc208, 0x3c4),
+        ] {
+            cpu.write_register(Register::Pstate, &pstate.to_le_bytes())
+                .unwrap();
+            cpu.write_register(bank(selected), &0x2000u64.to_le_bytes())
+                .unwrap();
+            cpu.write_register(bank(inactive), &0x3000u64.to_le_bytes())
+                .unwrap();
+            assert_eq!(value(&cpu, Register::Sp), 0x2000);
+            assert_eq!(value(&cpu, bank(selected)), 0x2000);
+            assert_eq!(value(&cpu, bank(inactive)), 0x3000);
+            cpu.run(Run {
+                begin: 0x1000,
+                until: Some(0x100c),
+                instructions: Some(3),
+                watchdog_us: 1_000_000,
+            })
+            .unwrap();
+            assert_eq!(value(&cpu, Register::X(0)), 0x2000);
+            assert_eq!(value(&cpu, Register::X(1)), 0x2010);
+            assert_eq!(value(&cpu, Register::Sp), 0x2010);
+            assert_eq!(value(&cpu, bank(selected)), 0x2010);
+            assert_eq!(value(&cpu, bank(inactive)), 0x3000);
+            cpu.write_register(Register::Pstate, &next_pstate.to_le_bytes())
+                .unwrap();
+            assert_eq!(value(&cpu, Register::Sp), 0x3000);
+            assert_eq!(value(&cpu, bank(selected)), 0x2010);
+            cpu.write_register(Register::Pstate, &pstate.to_le_bytes())
+                .unwrap();
+            assert_eq!(value(&cpu, Register::Sp), 0x2010);
+        }
     }
     #[test]
     fn a53_executes_el3_system_registers_and_eret_to_el1() {

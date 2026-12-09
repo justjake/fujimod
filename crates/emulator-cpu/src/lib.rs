@@ -1241,6 +1241,12 @@ pub trait Cpu {
     fn select_armv7a_affinity_policy(&self, _policy: ExecutionPolicy) -> Result<(), String> {
         Ok(())
     }
+    /// Allow instruction-proven polling acceleration for this processor.
+    /// The execution owner supplies and checkpoints this choice. Backends
+    /// without polling acceleration have nothing to configure.
+    fn set_poll_loops(&self, _enabled: bool) -> Result<(), String> {
+        Ok(())
+    }
     /// Configure instruction-proven loops; statistics remain observational.
     fn set_loop_mode(&self, mode: loops::LoopMode) -> Result<(), String> {
         if mode == loops::LoopMode::Disabled {
@@ -1275,6 +1281,20 @@ pub trait Cpu {
                 Err("processor backend does not support interactive execution policy".into())
             }
         }
+    }
+    /// Opt into shared Cortex-A53 cache/control registers before execution.
+    /// Implementations support this bounded model only with Exact execution
+    /// at AArch64 EL1 and retain its configuration and state in checkpoints.
+    /// Other processor identity and instruction features remain backend-defined.
+    fn configure_aarch64_model(&self, _config: arm64::cortex_a53::Config) -> Result<(), String> {
+        Err("processor backend does not support the explicit AArch64 cache/control model".into())
+    }
+    /// The configured AArch64 cache/control model's current state, for moving a
+    /// stopped core to another engine. `None` means no model is configured. A
+    /// backend that supports the model but cannot read it back must refuse,
+    /// never report `None`.
+    fn aarch64_model_state(&self) -> Result<Option<arm64::cortex_a53::State>, String> {
+        Ok(None)
     }
     /// How many hooks are installed on this processor, when the backend
     /// installs each one natively. An owner uses it to see observers it did
@@ -1745,6 +1765,12 @@ pub trait Cpu {
     }
     fn interrupt_pins(&self) -> Option<Arc<InterruptPins>> {
         None
+    }
+    /// The IRQ and FIQ input levels of a stopped processor, or `None` when the
+    /// backend does not know them. A backend that keeps its levels privately
+    /// reports them here so they can move to another engine.
+    fn interrupt_levels(&self) -> Result<Option<(bool, bool)>, String> {
+        Ok(self.interrupt_pins().map(|pins| pins.levels()))
     }
     fn set_interrupt(&self, _line: Interrupt, _asserted: bool) -> Result<(), String> {
         Err("this backend does not expose architectural interrupt inputs".into())

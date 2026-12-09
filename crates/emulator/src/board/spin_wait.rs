@@ -48,8 +48,8 @@ pub(super) struct Held {
     pstate: u64,
 }
 
-/// Host-only state of held spins. It is never part of board state: every
-/// run ends with no processor held.
+/// No run ends with a processor held. Deferred instruction accounting can
+/// survive a run boundary, however, and is part of a board checkpoint.
 pub(super) struct Spins {
     held: Vec<Option<Held>>,
     /// A write reached a held processor's reads; it is walked again before
@@ -74,6 +74,25 @@ impl Spins {
     }
     pub(super) fn any_held(&self) -> bool {
         self.held.iter().any(Option::is_some)
+    }
+    pub(super) fn debt(&self) -> &[u64] {
+        &self.debt
+    }
+    /// Refuse saved accounting for another processor count.
+    pub(super) fn validate_debt(&self, debt: &[u64]) -> Result<(), String> {
+        if debt.len() != self.debt.len() {
+            return Err(format!(
+                "keyframe spin debt covers {} processors, the board has {}",
+                debt.len(),
+                self.debt.len()
+            ));
+        }
+        Ok(())
+    }
+    pub(super) fn restore_debt(&mut self, debt: &[u64]) -> Result<(), String> {
+        self.validate_debt(debt)?;
+        self.debt.copy_from_slice(debt);
+        Ok(())
     }
     pub(super) fn counters(&self, core: usize) -> &BTreeMap<&'static str, u64> {
         &self.counters[core]
@@ -363,6 +382,11 @@ impl Board {
     /// After a processor's slice ran its whole budget: hold it if it ends in
     /// a proven RAM spin while a peer can still write.
     pub(super) fn spin_hold(&self, core: usize, ran_budget: bool) -> Result<(), String> {
+        // The run's polling option also governs scheduler-level RAM spins.
+        // Its checkpointed value must disable every polling fast-forward.
+        if !self.poll_loops.get() {
+            return Ok(());
+        }
         let cpu = &*self.cpus[core];
         if cpu.model() != fujimod_emulator_cpu::Model::ArmV8A {
             return Ok(());

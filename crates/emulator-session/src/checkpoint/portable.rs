@@ -67,25 +67,14 @@ impl Snapshot {
     pub fn export(&self) -> Result<Vec<u8>, String> {
         self.export_checkpoint()?.to_bytes()
     }
-    pub fn export_checkpoint(&self) -> Result<Encoded, String> {
-        let header = Header {
-            definition: self.definition.clone(),
-            identities: identities(&self.definition),
-            nodes: self.nodes.clone(),
-            contacts: self.contacts.clone(),
-            controls: &self.controls,
-            contact_driver: &self.contact_driver,
-        };
-        Ok(Encoded::encode(KIND, &header)?
-            .with_children(vec![self.board.export()?, self.resources.export()?]))
-    }
 
     /// Rebind a checkpoint taken on one execution engine to `receiver`, a
-    /// session opened from the same inputs on another engine. Its definition
-    /// may differ only in `engine`. `processors` replaces, in board order, the
-    /// processor states the receiving engine cannot read; the board's hook
-    /// wiring follows the receiver. Everything else is carried as saved and
-    /// checked when the receiver imports the result.
+    /// session opened from the same inputs on another engine. Only the
+    /// definition's `engine` is replaced; `processors` replaces, in board order,
+    /// the processor states the receiving engine cannot read, and the board's
+    /// hook wiring and exclusive monitors follow the receiver. Everything else
+    /// is carried as saved and checked when the receiver imports the result.
+    /// Adapted from justjake/fujimod#1147 (635e404bc5).
     pub fn rebind_engine(
         encoded: &Encoded,
         receiver: &Session,
@@ -112,6 +101,18 @@ impl Snapshot {
         let board = Keyframe::for_engine(&encoded.children()[0], processors, &receiver.board)?;
         Ok(Encoded::encode(KIND, &header)?
             .with_children(vec![board, encoded.children()[1].clone()]))
+    }
+    pub fn export_checkpoint(&self) -> Result<Encoded, String> {
+        let header = Header {
+            definition: self.definition.clone(),
+            identities: identities(&self.definition),
+            nodes: self.nodes.clone(),
+            contacts: self.contacts.clone(),
+            controls: &self.controls,
+            contact_driver: &self.contact_driver,
+        };
+        Ok(Encoded::encode(KIND, &header)?
+            .with_children(vec![self.board.export()?, self.resources.export()?]))
     }
 }
 impl Session {

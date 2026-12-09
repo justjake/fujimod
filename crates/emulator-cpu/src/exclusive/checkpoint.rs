@@ -54,6 +54,23 @@ impl Monitors {
         bytes
     }
 
+    /// Whether a durable domain holds any reservation, without binding it.
+    pub fn checkpoint_holds_reservation(bytes: &[u8]) -> Result<bool, String> {
+        if bytes.get(..8) != Some(MAGIC) {
+            return Err("unknown exclusive snapshot format".into());
+        }
+        let body = bytes
+            .get(HEADER..)
+            .ok_or("truncated exclusive snapshot header")?;
+        let (entries, remainder) = body.as_chunks::<SLOT>();
+        if !remainder.is_empty() {
+            return Err("truncated exclusive snapshot".into());
+        }
+        Ok(entries
+            .iter()
+            .any(|words| words[16..24] != [0; 8] || words[8..16] != [0; 8]))
+    }
+
     /// Rebind a durable domain to this domain's owners. Decoding never changes
     /// live reservations; the returned value supports normal whole-board restore.
     pub fn import_checkpoint(&self, bytes: &[u8]) -> Result<Self, String> {

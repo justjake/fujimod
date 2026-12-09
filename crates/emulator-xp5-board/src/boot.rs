@@ -2327,8 +2327,24 @@ fn block_window(
             }
             "movdc"
         }
-        BlockDevice::SensorCommand { .. } => {
+        BlockDevice::SensorCommand {
+            unit_reset_ticks,
+            unit_sequence_ticks,
+            unit_irq,
+            ..
+        } => {
             options.insert("command_latency_us".into(), integer(1));
+            if let Some(ticks) = unit_reset_ticks {
+                options.insert("unit_reset_ticks".into(), integer(*ticks));
+            }
+            match (unit_sequence_ticks, unit_irq) {
+                (Some(ticks), Some(irq)) => {
+                    options.insert("unit_sequence_ticks".into(), integer(*ticks));
+                    options.insert("unit_irq".into(), integer(u64::from(*irq)));
+                }
+                (None, None) => {}
+                _ => return Err("sensor unit sequence needs both latency and IRQ".into()),
+            }
             // The sensor chip's facts are the body's one image-sensor part.
             let sensors: Vec<_> = selection
                 .parts
@@ -2860,14 +2876,63 @@ pub struct OpenOptions {
     pub resources: xp5_board::Resources,
     pub engine: RunEngine,
     pub execution_policy: fujimod_emulator_cpu::ExecutionPolicy,
+    pub execution_options: factory::ExecutionOptions,
     pub interrupts: Option<InterruptMap>,
     pub aprofile: Vec<(usize, aprofile::Config)>,
     pub images: Vec<MemoryImage>,
     pub scene: Option<Value>,
-    /// Lay out scheduler windows and device domains as this engine would,
-    /// instead of `engine`. A board that hands its state to a board of
-    /// another engine needs that board's device graph.
+    /// Lay out device domains as a board of this engine would, instead of
+    /// `engine`. A board that hands its state to a board of another engine
+    /// needs that board's device graph.
     pub windows_as: Option<RunEngine>,
+}
+
+/// How an XP5 board schedules its processors and devices.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Layout {
+    a64: bool,
+    parallel_windows: bool,
+    device_domains: bool,
+}
+
+impl Layout {
+    /// `a64_setting` and `window_setting` are the caller's explicit choices,
+    /// if any. A handover source (`windows_as`) runs unwindowed without
+    /// Dynarmic but builds the device domains its receiving engine's board has.
+    /// Adapted from justjake/fujimod#1147 (0c00899710).
+    #[allow(clippy::too_many_arguments)]
+    fn choose(
+        engine: RunEngine,
+        windows_as: Option<RunEngine>,
+        mode: Mode,
+        policy: fujimod_emulator_cpu::ExecutionPolicy,
+        a64_setting: Option<bool>,
+        window_setting: Option<bool>,
+        supports_parallel_windows: bool,
+        dynarmic_a64_available: bool,
+        starts_below_el3: bool,
+    ) -> Self {
+        let hvf = engine == RunEngine::Hypervisor;
+        let a64 = windows_as.is_none()
+            && a64_setting.unwrap_or(
+                cfg!(target_os = "linux") && !hvf && dynarmic_a64_available && starts_below_el3,
+            );
+        let windows_for = |hvf: bool| {
+            mode == Mode::Strict
+                && policy == fujimod_emulator_cpu::ExecutionPolicy::Interactive
+                && window_setting.unwrap_or((hvf || a64) && supports_parallel_windows)
+        };
+        let parallel_windows = windows_as.is_none() && windows_for(hvf);
+        let device_domains = !windows_as.map_or(parallel_windows, |receiver| {
+            windows_for(receiver == RunEngine::Hypervisor)
+        });
+        Self {
+            // Dynarmic A64 runs only inside parallel windows.
+            a64: a64 && parallel_windows,
+            parallel_windows,
+            device_domains,
+        }
+    }
 }
 
 fn validate_images(graph: &factory::Graph, images: &[MemoryImage]) -> Result<(), String> {
@@ -2917,39 +2982,39 @@ pub fn companion_backend(configured: Option<RunCpuBackend>) -> RunCpuBackend {
 /// and session, with the inputs that drive its keys and GPIO pins. Firmware
 /// selection and byte identity policy belong to caller.
 pub fn open(
-    options: OpenOptions,
+    mut options: OpenOptions,
 ) -> Result<(fujimod_emulator_session::Session, crate::session::Inputs), String> {
     let policy = options.execution_policy;
-    let mut factory_options = factory::Options::new(options.engine);
+    if options.execution_options.unicorn_workers && options.engine != RunEngine::Unicorn {
+        return Err("Unicorn workers require the Unicorn engine".into());
+    }
+    options.definition["execution_options"] =
+        serde_json::to_value(options.execution_options).map_err(|error| error.to_string())?;
+    let mut factory_options =
+        factory::Options::new(options.engine).with_execution_options(options.execution_options);
     let hvf = options.engine == RunEngine::Hypervisor;
-    let a64_setting = std::env::var("FUJIMOD_XP5_DYNARMIC_A64");
-    let a64 = options.windows_as.is_none()
-        && match a64_setting.as_deref() {
-            Ok("1") => true,
-            Ok("0") => false,
-            _ => {
-                cfg!(target_os = "linux")
-                    && !hvf
-                    && factory::dynarmic_a64_available()
-                    && options.processors.aprofile_starts_below_el3()
-            }
-        };
-    let window_setting = std::env::var("FUJIMOD_XP5_PARALLEL_WINDOWS");
-    let windows_for = |hvf: bool| {
-        options.mode == Mode::Strict
-            && policy == fujimod_emulator_cpu::ExecutionPolicy::Interactive
-            && match window_setting.as_deref() {
-                Ok("1") => true,
-                Ok("0") => false,
-                _ => (hvf || a64) && options.processors.supports_parallel_windows(),
-            }
+    let setting = |value: Result<String, std::env::VarError>| match value.as_deref() {
+        Ok("1") => Some(true),
+        Ok("0") => Some(false),
+        _ => None,
     };
-    let parallel_windows = options.windows_as.is_none() && windows_for(hvf);
-    // Device domains follow the board this one hands its state to: a windowed
-    // board has none, so a handover source runs without them too.
-    let device_domains = !options.windows_as.map_or(parallel_windows, |engine| {
-        windows_for(engine == RunEngine::Hypervisor)
-    });
+    let a64_setting = std::env::var("FUJIMOD_XP5_DYNARMIC_A64");
+    let window_setting = std::env::var("FUJIMOD_XP5_PARALLEL_WINDOWS");
+    let Layout {
+        a64,
+        parallel_windows,
+        device_domains,
+    } = Layout::choose(
+        options.engine,
+        options.windows_as,
+        options.mode,
+        policy,
+        setting(a64_setting),
+        setting(window_setting),
+        options.processors.supports_parallel_windows(),
+        factory::dynarmic_a64_available(),
+        options.processors.aprofile_starts_below_el3(),
+    );
     if parallel_windows {
         let ticks_per_second = options
             .aprofile
@@ -3402,6 +3467,53 @@ mod dram_tests {
 }
 
 #[cfg(test)]
+mod movdc_stop_tests {
+    use super::device_windows;
+    use fujimod_catalog_resolution::ResolvedConfiguration;
+
+    fn stops(resolved: &ResolvedConfiguration) -> Vec<(String, bool)> {
+        device_windows(resolved, &super::catalog_dram(resolved))
+            .unwrap()
+            .into_iter()
+            .filter(|window| window.kind == "movdc")
+            .map(|window| {
+                let stop = window
+                    .options
+                    .get("stop_at_frame_end")
+                    .and_then(toml::Value::as_bool);
+                (format!("{:#x}", window.base), stop == Some(true))
+            })
+            .collect()
+    }
+
+    /// Only the MOVDC blocks a body lists in `frame_end_stop_blocks` stop at the frame end.
+    #[test]
+    fn only_listed_movdc_blocks_stop_at_the_frame_end() {
+        let mut resolved = ResolvedConfiguration::bundled("xt5-431").unwrap();
+        let unlisted = stops(&resolved);
+        assert!(!unlisted.is_empty() && unlisted.iter().all(|(_, stop)| !stop));
+        let hardware = resolved
+            .reference
+            .body
+            .hardware
+            .as_mut()
+            .expect("X-T5 body hardware");
+        hardware.frame_end_stop_blocks = vec!["movdc1".into()];
+        let movdc1 = resolved
+            .reference
+            .soc
+            .blocks
+            .iter()
+            .find(|block| block.id == "movdc1")
+            .unwrap()
+            .base;
+        for (base, stop) in stops(&resolved) {
+            assert_eq!(stop, base == format!("{movdc1:#x}"), "{base}");
+        }
+    }
+}
+
+#[cfg(test)]
 mod image_sensor_tests {
     use super::device_windows;
     use fujimod_catalog_resolution::ResolvedConfiguration;
@@ -3425,6 +3537,9 @@ mod image_sensor_tests {
     fn the_sensor_window_carries_the_body_sensor_part() {
         for firmware in ["xt5-431", "xh2-530", "xe5-112", "x100vi-131"] {
             let options = sensor(&ResolvedConfiguration::bundled(firmware).unwrap()).unwrap();
+            for key in ["unit_reset_ticks", "unit_sequence_ticks", "unit_irq"] {
+                assert!(!options.contains_key(key), "{firmware} {key}");
+            }
             assert_eq!(options.get("read_gate"), Some(&gate(0x59, 4)), "{firmware}");
             // The X-H2's part has no standby gate (x-trans-5-hr-image-sensor-xh2).
             let standby = (!firmware.starts_with("xh2")).then(|| gate(0, 1));
@@ -3466,6 +3581,10 @@ mod image_sensor_tests {
             ),
             (Some(17), Some(24), Some(72_000_000))
         );
+        let options = sensor(&ResolvedConfiguration::bundled("xt50-132").unwrap()).unwrap();
+        assert_eq!(options["unit_reset_ticks"].as_integer(), Some(1000));
+        assert_eq!(options["unit_sequence_ticks"].as_integer(), Some(1_000_000));
+        assert_eq!(options["unit_irq"].as_integer(), Some(168));
     }
 
     #[test]
@@ -3510,7 +3629,7 @@ mod gpio_feedback_tests {
 
     #[test]
     fn declared_bodies_feed_the_sensor_power_enable_back_to_its_pad() {
-        for firmware in ["x100vi-131", "xt5-431"] {
+        for firmware in ["x100vi-131", "xt5-431", "xt50-132"] {
             let wire = &feedback(&resolved(firmware)).unwrap()[0];
             assert_eq!(
                 (
@@ -3633,6 +3752,10 @@ mod gpio_feedback_tests {
         );
         assert_eq!(
             sd_detect(&resolved("xs20-330")).unwrap(),
+            serde_json::json!({"port": 11, "pin": 12, "active_high": false})
+        );
+        assert_eq!(
+            sd_detect(&resolved("xt50-132")).unwrap(),
             serde_json::json!({"port": 11, "pin": 12, "active_high": false})
         );
         // A body that declares no slot leaves the host without a detect pad.
@@ -3832,6 +3955,138 @@ mod tests {
         assert_eq!(companion_backend(None), expected);
         for backend in [RunCpuBackend::Unicorn, RunCpuBackend::Dynarmic] {
             assert_eq!(companion_backend(Some(backend)), backend);
+        }
+    }
+}
+
+#[cfg(test)]
+mod handover_layout_tests {
+    use super::{Layout, Mode, RunEngine};
+
+    #[test]
+    fn an_el3_start_never_automatically_selects_dynarmic() {
+        let layout = Layout::choose(
+            RunEngine::Unicorn,
+            None,
+            Mode::Strict,
+            fujimod_emulator_cpu::ExecutionPolicy::Interactive,
+            None,
+            None,
+            true,
+            true,
+            false,
+        );
+        assert!(!layout.a64);
+        assert!(!layout.parallel_windows);
+        assert!(layout.device_domains);
+    }
+
+    // Engine handover layout, adapted from justjake/fujimod#1147 (0c00899710).
+    #[test]
+    fn a_handover_source_lays_out_its_device_graph_as_the_receiving_engine_does() {
+        use fujimod_emulator_cpu::ExecutionPolicy::{Exact, Interactive};
+        let layout = |engine, windows_as, policy| {
+            Layout::choose(
+                engine,
+                windows_as,
+                Mode::Strict,
+                policy,
+                None,
+                None,
+                true,
+                false,
+                true,
+            )
+        };
+        // An Interactive Hypervisor board runs fixed windows without device domains.
+        let target = layout(RunEngine::Hypervisor, None, Interactive);
+        assert!(target.parallel_windows && !target.device_domains);
+        // Its Unicorn source has the same device graph but runs unwindowed, without Dynarmic.
+        let source = layout(RunEngine::Unicorn, Some(RunEngine::Hypervisor), Interactive);
+        assert_eq!(source.device_domains, target.device_domains);
+        assert!(!source.parallel_windows && !source.a64);
+        // Explicit windows apply to the receiver, never to its EL3 source.
+        let forced_source = Layout::choose(
+            RunEngine::Unicorn,
+            Some(RunEngine::Hypervisor),
+            Mode::Strict,
+            Interactive,
+            None,
+            Some(true),
+            true,
+            false,
+            true,
+        );
+        assert!(!forced_source.parallel_windows && !forced_source.a64);
+        assert_eq!(forced_source.device_domains, target.device_domains);
+        // An ordinary Unicorn board keeps its domains; an Exact board of either engine does too.
+        assert!(layout(RunEngine::Unicorn, None, Interactive).device_domains);
+        for engine in [RunEngine::Unicorn, RunEngine::Hypervisor] {
+            let exact = layout(engine, None, Exact);
+            assert!(!exact.parallel_windows && exact.device_domains);
+        }
+        let exact_source = layout(RunEngine::Unicorn, Some(RunEngine::Hypervisor), Exact);
+        assert!(exact_source.device_domains && !exact_source.parallel_windows);
+        // The caller's explicit window choice still applies to the board that would be windowed.
+        let forced = Layout::choose(
+            RunEngine::Hypervisor,
+            None,
+            Mode::Strict,
+            Interactive,
+            None,
+            Some(false),
+            true,
+            false,
+            true,
+        );
+        assert!(!forced.parallel_windows && forced.device_domains);
+    }
+
+    /// The handover cache keys Exact runs without the process settings an
+    /// Interactive board's layout reads, so no setting may change an Exact board.
+    #[test]
+    fn no_layout_setting_changes_an_exact_board() {
+        use fujimod_emulator_cpu::ExecutionPolicy::{Exact, Interactive};
+        let settings = [None, Some(false), Some(true)];
+        for engine in [RunEngine::Unicorn, RunEngine::Hypervisor] {
+            for windows_as in [None, Some(RunEngine::Hypervisor)] {
+                for dynarmic in [false, true] {
+                    let choose = |policy, a64, windows| {
+                        Layout::choose(
+                            engine,
+                            windows_as,
+                            Mode::Strict,
+                            policy,
+                            a64,
+                            windows,
+                            true,
+                            dynarmic,
+                            true,
+                        )
+                    };
+                    let plain = choose(Exact, None, None);
+                    assert_eq!(
+                        plain,
+                        Layout {
+                            a64: false,
+                            parallel_windows: false,
+                            device_domains: true,
+                        }
+                    );
+                    for a64 in settings {
+                        for windows in settings {
+                            assert_eq!(choose(Exact, a64, windows), plain);
+                        }
+                    }
+                    // An Interactive board does follow them; the cache refuses it.
+                    if windows_as.is_none() {
+                        assert_ne!(
+                            choose(Interactive, None, Some(true)),
+                            choose(Interactive, None, Some(false))
+                        );
+                    }
+                }
+            }
         }
     }
 }

@@ -214,6 +214,31 @@ pub fn register_all(
                     sensor.clone(),
                     ticks(&window.options, "command_latency_us")?,
                 )?;
+                let command = if let Some(value) = window.options.get("unit_reset_ticks") {
+                    let ticks = value
+                        .as_integer()
+                        .and_then(|n| u64::try_from(n).ok())
+                        .ok_or("sensor unit_reset_ticks must be a positive integer")?;
+                    command.with_unit_reset(ticks)?
+                } else {
+                    command
+                };
+                let command = match (
+                    window.options.get("unit_sequence_ticks"),
+                    window.options.get("unit_irq"),
+                ) {
+                    (Some(ticks), Some(irq)) => command.with_unit_sequence(
+                        ticks
+                            .as_integer()
+                            .and_then(|n| u64::try_from(n).ok())
+                            .ok_or("sensor unit_sequence_ticks must be a positive integer")?,
+                        irq.as_integer()
+                            .and_then(|n| u32::try_from(n).ok())
+                            .ok_or("sensor unit_irq must be a nonnegative integer")?,
+                    )?,
+                    (None, None) => command,
+                    _ => return Err("sensor unit sequence needs both latency and IRQ".into()),
+                };
                 // Bring-up option: unmodeled words of the window keep their last write.
                 if window
                     .options
@@ -519,7 +544,8 @@ pub fn register_all(
         let work = match w.options.get("stop_at_frame_end") {
             None => work,
             Some(value) => match value.as_bool() {
-                Some(true) => work.with_stop_at_frame_end(),
+                Some(true) if w.kind == "movdc" => work.with_stop_at_frame_end(),
+                Some(true) => return Err(format!("{} cannot stop at frame end", w.kind)),
                 Some(false) => work,
                 None => return Err("stop_at_frame_end must be a boolean".into()),
             },

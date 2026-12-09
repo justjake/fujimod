@@ -1,5 +1,7 @@
 //! Board execution and device scheduling above the CPU backend boundary.
 #[cfg(test)]
+mod a53_model_tests;
+#[cfg(test)]
 mod accounting_equivalence_tests;
 pub mod aprofile;
 pub mod armv7a;
@@ -41,6 +43,8 @@ mod observe;
 #[cfg(not(target_os = "emscripten"))]
 mod parallel_bus;
 mod poll_loops;
+#[cfg(test)]
+mod poll_tests;
 pub mod preservation;
 #[cfg(test)]
 mod preservation_tests;
@@ -647,8 +651,7 @@ pub struct Board {
     /// M-profile loop windows (`loops`) do not run for it.
     block_execution: Cell<bool>,
     /// Host run control: poll loops of M-profile processors in block
-    /// execution are fast-forwarded. `FUJIMOD_POLL_LOOPS=0` starts a board
-    /// with it off.
+    /// execution are fast-forwarded. The caller selects this per board.
     poll_loops: Cell<bool>,
     /// Per core: its board store hook is installed only while it has work,
     /// and the installed hook.
@@ -988,8 +991,8 @@ impl Board {
     pub fn execution_policy(&self) -> ExecutionPolicy {
         self.state.borrow().execution_policy
     }
-    /// Change policy only at a whole-board pause. CPU snapshots retain their
-    /// own policy; the board keyframe retains this scheduler selection too.
+    /// Change policy only at a whole-board pause. Board keyframes restore
+    /// the scheduler and CPU execution policies together.
     pub fn set_execution_policy(&mut self, policy: ExecutionPolicy) -> Result<(), String> {
         let mut state = self
             .state
@@ -1204,7 +1207,7 @@ impl Board {
             block_hooks: vec![vec![]; n],
             store_hooks: vec![None; n],
             block_execution: Cell::new(false),
-            poll_loops: Cell::new(std::env::var_os("FUJIMOD_POLL_LOOPS").is_none_or(|v| v != "0")),
+            poll_loops: Cell::new(true),
             store_hooks_on_demand: vec![None; n],
             store_hook_installs: Cell::new(0),
             mmio: vec![],
@@ -1902,6 +1905,35 @@ impl Board {
         state.blocks[core] = Some(Default::default());
         Ok(())
     }
+    /// Select explicit AArch64 cache/control semantics before the board executes.
+    /// The backend retains this configuration and its mutable register state in
+    /// checkpoints. Native Interactive execution cannot honor this model.
+    pub fn configure_aarch64_model(
+        &mut self,
+        core: usize,
+        config: arm64::cortex_a53::Config,
+    ) -> Result<(), String> {
+        let state = self
+            .state
+            .try_borrow()
+            .map_err(|_| "AArch64 model requires a stopped board")?;
+        if state.active_slice.is_some()
+            || state.parallel.is_some()
+            || state.memory_access
+            || state.instructions.iter().any(|count| *count != 0)
+        {
+            return Err("AArch64 model must be selected before board execution".into());
+        }
+        if state.execution_policy != ExecutionPolicy::Exact {
+            return Err("AArch64 cache/control model requires Exact execution".into());
+        }
+        let cpu = self.cpu(core)?;
+        if cpu.model() != Model::ArmV8A {
+            return Err("AArch64 cache/control model requires an AArch64 processor".into());
+        }
+        cpu.configure_aarch64_model(config)
+    }
+
     pub fn configure_aprofile(
         &mut self,
         core: usize,
@@ -3008,8 +3040,36 @@ impl Board {
     /// Allow or forbid the fast-forward of poll loops (`mprofile_blocks::Poll`,
     /// `poll_loops`).
     /// Both ways give the same guest results; this exists to compare them.
-    pub fn set_poll_loops(&self, on: bool) {
+    pub fn set_poll_loops(&self, on: bool) -> Result<(), String> {
+        for (index, cpu) in self.cpus.iter().enumerate() {
+            if let Err(error) = cpu.set_poll_loops(on) {
+                let mut rollback_errors = Vec::new();
+                for changed in &self.cpus[..=index] {
+                    if let Err(rollback) = changed.set_poll_loops(self.poll_loops.get()) {
+                        rollback_errors.push(rollback);
+                    }
+                }
+                if rollback_errors.is_empty() {
+                    return Err(error);
+                }
+                let error = format!(
+                    "polling option update failed: {error}; rollback failed: {}",
+                    rollback_errors.join("; ")
+                );
+                // Restore already holds State and poisons it on any failure.
+                // A direct caller must likewise never run a partially configured board.
+                if let Ok(mut state) = self.state.try_borrow_mut() {
+                    state.error = Some(error.clone());
+                }
+                return Err(error);
+            }
+        }
         self.poll_loops.set(on);
+        Ok(())
+    }
+    /// The current caller-selected polling acceleration choice.
+    pub fn poll_loops(&self) -> bool {
+        self.poll_loops.get()
     }
     /// Choose, before a processor runs, between the per-instruction observer
     /// and block execution (`mprofile_blocks`), and set the engine up for the
@@ -3235,14 +3295,37 @@ impl Board {
         self.state_with_bus(bus)
     }
     fn state_with_bus(&self, bus: Value) -> Value {
+        let domain = self.state.borrow().domain.as_ref().map(|d| d.state());
+        self.state_with_parts(bus, domain)
+    }
+    /// Lossless stopped-board diagnostics. Binary storage is supplied by the
+    /// caller; device checkpoints and runtime observation APIs are unchanged.
+    pub fn export_state(
+        &self,
+        sink: &mut dyn fujimod_emulator_devices::state::export::Sink,
+    ) -> Result<Value, String> {
+        let s = self.state.try_borrow().map_err(|_| "board is executing")?;
+        let bus = s.bus.export_state(sink)?;
+        let domain = s
+            .domain
+            .as_ref()
+            .map(|d| d.export_state(sink))
+            .transpose()?;
+        let mut value = self.state_with_parts(bus, domain);
+        // Entries a spin wake executed are charged at the processor's next
+        // turn, so they are state even with no processor held.
+        value["spin_debt"] = json!(s.spins.debt());
+        fujimod_emulator_devices::state::export::compact(value, sink)
+    }
+    fn state_with_parts(&self, bus: Value, domain: Option<Value>) -> Value {
         let s = self.state.borrow();
         self.track_all_devices(&s.bus);
         let mut value = json!({"execution_mode":s.bus.mode().name(),"execution_policy":s.execution_policy.name(),"counts_as_boot":s.bus.mode()==bus::Mode::Strict,
             "timeline":s.timeline.save(),"instructions":s.instructions,"epoch_instructions":s.epoch_instructions,"power_off":s.power_off,"released":s.released,"waiting":s.waiting,"waiting_event":s.waiting_event,"events":s.events,"next_core":self.next_core.get(),"slice_left":self.slice_left.get(),"quantum":self.quantum.get(),"failure":s.error,
             "memory_decoders":s.decoders.state(),"dma_mappings":s.memory.state(),"gic":s.interrupts.as_ref().map(|g|g.gic.save()),"core_interrupt_devices":s.core_interrupts.iter().map(|c|c.as_ref().map(|c|c.device)).collect::<Vec<_>>(),"outputs":s.outputs,"implementation_cluster":s.implementation_cluster,"unmodeled_system":s.unmodeled_system.iter().map(|(&(core,register,pc),&(reads,writes))|json!({"core":core,"register":register,"pc":pc,"reads":reads,"writes":writes})).collect::<Vec<_>>(),"armv7a":s.armv7a,"aprofile":s.aprofile.iter().map(|p|p.as_ref().map(|p|p.state(s.timeline.now()).unwrap_or_else(|e|json!({"error":e})))).collect::<Vec<_>>(),"mprofile":s.mprofile.iter().map(|p|p.as_ref().map(|p|p.lock().state(s.timeline.now()))).collect::<Vec<_>>()});
         value["bus"] = bus;
-        if let Some(domain) = &s.domain {
-            value["domain"] = domain.state();
+        if let Some(domain) = domain {
+            value["domain"] = domain;
         }
         value["discovery_callee_stubs"] = self.discovery_callee_stubs();
         value
@@ -5135,7 +5218,11 @@ impl State {
                     _ => {
                         let mut read = |address: u64| {
                             let mut word = [0; 4];
-                            cpu.read_memory(address, &mut word)
+                            // The prover follows guest PCs, including alternate
+                            // branch paths. Physical bytes at those addresses
+                            // may belong to unrelated code; readable data also
+                            // does not imply permission to fetch an instruction.
+                            cpu.read_virtual(address, Access::Fetch, &mut word)
                                 .ok()
                                 .map(|()| u32::from_le_bytes(word))
                         };

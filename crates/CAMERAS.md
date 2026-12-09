@@ -125,14 +125,12 @@ magic number.
 
 ### State directory
 
-Everything FujiMod writes and does not commit lives in one state directory,
+FujiMod stores managed camera state in one state directory,
 named by `FUJIMOD_STATE_DIR`, or `/tmp/fujimod` when unset:
 
 - `sd-cards/<release>/<firmware>/`: downloaded release SD cards.
 - `autostart/<firmware>/<sd-card-key>.flash`: kept autostart flash.
 - `boot-cache/`: saved boots.
-- `handover-cache/<firmware>/`: Hypervisor ROM, SD card and setup starts saved
-  where their EL3 stages end on Unicorn (see below).
 
 Everything in it can be made again: a release SD card downloads again and an
 autostart installs again.
@@ -158,26 +156,30 @@ it restores into a freshly built session that still reports REC.
 
 ## Handover cache
 
-A Hypervisor run (`boot` with engine `hypervisor`) that starts from the boot
-ROM, an SD card or setup runs its EL3 stages on Unicorn and hands the board to
-the Hypervisor engine once every A53 is at EL1. That handover is saved as a
-portable session checkpoint, already rebound to the Hypervisor engine, in
-`handover-cache/<firmware>/v1-<key>.handover.zst`. A later run with the same
-key opens the Hypervisor session and restores the save instead of running
-the EL3 stages (an X-H2 5.33 SD card start skips about a minute of Unicorn).
+A Hypervisor run that starts from the boot ROM, an SD card or setup runs its
+EL3 stages on Unicorn and hands the board to Hypervisor once every A53 is at
+EL0/EL1 and no exclusive reservation is live. Caching that boundary is opt-in
+and currently accepts only Exact execution.
 
-- The key hashes the resolved configuration, the bytes of every file the run
-  names (update, boot ROM, manifest, card image and files, scene, flash
-  seeds), the card options, the board mode, policy and quantum, the camera
-  settings, every `FUJIMOD_*` and `XT5_*` environment variable except the
-  state directory, library and cache bounds, and the executable's own bytes.
-- A save is used only when it imports into the new session, whose definition
-  must equal the saved one; one that does not restore is deleted and the EL3
-  stages run again.
-- The emulator CLI enables the handover cache by default.
-  `FUJIMOD_HANDOVER_CACHE=0` turns it off and `FUJIMOD_HANDOVER_CACHE_MAX`
-  sets its per-firmware size limit (4 GiB by default). When the cache needs
-  space, it evicts the least recently used saves first.
+- The CLI enables it with `--handover-cache DIRECTORY`; the explicit directory
+  contains `<firmware>/v2-<key>.handover.zst`. `--handover-cache-max BYTES` sets
+  a per-firmware eviction budget (4 GiB by default), retaining the newest save
+  even when it alone exceeds the budget. Unspecified caching stays off.
+- The key hashes the resolved configuration, every named input file, card
+  options, board mode, policy, quantum, execution options and camera settings.
+  A typed native identity hashes the executable for CLI callers or the loaded
+  native extension for Python callers; the two kinds do not share entries.
+- Callers supply the complete `PROCESS_SETTINGS` declaration, preserving unset
+  values separately from empty strings. The CLI refuses non-Unicode values.
+  Some legacy settings are process-cached, so callers must keep their declared
+  values consistent with the process lifetime.
+- Python callers must explicitly request handover and supply cache options,
+  including the process-setting declaration. A cache without handover refuses.
+- A save is reused only when it imports into the receiving session and every
+  A53 remains at EL0/EL1. An invalid save is discarded and the EL3 stages run
+  again. Eviction removes the least recently used saves when the bound is met.
+- The same absolute wall deadline covers the EL3 stages and continuation; guest
+  time and instruction budgets remain measured from power-on.
 
 ## Callers
 
