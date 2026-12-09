@@ -1603,13 +1603,14 @@ fn exr2_construction_receives_the_declared_microphone_input() {
 #[test]
 fn exr2_construction_takes_declared_movie_readout_timings() {
     let mut resolved = ResolvedConfiguration::bundled("xe2s-111").unwrap();
-    resolved
+    let options = &mut resolved
         .configuration
         .preset
         .as_mut()
         .unwrap()
-        .factory_options
-        .raw_readback_ticks = Some(100_000);
+        .factory_options;
+    options.raw_readback_ticks = Some(100_000);
+    options.image_work_data_ticks = None;
     let stills = prepared(resolved.clone()).unwrap();
     assert_eq!(
         model(&stills, "image_output_0")["options"]["clock"]["ticks"],
