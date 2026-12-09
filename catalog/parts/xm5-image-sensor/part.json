@@ -14,7 +14,12 @@
         "register": 0,
         "mask": 1
       },
-      "basis": "The 26 MP X-Trans CMOS 4 of the X-M5. Read gate: register 0x51 bit 3, as on the X-T3 record of the same sensor: the X-M5 1.30 REC boot writes 0x08 to register 0x51 before its first register read and never writes register 0x59. Standby: register 0 bit 0, carried over and not measured on this sensor. Its fast readout is not decoded."
+      "generator_timing": {
+        "readout": 17,
+        "shutter_register": 24,
+        "clock_hz": 72000000
+      },
+      "basis": "The 26 MP X-Trans CMOS 4 of the X-M5. Read gate: register 0x51 bit 3, as on the X-T3 record of the same sensor: the X-M5 1.30 REC boot writes 0x08 to register 0x51 before its first register read and never writes register 0x59. Standby: register 0 bit 0, carried over and not measured on this sensor. During S1 AF-S the X-M5 1.30 firmware programs the same fast readout as the X-S20: sensor register 0x01 = 17, electronic shutter registers 0x18/0x19 = 175, and the command block timing generator words +0x194 = 98 lines and +0x198 = 526 clocks (observed in the emulated sensor), which at 72 MHz is a 0.72 ms frame. Without this the frames of the AF scan keep the stand-in period and a lens sweep delivers only two or three contrast samples, too few for the firmware to find a peak."
     }
   }
 }
