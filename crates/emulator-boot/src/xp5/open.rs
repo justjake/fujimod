@@ -41,6 +41,8 @@ pub(crate) struct Opened {
     /// `execution.quantum` unless the caller overrides it for this run.
     pub quantum: usize,
     pub read_limit: usize,
+    /// The flash-storage medium, for host read-back after a run.
+    pub flash: Option<flash_storage::Medium>,
 }
 
 fn merge_image(images: &mut Vec<MemoryImage>, mut incoming: MemoryImage) -> Result<(), String> {
@@ -1376,6 +1378,7 @@ pub(crate) fn open_from(
         });
     }
     let storage = resources.storage.clone();
+    let flash = storage.clone();
     let read_limit = execution.ram.iter().try_fold(0usize, |bytes, region| {
         bytes
             .checked_add(region.size)
@@ -1513,6 +1516,7 @@ pub(crate) fn open_from(
         ticks_per_second,
         quantum,
         read_limit,
+        flash,
     })
 }
 

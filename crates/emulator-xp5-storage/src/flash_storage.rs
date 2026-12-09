@@ -246,6 +246,19 @@ pub enum Medium {
 }
 
 impl Medium {
+    /// Observational host read of the medium's linear contents (not recorded as guest evidence).
+    pub fn read(&self, offset: u64, n: usize) -> Result<Vec<u8>, String> {
+        match self {
+            Medium::Nor(s) => s
+                .lock()
+                .map_err(|_| "flash storage lock poisoned")?
+                .read(offset, n),
+            Medium::Nand(s) => s
+                .lock()
+                .map_err(|_| "flash storage lock poisoned")?
+                .read(offset, n),
+        }
+    }
     pub(crate) fn read_device(&self, offset: u64, n: usize) -> Result<Vec<u8>, String> {
         match self {
             Medium::Nor(s) => {

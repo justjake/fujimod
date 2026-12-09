@@ -93,6 +93,8 @@ pub(crate) struct RunFacts {
     pub outputs: crate::output::Outputs,
     /// The loader start's card images, written back at the end of a run.
     pub card_write_back: Vec<loader_card::WriteBack>,
+    /// The flash-storage medium, for host read-back after a run.
+    pub flash: Option<fujimod_emulator_xp5_storage::flash_storage::Medium>,
 }
 
 pub(super) fn open_startup(
@@ -279,6 +281,7 @@ pub(super) fn open_startup(
         ticks_per_second,
         quantum,
         read_limit,
+        flash,
     } = opened;
     Ok(crate::Camera {
         session,
@@ -291,6 +294,7 @@ pub(super) fn open_startup(
             inputs: Some(inputs),
             outputs,
             card_write_back,
+            flash,
         }),
     })
 }
