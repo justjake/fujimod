@@ -291,6 +291,35 @@ impl RomStart {
         Ok(self)
     }
 
+    /// Whether a ROM start's card may carry `name`. The root holds the boot files only: exactly
+    /// `marble_init.bin` (the ROM's stage file) and `ffboot.bin` (the loader's RAM image), any
+    /// case. Data files the loaded program reads live in directories (`DIR/NAME`, `/`-separated):
+    /// no component is empty, `.` or `..`, an update or loader name (`FPUPDATE*`, `FFBOOT*`,
+    /// `*.DAT`), and a directory never holds a boot file name. So this start cannot carry the
+    /// update and cannot be used to prepare an installable card.
+    fn card_file_allowed(name: &str) -> bool {
+        let is_boot_name = |part: &str| {
+            CARD_FILE_NAMES
+                .iter()
+                .any(|allowed| part.eq_ignore_ascii_case(allowed))
+        };
+        let parts: Vec<&str> = name.split('/').collect();
+        match parts.as_slice() {
+            [single] => is_boot_name(single),
+            [directories @ .., file] => {
+                !is_boot_name(file)
+                    && directories.iter().chain([file]).all(|part| {
+                        !part.is_empty()
+                            && !matches!(*part, "." | "..")
+                            && !part.contains('\\')
+                            && part.trim() == *part
+                            && !super::card_image::forbidden(part)
+                    })
+            }
+            [] => false,
+        }
+    }
+
     fn with_media(
         entry: Entry,
         dials_held: bool,
@@ -299,17 +328,10 @@ impl RomStart {
     ) -> Result<Self, String> {
         let mut files: Vec<(String, Vec<u8>)> = Vec::new();
         for (name, bytes) in card_files {
-            // The card carries the boot files only: exactly `marble_init.bin` (the ROM's stage
-            // file) and `ffboot.bin` (the loader's RAM image), any case, in the root. Every other
-            // name, with or without a directory, is refused, so this start cannot carry the
-            // update (`FPUPDATE.DAT`, `*.DAT`) and cannot be used to prepare an installable card.
-            if !CARD_FILE_NAMES
-                .iter()
-                .any(|allowed| name.eq_ignore_ascii_case(allowed))
-            {
+            if !Self::card_file_allowed(&name) {
                 return Err(format!(
                     "card file {name:?} refused: this emulator start carries startup-card files only \
-                     (marble_init.bin, ffboot.bin)"
+                     (marble_init.bin, ffboot.bin in the root, data files in directories)"
                 ));
             }
             if files
@@ -626,6 +648,16 @@ mod tests {
             "FFBOOT.BIN/",
             "..",
             "",
+            "OPENFGKU/FPUPDATE.DAT",
+            "OPENFGKU/x.dat",
+            "FPUPDATE/CONFIG.TOM",
+            "FFBOOT/CONFIG.TOM",
+            "OPENFGKU/../CONFIG.TOM",
+            "OPENFGKU/./CONFIG.TOM",
+            "OPENFGKU//CONFIG.TOM",
+            "OPENFGKU/",
+            "OPENFGKU/ CONFIG.TOM",
+            "README.TXT",
         ] {
             let error = start(true, vec![(name.to_string(), Vec::new())])
                 .err()
@@ -663,6 +695,22 @@ mod tests {
         // The update never rides along, even next to valid boot files.
         let error = both("marble_init.bin", "FPUPDATE.DAT").err().unwrap();
         assert!(error.contains("startup-card files only"), "{error}");
+    }
+
+    #[test]
+    fn data_files_in_directories_ride_along_with_the_boot_files() {
+        let start = start(
+            true,
+            vec![
+                ("marble_init.bin".into(), b"stage".to_vec()),
+                ("OPENFGKU/CONFIG.TOM".into(), b"[boot]".to_vec()),
+                ("OPENFGKU/LOG/RUN.BIN".into(), vec![1, 2]),
+            ],
+        )
+        .unwrap();
+        let assets = start.assets();
+        assert_eq!(assets["OPENFGKU/CONFIG.TOM"], b"[boot]");
+        assert_eq!(assets["OPENFGKU/LOG/RUN.BIN"], [1, 2]);
     }
 
     #[test]
