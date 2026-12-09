@@ -346,6 +346,11 @@ impl Board {
     pub fn restore_keyframe(&mut self, saved: &Keyframe) -> Result<(), String> {
         self.return_execute_in_place()?;
         self.keyframe_owner(saved)?;
+        // The engines learn the policy only from `set_execution_policy`.
+        // Restoring the board's own copy alone would leave them on the policy
+        // the board was built with, and a later request for the keyframe's
+        // policy would find nothing to change.
+        self.set_execution_policy(saved.execution_policy())?;
         let mut state = self
             .state
             .try_borrow_mut()
