@@ -710,7 +710,7 @@ mod tests {
             ("xh2-530", true),
             ("xt5-431", true),
             ("xh2s-730", true),
-            ("xm5-130", false),
+            ("xm5-130", true),
         ] {
             let windows = BootState::for_firmware(firmware, None)
                 .unwrap()
