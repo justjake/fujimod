@@ -239,6 +239,10 @@
     "name": "x-t5",
     "description": "Fujifilm X-T5 (X-Processor 5)"
   },
+  "xt5-432": {
+    "name": "x-t5",
+    "description": "Fujifilm X-T5 (X-Processor 5)"
+  },
   "xt50-132": {
     "name": "x-t50",
     "description": "Fujifilm X-T50"
