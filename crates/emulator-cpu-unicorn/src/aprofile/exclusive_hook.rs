@@ -280,4 +280,104 @@ mod tests {
         assert_eq!(cpu.instruction_progress(), Some(7));
         assert_eq!(cpu.execution.scalar(Register::Pc).unwrap(), 0x101c);
     }
+
+    /// Coarse block guards call back only where a translation happens to
+    /// begin, and that differs between the first pass over code and later
+    /// ones. The yield is taken at an observed instruction instead, so the
+    /// run ends at the same entry count on every pass.
+    #[test]
+    fn exclusive_store_yield_ends_an_interactive_run_at_the_same_entry_on_every_pass() {
+        unsafe fn observed(_: u64, _: u32, _: *mut c_void) {}
+        unsafe fn read(_: u64, _: u32, _: *mut c_void) -> u64 {
+            42
+        }
+        unsafe fn write(_: u64, _: u32, _: u64, _: *mut c_void) {}
+        let memory = Memory::default();
+        let backing = Backing::aligned_zeros(4096, 4096).unwrap();
+        let raw = test_support::library()
+            .open(Model::ArmV8A, 1 << 20)
+            .unwrap();
+        let cpu = Core::new(raw, memory)
+            .unwrap()
+            .with_board_exclusives(true)
+            .unwrap();
+        cpu.map_zeroed(0x1000, 4096, 7).unwrap();
+        unsafe {
+            cpu.map_physical(
+                0x4000,
+                0x4000,
+                4096,
+                3,
+                NonNull::new(backing.as_ptr()).unwrap(),
+            )
+            .unwrap();
+        }
+        unsafe {
+            cpu.map_mmio(
+                0x8000,
+                0x1000,
+                Mmio {
+                    read,
+                    write,
+                    data: std::ptr::null_mut(),
+                },
+            )
+            .unwrap();
+        }
+        cpu.write_register(Register::X(6), &0x8000u64.to_le_bytes())
+            .unwrap();
+        // The device read restarts as a block of its own the first time it
+        // runs, which is one more block callback than on later passes.
+        let words: [u32; 10] = [
+            0x1400_0001, // b . + 4
+            0x885f_7c20, // ldxr w0, [x1]
+            0x8802_7c23, // stxr w2, w3, [x1]: succeeds
+            0x9100_0400, // add x0, x0, #1
+            0xb940_00c5, // ldr w5, [x6]: device
+            0x9100_0400, // add x0, x0, #1
+            0x1400_0001, // b . + 4
+            0xd503_201f, // nop: observed
+            0x9100_0484, // count: add x4, x4, #1
+            0x17ff_ffff, // b count
+        ];
+        for (i, word) in words.iter().enumerate() {
+            cpu.write_memory(0x1000 + 4 * i as u64, &word.to_le_bytes())
+                .unwrap();
+        }
+        cpu.write_register(Register::Pstate, &0x3cdu64.to_le_bytes())
+            .unwrap();
+        cpu.write_register(Register::X(1), &0x4000u64.to_le_bytes())
+            .unwrap();
+        cpu.write_register(Register::X(3), &7u64.to_le_bytes())
+            .unwrap();
+        unsafe {
+            cpu.install_hook(Hook::Instruction {
+                range: HookRange::Inclusive {
+                    begin: 0x101c,
+                    end: 0x101c,
+                },
+                callback: observed,
+                data: std::ptr::null_mut(),
+            })
+            .unwrap();
+        }
+        cpu.set_execution_policy(ExecutionPolicy::Interactive)
+            .unwrap();
+        cpu.set_exclusive_store_yield(true).unwrap();
+        for pass in ["first", "second"] {
+            cpu.run(Run {
+                begin: 0x1000,
+                until: None,
+                instructions: Some(100),
+                watchdog_us: 0,
+            })
+            .unwrap();
+            assert_eq!(cpu.instruction_progress(), Some(7), "{pass} pass");
+            assert_eq!(
+                cpu.execution.scalar(Register::Pc).unwrap(),
+                0x101c,
+                "{pass} pass"
+            );
+        }
+    }
 }
