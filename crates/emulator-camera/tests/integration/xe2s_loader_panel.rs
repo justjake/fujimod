@@ -50,6 +50,20 @@ fn a_loader_start_installs_the_catalog_panel_and_moves_the_lens_ring() {
     assert_eq!(opened.stage, Stage::BootRom);
     let controls = opened.session().control_state().unwrap();
     assert!(controls.positions.contains_key("aperture_ring"));
+    let driver = opened.session().contact_driver_spec().unwrap();
+    assert!(
+        driver
+            .catalog
+            .iter()
+            .any(|control| control.id == "aperture_ring")
+    );
+    let wiring = opened.session().control_wiring().unwrap();
+    assert!(
+        wiring
+            .controls
+            .iter()
+            .any(|control| control.id == "aperture_ring")
+    );
     assert_eq!(ring(&opened), 0);
 
     opened

@@ -3793,12 +3793,15 @@ name = "fujimod-python-emulator"
 version = "0.1.0"
 dependencies = [
  "fujimod-camera",
+ "fujimod-catalog",
  "fujimod-catalog-assets",
  "fujimod-catalog-configuration",
  "fujimod-catalog-settings",
+ "fujimod-catalog-wiring",
  "fujimod-emulator",
  "fujimod-emulator-boot",
  "fujimod-emulator-camera",
+ "fujimod-emulator-controls",
  "fujimod-emulator-cpu",
  "fujimod-emulator-devices",
  "fujimod-emulator-exr2-plan",
