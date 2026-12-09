@@ -1206,6 +1206,14 @@ class Session:
         """Return available controls, current positions and queued transitions."""
         return _json_object(json.loads(self._native_board().control_state()))
 
+    def contact_driver_spec(self) -> dict[str, object]:
+        """Return the installed contact driver's exact specification."""
+        return _json_object(json.loads(self._native_board().contact_driver_spec()))
+
+    def control_wiring(self) -> dict[str, object]:
+        """Return the installed switch panel's wiring and initial positions."""
+        return _json_object(json.loads(self._native_board().control_wiring()))
+
     def card_state(self, node: str) -> dict[str, object]:
         """Return the modeled SD card's contacts, capacity and faults."""
         return _json_object(

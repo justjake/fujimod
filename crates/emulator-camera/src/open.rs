@@ -1267,7 +1267,16 @@ fn connect_controls(
     ticks_per_second: u64,
     stage: Stage,
 ) -> Result<(), OpenError> {
-    fujimod_emulator_controls::connect(session, &resolved.reference, ticks_per_second)
+    let controls = if stage == Stage::BootRom {
+        fujimod_emulator_controls::connect_provisional(
+            session,
+            &resolved.reference,
+            ticks_per_second,
+        )
+    } else {
+        fujimod_emulator_controls::connect(session, &resolved.reference, ticks_per_second)
+    };
+    controls
         .map(|_| ())
         .map_err(|error| OpenError::at(stage, error))
 }
@@ -1336,9 +1345,12 @@ fn hold_boot_inputs(
     }
     let located = fujimod_catalog_wiring::locate(&resolved.reference)
         .map_err(|error| OpenError::at(Stage::BootRom, error))?;
-    let controls =
-        fujimod_emulator_controls::compile(&located, &session.definition, None, ticks_per_second)
-            .map_err(|error| OpenError::at(Stage::BootRom, error))?;
+    let controls = fujimod_emulator_controls::compile_provisional(
+        &located,
+        &session.definition,
+        ticks_per_second,
+    )
+    .map_err(|error| OpenError::at(Stage::BootRom, error))?;
     session
         .configure_controls(controls.wiring)
         .map_err(|error| OpenError::at(Stage::BootRom, error))?;

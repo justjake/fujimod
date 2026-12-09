@@ -74,7 +74,7 @@ fn xe2s_boot_panel_turns_the_mounted_lens_aperture_ring() {
         .unwrap();
     let located = fujimod_catalog_wiring::locate(&selection).unwrap();
     let controls =
-        fujimod_emulator_controls::compile(&located, &definition, None, 12_000_000).unwrap();
+        fujimod_emulator_controls::compile_provisional(&located, &definition, 12_000_000).unwrap();
     let panel =
         fujimod_emulator_devices::parts::switch_panel::SwitchPanel::new(controls.wiring).unwrap();
 

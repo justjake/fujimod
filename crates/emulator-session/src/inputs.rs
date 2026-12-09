@@ -268,6 +268,24 @@ impl Session {
             input_queue: self.contact_driver.as_ref().map(|d| d.state()),
         })
     }
+
+    /// The contact driver's installed specification, including the controls it
+    /// confirms and the interfaces it turns or touches.
+    pub fn contact_driver_spec(&self) -> Result<&super::contact_driver::Spec, String> {
+        self.contact_driver
+            .as_ref()
+            .map(|driver| &driver.spec)
+            .ok_or_else(|| "physical input automation is not configured".into())
+    }
+
+    /// The installed switch panel's wiring: every control position's electrical
+    /// levels, as the running session presents them.
+    pub fn control_wiring(&self) -> Result<&Spec, String> {
+        self.controls
+            .as_ref()
+            .map(|panel| panel.spec())
+            .ok_or_else(|| "physical controls are not connected".into())
+    }
 }
 
 impl Session {

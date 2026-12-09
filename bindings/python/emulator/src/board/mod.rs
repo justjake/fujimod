@@ -1112,6 +1112,14 @@ impl Board {
         serde_json::to_string(&self.session()?.control_state().map_err(error)?)
             .map_err(|e| error(e.to_string()))
     }
+    fn contact_driver_spec(&self) -> PyResult<String> {
+        serde_json::to_string(self.session()?.contact_driver_spec().map_err(error)?)
+            .map_err(|e| error(e.to_string()))
+    }
+    fn control_wiring(&self) -> PyResult<String> {
+        serde_json::to_string(self.session()?.control_wiring().map_err(error)?)
+            .map_err(|e| error(e.to_string()))
+    }
     fn configure_contact_driver(&mut self, spec: &str) -> PyResult<()> {
         self.session_mut()?
             .configure_contact_driver(json(spec)?)
