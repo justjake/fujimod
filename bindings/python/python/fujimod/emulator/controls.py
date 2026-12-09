@@ -41,7 +41,9 @@ def compile_controls(
     windows, or ``None`` before the firmware has loaded one.
     """
     if not isinstance(selection, Mapping) or not isinstance(definition, Mapping):
-        raise TypeError("control compilation requires selection and definition mappings")
+        raise TypeError(
+            "control compilation requires selection and definition mappings"
+        )
     if type(ticks_per_second) is not int or ticks_per_second < 1:
         raise ValueError("controls require a positive tick frequency")
     if calibration is not None and not isinstance(
