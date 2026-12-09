@@ -104,8 +104,9 @@ struct Execution {
     // End a run after a successful AArch64 store-exclusive
     // (`Cpu::set_exclusive_store_yield`).
     exclusive_yield: Cell<bool>,
-    // A store-exclusive succeeded under `exclusive_yield`: stop at the next
-    // block entry, where the entry count is settled.
+    // A store-exclusive succeeded under `exclusive_yield`: stop where the
+    // entry count is settled, at the next block entry, or under coarse
+    // block guards at the next observed instruction.
     yield_pending: Cell<bool>,
     watch_all_stores: Cell<bool>,
     watch_a64_exclusives: Cell<bool>,
@@ -1003,13 +1004,18 @@ impl Execution {
             self.reset();
             return self.cpu.stop();
         }
-        if self.yield_pending.replace(false) {
+        // A restarted instruction enters as a block of its own only the first
+        // time its translation is made. Nothing that decides where a run
+        // ends may depend on that entry.
+        let restarting = self.restart.get() == Some(b.address);
+        // Coarse block guards call back only where a translation happens to
+        // begin, which varies with what was translated before. There the
+        // yield waits for the next observed instruction (`instruction`).
+        if !self.coarse() && self.yield_pending.replace(false) {
             self.reset();
             return self.cpu.stop();
         }
-        if (self.memory.flush_pending() || self.tracking_pending())
-            && self.restart.get() != Some(b.address)
-        {
+        if (self.memory.flush_pending() || self.tracking_pending()) && !restarting {
             self.reset();
             return self.cpu.stop();
         }
@@ -1017,7 +1023,7 @@ impl Execution {
             self.reset();
             return self.cpu.stop();
         }
-        if self.deliver_interrupt()? {
+        if !restarting && self.deliver_interrupt()? {
             self.reset();
             return self.cpu.stop();
         }
@@ -1030,9 +1036,15 @@ impl Execution {
             return Ok(());
         }
         let mut room = self.cap.get().saturating_sub(self.count.get());
-        if self.restart.get() == Some(b.address) {
-            room = room.min(1);
-            self.restart.set(None)
+        if restarting {
+            self.restart.set(None);
+            // The engine translates the restarted instruction alone. Its
+            // block then leaves the rest of the budget with the block guards,
+            // as the whole block had it, so the next block is not handed
+            // back here for a refill it would not otherwise need.
+            if self.a32 || b.bytes != 4 {
+                room = room.min(1);
+            }
         }
         if room == 0 {
             self.reset();
@@ -1127,6 +1139,13 @@ impl Execution {
     fn instruction(&self, address: u64, size: u32) -> Result<(), String> {
         self.settle(self.tail(address, false), false)?;
         if self.count.get() >= self.cap.get() {
+            self.reset();
+            return self.cpu.stop();
+        }
+        // An observed instruction is one by its address and word alone, so
+        // a yield taken before it ends the run at the same entry count
+        // however the code around it was translated.
+        if self.coarse() && self.yield_pending.replace(false) {
             self.reset();
             return self.cpu.stop();
         }
