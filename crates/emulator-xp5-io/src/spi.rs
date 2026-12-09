@@ -21,8 +21,15 @@ pub struct Select {
     pub active_high: bool,
 }
 impl Select {
+    /// Whether the select line is at its active level. A driven pin gives its output latch; a pin
+    /// whose driver is off (the port reset by a power-down) leaves the line at its external level,
+    /// the pad input.
     pub fn active(self, pins: &fujimod_emulator_devices::xp5::pins::Pins) -> bool {
-        (pins.output_level(self.port, self.pin) != 0) == self.active_high
+        let level = match pins.output_enabled(self.port, self.pin) {
+            Some(false) => pins.level(self.port, self.pin),
+            Some(true) | None => pins.output_level(self.port, self.pin),
+        };
+        (level != 0) == self.active_high
     }
 }
 pub struct Attachment {
@@ -41,10 +48,14 @@ struct WireState {
     last_endpoint: Option<usize>,
     last_epoch: u64,
     active: Option<WireFrame>,
+    /// Frames shifted while no part was selected.
+    #[serde(default)]
+    unselected_frames: u64,
 }
 #[derive(Serialize, Deserialize)]
 struct WireFrame {
-    endpoint: usize,
+    /// The selected part; none: the frame shifts with every select idle.
+    endpoint: Option<usize>,
     epoch: u64,
     frame: Frame,
 }
@@ -100,6 +111,61 @@ impl GpioWire {
         })
     }
 }
+/// Each attached part's select line and the port's output latch, for a refused frame.
+fn select_report(
+    attachments: &[Attachment],
+    pins: &fujimod_emulator_devices::xp5::pins::Pins,
+) -> String {
+    attachments
+        .iter()
+        .map(|part| {
+            let Select {
+                port,
+                pin,
+                active_high,
+            } = part.select;
+            let latch = (0..16).fold(0u32, |word, bit| {
+                word | (pins.output_level(port, bit) << bit)
+            });
+            format!(
+                "{} on port {port} pin {pin} {}: {}, port latch {latch:#06x}",
+                part.endpoint.name(),
+                if active_high {
+                    "active high"
+                } else {
+                    "active low"
+                },
+                if part.select.active(pins) {
+                    "selected"
+                } else {
+                    "idle"
+                },
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+impl GpioWire {
+    /// Begin shifting `frame` to `endpoint` (none: to no part).
+    fn start(&mut self, endpoint: Option<usize>, epoch: u64, frame: Frame) -> Result<u64, String> {
+        self.state.generation = self
+            .state
+            .generation
+            .checked_add(1)
+            .ok_or("serial token overflow")?;
+        if endpoint.is_some() {
+            self.state.last_epoch = epoch;
+        }
+        self.state.active = Some(WireFrame {
+            endpoint,
+            epoch,
+            frame,
+        });
+        Ok(self.state.generation)
+    }
+}
+
 impl fujimod_emulator_parts_io::serial::Wire for GpioWire {
     fn begin(&mut self, frame: Frame) -> Result<u64, String> {
         if self.state.active.is_some() {
@@ -113,10 +179,21 @@ impl fujimod_emulator_parts_io::serial::Wire for GpioWire {
             .filter(|(_, a)| a.select.active(&pins))
             .map(|(i, _)| i)
             .collect();
-        let [endpoint] = selected.as_slice() else {
-            return Err("serial wire requires exactly one selected part".into());
+        let endpoint = match selected.as_slice() {
+            [endpoint] => *endpoint,
+            [] => {
+                // No part listens: the controller still clocks the frame out, and the
+                // undriven receive line reads low.
+                drop(pins);
+                return self.start(None, 0, frame);
+            }
+            _ => {
+                return Err(format!(
+                    "serial wire allows at most one selected part ({})",
+                    select_report(&self.attachments, &pins)
+                ));
+            }
         };
-        let endpoint = *endpoint;
         let select = self.attachments[endpoint].select;
         let epoch = pins.output_rising_edges(select.port, select.pin);
         drop(pins);
@@ -124,19 +201,8 @@ impl fujimod_emulator_parts_io::serial::Wire for GpioWire {
             self.attachments[endpoint].endpoint.reset_transaction();
         }
         self.attachments[endpoint].endpoint.validate(frame)?;
-        self.state.generation = self
-            .state
-            .generation
-            .checked_add(1)
-            .ok_or("serial token overflow")?;
         self.state.last_endpoint = Some(endpoint);
-        self.state.last_epoch = epoch;
-        self.state.active = Some(WireFrame {
-            endpoint,
-            epoch,
-            frame,
-        });
-        Ok(self.state.generation)
+        self.start(Some(endpoint), epoch, frame)
     }
     fn finish(&mut self, token: u64, frame: Frame, now: u64) -> Result<u16, String> {
         let active = self
@@ -148,17 +214,29 @@ impl fujimod_emulator_parts_io::serial::Wire for GpioWire {
             return Err("serial frame token differs".into());
         }
         let pins = self.pins.lock().map_err(|_| "GPIO pins poisoned")?;
-        let attachment = &self.attachments[active.endpoint];
-        if !attachment.select.active(&pins)
-            || pins.output_rising_edges(attachment.select.port, attachment.select.pin)
-                != active.epoch
-        {
-            self.state.active = None;
+        let changed = match active.endpoint {
+            Some(endpoint) => {
+                let select = self.attachments[endpoint].select;
+                !select.active(&pins)
+                    || pins.output_rising_edges(select.port, select.pin) != active.epoch
+            }
+            None => self
+                .attachments
+                .iter()
+                .any(|part| part.select.active(&pins)),
+        };
+        drop(pins);
+        let endpoint = self.state.active.take().and_then(|frame| frame.endpoint);
+        if changed {
             return Err("serial chip select changed before the final edge".into());
         }
-        drop(pins);
-        let endpoint = self.state.active.take().unwrap().endpoint;
-        Ok(self.attachments[endpoint].endpoint.transfer(frame, now))
+        match endpoint {
+            Some(endpoint) => Ok(self.attachments[endpoint].endpoint.transfer(frame, now)),
+            None => {
+                self.state.unselected_frames += 1;
+                Ok(0)
+            }
+        }
     }
     fn checkpoint(&self) -> Result<Checkpoint, String> {
         let selects: Vec<_> = self.attachments.iter().map(|part| part.select).collect();
@@ -173,10 +251,12 @@ impl fujimod_emulator_parts_io::serial::Wire for GpioWire {
         let count = self.attachments.len();
         if state.last_endpoint.is_some_and(|index| index >= count)
             || state.active.as_ref().is_some_and(|frame| {
-                frame.endpoint >= count
-                    || state.generation == 0
-                    || state.last_endpoint != Some(frame.endpoint)
-                    || state.last_epoch != frame.epoch
+                state.generation == 0
+                    || frame.endpoint.is_some_and(|endpoint| {
+                        endpoint >= count
+                            || state.last_endpoint != Some(endpoint)
+                            || state.last_epoch != frame.epoch
+                    })
             })
         {
             return Err("invalid serial wire checkpoint".into());
@@ -211,10 +291,12 @@ impl fujimod_emulator_parts_io::serial::Wire for GpioWire {
             .ok_or("serial wire layout differs")?;
         if state.last_endpoint.is_some_and(|i| i >= parts.len())
             || state.active.as_ref().is_some_and(|p| {
-                p.endpoint >= parts.len()
-                    || state.generation == 0
-                    || state.last_endpoint != Some(p.endpoint)
-                    || state.last_epoch != p.epoch
+                state.generation == 0
+                    || p.endpoint.is_some_and(|endpoint| {
+                        endpoint >= parts.len()
+                            || state.last_endpoint != Some(endpoint)
+                            || state.last_epoch != p.epoch
+                    })
             })
         {
             return Err("invalid serial wire checkpoint".into());
@@ -229,8 +311,10 @@ impl fujimod_emulator_parts_io::serial::Wire for GpioWire {
             for (a, p) in self.attachments.iter_mut().zip(parts) {
                 a.endpoint.restore(&p["state"])?;
             }
-            if let Some(p) = &state.active {
-                self.attachments[p.endpoint].endpoint.validate(p.frame)?;
+            if let Some(p) = &state.active
+                && let Some(endpoint) = p.endpoint
+            {
+                self.attachments[endpoint].endpoint.validate(p.frame)?;
             }
             Ok(())
         })();
@@ -852,6 +936,56 @@ mod tests {
         let state = &spi.save()["endpoints"][0]["state"]["registers"];
         assert_eq!(state["registers"], json!({"25": [0x1234], "29": [0x8001]}));
         assert_eq!(state["writes"], 2);
+    }
+    /// A power-down resets the companion's GPIO ports (every latch and output enable clear) and
+    /// then still clocks frames out: with no pin driven, the pulled-up active-low selects are idle,
+    /// so the frames reach no part and read low; driving both selects low is refused.
+    #[test]
+    fn frames_after_a_port_reset_reach_no_part() {
+        use fujimod_emulator_devices::xp5::pins::PadModel;
+        use fujimod_emulator_parts_io::serial::{Frame, Wire};
+        let pins = Pins::shared();
+        {
+            let mut guard = pins.lock().unwrap();
+            guard.pad_model = PadModel::DataLatch;
+            guard.set_input(11, 3, true);
+            guard.set_input(11, 5, true);
+        }
+        let select = |pin| Select {
+            port: 11,
+            pin,
+            active_high: false,
+        };
+        let mut wire = GpioWire::new(
+            pins.clone(),
+            vec![
+                Attachment::new(select(5), Box::new(CalibrationRegisters::new(true))),
+                Attachment::new(select(3), Box::new(CalibrationRegisters::new(true))),
+            ],
+        )
+        .unwrap();
+        let frame = Frame {
+            word: 0xa8,
+            bits: 16,
+            mode: 0,
+        };
+        let token = wire.begin(frame).unwrap();
+        assert_eq!(wire.finish(token, frame, 0).unwrap(), 0);
+        assert_eq!(wire.state.unselected_frames, 1);
+        // Driven: pin 5 low selects its part alone, which answers with its MISO level.
+        pins.lock().unwrap().ports[11].registers[1] = 0b10_1000;
+        pins.lock().unwrap().ports[11].registers[0] = 0b00_1000;
+        let channel = Frame {
+            word: 0x2000,
+            ..frame
+        };
+        let token = wire.begin(channel).unwrap();
+        assert_eq!(wire.finish(token, channel, 0).unwrap(), 0xffff);
+        assert_eq!(wire.state.unselected_frames, 1);
+        // Both driven low: two parts would drive the receive line.
+        pins.lock().unwrap().ports[11].registers[0] = 0;
+        let error = wire.begin(frame).unwrap_err();
+        assert!(error.contains("at most one selected part"), "{error}");
     }
     #[test]
     fn controller_without_an_attached_peer_refuses_a_transfer() {
