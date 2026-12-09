@@ -233,6 +233,18 @@ fn bus_drain_must_be_aligned_and_name_processors() {
 }
 
 #[test]
+fn xm5_declares_its_card_detect_pin() {
+    let body = self::body("xm5");
+    body.validate("xm5").unwrap();
+    let hardware = body.hardware.as_ref().unwrap();
+    assert_eq!(hardware.card_slots.len(), 1);
+    assert_eq!(
+        hardware.card_slots[0].detect_connection_id,
+        "sd-card-detect"
+    );
+}
+
+#[test]
 fn card_slots_and_programming_modes_name_declared_connections() {
     body("xe5").validate("xe5").unwrap();
     let mut body = self::body("xe5");
