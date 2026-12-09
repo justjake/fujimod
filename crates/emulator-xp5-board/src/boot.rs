@@ -1164,31 +1164,33 @@ fn lens_wire(
         .find(|part| &part.id == lens_id)
         .ok_or_else(|| format!("no lens part {lens_id}"))?;
     let fujimod_catalog::reference::PartModel::Peripheral {
-        interface:
-            fujimod_catalog::assembly::PeripheralPart::XMountLens {
-                preset,
-                sense_unpowered,
-                startup_us,
-                busy_us,
-                operation_us,
-            },
+        interface: fujimod_catalog::assembly::PeripheralPart::XMountLens { lens },
     } = &lens.model
     else {
         return Err(format!("part {lens_id} is not an X-mount lens"));
     };
-    wire.insert("lens".into(), toml::Value::String(preset.clone()));
+    let preset = lens_id.strip_suffix("-lens").unwrap_or(lens_id);
+    wire.insert("lens".into(), toml::Value::String(preset.into()));
+    let mut description =
+        toml::Value::try_from(lens).map_err(|error| format!("part {lens_id}: {error}"))?;
+    if let toml::Value::Table(table) = &mut description {
+        table.insert("schema".into(), integer(1));
+        table.insert("id".into(), toml::Value::String(lens_id.clone()));
+    }
+    wire.insert("description".into(), description);
     wire.insert(
         "sense_unpowered".into(),
         toml::Value::Array(
-            sense_unpowered
+            lens.electrical
+                .sense_unpowered
                 .iter()
                 .map(|level| toml::Value::Boolean(*level))
                 .collect(),
         ),
     );
-    wire.insert("startup_us".into(), integer(*startup_us));
-    wire.insert("busy_us".into(), integer(*busy_us));
-    wire.insert("operation_us".into(), integer(*operation_us));
+    wire.insert("startup_us".into(), integer(lens.timing.startup_us));
+    wire.insert("busy_us".into(), integer(lens.timing.busy_us));
+    wire.insert("operation_us".into(), integer(lens.timing.operation_us));
     Ok(Some(wire))
 }
 

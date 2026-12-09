@@ -130,8 +130,8 @@ pub struct Options {
     /// A virtual phone that joins the access point the camera serves, as
     /// its serialized MT5931 option. Absence leaves no phone.
     pub phone: Option<Value>,
-    /// The lens description file of the lens on the body's X-mount
-    /// connector. Absence leaves the mount empty.
+    /// The lens part folder or standalone description file of the lens on the
+    /// body's X-mount connector. Absence leaves the mount empty.
     pub lens: Option<std::path::PathBuf>,
     /// Explicit 20-byte MT5931 capability fixture for a run that exercises
     /// stock Wi-Fi initialization. Absence refuses the capability query.
@@ -1072,7 +1072,7 @@ pub struct Request {
     pub scene: Option<std::path::PathBuf>,
     /// A virtual access point attached to the run's MT5931 endpoint.
     pub access_point: Option<Value>,
-    /// The lens description file of the lens on an EXR II body's X-mount connector.
+    /// The lens part folder or description file on an EXR II body's X-mount connector.
     pub lens: Option<std::path::PathBuf>,
 }
 

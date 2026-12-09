@@ -80,7 +80,14 @@ fn x_mount_lens(builder: Builder<'_>, model: Model) -> Result<Built, String> {
         let transport: crate::serial_dma::Options = decode(transport)?;
         let pins: crate::x_mount_connector::Options = decode(pins)?;
         let lens = lens
-            .map(|file| fujimod_emulator_parts_lens::x_mount_lens::load(&file))
+            .map(|file| {
+                let spec = fujimod_emulator_parts_lens::x_mount::Spec::load(&file)?;
+                let timing = fujimod_emulator_parts_lens::x_mount::Timing::from_description(
+                    spec.timing,
+                    12_000_000,
+                )?;
+                Ok::<_, String>((spec, timing))
+            })
             .transpose()?;
         let device = crate::x_mount_connector::XMountLens::new(
             transport,

@@ -54,7 +54,7 @@ enum WireInput {
         endpoints: Vec<super::serial::Connection>,
     },
     /// The X-mount lens connector; the registered device wraps the controller.
-    XMountLens(fujimod_emulator_xp5_io::x_mount::Options),
+    XMountLens(Box<fujimod_emulator_xp5_io::x_mount::Options>),
     Dedicated {
         part: super::serial::Part,
     },
@@ -162,9 +162,9 @@ pub fn register_all(
                         .defocus_circle_um()
                         .map(|um| f64::from(um) / SENSOR_WIDTH_UM);
                     fujimod_emulator_imaging::focus::attach_lens(
-                        move |now| motor.focus(now).0,
-                        min,
-                        max,
+                        move |now| motor.focus(now).0 as u16,
+                        min as u16,
+                        max as u16,
                         blur,
                     );
                 }
@@ -206,7 +206,7 @@ pub fn register_all(
         let device: Box<dyn fujimod_emulator_devices::Device> = match lens {
             Some((options, choice, port)) => {
                 Box::new(fujimod_emulator_xp5_io::x_mount::Connector::new(
-                    options,
+                    *options,
                     choice,
                     port,
                     pins.clone(),

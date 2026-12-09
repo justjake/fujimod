@@ -1,6 +1,7 @@
 use super::*;
 use fujimod_emulator_devices::test_host::{TestHost, read, write};
 use fujimod_emulator_parts_io::serial::{Frame, Wire};
+use fujimod_emulator_parts_lens::x_mount;
 fn pad(port: u8, pin: u8, mux: u32) -> Pad {
     Pad {
         pin: Pin { port, pin },
@@ -70,23 +71,11 @@ fn setup_mount(
         },
         attached.then(|| {
             (
-                x_mount_link::Configuration {
-                    peer_parameters: 0xb801,
-                    parameters: 0xb801,
-                    identification: (0..128).collect(),
-                    status: 0x80,
-                    aperture_ring: 0,
-                    focus_ring: 0xffff,
-                    detail_status: 0x14,
-                    read_catalogs: vec![],
-                    fixed_replies: vec![],
-                    operation_families: vec![],
-                    focus: None,
-                },
-                x_mount_lens::Timing {
+                lens_spec(),
+                x_mount::Timing {
                     startup_ticks: 100,
-                    busy_ticks: None,
-                    operation_ticks: None,
+                    busy_ticks: 0,
+                    operation_ticks: 0,
                 },
             )
         }),
@@ -96,6 +85,18 @@ fn setup_mount(
     )
     .unwrap();
     (lens, gpio, controller, TestHost::new())
+}
+fn lens_spec() -> x_mount::Spec {
+    let mut spec = x_mount::Spec::preset("xf18-55").unwrap();
+    spec.identification = (0..128).collect();
+    spec.extended = None;
+    spec.catalogs.clear();
+    spec.link.status = 0x80;
+    spec.link.detail_status = 0x14;
+    spec.link.focus_ring = 0xffff;
+    spec.link.replies.clear();
+    spec.link.operation_families.clear();
+    spec
 }
 fn configure(g: &mut gpio::Gpio, h: &mut TestHost) {
     for (port, words) in [
@@ -387,7 +388,7 @@ fn a_panel_aperture_ring_position_sets_the_mounted_lens_ring() {
         }],
         circuits: vec![Circuit {
             controls: vec!["aperture_ring".into()],
-            cases: [("A", 0), ("2.8", 7)]
+            cases: [("A", 0), ("2.8", 28)]
                 .into_iter()
                 .map(|(position, value)| Case {
                     positions: vec![position.into()],
@@ -411,7 +412,7 @@ fn a_panel_aperture_ring_position_sets_the_mounted_lens_ring() {
             other => panic!("{other:?}"),
         }
     }
-    assert_eq!(lens.aperture_ring().unwrap(), 7);
+    assert_eq!(lens.aperture_ring().unwrap(), 1);
 }
 
 #[test]

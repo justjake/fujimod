@@ -543,13 +543,12 @@ impl Resolver<'_> {
             if signals
                 .iter()
                 .any(|signal| matches!(signal, ConnectionSignal::LensApertureRing))
+                && connection.replace(id).is_some()
             {
-                if connection.replace(id).is_some() {
-                    return Err(format!(
-                        "Physical control {} has several lens ring connections",
-                        control.name
-                    ));
-                }
+                return Err(format!(
+                    "Physical control {} has several lens ring connections",
+                    control.name
+                ));
             }
         }
         connection.ok_or_else(|| {
@@ -569,23 +568,45 @@ impl Resolver<'_> {
 
     /// The one construction node carrying a mounted lens.
     fn lens_node(&self) -> Result<String, String> {
-        let nodes = self
-            .selection
-            .body
-            .hardware
-            .as_ref()
+        let hardware = self.selection.body.hardware.as_ref();
+        let nodes = hardware
             .and_then(|hardware| hardware.board.as_ref())
             .and_then(|board| board.construction.as_ref())
             .map(|construction| construction.nodes.as_slice())
-            .ok_or("Body has no device construction for its lens")?;
+            .unwrap_or_default();
         let mut lenses = nodes
             .iter()
             .filter(|node| matches!(&node.model, ConstructionModel::XMountLens { .. }))
             .map(|node| node.name.clone());
         match (lenses.next(), lenses.next()) {
-            (Some(node), None) => Ok(node),
-            _ => Err("Body has no unique X-mount lens node".into()),
+            (Some(node), None) => return Ok(node),
+            (Some(_), Some(_)) => return Err("Body has several X-mount lens nodes".into()),
+            (None, _) => {}
         }
+        let hardware = hardware.ok_or("Body has no hardware for its lens")?;
+        // XP4 nodes are named by their device model, and its SPI controller
+        // for the lens mount is the one named after the mount's SoC block.
+        if let Some(mount) = &hardware.xp4_lens_mount {
+            return Ok(format!("xp4-{}", mount.controller_id));
+        }
+        // XP5 nodes are named by the base address of their block, and the
+        // lens connector wraps the mount's serial controller.
+        if let Some(mount) = &hardware.lens_mount {
+            let block = self
+                .selection
+                .soc
+                .blocks
+                .iter()
+                .find(|block| block.id == mount.controller_id)
+                .ok_or_else(|| {
+                    format!(
+                        "Body lens mount names unknown SoC block {}",
+                        mount.controller_id
+                    )
+                })?;
+            return Ok(format!("{:#x}", block.base));
+        }
+        Err("Body has no unique X-mount lens node".into())
     }
 
     /// The one located input a binding names for a control, preferring
@@ -1390,9 +1411,19 @@ mod tests {
     use fujimod_catalog::reference::ReferenceCatalog;
 
     #[test]
-    fn xe2_aperture_rings_resolve_to_their_lens_nodes() {
+    fn every_x_mount_body_resolves_its_aperture_ring_to_the_lens_node() {
         let catalog = ReferenceCatalog::bundled().unwrap();
-        for firmware in ["xe2-411", "xe2s-111"] {
+        for (firmware, node) in [
+            ("xe2-411", "lens"),
+            ("xe2s-111", "lens"),
+            ("xt3-511", "xp4-spi0"),
+            ("xt4-212", "xp4-spi0"),
+            ("xt5-431", "0xff910000"),
+            ("xh2s-730", "0xff910000"),
+            ("xm5-130", "0xff910000"),
+            ("xs20-330", "0xff910000"),
+            ("xe5-112", "0xff910000"),
+        ] {
             let selection = catalog.resolve_firmware(firmware).unwrap();
             let located = super::locate(&selection).unwrap();
             let ring = located
@@ -1402,23 +1433,35 @@ mod tests {
                 .unwrap();
             assert_eq!(ring.kind, "ring", "{firmware}");
             assert_eq!(ring.unavailable, None, "{firmware}");
-            assert_eq!(ring.positions.len(), 23, "{firmware}");
+            assert_eq!(ring.positions.len(), 29, "{firmware}");
             assert_eq!(ring.positions[0].position, "A", "{firmware}");
-            assert_eq!(ring.positions[22].position, "16", "{firmware}");
+            assert_eq!(ring.positions[1].position, "1", "{firmware}");
+            assert_eq!(ring.positions[19].position, "8", "{firmware}");
+            assert_eq!(ring.positions[28].position, "22", "{firmware}");
             let mut values: Vec<u16> = ring
                 .input
                 .values()
                 .flatten()
                 .map(|wire| match &wire.kind {
-                    super::WireKind::LensApertureRing { node, value } => {
-                        assert_eq!(node, "lens", "{firmware}");
+                    super::WireKind::LensApertureRing {
+                        node: actual,
+                        value,
+                    } => {
+                        assert_eq!(actual, node, "{firmware}");
                         *value
                     }
                     other => panic!("{firmware}: {other:?}"),
                 })
                 .collect();
             values.sort_unstable();
-            assert_eq!(values, (0..=22).collect::<Vec<_>>(), "{firmware}");
+            assert_eq!(
+                values,
+                [
+                    0, 10, 11, 12, 14, 16, 18, 20, 22, 25, 28, 32, 36, 40, 45, 50, 56, 64, 71, 80,
+                    90, 100, 110, 130, 140, 160, 180, 200, 220,
+                ],
+                "{firmware}"
+            );
         }
     }
 

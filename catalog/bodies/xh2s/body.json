@@ -621,6 +621,15 @@
           "active_level": false
         }
       ]
+    },
+    {
+      "id": "lens-aperture-ring",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "lens_aperture_ring"
+        }
+      ]
     }
   ],
   "parts": [

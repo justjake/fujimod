@@ -1552,6 +1552,7 @@ impl Devices {
     pub fn xp4_lens_link(
         &mut self,
         config: fujimod_emulator_xp4_io::lens_link::Config,
+        discovery: bool,
     ) -> Result<fujimod_emulator_xp4_io::lens_link::LensLink, String> {
         let pins = self
             .pins
@@ -1559,6 +1560,7 @@ impl Devices {
             .ok_or("The XP4 lens link requires GPIO wiring")?;
         let base = config.base;
         let lens = fujimod_emulator_xp4_io::lens_link::LensLink::new(pins, config)?;
+        lens.set_discovery(discovery)?;
         self.pin_peers.push(self.models.len());
         self.spi_input(base, Box::new(lens.clone()))?;
         Ok(lens)

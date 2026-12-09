@@ -15,25 +15,48 @@ fn xe2s_boot_panel_turns_the_mounted_lens_aperture_ring() {
             .as_nanos()
     ));
     std::fs::create_dir_all(&directory).unwrap();
-    std::fs::write(
-        directory.join("identification.bin"),
-        (0..128).map(|byte| byte as u8).collect::<Vec<_>>(),
-    )
-    .unwrap();
     let lens = directory.join("xf23.json");
     std::fs::write(
         &lens,
         serde_json::to_vec(&json!({
-            "identification": "identification.bin",
+            "schema": 1,
+            "id": "test-xf23",
+            "name": "XF23mmF1.4 R",
+            "source": "invented",
+            "optics": {
+                "focal_mm": [23, 23],
+                "widest_f": [1.4, 1.4],
+                "smallest_f": 16,
+                "aperture_ring": true,
+                "stabilizer": false,
+                "closest_focus_cm": 28,
+                "defocus_circle_um": 0
+            },
+            "motion": {
+                "focus": {"min": -28, "max": 782, "initial": -9, "units_per_ms": 10},
+                "aperture": {"min": 0, "max": 21, "initial": 0, "units_per_ms": 2}
+            },
             "link": {
-                "peer_parameters": 0xb801,
                 "parameters": 0xb801,
                 "status": 0,
-                "aperture_ring": 0,
                 "focus_ring": 0xffff,
-                "detail_status": 0
+                "detail_status": 0,
+                "replies": [],
+                "operation_families": []
             },
-            "startup_ticks": 100
+            "records": {
+                "identification": "identification.generated.bin.zst",
+                "extended": null,
+                "catalogs": []
+            },
+            "electrical": {"sense_unpowered": [true, false, true]},
+            "timing": {"startup_us": 100, "busy_us": 100, "operation_us": 100},
+            "identity": {
+                "model_code": "TEST0001",
+                "class_code": "XLPSA001",
+                "serial": "TEST000001",
+                "zoom_steps": 1
+            }
         }))
         .unwrap(),
     )
@@ -79,21 +102,19 @@ fn xe2s_boot_panel_turns_the_mounted_lens_aperture_ring() {
     let next = panel.transition("aperture_ring", "2.8").unwrap();
     let mut moved = false;
     for signal in next.signals().unwrap() {
-        match signal {
-            fujimod_emulator_devices::parts::switch_panel::Signal::LensApertureRing {
-                node,
-                value,
-            } => {
-                assert_eq!(node, "lens");
-                moved = true;
-                built.graph.nodes[lens]
-                    .device
-                    .lens_aperture_ring_mut()
-                    .expect("the DMA controller delegates to its mounted lens")
-                    .set_aperture_ring(value)
-                    .unwrap();
-            }
-            _ => {}
+        if let fujimod_emulator_devices::parts::switch_panel::Signal::LensApertureRing {
+            node,
+            value,
+        } = signal
+        {
+            assert_eq!(node, "lens");
+            moved = true;
+            built.graph.nodes[lens]
+                .device
+                .lens_aperture_ring_mut()
+                .expect("the DMA controller delegates to its mounted lens")
+                .set_aperture_ring(value)
+                .unwrap();
         }
     }
     assert!(moved);

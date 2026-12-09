@@ -153,8 +153,14 @@ fn xe2_family_declares_the_mounted_lens_aperture_ring() {
             .map(|position| position.id.as_str())
             .collect();
         assert_eq!(ids[0], "A");
-        assert_eq!(ids[1], "1.4");
-        assert_eq!(ids[22], "16");
+        assert_eq!(ids[1], "1");
+        assert_eq!(ids[22], "11");
+        assert_eq!(ids[28], "22");
+        assert!(
+            ring.positions
+                .iter()
+                .all(|position| position.label.as_deref() == Some(position.id.as_str()))
+        );
         let values: Vec<u16> = positions
             .iter()
             .map(|position| match position.key {
@@ -162,7 +168,13 @@ fn xe2_family_declares_the_mounted_lens_aperture_ring() {
                 ref other => panic!("{id}: {other:?}"),
             })
             .collect();
-        assert_eq!(values, (0..=22).collect::<Vec<_>>());
+        assert_eq!(
+            values,
+            [
+                0, 10, 11, 12, 14, 16, 18, 20, 22, 25, 28, 32, 36, 40, 45, 50, 56, 64, 71, 80, 90,
+                100, 110, 130, 140, 160, 180, 200, 220,
+            ]
+        );
     }
 }
 
