@@ -713,7 +713,7 @@ pub(crate) fn build(
     }
     if !sd_clocks.is_empty() {
         if sd_clocks.iter().any(|(address, ticks)| {
-            ![0xfffc402c, 0xfffc622c, 0xfffc802c, 0xfffca22c].contains(address)
+            ![0xfffc402c, 0xfffc622c, 0xfffc802c, 0xfffca22c, 0xfffcc02c].contains(address)
                 || !(1..=54000000).contains(ticks)
         }) {
             return Err("Invalid XP4 SD host clock wiring".to_owned());

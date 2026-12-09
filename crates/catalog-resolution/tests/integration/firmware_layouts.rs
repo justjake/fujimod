@@ -75,19 +75,41 @@ fn xt30_boot_inputs_declare_the_sd_host_slot() {
 }
 
 #[test]
-fn xt3_boot_inputs_declare_both_sd_hosts_with_the_second_slot_empty() {
+fn xt3_boot_inputs_declare_every_sd_host_with_only_the_first_slot_filled() {
     let inputs = resting("xt3");
     let slots: Vec<(u64, bool)> = inputs
         .sd_cards
         .iter()
         .map(|slot| (slot.host_base, slot.present))
         .collect();
-    // sd-host-0 holds the card; sd-host-1 waits for a run's slot 2 card.
-    assert_eq!(slots, [(0xFFFC_4000, true), (0xFFFC_8000, false)]);
+    // sd-host-0 holds the card; sd-host-1 waits for a run's slot 2 card;
+    // sd-host-2, which stock programs for wireless communication, stays empty.
+    assert_eq!(
+        slots,
+        [
+            (0xFFFC_4000, true),
+            (0xFFFC_8000, false),
+            (0xFFFC_C000, false)
+        ]
+    );
     for slot in &inputs.sd_cards {
         assert_eq!(slot.card.sectors, 16_777_216);
         assert_eq!(slot.card.format.filesystem, "fat32");
     }
+}
+
+#[test]
+fn xt3_boot_inputs_declare_the_movie_sound_dma_of_the_xt4() {
+    // Stock starts the sound ring whenever the record mode turns to movie, so
+    // the channels are part of the body, as on the X-T4.
+    let sound = |body| {
+        let audio = resting(body)
+            .xp4_storage_dma_audio
+            .expect("declared movie sound DMA");
+        (audio.channels, audio.bytes_per_second, audio.irq_at_end)
+    };
+    assert_eq!(sound("xt3"), (vec![4, 7, 8], 384_000, true));
+    assert_eq!(sound("xt3"), sound("xt4"));
 }
 
 #[test]
