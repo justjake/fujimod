@@ -91,6 +91,22 @@
           },
           "host_base": 4294737920,
           "present": false
+        },
+        {
+          "card": {
+            "basis": "No card: the third SD host (sd-host-2) is the X-T3's wireless module interface, which the emulated board does not model, so it is declared with open contacts and nothing answers on it. Stock X-T3 5.11 programs this host when WIRELESS COMMUNICATION starts (Host Control 2 at +0x3e). The card fields are the empty-slot form only; no run fills this host.",
+            "format": {
+              "filesystem": "fat32",
+              "label": "CAMERA",
+              "partition_start": 8192,
+              "sectors_per_cluster": 64
+            },
+            "high_speed": true,
+            "rca": 1,
+            "sectors": 16777216
+          },
+          "host_base": 4294754304,
+          "present": false
         }
       ],
       "kernel_unit": "kernel",
@@ -141,6 +157,16 @@
         "channels": [
           1
         ]
+      },
+      "xp4_storage_dma_audio": {
+        "basis": "X-T3 5.11 movie sound: storage DMA channel 4 receives from the serial audio port 0 receive FIFO 0xfff4f000 into RAM in 0x1680-byte blocks (5760 bytes) on a linked descriptor list (+0x24 bit 0), channel 8 sends a ring of the same block size to serial audio port 1 (0xfff78004) and channel 7 is the playback send. Stock starts channel 4 whenever the record mode turns to movie, including a movie setting applied live from the menu; without this declaration the channel refuses that start (Unsupported XP4 DMA extent/repeat). 48 kHz with two 32-bit slots is 384000 bytes/s; the end-of-list interrupt is the driver's. Local strict movie runs paced the same channels at this rate and wrote complete movie files. The byte rate is the stream format's, not a measured transfer time.",
+        "channels": [
+          4,
+          7,
+          8
+        ],
+        "bytes_per_second": 384000,
+        "irq_at_end": true
       },
       "gpio_interrupts": {
         "basis": "Shutter button. The firmware's key scanner reads GPIO 0.0 (S1) and 0.1 (S2) through the bank's data register (0xfff41014) and reports a key pressed when its level is 0, so both are active low. The firmware registers the two pads' interrupts as GIC 167 and 168, level-sensitive and routed to CPU0, through the GICv2 distributor. Its arm, dispatch and disarm paths write only the distributor, and it arms 167 while S1 is released, so each line is asserted while its pad is low.",
