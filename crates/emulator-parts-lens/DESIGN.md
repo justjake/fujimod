@@ -62,24 +62,24 @@ lens is the same folder passed by path.
     "defocus_circle_um": 0
   },
   "motion": {
-    "focus": {"min": -28, "max": 782, "initial": -9, "units_per_ms": 10},
-    "aperture": {"min": 0, "max": 21, "initial": 0, "units_per_ms": 2}
+    "focus": { "min": -28, "max": 782, "initial": -9, "units_per_ms": 10 },
+    "aperture": { "min": 0, "max": 21, "initial": 0, "units_per_ms": 2 }
   },
   "link": {
     "parameters": 47105,
     "status": 1216,
     "detail_status": 20,
     "focus_ring": 65535,
-    "replies": [{"family": 35, "payload": 0}],
+    "replies": [{ "family": 35, "payload": 0 }],
     "operation_families": [97, 98]
   },
   "records": {
     "identification": "identification.bin.zst",
     "extended": null,
-    "catalogs": [{"selector": 6, "attributes": 0, "data": "catalog-6.bin.zst"}]
+    "catalogs": [{ "selector": 6, "attributes": 0, "data": "catalog-6.bin.zst" }]
   },
-  "electrical": {"sense_unpowered": [true, false, true]},
-  "timing": {"startup_us": 20000, "busy_us": 20000, "operation_us": 1000}
+  "electrical": { "sense_unpowered": [true, false, true] },
+  "timing": { "startup_us": 20000, "busy_us": 20000, "operation_us": 1000 }
 }
 ```
 
