@@ -19,6 +19,7 @@ mod template {
 mod speed_template {
     include!(concat!(env!("OUT_DIR"), "/xp5_speed_loader.rs"));
 }
+pub mod speed;
 static SPEED_LOADER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Use the speed build in place of the default card loader for the startups that take it.
 pub fn use_speed_loader(on: bool) {
@@ -892,9 +893,10 @@ pub(crate) fn package_flash_attached(
                     .into(),
             )
         })?;
+    // A stock-selector startup the recipe also names (X100VI 1.31) is a different build.
+    setup.stock_selector = None;
     require(
         valid_secondary_sgi(&frames)
-            && setup.stock_selector.is_none()
             && setup.secondary_release.is_empty()
             && setup.preloaded_ram_edits.is_empty()
             && setup.card_loader == CardLoader::Standard,
@@ -941,10 +943,9 @@ pub(crate) fn package_stock_selector(
     if card_end.is_some() {
         stock.card_end = card_end;
     }
-    require(
-        setup.card_boot.is_none(),
-        "A stock-selector startup excludes a card-resident setup",
-    )?;
+    // The card-resident setup belongs to the startups with a unit storage image (X100VI 1.31
+    // names both); this startup runs the stock setup and never installs it.
+    setup.card_boot = None;
     setup.internal_flash_ram_edits = Vec::new();
     setup.banks = Banks {
         copies: Vec::new(),
@@ -2821,23 +2822,28 @@ mod tests {
             .is_err()
         );
         assert!(with(&|s| s.ram_edits[0].address = 0x2400).is_err());
-        // A recipe without the startup, or with a card-resident setup as well.
+        // A recipe without the startup is refused; a card-resident setup beside it (X100VI 1.31)
+        // is not installed, so the startup is the same.
         let mut plain = setup.clone();
         plain.stock_selector = None;
         assert!(
             package_stock_selector(&data, &plain, ram.clone(), 0, StartupStop::Continue, None)
                 .is_err()
         );
-        assert!(
-            package_stock_selector(
-                &data,
-                &with_frames(setup.clone()),
-                ram.clone(),
-                0,
-                StartupStop::Continue,
-                None
-            )
-            .is_err()
+        let bytes = |files: Vec<File>| files.into_iter().map(|f| f.bytes).collect::<Vec<_>>();
+        assert_eq!(
+            bytes(
+                package_stock_selector(
+                    &data,
+                    &with_frames(setup.clone()),
+                    ram.clone(),
+                    0,
+                    StartupStop::Continue,
+                    None
+                )
+                .unwrap()
+            ),
+            bytes(with(&|_| {}).unwrap())
         );
         // Nothing of it reaches the other startups of the same recipe.
         let card = package(

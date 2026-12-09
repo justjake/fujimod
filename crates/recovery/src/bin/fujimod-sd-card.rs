@@ -310,6 +310,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             | "sd-boot-v2-sd-card"),
         ) => {
             // Local X-H2 boot-speed build: the speed loader in place of the default card loader.
+            let speed_loader = inputs.iter().any(|arg| arg == "--speed-loader");
             if let Some(at) = inputs.iter().position(|arg| arg == "--speed-loader") {
                 if command != "sd-boot-v1-startup" {
                     return Err("--speed-loader requires sd-boot-v1-startup".into());
@@ -317,6 +318,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 inputs.remove(at);
                 fujimod_recovery::use_speed_loader(true);
             }
+            // The speed build's options (lz4, hs, sdma), set on the files it writes.
+            let speed_options = match inputs.iter().position(|arg| arg == "--speed-options") {
+                Some(at) => {
+                    if !speed_loader {
+                        return Err("--speed-options requires --speed-loader".into());
+                    }
+                    let value = inputs
+                        .get(at + 1)
+                        .ok_or("Missing --speed-options value")?
+                        .clone();
+                    inputs.drain(at..=at + 1);
+                    Some(fujimod_recovery::SpeedOptions::parse(&value)?)
+                }
+                None => None,
+            };
             let device_selector = take_device_selector(&mut inputs, command)?;
             let storage = if command == "sd-boot-v1-sd-card-startup" {
                 if inputs.len() != 4 || inputs.iter().any(|v| v.starts_with("--")) {
@@ -407,6 +423,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             } else {
                 recipe.build_startup_with_options(&source, options)?
             };
+            let mut files = files;
+            if let Some(options) = speed_options {
+                fujimod_recovery::apply_speed_options(&mut files, options)?;
+            }
             let output = PathBuf::from(output);
             fs::create_dir(&output)?;
             let mut rows = Vec::new();
@@ -418,7 +438,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         _ => {
             return Err(
-                "Usage: fujimod-sd-card list | sd-card-recovery-build|green-led|sd-boot-v1-startup|sd-boot-v1-stage-one|sd-boot-v1-ram-startup|sd-card-recovery-baseline|sd-boot-v2-sd-card|sd-boot-v1-card-init-check|sd-boot-v1-card-error-check|sd-boot-v1-setup-check|sd-boot-v1-read-check|sd-boot-v1-card-read-check FIRMWARE DAT NEW_DIRECTORY [--device-selector N (type-5 XPP sd-boot-v1-startup)] [--success-hold-seconds N | --success-hold-units N] [--fallback-wait-seconds N (sd-boot-v1-ram-startup)] [--ram-overlay FILE (sd-boot-v1-startup, sd-boot-v1-ram-startup)] [--ram-patches FILE (sd-boot-v1-startup)] [--prepare-installed-flash (sd-boot-v1-startup and the checks)] [--dram-header alternate (X-Processor Pro sd-boot-v1-startup)] | sd-boot-v1-sd-card-startup FIRMWARE DAT STORAGE_IMAGE NEW_DIRECTORY"
+                "Usage: fujimod-sd-card list | sd-card-recovery-build|green-led|sd-boot-v1-startup|sd-boot-v1-stage-one|sd-boot-v1-ram-startup|sd-card-recovery-baseline|sd-boot-v2-sd-card|sd-boot-v1-card-init-check|sd-boot-v1-card-error-check|sd-boot-v1-setup-check|sd-boot-v1-read-check|sd-boot-v1-card-read-check FIRMWARE DAT NEW_DIRECTORY [--device-selector N (type-5 XPP sd-boot-v1-startup)] [--success-hold-seconds N | --success-hold-units N] [--fallback-wait-seconds N (sd-boot-v1-ram-startup)] [--ram-overlay FILE (sd-boot-v1-startup, sd-boot-v1-ram-startup)] [--ram-patches FILE (sd-boot-v1-startup)] [--speed-loader [--speed-options lz4,hs,sdma] (sd-boot-v1-startup)] [--prepare-installed-flash (sd-boot-v1-startup and the checks)] [--dram-header alternate (X-Processor Pro sd-boot-v1-startup)] | sd-boot-v1-sd-card-startup FIRMWARE DAT STORAGE_IMAGE NEW_DIRECTORY"
                     .into(),
             );
         }

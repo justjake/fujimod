@@ -211,12 +211,19 @@ fn xt5_431_startup_is_the_stock_selector_startup() {
     // No other bundled recipe names one, except the X-H2 5.30's and 5.33's (their SD card starts
     // also run the stock setup, card-handoff.toml), the GFX100RF 1.14's (the same startup on a
     // reset stage that decodes section 6 in a shared routine), the X-S20 3.30's, and the
-    // GFX100 II 2.50's (which booted a real body with this stock-selector startup).
+    // GFX100 II 2.50's (which booted a real body with this stock-selector startup), and the
+    // X100VI 1.31's (beside its card-resident setup).
     let catalog = fujimod_catalog::ReferenceCatalog::bundled().unwrap();
     for id in catalog.firmware_ids().filter(|id| {
         !matches!(
             *id,
-            "xt5-431" | "xh2-530" | "xh2-533" | "gfx100rf-114" | "xs20-330" | "gfx100ii-250"
+            "xt5-431"
+                | "xh2-530"
+                | "xh2-533"
+                | "gfx100rf-114"
+                | "xs20-330"
+                | "gfx100ii-250"
+                | "x100vi-131"
         )
     }) {
         if let Some(other) = Recipe::bundled(id).unwrap() {
@@ -257,6 +264,50 @@ fn gfx100ii_250_startup_is_the_stock_selector_startup() {
     );
     assert_eq!(cleared[1].0 + cleared[1].1, plan.size);
     assert_eq!(stock.transfer_clock_divider, Some(4));
+}
+
+/// The X100VI 1.31 names a stock-selector startup beside its card-resident setup. Its reset stage
+/// decodes section 6 in a shared routine (as on the GFX100RF 1.14) and the running firmware
+/// decodes section 7 itself, so both decodes go to scratch DRAM and the card's copies stay.
+#[test]
+fn x100vi_131_names_a_stock_selector_startup_beside_its_card_resident_setup() {
+    let recipe = Recipe::bundled("x100vi-131").unwrap().unwrap();
+    let setup = recipe.xp5.as_ref().unwrap();
+    assert!(setup.card_boot.is_some());
+    let stock = setup
+        .stock_selector
+        .as_ref()
+        .expect("X100VI 1.31 names a stock-selector startup");
+    let plan = recipe.plan.as_ref().unwrap();
+    let region = |name: &str| {
+        let region = plan.regions.iter().find(|r| r.name == name).unwrap();
+        (region.address, region.source.decoded_size)
+    };
+    let edits: Vec<_> = stock
+        .ram_edits
+        .iter()
+        .map(|e| (e.address, e.old, e.new))
+        .collect();
+    assert_eq!(
+        edits,
+        [
+            (0x2dbc, 0xf940_0660, 0xd2a4_0000),
+            (0x156_a834, 0xf940_0660, 0xd2a4_0000)
+        ]
+    );
+    assert!(0x2dbc < setup.reset_copy_size && setup.selector == 0x12130);
+    let (section7, _) = region("section7");
+    let (section6, section6_size) = region("section6");
+    assert!(section6 <= 0x156_a834 && 0x156_a834 < section6 + section6_size);
+    assert!(section7 > 0x156_a834);
+    let cleared: Vec<_> = stock.cleared.iter().map(|c| (c.address, c.size)).collect();
+    assert_eq!(
+        cleared,
+        [region("controller payload cache"), region("overlays")]
+    );
+    // The loader's own divider 1: the card read on an X100VI 1.32 body at it.
+    assert_eq!(stock.transfer_clock_divider, None);
+    assert!(stock.ram_edits.iter().all(|e| !e.what.is_empty()));
 }
 
 /// A recipe declares the stock stack's extent exactly when the bootstrap puts the stack inside
