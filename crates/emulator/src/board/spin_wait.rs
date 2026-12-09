@@ -78,6 +78,21 @@ impl Spins {
     pub(super) fn counters(&self, core: usize) -> &BTreeMap<&'static str, u64> {
         &self.counters[core]
     }
+    /// Entries each processor still owes from a walk out of a spin.
+    pub(super) fn debt(&self) -> &[u64] {
+        &self.debt
+    }
+    /// Take the debts of a saved board boundary, where no processor is held.
+    /// A boundary saved without them owes nothing.
+    pub(super) fn restore_debt(&mut self, debt: &[u64]) {
+        for held in &mut self.held {
+            *held = None;
+        }
+        self.woken.fill(false);
+        for (core, owed) in self.debt.iter_mut().enumerate() {
+            *owed = debt.get(core).copied().unwrap_or(0);
+        }
+    }
     fn count(&mut self, core: usize, name: &'static str, n: u64) {
         *self.counters[core].entry(name).or_default() += n;
     }

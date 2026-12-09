@@ -24,6 +24,10 @@ struct Saved {
     instructions: Vec<u64>,
     epoch_instructions: Vec<u64>,
     accounted: Vec<u64>,
+    /// Entries each processor executed in a walk out of a held spin that the
+    /// run's end left unaccounted. Its registers are already past them.
+    #[serde(default)]
+    spin_debt: Vec<u64>,
     deadlines: Vec<Option<u64>>,
     generations: Vec<u64>,
     error: Option<String>,
@@ -154,10 +158,10 @@ impl State {
             blocks: _,
             run_entries: _,
             polls: _,
-            // Host-only: every run ends with no processor held in a spin;
-            // entries a walk out of a spin executed past the run's end are
-            // accounted at the processor's next turn.
-            spins: _,
+            // Every run ends with no processor held in a spin. Entries a
+            // walk out of a spin executed past the run's end are accounted
+            // at the processor's next turn: that debt is board state.
+            spins,
             settled: _,
             active_slice: _,
             code_write_deferred: _,
@@ -193,6 +197,7 @@ impl State {
             instructions: instructions.clone(),
             epoch_instructions: epoch_instructions.clone(),
             accounted: accounted.clone(),
+            spin_debt: spins.debt().to_vec(),
             deadlines: deadlines.clone(),
             generations: generations.clone(),
             error: error.clone(),
@@ -235,6 +240,7 @@ impl State {
         self.epoch_instructions
             .clone_from(&saved.epoch_instructions);
         self.accounted.clone_from(&saved.accounted);
+        self.spins.restore_debt(&saved.spin_debt);
         self.deadlines.clone_from(&saved.deadlines);
         self.generations.clone_from(&saved.generations);
         self.error.clone_from(&saved.error);
