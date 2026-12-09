@@ -14131,11 +14131,22 @@
     },
     "ResetByteI2cInput": {
       "additionalProperties": false,
-      "description": "A byte I2C controller present on the body, with an empty bus.",
+      "description": "A byte I2C controller present on the body, with at most one peer on its bus.",
       "properties": {
         "basis": {
           "description": "Declared basis.",
           "type": "string"
+        },
+        "register_chip": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResetRegisterChipInput"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Register-file chip answering on this bus."
         },
         "touch_chip": {
           "anyOf": [
@@ -14146,7 +14157,7 @@
               "type": "null"
             }
           ],
-          "description": "Touch chip answering on this bus; the bus has no peer when absent."
+          "description": "Touch chip answering on this bus. At most one of `touch_chip` and `register_chip` is\ndeclared; the bus has no peer when both are absent."
         }
       },
       "required": [
@@ -15975,6 +15986,52 @@
         "basis",
         "frame_period_ticks",
         "luma"
+      ],
+      "type": "object"
+    },
+    "ResetRegisterChipInput": {
+      "additionalProperties": false,
+      "description": "A chip with one-byte register addresses: the first byte of a write selects a register,\nlater bytes write and reads return from it, and the register advances after each byte.\nOnly declared registers exist; an access to any other fails the run. At most 128\nregisters.",
+      "properties": {
+        "address": {
+          "description": "Seven-bit bus address.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "basis": {
+          "description": "Declared basis.",
+          "type": "string"
+        },
+        "registers": {
+          "description": "Register values at power-on, as register and value pairs.",
+          "items": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              }
+            ],
+            "type": "array"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "address",
+        "registers",
+        "basis"
       ],
       "type": "object"
     },
