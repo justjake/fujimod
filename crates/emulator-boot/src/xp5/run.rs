@@ -99,6 +99,39 @@ fn shared_boot_summary(
     })
 }
 
+/// One host transaction a caller's USB client asks the run to perform.
+#[derive(Debug)]
+pub enum UsbRequest {
+    /// Setup packet (its length field is filled in) and OUT data stage.
+    ControlOut {
+        setup: [u8; 8],
+        data: Vec<u8>,
+    },
+    ControlIn {
+        setup: [u8; 8],
+        length: usize,
+    },
+    BulkOut {
+        endpoint: u8,
+        data: Vec<u8>,
+    },
+    /// Read up to `length` bytes; a short packet ends the transfer.
+    BulkIn {
+        endpoint: u8,
+        length: usize,
+    },
+}
+
+/// The bytes an IN request read, or the byte count an OUT request sent (as an
+/// empty vector of that length is not useful, OUT replies carry no bytes).
+pub type UsbReply = Result<Vec<u8>, String>;
+
+/// A caller-owned USB client (such as an ff80 session on another thread).
+/// After the scripted enumeration the run serves its requests, one at a time,
+/// until the client drops its sender. Guest time advances only while a
+/// request waits on the device.
+pub type UsbClient = std::sync::mpsc::Receiver<(UsbRequest, std::sync::mpsc::Sender<UsbReply>)>;
+
 /// One XP5 boot: the run configuration plus the caller's input files.
 pub struct Run {
     pub configuration: ResolvedConfiguration,
@@ -134,6 +167,8 @@ pub struct Run {
     pub usb_connect_at_ms: Option<u64>,
     /// Enumerate the USB port as a host does, this many guest milliseconds after start.
     pub usb_enumerate_at_ms: Option<u64>,
+    /// Served right after the scripted enumeration.
+    pub usb_client: Option<UsbClient>,
     pub pokes: Vec<String>,
     pub press: Option<String>,
     /// Timed dial and switch positions: `CONTROL=POSITION[@MS][,...]`.
@@ -198,6 +233,7 @@ impl Run {
             hdmi_connect_at_ms: None,
             usb_connect_at_ms: None,
             usb_enumerate_at_ms: None,
+            usb_client: None,
             pokes: Vec::new(),
             press: None,
             settings: None,
@@ -284,6 +320,7 @@ pub struct RunHost {
     hdmi_connect_at: Option<u64>,
     usb_connect_at: Option<u64>,
     usb_enumerate_at: Option<u64>,
+    usb_client: Option<UsbClient>,
     timed_pokes: VecDeque<(u64, u64, (u64, u32))>,
     timed_pictures: VecDeque<(u64, u64, fujimod_emulator_session::SceneChange)>,
     watch_pcs: Vec<u64>,
@@ -321,6 +358,7 @@ impl RunHost {
             hdmi_connect_at_ms,
             usb_connect_at_ms,
             usb_enumerate_at_ms,
+            usb_client,
             pokes,
             press,
             settings,
@@ -601,6 +639,9 @@ impl RunHost {
         {
             return Err("usb_enumerate needs a usb cable plugged in at or before it".into());
         }
+        if usb_client.is_some() && usb_enumerate_at_ms.is_none() {
+            return Err("a USB client needs a usb_enumerate action".into());
+        }
         let usb_connect_at = usb_connect_at_ms.map(millisecond_tick);
         let usb_enumerate_at = usb_enumerate_at_ms.map(millisecond_tick);
         let watch_after = watch_after_ms.map(|ms| (millisecond_tick(ms), ms));
@@ -669,6 +710,7 @@ impl RunHost {
             hdmi_connect_at,
             usb_connect_at,
             usb_enumerate_at,
+            usb_client,
             timed_pokes,
             timed_pictures,
             watch_pcs,
@@ -870,15 +912,24 @@ impl RunHost {
             return;
         }
         self.usb_enumerate_at = None;
-        let result = (|| {
+        let result = (|| -> Result<_, String> {
             let ports = self.session.usb_ports();
             let [port] = ports.as_slice() else {
                 return Err(format!("this camera has {} USB ports", ports.len()));
             };
             let port = port.clone();
+            let client = self.usb_client.take();
             let mut guest = UsbRun(self);
-            fujimod_emulator_session::usb_host::UsbHost::new(&mut guest, &port, USB_HOST_TIMEOUT)?
-                .enumerate()
+            let mut host = fujimod_emulator_session::usb_host::UsbHost::new(
+                &mut guest,
+                &port,
+                USB_HOST_TIMEOUT,
+            )?;
+            let found = host.enumerate()?;
+            if let Some(client) = client {
+                serve_usb_client(&mut host, &client);
+            }
+            Ok(found)
         })();
         let at = self.session.board.now();
         match result {
@@ -1243,6 +1294,35 @@ fn post_mortem(
     for entry in board.pc_entries() {
         eprintln!("FUJIMOD XP5 pc-entry: {entry}");
     }
+}
+
+/// Perform a client's requests until it hangs up. A failed request is
+/// returned to the client, which decides whether to go on.
+fn serve_usb_client(
+    host: &mut fujimod_emulator_session::usb_host::UsbHost<'_>,
+    client: &UsbClient,
+) {
+    let mut served = 0usize;
+    while let Ok((request, reply)) = client.recv() {
+        let result = match request {
+            UsbRequest::ControlOut { setup, data } => {
+                host.control_out(setup, &data).map(|_| Vec::new())
+            }
+            UsbRequest::ControlIn { setup, length } => host.control_in(setup, length),
+            UsbRequest::BulkOut { endpoint, data } => {
+                host.bulk_out(endpoint, &data).map(|_| Vec::new())
+            }
+            UsbRequest::BulkIn { endpoint, length } => host.bulk_in(endpoint, length),
+        };
+        if let Err(error) = &result {
+            eprintln!("FUJIMOD XP5 usb: request {served} failed: {error}");
+        }
+        served += 1;
+        if reply.send(result).is_err() {
+            break;
+        }
+    }
+    eprintln!("FUJIMOD XP5 usb: client finished after {served} requests");
 }
 
 #[cfg(test)]

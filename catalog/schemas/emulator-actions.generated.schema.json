@@ -171,6 +171,30 @@
             "picture_focus"
           ],
           "type": "object"
+        },
+        {
+          "description": "After the enumeration, open an ff80 session on the USB port and read\nthe device information (no memory access).",
+          "properties": {
+            "ff80_identify": {
+              "$ref": "#/$defs/Ff80Identify"
+            }
+          },
+          "required": [
+            "ff80_identify"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "After the ff80 identification, read a physical memory range over ff80\nand report its SHA-256 (compared with `sha256` when given).",
+          "properties": {
+            "ff80_read": {
+              "$ref": "#/$defs/Ff80Read"
+            }
+          },
+          "required": [
+            "ff80_read"
+          ],
+          "type": "object"
         }
       ],
       "properties": {
@@ -240,6 +264,39 @@
       "required": [
         "control",
         "position"
+      ],
+      "type": "object"
+    },
+    "Ff80Identify": {
+      "additionalProperties": false,
+      "description": "An ff80 identification right after the USB enumeration.",
+      "type": "object"
+    },
+    "Ff80Read": {
+      "additionalProperties": false,
+      "description": "A memory range read over ff80.",
+      "properties": {
+        "address": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sha256": {
+          "description": "Expected SHA-256 of the range, lowercase hex.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "size": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "address",
+        "size"
       ],
       "type": "object"
     },
