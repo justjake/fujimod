@@ -254,6 +254,28 @@ const INTERACTIVE_QUANTUM: usize = 1000;
 /// Host-time cadence of status lines, so a slow run is visibly alive.
 const WALL_STATUS_EVERY: Duration = Duration::from_secs(10);
 
+/// The interrupt flag of the run being opened. The process installs one Ctrl-C handler; it sets
+/// the flag of the latest run, so a frontend can open runs one after another (a power cycle).
+fn interrupt_flag() -> Result<Arc<AtomicBool>, String> {
+    static CURRENT: std::sync::Mutex<Option<Arc<AtomicBool>>> = std::sync::Mutex::new(None);
+    static INSTALLED: std::sync::OnceLock<Result<(), String>> = std::sync::OnceLock::new();
+    INSTALLED
+        .get_or_init(|| {
+            ctrlc::set_handler(|| {
+                if let Ok(current) = CURRENT.lock()
+                    && let Some(flag) = current.as_ref()
+                {
+                    flag.store(true, Ordering::Release);
+                }
+            })
+            .map_err(|error| error.to_string())
+        })
+        .clone()?;
+    let flag = Arc::new(AtomicBool::new(false));
+    *CURRENT.lock().map_err(|_| "interrupt flag poisoned")? = Some(flag.clone());
+    Ok(flag)
+}
+
 /// The stopped state of one prepared XP5 run, driven by a native frontend.
 pub struct RunHost {
     configuration: ResolvedConfiguration,
@@ -610,10 +632,7 @@ impl RunHost {
         let usb_connect_at = usb_connect_at_ms.map(millisecond_tick);
         let usb_enumerate_at = usb_enumerate_at_ms.map(millisecond_tick);
         let watch_after = watch_after_ms.map(|ms| (millisecond_tick(ms), ms));
-        let interrupted = Arc::new(AtomicBool::new(false));
-        let signal = interrupted.clone();
-        ctrlc::set_handler(move || signal.store(true, Ordering::Release))
-            .map_err(|error| error.to_string())?;
+        let interrupted = interrupt_flag()?;
         let limits = match &origin {
             // The EL3 stages already spent part of the wall budget.
             Some(((tick, counts), deadline)) => {
