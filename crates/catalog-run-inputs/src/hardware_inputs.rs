@@ -371,6 +371,21 @@ pub struct ByteI2cInput {
     /// Touch chip answering on this bus; the bus has no peer when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub touch_chip: Option<TouchChipInput>,
+    /// Register-mapped I2C peer (such as a battery fuel gauge) answering on this bus.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub register_peer: Option<RegisterPeerInput>,
+}
+
+/// A register-mapped 8-bit I2C peer (such as a battery fuel gauge).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "ResetRegisterPeerInput"))]
+pub struct RegisterPeerInput {
+    /// Seven-bit bus address.
+    pub address: u8,
+    /// Register index (decimal string) to 8-bit value.
+    pub registers: BTreeMap<String, u8>,
 }
 
 /// A touch chip with 16-bit register addresses and an input-ready interrupt.

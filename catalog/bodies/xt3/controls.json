@@ -461,9 +461,16 @@
         "xt3-fn2-button"
       ],
       "assignable": true,
-      "pushable": false,
+      "pushable": true,
       "default_function": "Drive settings.",
-      "mechanical": false
+      "mechanical": false,
+      "behavior": {
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "FUNCTION2"
+        }
+      }
     },
     "focus_mode_selector": {
       "name": "Focus mode selector",
@@ -851,10 +858,46 @@
       "location": "top",
       "manual_page": 78,
       "short_name": "ISO",
+      "connection_ids": [
+        "xt3-key-ladder-5"
+      ],
       "assignable": false,
       "pushable": false,
+      "positions": [
+        { "id": "L", "label": "L" },
+        { "id": "160", "label": "160" },
+        { "id": "200", "label": "200" },
+        { "id": "400", "label": "400" },
+        { "id": "800", "label": "800" },
+        { "id": "1600", "label": "1600" },
+        { "id": "3200", "label": "3200" },
+        { "id": "6400", "label": "6400" },
+        { "id": "12800", "label": "12800" },
+        { "id": "H", "label": "H" },
+        { "id": "A", "label": "A" }
+      ],
       "default_function": "Set sensitivity automatically at A, manually from 160 to 12800, or use the assigned sensitivity at H or L.",
-      "mechanical": false
+      "mechanical": false,
+      "behavior": {
+        "kind": "dial",
+        "motion": {
+          "kind": "positions",
+          "positions": [
+            { "id": "L", "key": { "kind": "debug_key", "name": "ISO_L" }, "asserted": true },
+            { "id": "160", "key": { "kind": "scanner_row", "row": "row-80" }, "asserted": true },
+            { "id": "200", "key": { "kind": "debug_key", "name": "I200" }, "asserted": true },
+            { "id": "400", "key": { "kind": "debug_key", "name": "I400" }, "asserted": true },
+            { "id": "800", "key": { "kind": "debug_key", "name": "I800" }, "asserted": true },
+            { "id": "1600", "key": { "kind": "debug_key", "name": "I1600" }, "asserted": true },
+            { "id": "3200", "key": { "kind": "debug_key", "name": "I3200" }, "asserted": true },
+            { "id": "6400", "key": { "kind": "debug_key", "name": "I6400" }, "asserted": true },
+            { "id": "12800", "key": { "kind": "debug_key", "name": "I12800" }, "asserted": true },
+            { "id": "H", "key": { "kind": "debug_key", "name": "ISO_H1" }, "asserted": true },
+            { "id": "A", "key": { "kind": "debug_key", "name": "ISO_A" }, "asserted": true }
+          ]
+        },
+        "endless": false
+      }
     },
     "sensitivity_dial_lock_release": {
       "name": "Dial lock release",
@@ -1162,7 +1205,7 @@
         "kind": "button",
         "press": {
           "kind": "debug_key",
-          "name": "EVF_LCD"
+          "name": "VIEW"
         }
       }
     }

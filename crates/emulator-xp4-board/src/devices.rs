@@ -1396,6 +1396,9 @@ impl Devices {
                 *n += 1;
                 format!("{kind}#{}", *n - 1)
             };
+            if model.touch_panel().is_some() {
+                names.insert("xp4-touch".into(), index);
+            }
             names.insert(name, index);
             let mut mappings = Vec::new();
             for &(lo, hi, owner) in &self.windows {
@@ -1431,6 +1434,58 @@ impl Devices {
             } else {
                 graph.register_windows(mappings, model)?;
             }
+        }
+        for (dial_name, input) in self.dials {
+            struct CountdownDialDevice {
+                input: fujimod_emulator_devices::parts::encoder_input::EncoderInput,
+            }
+            impl fujimod_emulator_devices::capability::RotaryInput for CountdownDialDevice {
+                fn admit_edges(&self, now: u64, edges: i32) -> Result<(), String> {
+                    self.input.admit_edges(now, edges)
+                }
+                fn queue_edges(&mut self, now: u64, edges: i32) -> Result<(), String> {
+                    self.input.queue_edges(now, edges)
+                }
+            }
+            impl fujimod_emulator_devices::Device for CountdownDialDevice {
+                fn name(&self) -> &'static str {
+                    "xp4-countdown-dial"
+                }
+                fn rotary_input(
+                    &self,
+                ) -> Option<&(dyn fujimod_emulator_devices::capability::RotaryInput + 'static)> {
+                    Some(self)
+                }
+                fn rotary_input_mut(
+                    &mut self,
+                ) -> Option<&mut (dyn fujimod_emulator_devices::capability::RotaryInput + 'static)>
+                {
+                    Some(self)
+                }
+                fn read(
+                    &mut self,
+                    cx: &mut fujimod_emulator_devices::Cx<'_>,
+                    _address: u64,
+                    _size: u8,
+                ) -> u64 {
+                    cx.fail("XP4 countdown dial has no MMIO window");
+                    0
+                }
+                fn write(
+                    &mut self,
+                    cx: &mut fujimod_emulator_devices::Cx<'_>,
+                    _address: u64,
+                    _size: u8,
+                    _value: u64,
+                ) {
+                    cx.fail("XP4 countdown dial has no MMIO window");
+                }
+                fn next_deadline(&self, _now: u64) -> Option<u64> {
+                    None
+                }
+            }
+            let id = graph.attach(Box::new(CountdownDialDevice { input }));
+            names.insert(format!("xp4-dial-{dial_name}"), id);
         }
         // XP4 models share state through ports they do not declare (the
         // serial-flash controller and its DMA, the imaging chain), and this
