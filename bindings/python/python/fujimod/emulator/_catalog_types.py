@@ -5743,6 +5743,7 @@ class ResetBatteryGauge(TypedDict, total=False):
 
 class ResetByteI2cInput(TypedDict, total=False):
     basis: Required[str]
+    register_chip: NotRequired[ResetRegisterChipInput | None]
     touch_chip: NotRequired[ResetTouchChipInput | None]
 
 
@@ -6052,6 +6053,12 @@ class ResetProcessedFrameInput(TypedDict, total=False):
     basis: Required[str]
     frame_period_ticks: Required[int]
     luma: Required[int]
+
+
+class ResetRegisterChipInput(TypedDict, total=False):
+    address: Required[int]
+    basis: Required[str]
+    registers: Required[list[tuple[int, int]]]
 
 
 class ResetResultQuery(TypedDict, total=False):
