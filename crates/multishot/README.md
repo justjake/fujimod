@@ -458,6 +458,7 @@ the decoded planes must agree with the camera's own JPEGs.
 - The exposure stage merges brackets of single frames from CFA; merging
   bursts per exposure step first (an image stage) and the focus stage are
   declared in `plan.rs` and not built.
+
 ## Next
 
 - The tested brackets span only 2.67 EV and never clip; a wider bracket of a
