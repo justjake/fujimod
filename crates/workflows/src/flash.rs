@@ -354,6 +354,18 @@ pub async fn read_pages(
     Ok((pages, backup.uncorrectable_page_offsets))
 }
 
+/// Whether a whole-flash backup under this flash contract needs its caller to
+/// prepare a service session first (`service_mode::prepare_service_session`:
+/// reset guard armed, debug access enabled in configuration RAM).
+///
+/// The XP5 command-callback reader needs none. It refuses unless the reset
+/// guard is already armed, and it borrows debug access and restores the
+/// original value itself. Every other reader relies on its caller for the
+/// guard, for debug access, or for both.
+pub fn requires_service_session(flash: &FirmwareFlash) -> bool {
+    flash.transport.as_deref() != Some(xp5::TRANSPORT)
+}
+
 pub async fn backup(
     session: &mut Session,
     bulk: &FirmwareBulk,
