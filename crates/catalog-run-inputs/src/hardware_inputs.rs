@@ -651,6 +651,9 @@ pub struct GpioInput {
     pub basis: String,
     /// Declared levels.
     pub levels: Vec<u64>,
+    /// External pad readback mask per bank for input-direction data reads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pad_readback: Option<[u16; 16]>,
 }
 
 /// Declared inputs gpio facts.
@@ -819,6 +822,9 @@ pub struct SensorInput {
     pub frame_active_ticks: u64,
     /// Declared frame period ticks.
     pub frame_period_ticks: u64,
+    /// Accept the sensor command block's single-read DMA descriptor.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub single_read_descriptor: bool,
     /// Declared statistics scene.
     pub statistics_scene: StatisticsScene,
 }
@@ -1567,6 +1573,46 @@ impl Xp4SensorFrameTiming {
     }
 }
 
+/// Declared XP4 channel-1 dot-LCD DMA transport hypothesis.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "ResetXp4DotLcd"))]
+pub struct Xp4DotLcd {
+    /// Declared basis.
+    pub basis: String,
+    /// Number of bytes in each DMA transfer (four-byte aligned, up to 16 MiB).
+    pub transfer_bytes: u32,
+    /// Virtual ticks from DMA start to transfer completion.
+    pub delay_ticks: u64,
+    /// Keep DMA transfers permanently pending without completing.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub never_complete: bool,
+    /// Report a transfer error instead of completing normally.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub force_error: bool,
+}
+
+impl Xp4DotLcd {
+    /// Refuse an empty basis, an unaligned or out-of-range transfer length, and
+    /// an out-of-range completion delay.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.basis.trim().is_empty() {
+            return Err("XP4 dot-LCD requires a basis".into());
+        }
+        if self.transfer_bytes == 0
+            || self.transfer_bytes > 16 * 1024 * 1024
+            || !self.transfer_bytes.is_multiple_of(4)
+        {
+            return Err("Invalid dot-LCD transfer length".into());
+        }
+        if !(1..=54_000_000).contains(&self.delay_ticks) {
+            return Err("Invalid dot-LCD completion delay".into());
+        }
+        Ok(())
+    }
+}
+
 /// The XP4 video unit (an Arm Mali-V61 style host interface; the X-T4 drives
 /// it from both its H.264 and H.265 encoder paths). Read by the board option
 /// `mali_v61`.
@@ -1865,6 +1911,9 @@ pub struct HardwareReset {
     /// Declared frame timing of one XP4 sensor readout.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub xp4_sensor_frame_timing: Option<Xp4SensorFrameTiming>,
+    /// Declared XP4 channel-1 dot-LCD DMA transport.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub xp4_dotlcd: Option<Xp4DotLcd>,
     /// Declared shutter.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shutter: Option<ShutterInput>,
@@ -1971,6 +2020,67 @@ mod tests {
         let mut unexplained = linked(vec![1]);
         unexplained.basis = " ".into();
         assert!(unexplained.validate().is_err());
+    }
+
+    #[test]
+    fn dotlcd_sensor_single_read_and_gpio_pad_readback_default_off_and_validate() {
+        let gpio: GpioInput = serde_json::from_value(serde_json::json!({
+            "basis": "declared",
+            "levels": vec![0u64; 16],
+        }))
+        .unwrap();
+        assert!(gpio.pad_readback.is_none());
+        let gpio_with_readback = serde_json::json!({
+            "basis": "declared",
+            "levels": vec![0u64; 16],
+            "pad_readback": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 272, 0, 0, 0, 0, 0],
+        });
+        let parsed_gpio: GpioInput = serde_json::from_value(gpio_with_readback.clone()).unwrap();
+        assert_eq!(parsed_gpio.pad_readback.unwrap()[10], 272);
+        assert_eq!(
+            serde_json::to_value(parsed_gpio).unwrap(),
+            gpio_with_readback
+        );
+
+        let sensor_base = serde_json::json!({
+            "basis": "declared",
+            "frame_active_ticks": 450_000,
+            "frame_period_ticks": 900_000,
+            "statistics_scene": {
+                "black_level": 1024,
+                "luma": 2048,
+                "name": "flat gray",
+                "samples_per_cell": 1024,
+                "signal_shift": 2,
+            }
+        });
+        let sensor: SensorInput = serde_json::from_value(sensor_base.clone()).unwrap();
+        assert!(!sensor.single_read_descriptor);
+        assert_eq!(serde_json::to_value(&sensor).unwrap(), sensor_base);
+        let mut sensor_opt_in = sensor_base;
+        sensor_opt_in["single_read_descriptor"] = true.into();
+        let sensor: SensorInput = serde_json::from_value(sensor_opt_in.clone()).unwrap();
+        assert!(sensor.single_read_descriptor);
+        assert_eq!(serde_json::to_value(sensor).unwrap(), sensor_opt_in);
+
+        let dotlcd = |basis: &str, transfer_bytes, delay_ticks| Xp4DotLcd {
+            basis: basis.into(),
+            transfer_bytes,
+            delay_ticks,
+            never_complete: false,
+            force_error: false,
+        };
+        assert!(dotlcd("declared", 256, 64).validate().is_ok());
+        assert!(dotlcd(" ", 256, 64).validate().is_err());
+        assert!(dotlcd("declared", 0, 64).validate().is_err());
+        assert!(dotlcd("declared", 254, 64).validate().is_err());
+        assert!(
+            dotlcd("declared", 16 * 1024 * 1024 + 4, 64)
+                .validate()
+                .is_err()
+        );
+        assert!(dotlcd("declared", 256, 0).validate().is_err());
+        assert!(dotlcd("declared", 256, 54_000_001).validate().is_err());
     }
 }
 

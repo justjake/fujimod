@@ -4098,6 +4098,7 @@ class HardwareReset(TypedDict, total=False):
     temperature_input: NotRequired[ResetTemperatureInput | None]
     usb_cable: NotRequired[ResetUsbCable | None]
     usb_phy_input: NotRequired[ResetUsbPhy | None]
+    xp4_dotlcd: NotRequired[ResetXp4DotLcd | None]
     xp4_sensor_frame_timing: NotRequired[ResetXp4SensorFrameTiming | None]
     xp4_still_develop: NotRequired[ResetXp4StillDevelop | None]
     xp4_storage_dma_audio: NotRequired[ResetXp4StorageDmaAudio | None]
@@ -5855,6 +5856,7 @@ class ResetFlashCalibrationRecord(TypedDict, total=False):
 class ResetGpioInput(TypedDict, total=False):
     basis: Required[str]
     levels: Required[list[int]]
+    pad_readback: NotRequired[list[int] | None]
 
 
 class ResetGpioInterruptRoute(TypedDict, total=False):
@@ -6124,6 +6126,7 @@ class ResetSensorInput(TypedDict, total=False):
     basis: Required[str]
     frame_active_ticks: Required[int]
     frame_period_ticks: Required[int]
+    single_read_descriptor: NotRequired[bool]
     statistics_scene: Required[ResetStatisticsScene]
 
 
@@ -6269,6 +6272,14 @@ class ResetWords(TypedDict, total=False):
     name: Required[str]
     offset: Required[int]
     value: Required[int]
+
+
+class ResetXp4DotLcd(TypedDict, total=False):
+    basis: Required[str]
+    delay_ticks: Required[int]
+    force_error: NotRequired[bool]
+    never_complete: NotRequired[bool]
+    transfer_bytes: Required[int]
 
 
 class ResetXp4SensorExposure(TypedDict, total=False):

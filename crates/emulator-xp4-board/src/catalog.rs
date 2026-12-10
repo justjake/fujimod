@@ -369,6 +369,10 @@ impl Catalog {
         }
         if self.device("gpio").is_some() {
             out.insert("gpio".into(), board["gpio_input"]["levels"].clone());
+            let pad_readback = &board["gpio_input"]["pad_readback"];
+            if !pad_readback.is_null() {
+                out.insert("gpio_pad_readback".into(), pad_readback.clone());
+            }
         }
         if let Some(shutter) = board["shutter"].as_object() {
             let mut wiring = shutter.clone();
@@ -603,6 +607,9 @@ impl Catalog {
                     buffer
                 ]),
             );
+            if sensor["single_read_descriptor"] == true {
+                out.insert("sensor_single_read_descriptor".into(), json!(true));
+            }
             // The sensor pulses its frame start line at every frame start,
             // with no enable or status word.
             match lines(command, "frame-start").as_slice() {
@@ -638,6 +645,11 @@ impl Catalog {
         }
         if let Some(channels) = board["xp4_storage_dma_linked"]["channels"].as_array() {
             out.insert("storage_dma_linked".into(), json!(channels));
+        }
+        if let Some(panel) = board["xp4_dotlcd"].as_object() {
+            let mut config = panel.clone();
+            config.remove("basis");
+            out.insert("xp4_dotlcd".into(), Value::Object(config));
         }
         let cpu_tick = || {
             self.soc["clocks"]
@@ -1800,5 +1812,52 @@ mod tests {
             }
         }
         assert!(peers > 0);
+    }
+
+    #[test]
+    fn dotlcd_sensor_single_read_and_pad_readback_are_opt_in_in_catalog() {
+        for (id, resolved) in xp4_configurations() {
+            let fields = Catalog::new(&resolved).unwrap().body_fields().unwrap();
+            assert!(!fields.contains_key("xp4_dotlcd"), "{id}");
+            assert!(!fields.contains_key("gpio_pad_readback"), "{id}");
+            assert!(
+                !fields.contains_key("sensor_single_read_descriptor"),
+                "{id}"
+            );
+        }
+
+        let mut catalog = xt3();
+        let mut masks = vec![0u64; 16];
+        masks[10] = 272;
+        catalog.board["gpio_input"]["pad_readback"] = json!(masks);
+        catalog.board["sensor_input"]["single_read_descriptor"] = json!(true);
+        catalog.board["xp4_dotlcd"] = json!({
+            "basis": "Declared catalog input.",
+            "transfer_bytes": 19488,
+            "delay_ticks": 64
+        });
+        let mut definition = catalog.processor_fields().unwrap();
+        definition.extend(catalog.body_fields().unwrap());
+        assert_eq!(definition["gpio_pad_readback"][10], json!(272));
+        assert_eq!(definition["sensor_single_read_descriptor"], json!(true));
+        assert_eq!(
+            definition["xp4_dotlcd"],
+            json!({"transfer_bytes": 19488, "delay_ticks": 64})
+        );
+        definition.remove("boot_sram");
+        definition.insert("discovery".into(), json!(false));
+        if let Some(scene) = definition
+            .get_mut("imaging")
+            .and_then(|imaging| imaging.pointer_mut("/3/5"))
+            && !scene.is_string()
+            && !scene.is_null()
+        {
+            *scene = json!(scene.to_string());
+        }
+        let parsed: crate::Definition =
+            serde_json::from_value(Value::Object(definition)).expect("definition parses");
+        assert!(parsed.sensor_single_read_descriptor);
+        assert_eq!(parsed.gpio_pad_readback.unwrap()[10], 272);
+        assert_eq!(parsed.xp4_dotlcd.unwrap().transfer_bytes, 19488);
     }
 }
