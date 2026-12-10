@@ -497,7 +497,8 @@ class Board:
         `access_point` configures the virtual network of a modeled MT5931
         Wi-Fi endpoint, using the same mapping as `from_inputs`.
         `lens` is the path of a lens description for an EXR II body's
-        X-mount; the mount is empty when omitted.
+        X-mount, whose mount is empty when it is omitted, or of a catalog
+        X-mount lens part for an XP5 body, which replaces the body's own lens.
         Each card (`sd_card`, `sd_card_2`, `cfexpress_card`) is a mapping of
         `present`, `write_protected` and one of `files` (card path to
         `{"source": path}` or `{"bytes": data}`), `directory` or `image`,

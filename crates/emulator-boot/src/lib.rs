@@ -1105,8 +1105,8 @@ pub fn open_request(
     if request.access_point.is_some() && path != StartupPath::Exr2 {
         return Err("virtual MT5931 access points require an EXR II run".into());
     }
-    if request.lens.is_some() && path != StartupPath::Exr2 {
-        return Err("an attached X-mount lens input requires an EXR II run".into());
+    if request.lens.is_some() && !matches!(path, StartupPath::Exr2 | StartupPath::Xp5) {
+        return Err("an attached X-mount lens input requires an EXR II or XP5 run".into());
     }
     // EXR II cards are formatted after the board opens; other starts build
     // their loader card from the files.
@@ -1161,20 +1161,25 @@ pub fn open_request(
                 mode: discovery_mode(request.discovery),
             }
         }
-        StartupPath::Xp5 => StartupInputs::Xp5(xp5::Startup {
-            update: request.update,
-            manifest: None,
-            boot_rom: request.boot_rom,
-            cards,
-            scene: request.scene,
-            output: None,
-            mode: discovery_mode(request.discovery),
-            execution_policy: request.execution_policy,
-            quantum: None,
-            camera_settings: request.camera_settings,
-            flash_seeds: Vec::new(),
-            handover: None,
-        }),
+        StartupPath::Xp5 => {
+            if let Some(lens) = &request.lens {
+                fit_lens_part(&mut resolved, lens)?;
+            }
+            StartupInputs::Xp5(xp5::Startup {
+                update: request.update,
+                manifest: None,
+                boot_rom: request.boot_rom,
+                cards,
+                scene: request.scene,
+                output: None,
+                mode: discovery_mode(request.discovery),
+                execution_policy: request.execution_policy,
+                quantum: None,
+                camera_settings: request.camera_settings,
+                flash_seeds: Vec::new(),
+                handover: None,
+            })
+        }
         StartupPath::Application => {
             if let Some(slot) = cards.keys().find(|slot| !matches!(slot, 1 | 2)) {
                 return Err(format!(
@@ -1210,6 +1215,45 @@ pub fn open_request(
         media::insert(&mut camera.session, &card)?;
     }
     Ok(camera)
+}
+
+/// Mount the catalog X-mount lens part at `path` (its `part.json` or folder) on the body's
+/// lens mount in place of the body's default lens.
+fn fit_lens_part(
+    resolved: &mut ResolvedConfiguration,
+    path: &std::path::Path,
+) -> Result<(), String> {
+    use fujimod_catalog::{
+        assembly::PeripheralPart,
+        reference::{Part, PartModel},
+    };
+    let file = if path.is_dir() {
+        path.join("part.json")
+    } else {
+        path.to_path_buf()
+    };
+    let failure = |error: &dyn std::fmt::Display| format!("lens {}: {error}", file.display());
+    let text = std::fs::read_to_string(&file).map_err(|error| failure(&error))?;
+    let part: Part = serde_json::from_str(&text).map_err(|error| failure(&error))?;
+    if !matches!(
+        &part.model,
+        PartModel::Peripheral {
+            interface: PeripheralPart::XMountLens { .. }
+        }
+    ) {
+        return Err(failure(&"not an X-mount lens part"));
+    }
+    let selection = &mut resolved.reference;
+    let mount = selection
+        .body
+        .hardware
+        .as_mut()
+        .and_then(|hardware| hardware.lens_mount.as_mut())
+        .ok_or_else(|| format!("body {} has no X-mount lens mount", selection.body.id))?;
+    mount.lens_part_id = Some(part.id.clone());
+    selection.parts.retain(|other| other.id != part.id);
+    selection.parts.push(part);
+    Ok(())
 }
 
 /// Open an XP5 start. A start that enters above EL1 on a board whose A53
