@@ -938,7 +938,7 @@ fn aperture_setpoint_moves_the_index() {
     time += 10 * MS;
     assert_eq!(
         request(&mut port, family::APERTURE_STATE, 0, &mut time).unwrap(),
-        6 << 6
+        6 << 8
     );
     request(&mut port, family::APERTURE_DRIVE, 0x480 | 0x5000, &mut time).unwrap();
     time += 20 * MS;
@@ -952,6 +952,58 @@ fn aperture_setpoint_moves_the_index() {
     request(&mut port, family::APERTURE_TARGET, 99, &mut time).unwrap();
     time += 100 * MS;
     assert_eq!(port.aperture(time), (18, 18));
+}
+
+/// A drive carries the stop index at bit 6 below its flag nibble; the state
+/// reports the same index in its high byte with a zero fraction. A body that
+/// reads the state shifted right by eight sees the index it commanded.
+#[test]
+fn aperture_state_reports_the_driven_index_in_its_high_byte() {
+    let mut port = started(&mut 0);
+    let mut time = 22 * MS;
+    for (flags, index) in [
+        (0x6000, 3u16),
+        (0x7000, 3),
+        (0x1000, 0),
+        (0x5000, 18),
+        (0, 17),
+    ] {
+        assert_eq!(
+            request(
+                &mut port,
+                family::APERTURE_DRIVE,
+                flags | index << 6,
+                &mut time
+            )
+            .unwrap(),
+            flags | index << 6,
+            "a drive echoes its payload"
+        );
+        time += 20 * MS;
+        assert_eq!(port.aperture(time), (index as i16, index as i16));
+        let state = request(&mut port, family::APERTURE_STATE, 1, &mut time).unwrap();
+        assert_eq!(state, index << 8, "index {index}");
+        assert_eq!((state >> 8, state & 0xff), (index, 0));
+        assert_eq!(state & 0xc000, 0, "the state is a 14-bit value");
+    }
+}
+
+/// While the iris moves, the state reports the index it has reached.
+#[test]
+fn aperture_state_follows_the_iris_while_it_moves() {
+    let mut port = started(&mut 0);
+    let mut time = 22 * MS;
+    request(&mut port, family::APERTURE_DRIVE, 18 << 6, &mut time).unwrap();
+    let mut seen = Vec::new();
+    for _ in 0..12 {
+        let state = request(&mut port, family::APERTURE_STATE, 1, &mut time).unwrap();
+        assert_eq!(state & 0xff, 0);
+        seen.push(state >> 8);
+        time += MS;
+    }
+    assert!(seen.windows(2).all(|pair| pair[0] <= pair[1]), "{seen:?}");
+    assert!(seen[0] < 18, "{seen:?}");
+    assert_eq!(*seen.last().unwrap(), 18, "{seen:?}");
 }
 
 #[test]

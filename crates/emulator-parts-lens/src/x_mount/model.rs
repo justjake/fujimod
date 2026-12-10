@@ -31,6 +31,7 @@ pub mod family {
     pub const FOCUS_DRIVE: u16 = 0x58;
     pub const APERTURE_TARGET: u16 = 0x60;
     pub const APERTURE_STEP: u16 = 0x61;
+    /// Aperture drive: the stop index at bit 6 of the low twelve bits, flags above.
     pub const APERTURE_DRIVE: u16 = 0x62;
     pub const CONTROL20: u16 = 0x80;
     /// Second (extended) identification record, also a 128-byte bulk read.
@@ -568,9 +569,12 @@ impl Unit {
                 position as u16
             }
             APERTURE_STATE => {
-                // The stop index shares APERTURE_DRIVE's low six fraction bits;
-                // stock compares the state it reads back with the target it set.
-                (self.aperture_position(now) as u16 & 0x3f) << 6
+                // A 14-bit value: the stop index in the high byte, a fraction
+                // of a stop in the low byte. Stock takes the index as the
+                // reply shifted right by eight (X-E2 4.11 0xa1cb30, X-T5 4.31
+                // 0x156fd08, X-E5 1.12 0x16952fc) and compares stop indices,
+                // not wire words; only APERTURE_DRIVE carries it at bit 6.
+                (self.aperture_position(now) as u16 & 0x3f) << 8
             }
             ZOOM_STATE => 0,
             STATUS => {
