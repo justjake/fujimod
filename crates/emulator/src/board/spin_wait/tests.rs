@@ -242,3 +242,47 @@ fn a_keyframe_carries_the_debt_of_a_walk_out_of_a_spin() {
     }
     assert!(owed > 0, "some keyframe is taken while a debt is owed");
 }
+
+#[test]
+fn a_board_with_a_held_processor_neither_saves_nor_restores_a_keyframe() {
+    let mut board = flag(true);
+    board.run_until(5, 1000).unwrap();
+    let saved = board.checkpoint(None).unwrap();
+    // Core 0 waits for the flag core 1 has not written yet.
+    board.spin_hold(0, true).unwrap();
+    assert!(board.state.borrow().spins.any_held());
+    let error = board.checkpoint(None).err().unwrap();
+    assert!(error.contains("held in a spin"), "{error}");
+    let error = board.restore_keyframe(&saved).err().unwrap();
+    assert!(error.contains("held in a spin"), "{error}");
+    assert!(board.state.borrow().spins.any_held());
+}
+
+#[test]
+fn a_keyframe_with_the_wrong_number_of_spin_debts_is_refused_before_anything_changes() {
+    let mut board = barrier(true);
+    board
+        .set_execution_policy(ExecutionPolicy::Interactive)
+        .unwrap();
+    board.run_until(5_000, 1000).unwrap();
+    let mut saved = board.checkpoint(None).unwrap();
+    board.set_execution_policy(ExecutionPolicy::Exact).unwrap();
+    board.run_until(6_000, 1000).unwrap();
+    let before = board.complete_state().unwrap();
+    saved.spin_debt_mut().pop();
+    let error = board.restore_keyframe(&saved).err().unwrap();
+    assert!(error.contains("spin debt"), "{error}");
+    assert_eq!(
+        board.state.borrow().execution_policy,
+        ExecutionPolicy::Exact
+    );
+    if let Some(message) = board.complete_state().unwrap().diff(&before) {
+        panic!("a refused keyframe changed the board: {message}");
+    }
+    saved.spin_debt_mut().push(0);
+    board.restore_keyframe(&saved).unwrap();
+    assert_eq!(
+        board.state.borrow().execution_policy,
+        ExecutionPolicy::Interactive
+    );
+}
