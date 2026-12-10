@@ -1608,56 +1608,56 @@
           "band_low": 0,
           "band_high": 0,
           "sample": 0,
-          "basis": "Measured on an X-T3 running 5.11 in REC by holding this control alone and reading the ADC word (research/xt3-511/controls.md). No accepted band was located in firmware, so the rung holds exactly the reading the camera produced."
+          "basis": "Measured on an X-T3 running 5.11 in REC by holding this control alone and reading the ADC word. No accepted band was located in firmware, so the rung holds exactly the reading the camera produced."
         },
         {
           "control_id": "selector.down",
           "band_low": 258,
           "band_high": 258,
           "sample": 258,
-          "basis": "Measured on an X-T3 running 5.11 in REC by holding this control alone and reading the ADC word (research/xt3-511/controls.md). No accepted band was located in firmware, so the rung holds exactly the reading the camera produced."
+          "basis": "Measured on an X-T3 running 5.11 in REC by holding this control alone and reading the ADC word. No accepted band was located in firmware, so the rung holds exactly the reading the camera produced."
         },
         {
           "control_id": "selector.left",
           "band_low": 486,
           "band_high": 486,
           "sample": 486,
-          "basis": "Measured on an X-T3 running 5.11 in REC by holding this control alone and reading the ADC word (research/xt3-511/controls.md). No accepted band was located in firmware, so the rung holds exactly the reading the camera produced."
+          "basis": "Measured on an X-T3 running 5.11 in REC by holding this control alone and reading the ADC word. No accepted band was located in firmware, so the rung holds exactly the reading the camera produced."
         },
         {
           "control_id": "selector.right",
           "band_low": 901,
           "band_high": 901,
           "sample": 901,
-          "basis": "Measured on an X-T3 running 5.11 in REC by holding this control alone and reading the ADC word (research/xt3-511/controls.md). No accepted band was located in firmware, so the rung holds exactly the reading the camera produced."
+          "basis": "Measured on an X-T3 running 5.11 in REC by holding this control alone and reading the ADC word. No accepted band was located in firmware, so the rung holds exactly the reading the camera produced."
         },
         {
           "control_id": "menu_ok_button",
           "band_low": 1071,
           "band_high": 1540,
           "sample": 1236,
-          "basis": "Measured 1236 on the camera while MENU/OK was held. The band 1071..1540 comes from the button’s calibration row read through the config pointer (research/xt3-511/controls.md)."
+          "basis": "Measured 1236 on the camera while MENU/OK was held. The band 1071..1540 comes from the button’s calibration row read through the config pointer."
         },
         {
           "control_id": "quick_menu_button",
           "band_low": 1800,
           "band_high": 2000,
           "sample": 1852,
-          "basis": "Measured 1852 on the camera while Q was held; the firmware opened the Quick Menu for readings in 1800..2000 (research/xt3-511/controls.md)."
+          "basis": "Measured 1852 on the camera while Q was held; the firmware opened the Quick Menu for readings in 1800..2000."
         },
         {
           "control_id": "disp_back_button",
           "band_low": 2249,
           "band_high": 2249,
           "sample": 2249,
-          "basis": "Measured on an X-T3 running 5.11 in REC by holding this control alone and reading the ADC word (research/xt3-511/controls.md). No accepted band was located in firmware, so the rung holds exactly the reading the camera produced."
+          "basis": "Measured on an X-T3 running 5.11 in REC by holding this control alone and reading the ADC word. No accepted band was located in firmware, so the rung holds exactly the reading the camera produced."
         },
         {
           "control_id": "focus_stick",
           "band_low": 2893,
           "band_high": 2893,
           "sample": 2893,
-          "basis": "Measured on an X-T3 running 5.11 in REC by holding this control alone and reading the ADC word (research/xt3-511/controls.md). No accepted band was located in firmware, so the rung holds exactly the reading the camera produced."
+          "basis": "Measured on an X-T3 running 5.11 in REC by holding this control alone and reading the ADC word. No accepted band was located in firmware, so the rung holds exactly the reading the camera produced."
         }
       ]
     },
@@ -1675,28 +1675,28 @@
           "band_low": 1566,
           "band_high": 1566,
           "sample": 1566,
-          "basis": "Measured on an X-T3 running 5.11 in REC by holding this control alone and reading the ADC word (research/xt3-511/controls.md). No accepted band was located in firmware, so the rung holds exactly the reading the camera produced."
+          "basis": "Measured on an X-T3 running 5.11 in REC by holding this control alone and reading the ADC word. No accepted band was located in firmware, so the rung holds exactly the reading the camera produced."
         },
         {
           "control_id": "focus_stick.right",
           "band_low": 2044,
           "band_high": 2044,
           "sample": 2044,
-          "basis": "Measured on an X-T3 running 5.11 in REC by holding this control alone and reading the ADC word (research/xt3-511/controls.md). No accepted band was located in firmware, so the rung holds exactly the reading the camera produced."
+          "basis": "Measured on an X-T3 running 5.11 in REC by holding this control alone and reading the ADC word. No accepted band was located in firmware, so the rung holds exactly the reading the camera produced."
         },
         {
           "control_id": "focus_stick.left",
           "band_low": 2818,
           "band_high": 2818,
           "sample": 2818,
-          "basis": "Measured on an X-T3 running 5.11 in REC by holding this control alone and reading the ADC word (research/xt3-511/controls.md). No accepted band was located in firmware, so the rung holds exactly the reading the camera produced."
+          "basis": "Measured on an X-T3 running 5.11 in REC by holding this control alone and reading the ADC word. No accepted band was located in firmware, so the rung holds exactly the reading the camera produced."
         },
         {
           "control_id": "focus_stick.down",
           "band_low": 3257,
           "band_high": 3257,
           "sample": 3257,
-          "basis": "Measured on an X-T3 running 5.11 in REC by holding this control alone and reading the ADC word (research/xt3-511/controls.md). No accepted band was located in firmware, so the rung holds exactly the reading the camera produced."
+          "basis": "Measured on an X-T3 running 5.11 in REC by holding this control alone and reading the ADC word. No accepted band was located in firmware, so the rung holds exactly the reading the camera produced."
         }
       ]
     },
@@ -1714,21 +1714,21 @@
           "band_low": 2232,
           "band_high": 2232,
           "sample": 2232,
-          "basis": "Measured on an X-T3 running 5.11 in REC by holding this control alone and reading the ADC word (research/xt3-511/controls.md). No accepted band was located in firmware, so the rung holds exactly the reading the camera produced."
+          "basis": "Measured on an X-T3 running 5.11 in REC by holding this control alone and reading the ADC word. No accepted band was located in firmware, so the rung holds exactly the reading the camera produced."
         },
         {
           "control_id": "ae_lock_button",
           "band_low": 2811,
           "band_high": 2811,
           "sample": 2811,
-          "basis": "Measured on an X-T3 running 5.11 in REC by holding this control alone and reading the ADC word (research/xt3-511/controls.md). No accepted band was located in firmware, so the rung holds exactly the reading the camera produced."
+          "basis": "Measured on an X-T3 running 5.11 in REC by holding this control alone and reading the ADC word. No accepted band was located in firmware, so the rung holds exactly the reading the camera produced."
         },
         {
           "control_id": "af_lock_button",
           "band_low": 3376,
           "band_high": 3376,
           "sample": 3376,
-          "basis": "Measured on an X-T3 running 5.11 in REC by holding this control alone and reading the ADC word (research/xt3-511/controls.md). No accepted band was located in firmware, so the rung holds exactly the reading the camera produced."
+          "basis": "Measured on an X-T3 running 5.11 in REC by holding this control alone and reading the ADC word. No accepted band was located in firmware, so the rung holds exactly the reading the camera produced."
         }
       ]
     }
