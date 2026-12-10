@@ -6,7 +6,9 @@ and Recovery lists and adds to the same library.
 The idle emulator shows `Launcher.tsx` without importing the emulator or loading
 its runtime. **Launch Fujimod** uses the X70 1.10 DAT from the firmware library
 or downloads it, then resumes the most recent FujiMod record for that DAT or
-creates one. **Close** saves a healthy active camera and returns to the launcher.
+creates one. The DAT is read from IndexedDB and verified through the
+ordinary catalog path. **Close** saves a healthy active camera and returns
+to the launcher.
 
 `store.ts` owns the versioned `fujimod-cameras` database. Camera metadata, library
 metadata, library bytes and save descriptors use separate stores. Version 2

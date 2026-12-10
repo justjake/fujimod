@@ -158,4 +158,5 @@ configuration from the web app, which reads them from the catalog.
   rocker with the push arrow into its tab and `COMMAND` beside it, the record
   key and the DISP/BACK key, without the power switch.
 - The local review component in `apps/web/src/development/power-combos.tsx`
-  draws body combinations at phone width.
+  draws every body's SD sequence at phone width for visual review, titled with
+  each body's model name.

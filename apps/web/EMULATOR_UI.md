@@ -42,6 +42,15 @@ existing share-link signaling. Control and card messages use a data channel;
 the LCD is a video track. The native host is in `crates/emulator-gui` and uses
 `fujimod-webrtc`.
 
+## Implemented refactor
+
+The Engine-only session controller lives in
+`packages/emulator-ui/src/session/controller.ts` and homepage policy is in
+`src/home/controller.ts`. The homepage imports its workspace, session,
+viewer, controls, status, faults and reports from
+[`@fujimod/emulator-ui`](../../packages/emulator-ui/README.md). The Wasm
+engine implementation stays in the web app.
+
 ## Control layouts
 
 A layout file is a versioned `DevicePanel` naming its body. Presets ship per
@@ -104,3 +113,18 @@ for the catalog rules, mapping, shared faces, and checks.
   X70 (`menu_ok_button`).
 - The phone-sized browser check in `src/home/layout-editor.browser.ts` opens
   **Edit Controls…**, changes a control and exercises layout export and import.
+
+## Refactor rules
+
+Each step is a real change of structure, checked in review:
+
+- Code moves; it is not copied. Old modules are deleted in the same commit,
+  with no re-exports, wrappers or aliases left behind, and every importer
+  updated.
+- One implementation per concept: one session controller, one protocol
+  definition, one layout renderer. A second frontend reuses them; it does not
+  get its own variant.
+- No behavior changes ride along with a move. Existing unit and browser checks
+  pass unchanged, except for import paths.
+- Each step's commit message lists the deleted modules. Review checks that no
+  remaining file imports them and that no moved function exists in two places.

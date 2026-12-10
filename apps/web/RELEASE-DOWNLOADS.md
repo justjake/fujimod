@@ -1,10 +1,13 @@
 # Release downloads
 
-Release metadata supplies download availability at runtime.
+Agreed 2026-10-26. Release metadata supplies download availability at runtime.
 
 ## Releases without a website deployment
 
-The browser reads release assets through the website's same-origin Worker routes.
+The website reads the current release at runtime instead of bundling
+`artifacts/patches.json` at deploy time. GitHub Releases stays the only place
+releases live. The browser reads its release assets through the website's
+same-origin Worker routes.
 
 - `/releases/current` returns `{tag, name, published_at, prerelease}` for the
   newest published release that has a `patches.json` (pre-releases included),
@@ -75,7 +78,54 @@ filenames against `assetBase`, including when passing it to the patch worker.
 **Launch Fujimod** loads the X70 1.10 DAT from the firmware library or downloads
 it. The launcher resumes the most recently used Fujimod record for that DAT
 or creates one. The emulator's card browser applies the v1 download switches
-to the corresponding firmware files. Recovery uses the same firmware library.
+to the corresponding firmware files.
+
+**Base firmware in Recovery.** The firmware picker reads from the shared
+firmware library and offers saved firmware rows, a drop zone and file input.
+The most recently added firmware is selected automatically.
+
+**Get from fujifilm.com.** Recovery shows the camera list and offers search
+when the list is long. The body badge sits beside the camera name.
+
+## Download modals
+
+The SD boot v2 download opens a modal built from the shared installation
+components: numbered steps, a file list and `PowerComboKeys` from the body's
+boot data.
+
+Before each SD boot or firmware-update button combination, switch the camera
+OFF, then remove and reinsert the battery. Show the hand-drawn battery-cycle
+SVG beside this instruction.
+
+Download the SD card files, copy them to a FAT32 SD card and power on with the
+`sd` combination. Hold the buttons only while turning the power switch on;
+once the switch is in the ON position, release them.
+
+Disclaimer, in bold above each download button:
+
+> _No custom firmware is completely safe_. FujiMod is tested in our emulator
+> and spot-checked on real camera hardware before each release, and we believe
+> SD card dual boot is very low risk. We still do not guarantee this software
+> for any purpose expressed or implied.
+
+Followed by: "[Recovery tools](/recovery/) are available in the very unlikely
+event this bricks your camera."
+
+### SD boot v1 and installable variants
+
+The shared installation component also defines these flows. The homepage
+opens the SD boot v2 variant.
+
+- **FujiMod SD boot v1:** 1. Download the SD card files, with the disclaimer
+  below and a blue button. 2. Copy them to a FAT32 SD card (`ffsys.bin`,
+  `ffboot.bin`). 3. Boot from the SD card with the `sd` combination only.
+  Hold the buttons only while turning the power switch on; once the switch is
+  in the ON position, release them.
+- **FujiMod installable:** 1. Download the files, orange button. 2. Copy all files including the update DAT. 3. Try it from the SD card first
+  (`sd` combination) and shoot normally until satisfied. 4. Install it: turn
+  the camera OFF, remove and reinsert the battery, then power on holding the
+  `firmware_update` combination. Release the buttons once the switch is in the
+  ON position. 5. Optional: SET-UP → DEVTOOLS → BUILD OVERLAY → OFF.
 
 ## SD card download
 

@@ -54,7 +54,8 @@ intervening. A timeout never frees or reuses a pending camera buffer.
 The scanner wakes the existing report worker only for pending file requests.
 That adapter services the common entry independently of the UI task and refuses
 service/JIG mode. No stock callback-table redirection, console command or camera
-mode change is needed. After restart of the same build, reopen the report screen or
+mode change is needed. The QR flow can hand the connected camera to Dev Tools.
+After restart of the same build, reopen the report screen or
 enable USB DEBUGGING to retrieve an earlier saved report.
 
 Deletion consent and read verification live in the report client. The general
