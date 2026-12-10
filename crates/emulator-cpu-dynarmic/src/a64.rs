@@ -520,6 +520,10 @@ pub struct Core {
     barrier: Cell<Option<(unsafe fn(*mut c_void), *mut c_void)>>,
     turn: RefCell<Option<RunTurn>>,
     local_sgi_instructions: Cell<u64>,
+    /// Function entries to keep registers for in the next guest profile.
+    profile_watch: RefCell<Vec<u64>>,
+    profile_samples: RefCell<Vec<GuestEntrySample>>,
+    profiling: Cell<bool>,
 }
 
 impl Core {
@@ -620,6 +624,9 @@ impl Core {
             barrier: Cell::new(None),
             turn: RefCell::default(),
             local_sgi_instructions: Cell::new(0),
+            profile_watch: RefCell::default(),
+            profile_samples: RefCell::default(),
+            profiling: Cell::new(false),
         };
         core.pins.set_exit_signal(core.state.run_exit.clone())?;
         core.state
@@ -937,6 +944,81 @@ fn scalar(register: Register) -> Result<(u32, usize), String> {
 }
 
 impl Cpu for Core {
+    fn start_guest_profile(&self) -> Result<(), String> {
+        if !unsafe { ffi::dynarmic_a64_profile_supported() } {
+            return Ok(());
+        }
+        let watch = self.profile_watch.borrow();
+        self.profile_samples.borrow_mut().clear();
+        unsafe { ffi::dynarmic_a64_profile_start(self.state.jit(), watch.as_ptr(), watch.len()) };
+        self.profiling.set(true);
+        Ok(())
+    }
+    fn guest_profile_phase(&self, phase: GuestProfilePhase) -> Result<(), String> {
+        if self.profiling.get() {
+            let phase = u32::from(phase == GuestProfilePhase::Key);
+            unsafe { ffi::dynarmic_a64_profile_phase(self.state.jit(), phase) };
+        }
+        Ok(())
+    }
+    fn watch_guest_entries(&self, addresses: &[u64]) -> Result<(), String> {
+        *self.profile_watch.borrow_mut() = addresses.to_vec();
+        Ok(())
+    }
+    fn take_guest_entry_samples(&self) -> Result<Vec<GuestEntrySample>, String> {
+        Ok(std::mem::take(&mut *self.profile_samples.borrow_mut()))
+    }
+    fn finish_guest_profile(&self) -> Result<Option<Vec<GuestBlockCount>>, String> {
+        if !self.profiling.replace(false) {
+            return Ok(None);
+        }
+        let jit = self.state.jit();
+        let mut blocks = Vec::new();
+        let mut watches = Vec::new();
+        unsafe {
+            blocks.resize(
+                ffi::dynarmic_a64_profile_block_count(jit),
+                ffi::ProfileBlock::default(),
+            );
+            let n = ffi::dynarmic_a64_profile_blocks(jit, blocks.as_mut_ptr(), blocks.len());
+            blocks.truncate(n);
+            let watch_count = self.profile_watch.borrow().len();
+            watches.resize(
+                watch_count,
+                ffi::ProfileWatch {
+                    address: 0,
+                    entries: 0,
+                    registers: [[0; 8]; ffi::PROFILE_SAMPLES],
+                },
+            );
+            let n = ffi::dynarmic_a64_profile_watches(jit, watches.as_mut_ptr(), watches.len());
+            watches.truncate(n);
+            ffi::dynarmic_a64_profile_stop(jit);
+        }
+        let mut samples = self.profile_samples.borrow_mut();
+        for watch in &watches {
+            let kept = watch.entries.min(ffi::PROFILE_SAMPLES as u64) as usize;
+            samples.extend(
+                watch.registers[..kept]
+                    .iter()
+                    .map(|registers| GuestEntrySample {
+                        address: watch.address,
+                        registers: *registers,
+                    }),
+            );
+        }
+        Ok(Some(
+            blocks
+                .into_iter()
+                .map(|block| GuestBlockCount {
+                    address: block.address,
+                    entries: block.entries,
+                    idle_instructions: block.idle_instructions,
+                    key_instructions: block.key_instructions,
+                })
+                .collect(),
+        ))
+    }
     fn identity(&self) -> Identity {
         self.identity
     }
@@ -2499,6 +2581,32 @@ mod tests {
         assert_eq!(core.instruction_progress(), Some(131_075));
         assert_eq!(read(&core, Register::X(0)), 87_384);
         assert_eq!(read(&core, Register::Pc), 0x408);
+    }
+
+    #[test]
+    fn a_guest_profile_counts_block_entries_and_keeps_watched_registers() {
+        if !unsafe { ffi::dynarmic_a64_profile_supported() } {
+            return;
+        }
+        let core = mapped_el1();
+        // Two ADDs and a backward branch: a three-instruction block entered once per pass.
+        code(&core, 0x20_0400, &[0x11000400, 0x11000400, 0x17fffffe]);
+        core.watch_guest_entries(&[0x400]).unwrap();
+        core.start_guest_profile().unwrap();
+        assert!(matches!(run(&core, 0x400, 3_000), Exit::Stopped));
+        core.guest_profile_phase(GuestProfilePhase::Key).unwrap();
+        assert!(matches!(run(&core, 0x400, 300), Exit::Stopped));
+        let blocks = core.finish_guest_profile().unwrap().unwrap();
+        let block = blocks.iter().find(|b| b.address == 0x400).unwrap();
+        assert_eq!(block.entries, 1_100);
+        assert_eq!(block.idle_instructions, 3_000);
+        assert_eq!(block.key_instructions, 300);
+        let samples = core.take_guest_entry_samples().unwrap();
+        assert_eq!(samples.len(), 64);
+        assert_eq!(samples[0].address, 0x400);
+        assert_eq!(samples[0].registers[0], 0);
+        assert_eq!(samples[3].registers[0], 6);
+        assert!(core.finish_guest_profile().unwrap().is_none());
     }
 
     #[test]

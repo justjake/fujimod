@@ -61,6 +61,29 @@ void dynarmic_a64_stop_for_poll(DynarmicA64* instance);
 void dynarmic_a64_clear_cache(DynarmicA64* instance);
 void dynarmic_a64_invalidate(DynarmicA64* instance, uint64_t address, size_t length);
 
+enum { DYNARMIC_A64_PROFILE_SAMPLES = 64 };
+typedef struct {
+    uint64_t address;
+    uint64_t entries;
+    uint64_t idle_instructions;
+    uint64_t key_instructions;
+} DynarmicA64ProfileBlock;
+typedef struct {
+    uint64_t address;
+    uint64_t entries;
+    uint64_t registers[DYNARMIC_A64_PROFILE_SAMPLES][8];
+} DynarmicA64ProfileWatch;
+
+// Block entry counting exists only where the translated code is x86-64.
+bool dynarmic_a64_profile_supported(void);
+// Clears the profile, watches the listed entry addresses and drops translations.
+void dynarmic_a64_profile_start(DynarmicA64* instance, const uint64_t* watched, size_t count);
+void dynarmic_a64_profile_phase(DynarmicA64* instance, uint32_t phase);
+void dynarmic_a64_profile_stop(DynarmicA64* instance);
+size_t dynarmic_a64_profile_block_count(const DynarmicA64* instance);
+size_t dynarmic_a64_profile_blocks(const DynarmicA64* instance, DynarmicA64ProfileBlock* out, size_t capacity);
+size_t dynarmic_a64_profile_watches(const DynarmicA64* instance, DynarmicA64ProfileWatch* out, size_t capacity);
+
 // General registers 0-30, then SP, PC, PSTATE, FPCR and FPSR.
 uint64_t dynarmic_a64_get_reg(const DynarmicA64* instance, uint32_t register_index);
 bool dynarmic_a64_set_reg(DynarmicA64* instance, uint32_t register_index, uint64_t value);
