@@ -19,9 +19,9 @@ PR CI tests a pull request into `main` on request:
 | A push to a ready pull request                         | Starts nothing; the new commit waits for `ci:run`                          |
 
 Each run tests the pull request merged into the current `main`, so a branch
-behind `main` needs no rebase to be tested as it would land. GitHub refreshes its
-merge (`refs/pull/N/merge`) only when asked, so PR CI's first job asks and waits
-for a merge onto `main`'s head; a pull request with conflicts fails there. The result is the
+behind `main` is tested as it would land. The first job checks for conflicts
+by merging the pull request head with the fetched `main` head. Each check
+job repeats the merge with those two commits. The result is the
 `CI required` commit status on the pull request's head:
 pending while untested or running, then passed or failed, linked to the run.
 There is no per-author run limit: runs use GitHub's hosted runners, which cost
@@ -108,20 +108,6 @@ library holding X70 1.10 and X100T 1.11.
 - The Rust test build job restores the library from a cache keyed on the
   catalog records of CI's firmwares, fetches on a miss and saves it. Each test
   shard restores it and sets `FUJIMOD_FIRMWARE_LIBRARY`.
-
-## Planned structure
-
-This is the agreed design for what comes next; each part replaces the
-description above as it lands.
-
-- **Build once, fan out.** One build job produces the heavy outputs, the
-  WebAssembly emulator, the JavaScript bindings and the Python native extension,
-  and the test jobs download them instead of compiling their own. Rust compiles
-  go through a compiler cache, and each output restores only on the exact key of
-  the inputs it reads.
-- **The nightly web deploy ships the newest `main` commit that passed CI,**
-  reusing its outputs, instead of running the checks itself. A broken check
-  fails the pull request that broke it rather than blocking deploys.
 
 ## Language policy
 

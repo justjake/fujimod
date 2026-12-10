@@ -1,12 +1,8 @@
 # Dev Tools: getting a camera ready for development
 
-Agreed with the owner on 2026-10-25. This records the design; implementation
-follows it. It replaces the Enter Debug Mode wizard: Dev Tools itself is the
-path, a short list of tools done in order. There is no separate wizard. The
-camera operations (service-mode check, reset guard, flash backup, state dump,
-debug-mode save and rollback) live in a Rust workflow crate beside
-`fujimod-usb`, shared by every caller. Python tools that Dev Tools needs move
-to Rust.
+Dev Tools presents a short list of tools to use in order. The camera operations
+(service-mode check, reset guard, flash backup, state dump, debug-mode save
+and rollback) live in [the Rust workflow crate](../../../../crates/workflows/README.md).
 
 ## Start screen
 
@@ -30,8 +26,8 @@ numbered list. Each item shows its state (to do, running, done, skipped):
 1. **Back up flash.** Copies the camera's whole internal flash through the
    firmware's own reader. It reads and never erases or programs. A small
    **Skip** link sits beside it.
-2. **Dump camera state.** RAM, the boot ROM and any other device state that is
-   safe to read, as one bundle.
+2. **Dump memory.** Adds one binary file per readable catalog region to the Files
+   pane, including RAM and the boot ROM where available.
 3. **Enable debug mode.** Locked until step 1 is done or skipped. Persists the
    debug setting and reads it back.
 4. **Restart and reconnect.** Remove the battery, reinsert it, switch on
@@ -45,10 +41,9 @@ later visits.
 
 A user who does not want debug mode stops after step 2.
 
-Every step offers its download as soon as it finishes, so a later failure does
-not lose earlier results. Bytes stay binary; each download carries a manifest
-of identity, addresses, sizes and hashes. Results never leave the browser
-unless the user downloads or shares them.
+Files appear in the Files pane as they become available. **Download all**
+packages them with a manifest. Results stay in the browser until the user
+downloads or contributes them.
 
 Each step forms its command from the camera's firmware facts in the catalog and
 verifies the reply. A step whose facts the firmware lacks (no flash reader, no
@@ -58,11 +53,10 @@ says which fact is missing.
 ## Flash and camera state
 
 "Flash" names the internal storage on every body, whatever the part: serial
-NAND, serial NOR or raw NAND. The flash backup replaces the configuration dump
-on the path; the stored configuration is part of flash. Dump configuration
-stays available as an ordinary tool.
+NAND, serial NOR or raw NAND. The stored configuration is part of flash. Dump
+configuration is also available as an ordinary tool.
 
-The camera state dump replaces the RAM dump. It covers DRAM, the boot ROM and
+The memory dump covers DRAM, the boot ROM and
 the other readable device state the catalog lists for the body. The boot ROM is
 the same across a processor family, so a dump whose hash matches a known boot
 ROM is labeled as already known. A boot ROM that reads as all zero or all
@@ -84,5 +78,4 @@ them.
 
 ## Disable debug mode
 
-Restores the stored debug setting to 0. The rollback has not been validated on
-hardware.
+Restores the stored debug setting to 0.

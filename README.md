@@ -4,15 +4,12 @@ This repo contains open source tooling that can help developers access camera
 internals and work on mods. We’re gathering on the
 [FujiHack.org Discord](https://discord.gg/UZXDktvAZP) to collaborate.
 
-The FujiMod firmware modification itself is not yet open source, but we’re
-working on it!
-
 If you want to help by testing FujiMod firmware on your camera,
 [head to fujimod.com](https://fujimod.com/). Due to copyright, we can’t distribute
 ready-made builds of FujiMod since it’s based on the official firmware. Use the
-search box on the site to find the download link from Fujifilm for your camera.
-Then open it on fujimod.com, which builds the mod for your camera in your
-browser. The firmware file stays on your computer and is never uploaded.
+homepage to build a FujiMod SD card in your browser. For the X70, **Launch
+Fujimod** downloads the official firmware and runs it with FujiMod in the
+emulator. The firmware file stays on your computer and is never uploaded.
 
 Camera tools, emulation and firmware mods. The browser application lives in
 [apps/web](apps/web/README.md), including its body definitions, patch
@@ -39,8 +36,8 @@ media; a maintainer deploys new runtimes by hand
 
 The root Cargo workspace contains reusable implementation crates under `crates/`.
 The `fujimod` facade exposes components through optional features; enable `usb`
-for `fujimod::usb`. The [mod installation crate](crates/mod-install/README.md)
-provides checked uploads and borrowed callback batches. The [USB crate](crates/usb/README.md) provides the initial
+for `fujimod::usb`. The [workflow crate](crates/workflows/README.md), exposed through
+`fujimod::workflows`, provides checked uploads and camera workflows. The [USB crate](crates/usb/README.md) provides the initial
 asynchronous service/debug protocol implementation.
 The [catalog crates](crates/catalog/README.md) load caller-selected firmware
 data: the reference catalog through `fujimod::catalog`, and the service
