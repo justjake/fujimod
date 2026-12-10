@@ -1406,6 +1406,51 @@ mod tests {
     }
 
     #[test]
+    fn command6_zero_settle_is_atomic_and_restorable() {
+        let mut cfg = command6_inputs();
+        cfg.base_parameters.as_mut().unwrap().command6_delays = Some(
+            [Command6Delays {
+                request_ticks: 64,
+                settle_ticks: 0,
+            }; 3],
+        );
+        let mut model = ConfigurationRequests::new(cfg.clone()).unwrap();
+        let mut resumed = ConfigurationRequests::new(cfg).unwrap();
+        let mut clock = Clock::default();
+        for base in COMMAND6_BASES {
+            stage_pair(&mut model, &mut clock, base);
+            write(&mut model, &mut clock, base + 0x80, 4, 6).unwrap();
+        }
+        assert_eq!(clock.events, [(64, 1), (64, 3), (64, 5)]);
+        let saved = model.save();
+        resumed.restore(&saved).unwrap();
+        let mut impossible = saved.clone();
+        impossible["base_state"]["pending"][BaseParameters::index(COMMAND6_BASES[0]).unwrap()]["phase"] =
+            json!("Settling");
+        assert!(resumed.restore(&impossible).is_err());
+        assert_eq!(resumed.save(), saved);
+        write(&mut model, &mut clock, COMMAND6_BASES[0] + 0x80, 4, 6).unwrap();
+        assert_eq!(model.save(), saved);
+        clock.now = 64;
+        for (i, base) in COMMAND6_BASES.into_iter().enumerate() {
+            let token = 1 + i as u64 * 2;
+            model.event(&mut Cx::new(&mut clock, 0, 0, 0), token);
+            resumed.event(&mut Cx::new(&mut clock, 0, 0, 0), token);
+            assert_eq!(model.save(), resumed.save());
+            assert_eq!(read(&mut model, &mut clock, base + 0x80, 4).unwrap(), 0);
+            assert_eq!(read(&mut model, &mut clock, base + 0xf0, 4).unwrap(), 0);
+            assert_eq!(
+                model.save()["base_state"]["pending"][BaseParameters::index(base).unwrap()],
+                json!(null)
+            );
+            resumed.restore(&model.save()).unwrap();
+        }
+        assert_eq!(model.next_deadline(clock.now), None);
+        write(&mut model, &mut clock, COMMAND6_BASES[0] + 0x80, 4, 6).unwrap();
+        assert_eq!(clock.events.last(), Some(&(128, 7)));
+    }
+
+    #[test]
     fn command6_requires_declared_delays_an_exact_group_and_both_word_writes() {
         let base = COMMAND6_BASES[0];
         let mut clock = Clock::default();
@@ -1433,7 +1478,11 @@ mod tests {
                     } else {
                         delay.settle_ticks = bad;
                     }
-                    assert!(ConfigurationRequests::new(cfg).is_err());
+                    if request || bad != 0 {
+                        assert!(ConfigurationRequests::new(cfg).is_err());
+                    } else {
+                        assert!(ConfigurationRequests::new(cfg).is_ok());
+                    }
                 }
             }
         }
