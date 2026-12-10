@@ -72,6 +72,11 @@ impl Boot for CatalogBoot {
             if inputs.second_card_image.is_some() || !inputs.second_card_files.is_empty() {
                 return Err("a card in SD slot 2 requires an XP5 run configuration".into());
             }
+            if inputs.card_max_file_bytes.is_some() {
+                return Err(
+                    "a card file size bound requires an XP5 or EXR II run configuration".into(),
+                );
+            }
             let startup = boot::application::Startup {
                 update: inputs.update.into(),
                 plan: inputs.application_plan,
@@ -112,6 +117,9 @@ impl Boot for CatalogBoot {
             {
                 return Err("EXR II startup settings do not apply to XP5".into());
             }
+            let max_file_bytes = inputs
+                .card_max_file_bytes
+                .unwrap_or(boot::media::DEFAULT_MAX_FILE_BYTES);
             let mut camera = boot::open_xp5(
                 resolved,
                 boot::xp5::Startup {
@@ -130,6 +138,7 @@ impl Boot for CatalogBoot {
                             boot::media::CardInsert {
                                 image,
                                 files: card_files(files),
+                                max_file_bytes,
                                 ..Default::default()
                             },
                         )
@@ -223,6 +232,9 @@ impl Boot for CatalogBoot {
             &mut session,
             inputs.card_image.as_deref(),
             &card_files(inputs.card_files),
+            inputs
+                .card_max_file_bytes
+                .unwrap_or(boot::media::DEFAULT_MAX_FILE_BYTES),
         )?;
         Ok(Opened::Graph(Box::new(session)))
     }

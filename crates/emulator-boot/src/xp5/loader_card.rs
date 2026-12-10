@@ -87,7 +87,12 @@ impl LoaderCard {
         if !card.present {
             return Ok(None);
         }
-        let mut loaded = match Self::load(slot, card.image.as_deref(), &card.files)? {
+        let mut loaded = match Self::load(
+            slot,
+            card.image.as_deref(),
+            &card.files,
+            card.max_file_bytes,
+        )? {
             Some(loaded) => loaded,
             None => Self {
                 slot,
@@ -106,11 +111,12 @@ impl LoaderCard {
         slot: u64,
         image: Option<&Path>,
         files: &[(String, crate::media::CardFile)],
+        max_file_bytes: u64,
     ) -> Result<Option<Self>, String> {
         if image.is_none() && files.is_empty() {
             return Ok(None);
         }
-        let files = crate::media::read_files(files)?;
+        let files = crate::media::read_files(files, max_file_bytes)?;
         let Some(path) = image else {
             // Slot 1 keeps the bare names it always had; the other slot's assets carry its base
             // so that both cards can hold a file of the same name.
@@ -183,6 +189,9 @@ impl LoaderCard {
                 .collect();
             slot.format.max_dirty_sectors =
                 slot.format.max_dirty_sectors.max(FILE_CARD_DIRTY_SECTORS);
+            // As for a ROM start's card: the host's bound admitted these files.
+            let file_bytes: usize = self.assets.values().map(Vec::len).sum();
+            slot.format.max_preload_bytes = slot.format.max_preload_bytes.max(file_bytes);
         }
         let host = state
             .device
@@ -282,7 +291,11 @@ label = "NO NAME"
 
     #[test]
     fn no_card_leaves_the_manifest_unchanged() {
-        assert!(LoaderCard::load(SLOT, None, &[]).unwrap().is_none());
+        assert!(
+            LoaderCard::load(SLOT, None, &[], crate::media::DEFAULT_MAX_FILE_BYTES)
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]
@@ -291,9 +304,14 @@ label = "NO NAME"
         std::fs::create_dir_all(&directory).unwrap();
         let file = directory.join("note.txt");
         std::fs::write(&file, b"hello").unwrap();
-        let card = LoaderCard::load(SLOT, None, &[("NOTE.TXT".into(), file.clone().into())])
-            .unwrap()
-            .unwrap();
+        let card = LoaderCard::load(
+            SLOT,
+            None,
+            &[("NOTE.TXT".into(), file.clone().into())],
+            crate::media::DEFAULT_MAX_FILE_BYTES,
+        )
+        .unwrap()
+        .unwrap();
         assert!(card.write_back.is_none());
         let mut state = state();
         let before = serde_json::to_vec(&state).unwrap();
@@ -330,8 +348,12 @@ label = "NO NAME"
         let file = directory.join("note.txt");
         std::fs::write(&file, b"second").unwrap();
         let files = [("NOTE.TXT".to_string(), file.into())];
-        let first = LoaderCard::load(SLOT, None, &files).unwrap().unwrap();
-        let second = LoaderCard::load(SLOT_2, None, &files).unwrap().unwrap();
+        let first = LoaderCard::load(SLOT, None, &files, crate::media::DEFAULT_MAX_FILE_BYTES)
+            .unwrap()
+            .unwrap();
+        let second = LoaderCard::load(SLOT_2, None, &files, crate::media::DEFAULT_MAX_FILE_BYTES)
+            .unwrap()
+            .unwrap();
         // Both cards may hold a file of the same name: the assets do not collide.
         assert_eq!(first.assets.keys().collect::<Vec<_>>(), ["NOTE.TXT"]);
         assert_eq!(

@@ -8,6 +8,7 @@ fn merge_preserves_valid_preallocation_and_releases_it_on_replacement() {
         sectors_per_cluster: 1,
         label: "MERGE".into(),
         read_only_files: Vec::new(),
+        max_preload_bytes: fujimod_emulator_storage::fat::MAX_PRELOAD_BYTES,
     };
     let mut card = format(&options, &[("A.BIN".into(), vec![37; 1536])]).unwrap();
     let boot = card.sector(2048).unwrap();
@@ -51,4 +52,15 @@ fn merge_preserves_valid_preallocation_and_releases_it_on_replacement() {
             0
         );
     }
+}
+
+#[test]
+fn preload_bound_is_the_one_the_format_options_name() {
+    use fujimod_emulator_storage::fat;
+    let files = [("/A.BIN".to_string(), vec![0x5au8; 4096])];
+    assert!(fat::normalize_paths_within(&files, 4095).is_err());
+    assert_eq!(
+        fat::normalize_paths_within(&files, 4096).unwrap(),
+        fat::normalize_paths(&files).unwrap()
+    );
 }

@@ -16,6 +16,9 @@ pub struct Inputs {
     /// The card in SD slot 2 of an XP5 loader start: a raw image, or files for a volume.
     pub second_card_image: Option<PathBuf>,
     pub second_card_files: Vec<(String, PathBuf)>,
+    /// The most bytes the files of one card may hold in total; the emulator's default when
+    /// absent.
+    pub card_max_file_bytes: Option<u64>,
     pub scene: Option<PathBuf>,
     pub engine: Option<String>,
     pub cpu_backend: Option<String>,

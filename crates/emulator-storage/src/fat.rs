@@ -14,8 +14,15 @@ use std::collections::{BTreeMap, BTreeSet};
 /// (82,569,728 bytes, 7872x5196 sensor data plus the embedded JPEG).
 pub const MAX_BYTES: usize = 96 * 1024 * 1024;
 /// Complete startup cards include both boot images and an official update.
-/// Host file reads retain their separate per-request bound.
+/// Host file reads retain their separate per-request bound. This is the
+/// bound of a format whose options name no other (`Options::max_preload_bytes`).
 pub const MAX_PRELOAD_BYTES: usize = 512 * 1024 * 1024;
+fn default_preload_bytes() -> usize {
+    MAX_PRELOAD_BYTES
+}
+fn is_default_preload_bytes(bytes: &usize) -> bool {
+    *bytes == MAX_PRELOAD_BYTES
+}
 pub const MAX_ENTRIES: usize = 4096;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -27,6 +34,14 @@ pub struct Options {
     pub label: String,
     #[serde(default)]
     pub read_only_files: Vec<String>,
+    /// The most bytes the preloaded files may hold in total. The medium
+    /// stores only nonzero sectors, which `max_dirty_sectors` bounds, so a
+    /// host that admits a larger, mostly empty file raises this one.
+    #[serde(
+        default = "default_preload_bytes",
+        skip_serializing_if = "is_default_preload_bytes"
+    )]
+    pub max_preload_bytes: usize,
 }
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -447,6 +462,13 @@ fn add(folder: &mut Folder, record: &[u8; 32]) -> Result<(), String> {
 }
 /// Validate path conflicts and input bounds before allocating a medium.
 pub fn normalize_paths<T: AsRef<[u8]>>(files: &[(String, T)]) -> Result<Vec<String>, String> {
+    normalize_paths_within(files, MAX_PRELOAD_BYTES)
+}
+/// `normalize_paths` with the caller's bound on the files' total bytes.
+pub fn normalize_paths_within<T: AsRef<[u8]>>(
+    files: &[(String, T)],
+    max_preload_bytes: usize,
+) -> Result<Vec<String>, String> {
     let mut paths = BTreeSet::new();
     let mut directories = BTreeSet::new();
     let mut normalized = Vec::new();
@@ -458,7 +480,7 @@ pub fn normalize_paths<T: AsRef<[u8]>>(files: &[(String, T)]) -> Result<Vec<Stri
         bytes = bytes
             .checked_add(payload.as_ref().len())
             .ok_or("Preload size overflows")?;
-        if bytes > MAX_PRELOAD_BYTES
+        if bytes > max_preload_bytes
             || paths.len() >= MAX_ENTRIES
             || paths.contains(&path)
             || directories.contains(&path)
@@ -503,7 +525,7 @@ pub fn format<T: AsRef<[u8]>>(options: &Options, files: &[(String, T)]) -> Resul
     if clusters < 65525 {
         return err("Geometry is not FAT32");
     }
-    let normalized = normalize_paths(files)?;
+    let normalized = normalize_paths_within(files, options.max_preload_bytes)?;
     let mut reserved = BTreeMap::<String, BTreeSet<[u8; 11]>>::new();
     for path in &normalized {
         let mut parent = String::new();
@@ -698,6 +720,7 @@ mod tests {
             sectors_per_cluster: 64,
             label: "CAMERA".into(),
             read_only_files: Vec::new(),
+            max_preload_bytes: MAX_PRELOAD_BYTES,
         }
     }
     #[test]
@@ -830,6 +853,7 @@ mod input_tests {
             sectors_per_cluster: 64,
             label: "TEST".into(),
             read_only_files: vec!["/KODACH~1.JSO".into()],
+            max_preload_bytes: MAX_PRELOAD_BYTES,
         };
         let card = format(&options, &[("KODACH~1.JSO".into(), b"recipe".to_vec())]).unwrap();
         let reader = Reader::new(&card).unwrap();

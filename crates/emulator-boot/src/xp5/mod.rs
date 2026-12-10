@@ -145,7 +145,7 @@ pub(super) fn open_startup(
         }
     }
     let card_files = if matches!(start, RunStart::Rom | RunStart::SdCard) {
-        crate::media::read_files(&first_card.files)?
+        crate::media::read_files(&first_card.files, first_card.max_file_bytes)?
     } else {
         Vec::new()
     };

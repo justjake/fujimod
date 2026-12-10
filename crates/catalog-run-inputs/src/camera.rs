@@ -234,6 +234,13 @@ pub struct StorageCard {
     /// The modeled SD host's initialization fault.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub initialization_fault: Option<CardInitializationFault>,
+    /// The most bytes the card's files may hold in total. Omitted, 256 MiB.
+    /// The RAM image file of an X-Processor 5 startup card can be about
+    /// 1 GiB. For X-Processor 5 bodies only: refused for EXR II and for
+    /// application-profile bodies (X-Processor 4, X-Processor Pro).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(range(min = 1)))]
+    pub max_file_bytes: Option<u64>,
 }
 
 /// How the modeled SD host fails a card's initialization.
@@ -263,6 +270,7 @@ impl Default for StorageCard {
             layout: None,
             transfer_ticks: None,
             initialization_fault: None,
+            max_file_bytes: None,
         }
     }
 }

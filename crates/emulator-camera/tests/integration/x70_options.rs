@@ -170,6 +170,32 @@ fn sd_card_transfer_ticks_replace_the_catalog_value() {
 }
 
 #[test]
+fn a_card_file_bytes_bound_is_positive_and_for_x_processor_5_only() {
+    let Some(library) = library() else {
+        eprintln!("skipped: set FUJIMOD_FIRMWARE_LIBRARY");
+        return;
+    };
+    for (bound, reason) in [(0, "bound must be positive"), (4096, "X-Processor 5 only")] {
+        let mut request = request(Boot::Stock);
+        request
+            .cards
+            .sd_card
+            .get_or_insert_with(Default::default)
+            .max_file_bytes = Some(bound);
+        let error = match open_unbooted(&library, request) {
+            Err(error) => error,
+            Ok(_) => panic!("a card file bytes bound of {bound} opened"),
+        };
+        assert_eq!(error.stage, Stage::BootRom);
+        assert!(
+            error.detail.contains(reason),
+            "unexpected refusal: {}",
+            error.detail
+        );
+    }
+}
+
+#[test]
 fn transfer_ticks_must_be_positive() {
     let Some(library) = library() else {
         eprintln!("skipped: set FUJIMOD_FIRMWARE_LIBRARY");

@@ -905,7 +905,9 @@ pub fn open(resolved: &ResolvedConfiguration, startup: Startup) -> Result<Starte
     // The first boot and any cold restart use the same immutable images.
     let images: BootImages = images.into();
     let mut files = document.card_files;
-    for (name, bytes) in crate::media::read_files(&startup.card_files)? {
+    for (name, bytes) in
+        crate::media::read_files(&startup.card_files, crate::media::DEFAULT_MAX_FILE_BYTES)?
+    {
         if files.insert(name.clone(), bytes).is_some() {
             return Err(format!("SD card file {name} supplied twice"));
         }

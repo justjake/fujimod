@@ -76,6 +76,7 @@ class emulator:
             card_files: Sequence[tuple[str, str | PathLike[str]]] = ...,
             second_card_image: str | PathLike[str] | None = None,
             second_card_files: Sequence[tuple[str, str | PathLike[str]]] = ...,
+            card_max_file_bytes: int | None = None,
             scene: str | PathLike[str] | None = None,
             nand: str | PathLike[str] | None = None,
             settings: str | PathLike[str] | None = None,
