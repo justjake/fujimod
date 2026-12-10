@@ -430,6 +430,11 @@
     "idle_status_blocks": [
       "input"
     ],
+    "frame_end_stop_blocks": [
+      "movdc0",
+      "movdc1",
+      "movdc2"
+    ],
     "serial_attachments": [
       {
         "part_id": "power-controller",
@@ -873,7 +878,7 @@
     "unidentified-serial-device",
     "lsm6ds",
     "xf18-55-lens",
-    "x-trans-5-hr-image-sensor"
+    "x-trans-5-hr-image-sensor-xe5"
   ],
   "wiring": [
     {

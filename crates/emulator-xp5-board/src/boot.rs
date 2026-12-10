@@ -3509,8 +3509,11 @@ mod image_sensor_tests {
         for firmware in ["xt5-431", "xh2-530", "xe5-112", "x100vi-131"] {
             let options = sensor(&ResolvedConfiguration::bundled(firmware).unwrap()).unwrap();
             assert_eq!(options.get("read_gate"), Some(&gate(0x59, 4)), "{firmware}");
-            // The X-H2's part has no standby gate (x-trans-5-hr-image-sensor-xh2).
-            let standby = (!firmware.starts_with("xh2")).then(|| gate(0, 1));
+            // The X-H2 and X-E5 parts have no standby gate (x-trans-5-hr-image-sensor-xh2 and
+            // x-trans-5-hr-image-sensor-xe5): both write register 0 bit 0 in the EVF mode and
+            // keep expecting frames.
+            let gated = !firmware.starts_with("xh2") && !firmware.starts_with("xe5");
+            let standby = gated.then(|| gate(0, 1));
             assert_eq!(options.get("standby_gate"), standby.as_ref(), "{firmware}");
             assert_eq!(
                 (
@@ -3549,6 +3552,32 @@ mod image_sensor_tests {
             ),
             (Some(17), Some(24), Some(72_000_000))
         );
+    }
+
+    #[test]
+    fn only_declared_bodies_stop_movdc_at_the_frame_end() {
+        // `frame_end_stop_blocks` of the body: the X-H2 and X-E5 declare movdc0..2.
+        for (firmware, stops) in [
+            ("xh2-530", true),
+            ("xe5-112", true),
+            ("xt5-431", false),
+            ("x100vi-131", false),
+            ("xh2s-730", false),
+            ("xm5-130", false),
+            ("xs20-330", false),
+        ] {
+            let resolved = ResolvedConfiguration::bundled(firmware).unwrap();
+            let windows = device_windows(&resolved, &super::catalog_dram(&resolved)).unwrap();
+            let movdc: Vec<_> = windows.iter().filter(|w| w.kind == "movdc").collect();
+            assert_eq!(movdc.len(), 3, "{firmware}");
+            for window in movdc {
+                assert_eq!(
+                    window.options.get("stop_at_frame_end"),
+                    stops.then_some(&toml::Value::Boolean(true)),
+                    "{firmware}"
+                );
+            }
+        }
     }
 
     #[test]
