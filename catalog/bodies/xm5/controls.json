@@ -1019,6 +1019,13 @@
       "basis": "The firmware caches ADC channel 3 at 0x227b440 + 2 * channel (the refresh loop at 0x1517940 stores one 12-bit sample per channel, and an emulator run shows channel 0 holding the run's battery sample) and reads it as a 12-bit value. No released level is established here: it is the run's ADC sample for this channel.",
       "rungs": [
         {
+          "control_id": "movie_recording_button",
+          "band_low": 2618,
+          "band_high": 3066,
+          "sample": 2842,
+          "basis": "X-M5 1.30 scanner row 44 (physical 0xb1, event 98) callback 0x1516c3c compares the cached ADC 3 sample (0x227b446) with factory tags 0x389f (2618) and 0x389d (3066); the shared band 0x3897..0x3895 (2326..2617) holds it together with AE-L (physical 0x5a, tags 0x389b..0x3899, 3067..3750). The sample is the band's middle."
+        },
+        {
           "control_id": "ael_afl_button",
           "band_low": 3067,
           "band_high": 3750,

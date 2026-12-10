@@ -1379,7 +1379,14 @@ fn extension_ids(
 ) {
     match body {
         "xm5" => (
-            &[(Key::Quick, "quick_menu_button", "Q (quick menu) button")],
+            &[
+                (Key::Quick, "quick_menu_button", "Q (quick menu) button"),
+                (
+                    Key::FrontPush,
+                    "front_command_dial.push",
+                    "Front command dial press",
+                ),
+            ],
             &[("mode", "mode_dial"), ("film", "film_simulation_dial")],
         ),
         "xs20" => (
