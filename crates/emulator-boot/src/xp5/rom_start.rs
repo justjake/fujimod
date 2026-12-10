@@ -22,8 +22,29 @@ pub(crate) const CARD_FILE_NAME: &str = "marble_init.bin";
 /// The RAM image the post-DDR loader reads from the card (`loader.c`, exact short name
 /// `FFBOOT  BIN`). With `marble_init.bin` it makes the startup card.
 pub(crate) const STARTUP_FILE_NAME: &str = "ffboot.bin";
-/// The card-name allowlist: exactly these two names, any case, in the root.
+/// The only names the card root may hold: exactly these two, any case.
 const CARD_FILE_NAMES: [&str; 2] = [CARD_FILE_NAME, STARTUP_FILE_NAME];
+
+/// Whether `name` is a data file a startup card may carry next to its two boot files: a file
+/// below at least one directory, none of whose path components looks like an update or a boot
+/// file. Each component is checked on its own, in any case, so neither a directory nor a file
+/// may be named `FPUPDATE*`, `FFBOOT*`, `MARBLE_INIT*` or `*.DAT` at any depth. The card root
+/// itself stays closed to everything but the two boot files.
+fn card_data_file(name: &str) -> bool {
+    let components: Vec<&str> = name.split('/').collect();
+    components.len() >= 2
+        && components.iter().all(|component| {
+            let lower = component.to_ascii_lowercase();
+            !component.is_empty()
+                && component
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
+                && !component.starts_with('.')
+                && !component.ends_with('.')
+                && !super::card_image::forbidden(component)
+                && !lower.starts_with("marble_init")
+        })
+}
 
 /// AArch64 reset state of a core in the ROM: EL3h, D/A/I/F masked.
 pub(crate) const ROM_PSTATE: u64 = 0x3cd;
@@ -297,17 +318,22 @@ impl RomStart {
     ) -> Result<Self, String> {
         let mut files: Vec<(String, Vec<u8>)> = Vec::new();
         for (name, bytes) in card_files {
-            // The card carries the boot files only: exactly `marble_init.bin` (the ROM's stage
-            // file) and `ffboot.bin` (the loader's RAM image), any case, in the root. Every other
-            // name, with or without a directory, is refused, so this start cannot carry the
-            // update (`FPUPDATE.DAT`, `*.DAT`) and cannot be used to prepare an installable card.
+            // The card root carries the boot files only: exactly `marble_init.bin` (the ROM's
+            // stage file) and `ffboot.bin` (the loader's RAM image), any case. Every other root
+            // name is refused, and so is any name that looks like an update or a boot file at
+            // any depth, so this start cannot carry the update (`FPUPDATE.DAT`, `*.DAT`) and
+            // cannot be used to prepare an installable card. A plain data file below a directory
+            // (`card_data_file`) rides along: the started firmware finds it on the card it
+            // started from, as it would on a camera.
             if !CARD_FILE_NAMES
                 .iter()
                 .any(|allowed| name.eq_ignore_ascii_case(allowed))
+                && !card_data_file(&name)
             {
                 return Err(format!(
                     "card file {name:?} refused: this emulator start carries startup-card files only \
-                     (marble_init.bin, ffboot.bin)"
+                     (marble_init.bin, ffboot.bin in the root; data files below a directory, \
+                     never FPUPDATE*, FFBOOT*, MARBLE_INIT* or *.DAT)"
                 ));
             }
             if files
@@ -626,6 +652,68 @@ mod tests {
                 .expect(name);
             assert!(error.contains("startup-card files only"), "{name}: {error}");
         }
+    }
+
+    #[test]
+    fn data_files_below_a_directory_ride_along_with_the_boot_files() {
+        let file = b"abcd".to_vec();
+        let card = |extra: &str| {
+            start(
+                true,
+                vec![
+                    ("marble_init.bin".to_string(), file.clone()),
+                    ("ffboot.bin".to_string(), file.clone()),
+                    (extra.to_string(), file.clone()),
+                ],
+            )
+        };
+        for name in ["DATA/SET.BIN", "data/a/b.txt", "DCIM/100_FUJI/DSCF0001.JPG"] {
+            let start = card(name).unwrap();
+            assert_eq!(start.card_files.len(), 3, "{name}");
+            assert!(start.assets().contains_key(name), "{name}");
+        }
+        // The root stays closed, and an update or boot file name is refused at any depth, as a
+        // file or as a directory, in any case.
+        for name in [
+            "SET.BIN",
+            "data.bin",
+            "DATA/FPUPDATE.DAT",
+            "DATA/fpupdate.bin",
+            "DATA/FWUP0001.DAT",
+            "DATA/x.dat",
+            "DATA/FFBOOT.BIN",
+            "DATA/ffboot2.bin",
+            "DATA/MARBLE_INIT.BIN",
+            "DATA/marble_init.bak",
+            "FPUPDATE/SET.BIN",
+            "ffboot.bin/SET.BIN",
+            "UPDATE.DAT/SET.BIN",
+            "DATA/A/B/FPUPDATE.DAT",
+            "DATA//SET.BIN",
+            "/DATA/SET.BIN",
+            "DATA/SET.BIN/",
+            "DATA/../SET.BIN",
+            "DATA/./SET.BIN",
+            "DATA/.SET",
+            "DATA/SET.",
+            "DATA\\SET.BIN",
+            "DATA/SET.BIN\\FPUPDATE.DAT",
+            "DATA/SET BIN",
+            "A:/DATA/SET.BIN",
+        ] {
+            let error = card(name).err().expect(name);
+            assert!(error.contains("startup-card files only"), "{name}: {error}");
+        }
+        let error = start(
+            true,
+            vec![
+                ("DATA/SET.BIN".to_string(), file.clone()),
+                ("data/set.bin".to_string(), file.clone()),
+            ],
+        )
+        .err()
+        .unwrap();
+        assert!(error.contains("given twice"), "{error}");
     }
 
     #[test]
