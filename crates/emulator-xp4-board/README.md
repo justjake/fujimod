@@ -11,8 +11,10 @@ snapshots expose accepted events and peer outcomes without advancing execution.
 
 Optional devices are explicit constructor inputs. Initial GIC registers are
 validated against the modeled interface; immutable NOR prefixes retain a
-read/execute-only canonical allocation; byte I2C controllers require declared
-peers and timing. Duplicate physical window ownership refuses before mappings
+read/execute-only canonical allocation. A connected byte I2C controller takes
+a declared peer and timing. The catalog can declare register storage for a
+channel without a bus through `storage_without_bus`. Duplicate physical
+window ownership refuses before mappings
 are installed. Multiple devices with the same name retain separate diagnostic
 keys instead of overwriting one another.
 

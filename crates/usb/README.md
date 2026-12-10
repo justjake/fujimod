@@ -13,7 +13,7 @@ stock SDK supports create/truncate. Paths are restricted to the SD0 `A:` drive.
 Python sessions expose `card_list`, `card_read`, `card_write` and `card_delete`.
 Pass a capability JSON document from `fujimod.catalog.card_profiles()`;
 `card_read` additionally requires an explicit maximum byte count.
-This first implementation provides nusb discovery and explicit interface
+The library provides nusb discovery and explicit interface
 selection, C0/C2/C4 session lifecycle, D0/D1 command exchanges, information
 selectors, configuration commands, debug events and console polling, log reads,
 diagnostic queries, capabilities metadata, E0/E1/E8 data transfers and composed memory and diagnostic-data range operations.
@@ -294,7 +294,7 @@ further requests or implicit close. No polling, retry or cleanup is added.
 Run the read-only catalog inspector with an explicit identity:
 
 ```sh
-cargo run -p fujimod-usb --example service_catalog -- definition.json firmware-id SHA256
+cargo run -p fujimod-usb-app80 --example service_catalog -- definition.json firmware-id SHA256
 ```
 
 It prints metadata and performs no USB discovery. The native

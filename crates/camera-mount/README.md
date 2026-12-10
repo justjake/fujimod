@@ -26,7 +26,7 @@ There is no `debug/` wrapper. Memory reads are live, not a snapshot. The adapter
 requests that FSKit inhibit kernel offloaded I/O; applications should use
 `pread` or seek/read and handle I/O errors. A regular address-indexed file is
 the POSIX interface here: no privileged character-device driver is needed.
-The current adapter does not provide a custom `mmap` interface.
+The adapter exposes the address space through file reads.
 Reads may be any length; the adapter splits them into bounded device exchanges
 at the memory and card request limits, so callers do not need to cap `read(2)`.
 
@@ -38,9 +38,7 @@ checking the pinned archive hash and the application signatures. macOS requires
 enabling `fskitbridge` once under System Settings → General → Login Items &
 Extensions → File System Extensions.
 The command checks embedded provisioning-profile expiration before opening USB.
-The pinned 0.1.0 host has a profile valid through October 25, 2043 and uses the
-same wire protocol as the Rust crate. The 0.2.0 host archive has an expired
-profile and cannot launch; rebooting does not repair that profile.
+The pinned 0.1.0 host uses the same wire protocol as the Rust crate.
 Building requires Rust, `protoc`, Clang with ARM support, and LLD
 (`brew install protobuf lld` with Xcode's Clang). `CLANG` and `LD_LLD` select
 build tools.
@@ -96,7 +94,7 @@ completion fences the camera session: the mount drops the FSKit volume and
 exits nonzero so it behaves like a removed card, and a later mount must wait
 for a USB restart to clear the fence.
 
-SD paths currently use 8.3 names and fewer than 48 bytes including drive and
+SD paths use 8.3 names and fewer than 48 bytes including drive and
 separators; regular files are limited to 4 GiB minus one byte. Existing
 directories can be traversed. Directory creation/removal,
 rename, extended attributes, links, ownership and permission changes are not

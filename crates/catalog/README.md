@@ -37,8 +37,8 @@ crate, so a consumer rebuilds only when the documents it reads change:
 The facade exposes `fujimod-catalog` as `fujimod::catalog`,
 `fujimod-catalog-configuration` as `fujimod::catalog_configuration` and
 `fujimod-catalog-resolution` as `fujimod::catalog_resolution`; enabling
-`app80` exposes `fujimod-catalog-service` as `fujimod::catalog_service`,
-`workflows` exposes `fujimod-catalog-workflows` as `fujimod::catalog_workflows`, and
+`catalog-service` exposes `fujimod-catalog-service` as `fujimod::catalog_service`,
+`catalog-workflows` exposes `fujimod-catalog-workflows` as `fujimod::catalog_workflows`, and
 both expose `fujimod-catalog-firmware-identity` as
 `fujimod::catalog_firmware_identity`. Definitions stay in
 JSON rather than becoming another set of Rust constants. Callers supply the
@@ -46,7 +46,7 @@ selected identity and SHA-256 when loading a definition. Matching those values
 qualifies the data; identifying a connected camera and checking execution
 eligibility remain responsibilities of its workflow.
 
-The first schema is `fujimod_catalog_service::Definition` for App80. It contains firmware
+`fujimod_catalog_service::Definition` describes an App80 service. It contains firmware
 identity, an explicit ff80 mailbox location/limit, and the ordered service table.
 Each entry preserves its command byte, label, callback-kind word, handler and
 parameter-table addresses, mode availability and table-declared transition.
