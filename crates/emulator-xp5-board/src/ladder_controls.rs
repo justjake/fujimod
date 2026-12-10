@@ -718,10 +718,14 @@ count, bit 3 sign, emitting CMD_RIGHT (physical 0x6b) and CMD_LEFT (0x6a)."
         },
         rest_phase: 3,
         edge_period_ms: 2,
-        edges_per_step: 1,
+        // One detent is the full cycle from rest back to rest. The firmware posts one key per
+        // cycle, on reaching phase 0: single edges posted a key only every fourth step and
+        // left the dial resting off phase 3.
+        edges_per_step: 4,
         basis:
             "Sampler 0x152835c: phase = level(0.9) << 1 | level(0.10), idle 3; transition table \
-0x1e04150 steps 3, 2, 0, 1, 3 for CMD2_R (physical 0x51) and 3, 1, 0, 2, 3 for CMD2_L (0x50)."
+0x1e04150. On a strict boot the cycle 3, 2, 0, 1, 3 reached the key handler once, as physical \
+0x50 on reaching phase 0, and 3, 1, 0, 2, 3 once as 0x51 (0x1528c30 -> 0x1526c90)."
                 .into(),
     });
     options.gpio_keys = vec![
@@ -2230,6 +2234,23 @@ mod tests {
                 .1
                 .contains(&("focus", "focus_mode_selector"))
         );
+    }
+
+    #[test]
+    fn xe5_front_dial_detent_is_one_full_encoder_cycle() {
+        let options = ladders(&ResolvedConfiguration::bundled("xe5-112").unwrap())
+            .unwrap()
+            .unwrap();
+        let front = options.front_dial.as_ref().expect("front encoder");
+        assert_eq!(
+            front.outputs,
+            ladders::QuadratureOutputs::Gpio {
+                pins: [Pin { port: 0, pin: 9 }, Pin { port: 0, pin: 10 }]
+            }
+        );
+        // The firmware posts one key per cycle 3, 2, 0, 1, 3, so a detent that is fewer
+        // edges would post nothing or leave the dial off its rest phase.
+        assert_eq!((front.rest_phase, front.edges_per_step), (3, 4));
     }
 
     #[test]

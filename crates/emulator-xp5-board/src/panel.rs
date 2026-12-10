@@ -1447,7 +1447,7 @@ mod tests {
             dials,
             [
                 ("rear_command_dial", "spi", 1),
-                ("front_command_dial", "front-dial", 1)
+                ("front_command_dial", "front-dial", 4)
             ]
         );
     }
