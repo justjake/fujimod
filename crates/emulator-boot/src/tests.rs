@@ -1630,5 +1630,9 @@ fn exr2_construction_takes_declared_movie_readout_timings() {
     );
     for bank in ["image_output_0", "image_output_1"] {
         assert_eq!(model(&timed, bank)["options"]["clock"]["ticks"], 100_000);
+        assert_eq!(
+            model(&timed, bank)["options"]["still_clock"]["ticks"],
+            400_000
+        );
     }
 }

@@ -21,6 +21,7 @@ fn pair() -> ([OutputChannel; 2], ImageFrames, OutputChannels) {
             Options {
                 stop_ticks: 2,
                 clock: dma::Clock::Fixed { ticks: 5 },
+                still_clock: None,
                 geometry: GeometryPolicy::RefuseIncomplete,
                 diagnostic_reads: false,
             },

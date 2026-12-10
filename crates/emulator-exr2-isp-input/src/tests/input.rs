@@ -1606,6 +1606,7 @@ fn raw_readback_fixture() -> (
             fujimod_emulator_imaging::exr2_isp::options::output::Options {
                 stop_ticks: 2,
                 clock: fujimod_emulator_imaging::exr2_isp::dma::Clock::Fixed { ticks: 5 },
+                still_clock: None,
                 geometry: fujimod_emulator_imaging::exr2_isp::options::output::GeometryPolicy::RefuseIncomplete,
                 diagnostic_reads: false,
             },
@@ -1782,6 +1783,7 @@ fn raw_readback_only_uses_armed_output_banks_and_their_irq_routes() {
                 fujimod_emulator_imaging::exr2_isp::options::output::Options {
                     stop_ticks: 2,
                     clock: dma::Clock::Fixed { ticks: 5 },
+                    still_clock: None,
                     geometry: fujimod_emulator_imaging::exr2_isp::options::output::GeometryPolicy::RefuseIncomplete,
                     diagnostic_reads: false,
                 },

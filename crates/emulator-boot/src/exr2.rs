@@ -183,6 +183,10 @@ pub(super) fn assemble(
             .iter_mut()
             .filter(|node| node["model"]["kind"] == "output-channel")
         {
+            // The declared ticks time continuous live-view frames. A still's
+            // one-shot readout keeps the body's latency, which stock waits for
+            // before it programs the still pipeline.
+            node["model"]["options"]["still_clock"] = node["model"]["options"]["clock"].clone();
             node["model"]["options"]["clock"] = json!({"kind": "fixed", "ticks": ticks});
         }
     }

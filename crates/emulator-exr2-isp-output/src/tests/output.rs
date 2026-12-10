@@ -8,6 +8,13 @@ use fujimod_emulator_imaging::analysis::ImageLayout;
 use fujimod_emulator_imaging::scene::{FrameEdge, ImageFrames};
 use fujimod_emulator_imaging::scene::{StatisticsFrames, StatisticsSpan};
 fn output(base: u64, irq: u32) -> (OutputChannel, ImageFrames, IrqRoutes) {
+    output_with_still_clock(base, irq, None)
+}
+fn output_with_still_clock(
+    base: u64,
+    irq: u32,
+    still_clock: Option<fujimod_emulator_imaging::exr2_isp::dma::Clock>,
+) -> (OutputChannel, ImageFrames, IrqRoutes) {
     let frames = ImageFrames::new(ImageLayout {
         width: 8,
         height: 2,
@@ -19,6 +26,7 @@ fn output(base: u64, irq: u32) -> (OutputChannel, ImageFrames, IrqRoutes) {
         fujimod_emulator_imaging::exr2_isp::options::output::Options {
             stop_ticks: 2,
             clock: fujimod_emulator_imaging::exr2_isp::dma::Clock::Fixed { ticks: 5 },
+            still_clock,
             geometry: fujimod_emulator_imaging::exr2_isp::options::output::GeometryPolicy::RefuseIncomplete,
             diagnostic_reads: true,
         },
@@ -135,6 +143,53 @@ fn start_without_continuous_arm_outputs_one_frame_and_completes() {
     }
 }
 #[test]
+fn single_frame_readout_uses_the_still_clock() {
+    // A run may declare a fast clock for continuous live-view frames while the
+    // body keeps its slower one-shot readout. Stock arms a still with +0xd8
+    // and waits for that bank's completion before it programs the still
+    // pipeline, so the still frame must keep the body's latency.
+    let base = 0xfff12000;
+    let (mut d, frames, _) = output_with_still_clock(
+        base,
+        0x2c,
+        Some(fujimod_emulator_imaging::exr2_isp::dma::Clock::Fixed { ticks: 12 }),
+    );
+    let mut m = Memory::default();
+    for (o, v) in [
+        (4, 0x10007),
+        (0xb0, 0x10007),
+        (0xb4, 7),
+        (0xc0, 0x4000),
+        (0xc4, 8),
+        (0xd8, 1),
+        (0, 0x10001),
+    ] {
+        write(&mut d, &mut m, base + o, v);
+    }
+    frames
+        .publish(FrameEdge { index: 1, tick: 10 }, &[7; 32])
+        .unwrap();
+    advance(&mut d, &mut m, 10);
+    assert_eq!(d.next_deadline(10), Some(22));
+    advance(&mut d, &mut m, 21);
+    assert!(m.effects.is_empty());
+    advance(&mut d, &mut m, 22);
+    assert_eq!(m.effects, [Effect::Dma(0x4000, 32), Effect::Irq(0, 0x2c)]);
+    // The bank stays armed for continuous output; its next frame takes the
+    // declared live-view clock instead.
+    write(&mut d, &mut m, base + 0xd4, 1);
+    m.effects.clear();
+    frames
+        .publish(FrameEdge { index: 2, tick: 30 }, &[9; 32])
+        .unwrap();
+    advance(&mut d, &mut m, 30);
+    assert_eq!(d.next_deadline(30), Some(35));
+    advance(&mut d, &mut m, 34);
+    assert!(m.effects.is_empty());
+    advance(&mut d, &mut m, 35);
+    assert_eq!(m.effects, [Effect::Dma(0x4000, 32), Effect::Irq(0, 0x2c)]);
+}
+#[test]
 fn output_stop_masked_irq_completion_and_refusals() {
     let base = 0xfff12000;
     let (mut d, frames, routes) = output(base, 0x2c);
@@ -175,6 +230,7 @@ fn output_banks_refuse_physical_alias_overlap() {
             fujimod_emulator_imaging::exr2_isp::options::output::Options {
                 stop_ticks: 2,
                 clock: fujimod_emulator_imaging::exr2_isp::dma::Clock::Fixed { ticks: 5 },
+                still_clock: None,
                 geometry: fujimod_emulator_imaging::exr2_isp::options::output::GeometryPolicy::RefuseIncomplete,
                 diagnostic_reads: false,
             },
@@ -220,6 +276,7 @@ fn paired_output_writes_both_payloads_before_either_irq_and_waits_for_both_acks(
             fujimod_emulator_imaging::exr2_isp::options::output::Options {
                 stop_ticks: 2,
                 clock: fujimod_emulator_imaging::exr2_isp::dma::Clock::Fixed { ticks: 5 },
+                still_clock: None,
                 geometry: fujimod_emulator_imaging::exr2_isp::options::output::GeometryPolicy::RefuseIncomplete,
                 diagnostic_reads: false,
             },
@@ -294,6 +351,7 @@ fn unequal_output_rasters_wait_for_later_dma_before_publishing_both_irqs() {
                 clock: fujimod_emulator_imaging::exr2_isp::dma::Clock::Throughput {
                     bytes_per_tick: 16,
                 },
+                still_clock: None,
                 geometry: fujimod_emulator_imaging::exr2_isp::options::output::GeometryPolicy::RefuseIncomplete,
                 diagnostic_reads: false,
             },
