@@ -1,0 +1,12 @@
+{
+  "$schema": "https://fujimod.com/schemas/soc-block.schema.json",
+  "schema": 1,
+  "id": "register-storage-fff59000",
+  "base": 4294283264,
+  "size": 2304,
+  "kind": "address-window",
+  "device": {
+    "model": "register_storage",
+    "basis": "Register words with no modeled behavior: XP4 frontend upload window below 0xfff5a000; accessed as aligned 32-bit stores during GFX100S 2.13 startup."
+  }
+}
