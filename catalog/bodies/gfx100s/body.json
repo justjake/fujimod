@@ -45,6 +45,423 @@
         }
       ],
       "dram_basis": "Installed DRAM capacity is unknown; this profile makes no body-level capacity claim."
+    },
+    "reset_inputs": {
+      "adc_input": {
+        "basis": "Twelve simulated GFX100S startup samples from the modeled Program comparison. Physical levels are unknown.",
+        "samples": [
+          2048,
+          2048,
+          2048,
+          4095,
+          2048,
+          3200,
+          4095,
+          2048,
+          2048,
+          4095,
+          2048,
+          2048
+        ]
+      },
+      "gpio_input": {
+        "basis": "Initial simulated GFX100S port levels and pad readback mask from the modeled Program comparison.",
+        "levels": [
+          26627,
+          0,
+          8192,
+          0,
+          0,
+          0,
+          2,
+          608,
+          0,
+          96,
+          272,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "pad_readback": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          272,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "kernel_unit": "kernel",
+      "loader_handoff": {
+        "address": 66668,
+        "basis": "Modeled GFX100S Program loader handoff words and section table.",
+        "fill": 0,
+        "size": 1492,
+        "words": [
+          {
+            "name": "Observed word at +0x000",
+            "offset": 0,
+            "value": 26627
+          },
+          {
+            "name": "Observed word at +0x008",
+            "offset": 8,
+            "value": 8192
+          },
+          {
+            "name": "Observed word at +0x018",
+            "offset": 24,
+            "value": 2
+          },
+          {
+            "name": "Observed word at +0x01c",
+            "offset": 28,
+            "value": 608
+          },
+          {
+            "name": "Observed word at +0x024",
+            "offset": 36,
+            "value": 96
+          },
+          {
+            "name": "Observed word at +0x028",
+            "offset": 40,
+            "value": 272
+          },
+          {
+            "name": "Observed word at +0x040",
+            "offset": 64,
+            "value": 16777216
+          },
+          {
+            "name": "Observed word at +0x044",
+            "offset": 68,
+            "value": 76
+          },
+          {
+            "name": "Observed word at +0x048",
+            "offset": 72,
+            "value": 285212672
+          },
+          {
+            "name": "Observed word at +0x04c",
+            "offset": 76,
+            "value": 77689
+          },
+          {
+            "name": "Observed word at +0x050",
+            "offset": 80,
+            "value": 16777728
+          },
+          {
+            "name": "Observed word at +0x054",
+            "offset": 84,
+            "value": 77816
+          },
+          {
+            "name": "Observed word at +0x058",
+            "offset": 88,
+            "value": 285213184
+          },
+          {
+            "name": "Observed word at +0x05c",
+            "offset": 92,
+            "value": 586473
+          },
+          {
+            "name": "Observed word at +0x060",
+            "offset": 96,
+            "value": 1398031684
+          },
+          {
+            "name": "Observed word at +0x0c0",
+            "offset": 192,
+            "value": 16777984
+          },
+          {
+            "name": "Observed word at +0x0c4",
+            "offset": 196,
+            "value": 74631
+          },
+          {
+            "name": "Observed word at +0x0c8",
+            "offset": 200,
+            "value": 16778240
+          },
+          {
+            "name": "Observed word at +0x0cc",
+            "offset": 204,
+            "value": 550798
+          },
+          {
+            "name": "Observed word at +0x0d0",
+            "offset": 208,
+            "value": 285213696
+          },
+          {
+            "name": "Observed word at +0x0d4",
+            "offset": 212,
+            "value": 551670
+          },
+          {
+            "name": "Observed word at +0x0d8",
+            "offset": 216,
+            "value": 285213440
+          },
+          {
+            "name": "Observed word at +0x0dc",
+            "offset": 220,
+            "value": 551758
+          },
+          {
+            "name": "Observed word at +0x0e0",
+            "offset": 224,
+            "value": 1398031684
+          },
+          {
+            "name": "Observed word at +0x140",
+            "offset": 320,
+            "value": 16
+          },
+          {
+            "name": "Observed word at +0x144",
+            "offset": 324,
+            "value": 1
+          },
+          {
+            "name": "Observed word at +0x14c",
+            "offset": 332,
+            "value": 950665246
+          },
+          {
+            "name": "Observed word at +0x188",
+            "offset": 392,
+            "value": 2048
+          },
+          {
+            "name": "Observed word at +0x18c",
+            "offset": 396,
+            "value": 2048
+          },
+          {
+            "name": "Observed word at +0x190",
+            "offset": 400,
+            "value": 2048
+          },
+          {
+            "name": "Observed word at +0x194",
+            "offset": 404,
+            "value": 4095
+          },
+          {
+            "name": "Observed word at +0x198",
+            "offset": 408,
+            "value": 2048
+          },
+          {
+            "name": "Observed word at +0x19c",
+            "offset": 412,
+            "value": 3200
+          },
+          {
+            "name": "Observed word at +0x1a0",
+            "offset": 416,
+            "value": 4095
+          },
+          {
+            "name": "Observed word at +0x1a4",
+            "offset": 420,
+            "value": 2048
+          },
+          {
+            "name": "Observed word at +0x1a8",
+            "offset": 424,
+            "value": 2048
+          },
+          {
+            "name": "Observed word at +0x1ac",
+            "offset": 428,
+            "value": 4095
+          },
+          {
+            "name": "Observed word at +0x1c4",
+            "offset": 452,
+            "value": 98304
+          },
+          {
+            "name": "Observed word at +0x5c0",
+            "offset": 1472,
+            "value": 1
+          },
+          {
+            "name": "Observed word at +0x5c4",
+            "offset": 1476,
+            "value": 62
+          },
+          {
+            "name": "Observed word at +0x5cc",
+            "offset": 1484,
+            "value": 261
+          },
+          {
+            "name": "Observed word at +0x5d0",
+            "offset": 1488,
+            "value": 32
+          }
+        ],
+        "section_table": true
+      },
+      "processed_frame_input": {
+        "basis": "Modeled black processed frame from the Program comparison.",
+        "frame_period_ticks": 1000000,
+        "luma": 16
+      },
+      "sensor_input": {
+        "basis": "Modeled sensor timing, single-read descriptor, and flat-gray statistics scene from the Program comparison.",
+        "frame_active_ticks": 450000,
+        "frame_period_ticks": 900000,
+        "single_read_descriptor": true,
+        "statistics_scene": {
+          "black_level": 1024,
+          "luma": 2048,
+          "name": "flat gray",
+          "samples_per_cell": 1024,
+          "signal_shift": 2
+        }
+      },
+      "serial_flash": {
+        "basis": "Modeled SPI NOR flash using the registered firmware image and observed erase/program geometry.",
+        "contents": "registered-update",
+        "geometry": {
+          "basis": "Erase/program geometry and virtual timing from the GFX100S Program comparison.",
+          "erase_bytes": 131072,
+          "erase_ticks": 4096,
+          "page_bytes": 256,
+          "page_ticks": 512
+        },
+        "jedec_id": 32
+      },
+      "xp4_dotlcd": {
+        "basis": "Modeled top-plate sub-monitor dot-LCD DMA timing and transfer size.",
+        "transfer_bytes": 19488,
+        "delay_ticks": 64
+      },
+      "gpio_interrupts": {
+        "basis": "Declared ready-pad wiring from the modeled GFX100S Program comparison. Physical edge source and timing are unmeasured.",
+        "routes": [
+          {
+            "port": 0,
+            "pin": 4,
+            "line": 171,
+            "active_high": false
+          },
+          {
+            "port": 0,
+            "pin": 4,
+            "line": 155,
+            "active_high": true
+          }
+        ]
+      },
+      "spi_inputs": {
+        "1": {
+          "basis": "Modeled GFX100S power and RTC checksum-serial controller on SPI1.",
+          "level": "low",
+          "power_checksum_registers": {
+            "basis": "Startup register values, retained words, and RTC commit group from the GFX100S Program comparison.",
+            "chip_select": {
+              "active_high": true,
+              "pin": 5,
+              "port": 12
+            },
+            "disable_writes": [],
+            "inputs": {
+              "0": 32768,
+              "14": 1,
+              "16": 16,
+              "2": 0,
+              "3": 700,
+              "31": 0,
+              "32": 0,
+              "33": 30,
+              "34": 14506,
+              "37": 0,
+              "38": 0,
+              "47": 0,
+              "48": 0,
+              "49": 0,
+              "50": 2982
+            },
+            "retained_registers": [
+              17,
+              18,
+              2,
+              31,
+              32,
+              33,
+              34
+            ],
+            "rtc": {
+              "commit_value": 514,
+              "control": 39,
+              "initial_control": 0,
+              "initial_seconds": 0,
+              "read_high": 36,
+              "read_low": 35,
+              "retained_valid_mask": 1,
+              "stage_high": 30,
+              "stage_low": 29,
+              "strobe": {
+                "clear_from_ticks": 110000,
+                "mask": 512,
+                "set_through_ticks": 1000
+              },
+              "ticks_per_second": 1000000,
+              "valid_mask": 2,
+              "retained_commit_group": [
+                31,
+                32,
+                33,
+                34
+              ],
+              "stage_readback": true,
+              "idempotent_retained_commit": true
+            }
+          }
+        },
+        "2": {
+          "basis": "Placeholder fixed-low MISO level on SPI2 when the external stabilizer companion is detached.",
+          "level": "low"
+        },
+        "3": {
+          "basis": "Unmodeled SPI3 external peer.",
+          "unknown_peer": true
+        },
+        "4": {
+          "basis": "Idle modeled SPI4 MISO input.",
+          "level": "low"
+        },
+        "5": {
+          "basis": "Idle modeled SPI5 MISO input.",
+          "level": "low"
+        }
+      },
+      "temperature_input": {
+        "basis": "Nominal simulated ambient temperature for GFX100S startup.",
+        "millicelsius": 25000
+      }
     }
   },
   "storage_slots": [
@@ -112,5 +529,8 @@
         ]
       }
     }
+  ],
+  "parts": [
+    "gfx100s-modeled-sensor"
   ]
 }

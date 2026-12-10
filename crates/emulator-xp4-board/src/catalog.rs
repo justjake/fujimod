@@ -1960,4 +1960,34 @@ mod tests {
         invalid.retained_commit_group = Some(vec![31, 32, 33, 99]);
         assert!(make(invalid).is_err());
     }
+
+    #[test]
+    fn gfx100s_reset_inputs_compile_into_valid_xp4_definition() {
+        let resolved = ResolvedConfiguration::bundled("gfx100s-213-cpu-entry").unwrap();
+        let catalog = Catalog::new(&resolved).unwrap();
+        let mut definition = catalog.processor_fields().unwrap();
+        definition.extend(catalog.body_fields().unwrap());
+        definition.remove("boot_sram");
+        definition.insert("discovery".into(), json!(false));
+        if let Some(scene) = definition
+            .get_mut("imaging")
+            .and_then(|imaging| imaging.pointer_mut("/3/5"))
+            && !scene.is_string()
+            && !scene.is_null()
+        {
+            *scene = json!(scene.to_string());
+        }
+        let parsed: crate::Definition =
+            serde_json::from_value(Value::Object(definition)).expect("definition parses");
+        assert_eq!(parsed.ram_size, 2_147_483_648);
+        assert!(parsed.sensor_single_read_descriptor);
+        assert_eq!(parsed.gpio_pad_readback.unwrap()[10], 272);
+        assert_eq!(parsed.xp4_dotlcd.unwrap().transfer_bytes, 19488);
+        assert_eq!(parsed.unknown_spi_inputs, vec![0xfff3_5000]);
+        let (_, _, _, _, _, _, _, rtc, _) = parsed.checksum_power_spi.unwrap();
+        assert_eq!(
+            rtc.unwrap().retained_commit_group.unwrap(),
+            vec![31, 32, 33, 34]
+        );
+    }
 }
