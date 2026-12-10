@@ -2,7 +2,7 @@
 
 An MCP server for experimenting on emulated cameras. Cameras stay running
 between tool calls, so an agent boots once, checkpoints, and runs many
-experiments from that point. Design and status: [../MCP.md](../MCP.md).
+experiments from that point. Server structure: [../MCP.md](../MCP.md).
 
 ```sh
 cargo build --release -p fujimod-mcp
@@ -27,8 +27,8 @@ install a software Vulkan driver (Mesa's lavapipe).
 
 ## Camera module
 
-`camera_open` takes a camera `name` and `camera`, the camera description every
-front door takes: a catalog `body`, optionally its `firmware`, and a boot. The
+`camera_open` takes an optional `name` and `camera`, the shared camera
+description: a catalog `body`, optionally its `firmware`, and a boot. The
 firmware update, boot ROM and reference camera sections come from its source
 record under
 `FUJIMOD_FIRMWARE_LIBRARY`, or the current directory when it is unset. It
@@ -97,12 +97,15 @@ defaults to `exact`.
 | `camera_read_memory`                                                                           | Physical memory as a hex dump or file                                                                                                                      |
 | `camera_profile_start`, `camera_profile_collect`, `camera_profile_show`, `camera_profile_diff` | Instructions executed per basic block, and what changed between two runs                                                                                   |
 
+`camera_show` opens a desktop window and runs that camera live between calls.
+Otherwise the camera waits for the next call.
+
 Every camera runs on its own thread; calls to different cameras proceed in
 parallel. Open cameras with `execution_policy` `exact` when their runs will
 be compared, so a restored checkpoint replays the same way.
 
-Controls connect when first used, once the firmware has loaded its
-configuration: `fujimod-emulator-controls` builds the camera's control
+The server tries to connect controls when opening the camera. If the firmware
+has yet to load its configuration, it tries again when the controls are used: `fujimod-emulator-controls` builds the camera's control
 wiring and input confirmation from the catalog and installs them. A camera
 opened from a checkpoint file adopts the ones saved with it.
 

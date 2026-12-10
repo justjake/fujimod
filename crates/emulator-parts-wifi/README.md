@@ -1,7 +1,7 @@
 # MT5931 SDIO endpoint
 
 `Protocol::Mt5931` extends the bounded ROM-download transport with the MT5931
-HIF command ABI and one optional virtual access point. The board supplies a
+HIF command ABI, with optional access point and phone peers. The board supplies a
 permanent unicast MAC address. The model consumes SDIO register and FIFO
 transactions only. Operations are planned without effects and committed by the
 host at its virtual transfer deadline. The endpoint has no program inspection
@@ -102,7 +102,10 @@ fixed per exchange so a checkpoint resumes the same handshake.
 The data path is bridged to a deterministic IPv4 network, the
 `fujimod-emulator-parts-wifi-network` crate's `virtual_network.rs`: a DHCP
 server, a gateway, two DNS servers, an optional NTP server, and a TCP relay to
-one host loopback port. Packet headers and
+one host loopback port. A configured `access_point.pc` answers PC AUTO SAVE
+discovery and registration at `host`. It has an announced `name`, a `mac`,
+and an optional `bridge` list mapping native loopback `host_port` values to
+`camera_port` values once the camera is known. Packet headers and
 checksums use [smoltcp](https://crates.io/crates/smoltcp) 0.12's wire layer
 (0BSD). The server state is our own and serializes with the device; host TCP
 streams are host resources and are not checkpointed, so a restored connection
