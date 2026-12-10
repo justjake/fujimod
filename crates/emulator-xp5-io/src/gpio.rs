@@ -496,7 +496,7 @@ impl Device for Gpio {
                                 cx.fail(error);
                             }
                         }
-                        None => cx.fail(&format!(
+                        None => cx.fail(format!(
                             "supply off: power latch port {} pin {} released",
                             latch.port, latch.pin
                         )),

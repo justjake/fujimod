@@ -32,9 +32,9 @@ mod dual_architecture_tests;
 mod durable;
 mod ffi;
 mod frozen;
-mod guest_profile;
 #[cfg(test)]
 mod frozen_tests;
+mod guest_profile;
 #[cfg(test)]
 mod hook_tlb_flush_tests;
 pub mod jit;

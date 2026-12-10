@@ -626,7 +626,6 @@ mod tests {
     }
     #[test]
     fn a_declared_wake_alarm_arms_the_rail_from_the_enable_write() {
-        use fujimod_emulator_devices::power_supply::PowerSupply;
         let rail = PowerRail::new();
         let part: Part = toml::from_str(
             "kind = 'power-controller'\nrtc_seconds = 0\nrtc_valid = true\n\
