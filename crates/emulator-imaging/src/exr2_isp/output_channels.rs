@@ -8,6 +8,9 @@ use std::sync::{Arc, Mutex};
 #[derive(Clone)]
 pub struct OutputChannels(pub Arc<Mutex<Channels>>);
 
+/// A completed transfer stays in `transfers` until acknowledged or replaced by
+/// the next frame's; `unacknowledged` holds the completion status the guest
+/// has not yet acknowledged, independent of the next transfer.
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct Channels {
     pub transfers: [Option<FrameTransfer>; 2],
@@ -17,6 +20,7 @@ pub struct Channels {
     pub armed: [bool; 2],
     pub readback_routes: Option<[Option<Irq>; 2]>,
     pub readback_deadline: Option<u64>,
+    pub unacknowledged: [bool; 2],
 }
 
 impl Default for OutputChannels {
@@ -60,9 +64,11 @@ impl OutputChannels {
             armed,
             readback_routes,
             readback_deadline,
+            unacknowledged,
         } = &*channels;
         serde_json::json!({"transfers":transfers,"dma":dma.iter().map(Transfer::fingerprint).collect::<Vec<_>>(),
-            "clock":clock,"irqs":irqs,"armed":armed,"readback_routes":readback_routes,"readback_deadline":readback_deadline})
+            "clock":clock,"irqs":irqs,"armed":armed,"readback_routes":readback_routes,"readback_deadline":readback_deadline,
+            "unacknowledged":unacknowledged})
     }
 }
 

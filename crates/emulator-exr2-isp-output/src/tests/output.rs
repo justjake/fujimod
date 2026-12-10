@@ -57,7 +57,7 @@ fn arm_output(d: &mut OutputChannel, m: &mut Memory, base: u64) {
     }
 }
 #[test]
-fn output_latches_pixels_and_address_before_irq_and_waits_for_ack() {
+fn output_latches_the_next_edge_beside_an_unacknowledged_completion() {
     for (base, irq) in [(0xfff12000, 0x2c), (0xfff13000, 0x2d)] {
         let (mut d, frames, _) = output(base, irq);
         let mut m = Memory::default();
@@ -88,11 +88,27 @@ fn output_latches_pixels_and_address_before_irq_and_waits_for_ack() {
         assert_eq!(&m.bytes[0x4000..0x4020], &[7; 32]);
         assert_eq!(m.effects, [Effect::Dma(0x4000, 32), Effect::Irq(0, irq)]);
         assert_eq!(d.next_deadline(15), None);
+        assert_eq!(d.save()["unacknowledged"], true);
         frames
             .publish(FrameEdge { index: 3, tick: 20 }, &[11; 32])
             .unwrap();
         advance(&mut d, &mut m, 20);
-        assert_eq!(d.next_deadline(20), None);
+        // The completed, unacknowledged transfer does not block edge 3.
+        assert_eq!(d.next_deadline(20), Some(25));
+        assert_eq!(d.save()["source_frame"], 3);
+        // The acknowledgment arrives after the next edge: it clears the
+        // completion status and leaves the new transfer in flight.
+        write(&mut d, &mut m, base + 0xd4, 1);
+        let state = d.save();
+        assert_eq!(state["unacknowledged"], false);
+        assert_eq!(state["completed"], false);
+        assert_eq!(state["span"], serde_json::json!([0x8000, 0x8020]));
+        advance(&mut d, &mut m, 25);
+        assert_eq!(&m.bytes[0x8000..0x8020], &[11; 32]);
+        assert_eq!(
+            m.effects[2..],
+            [Effect::Dma(0x8000, 32), Effect::Irq(0, irq)]
+        );
         write(&mut d, &mut m, base + 0xd4, 1);
         frames
             .publish(FrameEdge { index: 4, tick: 30 }, &[13; 32])
@@ -261,7 +277,7 @@ fn output_banks_refuse_physical_alias_overlap() {
     assert!(m.effects.is_empty());
 }
 #[test]
-fn paired_output_writes_both_payloads_before_either_irq_and_waits_for_both_acks() {
+fn paired_output_publishes_together_and_latches_beside_an_unacknowledged_peer() {
     let frames = ImageFrames::new(ImageLayout {
         width: 8,
         height: 2,
@@ -320,8 +336,23 @@ fn paired_output_writes_both_payloads_before_either_irq_and_waits_for_both_acks(
         .unwrap();
     advance(&mut a, &mut m, 10);
     advance(&mut b, &mut m, 10);
-    assert_eq!(a.next_deadline(10), None);
-    assert_eq!(b.next_deadline(10), None);
+    // Bank 1's completion is still unacknowledged; neither bank waits for it.
+    assert_eq!(a.next_deadline(10), Some(15));
+    assert_eq!(b.next_deadline(10), Some(15));
+    write(&mut b, &mut m, 0xfff130d4, 1);
+    advance(&mut a, &mut m, 15);
+    advance(&mut b, &mut m, 15);
+    assert_eq!(
+        m.effects[4..],
+        [
+            Effect::Dma(0x4000, 32),
+            Effect::Dma(0x8000, 32),
+            Effect::Irq(0, 0x2c),
+            Effect::Irq(0, 0x2d)
+        ]
+    );
+    assert_eq!(&m.bytes[0x8000..0x8020], &[5; 32]);
+    write(&mut a, &mut m, 0xfff120d4, 1);
     write(&mut b, &mut m, 0xfff130d4, 1);
     frames
         .publish(FrameEdge { index: 3, tick: 20 }, &[6; 32])
@@ -329,9 +360,59 @@ fn paired_output_writes_both_payloads_before_either_irq_and_waits_for_both_acks(
     advance(&mut a, &mut m, 20);
     advance(&mut b, &mut m, 20);
     advance(&mut b, &mut m, 25);
-    assert_eq!(m.effects.len(), 8);
+    assert_eq!(m.effects.len(), 12);
     assert_eq!(&m.bytes[0x4000..0x4020], &[6; 32]);
     assert_eq!(&m.bytes[0x8000..0x8020], &[6; 32]);
+}
+#[test]
+fn an_edge_on_the_completion_tick_starts_the_next_frame() {
+    // The bank clock equals the frame period: each completion shares its tick
+    // with the next edge, and the guest acknowledges after that edge.
+    let base = 0xfff12000;
+    let (mut d, frames, _) = output(base, 0x2c);
+    let mut m = Memory::default();
+    arm_output(&mut d, &mut m, base);
+    for index in 1..=16u64 {
+        let tick = 5 * index;
+        frames
+            .publish(FrameEdge { index, tick }, &[index as u8; 32])
+            .unwrap();
+        advance(&mut d, &mut m, tick);
+        assert_eq!(d.save()["source_frame"], index);
+        assert_eq!(d.next_deadline(tick), Some(tick + 5));
+        if index > 1 {
+            assert_eq!(&m.bytes[0x4000..0x4020], &[index as u8 - 1; 32]);
+            assert_eq!(m.effects.last(), Some(&Effect::Irq(0, 0x2c)));
+            write(&mut d, &mut m, base + 0xd4, 1);
+        }
+    }
+    assert_eq!(m.effects.len(), 2 * 15);
+}
+#[test]
+fn a_second_completion_before_the_acknowledgment_stops_as_an_overrun() {
+    let base = 0xfff12000;
+    let (mut d, frames, _) = output(base, 0x2c);
+    let mut m = Memory::default();
+    arm_output(&mut d, &mut m, base);
+    frames
+        .publish(FrameEdge { index: 1, tick: 5 }, &[1; 32])
+        .unwrap();
+    advance(&mut d, &mut m, 5);
+    frames
+        .publish(FrameEdge { index: 2, tick: 10 }, &[2; 32])
+        .unwrap();
+    advance(&mut d, &mut m, 10);
+    let effects = m.effects.len();
+    m.now = 15;
+    let mut cx = Cx::new(&mut m, 0, 0, 0);
+    d.advance(&mut cx);
+    assert!(
+        cx.refusal()
+            .unwrap()
+            .contains("unsupported image-output completion overrun")
+    );
+    assert_eq!(m.effects.len(), effects);
+    assert_eq!(&m.bytes[0x4000..0x4020], &[1; 32]);
 }
 #[test]
 fn unequal_output_rasters_wait_for_later_dma_before_publishing_both_irqs() {
@@ -401,10 +482,10 @@ fn unequal_output_rasters_wait_for_later_dma_before_publishing_both_irqs() {
 #[test]
 fn worker_output_keeps_latched_pixels_cancellation_and_paired_publication() {
     fujimod_emulator_devices::work::configure(2).unwrap();
-    output_latches_pixels_and_address_before_irq_and_waits_for_ack();
+    output_latches_the_next_edge_beside_an_unacknowledged_completion();
     output_stop_masked_irq_completion_and_refusals();
     output_banks_refuse_physical_alias_overlap();
-    paired_output_writes_both_payloads_before_either_irq_and_waits_for_both_acks();
+    paired_output_publishes_together_and_latches_beside_an_unacknowledged_peer();
     unequal_output_rasters_wait_for_later_dma_before_publishing_both_irqs();
     fujimod_emulator_devices::work::configure(0).unwrap();
 }
