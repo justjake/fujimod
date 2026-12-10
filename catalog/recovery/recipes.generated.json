@@ -6861,7 +6861,35 @@
           "new": 3573751839,
           "what": "Keep bit 2 of the power-on reason, which the preloaded selector otherwise clears and the OS power gate requires"
         }
-      ]
+      ],
+      "stock_selector": {
+        "ram_edits": [
+          {
+            "address": 11708,
+            "old": 4181722720,
+            "new": 3533963264,
+            "what": "Decode section 6 to scratch DRAM at 0x20000000 instead of its own address (ldr x0, [x19, #8] becomes mov x0, #0x20000000 in the reset stage's shared decode routine 0x2d50, whose caller 0x28a8 passes section 6), so the copy of section 6 that the card put in RAM stays and runs. With selector 1 the stage loads the section table and section 0 from the installed flash."
+          },
+          {
+            "address": 22456372,
+            "old": 4181722720,
+            "new": 3533963264,
+            "what": "Decode section 7 to scratch DRAM at 0x20000000 instead of its own address (ldr x0, [x19, #8] becomes mov x0, #0x20000000 in the running firmware's section load 0x156a7b8, which core 1 calls from 0x15ad958 about 0.5 s after the hand-off), so the copy of section 7 that the card put in RAM stays and runs. Without it a mod edit in section 7 was overwritten from the installed flash."
+          }
+        ],
+        "cleared": [
+          {
+            "address": 266240,
+            "size": 221472,
+            "what": "Controller payload cache: only the preloaded selector needs it in RAM; with selector 1 the firmware reads the payload from the installed flash."
+          },
+          {
+            "address": 94887936,
+            "size": 15278080,
+            "what": "Overlays: with selector 1 the running firmware decodes them from the installed flash, also when RAM already holds them. On an X-T5 body a card with the overlay bytes here stayed black and the same card with zeros booted."
+          }
+        ]
+      }
     },
     "cold_start": null,
     "file_api": null,
@@ -6876,17 +6904,51 @@
         }
       ]
     },
-    "firmware_update": {
-      "hold": [
-        {
-          "id": "disp_back_button"
-        }
-      ]
+    "firmware_update": null,
+    "updater": {
+      "public_version": [
+        1,
+        49
+      ],
+      "version_getter": {
+        "address": 22454428,
+        "size": 88,
+        "sha256": "f916a8dd7a33de7dd8b35e47b18282280b9c6b74d6b78097a6941ac26fdaff79"
+      },
+      "configuration": {
+        "kind": "reader",
+        "address": 22452088
+      },
+      "getter_arguments": 1,
+      "comparison": {
+        "address": 47860620,
+        "size": 568,
+        "sha256": "5433bb52542ead1fd7bcce37620bbc503f71036c070524f4e25050ec4694dc13"
+      },
+      "target_major": 40440864,
+      "target_minor": 40440868,
+      "current_major": 40440872,
+      "current_minor": 40440876,
+      "version_producer": {
+        "address": 50979948,
+        "size": 160,
+        "sha256": "f667a869609c9ec5b1edc5c1755d961b42a020fa9e3a4cd8994331a9a5bc2d04"
+      },
+      "producer_stop": 50979984,
+      "version_context_pointer": 73177400,
+      "version_context": 40440336,
+      "current_major_setter": {
+        "address": 50983528,
+        "size": 56,
+        "sha256": "4403cbc81e27f22dd1185380768f5a62be34e1126791f4fc03a16b8dbd28eed5"
+      },
+      "current_minor_setter": {
+        "address": 50983584,
+        "size": 56,
+        "sha256": "9a7d996d0163044ceaf2319567093f914fefe69cd75cbb49bb6718f6ff4db042"
+      }
     },
-    "updater": null,
-    "missing": [
-      "version-independent stock updater acceptance"
-    ]
+    "missing": []
   },
   {
     "firmware_id": "x20-103",
@@ -12773,10 +12835,50 @@
         }
       ]
     },
-    "updater": null,
-    "missing": [
-      "version-independent stock updater acceptance"
-    ]
+    "updater": {
+      "public_version": [
+        5,
+        48
+      ],
+      "version_getter": {
+        "address": 21608276,
+        "size": 88,
+        "sha256": "ffacc13afd1a75fccf8457865241dd8241a91645cf60d14d8e41778533015ba5"
+      },
+      "configuration": {
+        "kind": "reader",
+        "address": 21605932
+      },
+      "getter_arguments": 1,
+      "comparison": {
+        "address": 45780664,
+        "size": 568,
+        "sha256": "6e0a82179b7169ee35beaff15aeaf1a38dad8400092dbcfc8aab8e76b69ab4f8"
+      },
+      "target_major": 39145784,
+      "target_minor": 39145788,
+      "current_major": 39145792,
+      "current_minor": 39145796,
+      "version_producer": {
+        "address": 48813404,
+        "size": 164,
+        "sha256": "439becc1a204f1d6b9b1a929e764eff78e2026afe4c836670d9e55239aa830aa"
+      },
+      "producer_stop": 48813440,
+      "version_context_pointer": 65097312,
+      "version_context": 39145256,
+      "current_major_setter": {
+        "address": 48818828,
+        "size": 56,
+        "sha256": "c08955ef1673357e0497a086659bb0c82bcc1e478a16aca3f105ee034446ed67"
+      },
+      "current_minor_setter": {
+        "address": 48818884,
+        "size": 56,
+        "sha256": "ea415e555ce5736cedcde0cefb62c889b6040a7ac6c62eda2bdb77103b27e4a0"
+      }
+    },
+    "missing": []
   },
   {
     "firmware_id": "xh2-533",
@@ -15915,17 +16017,51 @@
         }
       ]
     },
-    "firmware_update": {
-      "hold": [
-        {
-          "id": "disp_back_bluetooth_button"
-        }
-      ]
+    "firmware_update": null,
+    "updater": {
+      "public_version": [
+        1,
+        48
+      ],
+      "version_getter": {
+        "address": 22702764,
+        "size": 88,
+        "sha256": "85dac53fc6cf3f16ffe7e00db5136e9be42528f751b21e7e0767da668374c0e8"
+      },
+      "configuration": {
+        "kind": "reader",
+        "address": 22700368
+      },
+      "getter_arguments": 1,
+      "comparison": {
+        "address": 50079980,
+        "size": 568,
+        "sha256": "6a4b6e65fe429f0a18967ed8377f4292c12c310abbbc5c095aef06622681b49b"
+      },
+      "target_major": 42288920,
+      "target_minor": 42288924,
+      "current_major": 42288928,
+      "current_minor": 42288932,
+      "version_producer": {
+        "address": 53267804,
+        "size": 160,
+        "sha256": "f85b592b3229b2d2ae71aa0528fd0b21b3b16c90765599be03a93da31141454e"
+      },
+      "producer_stop": 53267840,
+      "version_context_pointer": 76178504,
+      "version_context": 42288392,
+      "current_major_setter": {
+        "address": 53273960,
+        "size": 56,
+        "sha256": "12e9df97c037e1d17fd787f941c03be625c2aab10bea3bf1fb0d5d2f73cb6b7a"
+      },
+      "current_minor_setter": {
+        "address": 53274016,
+        "size": 56,
+        "sha256": "3c16890c7754902760db94c2bc8b98af85231df7b35b6b426c8cb6f5cdc08ce5"
+      }
     },
-    "updater": null,
-    "missing": [
-      "version-independent stock updater acceptance"
-    ]
+    "missing": []
   },
   {
     "firmware_id": "xpro1-382",
