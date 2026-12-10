@@ -313,6 +313,40 @@ fn xm5_extension(options: &mut ladders::Options, initial_mode: u16) -> Result<()
             .collect(),
         basis: XM5_FILM.into(),
     });
+    // The command dials are the encoder scanner's (FUN_0151a064, three records at 0x1e25f88,
+    // count 0x1af5840): record 0 samples a Gray pair on GPIO pin words 9 and 10 (port 0, pins 9
+    // and 10, sampler mode 0 of FUN_0151ac30) for physical 0x4f and 0x50 (events 71 and 70,
+    // beside CMD2_PUSH at 69): the front dial, wired as the X-T5's front dial. Record 1 reads
+    // ADC 13 in sixteen bands (100..351 up to 3686..4095, FUN_0151aec0) for physical 0x66 and
+    // 0x67 (events 38 and 39), the layout of the X-S20's ADC wheels: the rear dial.
+    options.front_dial = Some(ladders::QuadratureDial {
+        outputs: ladders::QuadratureOutputs::Gpio {
+            pins: [Pin { port: 0, pin: 9 }, Pin { port: 0, pin: 10 }],
+        },
+        rest_phase: 3,
+        edge_period_ms: 2,
+        edges_per_step: 1,
+        basis:
+            "X-M5 1.30 encoder record 0 (0x1e25f88, descriptor 0x1e25d30, sampler mode 0): phase \
+= level(0.9) << 1 | level(0.10) from pin words 9 and 10 at 0x1e25db8, reporting physical 0x4f and \
+0x50 (events 71 and 70)."
+                .into(),
+    });
+    options.rear_dial = Some(ladders::CommandDial::Quadrature(ladders::QuadratureDial {
+        outputs: ladders::QuadratureOutputs::Wheel {
+            channel: 13,
+            low: 240,
+            high: 4080,
+            detent: 240,
+        },
+        rest_phase: 3,
+        edge_period_ms: 40,
+        edges_per_step: -1,
+        basis: "X-M5 1.30 encoder record 1 (0x1e25fd8, descriptor 0x1e25dc0, mode 1): ADC 13 in \
+sixteen bands (table at 0x1e25e20: 100..351, 352..585, .. 3421..3685, 3686..4095), reporting \
+physical 0x66 and 0x67 (events 38 and 39); levels 240 + 240k fall in band k."
+            .into(),
+    }));
     Ok(())
 }
 
