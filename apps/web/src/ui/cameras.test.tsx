@@ -135,13 +135,17 @@ function result(document: FirmwareProgress, id: string, value: 'stale' | 'fail')
 function table(
   columns: Parameters<typeof CameraTable>[0]['columns'],
   documents: FirmwareProgress[],
-  released: string[] = [],
+  nextRelease: string[] = [],
 ) {
   const host = document.createElement('div');
   document.body.append(host);
   dispose = render(
     () => (
-      <CameraTable columns={columns} progress={byModel(documents)} released={new Set(released)} />
+      <CameraTable
+        columns={columns}
+        progress={byModel(documents)}
+        nextRelease={new Set(nextRelease)}
+      />
     ),
     host,
   );
@@ -200,7 +204,7 @@ test('stale outcomes display their last passing credit without a freshness label
   expect(host.querySelector('.tip')?.textContent).not.toContain('Stale');
 });
 
-test('a release leaves the engineering count as recorded', () => {
+test('a body in the next release keeps the engineering count as recorded', () => {
   const camera = progress('X70', ['rec']);
   const host = table(
     [[{ name: 'EXR Processor II', years: '', models: ['X70'] }]],
@@ -208,7 +212,7 @@ test('a release leaves the engineering count as recorded', () => {
     [camera.firmware_id],
   );
   const bar = host.querySelector('[role="progressbar"]');
-  expect(bar?.getAttribute('aria-label')).toBe('X70 progress, released');
+  expect(bar?.getAttribute('aria-label')).toBe('X70 progress, in the next release');
   expect(bar?.getAttribute('aria-valuenow')).toBe('1');
 });
 
@@ -327,8 +331,8 @@ test('a started model missing from the generation list appears under Other camer
   expect(host.querySelector('.progress-row .name')?.textContent).toBe('X-A2');
 });
 
-test('released bodies are outlined and the legend names the outline', () => {
-  const released = progress('X70', ['research']);
+test('bodies in the next release are outlined and the legend names the outline', () => {
+  const shipping = progress('X70', ['research']);
   const host = table(
     [
       [
@@ -339,19 +343,19 @@ test('released bodies are outlined and the legend names the outline', () => {
         },
       ],
     ],
-    [released, progress('X30', ['research'])],
-    [released.firmware_id],
+    [shipping, progress('X30', ['research'])],
+    [shipping.firmware_id],
   );
   const rows = [...host.querySelectorAll('.progress-row')].map((row) => [
     row.querySelector('.name')?.textContent,
-    row.classList.contains('released'),
+    row.classList.contains('next-release'),
   ]);
   expect(rows).toEqual([
     ['X70', true],
     ['X30', false],
   ]);
   expect(host.querySelector('.rest')?.textContent).toBe('Not startedX100V · X20');
-  expect(host.querySelector('.legend .released')?.textContent).toBe('Released');
+  expect(host.querySelector('.legend .next-release')?.textContent).toBe('Next release');
   expect(host.querySelector('.progress-heading')?.textContent).toBe('X701.00');
   const [bar] = [...host.querySelectorAll('.bar .progress-bar')];
   expect(bar?.querySelector('.help')?.textContent).toBe('Have an X70? Help test it');

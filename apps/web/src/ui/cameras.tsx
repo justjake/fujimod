@@ -39,7 +39,7 @@ function createTips(): Tips {
   });
   return { open, show: (key) => show(() => key) };
 }
-function ProgressBar(props: { progress: FirmwareProgress; released: boolean; tips: Tips }) {
+function ProgressBar(props: { progress: FirmwareProgress; nextRelease: boolean; tips: Tips }) {
   const key = () => props.progress.model;
   const groups = () => phases(props.progress);
   const total = () => groups().reduce((sum, group) => sum + group.steps.length, 0);
@@ -110,7 +110,7 @@ function ProgressBar(props: { progress: FirmwareProgress; released: boolean; tip
       <div
         class="track"
         role="progressbar"
-        aria-label={`${key()} progress${props.released ? ', released' : ''}`}
+        aria-label={`${key()} progress${props.nextRelease ? ', in the next release' : ''}`}
         aria-valuemin={0}
         aria-valuemax={total() || 1}
         aria-valuenow={passed()}
@@ -175,15 +175,15 @@ function ProgressBar(props: { progress: FirmwareProgress; released: boolean; tip
     </div>
   );
 }
-function ProgressRow(props: { progress: FirmwareProgress; tips: Tips; released: boolean }) {
+function ProgressRow(props: { progress: FirmwareProgress; tips: Tips; nextRelease: boolean }) {
   return (
-    <div class={{ 'progress-row': true, released: props.released }}>
+    <div class={{ 'progress-row': true, 'next-release': props.nextRelease }}>
       <div class="progress-heading">
         <span class="name">{props.progress.model}</span>
         <span class="version">{props.progress.version}</span>
       </div>
       <div class="bar">
-        <ProgressBar progress={props.progress} released={props.released} tips={props.tips} />
+        <ProgressBar progress={props.progress} nextRelease={props.nextRelease} tips={props.tips} />
       </div>
     </div>
   );
@@ -192,7 +192,7 @@ function GenerationGroup(props: {
   group: Generation;
   progress: Record<string, FirmwareProgress>;
   tips: Tips;
-  released?: ReadonlySet<string>;
+  nextRelease?: ReadonlySet<string>;
 }) {
   const rows = () =>
     props.group.models.flatMap((model) => {
@@ -212,7 +212,7 @@ function GenerationGroup(props: {
           <ProgressRow
             progress={progress}
             tips={props.tips}
-            released={props.released?.has(progress.firmware_id) ?? false}
+            nextRelease={props.nextRelease?.has(progress.firmware_id) ?? false}
           />
         )}
       </For>
@@ -235,7 +235,7 @@ function GenerationGroup(props: {
 export function CameraTable(props: {
   columns: Generation[][];
   progress: Record<string, FirmwareProgress>;
-  released?: ReadonlySet<string>;
+  nextRelease?: ReadonlySet<string>;
 }) {
   const tips = createTips();
   const legend = () => {
@@ -260,7 +260,7 @@ export function CameraTable(props: {
           <For each={legend()}>
             {([id, title]) => <li style={{ '--c': `var(--phase-${id})` }}>{title}</li>}
           </For>
-          <li class="released">Released</li>
+          <li class="next-release">Next release</li>
         </ul>
       </div>
       <For each={props.columns}>
@@ -272,7 +272,7 @@ export function CameraTable(props: {
                   group={group}
                   progress={props.progress}
                   tips={tips}
-                  released={props.released}
+                  nextRelease={props.nextRelease}
                 />
               )}
             </For>
@@ -285,7 +285,7 @@ export function CameraTable(props: {
             group={{ name: 'Other cameras', years: '', models: unlisted() }}
             progress={props.progress}
             tips={tips}
-            released={props.released}
+            nextRelease={props.nextRelease}
           />
         </div>
       </Show>

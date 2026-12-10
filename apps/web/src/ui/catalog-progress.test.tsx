@@ -21,7 +21,7 @@ function homepageTable() {
       <CameraTable
         columns={generations}
         progress={cameraProgress}
-        released={new Set(releaseBodies)}
+        nextRelease={new Set(releaseBodies)}
       />
     ),
     host,
@@ -78,13 +78,13 @@ test('every started model has a processor group', () => {
     expect(listed, document.model).toContain(document.model);
 });
 
-test('every body the release ships is outlined in the homepage table', () => {
+test('every body the next release ships is outlined in the homepage table', () => {
   const shipped = Object.values(cameraProgress).filter((document) =>
     releaseBodies.includes(document.firmware_id),
   );
   expect(shipped.map((document) => document.firmware_id).sort()).toEqual([...releaseBodies].sort());
   const host = homepageTable();
-  const outlined = [...host.querySelectorAll('.progress-row.released .name')].map(
+  const outlined = [...host.querySelectorAll('.progress-row.next-release .name')].map(
     (name) => name.textContent,
   );
   expect(outlined.sort()).toEqual(shipped.map((document) => document.model).sort());
