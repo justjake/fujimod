@@ -7,10 +7,9 @@ XP5 PL022.
 
 ## The part
 
-`x_mount` holds the single lens model. It replaces the EXR II bounded link
-(`x_mount_link`, `x_mount_lens`) and the XP4/XP5 model (`x_mount_model`).
+`x_mount` holds the shared lens model.
 
-- Framing: the X-mount link both used: 4-byte header and acknowledgment
+- Framing: 4-byte header and acknowledgment
   frames with the 5-bit check, replies queued for the next exchange, and a
   128-byte bulk read after an identification (0x14) or extended record (0x96)
   reply.
@@ -37,8 +36,6 @@ XP5 PL022.
   X-mount third-stop scale, 1 to 22. The control sends the f-number and the
   mounted lens turns it into its stop. A stop the lens does not have refuses.
 - The ring is reachable from whichever session node hosts the lens.
-
-The focus ring joins the same path later. The zoom ring is out of scope.
 
 ## The description
 
@@ -95,19 +92,11 @@ invented lens (`"source": "invented"`) adds `identity` (model code, class
 code, serial) and its record files are generated from `identity` and
 `optics` as `*.generated.bin.zst`. One schema in `catalog/schemas` covers both.
 
-## Choosing and changing lenses
+## Choosing a lens
 
-A body's catalog names its default lens part.
-
-- Python: `Board.open_camera(..., lens=...)` takes a lens part name, a path
-  to a lens folder, or `None` for an empty mount; omitted, the body's default.
-- CLI: `--lens NAME`, `--lens PATH` or `--lens none`; omitted, the default.
-  `fujimod-emulator lenses` lists the catalog's lenses.
-- While running: `board.detach_lens()` drops the detect contacts and lens
-  power; `board.attach_lens(NAME_OR_PATH)` mounts a lens, which the firmware
-  then identifies. Both take effect at the next quantum.
-- `board.lens_state()` reports the mounted lens, ring stop, focus position and
-  aperture.
+A body's catalog can name its default lens part. For an EXR II body, the
+camera description's `lens` field accepts a path to a lens part directory or
+to its description file, relative to the camera description.
 
 ## Controls
 

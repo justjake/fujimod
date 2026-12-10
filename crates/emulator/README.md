@@ -92,10 +92,10 @@ the execution policy and scene inputs; its processor decides the startup path
 `-` for standard input, and `--actions` a list of timed inputs. Unsupported start entries or physical inputs are
 refused during preparation.
 
-Firmware and ROM
-size and SHA-256 must match the selected catalog entry. Supplying your own
-16 KiB boot ROM dump is required; the command never fetches one. Binary input
-paths may be absolute or relative to the current directory.
+The update and any required boot ROM must match the selected catalog entry.
+Without `firmware_files`, the CLI reads them from the firmware library. In a
+camera file, relative input paths resolve from that file's directory. With
+inline JSON or standard input, they resolve from the current directory.
 
 The default NAND contains the selected update and erased settings space.
 The RTC starts at 2000-01-01 and the external image is fixed gray. These are
@@ -104,18 +104,9 @@ accepted through calibrated MENU/OK ADC presses on the guest timeline. The
 report distinguishes normal REC (`system_mode` 1) and first-start REC (3).
 It includes pending-operation state and never counts a discovery run as a boot.
 
-Optional persistent inputs:
-
-- `--nand IMAGE`: a committed NAND JSON image exported by the emulator, or a
-  complete 128 MiB main-area image (without OOB/spare bytes) whose firmware prefix
-  matches the selected update.
-  The committed format verifies geometry and firmware base identity.
-- `--settings MCU.BIN`: the 16-byte MCU persistent packet, including marker
-  byte `0xaa` at offset 14 and an eight-bit zero sum. User settings stored in
-  NAND belong in the NAND image.
-- `--instruction-limit COUNT`: a positive instruction budget, default two billion.
-- `--execution-policy interactive|exact`: execution accounting policy, default
-  `interactive`; choose `exact` to stop at instruction boundaries.
+Put persistent inputs and execution policy in the [camera description](../emulator-camera/README.md#the-camera-description).
+Set `--instruction-limit COUNT` for a positive instruction budget. The EXR II
+boot path defaults to two billion instructions.
 
 The command prints a JSON report and exits 0 at REC, 2 at an instruction limit
 or execution frontier, and 1 for invalid inputs or screenshot errors. A requested
@@ -135,11 +126,11 @@ Set `FUJIMOD_DEVICE_COSTS=0` before opening a board to disable device sampling
 for overhead comparisons. `FUJIMOD_ACCESS_HISTOGRAM` remains opt-in for
 per-register detail.
 
-Rust embedding uses `fujimod_emulator_boot::{Options, open, to_rec, screenshot}`;
-set `Options.configuration_id` and `Options.overlays` to select the run.
-`open` returns an unexecuted `fujimod_emulator_session::Session`; its `board` owns execution and
-its other methods supply external inputs and passive observations. `to_rec`
-returns a stopped report while retaining the session for inspection. No Python
+Rust embedding passes a resolved run and startup inputs to
+`fujimod_emulator_boot::open`. It returns a `Camera` holding a
+`fujimod_emulator_session::Session`. The board owns execution, and the session
+supplies inputs and passive observations. `to_rec` advances a mutable session
+and returns the stopped report. No Python
 runtime is required. The Python package exposes the same construction through
 `fujimod.emulator.Board.from_inputs`.
 
@@ -170,8 +161,9 @@ exported data can be imported by a fresh matching session. Board-only callers us
 `Keyframe::export`, `Board::import_keyframe`, and `Board::restore_keyframe`.
 Archives carry schema and content hashes, and reject mismatched clocks, mappings,
 device wiring and strict/discovery execution modes. Unserializable execution
-harnesses are refused. Portable CPU encoding supports Unicorn Cortex-R5F and
-HVF AArch64; other CPU models report unsupported export.
+harnesses are refused. Portable CPU encoding depends on the backend and model.
+For example, Unicorn encodes Cortex-R5F, Cortex-A7, Cortex-M4 and ArmV8-A state,
+and Cortex-M4 export requires a supported processor state.
 
 The JavaScript transport additionally embeds exact constructor documents and
 their binary inputs, allowing `Camera.fromSnapshot(bytes)` to construct

@@ -1,7 +1,7 @@
 # Opening an emulated camera
 
-Every front door opens a camera from the same camera description: the MCP
-server's `camera_open`, Python's `Board.open_camera`, the command line's
+These hosts accept the same camera description: the MCP server's
+`camera_open`, Python's `Board.open_camera`, the command line's
 `fujimod-emulator boot --camera` and `open --camera`, and the desktop app.
 This crate turns the description into a camera; `fujimod-camera` adds the
 FujiMod boots on top.
@@ -47,8 +47,8 @@ body, and the body's description is the hardware.
   `write_protected` and one of `files` (by full path on the card), `directory`
   or `image`. An omitted `sd_card` is one blank card. A slot the body lacks is
   refused, naming the body's slots.
-- `date`, `scene`, `engine`, `execution_policy`, `boot` and the rest default
-  to the firmware's run.
+- `date`, `scene` and `engine` can override run inputs. The `boot` default
+  is `stock` and the description's `execution_policy` defaults to `exact`.
 
 The command line's `boot` also takes `--actions`, a list of timed inputs named
 as the MCP server's input tools name them
@@ -69,7 +69,7 @@ records and its processor's choices. The body's processor decides the startup
 path (EXR II, XP5, or the XP4 and X-Processor Pro application start) and
 whether the start reads the boot ROM. Each refusal names its gap. The catalog
 test `catalog_plans` plans every bundled firmware and lists the gap of each
-one that does not open yet, so a body falling off the shared path fails there.
+one that cannot open.
 
 `open` then reads the firmware's files, builds the board, puts the cards in
 their slots and runs the camera to REC: EXR II from the firmware's observation
