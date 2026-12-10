@@ -20,6 +20,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// The port and pin `--gpio usb=0|1` uses for the USB cable in the timed input list.
+const USB_CABLE: u8 = u8::MAX;
+
 /// Write one little-endian word for --poke: a physical address first, else CPU0's virtual view.
 fn poke_word(
     board: &fujimod_emulator::board::Board,
@@ -146,6 +149,9 @@ pub struct Run {
     pub stubs: Vec<String>,
     /// Guest-memory patch file.
     pub patch_file: Option<PathBuf>,
+    /// Mod builds' RAM overlays (`ram-overlay.json` with its region files), written at the first
+    /// boundary of the run: after a loaded snapshot, before any timed patch.
+    pub ram_overlays: Vec<PathBuf>,
     /// Built mod manifests.
     pub mods: Vec<String>,
     /// Scene file replacing the configuration's scene.
@@ -205,6 +211,7 @@ impl Run {
             discovery: false,
             stubs: Vec::new(),
             patch_file: None,
+            ram_overlays: Vec::new(),
             mods: Vec::new(),
             scene: None,
             scene_start: Vec::new(),
@@ -328,6 +335,7 @@ impl RunHost {
             discovery,
             stubs,
             patch_file,
+            ram_overlays,
             mods: mod_specs,
             scene,
             scene_start,
@@ -369,10 +377,11 @@ impl RunHost {
         )?;
         let dumps = parse_dumps(dump.as_deref().unwrap_or_default())?;
         let hashes = parse_ranges("--hash", hash.as_deref().unwrap_or_default())?;
-        let patches = crate::patch::Schedule::from_path(
-            patch_file.as_deref(),
-            &[0..0x8000_0000, 0xfa20_0000..0xfa30_0000],
-        )?;
+        let patch_ranges = [0..0x8000_0000, 0xfa20_0000..0xfa30_0000];
+        let mut patches = crate::patch::Schedule::from_path(patch_file.as_deref(), &patch_ranges)?;
+        for overlay in &ram_overlays {
+            patches.add_ram_overlay(overlay, &patch_ranges)?;
+        }
         let keys = crate::host::parse_keys(key_script.as_deref(), press.as_deref())?
             .into_iter()
             .map(|edge| Ok((edge.delay, Key::parse(&edge.name)?, edge.pressed)))
@@ -386,14 +395,26 @@ impl RunHost {
             .split(',')
             .filter(|item| !item.trim().is_empty())
         {
-            match item.trim().split_once('@') {
-                Some((level, at)) => {
+            // `usb=1` / `usb=0` plugs or unplugs a data host's USB cable (connection status, supply
+            // and data lines together, `Inputs::usb_cable`); it is kept in the same timed list
+            // under port and pin USB_CABLE.
+            let (level, at) = match item.trim().split_once('@') {
+                Some((level, at)) => (level, Some(at)),
+                None => (item.trim(), None),
+            };
+            let parsed = match level.trim() {
+                "usb=1" => (USB_CABLE, USB_CABLE, true),
+                "usb=0" => (USB_CABLE, USB_CABLE, false),
+                other => parse_gpio(other)?,
+            };
+            match at {
+                Some(at) => {
                     let at_ms: u64 = at.trim().parse().map_err(|_| {
                         format!("--gpio {item}: the time after @ is whole milliseconds")
                     })?;
-                    timed_gpio.push((at_ms, parse_gpio(level)?));
+                    timed_gpio.push((at_ms, parsed));
                 }
-                None => gpio.push(parse_gpio(item.trim())?),
+                None => gpio.push(parsed),
             }
         }
         timed_gpio.sort_by_key(|(at_ms, _)| *at_ms);
@@ -530,7 +551,11 @@ impl RunHost {
             Some(loaded)
         };
         for (port, pin, high) in gpio {
-            inputs.gpio(&mut session, usize::from(port), usize::from(pin), high)?;
+            if (port, pin) == (USB_CABLE, USB_CABLE) {
+                inputs.usb_cable(&mut session, high)?;
+            } else {
+                inputs.gpio(&mut session, usize::from(port), usize::from(pin), high)?;
+            }
         }
         for (address, value) in untimed_pokes {
             poke_word(&session.board, address, value)?;
@@ -740,6 +765,14 @@ impl RunHost {
                 break;
             }
             timed_gpio.pop_front();
+            if (port, pin) == (USB_CABLE, USB_CABLE) {
+                inputs.usb_cable(session, high)?;
+                eprintln!(
+                    "FUJIMOD XP5 usb cable: {} at {at_ms} ms (tick {now})",
+                    u8::from(high)
+                );
+                continue;
+            }
             inputs.gpio(session, usize::from(port), usize::from(pin), high)?;
             eprintln!(
                 "FUJIMOD XP5 gpio: {port}:{pin}={} at {at_ms} ms (tick {now})",

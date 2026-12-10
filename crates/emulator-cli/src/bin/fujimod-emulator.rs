@@ -52,9 +52,10 @@ Run flags: --seconds N (guest time), --wall-seconds N (host time), --instruction
 --patch FILE, --stub NAME@ADDR=VALUE..., --discovery, --cpu-backend unicorn|dynarmic, and for XP5\n\
 --manifest FILE, --watch-pcs ADDR[,ADDR...], --watch-writes ADDR:LEN[,...] (physical),\n\
 --watch-reads ADDR:LEN[,...] (processor; one processor runs at a time),\n\
---dump ADDR:LEN[;...], --hash ADDR:LEN[;...].\n\
---gui opens the desktop window connected to the session; it applies --patch, timed from the\n\
-window's start.\n\
+--dump ADDR:LEN[;...], --hash ADDR:LEN[;...], --ram-overlay FILE... (a mod build's\n\
+ram-overlay.json, written at the run's first boundary, after a loaded snapshot).\n\
+--gui opens the desktop window connected to the session; it applies --patch and --ram-overlay,\n\
+timed from the window's start.\n\
 boot prints a JSON report; it exits 0 at REC (EXR II, XP5) or at the end of the run, 2 at a stopped\n\
 frontier.\n\n\
 open adds FujiMod to the camera: its boot is stock, sd-card (FujiMod from sd_card, or the\n\
@@ -146,6 +147,7 @@ struct RunFlags {
     quantum: Option<usize>,
     mods: Vec<String>,
     patch: Option<String>,
+    ram_overlays: Vec<String>,
     stubs: Vec<String>,
     discovery: bool,
     manifest: Option<String>,
@@ -178,7 +180,7 @@ enum Command {
 }
 
 /// Flags that take a value; `--gui` and `--discovery` are switches.
-const VALUED: [&str; 28] = [
+const VALUED: [&str; 29] = [
     "--camera",
     "--actions",
     "--picture",
@@ -199,6 +201,7 @@ const VALUED: [&str; 28] = [
     "--quantum",
     "--mod",
     "--patch",
+    "--ram-overlay",
     "--stub",
     "--manifest",
     "--watch-pcs",
@@ -272,14 +275,14 @@ fn parse_command(args: impl Iterator<Item = OsString>) -> Result<Option<Command>
                     return Err(format!("duplicate option: {key}"));
                 }
             }
-            "--mod" | "--stub" => {
+            "--mod" | "--stub" | "--ram-overlay" => {
                 let text = value
                     .into_string()
                     .map_err(|_| format!("{key} must be UTF-8"))?;
-                if key == "--mod" {
-                    run.mods.push(text);
-                } else {
-                    run.stubs.push(text);
+                match key.as_str() {
+                    "--mod" => run.mods.push(text),
+                    "--stub" => run.stubs.push(text),
+                    _ => run.ram_overlays.push(text),
                 }
             }
             _ => {
@@ -877,6 +880,7 @@ fn run_exr2(mut boot_options: Boot) -> Result<Outcome, String> {
             ("hash", run.hash.is_some()),
             ("save_nor", run.save_nor.is_some()),
             ("save_card", run.save_card.is_some()),
+            ("ram_overlay", !run.ram_overlays.is_empty()),
         ],
     )?;
     boot_options
@@ -1161,6 +1165,7 @@ fn run_xp5(boot_options: Boot) -> Result<Outcome, String> {
         discovery: run_options.discovery,
         stubs: run_options.stubs.clone(),
         patch_file: boot_options.path(&run_options.patch),
+        ram_overlays: run_options.ram_overlays.iter().map(PathBuf::from).collect(),
         mods: boot_options.mods(),
         scene: boot_options.scene.clone(),
         scene_start: boot_options.scene_start.clone(),
@@ -1210,6 +1215,7 @@ fn run_application(mut options: Boot) -> Result<Outcome, String> {
             ("watch_reads", run.watch_reads.is_some()),
             ("dump", run.dump.is_some()),
             ("hash", run.hash.is_some()),
+            ("ram_overlay", !run.ram_overlays.is_empty()),
         ],
     )?;
     options
@@ -1506,9 +1512,12 @@ fn run_window(mut options: Boot) -> Result<Outcome, String> {
         .set_execution_policy(options.execution_policy(
             options.resolved.configuration.cpu_backend() == RunCpuBackend::Dynarmic,
         ))?;
-    // The run's patches, timed from the window's start.
-    let patches =
+    // The run's patches and RAM overlays, timed from the window's start.
+    let mut patches =
         boot::patch::Schedule::from_path(options.path(&options.run.patch).as_deref(), &[])?;
+    for overlay in &options.run.ram_overlays {
+        patches.add_ram_overlay(std::path::Path::new(overlay), &[])?;
+    }
     let live = fujimod_emulator_gui::Live::new(camera, selection).with_patches(patches)?;
     let room = fujimod_emulator_gui::Room::loopback()?;
     let mut window = fujimod_emulator_gui::launch::connect(&room.endpoint().url)?;

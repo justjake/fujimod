@@ -13,6 +13,10 @@ pub enum PixelOrder {
     Nv12 {
         chroma_address: u64,
     },
+    /// The XP5 OSD converter's run-length lines: each line in its own slot of `stride` bytes,
+    /// 5-byte records (A, B, G, R, run - 1) whose runs add up to the line's width. Rows are
+    /// expanded when they are captured.
+    RunLength,
 }
 impl PixelOrder {
     pub fn parse(s: &str) -> Result<Self, String> {
@@ -30,6 +34,8 @@ impl PixelOrder {
             Self::Bgra => [b[2], b[1], b[0], b[3]],
             Self::Argb => [b[1], b[2], b[3], b[0]],
             Self::Abgr => [b[3], b[2], b[1], b[0]],
+            // Captured rows are already expanded to RGBA.
+            Self::RunLength => [b[0], b[1], b[2], b[3]],
             Self::YyCbCr | Self::Nv12 { .. } => {
                 let y = (b[0] as i32 - 16).max(0) * 298;
                 let cb = b[1] as i32 - 128;
@@ -138,9 +144,16 @@ pub fn capture_into(
         return Err("OSD extent exceeds8192".into());
     }
     let yuv = matches!(p.order, PixelOrder::YyCbCr | PixelOrder::Nv12 { .. });
+    let run_length = matches!(p.order, PixelOrder::RunLength);
+    if run_length && (p.source_x != 0 || p.stride == 0 || !p.stride.is_multiple_of(4)) {
+        return Err("a run-length OSD plane is read from column 0 in whole 4-byte slots".into());
+    }
     let row_start = if yuv { p.source_x & !1 } else { p.source_x };
     let row_end = if yuv {
         (p.source_x + p.source_width + 1) & !1
+    } else if run_length {
+        // A line's records cover the whole line: read its whole slot.
+        p.stride / 4
     } else {
         p.source_x + p.source_width
     };
@@ -163,6 +176,7 @@ pub fn capture_into(
     let mut pixels = vec![0; rows.len() * row_bytes];
     if !pixels.is_empty()
         && !nv12
+        && !run_length
         && row_start == 0
         && row_bytes == p.stride as usize
         && p.sampling
@@ -214,6 +228,11 @@ pub fn capture_into(
             }
         } else {
             read(address, row)?;
+            if run_length {
+                // The slot holds the line's records; the compositor takes pixels.
+                let expanded = expand_runs(row, columns);
+                row.copy_from_slice(&expanded);
+            }
         }
     }
     Ok(Snapshot {
@@ -308,6 +327,26 @@ fn composite_unscaled_rgb<const ORDER: u8, const PREMUL: bool>(
     }
 }
 
+/// One run-length OSD line as RGBA pixels, `width` of them. Records are (A, B, G, R, run - 1);
+/// pixels the records do not reach (a short or zero line) are transparent, and runs past the
+/// width are cut.
+pub fn expand_runs(line: &[u8], width: usize) -> Vec<u8> {
+    let mut out = vec![0u8; width * 4];
+    let mut x = 0usize;
+    for record in line.as_chunks::<5>().0 {
+        if x >= width {
+            break;
+        }
+        let [a, b, g, r, run] = *record;
+        let end = (x + run as usize + 1).min(width);
+        for pixel in out[x * 4..end * 4].as_chunks_mut::<4>().0 {
+            *pixel = [r, g, b, a];
+        }
+        x = end;
+    }
+    out
+}
+
 /// Same nearest-neighbor pixels, alpha law and row order as live scanout.
 pub fn composite_snapshot(
     s: &Snapshot,
@@ -388,10 +427,12 @@ pub fn composite_snapshot(
         let wy = p.work_y as usize;
         let w = width as usize;
         match (p.order, p.alpha) {
-            (PixelOrder::Rgba, Alpha::Straight) => {
+            // Run-length rows are expanded to RGBA when they are captured.
+            (PixelOrder::Rgba | PixelOrder::RunLength, Alpha::Straight) => {
                 composite_unscaled_rgb::<0, false>(s, w, wx, wy, shown, rgba)
             }
-            (PixelOrder::Rgba, Alpha::Premultiplied) => {
+            // Run-length rows are expanded to RGBA when they are captured.
+            (PixelOrder::Rgba | PixelOrder::RunLength, Alpha::Premultiplied) => {
                 composite_unscaled_rgb::<0, true>(s, w, wx, wy, shown, rgba)
             }
             (PixelOrder::Bgra, Alpha::Straight) => {

@@ -1604,6 +1604,7 @@ fn main() -> Result<(), String> {
                     request: 55,
                     control: 58,
                     reply: 141,
+                    notify: None,
                     status: 142,
                     fault: 143,
                 },

@@ -1,0 +1,156 @@
+# GFX100RF 1.14. Firmware addresses quoted in the comments of this file are 1.14 addresses.
+# Cold OS boot (GFX100RF): EL3->EL1t handoff at 0x991ec. Adapted from x100vi-131;
+# loader is byte-identical shifted -0x20. CONFIRMED: pc 0x991ec, VBAR_EL1 0x9a800.
+# The entry state and preloads live in this firmware's catalog record (firmware.json).
+version = 1
+firmware = "gfx100rf-114"
+load_firmware = true
+# Host execution only, as on the X-T5 4.31: the M-core runs in block execution. The guest state
+# is the same either way; FUJIMOD_MPROFILE_INSTRUCTIONS in the environment turns it off.
+mprofile_block_execution = true
+
+# DRAM: four channels, declared as the loader's region table lists them. The loader stream
+# (stream-001402bc, at 0x881000) holds (base, size) pairs at 0xa10b08: 0 + 0x80000000,
+# 0x80000000 + 0x70000000, 0x100000000 + 0x80000000 and 0x180000000 + 0x80000000, with the
+# populated-channel mask 0xf (all four) at 0xa10b04; its walk 0x91c45c tests the mask (0x91c474)
+# and clips each region at 0xf0000000 (0x91c480), as the X-M5 and X-T5 loaders do. The main
+# firmware's table at 0x19e1a00 gives the same pairs. Channel 1 ends at the 0xf0000000 device
+# window (2 GiB behind it is a guess); installed capacity is not measured on a body.
+# Seen used: the pool mapper 0x157c418(0x20f, 0xdb, 0x80010000, 1) places 0x1b60000 bytes at
+# 0x80010000, which 0x9c8a0 cleans with DC CIVAC; the detection task's work memory
+# 0xeb000000 + 0x1400000 (0x3041cb8, stills) and 0xa8001000 + 0x1400000 (0x3091df8,
+# "recmvGetAiDetectMemArea", movie modes), both zero-filled by 0x30cfab0; a full shutter press
+# sends the still RAW frame (about 204 MB) to 0x1738171c0.
+[[ram]]
+base = 0
+size = 0x80000000
+dram = true
+
+[[ram]]
+base = 0x80000000
+size = 0x70000000
+dram = true
+
+[[ram]]
+base = 0x100000000
+size = 0x80000000
+dram = true
+
+[[ram]]
+base = 0x180000000
+size = 0x80000000
+dram = true
+
+# Open: during a still capture the drain read of 0x100000000 (selector 0x15b0b38) takes an exception on
+# core 0 (firmware's saved context at 0xeea30: type 2, ELR 0x9eda0, x0 0x100000000) and the
+# system tick stops, with a device window there and with memory there alike. The emulator
+# injects nothing, so the guest's own translation does not cover that address at that moment.
+
+# DRAM type in the boot hand-off block. The kernel entry copies 0x5ec bytes of hand-off data
+# from 0x18fd0 to 0xeeeb0 (0x9c308 -> 0x9cd2c); its last word, 0x195b0 -> 0xef490, is the DRAM
+# type the main firmware stores in its training record at the end of the serial flash
+# (0x14751f4: CPU aperture 0xf7fffff8, then the mark 0x5555aaac) and checks whenever it trains
+# DRAM channels 2 and 3 (0x149e270, 0x14b5474): 0x13 and 0xff take the plain path, 1 and 5 add a
+# second training pass, and anything else is refused. The catalog record's hand-off block was the
+# X100VI's, with 0 there: the half press of a still capture then failed to power the channels up
+# (manager 0x149d8c8, active mask 0x20eaf30), they stayed unmapped, and the capture took a fatal
+# exception on the bus-drain read of 0x100000000 (selector 0x15b0b38) right after IIFP_S. firmware.json
+# now gives 0xff. 0x13 and 0xff are treated alike by every reader in this firmware; that this
+# body is not a type 1 or 5 one is an assumption, the stage that fills the block is not in the
+# update file. "DRAM type" is this file's name for the word, taken from where the firmware uses
+# it.
+
+
+# DDR PHY register and firmware space, two PHYs of 0x1a0000 bytes (the X-T5 runner gives its DDR
+# PHY RAM the same extents: "DDR PHY register/firmware space").
+# The first half-press (S1) writes the second PHY's mailbox at 0xfb5a0000 and makes a DMA access at
+# 0xfb4a0000 (one run each); a device window cannot receive the DMA. The first PHY (0xfb000000 RAM,
+# 0xfb1a0000 stub) is X-T5 parity, not observed on the X100VI: in the runs checked its stub saw no
+# write and no read of the polled status word, and the RAM keeps no access log.
+[[ram]]
+base = 0xfb000000
+size = 0x1a0000
+
+[[ram]]
+base = 0xfb400000
+size = 0x1a0000
+
+# BIS/M-profile local SRAM: 0x14e3b20 copies the companion core's image here (to 0xfa200000).
+[[ram]]
+base = 0xfa200000
+size = 0x100000
+
+[[ram]]
+base = 0xff800000
+size = 0x40000
+
+# The bus-drain helper 0x15b0d1c (mask in w0, the X100VI and X-T5 shape) calls the word reader
+# 0x9eda0 on 0xa8000000 (bit 1), 0x100000000 (bit 2) and 0x180000000 (bit 3) and discards the
+# value; bit 0 reads 0x1d46b88. All three lie in the DRAM declared above, so their drain reads
+# are memory reads (the body record names the three ports).
+
+[[sd]]
+base = 0xff9b0000
+present = false
+protected = false
+files = []
+[sd.format]
+sectors = 0x3b9e000
+max_dirty_sectors = 65536
+partition_start = 8192
+sectors_per_cluster = 64
+label = "NO NAME"
+
+[[sd]]
+base = 0xff9b4000
+present = false
+protected = false
+files = []
+[sd.format]
+sectors = 0x3b9e000
+max_dirty_sectors = 65536
+partition_start = 8192
+sectors_per_cluster = 64
+label = "NO NAME"
+
+# Inherited SCTLR (MMU off), D/A masks and MPIDRs are assumptions.
+# Stock replaces SP_EL0/SP_EL1 before calling C, builds its MMU map,
+# then invokes the normal section6 entry in x20. x21 names the reset
+# hardware-info buffer, initialized above for the normal virtual-board profile.
+
+
+# Device windows come from the catalog: the XP5 processor blocks, the GFX100RF body record
+# (catalog/bodies/gfx100rf) and this firmware's run configuration. The options below are the
+# emulator's own choices for this firmware's run, not hardware facts, so they stay here.
+
+# GPIO pads: a read of +0 also answers the pad level of a pin that is not an output. The card
+# detect reader 0x1496f80 reads 11.12 and 9.3 through +0 (their +8 bits are never set, measured
+# in a run) and takes nonzero as "no card". With +0 answering the latch both SD slots read a
+# card, the media task (0xce/0xcf, message 0x13aa) started a mount that never ended, the
+# firmware trace showed Md1Mon_S/Md2Mon_S with no end, and REC init waited on its media bit
+# 0x2000 without end. The other XP5 bodies keep the processor's data-latch reading.
+[[window_options]]
+base = 0xff907000
+set = { pad_model = "data-latch-pins" }
+
+# Memory fills end in no guest time in this model. The boot clears a region with four fills at
+# once (0x157ca78) and each completion callback ORs its bit into [0x212b288] without a lock
+# (0x157c5fc..0x157c654); with all four interrupts at one instant on different cores a bit was
+# lost and the boot waited for 0xf without end. Each channel's interrupt is held back by a
+# different few tens of microseconds. The value is functional, not a measured copy time.
+[[window_options]]
+base = 0xff930000
+set = { completion_skew_us = 20 }
+
+# The input buffer also writes the optical-black sums of a still frame (+0x448..+0x480 into the
+# SRAM at 0xff800000), which 0x318a060 / 0x318a5b0 / 0x318a860 read.
+[[window_options]]
+base = 0xff974000
+set = { still_black = true }
+
+# The OSD converter writes the camera's OSD format: 5-byte run records (A, B, G, R, run - 1) per
+# line in 4096-byte slots, line lengths as u16 in the second plane (read from the 1.14 rear LCD
+# plane on the camera, 2026-11-27). Mods that splice the shown plane write this format.
+[[window_options]]
+base = 0xff980000
+set = { osd_transport = "run-length" }

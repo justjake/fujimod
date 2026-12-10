@@ -24,7 +24,14 @@
       "version": "1.14",
       "internal_version": "1.59",
       "update_sha256": "414a5ddec3c858c24e0193f0a1c0e7720b95dc6f7d47422b60030c06a165db84",
-      "download_url": "https://www.fujifilm-x.com/global/support/download/firmware/cameras/gfx100rf/"
+      "download_url": "https://www.fujifilm-x.com/global/support/download/firmware/cameras/gfx100rf/",
+      "boot_rom": {
+        "content": {
+          "size": 65536,
+          "sha256": "41d68e8cf37b5fb6ba14238fe678eb106cf7c471075ec8e71e8d838afab859eb"
+        },
+        "address": 4293918720
+      }
     },
     {
       "firmware_id": "gfx100s-213",

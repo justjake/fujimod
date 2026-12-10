@@ -42,14 +42,35 @@ pub fn register_all(
         } else {
             sink
         };
-        if !w.options.is_empty() {
-            return Err("serial actuator takes no options".into());
+        // The focus actuator may name its home sensor pad: `home_input = { port = 0, pin = 3 }`.
+        let home = match w.options.get("home_input") {
+            Some(value) if w.kind == "focus-actuator" => {
+                let number = |key: &str| {
+                    value
+                        .get(key)
+                        .and_then(toml::Value::as_integer)
+                        .and_then(|n| usize::try_from(n).ok())
+                        .filter(|n| *n < 16)
+                        .ok_or_else(|| format!("focus actuator home_input needs {key} below 16"))
+                };
+                Some((number("port")?, number("pin")?))
+            }
+            _ => None,
+        };
+        if w.options.len() != usize::from(home.is_some()) {
+            return Err(
+                "serial actuator takes no options but a focus actuator's home_input".into(),
+            );
         }
         if w.kind == "focus-actuator" {
             if w.base != 0xff914000 {
                 return Err("invalid focus actuator base".into());
             }
             let actuator = focus::Focus::new(sink, pins.clone());
+            let actuator = match home {
+                Some((port, pin)) => actuator.with_home(port, pin),
+                None => actuator,
+            };
             // Virtual focus (fujimod_emulator_imaging::focus): the image models read the
             // built-in lens's focus motor, so contrast statistics change as the stock AF moves
             // it. Lens units are motor pulses from FOCUS_LOW_END; the travel is
@@ -213,7 +234,8 @@ pub fn register_all(
                     window.base,
                     sensor.clone(),
                     ticks(&window.options, "command_latency_us")?,
-                )?;
+                )?
+                .with_read_transfer_kind();
                 // Bring-up option: unmodeled words of the window keep their last write.
                 if window
                     .options
