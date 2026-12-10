@@ -70,9 +70,24 @@ impl Session {
         }
         Ok(())
     }
-    pub fn configure_controls(&mut self, spec: Spec) -> Result<(), String> {
+    pub fn configure_controls(&mut self, mut spec: Spec) -> Result<(), String> {
         if self.controls.is_some() {
             return Err("physical controls are already connected".into());
+        }
+        for control in &mut spec.controls {
+            if let Some(position) = self.initial_positions.get(&control.id) {
+                if !control
+                    .positions
+                    .iter()
+                    .any(|declared| declared == position)
+                {
+                    return Err(format!(
+                        "initial position {position} is not declared for {}",
+                        control.id
+                    ));
+                }
+                control.initial = position.clone();
+            }
         }
         let panel = SwitchPanel::new(spec)?;
         // Check every compiled position's endpoints, including choices that
@@ -85,6 +100,64 @@ impl Session {
         }
         self.apply_signals(&panel.signals()?)?;
         self.controls = Some(panel);
+        Ok(())
+    }
+    /// Positions the host set for named controls, kept across a panel rebuild.
+    ///
+    /// A loader start exposes a provisional panel before the firmware has
+    /// loaded its calibration; REC replaces it. Positions that the current
+    /// panel cannot use stay recorded for the panel the firmware loads.
+    pub fn set_initial_control_positions(
+        &mut self,
+        positions: BTreeMap<String, String>,
+    ) -> Result<(), String> {
+        if let Some(panel) = &self.controls {
+            for (id, position) in &positions {
+                let Some(control) = panel
+                    .spec()
+                    .controls
+                    .iter()
+                    .find(|control| &control.id == id)
+                else {
+                    // A provisional panel can omit a calibrated control that
+                    // the panel the firmware loads declares; keep it for REC.
+                    continue;
+                };
+                if !control
+                    .positions
+                    .iter()
+                    .any(|declared| declared == position)
+                {
+                    return Err(format!("unknown position for {id}"));
+                }
+            }
+        }
+        let unavailable: std::collections::BTreeSet<String> = self
+            .controls
+            .as_ref()
+            .map(|panel| {
+                panel
+                    .spec()
+                    .controls
+                    .iter()
+                    .filter(|control| control.unavailable.is_some())
+                    .map(|control| control.id.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        for (id, position) in &positions {
+            let present = self.controls.as_ref().is_some_and(|panel| {
+                panel
+                    .spec()
+                    .controls
+                    .iter()
+                    .any(|control| &control.id == id)
+            });
+            if present && !unavailable.contains(id) {
+                self.set_position(id, position)?;
+            }
+        }
+        self.initial_positions.extend(positions);
         Ok(())
     }
     fn admit_signals(&self, signals: &[Signal]) -> Result<(), String> {

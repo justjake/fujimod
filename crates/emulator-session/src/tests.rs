@@ -183,6 +183,7 @@ fn card_session_with_power_alias_and_fill(
         board,
         controls: None,
         contact_driver: None,
+        initial_positions: Default::default(),
         resources,
         nodes: BTreeMap::from([("sd".into(), id), ("adc".into(), adc)]),
         contacts: BTreeMap::from([("sd".into(), contacts)]),
@@ -303,6 +304,7 @@ fn lens_session() -> Session {
         board,
         controls: None,
         contact_driver: None,
+        initial_positions: Default::default(),
         resources: Resources::default(),
         nodes: BTreeMap::from([("lens".into(), lens_id)]),
         contacts: BTreeMap::new(),
@@ -564,6 +566,90 @@ fn physical_controls_validate_every_target_and_change_only_external_electrical_i
     session.set_position("menu", "released").unwrap();
     assert_eq!(session.board.now(), before);
     assert_eq!(session.board.instruction_counts(), vec![0]);
+}
+
+#[test]
+fn initial_control_positions_survive_the_panel_a_loader_boot_replaces() {
+    use fujimod_emulator_devices::parts::switch_panel::{Case, Circuit, Control, Signal, Spec};
+    let mut session = card_session();
+    let analog = |channel, value| {
+        vec![Signal::Analog {
+            node: "adc".into(),
+            channel,
+            value,
+        }]
+    };
+    // The provisional panel omits a calibrated dial the firmware's panel adds.
+    let spec = |include_dial: bool| {
+        let mut controls = vec![Control {
+            id: "menu".into(),
+            label: "MENU/OK".into(),
+            kind: "button".into(),
+            positions: vec!["released".into(), "pressed".into()],
+            initial: "released".into(),
+            unavailable: None,
+        }];
+        let mut circuits = vec![Circuit {
+            controls: vec!["menu".into()],
+            cases: vec![
+                Case {
+                    positions: vec!["released".into()],
+                    signals: analog(8, 1023),
+                },
+                Case {
+                    positions: vec!["pressed".into()],
+                    signals: analog(8, 21),
+                },
+            ],
+        }];
+        if include_dial {
+            controls.push(Control {
+                id: "exposure_compensation_dial".into(),
+                label: "Exposure compensation".into(),
+                kind: "dial".into(),
+                positions: vec!["0".into(), "5".into()],
+                initial: "0".into(),
+                unavailable: None,
+            });
+            circuits.push(Circuit {
+                controls: vec!["exposure_compensation_dial".into()],
+                cases: vec![
+                    Case {
+                        positions: vec!["0".into()],
+                        signals: analog(9, 0),
+                    },
+                    Case {
+                        positions: vec!["5".into()],
+                        signals: analog(9, 5),
+                    },
+                ],
+            });
+        }
+        Spec { controls, circuits }
+    };
+    session.configure_controls(spec(false)).unwrap();
+    session
+        .set_initial_control_positions(std::collections::BTreeMap::from([
+            ("menu".into(), "pressed".into()),
+            ("exposure_compensation_dial".into(), "5".into()),
+        ]))
+        .unwrap();
+    assert_eq!(
+        session.control_state().unwrap().positions["menu"],
+        "pressed"
+    );
+    // A loader start's provisional panel is replaced once the firmware loads.
+    session.controls = None;
+    session.contact_driver = None;
+    session.configure_controls(spec(true)).unwrap();
+    assert_eq!(
+        session.control_state().unwrap().positions["menu"],
+        "pressed"
+    );
+    assert_eq!(
+        session.control_state().unwrap().positions["exposure_compensation_dial"],
+        "5"
+    );
 }
 
 #[test]

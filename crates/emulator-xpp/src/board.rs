@@ -507,6 +507,7 @@ impl Built {
             board: self.board,
             controls: None,
             contact_driver: None,
+            initial_positions: Default::default(),
             resources,
             nodes: self.nodes,
             contacts: self.contacts,

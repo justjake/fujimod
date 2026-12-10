@@ -938,7 +938,7 @@ fn aperture_setpoint_moves_the_index() {
     time += 10 * MS;
     assert_eq!(
         request(&mut port, family::APERTURE_STATE, 0, &mut time).unwrap(),
-        6 << 8
+        6 << 6
     );
     request(&mut port, family::APERTURE_DRIVE, 0x480 | 0x5000, &mut time).unwrap();
     time += 20 * MS;

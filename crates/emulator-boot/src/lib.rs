@@ -1932,6 +1932,7 @@ fn open_prepared_epoch(
         board,
         controls: None,
         contact_driver: None,
+        initial_positions: Default::default(),
         resources: built.resources,
         nodes: built.node_ids,
         contacts: built.contacts,
