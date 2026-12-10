@@ -3080,6 +3080,7 @@ pub fn open(
         board,
         controls: None,
         contact_driver: None,
+        initial_positions: Default::default(),
         resources: Default::default(),
         nodes,
         contacts,

@@ -567,7 +567,11 @@ impl Unit {
                 self.state.reported_focus = Some(position);
                 position as u16
             }
-            APERTURE_STATE => (self.aperture_position(now) as u16 & 0x3f) << 8,
+            APERTURE_STATE => {
+                // The stop index shares APERTURE_DRIVE's low six fraction bits;
+                // stock compares the state it reads back with the target it set.
+                (self.aperture_position(now) as u16 & 0x3f) << 6
+            }
             ZOOM_STATE => 0,
             STATUS => {
                 self.spec.link.status

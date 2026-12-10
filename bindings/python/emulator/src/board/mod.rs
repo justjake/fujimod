@@ -811,6 +811,7 @@ impl Board {
                     board,
                     controls: None,
                     contact_driver: None,
+                    initial_positions: Default::default(),
                     nodes: BTreeMap::new(),
                     contacts: BTreeMap::new(),
                     power_cycle: None,
@@ -896,6 +897,7 @@ impl Board {
                 board,
                 controls: None,
                 contact_driver: None,
+                initial_positions: Default::default(),
                 nodes: built.node_ids,
                 contacts: built.contacts,
                 power_cycle: None,
@@ -1071,6 +1073,13 @@ impl Board {
     fn configure_controls(&mut self, spec: &str) -> PyResult<()> {
         self.session_mut()?
             .configure_controls(json(spec)?)
+            .map_err(error)
+    }
+    /// Set named controls' positions, applying them now and keeping them for
+    /// the panel a loader start's firmware loads at REC.
+    fn set_initial_control_positions(&mut self, spec: &str) -> PyResult<()> {
+        self.session_mut()?
+            .set_initial_control_positions(json(spec)?)
             .map_err(error)
     }
     fn controls_connected(&self) -> PyResult<bool> {
