@@ -23,7 +23,7 @@ impl Session {
     /// Session limits bounded by the firmware's located service setup, so a
     /// firmware that accepts fewer bytes per read than a packet holds (X-T1
     /// 5.52: 248) is never asked for more.
-    fn firmware_limits(&self, firmware_id: &str) -> Result<Limits, JsValue> {
+    pub(crate) fn firmware_limits(&self, firmware_id: &str) -> Result<Limits, JsValue> {
         Limits {
             memory: self.limits.memory,
             configuration: self.limits.configuration,
