@@ -1270,6 +1270,11 @@ pub enum GpioPadModel {
 /// One GPIO pin: a port of the bank and a pin of that port.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
 #[serde(deny_unknown_fields)]
 pub struct GpioPin {
     pub port: u8,
