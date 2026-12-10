@@ -27,6 +27,63 @@
     }
   },
   "controls": {
+    "disp_back_button": {
+      "name": "DISP (display)/BACK button",
+      "location": "rear",
+      "manual_page": 3,
+      "face": "DISP/BACK",
+      "connection_ids": [
+        "controls-gpio-9-5"
+      ],
+      "assignable": false,
+      "pushable": true,
+      "mechanical": false,
+      "behavior": {
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "DISP_B"
+        }
+      }
+    },
+    "menu_ok_button": {
+      "name": "MENU/OK button",
+      "location": "rear",
+      "manual_page": 3,
+      "face": "MENU/OK",
+      "connection_ids": [
+        "controls-adc-3"
+      ],
+      "assignable": false,
+      "pushable": true,
+      "mechanical": false,
+      "behavior": {
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "EXE_M"
+        }
+      }
+    },
+    "playback_button": {
+      "name": "Playback button",
+      "location": "rear",
+      "manual_page": 3,
+      "icon": "playback",
+      "connection_ids": [
+        "controls-gpio-9-6"
+      ],
+      "assignable": false,
+      "pushable": true,
+      "mechanical": false,
+      "behavior": {
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "K_PLAY"
+        }
+      }
+    },
     "rear_command_dial": {
       "name": "Rear command dial",
       "location": "rear",

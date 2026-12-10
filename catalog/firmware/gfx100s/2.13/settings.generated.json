@@ -1,0 +1,1111 @@
+{
+  "$schema": "https://fujimod.com/schemas/settings.generated.schema.json",
+  "schema": 1,
+  "id": "gfx100s-213-settings",
+  "firmware_id": "gfx100s-213",
+  "source": {
+    "flash_offset": 2490368,
+    "address": 16912384,
+    "size": 8389100,
+    "sha256": "eb5372dfda41009b969ccf148f031b3976230a6a9d249d0ea3d0588e6feab157"
+  },
+  "configuration": {
+    "flash_offset": 786432,
+    "bytes": 466944,
+    "sha256": "2aa5a9740f3d6ad83606f3b38e5e02dc37683725a8a5a57c9f9643c4966c2ba2",
+    "basis": "Stock configuration initialization copies this window and validates its signature."
+  },
+  "fields": [],
+  "sections": [],
+  "profile": {
+    "header": {
+      "address": 24410252,
+      "size": 8,
+      "sha256": "baa4e819665811543af626bb2a8b79992e3073b34ce29576b912883baa52d555"
+    },
+    "loader_offset": 328,
+    "power_register": 31,
+    "records": {
+      "main": {
+        "block": 988,
+        "bytes": 8192,
+        "nor_extent_bytes": 262144,
+        "defaults": {
+          "address": 25293848,
+          "size": 7636,
+          "sha256": "975f55b7813a406c2ea32202398a6f471171e2451086f4d19783294cfbf6d9aa"
+        },
+        "defaults_offset": 260,
+        "parity_offset": 7932,
+        "fields": [
+          {
+            "offset": 2,
+            "bytes": [
+              255,
+              255
+            ],
+            "basis": "The stock sequence occupies the first two bytes of erased media."
+          },
+          {
+            "offset": 7928,
+            "bytes": [
+              2,
+              19
+            ],
+            "basis": "The stock main journal writer stamps its settings version."
+          }
+        ]
+      },
+      "custom": {
+        "block": 992,
+        "bytes": 8192,
+        "nor_extent_bytes": 262144,
+        "defaults": {
+          "address": 24410260,
+          "size": 6144,
+          "sha256": "6aade7311c64b1cf4ae84aa7d3e11064f11f2bb4d30b55ab221cb5ea9452d908"
+        },
+        "defaults_offset": 260,
+        "parity_offset": 7932,
+        "fields": [
+          {
+            "offset": 4,
+            "bytes": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "basis": "Empty auxiliary data selected for this virtual profile. The stock writer preserves supplied auxiliary bytes."
+          }
+        ]
+      }
+    },
+    "derived_fields": [
+      {
+        "store": "main",
+        "offset": 749,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_map",
+          "offset": 533,
+          "mask": 255,
+          "otherwise": 0,
+          "values": [
+            {
+              "input": 1,
+              "output": 1
+            },
+            {
+              "input": 2,
+              "output": 2
+            }
+          ]
+        },
+        "basis": "Stock GFX100S main profile initializer."
+      },
+      {
+        "store": "main",
+        "offset": 755,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_map",
+          "offset": 534,
+          "mask": 255,
+          "otherwise": 0,
+          "values": [
+            {
+              "input": 1,
+              "output": 1
+            }
+          ]
+        },
+        "basis": "Stock GFX100S main profile initializer."
+      },
+      {
+        "store": "main",
+        "offset": 743,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_map",
+          "offset": 523,
+          "mask": 255,
+          "otherwise": 1,
+          "values": [
+            {
+              "input": 0,
+              "output": 0
+            },
+            {
+              "input": 1,
+              "output": 1
+            },
+            {
+              "input": 2,
+              "output": 2
+            },
+            {
+              "input": 3,
+              "output": 3
+            },
+            {
+              "input": 4,
+              "output": 4
+            },
+            {
+              "input": 5,
+              "output": 5
+            },
+            {
+              "input": 6,
+              "output": 6
+            },
+            {
+              "input": 7,
+              "output": 7
+            },
+            {
+              "input": 8,
+              "output": 8
+            },
+            {
+              "input": 9,
+              "output": 9
+            },
+            {
+              "input": 10,
+              "output": 10
+            },
+            {
+              "input": 11,
+              "output": 11
+            },
+            {
+              "input": 12,
+              "output": 12
+            },
+            {
+              "input": 13,
+              "output": 13
+            },
+            {
+              "input": 14,
+              "output": 14
+            },
+            {
+              "input": 15,
+              "output": 15
+            },
+            {
+              "input": 16,
+              "output": 16
+            },
+            {
+              "input": 17,
+              "output": 17
+            },
+            {
+              "input": 18,
+              "output": 18
+            },
+            {
+              "input": 19,
+              "output": 19
+            },
+            {
+              "input": 20,
+              "output": 20
+            },
+            {
+              "input": 21,
+              "output": 21
+            },
+            {
+              "input": 22,
+              "output": 22
+            },
+            {
+              "input": 23,
+              "output": 23
+            },
+            {
+              "input": 24,
+              "output": 24
+            },
+            {
+              "input": 25,
+              "output": 25
+            },
+            {
+              "input": 26,
+              "output": 26
+            },
+            {
+              "input": 27,
+              "output": 27
+            },
+            {
+              "input": 28,
+              "output": 28
+            },
+            {
+              "input": 29,
+              "output": 29
+            },
+            {
+              "input": 30,
+              "output": 30
+            },
+            {
+              "input": 31,
+              "output": 31
+            },
+            {
+              "input": 32,
+              "output": 32
+            },
+            {
+              "input": 33,
+              "output": 33
+            },
+            {
+              "input": 34,
+              "output": 34
+            }
+          ]
+        },
+        "basis": "Stock GFX100S main profile initializer."
+      },
+      {
+        "store": "main",
+        "offset": 1465,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_map",
+          "offset": 523,
+          "mask": 255,
+          "otherwise": 0,
+          "values": [
+            {
+              "input": 0,
+              "output": 1
+            }
+          ]
+        },
+        "basis": "Stock GFX100S main profile initializer."
+      },
+      {
+        "store": "main",
+        "offset": 1031,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_map",
+          "offset": 535,
+          "mask": 255,
+          "otherwise": 0,
+          "values": [
+            {
+              "input": 0,
+              "output": 2
+            },
+            {
+              "input": 1,
+              "output": 2
+            },
+            {
+              "input": 2,
+              "output": 2
+            },
+            {
+              "input": 3,
+              "output": 2
+            },
+            {
+              "input": 4,
+              "output": 1
+            },
+            {
+              "input": 5,
+              "output": 1
+            },
+            {
+              "input": 6,
+              "output": 1
+            },
+            {
+              "input": 129,
+              "output": 1
+            },
+            {
+              "input": 130,
+              "output": 2
+            }
+          ]
+        },
+        "basis": "Stock GFX100S main profile initializer."
+      },
+      {
+        "store": "custom",
+        "offset": 389,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_map",
+          "offset": 535,
+          "mask": 255,
+          "otherwise": 0,
+          "values": [
+            {
+              "input": 0,
+              "output": 2
+            },
+            {
+              "input": 1,
+              "output": 2
+            },
+            {
+              "input": 2,
+              "output": 2
+            },
+            {
+              "input": 3,
+              "output": 2
+            },
+            {
+              "input": 4,
+              "output": 1
+            },
+            {
+              "input": 5,
+              "output": 1
+            },
+            {
+              "input": 6,
+              "output": 1
+            },
+            {
+              "input": 129,
+              "output": 1
+            },
+            {
+              "input": 130,
+              "output": 2
+            }
+          ]
+        },
+        "basis": "Stock GFX100S custom initializer repeats the regional fields on six pages."
+      },
+      {
+        "store": "custom",
+        "offset": 1413,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_map",
+          "offset": 535,
+          "mask": 255,
+          "otherwise": 0,
+          "values": [
+            {
+              "input": 0,
+              "output": 2
+            },
+            {
+              "input": 1,
+              "output": 2
+            },
+            {
+              "input": 2,
+              "output": 2
+            },
+            {
+              "input": 3,
+              "output": 2
+            },
+            {
+              "input": 4,
+              "output": 1
+            },
+            {
+              "input": 5,
+              "output": 1
+            },
+            {
+              "input": 6,
+              "output": 1
+            },
+            {
+              "input": 129,
+              "output": 1
+            },
+            {
+              "input": 130,
+              "output": 2
+            }
+          ]
+        },
+        "basis": "Stock GFX100S custom initializer repeats the regional fields on six pages."
+      },
+      {
+        "store": "custom",
+        "offset": 2437,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_map",
+          "offset": 535,
+          "mask": 255,
+          "otherwise": 0,
+          "values": [
+            {
+              "input": 0,
+              "output": 2
+            },
+            {
+              "input": 1,
+              "output": 2
+            },
+            {
+              "input": 2,
+              "output": 2
+            },
+            {
+              "input": 3,
+              "output": 2
+            },
+            {
+              "input": 4,
+              "output": 1
+            },
+            {
+              "input": 5,
+              "output": 1
+            },
+            {
+              "input": 6,
+              "output": 1
+            },
+            {
+              "input": 129,
+              "output": 1
+            },
+            {
+              "input": 130,
+              "output": 2
+            }
+          ]
+        },
+        "basis": "Stock GFX100S custom initializer repeats the regional fields on six pages."
+      },
+      {
+        "store": "custom",
+        "offset": 3461,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_map",
+          "offset": 535,
+          "mask": 255,
+          "otherwise": 0,
+          "values": [
+            {
+              "input": 0,
+              "output": 2
+            },
+            {
+              "input": 1,
+              "output": 2
+            },
+            {
+              "input": 2,
+              "output": 2
+            },
+            {
+              "input": 3,
+              "output": 2
+            },
+            {
+              "input": 4,
+              "output": 1
+            },
+            {
+              "input": 5,
+              "output": 1
+            },
+            {
+              "input": 6,
+              "output": 1
+            },
+            {
+              "input": 129,
+              "output": 1
+            },
+            {
+              "input": 130,
+              "output": 2
+            }
+          ]
+        },
+        "basis": "Stock GFX100S custom initializer repeats the regional fields on six pages."
+      },
+      {
+        "store": "custom",
+        "offset": 4485,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_map",
+          "offset": 535,
+          "mask": 255,
+          "otherwise": 0,
+          "values": [
+            {
+              "input": 0,
+              "output": 2
+            },
+            {
+              "input": 1,
+              "output": 2
+            },
+            {
+              "input": 2,
+              "output": 2
+            },
+            {
+              "input": 3,
+              "output": 2
+            },
+            {
+              "input": 4,
+              "output": 1
+            },
+            {
+              "input": 5,
+              "output": 1
+            },
+            {
+              "input": 6,
+              "output": 1
+            },
+            {
+              "input": 129,
+              "output": 1
+            },
+            {
+              "input": 130,
+              "output": 2
+            }
+          ]
+        },
+        "basis": "Stock GFX100S custom initializer repeats the regional fields on six pages."
+      },
+      {
+        "store": "custom",
+        "offset": 5509,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_map",
+          "offset": 535,
+          "mask": 255,
+          "otherwise": 0,
+          "values": [
+            {
+              "input": 0,
+              "output": 2
+            },
+            {
+              "input": 1,
+              "output": 2
+            },
+            {
+              "input": 2,
+              "output": 2
+            },
+            {
+              "input": 3,
+              "output": 2
+            },
+            {
+              "input": 4,
+              "output": 1
+            },
+            {
+              "input": 5,
+              "output": 1
+            },
+            {
+              "input": 6,
+              "output": 1
+            },
+            {
+              "input": 129,
+              "output": 1
+            },
+            {
+              "input": 130,
+              "output": 2
+            }
+          ]
+        },
+        "basis": "Stock GFX100S custom initializer repeats the regional fields on six pages."
+      },
+      {
+        "store": "main",
+        "offset": 1032,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_map",
+          "offset": 537,
+          "mask": 255,
+          "otherwise": 0,
+          "values": [
+            {
+              "input": 1,
+              "output": 1
+            },
+            {
+              "input": 2,
+              "output": 2
+            },
+            {
+              "input": 3,
+              "output": 3
+            }
+          ]
+        },
+        "basis": "Stock GFX100S main profile initializer."
+      },
+      {
+        "store": "custom",
+        "offset": 390,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_map",
+          "offset": 537,
+          "mask": 255,
+          "otherwise": 0,
+          "values": [
+            {
+              "input": 1,
+              "output": 1
+            },
+            {
+              "input": 2,
+              "output": 2
+            },
+            {
+              "input": 3,
+              "output": 3
+            }
+          ]
+        },
+        "basis": "Stock GFX100S custom initializer repeats the regional fields on six pages."
+      },
+      {
+        "store": "custom",
+        "offset": 1414,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_map",
+          "offset": 537,
+          "mask": 255,
+          "otherwise": 0,
+          "values": [
+            {
+              "input": 1,
+              "output": 1
+            },
+            {
+              "input": 2,
+              "output": 2
+            },
+            {
+              "input": 3,
+              "output": 3
+            }
+          ]
+        },
+        "basis": "Stock GFX100S custom initializer repeats the regional fields on six pages."
+      },
+      {
+        "store": "custom",
+        "offset": 2438,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_map",
+          "offset": 537,
+          "mask": 255,
+          "otherwise": 0,
+          "values": [
+            {
+              "input": 1,
+              "output": 1
+            },
+            {
+              "input": 2,
+              "output": 2
+            },
+            {
+              "input": 3,
+              "output": 3
+            }
+          ]
+        },
+        "basis": "Stock GFX100S custom initializer repeats the regional fields on six pages."
+      },
+      {
+        "store": "custom",
+        "offset": 3462,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_map",
+          "offset": 537,
+          "mask": 255,
+          "otherwise": 0,
+          "values": [
+            {
+              "input": 1,
+              "output": 1
+            },
+            {
+              "input": 2,
+              "output": 2
+            },
+            {
+              "input": 3,
+              "output": 3
+            }
+          ]
+        },
+        "basis": "Stock GFX100S custom initializer repeats the regional fields on six pages."
+      },
+      {
+        "store": "custom",
+        "offset": 4486,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_map",
+          "offset": 537,
+          "mask": 255,
+          "otherwise": 0,
+          "values": [
+            {
+              "input": 1,
+              "output": 1
+            },
+            {
+              "input": 2,
+              "output": 2
+            },
+            {
+              "input": 3,
+              "output": 3
+            }
+          ]
+        },
+        "basis": "Stock GFX100S custom initializer repeats the regional fields on six pages."
+      },
+      {
+        "store": "custom",
+        "offset": 5510,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_map",
+          "offset": 537,
+          "mask": 255,
+          "otherwise": 0,
+          "values": [
+            {
+              "input": 1,
+              "output": 1
+            },
+            {
+              "input": 2,
+              "output": 2
+            },
+            {
+              "input": 3,
+              "output": 3
+            }
+          ]
+        },
+        "basis": "Stock GFX100S custom initializer repeats the regional fields on six pages."
+      },
+      {
+        "store": "main",
+        "offset": 1033,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_map",
+          "offset": 536,
+          "mask": 255,
+          "otherwise": 1,
+          "values": [
+            {
+              "input": 1,
+              "output": 0
+            }
+          ]
+        },
+        "basis": "Stock GFX100S main profile initializer."
+      },
+      {
+        "store": "custom",
+        "offset": 391,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_map",
+          "offset": 536,
+          "mask": 255,
+          "otherwise": 1,
+          "values": [
+            {
+              "input": 1,
+              "output": 0
+            }
+          ]
+        },
+        "basis": "Stock GFX100S custom initializer repeats the regional fields on six pages."
+      },
+      {
+        "store": "custom",
+        "offset": 1415,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_map",
+          "offset": 536,
+          "mask": 255,
+          "otherwise": 1,
+          "values": [
+            {
+              "input": 1,
+              "output": 0
+            }
+          ]
+        },
+        "basis": "Stock GFX100S custom initializer repeats the regional fields on six pages."
+      },
+      {
+        "store": "custom",
+        "offset": 2439,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_map",
+          "offset": 536,
+          "mask": 255,
+          "otherwise": 1,
+          "values": [
+            {
+              "input": 1,
+              "output": 0
+            }
+          ]
+        },
+        "basis": "Stock GFX100S custom initializer repeats the regional fields on six pages."
+      },
+      {
+        "store": "custom",
+        "offset": 3463,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_map",
+          "offset": 536,
+          "mask": 255,
+          "otherwise": 1,
+          "values": [
+            {
+              "input": 1,
+              "output": 0
+            }
+          ]
+        },
+        "basis": "Stock GFX100S custom initializer repeats the regional fields on six pages."
+      },
+      {
+        "store": "custom",
+        "offset": 4487,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_map",
+          "offset": 536,
+          "mask": 255,
+          "otherwise": 1,
+          "values": [
+            {
+              "input": 1,
+              "output": 0
+            }
+          ]
+        },
+        "basis": "Stock GFX100S custom initializer repeats the regional fields on six pages."
+      },
+      {
+        "store": "custom",
+        "offset": 5511,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_map",
+          "offset": 536,
+          "mask": 255,
+          "otherwise": 1,
+          "values": [
+            {
+              "input": 1,
+              "output": 0
+            }
+          ]
+        },
+        "basis": "Stock GFX100S custom initializer repeats the regional fields on six pages."
+      },
+      {
+        "store": "main",
+        "offset": 827,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_copy",
+          "offset": 35427
+        },
+        "basis": "Stock GFX100S main profile initializer."
+      },
+      {
+        "store": "main",
+        "offset": 1561,
+        "bytes": 32,
+        "source": {
+          "kind": "bank_copy",
+          "offset": 35394
+        },
+        "basis": "Stock GFX100S main profile initializer."
+      },
+      {
+        "store": "main",
+        "offset": 1557,
+        "bytes": 4,
+        "source": {
+          "kind": "bank_copy",
+          "offset": 331
+        },
+        "basis": "Stock GFX100S main profile initializer."
+      },
+      {
+        "store": "main",
+        "offset": 1553,
+        "bytes": 4,
+        "source": {
+          "kind": "bank_copy",
+          "offset": 339
+        },
+        "basis": "Stock GFX100S main profile initializer."
+      },
+      {
+        "store": "main",
+        "offset": 1593,
+        "bytes": 40,
+        "source": {
+          "kind": "fill",
+          "value": 0
+        },
+        "basis": "Stock GFX100S main profile initializer."
+      },
+      {
+        "store": "main",
+        "offset": 7896,
+        "bytes": 32,
+        "source": {
+          "kind": "fill",
+          "value": 255
+        },
+        "basis": "Main journal fallback retains erased bytes outside the version stamp."
+      },
+      {
+        "store": "main",
+        "offset": 7930,
+        "bytes": 2,
+        "source": {
+          "kind": "fill",
+          "value": 255
+        },
+        "basis": "Main journal fallback retains erased bytes outside the version stamp."
+      }
+    ]
+  },
+  "settings": {
+    "language": {
+      "store": "main",
+      "offset": 743,
+      "values": {
+        "en": [
+          1
+        ]
+      }
+    },
+    "setup": {
+      "store": "header",
+      "offset": 4,
+      "values": {
+        "done": [
+          30
+        ]
+      },
+      "additional_writes": {
+        "done": [
+          {
+            "store": "main",
+            "offset": 3932,
+            "bytes": [
+              1
+            ]
+          },
+          {
+            "store": "main",
+            "offset": 636,
+            "bytes": [
+              8
+            ]
+          }
+        ]
+      }
+    }
+  }
+}

@@ -58,5 +58,59 @@
       "label": "2",
       "basis": "GFX100S specifications: two SD card slots (UHS-II)."
     }
+  ],
+  "connections": [
+    {
+      "id": "controls-gpio-9-5",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 9,
+          "pin": 5,
+          "active_level": false
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "gfx100s-213"
+        ]
+      }
+    },
+    {
+      "id": "controls-gpio-9-6",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 9,
+          "pin": 6,
+          "active_level": false
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "gfx100s-213"
+        ]
+      }
+    },
+    {
+      "id": "controls-adc-3",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 3
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "gfx100s-213"
+        ]
+      }
+    }
   ]
 }
