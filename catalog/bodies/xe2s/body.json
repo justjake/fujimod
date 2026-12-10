@@ -2710,19 +2710,19 @@
         "sd_clocks": {
           "kind": "sdhci-clocks"
         },
-        "serial_audio_transmitter": {
-          "kind": "serial-audio-transmitter",
-          "ram_bytes": 536870912,
-          "max_transfer_bytes": 1048576,
-          "ticks_per_byte": 64,
-          "minimum_ticks": 1000
-        },
         "sdio": {
           "kind": "sdio-host",
           "transfer_ticks": 100,
           "clock_ticks": 2,
           "rca": 4660,
           "ram_bytes": 536870912
+        },
+        "serial_audio_transmitter": {
+          "kind": "serial-audio-transmitter",
+          "ram_bytes": 536870912,
+          "max_transfer_bytes": 1048576,
+          "ticks_per_byte": 64,
+          "minimum_ticks": 1000
         },
         "serial_gpio": {
           "kind": "gpio",
