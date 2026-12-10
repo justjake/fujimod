@@ -28,12 +28,12 @@ impl super::serial::Endpoint for PowerController {
             return Err("power-controller input bits outside the register or mask".into());
         }
         let old = self.register(register);
-        self.set_register(register, (old & !mask) | value);
         let n = register as usize;
         if self.inputs.len() != 128 {
             self.inputs.resize(128, 0);
         }
         self.inputs[n] |= mask;
+        self.set_register(register, (old & !mask) | value);
         Ok(())
     }
     fn input_bits(&self, register: u8) -> Result<u16, String> {
@@ -225,7 +225,8 @@ impl PowerController {
         {
             let seconds = u64::from(self.registers[alarm.low as usize])
                 | u64::from(self.registers[alarm.high as usize]) << 16;
-            let due = (value == alarm.enable_value).then(|| {
+            let driven = value & !self.inputs.get(address).copied().unwrap_or(0);
+            let due = (driven == alarm.enable_value).then(|| {
                 self.now_ns
                     .saturating_add(seconds.saturating_mul(1_000_000_000))
             });
@@ -498,6 +499,33 @@ mod tests {
         write(&mut restored, 0x27, 3); // retained sleep packet, no RTC commit
         assert_eq!(read(&mut restored, 0x23), 0x1236);
     }
+    #[test]
+    fn an_external_input_bit_in_the_enable_register_does_not_stop_the_alarm_arming() {
+        use crate::serial::Endpoint;
+        fn write(m: &mut PowerController, r: u8, value: u16) {
+            let [hi, lo] = value.to_be_bytes();
+            let command = 0x80 | r;
+            for byte in [
+                command,
+                hi,
+                lo,
+                !(command.wrapping_add(hi).wrapping_add(lo)),
+            ] {
+                m.exchange(byte);
+            }
+        }
+        let mut m = PowerController::new();
+        m.configure_alarm(0x25, 0x26, 0x12, 0x101);
+        m.set_register(0x25, 1);
+        m.set_register(0x26, 0);
+        m.set_input_bits(0x12, 0x30, 0x10).unwrap();
+        write(&mut m, 0x12, 0x0101);
+        assert_eq!(m.register(0x12), 0x0111);
+        assert_eq!(m.alarm_due_ns(), Some(1_000_000_000));
+        m.set_input_bits(0x12, 0x30, 0).unwrap();
+        assert_eq!(m.alarm_due_ns(), Some(1_000_000_000));
+    }
+
     #[test]
     fn the_wake_alarm_arms_from_the_enable_write_and_disarms_on_any_other_value() {
         let mut m = PowerController::new();
