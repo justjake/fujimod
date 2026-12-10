@@ -836,6 +836,7 @@ class BlockDeviceVariant63(TypedDict, total=False):
     model: Required[Literal["xp5_gpio"]]
     pad_model: NotRequired[GpioPadModel | None]
     port: NotRequired[int | None]
+    power_latch: NotRequired[GpioPin | None]
 
 
 class BlockDeviceVariant64(TypedDict, total=False):
@@ -3715,6 +3716,11 @@ class GpioOutputWord(TypedDict, total=False):
 type GpioPadModel = Literal["data-latch"]
 
 
+class GpioPin(TypedDict, total=False):
+    pin: Required[int]
+    port: Required[int]
+
+
 class GpioPinLevel(TypedDict, total=False):
     high: Required[bool]
     pin: Required[int]
@@ -5135,6 +5141,7 @@ class PeripheralPartVariant10(TypedDict, total=False):
     port_detection: NotRequired[PowerPortDetection | None]
     registers: NotRequired[list[PowerControllerRegister]]
     transport: NotRequired[PowerControllerTransport | None]
+    wake_alarm: NotRequired[PowerWakeAlarm | None]
 
 
 class PeripheralPartVariant11(TypedDict, total=False):
@@ -5432,6 +5439,14 @@ class PowerPortDetection(TypedDict, total=False):
     request_register: Required[int]
     request_value: Required[int]
     result_register: Required[int]
+
+
+class PowerWakeAlarm(TypedDict, total=False):
+    enable: Required[int]
+    enable_value: Required[int]
+    evidence: Required[Evidence]
+    seconds_high: Required[int]
+    seconds_low: Required[int]
 
 
 type ProcessorArchitecture = Literal["arm32", "aarch64"]

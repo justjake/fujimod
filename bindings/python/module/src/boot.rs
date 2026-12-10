@@ -146,11 +146,13 @@ impl Boot for CatalogBoot {
                 },
             )?;
             let inputs = camera.take_xp5_inputs()?;
+            let latest_inputs = camera.take_xp5_latest_inputs();
             let read_limit = camera.read_limit;
             let session = camera.session;
             return Ok(Opened::Xp5 {
                 session: Box::new(session),
                 inputs: Box::new(inputs),
+                latest_inputs,
                 read_limit,
             });
         }

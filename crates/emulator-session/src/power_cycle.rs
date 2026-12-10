@@ -49,6 +49,10 @@ impl PowerCycle {
         self.logic_inputs = inputs;
         self
     }
+    /// The supply this cycle follows; it changes at each cold epoch.
+    pub fn supply(&self) -> &SharedSupply {
+        &self.supply
+    }
     pub(crate) fn clear_retained(&mut self) {
         self.retained = None;
     }

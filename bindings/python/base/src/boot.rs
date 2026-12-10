@@ -49,6 +49,8 @@ pub enum Opened {
     Xp5 {
         session: Box<Session>,
         inputs: Box<fujimod_emulator_xp5_board::session::Inputs>,
+        /// Publishes the inputs of each board a power cycle rebuilds.
+        latest_inputs: Option<fujimod_emulator_xp5_board::power_cycle::LatestInputs>,
         read_limit: usize,
     },
 }
