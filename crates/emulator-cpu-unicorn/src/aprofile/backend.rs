@@ -119,7 +119,9 @@ impl Cpu for Core {
         Ok(())
     }
     fn take_guest_entry_samples(&self) -> Result<Vec<GuestEntrySample>, String> {
-        Ok(std::mem::take(&mut *self.execution.guest_samples.borrow_mut()))
+        Ok(std::mem::take(
+            &mut *self.execution.guest_samples.borrow_mut(),
+        ))
     }
     fn features(&self) -> Features {
         Features {

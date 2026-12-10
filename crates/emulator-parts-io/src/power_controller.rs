@@ -519,7 +519,7 @@ mod tests {
 
     #[test]
     fn a_rail_follows_the_registers_and_the_armed_alarm_and_reloads_them_cold() {
-        use fujimod_emulator_devices::power_supply::{PowerSupply, Supply};
+        use fujimod_emulator_devices::power_supply::Supply;
         let rail = PowerRail::new();
         let mut m = PowerController::new();
         m.configure_alarm(0x25, 0x26, 0x12, 257);
@@ -563,8 +563,10 @@ mod tests {
         m.set_register(0x31, 9);
         let kept = rail.supply().lock().unwrap().retained().unwrap();
         let words: Vec<u16> = kept
-            .chunks_exact(2)
-            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| u16::from_le_bytes(*pair))
             .collect();
         assert_eq!((words[0x30], words[0x31]), (0, 9));
     }

@@ -21,7 +21,6 @@ use std::{
 };
 mod a64;
 mod backend;
-mod guest_entries;
 #[cfg(not(target_os = "emscripten"))]
 mod clocked_poll;
 pub mod coherence;
@@ -29,6 +28,7 @@ mod coherent_cpu;
 #[cfg(test)]
 mod coherent_cpu_tests;
 mod exclusive_hook;
+mod guest_entries;
 mod translation_attributes;
 #[cfg(test)]
 mod translation_attributes_tests;

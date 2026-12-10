@@ -67,8 +67,10 @@ impl PowerRail {
             return Err("retained power-controller registers are not whole words".into());
         }
         let words: Vec<u16> = retained
-            .chunks_exact(2)
-            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| u16::from_le_bytes(*pair))
             .collect();
         let rail = Self::new();
         rail.0.lock().unwrap().restored = Some(words);
