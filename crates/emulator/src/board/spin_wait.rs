@@ -48,8 +48,8 @@ pub(super) struct Held {
     pstate: u64,
 }
 
-/// Host-only state of held spins. It is never part of board state: every
-/// run ends with no processor held.
+/// State of held spins. Every run ends with no processor held, so only the
+/// debt is board state, which a keyframe saves.
 pub(super) struct Spins {
     held: Vec<Option<Held>>,
     /// A write reached a held processor's reads; it is walked again before
@@ -82,16 +82,17 @@ impl Spins {
     pub(super) fn debt(&self) -> &[u64] {
         &self.debt
     }
-    /// Take the debts of a saved board boundary, where no processor is held.
-    /// A boundary saved without them owes nothing.
-    pub(super) fn restore_debt(&mut self, debt: &[u64]) {
-        for held in &mut self.held {
-            *held = None;
+    /// Take the debts of a saved board boundary. Neither the boundary nor
+    /// the board it restores holds a processor (`checkpoint_boundary`).
+    pub(super) fn restore_debt(&mut self, debt: &[u64]) -> Result<(), String> {
+        if self.any_held() || self.woken.contains(&true) {
+            return Err("spin debt restored while a processor is held".into());
         }
-        self.woken.fill(false);
-        for (core, owed) in self.debt.iter_mut().enumerate() {
-            *owed = debt.get(core).copied().unwrap_or(0);
+        if debt.len() != self.debt.len() {
+            return Err("keyframe spin debt does not match the board's processors".into());
         }
+        self.debt.copy_from_slice(debt);
+        Ok(())
     }
     fn count(&mut self, core: usize, name: &'static str, n: u64) {
         *self.counters[core].entry(name).or_default() += n;

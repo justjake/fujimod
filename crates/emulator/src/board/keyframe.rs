@@ -25,8 +25,8 @@ struct Saved {
     epoch_instructions: Vec<u64>,
     accounted: Vec<u64>,
     /// Entries each processor executed in a walk out of a held spin that the
-    /// run's end left unaccounted. Its registers are already past them.
-    #[serde(default)]
+    /// run's end left unaccounted. Its registers are already past them, so a
+    /// keyframe without them cannot be restored.
     spin_debt: Vec<u64>,
     deadlines: Vec<Option<u64>>,
     generations: Vec<u64>,
@@ -93,6 +93,12 @@ impl Keyframe {
         &self.saved.instructions
     }
 }
+#[cfg(test)]
+impl Keyframe {
+    pub(super) fn spin_debt_mut(&mut self) -> &mut Vec<u64> {
+        &mut self.saved.spin_debt
+    }
+}
 impl State {
     fn checkpoint_boundary(&self) -> Result<(), String> {
         if self.active_slice.is_some() || self.parallel.is_some() || self.memory_access {
@@ -100,6 +106,11 @@ impl State {
         }
         if self.memory.models_data_cache() {
             return Err("keyframes do not support modeled data-cache state".into());
+        }
+        // A held processor's registers stand at the walk's first state, not
+        // at its entry count; only its next turn resumes it.
+        if self.spins.any_held() {
+            return Err("keyframe requires no processor held in a spin".into());
         }
         Ok(())
     }
@@ -240,7 +251,7 @@ impl State {
         self.epoch_instructions
             .clone_from(&saved.epoch_instructions);
         self.accounted.clone_from(&saved.accounted);
-        self.spins.restore_debt(&saved.spin_debt);
+        self.spins.restore_debt(&saved.spin_debt)?;
         self.deadlines.clone_from(&saved.deadlines);
         self.generations.clone_from(&saved.generations);
         self.error.clone_from(&saved.error);
@@ -352,12 +363,7 @@ impl Board {
     pub fn restore_keyframe(&mut self, saved: &Keyframe) -> Result<(), String> {
         self.return_execute_in_place()?;
         self.keyframe_owner(saved)?;
-        // The engines learn the policy only from `set_execution_policy`.
-        // Restoring the board's own copy alone would leave them on the policy
-        // the board was built with, and a later request for the keyframe's
-        // policy would find nothing to change.
-        self.set_execution_policy(saved.execution_policy())?;
-        let mut state = self
+        let state = self
             .state
             .try_borrow_mut()
             .map_err(|_| "keyframe requires a stopped board")?;
@@ -417,6 +423,20 @@ impl Board {
             .lock()
             .map_err(|_| "exclusive monitors poisoned")?
             .validate_checkpoint(&saved.exclusive)?;
+        if saved.saved.spin_debt.len() != state.spins.debt().len() {
+            return Err("keyframe spin debt does not match the board's processors".into());
+        }
+        drop(state);
+        // The engines learn the policy only from `set_execution_policy`.
+        // Restoring the board's own copy alone would leave them on the policy
+        // the board was built with, and a later request for the keyframe's
+        // policy would find nothing to change. A keyframe is validated first,
+        // so a refused one leaves the board on its own policy.
+        self.set_execution_policy(saved.execution_policy())?;
+        let mut state = self
+            .state
+            .try_borrow_mut()
+            .map_err(|_| "keyframe requires a stopped board")?;
         let result = (|| {
             let memory = state.memory.clone();
             state
