@@ -147,7 +147,7 @@ impl Device for KbEngine {
         }
         match offset {
             STATUS => {}
-            FINISHED => return cx.unmodeled(),
+            FINISHED => cx.unmodeled(),
             ACKNOWLEDGE => {
                 self.state.words.insert(ACKNOWLEDGE, value & 1);
                 if value & 1 != 0 {
