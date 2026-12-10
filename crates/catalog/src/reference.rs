@@ -423,6 +423,7 @@ impl Soc {
                         }
                     }
                     crate::soc::BlockDevice::StillEngine { evidence, .. }
+                    | crate::soc::BlockDevice::KbEngine { evidence, .. }
                     | crate::soc::BlockDevice::Dsp { evidence, .. } => {
                         for item in evidence {
                             item.validate()?;

@@ -269,6 +269,23 @@
         },
         "jedec_id": 2145056
       },
+      "xp4_kb_engine": {
+        "basis": "Declared from the X-E4 2.01 driver of the page at 0xfffba000, whose trace tags are KB_ and whose task is 0x60233b0: it waits for status bits 8 and 24, latches a start through control bit 31, and takes its completion on line 139, the request-table row the handler at 0x020495e8 registers (it acknowledges through word +0x48). The register words read back their last write. What the engine computes, and the run time (the filter engine's 2 ms stand-in), are not measured.",
+        "base": 4294680576,
+        "irq": 139,
+        "run_ticks": 108000
+      },
+      "gpio_interrupts": {
+        "basis": "Declared from the X-T4 2.12 connector: the X-E4 stock firmware is not known to register pad 15.1, so the X-T4's lens-ready ready-high interrupt is declared here. GIC 166 is asserted while the ready pad is high; the mount declares GIC 182 for the ready-low route. The X-E4 pads and GIC lines are not measured; the only X-E4 evidence is a stock boot with the X-T4 connector wiring injected, where the connector powers, reads one identification record and serves lens traffic with both routes.",
+        "routes": [
+          {
+            "port": 15,
+            "pin": 1,
+            "line": 166,
+            "active_high": true
+          }
+        ]
+      },
       "spi_inputs": {
         "1": {
           "basis": "Declared virtual X-E4 startup inputs; physical SPI levels and power-controller register values are not measured.",
@@ -387,17 +404,6 @@
       "temperature_input": {
         "basis": "Declared virtual ambient temperature of 25 C used by the Discovery run; physical temperature is not measured.",
         "millicelsius": 25000
-      },
-      "gpio_interrupts": {
-        "basis": "Declared from the X-T4 2.12 connector: the X-E4 stock firmware is not known to register pad 15.1, so the X-T4's lens-ready ready-high interrupt is declared here. GIC 166 is asserted while the ready pad is high; the mount declares GIC 182 for the ready-low route. The X-E4 pads and GIC lines are not measured; the only X-E4 evidence is a stock boot with the X-T4 connector wiring injected, where the connector powers, reads one identification record and serves lens traffic with both routes.",
-        "routes": [
-          {
-            "port": 15,
-            "pin": 1,
-            "line": 166,
-            "active_high": true
-          }
-        ]
       }
     },
     "xp4_lens_mount": {

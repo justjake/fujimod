@@ -429,6 +429,7 @@ type BlockDevice = (
     | BlockDeviceVariant96
     | BlockDeviceVariant97
     | BlockDeviceVariant98
+    | BlockDeviceVariant99
 )
 
 
@@ -750,59 +751,61 @@ class BlockDeviceVariant5(TypedDict, total=False):
 
 class BlockDeviceVariant50(TypedDict, total=False):
     basis: NotRequired[str | None]
+    evidence: NotRequired[list[Evidence]]
+    model: Required[Literal["kb_engine"]]
+    run_ticks: Required[int]
+
+
+class BlockDeviceVariant51(TypedDict, total=False):
+    basis: NotRequired[str | None]
     control_block_ids: NotRequired[list[str]]
     evidence: NotRequired[list[Evidence]]
     model: Required[Literal["dsp"]]
     run_ticks: Required[int]
 
 
-class BlockDeviceVariant51(TypedDict, total=False):
+class BlockDeviceVariant52(TypedDict, total=False):
     basis: NotRequired[str | None]
     channels: Required[int]
     counter_block_id: Required[str]
     model: Required[Literal["countdown_timer"]]
 
 
-class BlockDeviceVariant52(TypedDict, total=False):
+class BlockDeviceVariant53(TypedDict, total=False):
     basis: NotRequired[str | None]
     model: Required[Literal["usb_condition"]]
 
 
-class BlockDeviceVariant53(TypedDict, total=False):
+class BlockDeviceVariant54(TypedDict, total=False):
     basis: Required[str]
     focus_capture: Required[bool]
     model: Required[Literal["xp5_timer"]]
 
 
-class BlockDeviceVariant54(TypedDict, total=False):
+class BlockDeviceVariant55(TypedDict, total=False):
     basis: Required[str]
     model: Required[Literal["xp5_timer_extended"]]
 
 
-class BlockDeviceVariant55(TypedDict, total=False):
+class BlockDeviceVariant56(TypedDict, total=False):
     basis: Required[str]
     model: Required[Literal["serial_flash_aperture"]]
 
 
-class BlockDeviceVariant56(TypedDict, total=False):
+class BlockDeviceVariant57(TypedDict, total=False):
     basis: Required[str]
     model: Required[Literal["serial_flash_controller"]]
 
 
-class BlockDeviceVariant57(TypedDict, total=False):
+class BlockDeviceVariant58(TypedDict, total=False):
     basis: Required[str]
     model: Required[Literal["flash_storage_dma"]]
 
 
-class BlockDeviceVariant58(TypedDict, total=False):
+class BlockDeviceVariant59(TypedDict, total=False):
     basis: Required[str]
     configuration_word: NotRequired[int | None]
     model: Required[Literal["gates"]]
-
-
-class BlockDeviceVariant59(TypedDict, total=False):
-    basis: Required[str]
-    model: Required[Literal["clock_banks"]]
 
 
 class BlockDeviceVariant6(TypedDict, total=False):
@@ -814,24 +817,29 @@ class BlockDeviceVariant6(TypedDict, total=False):
 
 class BlockDeviceVariant60(TypedDict, total=False):
     basis: Required[str]
-    model: Required[Literal["panel_pll"]]
+    model: Required[Literal["clock_banks"]]
 
 
 class BlockDeviceVariant61(TypedDict, total=False):
+    basis: Required[str]
+    model: Required[Literal["panel_pll"]]
+
+
+class BlockDeviceVariant62(TypedDict, total=False):
     a53_irq_base: NotRequired[int | None]
     basis: Required[str]
     companion_irq_base: NotRequired[int | None]
     model: Required[Literal["general_dma"]]
 
 
-class BlockDeviceVariant62(TypedDict, total=False):
+class BlockDeviceVariant63(TypedDict, total=False):
     basis: Required[str]
     bytes_per_tick: Required[int]
     model: Required[Literal["audio_dma"]]
     setup_ticks: Required[int]
 
 
-class BlockDeviceVariant63(TypedDict, total=False):
+class BlockDeviceVariant64(TypedDict, total=False):
     basis: Required[str]
     model: Required[Literal["xp5_gpio"]]
     pad_model: NotRequired[GpioPadModel | None]
@@ -839,37 +847,31 @@ class BlockDeviceVariant63(TypedDict, total=False):
     power_latch: NotRequired[GpioPin | None]
 
 
-class BlockDeviceVariant64(TypedDict, total=False):
+class BlockDeviceVariant65(TypedDict, total=False):
     basis: Required[str]
     model: Required[Literal["xp5_adc"]]
 
 
-class BlockDeviceVariant65(TypedDict, total=False):
+class BlockDeviceVariant66(TypedDict, total=False):
     basis: Required[str]
     model: Required[Literal["temperature"]]
 
 
-class BlockDeviceVariant66(TypedDict, total=False):
+class BlockDeviceVariant67(TypedDict, total=False):
     basis: Required[str]
     model: Required[Literal["interprocessor_mailbox"]]
 
 
-class BlockDeviceVariant67(TypedDict, total=False):
+class BlockDeviceVariant68(TypedDict, total=False):
     basis: Required[str]
     model: Required[Literal["audio_serial"]]
     reset_offset: Required[int]
 
 
-class BlockDeviceVariant68(TypedDict, total=False):
+class BlockDeviceVariant69(TypedDict, total=False):
     basis: Required[str]
     commit_ticks: Required[int]
     model: Required[Literal["memory_configuration"]]
-
-
-class BlockDeviceVariant69(TypedDict, total=False):
-    basis: Required[str]
-    hot_plug_block_id: Required[str]
-    model: Required[Literal["hdmi_transmitter"]]
 
 
 class BlockDeviceVariant7(TypedDict, total=False):
@@ -882,55 +884,56 @@ class BlockDeviceVariant7(TypedDict, total=False):
 
 class BlockDeviceVariant70(TypedDict, total=False):
     basis: Required[str]
-    connected_level: Required[int]
-    model: Required[Literal["cable_status"]]
+    hot_plug_block_id: Required[str]
+    model: Required[Literal["hdmi_transmitter"]]
 
 
 class BlockDeviceVariant71(TypedDict, total=False):
     basis: Required[str]
-    model: Required[Literal["ddr_phy"]]
+    connected_level: Required[int]
+    model: Required[Literal["cable_status"]]
 
 
 class BlockDeviceVariant72(TypedDict, total=False):
     basis: Required[str]
-    model: Required[Literal["sd_interface"]]
+    model: Required[Literal["ddr_phy"]]
 
 
 class BlockDeviceVariant73(TypedDict, total=False):
+    basis: Required[str]
+    model: Required[Literal["sd_interface"]]
+
+
+class BlockDeviceVariant74(TypedDict, total=False):
     basis: Required[str]
     clock_ticks: Required[int]
     model: Required[Literal["sdhci_uhs2"]]
 
 
-class BlockDeviceVariant74(TypedDict, total=False):
+class BlockDeviceVariant75(TypedDict, total=False):
     basis: Required[str]
     model: Required[Literal["display_output_link"]]
 
 
-class BlockDeviceVariant75(TypedDict, total=False):
+class BlockDeviceVariant76(TypedDict, total=False):
     basis: Required[str]
     model: Required[Literal["renderer"]]
     preserve_rgba8_pixmap_words: NotRequired[bool | None]
 
 
-class BlockDeviceVariant76(TypedDict, total=False):
+class BlockDeviceVariant77(TypedDict, total=False):
     basis: Required[str]
     model: Required[Literal["imaging_phy"]]
 
 
-class BlockDeviceVariant77(TypedDict, total=False):
+class BlockDeviceVariant78(TypedDict, total=False):
     basis: Required[str]
     model: Required[Literal["imaging_input"]]
 
 
-class BlockDeviceVariant78(TypedDict, total=False):
-    basis: Required[str]
-    model: Required[Literal["imaging_resize"]]
-
-
 class BlockDeviceVariant79(TypedDict, total=False):
     basis: Required[str]
-    model: Required[Literal["imaging_paf"]]
+    model: Required[Literal["imaging_resize"]]
 
 
 class BlockDeviceVariant8(TypedDict, total=False):
@@ -942,61 +945,61 @@ class BlockDeviceVariant8(TypedDict, total=False):
 
 class BlockDeviceVariant80(TypedDict, total=False):
     basis: Required[str]
-    focus_statistics: NotRequired[bool]
-    model: Required[Literal["imaging_preview"]]
+    model: Required[Literal["imaging_paf"]]
 
 
 class BlockDeviceVariant81(TypedDict, total=False):
     basis: Required[str]
-    model: Required[Literal["imaging_rifp_io"]]
+    focus_statistics: NotRequired[bool]
+    model: Required[Literal["imaging_preview"]]
 
 
 class BlockDeviceVariant82(TypedDict, total=False):
     basis: Required[str]
-    model: Required[Literal["imaging_rifp"]]
+    model: Required[Literal["imaging_rifp_io"]]
 
 
 class BlockDeviceVariant83(TypedDict, total=False):
     basis: Required[str]
-    handshake: NotRequired[CompletionHandshake | None]
-    model: Required[Literal["imaging_tnr"]]
+    model: Required[Literal["imaging_rifp"]]
 
 
 class BlockDeviceVariant84(TypedDict, total=False):
     basis: Required[str]
     handshake: NotRequired[CompletionHandshake | None]
-    model: Required[Literal["imaging_fcnv"]]
+    model: Required[Literal["imaging_tnr"]]
 
 
 class BlockDeviceVariant85(TypedDict, total=False):
     basis: Required[str]
     handshake: NotRequired[CompletionHandshake | None]
-    model: Required[Literal["imaging_filter_scaler"]]
+    model: Required[Literal["imaging_fcnv"]]
 
 
 class BlockDeviceVariant86(TypedDict, total=False):
     basis: Required[str]
     handshake: NotRequired[CompletionHandshake | None]
-    model: Required[Literal["imaging_rzl2"]]
+    model: Required[Literal["imaging_filter_scaler"]]
 
 
 class BlockDeviceVariant87(TypedDict, total=False):
+    basis: Required[str]
+    handshake: NotRequired[CompletionHandshake | None]
+    model: Required[Literal["imaging_rzl2"]]
+
+
+class BlockDeviceVariant88(TypedDict, total=False):
     basis: Required[str]
     handshake: NotRequired[CompletionHandshake | None]
     inline_source: NotRequired[bool]
     model: Required[Literal["imaging_resz"]]
 
 
-class BlockDeviceVariant88(TypedDict, total=False):
+class BlockDeviceVariant89(TypedDict, total=False):
     basis: Required[str]
     channels: Required[int]
     model: Required[Literal["input_capture"]]
     transmit_requests: NotRequired[list[CaptureTransmit]]
-
-
-class BlockDeviceVariant89(TypedDict, total=False):
-    basis: Required[str]
-    model: Required[Literal["pl011"]]
 
 
 class BlockDeviceVariant9(TypedDict, total=False):
@@ -1006,6 +1009,11 @@ class BlockDeviceVariant9(TypedDict, total=False):
 
 class BlockDeviceVariant90(TypedDict, total=False):
     basis: Required[str]
+    model: Required[Literal["pl011"]]
+
+
+class BlockDeviceVariant91(TypedDict, total=False):
+    basis: Required[str]
     companion_irq_line: NotRequired[int | None]
     model: Required[Literal["pl022"]]
     receive_request: NotRequired[int | None]
@@ -1014,7 +1022,7 @@ class BlockDeviceVariant90(TypedDict, total=False):
     transmit_request: NotRequired[int | None]
 
 
-class BlockDeviceVariant91(TypedDict, total=False):
+class BlockDeviceVariant92(TypedDict, total=False):
     ack: NotRequired[CompletionAck | None]
     basis: Required[str]
     completion: NotRequired[list[CompletionWrite]]
@@ -1026,39 +1034,39 @@ class BlockDeviceVariant91(TypedDict, total=False):
     starts: NotRequired[list[CompletionStart]]
 
 
-class BlockDeviceVariant92(TypedDict, total=False):
+class BlockDeviceVariant93(TypedDict, total=False):
     basis: Required[str]
     model: Required[Literal["video_codec"]]
 
 
-class BlockDeviceVariant93(TypedDict, total=False):
+class BlockDeviceVariant94(TypedDict, total=False):
     basis: Required[str]
     direct_flash_straps: Required[int]
     model: Required[Literal["boot_control"]]
 
 
-class BlockDeviceVariant94(TypedDict, total=False):
+class BlockDeviceVariant95(TypedDict, total=False):
     basis: Required[str]
     model: Required[Literal["imaging_buffer"]]
 
 
-class BlockDeviceVariant95(TypedDict, total=False):
+class BlockDeviceVariant96(TypedDict, total=False):
     basis: Required[str]
     handshake: NotRequired[CompletionHandshake | None]
     model: Required[Literal["imaging_dsp"]]
 
 
-class BlockDeviceVariant96(TypedDict, total=False):
+class BlockDeviceVariant97(TypedDict, total=False):
     basis: Required[str]
     model: Required[Literal["bank_command"]]
 
 
-class BlockDeviceVariant97(TypedDict, total=False):
+class BlockDeviceVariant98(TypedDict, total=False):
     basis: Required[str]
     model: Required[Literal["unmodeled_bus_drain"]]
 
 
-class BlockDeviceVariant98(TypedDict, total=False):
+class BlockDeviceVariant99(TypedDict, total=False):
     basis: Required[str]
     model: Required[Literal["register_storage"]]
 
@@ -4105,6 +4113,7 @@ class HardwareReset(TypedDict, total=False):
     usb_cable: NotRequired[ResetUsbCable | None]
     usb_phy_input: NotRequired[ResetUsbPhy | None]
     xp4_dotlcd: NotRequired[ResetXp4DotLcd | None]
+    xp4_kb_engine: NotRequired[ResetXp4KbEngine | None]
     xp4_sensor_frame_timing: NotRequired[ResetXp4SensorFrameTiming | None]
     xp4_still_develop: NotRequired[ResetXp4StillDevelop | None]
     xp4_storage_dma_audio: NotRequired[ResetXp4StorageDmaAudio | None]
@@ -6299,6 +6308,13 @@ class ResetXp4DotLcd(TypedDict, total=False):
     force_error: NotRequired[bool]
     never_complete: NotRequired[bool]
     transfer_bytes: Required[int]
+
+
+class ResetXp4KbEngine(TypedDict, total=False):
+    base: Required[int]
+    basis: Required[str]
+    irq: Required[int]
+    run_ticks: Required[int]
 
 
 class ResetXp4SensorExposure(TypedDict, total=False):
