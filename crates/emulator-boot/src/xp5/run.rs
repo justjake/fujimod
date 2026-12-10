@@ -1192,7 +1192,7 @@ impl fujimod_emulator_session::usb_host::UsbGuest for UsbRun<'_> {
 }
 
 /// Limit the memory allocated for any one physical dump.
-const DUMP_LIMIT: u64 = 16 << 20;
+pub const DUMP_LIMIT: u64 = 16 << 20;
 
 fn parse_ranges(option: &str, spec: &str) -> Result<Vec<(u64, u64)>, String> {
     spec.split(';')

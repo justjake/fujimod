@@ -484,6 +484,26 @@ impl Actions {
                     if read.size == 0 {
                         return Err("an ff80_read size must be positive".into());
                     }
+                    if u64::from(read.size) > fujimod_emulator_boot::xp5::DUMP_LIMIT {
+                        return Err(format!(
+                            "an ff80_read size {:#x} exceeds {:#x}",
+                            read.size,
+                            fujimod_emulator_boot::xp5::DUMP_LIMIT
+                        ));
+                    }
+                    if read.address.checked_add(read.size - 1).is_none() {
+                        return Err(format!(
+                            "an ff80_read range {:#x}+{:#x} passes the end of the 32-bit address space",
+                            read.address, read.size
+                        ));
+                    }
+                    if let Some(sha256) = &read.sha256
+                        && (sha256.len() != 64 || !sha256.bytes().all(|b| b.is_ascii_hexdigit()))
+                    {
+                        return Err(format!(
+                            "an ff80_read sha256 is 64 hexadecimal digits, not {sha256:?}"
+                        ));
+                    }
                     built
                         .ff80_reads
                         .push((read.address, read.size, read.sha256.clone()));
@@ -1136,6 +1156,12 @@ fn run_xp5(boot_options: Boot) -> Result<Outcome, String> {
             .join(",")
     });
     let gui = boot_options.gui;
+    let ff80 = boot_options.actions.ff80_identify || !boot_options.actions.ff80_reads.is_empty();
+    if gui && ff80 {
+        // The window serves the run's USB port itself; nothing would serve
+        // the ff80 client's requests.
+        return Err("ff80 actions do not run under --gui".into());
+    }
     let handover_cache = std::env::current_exe()
         .ok()
         .filter(|_| !std::env::var("FUJIMOD_HANDOVER_CACHE").is_ok_and(|value| value.trim() == "0"))
@@ -1220,21 +1246,22 @@ fn run_xp5(boot_options: Boot) -> Result<Outcome, String> {
         return Ok(Outcome { success: true });
     }
     let mut run = run;
-    let actions = &boot_options.actions;
-    let identify = (actions.ff80_identify || !actions.ff80_reads.is_empty())
-        .then(|| ff80_client::spawn(&mut run, actions.ff80_reads.clone()));
+    let client =
+        ff80.then(|| ff80_client::spawn(&mut run, boot_options.actions.ff80_reads.clone()));
     let report = xp5::run_boot(run)?;
-    if let Some(identify) = identify {
-        match identify.join() {
-            Ok(Ok(())) => eprintln!("FUJIMOD ff80: identify done"),
-            Ok(Err(error)) => eprintln!("FUJIMOD ff80: identify failed: {error}"),
-            Err(_) => eprintln!("FUJIMOD ff80: identify thread panicked"),
-        }
-    }
     println!(
         "{}",
         serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
     );
+    if let Some(client) = client {
+        // A failed exchange or a range that does not match its sha256 fails
+        // the run, after its report.
+        client
+            .join()
+            .map_err(|_| "ff80 client panicked".to_string())?
+            .map_err(|error| format!("ff80: {error}"))?;
+        eprintln!("FUJIMOD ff80: done");
+    }
     Ok(Outcome { success: true })
 }
 
@@ -2005,9 +2032,12 @@ mod tests {
     }
 
     /// ff80 actions are XP5 actions served after the enumeration: they need
-    /// one, identification is given once and a read has bytes to read.
+    /// one, identification is given once, and a read has bytes to read, ends
+    /// within the 32-bit address space, fits the dump limit and expects a
+    /// whole SHA-256.
     #[test]
     fn ff80_actions_follow_an_enumeration() {
+        const SHA: &str = "9ac060fa0b114fda37020c5479d0cb1ccc80e89b1f23b7c9142ba9d037a5ce4b";
         let list = |value: serde_json::Value| {
             let list: fujimod_camera::Actions = serde_json::from_value(value).unwrap();
             Actions::from_list(&list.0)
@@ -2017,13 +2047,18 @@ mod tests {
             {"at_ms": 1500, "usb_enumerate": {}},
             {"at_ms": 1500, "ff80_identify": {}},
             {"at_ms": 1500, "ff80_read": {"address": 4096, "size": 16}},
-            {"at_ms": 1500, "ff80_read": {"address": 8192, "size": 4, "sha256": "00"}}
+            {"at_ms": 1500, "ff80_read": {"address": 8192, "size": 4, "sha256": SHA}},
+            {"at_ms": 1500, "ff80_read": {"address": 0xffff_ff00u32, "size": 0x100}}
         ]))
         .unwrap();
         assert!(ff80.ff80_identify);
         assert_eq!(
             ff80.ff80_reads,
-            [(4096, 16, None), (8192, 4, Some("00".to_string()))]
+            [
+                (4096, 16, None),
+                (8192, 4, Some(SHA.to_string())),
+                (0xffff_ff00, 0x100, None)
+            ]
         );
         assert!(ff80.refuse("XP5", true, false, true, false, true).is_ok());
         let error = ff80
@@ -2038,6 +2073,9 @@ mod tests {
         for refused in [
             serde_json::json!([{"at_ms": 0, "ff80_identify": {}}, {"at_ms": 0, "ff80_identify": {}}]),
             serde_json::json!([{"at_ms": 0, "ff80_read": {"address": 0, "size": 0}}]),
+            serde_json::json!([{"at_ms": 0, "ff80_read": {"address": 0xffff_ff00u32, "size": 0x200}}]),
+            serde_json::json!([{"at_ms": 0, "ff80_read": {"address": 0, "size": 0x100_0001}}]),
+            serde_json::json!([{"at_ms": 0, "ff80_read": {"address": 0, "size": 4, "sha256": "00"}}]),
         ] {
             assert!(list(refused.clone()).is_err(), "{refused}");
         }
@@ -2291,22 +2329,32 @@ mod ff80_client {
         address: u32,
         size: u32,
         expected: Option<&str>,
-    ) -> fujimod_usb::Result<()> {
+    ) -> Result<(), String> {
         let limits = DebugMemoryLimits {
             read: NonZeroU32::new(READ_CHUNK).unwrap(),
             write: NonZeroU32::MIN,
         };
+        // The actions refuse a size over the dump limit, so this allocation
+        // is bounded.
         let mut bytes = Vec::with_capacity(size as usize);
         while (bytes.len() as u32) < size {
-            let at = address + bytes.len() as u32;
-            let length = READ_CHUNK.min(size - bytes.len() as u32);
-            let range = MemoryRange::new(Address(at), NonZeroU32::new(length).unwrap())?;
-            match session.read_memory(ReadMemory::new(range, limits)?).await {
-                Ok(chunk) => bytes.extend(chunk),
-                Err(error) => {
-                    eprintln!("FUJIMOD ff80: read {at:#x}+{length:#x} failed: {error}");
-                    return Err(error);
+            let offset = bytes.len() as u32;
+            let at = address
+                .checked_add(offset)
+                .ok_or_else(|| format!("read {address:#x}+{size:#x} passes 0xffffffff"))?;
+            let length = READ_CHUNK.min(size - offset);
+            let range = MemoryRange::new(Address(at), NonZeroU32::new(length).unwrap())
+                .map_err(|error| error.to_string())?;
+            let request = ReadMemory::new(range, limits).map_err(|error| error.to_string())?;
+            match session.read_memory(request).await {
+                Ok(chunk) if chunk.len() == length as usize => bytes.extend(chunk),
+                Ok(chunk) => {
+                    return Err(format!(
+                        "read {at:#x}+{length:#x} returned {} bytes",
+                        chunk.len()
+                    ));
                 }
+                Err(error) => return Err(format!("read {at:#x}+{length:#x} failed: {error}")),
             }
         }
         let digest: String = Sha256::digest(&bytes)
@@ -2322,13 +2370,16 @@ mod ff80_client {
         eprintln!(
             "FUJIMOD ff80: read {address:#x}+{size:#x} sha256={digest} {verdict} head={head}"
         );
+        if verdict == "MISMATCH" {
+            return Err(format!(
+                "read {address:#x}+{size:#x} has sha256 {digest}, not {}",
+                expected.unwrap_or_default()
+            ));
+        }
         Ok(())
     }
 
-    async fn identify(
-        link: Link,
-        reads: Vec<(u32, u32, Option<String>)>,
-    ) -> fujimod_usb::Result<()> {
+    async fn identify(link: Link, reads: Vec<(u32, u32, Option<String>)>) -> Result<(), String> {
         let mut provider = Provider {
             link,
             interfaces: vec![InterfaceDescriptor {
@@ -2349,8 +2400,12 @@ mod ff80_client {
                 max_reply_bytes: NonZeroU32::new(4096).unwrap(),
             },
         )
-        .await?;
-        let mut session = connection.begin_session(None).await?;
+        .await
+        .map_err(|error| error.to_string())?;
+        let mut session = connection
+            .begin_session(None)
+            .await
+            .map_err(|error| error.to_string())?;
         {
             let info = session.info();
             eprintln!(
@@ -2370,8 +2425,7 @@ mod ff80_client {
             match session.device_info(selector).await {
                 Ok(info) => eprintln!("FUJIMOD ff80: {selector:?} = {:?}", info.text),
                 Err(error) => {
-                    eprintln!("FUJIMOD ff80: {selector:?} failed: {error}");
-                    return Err(error);
+                    return Err(format!("{selector:?} failed: {error}"));
                 }
             }
         }
@@ -2392,7 +2446,7 @@ mod ff80_client {
                 started.elapsed().as_secs_f64()
             );
         }
-        let closed = session.close().await?;
+        let closed = session.close().await.map_err(|error| error.to_string())?;
         eprintln!("FUJIMOD ff80: session closed, reply {closed:02x?}");
         Ok(())
     }
@@ -2404,8 +2458,6 @@ mod ff80_client {
     ) -> std::thread::JoinHandle<Result<(), String>> {
         let (link, requests) = channel();
         run.usb_client = Some(requests);
-        std::thread::spawn(move || {
-            futures_lite::future::block_on(identify(link, reads)).map_err(|error| error.to_string())
-        })
+        std::thread::spawn(move || futures_lite::future::block_on(identify(link, reads)))
     }
 }
