@@ -134,7 +134,7 @@ checkpointing materializes pending results without publishing device effects.
 Still color development, warp resampling and JPEG work use this executor;
 Exact mode executes the same arithmetic inline.
 
-The [mod installation helpers](../../crates/mod-install/README.md) expose
+The [mod installation helpers](../../crates/workflows/README.md#install-debug-mod-installation) expose
 `usb.InstallQueries` for guarded borrowed callback batches,
 `usb.CommandSequence.verifiedWrites` for packet-sized write/readback batches,
 and `usb.OwnedUpload` for padded images within caller-owned allocations.

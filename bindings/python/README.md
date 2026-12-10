@@ -204,7 +204,7 @@ indices into the resulting list of byte strings; write results are empty.
 beside USB even over a share; a failed guard prevents later commands and fences
 the session. Native and Pyodide use the same Rust implementation.
 
-The [mod installation helpers](../../crates/mod-install/README.md) add
+The [mod installation helpers](../../crates/workflows/README.md#install-debug-mod-installation) add
 `usb.InstallQueries(callback, stock, output, original)` for checked borrowed
 callback batches. `call(callback, tag, statuses, output)` returns query/output
 indices; `finish()` returns a `CommandSequence`, and

@@ -4,11 +4,9 @@ Each supported firmware upload creates a separate virtual camera record. Firmwar
 lives in one library keyed by SHA-256: cameras made from the same DAT share it,
 and Recovery lists and adds to the same library.
 The idle emulator shows `Launcher.tsx` without importing the emulator or loading
-its runtime: first use explains where firmware comes from and links each
-emulated body's Fujifilm download; later visits offer Resume for each record
-(most recently used first) and New for each stored firmware. Either reads the
-DAT from IndexedDB and verifies it through the ordinary catalog path. Save &
-Exit in the running viewer saves the camera and returns to the launcher.
+its runtime. **Launch Fujimod** uses the X70 1.10 DAT from the firmware library
+or downloads it, then resumes the most recent FujiMod record for that DAT or
+creates one. **Close** saves a healthy active camera and returns to the launcher.
 
 `store.ts` owns the versioned `fujimod-cameras` database. Camera metadata, library
 metadata, library bytes and save descriptors use separate stores. Version 2
