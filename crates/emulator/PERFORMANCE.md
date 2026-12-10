@@ -77,30 +77,17 @@ Coarse accounting has one implementation: the block debits the budget in
 generated code. A fast block enters the block helper only when the budget runs
 out or a pause arrives, and exact accounting keeps its ring write there.
 
-## Plan
+## Execution paths
 
-In expected order of return, each measured by CPU time to input readiness and
-host instructions retired (load barely changes them):
+The board caches device deadlines when the model declares them stable. A
+change to the device or a declared input invalidates the cached deadline.
+Models can expose stable status reads for instruction-proven polling loops.
+Interactive Unicorn runs test for exits at block entry.
 
-1. Polled status registers as fast reads. Each register a boot loop polls is
-   published as an atomic the CPU reads without entering the device. Then let
-   interactive runs skip a polling loop whose only input is such a register
-   until the device's next deadline, as exact runs already do.
-2. Block hook calls. Debiting the budget in translated code instead of the
-   hook helper left host instructions unchanged (30.9G for three boots either
-   way): most blocks reach the hook because the interactive budget is short or
-   the accounting mode changed. Find why, and widen the interactive window.
-   Translated accounting is now the default and is worth 2.2x on short-block
-   code, but a whole guide still spends nearly a callback per thousand guest
-   instructions, so the interactive window is still the thing to widen.
-3. Done: interactive runs test exits at block entry with QEMU's inline test
-   and no check after guest loads and stores.
-4. Done: exclusives without leaving translated code (below).
-5. Firmware decompression in whole tokens and slices instead of per byte.
-6. Translation cost: fewer generated helper calls per block (items 2 and 3)
-   shrink every block; then measure what remains.
-7. Device access bookkeeping: wake only the dependents an access can affect and
-   update deadlines incrementally.
+In the recorded block accounting comparison, debiting the budget in translated
+code instead of the hook helper left host instructions unchanged (30.9G for
+three boots either way). Translated accounting was worth 2.2x on short-block
+code.
 
 The ISP statistics producer and image output channels, which dominate live view,
 are optimized with the scene and ISP work.

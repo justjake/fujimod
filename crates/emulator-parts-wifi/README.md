@@ -106,7 +106,7 @@ one host loopback port. A configured `access_point.pc` answers PC AUTO SAVE
 discovery and registration at `host`. It has an announced `name`, a `mac`,
 and an optional `bridge` list mapping native loopback `host_port` values to
 `camera_port` values once the camera is known. Packet headers and
-checksums use [smoltcp](https://crates.io/crates/smoltcp) 0.12's wire layer
+checksums use [smoltcp 0.12's wire layer](https://docs.rs/smoltcp/0.12.0/smoltcp/wire/)
 (0BSD). The server state is our own and serializes with the device; host TCP
 streams are host resources and are not checkpointed, so a restored connection
 is reset.

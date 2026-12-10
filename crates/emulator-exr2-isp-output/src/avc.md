@@ -86,8 +86,9 @@ refuse invalid modes and spans without publishing a completion.
 
 The local hardware regression is explicitly selected with
 `cargo test -p fujimod-emulator-exr2-isp-output --features videotoolbox-tests --lib tests::avc`.
-Ordinary CI runs the software tests. The `h264_fingerprint` example and
-`scripts/ci/test-h264-wasm.ts` compare all 256 SHA bits of a generated eight-frame
+Ordinary CI runs the software tests. The
+[`h264_fingerprint` example](../../emulator-devices/examples/h264_fingerprint.rs)
+and `scripts/ci/test-h264-wasm.ts` compare all 256 SHA bits of a generated eight-frame
 software stream between native and Wasm; its optional native output can also
 be decoded by an independent AVC decoder.
 

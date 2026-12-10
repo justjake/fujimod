@@ -607,6 +607,4 @@ Native Python exposes `Connection.open`, `reclaim_session`, `begin_session`,
 `synchronize(CommandSequence)`. The invocation uses the supplied
 `FirmwareLimits`. The returned value is reply bytes or `None`.
 
-These mechanisms are adapted with permission from Tal Shiri's
-[X-Turbo](https://github.com/tals/X-Turbo), `src/fuji/usb.py` and
-`src/fuji/reset.py` at `c0bbde42be9f6396ac60d24e837f37c028cb0f67`.
+These mechanisms were adapted from Tal Shiri's work with permission.

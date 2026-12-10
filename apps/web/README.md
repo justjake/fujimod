@@ -276,9 +276,9 @@ The staged runtime directory contains `catalog.json` and firmware-ID folders
 with `camera.wasm`, `camera.mjs`, `wasm.json` and
 `runtime-NOTICES.txt`. A release preparation stages this tree into
 `public/runtime/`, which Vite also serves directly without a mount. These mounts exist only in
-the dev and preview servers. Setting `FUJIMOD_DAT` enables automatic local boot; without it,
-the viewer remains a DAT drop target. Public builds omit the automatic DAT fetch. The local DAT is served from its
-opt-in mount and is never copied into any build artifact.
+the dev and preview servers. `FUJIMOD_DAT` mounts a local DAT. An explicit
+`?scenario=…` URL on the development server can boot it on page load. The DAT
+is served from its opt-in mount and stays out of build artifacts.
 
 ```sh
 pnpm run check
@@ -322,8 +322,7 @@ pnpm run build:local-preview
 pnpm run preview -- --mode local-preview --port 5190 --strictPort
 ```
 
-This serves `dist-local-preview/` and enables the configured local DAT. Public
-builds omit automatic DAT loading. The server binds to `127.0.0.1` and accepts
+This serves `dist-local-preview/client/` with the local preview mounts. The server binds to `127.0.0.1` and accepts
 `*.ts.net` Host headers for Tailscale Serve. Restart after environment changes.
 Native same-owner Undo and durable media restoration use the camera binding. Durable
 saves contain committed SD/NAND media and physical controls; volatile execution
