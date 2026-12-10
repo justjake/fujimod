@@ -3,10 +3,11 @@ name: PR CI result
 # Runs main's copy when a PR CI run or a PR review finishes, without
 # checking out any code. After PR CI it posts the CI required status for the
 # tested commit. Either way it lands the pull request when its head commit has
-# passed CI and either an admin opened it with auto-merge on, or an admin
-# approved it, at that commit or at an earlier one whose later commits leave
-# .github/ unchanged. A contributor's ready pull request therefore needs
-# nothing but the code owner's approval.
+# passed CI and either an admin opened it with auto-merge on, a trusted author
+# (the PR_CI_TRUSTED_AUTHORS variable) opened it with auto-merge on and it
+# leaves .github/ unchanged, or an admin approved it, at that commit or at an
+# earlier one whose later commits leave .github/ unchanged. A contributor's
+# ready pull request therefore needs nothing but the code owner's approval.
 on:
   workflow_run:
     workflows: [PR CI, PR review]
@@ -38,6 +39,7 @@ jobs:
           HEAD_OWNER: ${{ github.event.workflow_run.head_repository.owner.login }}
           HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
           WORKFLOW: ${{ github.event.workflow_run.name }}
+          TRUSTED_AUTHORS: ${{ vars.PR_CI_TRUSTED_AUTHORS }}
         run: |
           echo "number=" >> "$GITHUB_OUTPUT"
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"
@@ -73,7 +75,15 @@ jobs:
             # GitHub's auto-merge waits for a code owner's approval, which an
             # admin cannot give their own pull request.
             author=$(jq -r .user.login <<< "$pull")
-            if [ "$(jq -r '.auto_merge != null' <<< "$pull")" = true ] && admin "$author"; then
+            # A trusted author's pull request lands the same way unless it
+            # changes .github/, which still needs an admin's approval.
+            trusted() {
+              [ -n "$1" ] && grep -qxF "$1" <<< "$(tr ', ' '\n\n' <<< "$TRUSTED_AUTHORS")" || return 1
+              files=$(gh api "repos/$REPO/pulls/$number/files" --paginate --jq '.[].filename') || return 1
+              ! grep -q '^\.github/' <<< "$files"
+            }
+            auto=$(jq -r '.auto_merge != null' <<< "$pull")
+            if [ "$auto" = true ] && { admin "$author" || trusted "$author"; }; then
               land=true
             elif [ "$(jq -r .draft <<< "$pull")" = false ]; then
               # Each reviewer's latest decision; any admin's change request blocks.
