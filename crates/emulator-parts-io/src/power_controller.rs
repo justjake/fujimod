@@ -82,6 +82,15 @@ struct Rtc {
 }
 
 #[derive(Clone, Serialize, Deserialize)]
+struct Alarm {
+    low: u8,
+    high: u8,
+    enable: u8,
+    enable_value: u16,
+    due_ns: Option<u64>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
 pub struct PowerController {
     registers: Vec<u16>,
     request: [u8; 4],
@@ -92,6 +101,8 @@ pub struct PowerController {
     rtc: Option<Rtc>,
     #[serde(default)]
     now_ns: u64,
+    #[serde(default)]
+    alarm: Option<Alarm>,
     /// Bits of each register driven from outside (cable, switches). Driver
     /// writes leave them alone: a status bit reports the outside world, and a
     /// write that cleared it would hide a cable present before the write.
@@ -118,6 +129,7 @@ impl PowerController {
             bad_checksums: 0,
             rtc: None,
             now_ns: 0,
+            alarm: None,
             inputs: vec![0; 128],
         }
     }
@@ -151,12 +163,41 @@ impl PowerController {
             self.registers[0x24] = (seconds >> 16) as u16;
         }
     }
+    /// Declare the wake alarm: writing `enable_value` to `enable` arms it for the
+    /// number of seconds held in the `low`/`high` registers from that write, and
+    /// any other value to `enable` disarms it.
+    pub fn configure_alarm(&mut self, low: u8, high: u8, enable: u8, enable_value: u16) {
+        self.alarm = Some(Alarm {
+            low,
+            high,
+            enable,
+            enable_value,
+            due_ns: None,
+        });
+    }
+    /// The virtual time at which the armed wake alarm fires.
+    pub fn alarm_due_ns(&self) -> Option<u64> {
+        self.alarm.as_ref().and_then(|alarm| alarm.due_ns)
+    }
     pub fn register(&self, address: u8) -> u16 {
         self.registers[(address & 0x7f) as usize]
     }
     pub fn set_register(&mut self, address: u8, value: u16) {
         let address = (address & 0x7f) as usize;
         self.registers[address] = value;
+        if let Some(alarm) = &self.alarm
+            && address == alarm.enable as usize
+        {
+            let seconds = u64::from(self.registers[alarm.low as usize])
+                | u64::from(self.registers[alarm.high as usize]) << 16;
+            let due = (value == alarm.enable_value).then(|| {
+                self.now_ns
+                    .saturating_add(seconds.saturating_mul(1_000_000_000))
+            });
+            if let Some(alarm) = &mut self.alarm {
+                alarm.due_ns = due;
+            }
+        }
         if address == 0x27 && value & 0x200 != 0 {
             let seconds = self.registers[0x1d] as u32 | ((self.registers[0x1e] as u32) << 16);
             self.rtc = Some(Rtc {
@@ -421,6 +462,25 @@ mod tests {
         write(&mut restored, 0x27, 3); // retained sleep packet, no RTC commit
         assert_eq!(read(&mut restored, 0x23), 0x1236);
     }
+    #[test]
+    fn the_wake_alarm_arms_from_the_enable_write_and_disarms_on_any_other_value() {
+        let mut m = PowerController::new();
+        m.configure_alarm(0x25, 0x26, 0x12, 0x101);
+        m.advance(3_000_000_000);
+        m.set_register(0x25, 1);
+        m.set_register(0x26, 0);
+        assert_eq!(m.alarm_due_ns(), None);
+        m.set_register(0x12, 0x101);
+        assert_eq!(m.alarm_due_ns(), Some(4_000_000_000));
+        m.advance(10_000_000_000);
+        m.set_register(0x25, 2);
+        assert_eq!(m.alarm_due_ns(), Some(4_000_000_000));
+        m.set_register(0x12, 0x100);
+        assert_eq!(m.alarm_due_ns(), None);
+        m.set_register(0x12, 0x101);
+        assert_eq!(m.alarm_due_ns(), Some(12_000_000_000));
+    }
+
     #[test]
     fn rtc_uses_only_elapsed_guest_time_after_restore() {
         let mut m = PowerController::new();
