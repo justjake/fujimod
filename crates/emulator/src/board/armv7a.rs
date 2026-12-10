@@ -303,7 +303,9 @@ impl Board {
             return Err("ARMv7-A configuration requires an A7 and aligned peripheral base".into());
         }
         let mut state = self.state.borrow_mut();
-        if state.instructions[core] != 0 || state.armv7a[core].is_some() {
+        if state.instructions[core] != state.epoch_instructions[core]
+            || state.armv7a[core].is_some()
+        {
             return Err("ARMv7-A reset wiring must be configured once before execution".into());
         }
         self.cpu(core)?.set_armv7a_affinity(config.mpidr)?;

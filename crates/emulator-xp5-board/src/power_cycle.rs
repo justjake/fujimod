@@ -8,7 +8,7 @@
 //! the board takes the handle's value after every run that may have crossed a
 //! power cycle and drives that instead of the inputs it held before.
 use crate::session::Inputs;
-use fujimod_emulator_devices::power_supply::{PowerSupply, Supply};
+use fujimod_emulator_devices::power_supply::Supply;
 use fujimod_emulator_devices::xp5::power_rail::PowerRail;
 use fujimod_emulator_session::Session;
 use fujimod_emulator_session::durable;
@@ -99,8 +99,10 @@ pub fn controller_registers(session: &Session) -> Result<Vec<u16>, String> {
         .retained()
         .ok_or("the power controller registers are not wired")?;
     Ok(kept
-        .chunks_exact(2)
-        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| u16::from_le_bytes(*pair))
         .collect())
 }
 
@@ -135,7 +137,7 @@ mod tests {
                 "select": {"port": 12, "pin": 10, "active_high": true},
                 "part": {"kind": "power-controller", "rtc_seconds": 0, "rtc_valid": true,
                          "wake_alarm": {"low": 0x25, "high": 0x26, "enable": 0x12,
-                                        "enable_value": 257}}}]}}
+                                        "enable_value": 0}}}]}}
         ]))
         .unwrap()
     }
@@ -221,7 +223,7 @@ mod tests {
             .with_device_inputs::<fujimod_emulator_xp5_io::spi::Spi, _>(spi, |spi, _| {
                 spi.set_part_input("power-controller", 0x25, 0xffff, 2)?;
                 spi.set_part_input("power-controller", 0x30, 0xffff, 0xbeef)?;
-                spi.set_part_input("power-controller", 0x12, 0xffff, 257)
+                spi.set_part_input("power-controller", 0x12, 0xffff, 0)
             })
             .unwrap();
         assert_eq!(supply(&session).unwrap(), Supply::On);
@@ -245,5 +247,14 @@ mod tests {
         let registers = controller_registers(&session).unwrap();
         assert_eq!((registers[0x30], registers[0x25]), (0xbeef, 2));
         assert!(latest.borrow_mut().take().is_some());
+        // The rebuilt board executes: its guest holds and releases the latch
+        // again, and the retained registers are still the controller's.
+        session
+            .run_with_limits(1_000_000, 128, None, Some(2_500_000_000))
+            .unwrap();
+        assert!(session.board.is_powered_off());
+        assert!(session.board.instruction_counts() > counts);
+        assert_eq!(supply(&session).unwrap(), Supply::Off);
+        assert_eq!(controller_registers(&session).unwrap()[0x30], 0xbeef);
     }
 }
