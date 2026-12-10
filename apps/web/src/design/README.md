@@ -18,8 +18,8 @@ same thing, it belongs here.
 - `controls.tsx`: the row controls: `Choice` (a strip of words or artwork)
   and `Dial` (a scale with drag, swipe and settle).
 - `artwork.tsx`: `Artwork`, `Wordmark` and `Monogram`, and artwork URLs.
-  Local review can serve operator-supplied artwork. Published pages use
-  the built-in film tiles and stand-ins.
+  Stock camera artwork is never published. The development server and local
+  preview can serve it, and a published page draws the fallback instead.
 - `design.css`: Tailwind sources and the look variables.
 
 [HIG.md](HIG.md) is the interface guidelines every screen follows: why we

@@ -109,6 +109,20 @@ library holding X70 1.10 and X100T 1.11.
   catalog records of CI's firmwares, fetches on a miss and saves it. Each test
   shard restores it and sets `FUJIMOD_FIRMWARE_LIBRARY`.
 
+## Planned structure
+
+This is the agreed design for what comes next; each part replaces the
+description above as it lands.
+
+- **Build once, fan out.** One build job produces the heavy outputs, the
+  WebAssembly emulator, the JavaScript bindings and the Python native extension,
+  and the test jobs download them instead of compiling their own. Rust compiles
+  go through a compiler cache, and each output restores only on the exact key of
+  the inputs it reads.
+- **The nightly web deploy ships the newest `main` commit that passed CI,**
+  reusing its outputs, instead of running the checks itself. A broken check
+  fails the pull request that broke it rather than blocking deploys.
+
 ## Language policy
 
 - Python uses Astral's [ty](https://docs.astral.sh/ty/) and

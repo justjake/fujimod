@@ -8,7 +8,7 @@ Both switches default to false. An installable v1 archive requires a verified
 download builds an SD boot v2 archive from the selected cameras' OTA manifests
 and the release's `sd_card_files` entries.
 
-**Launch Fujimod** resumes the latest Fujimod camera for the X70 1.10 DAT or
+Choosing a DAT adds it to the browser firmware library. **Launch Fujimod** resumes the latest Fujimod camera for the X70 1.10 DAT or
 creates one after adding the DAT to the browser firmware library.
 
 SD boot ZIPs contain `ffboot.bin` and `ffsys.bin`. Installable ZIPs also include

@@ -32,6 +32,11 @@ to `fujimod.com` nightly when it changed, reusing the deployed emulator runtimes
 media; a maintainer deploys new runtimes by hand
 ([apps/web/DEPLOYMENT.md](apps/web/DEPLOYMENT.md)). Merging does not deploy.
 
+## Planned
+
+The FujiMod firmware modification itself is not yet open source, but we’re
+working on it!
+
 ## Rust libraries
 
 The root Cargo workspace contains reusable implementation crates under `crates/`.

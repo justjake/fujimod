@@ -93,7 +93,8 @@ require a choice. WebUSB needs a supporting browser and HTTPS.
 **Simulated camera** offers saved emulator cameras with a suitable
 `emulate.usb` runtime. Its WebUSB adapter forwards control and bulk transactions
 to the emulated USB controller in a dedicated worker. nusb and the Rust FF80
-core own the connection as they do for physical cameras. See
+core process the same bytes as a hardware connection. The page's physical
+`navigator.usb` stays intact. Firmware is selected by its full DAT hash. See
 [Simulated USB](src/dev-tools/SIMULATED_USB.md).
 
 Commands are printable ASCII with a selectable line ending. Responses and
@@ -140,7 +141,8 @@ and emulation are independent capabilities. Release-only patch entries also
 work without a web app source change.
 
 The homepage shows **Launch Fujimod** without creating an emulator worker or
-downloading its runtime. Launch loads or downloads the X70 1.10 DAT and resumes
+downloading its runtime. The engine is imported only after launching
+supplied firmware or opening a saved camera. Launch loads or downloads the X70 1.10 DAT and resumes
 its latest Fujimod camera or creates one. Loading shows each step's progress,
 with received and expected sizes for transfers of known size. Completed assets stay visible during
 initialization. Waiting for headers, module imports and guest setup use
@@ -169,7 +171,8 @@ worker owns execution, pacing, request ordering and native history. Rendering
 and panel code contain no register addresses or firmware bindings. Native
 `state.inputs` supplies supported inputs and positions. Layout presets live
 under `packages/emulator-ui/src/panels/`. Printed controls and their semantic
-IDs come from the catalog. Input badges use
+IDs come from the catalog. The X70 panel uses semantic body control IDs
+throughout. Input badges use
 [`catalog/input-presentation.json`](../../catalog/input-presentation.json). A firmware catalog supplies the checked Wasm artifact
 bundle; there is one engine implementation.
 
@@ -278,7 +281,7 @@ with `camera.wasm`, `camera.mjs`, `wasm.json` and
 `public/runtime/`, which Vite also serves directly without a mount. These mounts exist only in
 the dev and preview servers. `FUJIMOD_DAT` mounts a local DAT. An explicit
 `?scenario=…` URL on the development server can boot it on page load. The DAT
-is served from its opt-in mount and stays out of build artifacts.
+is served from its opt-in mount and is never copied into any build artifact.
 
 ```sh
 pnpm run check

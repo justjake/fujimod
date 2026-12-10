@@ -1,6 +1,7 @@
 # Dev Tools: getting a camera ready for development
 
-Dev Tools presents a short list of tools to use in order. The camera operations
+Agreed with the owner on 2026-10-25. Dev Tools itself is the
+path, a short list of tools done in order. There is no separate wizard. The camera operations
 (service-mode check, reset guard, flash backup, state dump, debug-mode save
 and rollback) live in [the Rust workflow crate](../../../../crates/workflows/README.md).
 
@@ -41,9 +42,10 @@ later visits.
 
 A user who does not want debug mode stops after step 2.
 
-Files appear in the Files pane as they become available. **Download all**
-packages them with a manifest. Results stay in the browser until the user
-downloads or contributes them.
+Files appear in the Files pane as they become available, so a later failure does
+not lose earlier results. Bytes stay binary. **Download all** packages them
+with a manifest of identity, addresses, sizes and hashes. Results never leave
+the browser unless the user downloads or shares them.
 
 Each step forms its command from the camera's firmware facts in the catalog and
 verifies the reply. A step whose facts the firmware lacks (no flash reader, no
@@ -79,3 +81,7 @@ them.
 ## Disable debug mode
 
 Restores the stored debug setting to 0.
+
+### Planned hardware validation
+
+The rollback has not been validated on hardware.

@@ -23,8 +23,8 @@ response is a durable storage acknowledgment, so the browser can then request
 camera deletion. An ambiguous GitHub response returns 202 with the report ID,
 retains the archive and never automatically repeats the GitHub request. Retrieve
 that ID from the private bucket to reconcile it manually. Receipts also include
-`shareUrl`; see [Shared files](SHARED_FILES.md). Records and archives persist
-until maintainers delete them.
+`shareUrl`; see [Shared files](SHARED_FILES.md). Records and archives persist until maintainers delete
+them; there is no automatic retention policy yet.
 
 ## Reports without a camera QR link
 
@@ -74,7 +74,8 @@ pnpm exec wrangler secret put GITHUB_ISSUES_TOKEN
 pnpm run deploy
 ```
 
-The GitHub token is a Worker secret. The Wrangler configuration declares the
+Never reuse a developer's local GitHub credential implicitly. The token stays in
+Worker secrets. The Wrangler configuration declares the
 `IssueReports` Durable Object and its migration.
 
 Maintainers can retrieve a report with their Cloudflare credentials:
