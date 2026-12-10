@@ -96,6 +96,7 @@ pub fn ladders(resolved: &ResolvedConfiguration) -> Result<Option<ladders::Optio
     let mut options = ladders::Options {
         ladders,
         dials: Vec::new(),
+        coded_dials: Vec::new(),
         switches: Vec::new(),
         rear_dial: None,
         front_dial: None,
@@ -233,8 +234,20 @@ tags 0x36a0..0x36cf (low at the row's lower tag, high at its upper tag), dumped 
 Labels follow the rows' UI events 12292 (AUTO), 12298 (P), 12299 (S), 12300 (A), 12302 (M), 12308 to 12310 \
 (C1 to C3), 12311 (C4), 12318 (FILTER) and 12304 (F); Vlog (event 12305) is assigned by elimination, as on the X-S20.";
 
+const XM5_FILM: &str = "X-M5 1.30 scanner rows 20 to 31 (physical keys 27 to 38, kind 5) share the callback \
+ui_sample_film_selector 0x151738c: it reads ADC channels 5, 6, 8 and 9 and compares each with factory tag 0x3834 \
+(2048) plus or minus half of tag 0x38d0 (1024), the threshold falling on the side of the channel's level at the \
+current position, so a channel reads high above 2560 and low below 1536. The twelve-entry table 0x1af5560 gives \
+each physical key's four levels (bytes +4..+7, channels 5, 6, 8, 9) in their order around the dial; a key is \
+accepted at once from a neighbor in the table and otherwise after tag 0x3805 (100) samples, and debounced over \
+tag byte 0x3804 (2) samples. Labels follow the rows' UI events 20540 + k for the k-th film of the owner's manual \
+(PROVIA/STANDARD at 20540 to C at 20551), checked on the REC screen in the emulator. The channels read 0 (low) and \
+4095 (high), the ADC's rails, outside both thresholds. The firmware's selector state starts at physical key 34 \
+(PROVIA/STANDARD, all four low), the body's power-on pose.";
+
 /// The X-M5's Q key is a push contact on a GPIO pad (its scanner row has a pin
-/// source, not an ADC channel or a callback); its mode dial is twelve bands on ADC 7.
+/// source, not an ADC channel or a callback); its mode dial is twelve bands on ADC 7 and
+/// its film simulation dial a four-channel code on ADC 5, 6, 8 and 9.
 fn xm5_extension(options: &mut ladders::Options, initial_mode: u16) -> Result<(), String> {
     options.gpio_keys = vec![ladders::GpioKey {
         key: Key::Quick,
@@ -269,6 +282,36 @@ fn xm5_extension(options: &mut ladders::Options, initial_mode: u16) -> Result<()
         channel: 7,
         positions: mode,
         basis: XM5_DIAL.into(),
+    });
+    let film = [
+        ("PROVIA/STANDARD", [false, false, false, false]),
+        ("C", [false, true, false, false]),
+        ("FS3", [true, true, false, true]),
+        ("FS2", [false, true, true, false]),
+        ("FS1", [false, false, true, false]),
+        ("ACROS", [true, false, true, false]),
+        ("NOSTALGIC Neg.", [false, true, false, true]),
+        ("CLASSIC Neg.", [false, false, false, true]),
+        ("REALA ACE", [false, false, true, true]),
+        ("CLASSIC CHROME", [true, true, false, false]),
+        ("ASTIA/SOFT", [true, false, false, false]),
+        ("Velvia/VIVID", [true, false, true, true]),
+    ];
+    options.coded_dials.push(ladders::CodedDial {
+        name: "film".into(),
+        aliases: vec!["film_simulation_dial".into()],
+        channels: vec![5, 6, 8, 9],
+        low: 0,
+        high: 4095,
+        positions: film
+            .iter()
+            .map(|(label, levels)| ladders::CodedPosition {
+                label: (*label).into(),
+                aliases: Vec::new(),
+                levels: levels.to_vec(),
+            })
+            .collect(),
+        basis: XM5_FILM.into(),
     });
     Ok(())
 }
@@ -1292,7 +1335,7 @@ fn extension_ids(
     match body {
         "xm5" => (
             &[(Key::Quick, "quick_menu_button", "Q (quick menu) button")],
-            &[("mode", "mode_dial")],
+            &[("mode", "mode_dial"), ("film", "film_simulation_dial")],
         ),
         "xs20" => (
             &[
@@ -1924,12 +1967,32 @@ mod tests {
         assert_eq!(rung(Key::StickLeft), (2102, 2325, 2213));
         assert_eq!(rung(Key::StickRight), (2618, 3066, 2842));
         assert_eq!(rung(Key::StickUp), (3067, 3750, 3408));
+        assert_eq!(rung(Key::StickPush), (0, 788, 394));
         let pins: Vec<_> = options
             .gpio_keys
             .iter()
             .map(|gpio| (gpio.key, gpio.pin.port, gpio.pin.pin, gpio.active_high))
             .collect();
         assert_eq!(pins, [(Key::Quick, 0, 13, false)]);
+        // The film simulation dial: a four-channel code on ADC 5, 6, 8 and 9,
+        // twelve distinct codes in their order around the dial; the run's
+        // power-on samples (all low) read PROVIA/STANDARD.
+        let film = &options.coded_dials[0];
+        assert_eq!(
+            (film.name.as_str(), film.aliases.as_slice()),
+            ("film", &["film_simulation_dial".to_owned()][..])
+        );
+        assert_eq!(film.channels, [5, 6, 8, 9]);
+        assert_eq!(film.positions.len(), 12);
+        let codes: std::collections::BTreeSet<_> =
+            film.positions.iter().map(|p| p.levels.clone()).collect();
+        assert_eq!(codes.len(), 12);
+        let mut resolved = ResolvedConfiguration::bundled("xm5-130").unwrap();
+        let run = inputs(&mut resolved);
+        let adc: Vec<u16> = (0..15)
+            .map(|channel| adc_sample(run, channel).unwrap())
+            .collect();
+        assert_eq!(film.position_at(&adc).unwrap().label, "PROVIA/STANDARD");
         // The mode dial: twelve bands on ADC 7 that tile 100..=4095; the run's
         // sample of 4095 holds the last one.
         let mode = options
@@ -1969,6 +2032,38 @@ mod tests {
             [Pin { port: 0, pin: 0 }, Pin { port: 0, pin: 1 }]
         );
         assert_eq!(names.positions["mode"].0, "mode_dial");
+        assert_eq!(names.positions["film"].0, "film_simulation_dial");
+    }
+
+    #[test]
+    fn coded_dials_refuse_repeated_codes_and_shared_channels() {
+        let options = ladders(&ResolvedConfiguration::bundled("xm5-130").unwrap())
+            .unwrap()
+            .unwrap();
+        let mut repeated = options.clone();
+        repeated.coded_dials[0].positions[1].levels = vec![false; 4];
+        assert!(
+            repeated
+                .validate()
+                .unwrap_err()
+                .contains("a code of its own")
+        );
+        let mut shared = options.clone();
+        shared.coded_dials[0].channels[0] = 2;
+        assert!(
+            shared
+                .validate()
+                .unwrap_err()
+                .contains("already carries a control")
+        );
+        let mut mismatched = options;
+        mismatched.coded_dials[0].positions[0].levels.pop();
+        assert!(
+            mismatched
+                .validate()
+                .unwrap_err()
+                .contains("one level per channel")
+        );
     }
 
     #[test]
