@@ -699,6 +699,7 @@ class BlockDeviceVariant44(TypedDict, total=False):
     basis: Required[str]
     byte_ticks: Required[int]
     model: Required[Literal["byte_i2c"]]
+    storage_without_bus: NotRequired[bool]
 
 
 class BlockDeviceVariant45(TypedDict, total=False):

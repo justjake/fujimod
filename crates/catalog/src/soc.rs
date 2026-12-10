@@ -445,6 +445,10 @@ pub enum BlockDevice {
     ByteI2c {
         /// Virtual ticks per address, data byte or STOP.
         byte_ticks: u64,
+        /// A body that declares no bus for this channel keeps its window as
+        /// register storage, where reads return the last write.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        storage_without_bus: bool,
         /// Declared basis.
         basis: String,
     },
