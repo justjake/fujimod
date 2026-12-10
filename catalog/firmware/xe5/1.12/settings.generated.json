@@ -98,7 +98,7 @@
           "kind": "bank_copy",
           "offset": 606
         },
-        "basis": "Stock settings defaults builder 0x15bbbfc: payload +0x8 (record +0x10c) from configuration key 0x25e."
+        "basis": "Stock defaults builder 0x15bbbfc copies configuration key 0x25e at settings payload +0x8 (record +0x10c)."
       },
       {
         "store": "settings",
@@ -120,7 +120,7 @@
           ],
           "otherwise": 0
         },
-        "basis": "Stock settings defaults builder 0x15bbbfc: payload +0x52e (record +0x632) from configuration key 0x215: 1 or 2 kept, else 0."
+        "basis": "Stock defaults builder 0x15bbbfc maps configuration key 0x215 with fallback 0x00 at settings payload +0x52e (record +0x632)."
       },
       {
         "store": "settings",
@@ -138,7 +138,7 @@
           ],
           "otherwise": 0
         },
-        "basis": "Stock settings defaults builder 0x15bbbfc: payload +0x53d (record +0x641) from configuration key 0x216: 1 -> 1, else 0."
+        "basis": "Stock defaults builder 0x15bbbfc maps configuration key 0x216 with fallback 0x00 at settings payload +0x53d (record +0x641)."
       },
       {
         "store": "settings",
@@ -148,7 +148,7 @@
           "kind": "bank_copy",
           "offset": 35427
         },
-        "basis": "Stock settings defaults builder 0x15bbbfc: payload +0x5a7 (record +0x6ab) from configuration key 0x8a63."
+        "basis": "Stock defaults builder 0x15bbbfc copies configuration key 0x8a63 at settings payload +0x5a7 (record +0x6ab)."
       },
       {
         "store": "settings",
@@ -198,7 +198,7 @@
           ],
           "otherwise": 0
         },
-        "basis": "Stock settings defaults builder 0x15bbbfc: payload +0x698 (record +0x79c) from configuration key 0x217: 0..3 -> 2, 4..6 -> 1, 0x81 -> 1, 0x82 -> 2, else 0."
+        "basis": "Stock defaults builder 0x15bbbfc maps configuration key 0x217 with fallback 0x00 at settings payload +0x698 (record +0x79c)."
       },
       {
         "store": "settings",
@@ -224,7 +224,7 @@
           ],
           "otherwise": 0
         },
-        "basis": "Stock settings defaults builder 0x15bbbfc: payload +0x69a (record +0x79e) from configuration key 0x219: 1, 2 or 3 kept, else 0."
+        "basis": "Stock defaults builder 0x15bbbfc maps configuration key 0x219 with fallback 0x00 at settings payload +0x69a (record +0x79e)."
       },
       {
         "store": "settings",
@@ -242,7 +242,7 @@
           ],
           "otherwise": 1
         },
-        "basis": "Stock settings defaults builder 0x15bbbfc: payload +0x69b (record +0x79f) from configuration key 0x218: 1 -> 0, else 1."
+        "basis": "Stock defaults builder 0x15bbbfc maps configuration key 0x218 with fallback 0x01 at settings payload +0x69b (record +0x79f)."
       },
       {
         "store": "settings",
@@ -252,7 +252,7 @@
           "kind": "bank_copy",
           "offset": 339
         },
-        "basis": "Stock settings defaults builder 0x15bbbfc: payload +0xd1b (record +0xe1f) from configuration keys 0x153..0x156 (Adobe RGB file name prefix)."
+        "basis": "Stock defaults builder 0x15bbbfc copies configuration keys 0x153..0x156 at settings payload +0xd1b..+0xd1e (record +0xe1f..+0xe22)."
       },
       {
         "store": "settings",
@@ -262,7 +262,7 @@
           "kind": "bank_copy",
           "offset": 331
         },
-        "basis": "Stock settings defaults builder 0x15bbbfc: payload +0xd1f (record +0xe23) from configuration keys 0x14b..0x14e (file name prefix)."
+        "basis": "Stock defaults builder 0x15bbbfc copies configuration keys 0x14b..0x14e at settings payload +0xd1f..+0xd22 (record +0xe23..+0xe26)."
       },
       {
         "store": "settings",
@@ -272,27 +272,665 @@
           "kind": "bank_copy",
           "offset": 35394
         },
-        "basis": "Stock settings defaults builder 0x15bbbfc: payload +0xd23 (record +0xe27) from configuration keys 0x8a42..0x8a61 (device name)."
+        "basis": "Stock defaults builder 0x15bbbfc copies configuration keys 0x8a42..0x8a61 at settings payload +0xd23..+0xd42 (record +0xe27..+0xe46)."
       },
       {
-        "store": "settings",
-        "offset": 3655,
-        "bytes": 32,
+        "store": "system",
+        "offset": 414,
+        "bytes": 1,
         "source": {
-          "kind": "fill",
-          "value": 0
+          "kind": "bank_map",
+          "offset": 535,
+          "mask": 255,
+          "values": [
+            {
+              "input": 0,
+              "output": 2
+            },
+            {
+              "input": 1,
+              "output": 2
+            },
+            {
+              "input": 2,
+              "output": 2
+            },
+            {
+              "input": 3,
+              "output": 2
+            },
+            {
+              "input": 4,
+              "output": 1
+            },
+            {
+              "input": 5,
+              "output": 1
+            },
+            {
+              "input": 6,
+              "output": 1
+            },
+            {
+              "input": 129,
+              "output": 1
+            },
+            {
+              "input": 130,
+              "output": 2
+            }
+          ],
+          "otherwise": 0
         },
-        "basis": "Stock settings defaults builder 0x15bbbfc: payload +0xd43 (record +0xe47) cleared."
+        "basis": "Stock defaults builder 0x15beb80 maps configuration key 0x217 with fallback 0x00 at system payload +0x9a (record +0x19e)."
       },
       {
-        "store": "settings",
-        "offset": 3687,
-        "bytes": 8,
+        "store": "system",
+        "offset": 416,
+        "bytes": 1,
         "source": {
-          "kind": "fill",
-          "value": 0
+          "kind": "bank_map",
+          "offset": 537,
+          "mask": 255,
+          "values": [
+            {
+              "input": 1,
+              "output": 1
+            },
+            {
+              "input": 2,
+              "output": 2
+            },
+            {
+              "input": 3,
+              "output": 3
+            }
+          ],
+          "otherwise": 0
         },
-        "basis": "Stock settings defaults builder 0x15bbbfc: payload +0xd63 (record +0xe67) cleared."
+        "basis": "Stock defaults builder 0x15beb80 maps configuration key 0x219 with fallback 0x00 at system payload +0x9c (record +0x1a0)."
+      },
+      {
+        "store": "system",
+        "offset": 417,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_map",
+          "offset": 536,
+          "mask": 255,
+          "values": [
+            {
+              "input": 1,
+              "output": 0
+            }
+          ],
+          "otherwise": 1
+        },
+        "basis": "Stock defaults builder 0x15beb80 maps configuration key 0x218 with fallback 0x01 at system payload +0x9d (record +0x1a1)."
+      },
+      {
+        "store": "system",
+        "offset": 1438,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_map",
+          "offset": 535,
+          "mask": 255,
+          "values": [
+            {
+              "input": 0,
+              "output": 2
+            },
+            {
+              "input": 1,
+              "output": 2
+            },
+            {
+              "input": 2,
+              "output": 2
+            },
+            {
+              "input": 3,
+              "output": 2
+            },
+            {
+              "input": 4,
+              "output": 1
+            },
+            {
+              "input": 5,
+              "output": 1
+            },
+            {
+              "input": 6,
+              "output": 1
+            },
+            {
+              "input": 129,
+              "output": 1
+            },
+            {
+              "input": 130,
+              "output": 2
+            }
+          ],
+          "otherwise": 0
+        },
+        "basis": "Stock defaults builder 0x15beb80 maps configuration key 0x217 with fallback 0x00 at system payload +0x49a (record +0x59e)."
+      },
+      {
+        "store": "system",
+        "offset": 1440,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_map",
+          "offset": 537,
+          "mask": 255,
+          "values": [
+            {
+              "input": 1,
+              "output": 1
+            },
+            {
+              "input": 2,
+              "output": 2
+            },
+            {
+              "input": 3,
+              "output": 3
+            }
+          ],
+          "otherwise": 0
+        },
+        "basis": "Stock defaults builder 0x15beb80 maps configuration key 0x219 with fallback 0x00 at system payload +0x49c (record +0x5a0)."
+      },
+      {
+        "store": "system",
+        "offset": 1441,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_map",
+          "offset": 536,
+          "mask": 255,
+          "values": [
+            {
+              "input": 1,
+              "output": 0
+            }
+          ],
+          "otherwise": 1
+        },
+        "basis": "Stock defaults builder 0x15beb80 maps configuration key 0x218 with fallback 0x01 at system payload +0x49d (record +0x5a1)."
+      },
+      {
+        "store": "system",
+        "offset": 2462,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_map",
+          "offset": 535,
+          "mask": 255,
+          "values": [
+            {
+              "input": 0,
+              "output": 2
+            },
+            {
+              "input": 1,
+              "output": 2
+            },
+            {
+              "input": 2,
+              "output": 2
+            },
+            {
+              "input": 3,
+              "output": 2
+            },
+            {
+              "input": 4,
+              "output": 1
+            },
+            {
+              "input": 5,
+              "output": 1
+            },
+            {
+              "input": 6,
+              "output": 1
+            },
+            {
+              "input": 129,
+              "output": 1
+            },
+            {
+              "input": 130,
+              "output": 2
+            }
+          ],
+          "otherwise": 0
+        },
+        "basis": "Stock defaults builder 0x15beb80 maps configuration key 0x217 with fallback 0x00 at system payload +0x89a (record +0x99e)."
+      },
+      {
+        "store": "system",
+        "offset": 2464,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_map",
+          "offset": 537,
+          "mask": 255,
+          "values": [
+            {
+              "input": 1,
+              "output": 1
+            },
+            {
+              "input": 2,
+              "output": 2
+            },
+            {
+              "input": 3,
+              "output": 3
+            }
+          ],
+          "otherwise": 0
+        },
+        "basis": "Stock defaults builder 0x15beb80 maps configuration key 0x219 with fallback 0x00 at system payload +0x89c (record +0x9a0)."
+      },
+      {
+        "store": "system",
+        "offset": 2465,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_map",
+          "offset": 536,
+          "mask": 255,
+          "values": [
+            {
+              "input": 1,
+              "output": 0
+            }
+          ],
+          "otherwise": 1
+        },
+        "basis": "Stock defaults builder 0x15beb80 maps configuration key 0x218 with fallback 0x01 at system payload +0x89d (record +0x9a1)."
+      },
+      {
+        "store": "system",
+        "offset": 3486,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_map",
+          "offset": 535,
+          "mask": 255,
+          "values": [
+            {
+              "input": 0,
+              "output": 2
+            },
+            {
+              "input": 1,
+              "output": 2
+            },
+            {
+              "input": 2,
+              "output": 2
+            },
+            {
+              "input": 3,
+              "output": 2
+            },
+            {
+              "input": 4,
+              "output": 1
+            },
+            {
+              "input": 5,
+              "output": 1
+            },
+            {
+              "input": 6,
+              "output": 1
+            },
+            {
+              "input": 129,
+              "output": 1
+            },
+            {
+              "input": 130,
+              "output": 2
+            }
+          ],
+          "otherwise": 0
+        },
+        "basis": "Stock defaults builder 0x15beb80 maps configuration key 0x217 with fallback 0x00 at system payload +0xc9a (record +0xd9e)."
+      },
+      {
+        "store": "system",
+        "offset": 3488,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_map",
+          "offset": 537,
+          "mask": 255,
+          "values": [
+            {
+              "input": 1,
+              "output": 1
+            },
+            {
+              "input": 2,
+              "output": 2
+            },
+            {
+              "input": 3,
+              "output": 3
+            }
+          ],
+          "otherwise": 0
+        },
+        "basis": "Stock defaults builder 0x15beb80 maps configuration key 0x219 with fallback 0x00 at system payload +0xc9c (record +0xda0)."
+      },
+      {
+        "store": "system",
+        "offset": 3489,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_map",
+          "offset": 536,
+          "mask": 255,
+          "values": [
+            {
+              "input": 1,
+              "output": 0
+            }
+          ],
+          "otherwise": 1
+        },
+        "basis": "Stock defaults builder 0x15beb80 maps configuration key 0x218 with fallback 0x01 at system payload +0xc9d (record +0xda1)."
+      },
+      {
+        "store": "system",
+        "offset": 4510,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_map",
+          "offset": 535,
+          "mask": 255,
+          "values": [
+            {
+              "input": 0,
+              "output": 2
+            },
+            {
+              "input": 1,
+              "output": 2
+            },
+            {
+              "input": 2,
+              "output": 2
+            },
+            {
+              "input": 3,
+              "output": 2
+            },
+            {
+              "input": 4,
+              "output": 1
+            },
+            {
+              "input": 5,
+              "output": 1
+            },
+            {
+              "input": 6,
+              "output": 1
+            },
+            {
+              "input": 129,
+              "output": 1
+            },
+            {
+              "input": 130,
+              "output": 2
+            }
+          ],
+          "otherwise": 0
+        },
+        "basis": "Stock defaults builder 0x15beb80 maps configuration key 0x217 with fallback 0x00 at system payload +0x109a (record +0x119e)."
+      },
+      {
+        "store": "system",
+        "offset": 4512,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_map",
+          "offset": 537,
+          "mask": 255,
+          "values": [
+            {
+              "input": 1,
+              "output": 1
+            },
+            {
+              "input": 2,
+              "output": 2
+            },
+            {
+              "input": 3,
+              "output": 3
+            }
+          ],
+          "otherwise": 0
+        },
+        "basis": "Stock defaults builder 0x15beb80 maps configuration key 0x219 with fallback 0x00 at system payload +0x109c (record +0x11a0)."
+      },
+      {
+        "store": "system",
+        "offset": 4513,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_map",
+          "offset": 536,
+          "mask": 255,
+          "values": [
+            {
+              "input": 1,
+              "output": 0
+            }
+          ],
+          "otherwise": 1
+        },
+        "basis": "Stock defaults builder 0x15beb80 maps configuration key 0x218 with fallback 0x01 at system payload +0x109d (record +0x11a1)."
+      },
+      {
+        "store": "system",
+        "offset": 5534,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_map",
+          "offset": 535,
+          "mask": 255,
+          "values": [
+            {
+              "input": 0,
+              "output": 2
+            },
+            {
+              "input": 1,
+              "output": 2
+            },
+            {
+              "input": 2,
+              "output": 2
+            },
+            {
+              "input": 3,
+              "output": 2
+            },
+            {
+              "input": 4,
+              "output": 1
+            },
+            {
+              "input": 5,
+              "output": 1
+            },
+            {
+              "input": 6,
+              "output": 1
+            },
+            {
+              "input": 129,
+              "output": 1
+            },
+            {
+              "input": 130,
+              "output": 2
+            }
+          ],
+          "otherwise": 0
+        },
+        "basis": "Stock defaults builder 0x15beb80 maps configuration key 0x217 with fallback 0x00 at system payload +0x149a (record +0x159e)."
+      },
+      {
+        "store": "system",
+        "offset": 5536,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_map",
+          "offset": 537,
+          "mask": 255,
+          "values": [
+            {
+              "input": 1,
+              "output": 1
+            },
+            {
+              "input": 2,
+              "output": 2
+            },
+            {
+              "input": 3,
+              "output": 3
+            }
+          ],
+          "otherwise": 0
+        },
+        "basis": "Stock defaults builder 0x15beb80 maps configuration key 0x219 with fallback 0x00 at system payload +0x149c (record +0x15a0)."
+      },
+      {
+        "store": "system",
+        "offset": 5537,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_map",
+          "offset": 536,
+          "mask": 255,
+          "values": [
+            {
+              "input": 1,
+              "output": 0
+            }
+          ],
+          "otherwise": 1
+        },
+        "basis": "Stock defaults builder 0x15beb80 maps configuration key 0x218 with fallback 0x01 at system payload +0x149d (record +0x15a1)."
+      },
+      {
+        "store": "system",
+        "offset": 6558,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_map",
+          "offset": 535,
+          "mask": 255,
+          "values": [
+            {
+              "input": 0,
+              "output": 2
+            },
+            {
+              "input": 1,
+              "output": 2
+            },
+            {
+              "input": 2,
+              "output": 2
+            },
+            {
+              "input": 3,
+              "output": 2
+            },
+            {
+              "input": 4,
+              "output": 1
+            },
+            {
+              "input": 5,
+              "output": 1
+            },
+            {
+              "input": 6,
+              "output": 1
+            },
+            {
+              "input": 129,
+              "output": 1
+            },
+            {
+              "input": 130,
+              "output": 2
+            }
+          ],
+          "otherwise": 0
+        },
+        "basis": "Stock defaults builder 0x15beb80 maps configuration key 0x217 with fallback 0x00 at system payload +0x189a (record +0x199e)."
+      },
+      {
+        "store": "system",
+        "offset": 6560,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_map",
+          "offset": 537,
+          "mask": 255,
+          "values": [
+            {
+              "input": 1,
+              "output": 1
+            },
+            {
+              "input": 2,
+              "output": 2
+            },
+            {
+              "input": 3,
+              "output": 3
+            }
+          ],
+          "otherwise": 0
+        },
+        "basis": "Stock defaults builder 0x15beb80 maps configuration key 0x219 with fallback 0x00 at system payload +0x189c (record +0x19a0)."
+      },
+      {
+        "store": "system",
+        "offset": 6561,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_map",
+          "offset": 536,
+          "mask": 255,
+          "values": [
+            {
+              "input": 1,
+              "output": 0
+            }
+          ],
+          "otherwise": 1
+        },
+        "basis": "Stock defaults builder 0x15beb80 maps configuration key 0x218 with fallback 0x01 at system payload +0x189d (record +0x19a1)."
       }
     ]
   },
