@@ -2810,6 +2810,10 @@
             "model": {
               "const": "byte_i2c",
               "type": "string"
+            },
+            "storage_without_bus": {
+              "description": "A body that declares no bus for this channel keeps its window as\nregister storage, where reads return the last write.",
+              "type": "boolean"
             }
           },
           "required": [

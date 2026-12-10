@@ -755,6 +755,16 @@ impl Catalog {
         }
     }
 
+    /// Whether `block`'s window is register storage: a register-storage block,
+    /// or a byte I2C channel that keeps storage when the body declares no bus.
+    fn keeps_storage(&self, block: Block<'_>) -> bool {
+        match block.device["model"].as_str() {
+            Some("register_storage") => true,
+            Some("byte_i2c") => block.device["storage_without_bus"] == true && !self.builds(block),
+            _ => false,
+        }
+    }
+
     /// The SD host windows the body declares an SD card in.
     fn sd_card_hosts(&self) -> Vec<u64> {
         self.board["sd_cards"]
@@ -808,7 +818,7 @@ impl Catalog {
             owned.push((clock.0, clock.0 + 2));
         }
         let mut out = Vec::new();
-        for block in self.with_device("register_storage") {
+        for block in self.blocks().filter(|&b| self.keeps_storage(b)) {
             let mut segments = vec![(block.base(), block.base() + block.size())];
             for &(lo, hi) in &owned {
                 segments = segments
@@ -1387,6 +1397,21 @@ mod tests {
         assert_eq!(fields["byte_i2c"][0]["peer"]["Touch"]["address"], json!(85));
         assert!(catalog.builds(catalog.block("byte-i2c-2").unwrap()));
         assert_eq!(fields["byte_i2c"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn byte_i2c_channel_one_without_a_bus_keeps_register_storage() {
+        // X-T3 5.11 and X-E4 2.01 boot write 0xfff3e018 and declare no bus 1.
+        let held = |id: &str| {
+            let catalog = Catalog::new(&ResolvedConfiguration::bundled(id).unwrap()).unwrap();
+            catalog
+                .register_storage()
+                .unwrap()
+                .iter()
+                .any(|&(lo, hi)| lo <= 0xfff3_e018 && hi >= 0xfff3_e01c)
+        };
+        assert!(held("xt3-511"));
+        assert!(!held("xs10-311"));
     }
 
     #[test]
