@@ -328,6 +328,18 @@
       "label": "Sub-command dial left",
       "text": "Sub-command left"
     },
+    "fn_dial": {
+      "label": "Fn dial",
+      "text": "Fn dial"
+    },
+    "fn_dial.increase": {
+      "label": "Fn dial right",
+      "text": "Fn right"
+    },
+    "fn_dial.decrease": {
+      "label": "Fn dial left",
+      "text": "Fn left"
+    },
     "lcd_monitor": {
       "label": "LCD monitor",
       "text": "Screen"
