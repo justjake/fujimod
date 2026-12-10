@@ -45,8 +45,12 @@ body, and the body's description is the hardware.
 - `sd_card`, `sd_card_2` and `cfexpress_card` are the cards in the body's
   storage slots (`storage_slots` in `body.json`). Each is `present`,
   `write_protected` and one of `files` (by full path on the card), `directory`
-  or `image`. An omitted `sd_card` is one blank card. A slot the body lacks is
-  refused, naming the body's slots.
+  or `image`. `max_file_bytes` is the most bytes a card's files may hold in
+  total (256 MiB when omitted). It is for X-Processor 5 bodies, whose startup
+  card's RAM image file can be about 1 GiB, and is refused for EXR II and
+  application-profile (X-Processor 4, X-Processor Pro) bodies. An omitted
+  `sd_card` is one blank card. A slot the body lacks is refused, naming the
+  body's slots.
 - `date`, `scene`, `engine`, `execution_policy`, `boot` and the rest default
   to the firmware's run.
 

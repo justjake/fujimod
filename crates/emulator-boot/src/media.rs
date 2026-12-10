@@ -10,9 +10,10 @@ use std::{
 /// Bounds backing storage even when the image describes a large sparse volume.
 const MAX_NONZERO_SECTORS: usize = 1 << 21;
 const SCAN_CHUNK: usize = 4 << 20;
-/// Total bytes of caller files on the in-memory volume. An X-Processor 5 update file is about
-/// 105 MiB, and the stock updater reads it from this volume.
-const MAX_FILE_BYTES: u64 = 256 << 20;
+/// Total bytes of caller files on one in-memory volume unless the caller sets another bound
+/// (`CardInsert::max_file_bytes`). An X-Processor 5 update file is about 105 MiB, and the stock
+/// updater reads it from this volume.
+pub const DEFAULT_MAX_FILE_BYTES: u64 = 256 << 20;
 
 /// Load an image into an independent sparse medium. The source is opened read-only.
 pub fn read_image(path: &Path) -> Result<Card, String> {
@@ -93,6 +94,11 @@ pub struct CardInsert {
     pub image: Option<PathBuf>,
     /// Files by their path on the card.
     pub files: Vec<(String, CardFile)>,
+    /// The most bytes `files` may hold in total; `DEFAULT_MAX_FILE_BYTES` unless the host
+    /// raises it. The RAM image file of an XP5 startup card is about 105 MiB for most bodies and
+    /// about 1 GiB for the recipes that write the dense image (X-E5 1.12: 984 MiB); most of the
+    /// dense image is zero sectors, which the card model does not store.
+    pub max_file_bytes: u64,
 }
 
 impl Default for CardInsert {
@@ -102,6 +108,7 @@ impl Default for CardInsert {
             write_protected: false,
             image: None,
             files: Vec::new(),
+            max_file_bytes: DEFAULT_MAX_FILE_BYTES,
         }
     }
 }
@@ -122,12 +129,9 @@ impl CardInsert {
     }
 }
 
-/// Read caller-supplied SD card files before editing the selected medium.
-pub fn read_files(files: &[(String, CardFile)]) -> Result<Vec<(String, Vec<u8>)>, String> {
-    read_files_within(files, MAX_FILE_BYTES)
-}
-
-fn read_files_within(
+/// Read caller-supplied SD card files before editing the selected medium. `bound` is the most
+/// bytes they may hold in total (`CardInsert::max_file_bytes`).
+pub fn read_files(
     files: &[(String, CardFile)],
     bound: u64,
 ) -> Result<Vec<(String, Vec<u8>)>, String> {
@@ -150,8 +154,9 @@ fn read_files_within(
                     let mut file =
                         File::open(path).map_err(|error| format!("{}: {error}", path.display()))?;
                     let mut bytes = Vec::new();
+                    // One byte past the room left shows a file that exceeds it.
                     Read::by_ref(&mut file)
-                        .take(bound - total + 1)
+                        .take((bound - total).saturating_add(1))
                         .read_to_end(&mut bytes)
                         .map_err(|error| format!("{}: {error}", path.display()))?;
                     bytes
@@ -166,11 +171,13 @@ fn read_files_within(
         .collect()
 }
 
-/// Load an image or merge files into the primary modeled SD card slot.
+/// Load an image or merge files into the primary modeled SD card slot. `max_file_bytes` bounds
+/// the files' total size.
 pub fn attach(
     session: &mut Session,
     image: Option<&Path>,
     files: &[(String, CardFile)],
+    max_file_bytes: u64,
 ) -> Result<(), String> {
     if image.is_none() && files.is_empty() {
         return Ok(());
@@ -182,13 +189,18 @@ pub fn attach(
         .cloned()
         .ok_or("board has no modeled SD card slot")?;
     let medium = image.map(read_image).transpose()?;
-    session.install_card_files(&slot, medium, &read_files(files)?)
+    session.install_card_files(&slot, medium, &read_files(files, max_file_bytes)?)
 }
 
 /// Put a host's card into a board's one modeled SD slot after it opens: its
 /// image and files, then its presence and write protection.
 pub fn insert(session: &mut Session, card: &CardInsert) -> Result<(), String> {
-    attach(session, card.image.as_deref(), &card.files)?;
+    attach(
+        session,
+        card.image.as_deref(),
+        &card.files,
+        card.max_file_bytes,
+    )?;
     if card.present && !card.write_protected {
         return Ok(());
     }
@@ -284,17 +296,24 @@ mod tests {
             ("A.BIN".to_string(), CardFile::from(first)),
             ("B.BIN".to_string(), CardFile::from(second)),
         ];
-        let read = read_files_within(&files, 5 << 20).unwrap();
+        let read = read_files(&files, 5 << 20).unwrap();
         assert_eq!(
             read.iter()
                 .map(|(name, bytes)| (name.as_str(), bytes.len()))
                 .collect::<Vec<_>>(),
             [("A.BIN", 3 << 20), ("B.BIN", 2 << 20)]
         );
-        let error = read_files_within(&files, (5 << 20) - 1).unwrap_err();
+        let error = read_files(&files, (5 << 20) - 1).unwrap_err();
         assert_eq!(error, "SD card files exceed 4 MiB total");
+        // The largest bound a host can name admits them whole.
+        let unbounded = read_files(&files, u64::MAX).unwrap();
+        assert_eq!(unbounded, read);
+        let bytes = [("C.BIN".to_string(), CardFile::from(vec![0x33u8; 7]))];
+        assert_eq!(read_files(&bytes, u64::MAX).unwrap()[0].1.len(), 7);
+        assert!(read_files(&bytes, 6).is_err());
         // An X-Processor 5 update file (about 105 MiB) fits the shipped bound.
-        const _: () = assert!(MAX_FILE_BYTES >= 128 << 20);
+        const _: () = assert!(DEFAULT_MAX_FILE_BYTES >= 128 << 20);
+        assert_eq!(CardInsert::default().max_file_bytes, DEFAULT_MAX_FILE_BYTES);
         std::fs::remove_dir_all(&directory).unwrap();
     }
 

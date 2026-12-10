@@ -278,6 +278,7 @@ mod tests {
                 sectors_per_cluster: 1,
                 label: "FILES".into(),
                 read_only_files: vec![],
+                max_preload_bytes: MAX_PRELOAD_BYTES,
             },
             &[
                 ("/DCIM/100_FUJI/A.JPG".into(), vec![37; 1700]),

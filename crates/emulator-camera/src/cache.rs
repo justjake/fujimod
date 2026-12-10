@@ -442,6 +442,10 @@ fn identity(request: &Request, plan: &Plan) -> Result<String, OpenError> {
             }
             None => part(b"catalog-transfer-ticks"),
         }
+        if let Some(bound) = card.max_file_bytes {
+            part(b"card-file-bytes-bound");
+            part(&bound.to_le_bytes());
+        }
         if let Some(layout) = &card.layout {
             part(b"card-layout");
             let bytes = serde_json::to_vec(layout).map_err(|failure| {

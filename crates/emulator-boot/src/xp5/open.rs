@@ -682,8 +682,10 @@ fn rom_boot_state(state: &BootState, rom: &RomStart) -> Result<BootState, String
         .map(|(name, _)| (name.clone(), name.clone()))
         .collect();
     // The card model keeps only nonzero sectors and bounds them (the manifest's default holds a
-    // stage file). A startup card also carries the RAM image (about 105 MiB), so the bound grows
-    // with the files plus room for the FAT and directory sectors, up to the model's 1 GiB limit.
+    // stage file). A startup card also carries the RAM image: about 105 MiB for most bodies, and
+    // about 1 GiB with few nonzero sectors for the recipes that write the dense image (X-E5 1.12:
+    // 984 MiB, 59 MiB of it nonzero). The bound grows with the files plus room for the FAT and
+    // directory sectors, up to the model's limit of 1 GiB of nonzero sectors.
     let file_sectors: usize = rom
         .card_files
         .iter()
@@ -693,6 +695,10 @@ fn rom_boot_state(state: &BootState, rom: &RomStart) -> Result<BootState, String
         .format
         .max_dirty_sectors
         .max((file_sectors + 8192).min(1 << 21));
+    // The files were admitted under the host's bound (`CardInsert::max_file_bytes`); the
+    // formatter's own bound must not refuse what that bound admitted.
+    let file_bytes: usize = rom.card_files.iter().map(|(_, bytes)| bytes.len()).sum();
+    slot.format.max_preload_bytes = slot.format.max_preload_bytes.max(file_bytes);
     Ok(state)
 }
 
@@ -1858,6 +1864,7 @@ label = "NO NAME"
             super::super::loader_card::SLOT,
             None,
             &[("FWUP0036.DAT".into(), file.into())],
+            crate::media::DEFAULT_MAX_FILE_BYTES,
         )
         .unwrap()
         .unwrap();

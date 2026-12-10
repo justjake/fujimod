@@ -200,6 +200,7 @@ fn format() -> fat::Options {
         sectors_per_cluster: 64,
         label: "TEST".into(),
         read_only_files: Vec::new(),
+        max_preload_bytes: fat::MAX_PRELOAD_BYTES,
     }
 }
 

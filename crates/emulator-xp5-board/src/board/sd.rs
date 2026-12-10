@@ -198,6 +198,7 @@ mod tests {
                 sectors_per_cluster: 64,
                 label: "BOOT".into(),
                 read_only_files: vec![],
+                max_preload_bytes: fat::MAX_PRELOAD_BYTES,
             },
             files: vec![("marble_init.bin".into(), "setup".into())],
             present: true,

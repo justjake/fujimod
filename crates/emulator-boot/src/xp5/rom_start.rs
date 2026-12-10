@@ -24,8 +24,6 @@ pub(crate) const CARD_FILE_NAME: &str = "marble_init.bin";
 pub(crate) const STARTUP_FILE_NAME: &str = "ffboot.bin";
 /// The card-name allowlist: exactly these two names, any case, in the root.
 const CARD_FILE_NAMES: [&str; 2] = [CARD_FILE_NAME, STARTUP_FILE_NAME];
-/// The merged initial-image bound of the session (512 MiB); a card file is read whole into memory.
-const MAX_CARD_FILE_BYTES: u64 = 512 << 20;
 
 /// AArch64 reset state of a core in the ROM: EL3h, D/A/I/F masked.
 pub(crate) const ROM_PSTATE: u64 = 0x3cd;
@@ -318,12 +316,8 @@ impl RomStart {
             {
                 return Err(format!("card file {name:?} given twice"));
             }
-            let size = bytes.len() as u64;
-            if size > MAX_CARD_FILE_BYTES {
-                return Err(format!(
-                    "card file {name} is {size} bytes, over the {MAX_CARD_FILE_BYTES}-byte bound"
-                ));
-            }
+            // The files' total size was bounded where the host's files were read
+            // (`media::CardInsert::max_file_bytes`).
             files.push((name, bytes));
         }
         Ok(Self {

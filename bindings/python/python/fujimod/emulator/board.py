@@ -246,6 +246,7 @@ class Board:
         card_files: Mapping[str, str | PathLike[str]] | None = None,
         second_card_image: str | PathLike[str] | None = None,
         second_card_files: Mapping[str, str | PathLike[str]] | None = None,
+        card_max_file_bytes: int | None = None,
         scene: str | PathLike[str] | None = None,
         nand: str | PathLike[str] | None = None,
         settings: str | PathLike[str] | None = None,
@@ -280,6 +281,10 @@ class Board:
         ``card_image`` and ``card_files`` supply explicit SD card media.
         ``second_card_image`` and ``second_card_files`` supply the card in SD
         slot 2 of an XP5 loader start on a body with two slots.
+        ``card_max_file_bytes`` raises or lowers the most bytes one card's
+        files may hold in total (256 MiB when omitted). The RAM image file
+        of an XP5 startup card is about 105 MiB for most bodies and about
+        1 GiB for the recipes that write the dense image (X-E5 1.12).
         ``scene`` loads the selected board's scene document.
         ``cpu_backend`` overrides the selected Cortex-A7 or Cortex-R5F engine.
         ``nand`` and
@@ -355,6 +360,9 @@ class Board:
         ]
         if any(type(name) is not str or not name for name, _ in selected_second_files):
             raise TypeError("second_card_files keys must be nonempty strings")
+        if card_max_file_bytes is not None:
+            if type(card_max_file_bytes) is not int or card_max_file_bytes <= 0:
+                raise ValueError("card_max_file_bytes must be a positive integer or None")
         manifest = None if manifest is None else cls._input_path(manifest, "manifest")
         if application_plan is not None:
             application_plan = cls._input_path(application_plan, "application_plan")
@@ -408,6 +416,7 @@ class Board:
             card_files=selected_files,
             second_card_image=second_card_image,
             second_card_files=selected_second_files,
+            card_max_file_bytes=card_max_file_bytes,
             scene=scene,
             nand=nand,
             settings=settings,
@@ -501,7 +510,10 @@ class Board:
         Each card (`sd_card`, `sd_card_2`, `cfexpress_card`) is a mapping of
         `present`, `write_protected` and one of `files` (card path to
         `{"source": path}` or `{"bytes": data}`), `directory` or `image`,
-        plus the rare `layout`, `transfer_ticks` and `initialization_fault`.
+        plus the rare `layout`, `transfer_ticks` and `initialization_fault`,
+        and `max_file_bytes`, the most bytes the card's files may hold in
+        total (256 MiB when omitted; X-Processor 5 only, refused for EXR II
+        and application-profile bodies).
         `boot` is `stock`, `sd-card` or `autostart`; `hold`, `loader_image`
         (`{"path": ..., "sha256": ...}`) and `flash_image` open the emulator
         layer with a stock boot. With `run_to_rec` false, or for a firmware
