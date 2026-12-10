@@ -717,6 +717,7 @@ fn register_with_resources(
                         | "initial_registers"
                         | "initial_inputs"
                         | "pad_model"
+                        | "power_latch"
                 )
             }) {
                 return Err("unknown GPIO option".into());

@@ -1607,6 +1607,7 @@ fn block_window(
         BlockDevice::Xp5Gpio {
             port: None,
             pad_model,
+            power_latch,
             ..
         } => {
             use fujimod_catalog_configuration::application::ApplicationBlockInput;
@@ -1620,6 +1621,15 @@ fn block_window(
             };
             if let Some(fujimod_catalog::soc::GpioPadModel::DataLatch) = pad_model {
                 options.insert("pad_model".into(), toml::Value::String("data-latch".into()));
+            }
+            if let Some(latch) = power_latch {
+                options.insert(
+                    "power_latch".into(),
+                    table(vec![
+                        ("port", integer(u64::from(latch.port))),
+                        ("pin", integer(u64::from(latch.pin))),
+                    ]),
+                );
             }
             // A pin's interrupt is wired when the body connects something to that pin; the
             // companion core (core4) takes its pins on its own controller.
