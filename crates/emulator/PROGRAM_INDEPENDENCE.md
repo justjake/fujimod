@@ -49,9 +49,10 @@ recognizing a known hash or its location cannot authorize an effect.
 
 ## Device scheduling
 
-Devices declare `next_event_tick(now)` as the exact guest virtual tick of their
-next self-initiated effect, or `None` when there is none. `tick(board)`
-performs that effect when it is due; an early tick is a no-op. Device behavior
+Devices declare `next_deadline(now)` as the guest virtual tick of their next
+self-initiated effect, or `None` when there is none. `advance(cx)` applies
+effects that are due at `cx.now()`. A guest-driven access can also advance a
+device to that tick. Device behavior
 depends on guest virtual time and guest accesses, never on how often the
 scheduler calls a tick.
 

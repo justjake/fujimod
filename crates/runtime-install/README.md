@@ -3,8 +3,8 @@
 `fujimod-runtime-install` places a caller-built image in an allocation, reads
 back its upload, synchronizes executable memory, applies page permissions,
 and invokes a caller-supplied control stub to install hooks and run initializers.
-Tal Shiri's [X-Turbo](https://github.com/tals/X-Turbo) supplied the AArch64
-relocation validation, ported with permission.
+The AArch64 relocation validation was adapted from Tal Shiri's work with
+permission.
 
 `RuntimeImage` is a versioned metadata object plus a separate byte buffer.
 Serialize its metadata with serde and store the bytes in a binary file.
