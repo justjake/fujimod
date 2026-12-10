@@ -578,40 +578,100 @@
           "kind": "positions",
           "positions": [
             {
-              "id": "PROVIA/STANDARD"
+              "id": "PROVIA/STANDARD",
+              "key": {
+                "kind": "scanner_row",
+                "row": "row-20"
+              },
+              "asserted": true
             },
             {
-              "id": "Velvia/VIVID"
+              "id": "Velvia/VIVID",
+              "key": {
+                "kind": "scanner_row",
+                "row": "row-31"
+              },
+              "asserted": true
             },
             {
-              "id": "ASTIA/SOFT"
+              "id": "ASTIA/SOFT",
+              "key": {
+                "kind": "scanner_row",
+                "row": "row-30"
+              },
+              "asserted": true
             },
             {
-              "id": "CLASSIC CHROME"
+              "id": "CLASSIC CHROME",
+              "key": {
+                "kind": "scanner_row",
+                "row": "row-29"
+              },
+              "asserted": true
             },
             {
-              "id": "REALA ACE"
+              "id": "REALA ACE",
+              "key": {
+                "kind": "scanner_row",
+                "row": "row-28"
+              },
+              "asserted": true
             },
             {
-              "id": "CLASSIC Neg."
+              "id": "CLASSIC Neg.",
+              "key": {
+                "kind": "scanner_row",
+                "row": "row-27"
+              },
+              "asserted": true
             },
             {
-              "id": "NOSTALGIC Neg."
+              "id": "NOSTALGIC Neg.",
+              "key": {
+                "kind": "scanner_row",
+                "row": "row-26"
+              },
+              "asserted": true
             },
             {
-              "id": "ACROS"
+              "id": "ACROS",
+              "key": {
+                "kind": "scanner_row",
+                "row": "row-25"
+              },
+              "asserted": true
             },
             {
-              "id": "FS1"
+              "id": "FS1",
+              "key": {
+                "kind": "scanner_row",
+                "row": "row-24"
+              },
+              "asserted": true
             },
             {
-              "id": "FS2"
+              "id": "FS2",
+              "key": {
+                "kind": "scanner_row",
+                "row": "row-23"
+              },
+              "asserted": true
             },
             {
-              "id": "FS3"
+              "id": "FS3",
+              "key": {
+                "kind": "scanner_row",
+                "row": "row-22"
+              },
+              "asserted": true
             },
             {
-              "id": "C"
+              "id": "C",
+              "key": {
+                "kind": "scanner_row",
+                "row": "row-21"
+              },
+              "asserted": true
             }
           ]
         }
@@ -663,6 +723,10 @@
             "kind": "debug_key",
             "name": "8DIR_R"
           }
+        },
+        "press": {
+          "kind": "debug_key",
+          "name": "8DIR_PUSH"
         }
       }
     },
@@ -679,6 +743,10 @@
         "kind": "dial",
         "motion": {
           "kind": "steps"
+        },
+        "press": {
+          "kind": "debug_key",
+          "name": "CMD2_PUSH"
         }
       }
     },
@@ -826,7 +894,11 @@
       "default_function": "Start and stop movie recording while in still photography mode; its role can be assigned through FUNCTION (Fn) SETTING, and a separate playback role can be configured.",
       "mechanical": false,
       "behavior": {
-        "kind": "button"
+        "kind": "button",
+        "press": {
+          "kind": "scanner_row",
+          "row": "row-44"
+        }
       }
     },
     "playback_button": {
