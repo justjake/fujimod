@@ -157,7 +157,7 @@ impl Endpoint for PowerEndpoint {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fujimod_emulator_devices::{exr2::wake_alarm::Supply, test_host::TestHost};
+    use fujimod_emulator_devices::{power_supply::Supply, test_host::TestHost};
     #[test]
     fn backup_power_loss_clears_packet_and_restarts_clock() {
         use fujimod_emulator_parts_io::spi::ClockOptions;

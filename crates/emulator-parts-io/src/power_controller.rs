@@ -2,6 +2,7 @@
 //! register effects.
 //! This is an emulated register file, not an identified external PMIC.
 use fujimod_emulator_devices::checkpoint::Checkpoint;
+use fujimod_emulator_devices::xp5::power_rail::PowerRail;
 use serde::{Deserialize, Serialize};
 
 impl super::serial::Endpoint for PowerController {
@@ -56,7 +57,10 @@ impl super::serial::Endpoint for PowerController {
     }
     fn restore_checkpoint(&mut self, saved: &Checkpoint) -> Result<(), String> {
         self.validate_checkpoint(saved)?;
+        let rail = self.rail.take();
         *self = saved.decode(self.name())?;
+        self.rail = rail;
+        self.publish();
         Ok(())
     }
     fn save(&self) -> serde_json::Value {
@@ -70,7 +74,10 @@ impl super::serial::Endpoint for PowerController {
         {
             return Err("invalid power controller checkpoint".into());
         }
+        let rail = self.rail.take();
         *self = decoded;
+        self.rail = rail;
+        self.publish();
         Ok(())
     }
 }
@@ -108,6 +115,10 @@ pub struct PowerController {
     /// write that cleared it would hide a cable present before the write.
     #[serde(default)]
     inputs: Vec<u16>,
+    /// The supply rail this controller keeps its registers for and arms its
+    /// wake alarm on. Wiring, not state: a checkpoint does not carry it.
+    #[serde(skip)]
+    rail: Option<PowerRail>,
 }
 impl Default for PowerController {
     fn default() -> Self {
@@ -131,6 +142,28 @@ impl PowerController {
             now_ns: 0,
             alarm: None,
             inputs: vec![0; 128],
+            rail: None,
+        }
+    }
+    /// Wire this controller to the supply rail: its register bank is what the
+    /// rail retains while the supply is off, and its armed wake alarm is the
+    /// rail's wake deadline. A cold-built rail loads the registers the previous
+    /// supply cycle retained.
+    pub fn attach_rail(&mut self, rail: PowerRail) -> Result<(), String> {
+        if let Some(words) = rail.take_restored() {
+            if words.len() != self.registers.len() {
+                return Err("retained power-controller registers differ in size".into());
+            }
+            self.registers = words;
+        }
+        self.rail = Some(rail);
+        self.publish();
+        Ok(())
+    }
+    fn publish(&self) {
+        if let Some(rail) = &self.rail {
+            rail.publish_registers(&self.registers);
+            rail.set_alarm_due(self.alarm_due_ns());
         }
     }
     pub fn reset_transfer(&mut self) {
@@ -162,6 +195,7 @@ impl PowerController {
             self.registers[0x23] = seconds as u16;
             self.registers[0x24] = (seconds >> 16) as u16;
         }
+        self.publish();
     }
     /// Declare the wake alarm: writing `enable_value` to `enable` arms it for the
     /// number of seconds held in the `low`/`high` registers from that write, and
@@ -174,6 +208,7 @@ impl PowerController {
             enable_value,
             due_ns: None,
         });
+        self.publish();
     }
     /// The virtual time at which the armed wake alarm fires.
     pub fn alarm_due_ns(&self) -> Option<u64> {
@@ -206,6 +241,7 @@ impl PowerController {
             });
             self.latch_rtc();
         }
+        self.publish();
     }
     pub fn exchange(&mut self, byte: u8) -> u8 {
         let n = self.position;
@@ -481,6 +517,57 @@ mod tests {
         assert_eq!(m.alarm_due_ns(), Some(12_000_000_000));
     }
 
+    #[test]
+    fn a_rail_follows_the_registers_and_the_armed_alarm_and_reloads_them_cold() {
+        use fujimod_emulator_devices::power_supply::{PowerSupply, Supply};
+        let rail = PowerRail::new();
+        let mut m = PowerController::new();
+        m.configure_alarm(0x25, 0x26, 0x12, 257);
+        m.attach_rail(rail.clone()).unwrap();
+        m.advance(2_000);
+        m.set_register(0x25, 3);
+        m.set_register(0x30, 0xbeef);
+        assert_eq!(rail.supply().lock().unwrap().next_deadline(), None);
+        m.set_register(0x12, 257);
+        let due = 2_000 + 3_000_000_000;
+        assert_eq!(rail.supply().lock().unwrap().next_deadline(), Some(due));
+        m.set_register(0x12, 0);
+        assert_eq!(rail.supply().lock().unwrap().next_deadline(), None);
+        m.set_register(0x12, 257);
+        rail.release(5_000).unwrap();
+        let supply = rail.supply();
+        supply.lock().unwrap().advance(due - 1).unwrap();
+        assert_eq!(supply.lock().unwrap().supply(), Supply::Off);
+        supply.lock().unwrap().advance(due).unwrap();
+        assert_eq!(supply.lock().unwrap().supply(), Supply::Wake);
+        let kept = supply.lock().unwrap().retained().unwrap();
+        // A fresh controller on a cold rail starts from the retained bank.
+        let cold = PowerRail::cold(&kept).unwrap();
+        let mut fresh = PowerController::new();
+        fresh.attach_rail(cold.clone()).unwrap();
+        assert_eq!(fresh.register(0x30), 0xbeef);
+        assert_eq!(fresh.register(0x25), 3);
+        assert_eq!(fresh.register(0x12), 257);
+        assert_eq!(cold.supply().lock().unwrap().retained().unwrap(), kept);
+        assert_eq!(cold.supply().lock().unwrap().supply(), Supply::On);
+    }
+    #[test]
+    fn a_checkpoint_restore_keeps_the_rail_wiring() {
+        use crate::serial::Endpoint;
+        let rail = PowerRail::new();
+        let mut m = PowerController::new();
+        m.attach_rail(rail.clone()).unwrap();
+        let saved = m.checkpoint().unwrap();
+        m.set_register(0x30, 7);
+        m.restore_checkpoint(&saved).unwrap();
+        m.set_register(0x31, 9);
+        let kept = rail.supply().lock().unwrap().retained().unwrap();
+        let words: Vec<u16> = kept
+            .chunks_exact(2)
+            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+            .collect();
+        assert_eq!((words[0x30], words[0x31]), (0, 9));
+    }
     #[test]
     fn rtc_uses_only_elapsed_guest_time_after_restore() {
         let mut m = PowerController::new();

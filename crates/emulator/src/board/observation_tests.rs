@@ -949,10 +949,8 @@ fn supply_off_deadline_stops_execution_and_only_power_time_can_advance() {
 
 #[test]
 fn connected_clock_removes_power_at_the_guest_hold_deadline() {
-    use fujimod_emulator_devices::exr2::{
-        clock,
-        wake_alarm::{Supply, WakeAlarm},
-    };
+    use fujimod_emulator_devices::exr2::{clock, wake_alarm::WakeAlarm};
+    use fujimod_emulator_devices::power_supply::Supply;
     use std::sync::{Arc, Mutex};
     let power = Arc::new(Mutex::new(
         WakeAlarm::new(12_000_000, clock::POWER_HOLD_RELEASE_LIMIT_TICKS).unwrap(),

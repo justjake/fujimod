@@ -1629,19 +1629,39 @@ fn camera_sections(
     Ok(sections)
 }
 
+/// The wake alarm wired to the board's clock controller.
+fn clock_supply(
+    session: &Session,
+) -> Result<fujimod_emulator_devices::power_supply::SharedSupply, String> {
+    let alarm = session
+        .resources
+        .clock("clocks")?
+        .power_alarm()?
+        .ok_or("clock has no power controller")?;
+    Ok(alarm)
+}
+
 struct RestartBuilder {
     prepared: Prepared,
     inputs: InputBytes,
     mode: Mode,
 }
 impl fujimod_emulator_session::power_cycle::ColdBoot for RestartBuilder {
-    fn build(&mut self, tick: u64, counts: Vec<u64>, packet: [u8; 16]) -> Result<Session, String> {
-        open_prepared_epoch(
+    fn build(
+        &mut self,
+        tick: u64,
+        counts: Vec<u64>,
+        retained: Vec<u8>,
+    ) -> Result<fujimod_emulator_session::power_cycle::ColdEpoch, String> {
+        let packet = <[u8; 16]>::try_from(retained).map_err(|_| "power packet is not 16 bytes")?;
+        let session = open_prepared_epoch(
             self.prepared.duplicate()?,
             self.inputs.clone(),
             self.mode,
             Some((tick, counts, packet)),
-        )
+        )?;
+        let supply = clock_supply(&session)?;
+        Ok(fujimod_emulator_session::power_cycle::ColdEpoch { session, supply })
     }
 }
 
@@ -1673,7 +1693,7 @@ fn open_prepared_mode(
         };
         session.configure_power_cycle(
             fujimod_emulator_session::power_cycle::PowerCycle::new(
-                "clocks".into(),
+                clock_supply(&session)?,
                 media,
                 Box::new(builder),
             )

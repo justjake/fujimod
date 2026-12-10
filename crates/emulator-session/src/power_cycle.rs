@@ -1,21 +1,27 @@
 //! Session-owned cold reconstruction after a modeled supply-off alarm.
 use crate::{Session, durable};
-use fujimod_emulator_devices::exr2::wake_alarm::Supply;
+use fujimod_emulator_devices::power_supply::{SharedSupply, Supply};
+
+/// A reconstructed board and the supply of its power controller.
+pub struct ColdEpoch {
+    pub session: Session,
+    pub supply: SharedSupply,
+}
 
 /// Rebuild the same checked board with fresh processors and devices. The
-/// supplied packet belongs to the external power controller and the epoch
+/// retained bytes belong to the external power controller and the epoch
 /// counters belong to the host timeline, not to the fresh processors.
 pub trait ColdBoot {
     fn build(
         &mut self,
         tick: u64,
         instructions: Vec<u64>,
-        packet: [u8; 16],
-    ) -> Result<Session, String>;
+        retained: Vec<u8>,
+    ) -> Result<ColdEpoch, String>;
 }
 
 pub struct PowerCycle {
-    clock: String,
+    supply: SharedSupply,
     media: durable::Spec,
     logic_inputs: Vec<String>,
     builder: Box<dyn ColdBoot>,
@@ -23,9 +29,9 @@ pub struct PowerCycle {
     ram: Vec<(u64, usize)>,
 }
 impl PowerCycle {
-    pub fn new(clock: String, media: durable::Spec, builder: Box<dyn ColdBoot>) -> Self {
+    pub fn new(supply: SharedSupply, media: durable::Spec, builder: Box<dyn ColdBoot>) -> Self {
         Self {
-            clock,
+            supply,
             media,
             logic_inputs: Vec::new(),
             builder,
@@ -57,18 +63,14 @@ impl Session {
             self.resources.logic_level(name)?;
             self.resources.wire_users(name)?;
         }
-        let power = self
-            .resources
-            .clock(&cycle.clock)?
-            .power_alarm()?
-            .ok_or("clock has no power controller")?;
-        if power
+        if cycle
+            .supply
             .lock()
-            .map_err(|_| "power alarm poisoned")?
-            .packet()
+            .map_err(|_| "power supply poisoned")?
+            .retained()
             .is_none()
         {
-            return Err("power controller has no persistent packet".into());
+            return Err("power controller has no retained state".into());
         }
         self.power_cycle = Some(cycle);
         Ok(())
@@ -85,13 +87,9 @@ impl Session {
             if cycle.retained.is_none() {
                 cycle.retained = Some(durable::Media::capture(self, &cycle.media)?);
             }
-            let power = self
-                .resources
-                .clock(&cycle.clock)?
-                .power_alarm()?
-                .ok_or("clock has no power controller")?;
+            let power = cycle.supply.clone();
             let (supply, due) = {
-                let state = power.lock().map_err(|_| "power alarm poisoned")?;
+                let state = power.lock().map_err(|_| "power supply poisoned")?;
                 (state.supply(), state.next_deadline())
             };
             if supply != Supply::Off && supply != Supply::Wake {
@@ -111,13 +109,15 @@ impl Session {
                 return Err("wake boundary moved backward".into());
             }
             self.board.advance_unpowered(target)?;
-            let packet = {
-                let mut state = power.lock().map_err(|_| "power alarm poisoned")?;
+            let retained = {
+                let mut state = power.lock().map_err(|_| "power supply poisoned")?;
                 state.advance(target)?;
                 if state.supply() != Supply::Wake {
                     return Ok(false);
                 }
-                state.packet().ok_or("power packet is unavailable")?
+                state
+                    .retained()
+                    .ok_or("power controller state is unavailable")?
             };
             let counts = self.board.instruction_counts();
             let inputs = cycle
@@ -125,7 +125,12 @@ impl Session {
                 .iter()
                 .map(|name| Ok((name.clone(), self.resources.logic_level(name)?.high())))
                 .collect::<Result<Vec<_>, String>>()?;
-            let mut next = cycle.builder.build(target, counts.clone(), packet)?;
+            let ColdEpoch {
+                session: mut next,
+                supply: next_supply,
+            } = cycle
+                .builder
+                .build(target, counts.clone(), retained.clone())?;
             if next.power_cycle.is_some()
                 || next.board.now() != target
                 || next.board.instruction_counts() != counts
@@ -136,14 +141,11 @@ impl Session {
                         .into(),
                 );
             }
-            let next_power = next
-                .resources
-                .clock(&cycle.clock)?
-                .power_alarm()?
-                .ok_or("cold clock has no power controller")?;
             {
-                let next_power = next_power.lock().map_err(|_| "power alarm poisoned")?;
-                if next_power.supply() != Supply::On || next_power.packet() != Some(packet) {
+                let next_power = next_supply.lock().map_err(|_| "power supply poisoned")?;
+                if next_power.supply() != Supply::On
+                    || next_power.retained().as_deref() != Some(retained.as_slice())
+                {
                     return Err("cold constructor did not retain power-controller state".into());
                 }
             }
@@ -177,6 +179,7 @@ impl Session {
                 next.logic_input(&name, high)?;
             }
             cycle.retained = None;
+            cycle.supply = next_supply;
             *self = next;
             Ok(true)
         })();

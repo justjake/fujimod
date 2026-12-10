@@ -197,6 +197,7 @@ fn devices_and_resources(
         storage: None,
         displays: BTreeMap::new(),
         pwm: Default::default(),
+        power: None,
     };
     for &(base, card) in card_images {
         // A raw card image replaces the formatted volume of its slot: `--card-image` in slot 1,
@@ -1454,6 +1455,7 @@ pub(crate) fn open_from(
             Some(super::Handover::Source(engine)) => Some(engine),
             _ => None,
         },
+        epoch: None,
     })?;
     session.board.set_report_tick_rate(ticks_per_second);
     if let Some((options, names)) = panel {
