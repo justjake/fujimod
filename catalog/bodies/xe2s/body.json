@@ -2431,7 +2431,8 @@
           "phase_ticks": 2,
           "command": "packed_writes",
           "command_controls": [
-            0
+            0,
+            196608
           ],
           "phase_ack": "inactive",
           "clock": {
@@ -3803,6 +3804,15 @@
     {
       "id": "usb",
       "kind": "usb"
+    },
+    {
+      "id": "lens-aperture-ring",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "lens_aperture_ring"
+        }
+      ]
     },
     {
       "id": "controls-adc-5",

@@ -167,7 +167,6 @@ impl State {
         for (index, &value) in self.registers.iter().enumerate() {
             put64(cpu, Register::X(index as u8), value)?;
         }
-        put64(cpu, Register::Sp, self.sp)?;
         for (index, value) in self.vectors.iter().enumerate() {
             cpu.write_register(Register::V(index as u8), value)?;
         }
@@ -183,6 +182,11 @@ impl State {
         for (&encoding, &value) in &self.extra_system {
             put64(cpu, system(encoding), value)?;
         }
+        // The active stack pointer comes last. An engine that keeps it apart
+        // from the banked SP_EL0 and SP_EL1 registers (Unicorn does) can hold
+        // a stale value for the active bank in them, which would otherwise
+        // replace it.
+        put64(cpu, Register::Sp, self.sp)?;
         put64(cpu, system(SYSTEM[0]), self.system[0])
             .map_err(|error| format!("ARMv8-A snapshot SCTLR_EL1 restore: {error}"))?;
         put64(cpu, Register::Pc, self.pc)?;

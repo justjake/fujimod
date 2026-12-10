@@ -12,7 +12,7 @@ use fujimod_emulator_devices::{
     parts::pins::{Pin, Pins},
 };
 use fujimod_emulator_parts_io::serial::{Unconnected, Wire};
-use fujimod_emulator_parts_lens::{x_mount_lens, x_mount_link};
+use fujimod_emulator_parts_lens::x_mount;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -134,14 +134,14 @@ pub struct XMountLens {
     options: Options,
     gpio: gpio::Pads,
     controllers: Vec<(usize, irq::Inputs)>,
-    port: Option<x_mount_lens::Port>,
+    port: Option<x_mount::Port>,
     transport: serial_dma::Transport,
     state: State,
 }
 impl XMountLens {
     pub fn new(
         transport: serial_dma::Options,
-        lens: Option<(x_mount_link::Configuration, x_mount_lens::Timing)>,
+        lens: Option<(x_mount::Spec, x_mount::Timing)>,
         options: Options,
         gpio: gpio::Pads,
         controllers: Vec<(usize, irq::Inputs)>,
@@ -155,7 +155,7 @@ impl XMountLens {
             return Err("X-mount ready requires unique per-core interrupt controllers".into());
         }
         let port = lens
-            .map(|(configuration, timing)| x_mount_lens::Port::new(configuration, timing))
+            .map(|(spec, timing)| x_mount::Port::with_timing(spec, timing, 12_000_000))
             .transpose()?;
         let wire: Box<dyn Wire> = match &port {
             Some(port) => Box::new(port.clone()),
@@ -177,8 +177,8 @@ impl XMountLens {
     pub fn windows(&self) -> &[(u64, u64)] {
         self.transport.windows()
     }
-    fn pins(&self) -> Result<x_mount_lens::Pins, String> {
-        Ok(x_mount_lens::Pins {
+    fn pins(&self) -> Result<x_mount::Pins, String> {
+        Ok(x_mount::Pins {
             supplies: [
                 self.options.supplies[0].driven(&self.gpio)?,
                 self.options.supplies[1].driven(&self.gpio)?,
@@ -194,7 +194,7 @@ impl XMountLens {
             && self.options.transmit.driven(&self.gpio)?.is_some()
             && self.options.receive.input_enabled(&self.gpio)?)
     }
-    fn signals(&self, port: &x_mount_lens::Port) -> Result<Vec<(bool, bool)>, String> {
+    fn signals(&self, port: &x_mount::Port) -> Result<Vec<(bool, bool)>, String> {
         let enabled = self.options.ready.input_enabled(&self.gpio)?;
         let previous = self.gpio.input_level(self.options.ready.pin)?;
         let high = port.ready_high();
@@ -246,7 +246,7 @@ impl XMountLens {
         let Some(port) = self.port.clone() else {
             return Ok(());
         };
-        port.tick(cx.now(), self.pins()?)?;
+        port.tick(cx.now(), self.pins()?);
         if port.serving() && !self.transport_configured()? {
             return Err(
                 "Powered X-mount lens requires its declared SPI clock/TX/RX pad configuration"
@@ -284,6 +284,16 @@ impl XMountLens {
 impl Device for XMountLens {
     fn name(&self) -> &'static str {
         "exr2-x-mount-lens"
+    }
+    fn lens_aperture_ring(
+        &self,
+    ) -> Option<&(dyn fujimod_emulator_devices::capability::LensApertureRing + 'static)> {
+        Some(self)
+    }
+    fn lens_aperture_ring_mut(
+        &mut self,
+    ) -> Option<&mut (dyn fujimod_emulator_devices::capability::LensApertureRing + 'static)> {
+        Some(self)
     }
     fn read(&mut self, cx: &mut Cx<'_>, address: u64, size: u8) -> u64 {
         self.transport.read(cx, address, size)
@@ -344,6 +354,20 @@ impl Device for XMountLens {
     }
     fn fingerprint(&self) -> Result<Value, String> {
         Ok(self.save())
+    }
+}
+
+impl fujimod_emulator_devices::capability::LensApertureRing for XMountLens {
+    fn aperture_ring(&self) -> Result<u16, String> {
+        // An empty mount has no ring to read; the catalog's default position
+        // remains selectable without a lens installed.
+        Ok(self.port.as_ref().map_or(0, x_mount::Port::aperture_ring))
+    }
+    fn set_aperture_ring(&mut self, ring: u16) -> Result<(), String> {
+        match &self.port {
+            Some(port) => port.set_aperture_ring(ring),
+            None => Ok(()),
+        }
     }
 }
 #[cfg(test)]

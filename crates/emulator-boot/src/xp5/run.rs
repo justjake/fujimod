@@ -446,8 +446,10 @@ impl RunHost {
         {
             configuration.override_cpu_backend(snapshot.cpu_backend()?)?;
         }
-        // A Hypervisor start that enters at EL3 runs those stages on Unicorn first.
-        let engines = super::handover::engines(&configuration).filter(|_| snapshot.is_none());
+        // A start that enters at EL3 on an EL1-only engine runs those stages on Unicorn first.
+        let engines =
+            super::handover::engines(&configuration, request.mode, request.execution_policy)?
+                .filter(|_| snapshot.is_none());
         let (camera, origin) = if let Some(engines) = engines {
             let handed = super::handover::open(
                 &configuration,

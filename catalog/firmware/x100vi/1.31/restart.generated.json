@@ -120,7 +120,11 @@
       },
       "deadline_parameter": null,
       "rollover_parameter": 5,
-      "fixed_interval": null
+      "fixed_interval": null,
+      "boot_flag": {
+        "address": 40513140,
+        "mask": 32
+      }
     }
   }
 }

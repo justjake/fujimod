@@ -811,6 +811,7 @@ impl Board {
                     board,
                     controls: None,
                     contact_driver: None,
+                    initial_positions: Default::default(),
                     nodes: BTreeMap::new(),
                     contacts: BTreeMap::new(),
                     power_cycle: None,
@@ -896,6 +897,7 @@ impl Board {
                 board,
                 controls: None,
                 contact_driver: None,
+                initial_positions: Default::default(),
                 nodes: built.node_ids,
                 contacts: built.contacts,
                 power_cycle: None,
@@ -1073,6 +1075,13 @@ impl Board {
             .configure_controls(json(spec)?)
             .map_err(error)
     }
+    /// Set named controls' positions, applying them now and keeping them for
+    /// the panel a loader start's firmware loads at REC.
+    fn set_initial_control_positions(&mut self, spec: &str) -> PyResult<()> {
+        self.session_mut()?
+            .set_initial_control_positions(json(spec)?)
+            .map_err(error)
+    }
     fn controls_connected(&self) -> PyResult<bool> {
         Ok(self.session()?.controls.is_some())
     }
@@ -1110,6 +1119,14 @@ impl Board {
     fn control_state(&self) -> PyResult<String> {
         self.board()?.track_contacts();
         serde_json::to_string(&self.session()?.control_state().map_err(error)?)
+            .map_err(|e| error(e.to_string()))
+    }
+    fn contact_driver_spec(&self) -> PyResult<String> {
+        serde_json::to_string(self.session()?.contact_driver_spec().map_err(error)?)
+            .map_err(|e| error(e.to_string()))
+    }
+    fn control_wiring(&self) -> PyResult<String> {
+        serde_json::to_string(self.session()?.control_wiring().map_err(error)?)
             .map_err(|e| error(e.to_string()))
     }
     fn configure_contact_driver(&mut self, spec: &str) -> PyResult<()> {

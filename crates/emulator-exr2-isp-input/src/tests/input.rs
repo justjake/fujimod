@@ -277,6 +277,42 @@ fn clearing_command_start_stops_the_transmitter_and_allows_rearm() {
     assert!(h.irqs.is_empty());
 }
 
+/// X-E2S 1.11, first internal-flash boot after the SD boot v2 automatic
+/// install (stock routine 0x123bde0, START at 0x921eb8): a second task ran
+/// the command routine while the first held the channel, so it set START with
+/// nothing armed, either before the first task armed or after its command
+/// went out with the channel still enabled.
+#[test]
+fn command_start_with_nothing_armed_sends_nothing() {
+    let mut h = TestHost::new();
+    let mut d = ImageInput::new(input_options(), input_wiring()).unwrap();
+    write(&mut d, &mut h, 0xfff10094, 1);
+    assert_eq!(d.next_deadline(0), Some(3));
+    advance(&mut d, &mut h, 3);
+    assert_eq!(read(&mut d, &mut h, 0xfff10094), 0);
+    h.ram[0x8a00..0x8a08].copy_from_slice(&[0xe7, 0x12, 0x34, 0, 0, 0, 0, 0]);
+    for (o, v) in [
+        (0x170, 0x101000),
+        (0x174, 0x8a00),
+        (0x15c, 7),
+        (0x9c, 2),
+        (0x154, 0x10001),
+        (0x94, 1),
+    ] {
+        write(&mut d, &mut h, 0xfff10000 + o, v);
+    }
+    assert_eq!(d.next_deadline(3), Some(6));
+    advance(&mut d, &mut h, 6);
+    assert_eq!(read(&mut d, &mut h, 0xfff10094), 0);
+    // The channel stays enabled after its command went out; another START
+    // finds nothing armed and completes without a transfer.
+    write(&mut d, &mut h, 0xfff10094, 1);
+    assert_eq!(d.next_deadline(6), Some(9));
+    advance(&mut d, &mut h, 9);
+    assert_eq!(read(&mut d, &mut h, 0xfff10094), 0);
+    assert!(h.irqs.is_empty());
+}
+
 #[test]
 fn packed_opcode_writes_still_refuse_nonzero_padding() {
     let mut h = TestHost::new();
@@ -1570,6 +1606,7 @@ fn raw_readback_fixture() -> (
             fujimod_emulator_imaging::exr2_isp::options::output::Options {
                 stop_ticks: 2,
                 clock: fujimod_emulator_imaging::exr2_isp::dma::Clock::Fixed { ticks: 5 },
+                still_clock: None,
                 geometry: fujimod_emulator_imaging::exr2_isp::options::output::GeometryPolicy::RefuseIncomplete,
                 diagnostic_reads: false,
             },
@@ -1746,6 +1783,7 @@ fn raw_readback_only_uses_armed_output_banks_and_their_irq_routes() {
                 fujimod_emulator_imaging::exr2_isp::options::output::Options {
                     stop_ticks: 2,
                     clock: dma::Clock::Fixed { ticks: 5 },
+                    still_clock: None,
                     geometry: fujimod_emulator_imaging::exr2_isp::options::output::GeometryPolicy::RefuseIncomplete,
                     diagnostic_reads: false,
                 },

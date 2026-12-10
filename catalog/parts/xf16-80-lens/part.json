@@ -6,16 +6,144 @@
     "kind": "peripheral",
     "interface": {
       "kind": "x-mount-lens",
-      "preset": "xf16-80",
-      "sense_unpowered": [
-        true,
-        false,
-        true,
-        true
-      ],
-      "startup_us": 1000,
-      "busy_us": 1000,
-      "operation_us": 1000
+      "name": "XF16-80mmF4 R OIS WR",
+      "source": "invented",
+      "optics": {
+        "focal_mm": [
+          16.0,
+          80.0
+        ],
+        "widest_f": [
+          4.0,
+          4.0
+        ],
+        "smallest_f": 22.0,
+        "aperture_ring": true,
+        "stabilizer": true,
+        "closest_focus_cm": 35,
+        "defocus_circle_um": 0
+      },
+      "motion": {
+        "focus": {
+          "min": 0,
+          "max": 4000,
+          "initial": 2000,
+          "units_per_ms": 40
+        },
+        "aperture": {
+          "min": 0,
+          "max": 15,
+          "initial": 0,
+          "units_per_ms": 2
+        }
+      },
+      "link": {
+        "parameters": 47105,
+        "status": 1216,
+        "detail_status": 20,
+        "focus_ring": 65535,
+        "replies": [
+          {
+            "family": 16,
+            "payload": 0
+          },
+          {
+            "family": 17,
+            "payload": 0
+          },
+          {
+            "family": 18,
+            "payload": 0
+          },
+          {
+            "family": 19,
+            "payload": 0
+          },
+          {
+            "family": 21,
+            "payload": 0
+          },
+          {
+            "family": 22,
+            "payload": 0
+          },
+          {
+            "family": 25,
+            "payload": 0
+          },
+          {
+            "family": 43,
+            "payload": 0
+          },
+          {
+            "family": 49,
+            "payload": 0
+          },
+          {
+            "family": 51,
+            "payload": 0
+          },
+          {
+            "family": 62,
+            "payload": 0
+          },
+          {
+            "family": 63,
+            "payload": 0
+          },
+          {
+            "family": 200,
+            "payload": 0
+          },
+          {
+            "family": 201,
+            "payload": 0
+          },
+          {
+            "family": 282,
+            "payload": 0
+          },
+          {
+            "family": 53,
+            "payload": 0
+          },
+          {
+            "family": 39,
+            "payload": 0
+          }
+        ],
+        "operation_families": []
+      },
+      "records": {
+        "identification": "identification.generated.bin.zst",
+        "extended": "extended.generated.bin.zst",
+        "catalogs": [
+          {
+            "selector": 6,
+            "attributes": 0,
+            "data": "catalog-6.generated.bin.zst"
+          }
+        ]
+      },
+      "electrical": {
+        "sense_unpowered": [
+          true,
+          false,
+          true,
+          true
+        ]
+      },
+      "timing": {
+        "startup_us": 1000,
+        "busy_us": 1000,
+        "operation_us": 1000
+      },
+      "identity": {
+        "model_code": "LX230A",
+        "class_code": "FLZGW032",
+        "serial": "EMU1680001",
+        "zoom_steps": 16
+      }
     }
   }
 }

@@ -278,9 +278,17 @@ impl OutputChannel {
             height: layout.height,
             pitch: layout.stride,
         };
+        let clock = if self.single_frame {
+            self.options
+                .still_clock
+                .as_ref()
+                .unwrap_or(&self.options.clock)
+        } else {
+            &self.options.clock
+        };
         transfer.prepare_deferred(
             edge.tick,
-            self.options.clock.delay(layout.bytes()?)?,
+            clock.delay(layout.bytes()?)?,
             raster,
             layout.stride,
         )?;

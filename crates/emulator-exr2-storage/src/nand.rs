@@ -9,6 +9,8 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
+/// Column stride of one 512-byte sector and its 16 spare bytes.
+const SECTOR_COLUMN: u32 = 0x210;
 const OFFSETS: &[usize] = &[
     0, 4, 8, 0x10, 0x18, 0x1c, 0x20, 0x24, 0x28, 0x30, 0x40, 0x44, 0x48, 0x4c, 0x50, 0x54, 0x58,
     0x5c, 0x60, 0x70, 0x74, 0x78, 0x7c, 0x98, 0xc8, 0xe8, 0x804, 0x80c, 0x810, 0x820, 0x824, 0x828,
@@ -398,10 +400,15 @@ impl NandController {
             0x800001 | 0x802001 | 0x802041 if setup == 0x300000 && column == 0x200 => {
                 self.read_job(cx, offset, 512, true, None, false)
             }
-            0x800033 | 0x802033 | 0x8020f3
-                if matches!(setup, 0x300000 | 0x300001) && column == 0 =>
+            // 0xc3 is the verify read of 0xf3; without the DMA bits 0x300 both are PIO.
+            0x800033 | 0x802033 | 0x8020f3 | 0x8020c3
+                if matches!(setup, 0x300000 | 0x300001)
+                    && column.is_multiple_of(SECTOR_COLUMN)
+                    && column < 4 * SECTOR_COLUMN =>
             {
-                self.read_job(cx, offset, 512, false, None, false)
+                // A sector's column counts 512 data and 16 spare bytes.
+                let sector = (column / SECTOR_COLUMN) as u64 * 512;
+                self.read_job(cx, offset + sector, 512, false, None, false)
             }
             0x8013b3 | 0x8033b3 | 0x8023c3 | 0x8023f3
                 if setup & !0x1ff == 0x300000 && column == 0 =>
@@ -421,7 +428,9 @@ impl NandController {
                 )?;
                 self.read_job(cx, offset, count, false, Some(destination), false)
             }
-            _ => Err(format!("unsupported NAND command {command:#x} or setup")),
+            _ => Err(format!(
+                "unsupported NAND command {command:#x} or setup {setup:#x} column {column:#x} row {row:#x}"
+            )),
         }
     }
     fn small_read(&mut self, cx: &mut Cx<'_>, command: u32) -> Result<(), String> {

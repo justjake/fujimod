@@ -507,6 +507,7 @@ impl Built {
             board: self.board,
             controls: None,
             contact_driver: None,
+            initial_positions: Default::default(),
             resources,
             nodes: self.nodes,
             contacts: self.contacts,
@@ -1735,15 +1736,17 @@ pub fn build(
                         .iter()
                         .map(|link| Arc::new(link.clone()) as Arc<dyn pl330::Source>),
                 );
-                if let Some(declared) = &capture {
+                let capture_node = if let Some(declared) = &capture {
                     let (bank, port) = crate::capture::Channel2::new(declared)?;
                     sources.push(port);
-                    devices.register(
+                    Some(devices.register(
                         declared.base,
                         crate::capture::Channel2::WINDOW,
                         Box::new(bank),
-                    )?;
-                }
+                    )?)
+                } else {
+                    None
+                };
                 let engine = pl330::Pl330::new(
                     dma,
                     irq_routes,
@@ -1753,7 +1756,10 @@ pub fn build(
                         bytes_per_tick,
                     },
                 )?;
-                devices.register(dma, 0x1000, Box::new(engine))?;
+                let dma_node = devices.register(dma, 0x1000, Box::new(engine))?;
+                if let Some(capture_node) = capture_node {
+                    devices.depend_on(capture_node, vec![dma_node])?;
+                }
                 id
             }
         };
@@ -1886,6 +1892,82 @@ mod tests {
         built.board.read_physical(0x4000, &mut bytes).unwrap();
         assert_eq!(bytes[..4], 0x1122_3344_u32.to_le_bytes());
         assert_eq!(bytes[4..], [0; 12]);
+    }
+
+    #[test]
+    fn the_scheduler_completes_channel_two_after_pl330_dma() {
+        const DMA: u32 = 0xfff1_8000;
+        const CHANNEL_TWO_IRQ: usize = 90;
+        let spec = serde_json::from_value(json!({
+            "kind": "xpp",
+            "cpus": [{"mpidr": 0x80000000_u32, "configuration_base": 0xffff0000_u32,
+                      "cycles_per_tick": 64}],
+            "gic": {"distributor": 0xffff1000_u64, "cpu_interface": 0xffff2000_u64, "lines": 512},
+            "nodes": [{"name": "flash", "model": {
+                "kind": "flash", "controller": 0xfff14000_u64, "aperture": 0xf0000000_u64,
+                "size": 0x1000, "asset": "flash", "irq": 35, "dma": DMA,
+                "irq_routes": [207], "setup_ticks": 1, "bytes_per_tick": 1,
+                "transfer_ticks": 1, "nor": [],
+                "capture": {"base": 0xfff2f000_u64, "channel": 2,
+                            "irq": CHANNEL_TWO_IRQ, "completion_ticks": 145}
+            }}]
+        }))
+        .unwrap();
+        let assets = BTreeMap::from([("flash".to_string(), vec![0xff; 0x1000])]);
+        let mut built = build(
+            graph_at(0x200),
+            spec,
+            &assets,
+            Mode::Strict,
+            RunEngine::Unicorn,
+        )
+        .unwrap();
+        // Write the PL330 request and DMAGO registers, then spin without accessing Channel 2.
+        // Each store loads the two literals and branches over them.
+        let stores = [
+            (DMA + 0x20, 2),
+            (DMA + 0xd0c, 0x100),
+            (DMA + 0xd08, 0xa2_0000),
+            (DMA + 0xd04, 0),
+        ];
+        let stub: Vec<_> = stores
+            .into_iter()
+            .flat_map(|(address, value)| {
+                [
+                    0xe59f_0008,
+                    0xe59f_1008,
+                    0xe580_1000,
+                    0xea00_0001,
+                    address,
+                    value,
+                ]
+            })
+            .chain([0xeaff_fffe])
+            .flat_map(u32::to_le_bytes)
+            .collect();
+        let program = crate::capture::tests::program(2);
+        built.board.write_physical(0x100, &program).unwrap();
+        built.board.write_physical(0x200, &stub).unwrap();
+        built
+            .board
+            .write_physical(0x1000, &[1, 2, 3, 4, 5, 6, 7, 8])
+            .unwrap();
+
+        built.board.run_until(100, 1).unwrap();
+        assert_eq!(
+            built.board.gic_state().unwrap()["pending"][0][CHANNEL_TWO_IRQ],
+            json!(false)
+        );
+
+        built.board.run_until(350, 1).unwrap();
+        assert_eq!(
+            built.board.gic_state().unwrap()["pending"][0][CHANNEL_TWO_IRQ],
+            json!(true),
+            "capture completion must raise IRQ without a guest access to Channel 2"
+        );
+        let state = built.board.device_states("xpro2-channel-2").unwrap();
+        let channel_two_status = (2 * 0x20 + 0xc).to_string();
+        assert_eq!(state[0]["registers"][channel_two_status], json!(1));
     }
 
     #[test]

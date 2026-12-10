@@ -680,7 +680,7 @@ pub(crate) fn build(
         .map(|config| {
             devices
                 .get_or_insert_with(devices::Devices::empty)
-                .xp4_lens_link(config)
+                .xp4_lens_link(config, discovery)
         })
         .transpose()?;
     for (base, miso) in spi_inputs {

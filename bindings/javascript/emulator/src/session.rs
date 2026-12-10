@@ -323,6 +323,7 @@ impl Session {
                 definition,
                 controls: None,
                 contact_driver: None,
+                initial_positions: Default::default(),
                 board,
                 resources: Default::default(),
                 nodes,

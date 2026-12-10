@@ -12,9 +12,9 @@
     }
   ],
   "device": {
-    "model": "register_block",
-    "idle_bits": [],
-    "basis": "Byte I2C controller channel 1 (0xfff3d000 + 0x1000 n, interrupt lines 65, 66 and 67). X-T3 5.11 reads/writes 0xfff3e000..0xfff3e018. Reads return the last write; no arbitration is modeled.",
-    "order": 4
+    "model": "byte_i2c",
+    "byte_ticks": 16,
+    "storage_without_bus": true,
+    "basis": "Byte I2C controller of the X-Processor 4 family, channel 1 (0xfff3d000 + 0x1000 n, interrupt lines 65, 66 and 67), with the same register layout as channels 0 and 2 (Fujitsu/Socionext byte I2C master, Linux i2c-synquacer). The X-S10 3.11 battery fuel gauge answers on this channel. A body that declares no peer on bus 1 keeps the window as register storage, where reads return the last write, as X-T3 5.11 boot uses 0xfff3e000..0xfff3e018. The completion latency of one byte is a virtual tick count; it is not measured."
   }
 }

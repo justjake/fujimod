@@ -22,6 +22,8 @@ struct Header<C, D> {
     contacts: Vec<String>,
     controls: C,
     contact_driver: D,
+    #[serde(default)]
+    initial_positions: BTreeMap<String, String>,
 }
 fn identities(definition: &Value) -> Identities {
     let inputs = definition.get("inputs").unwrap_or(&Value::Null);
@@ -75,6 +77,7 @@ impl Snapshot {
             contacts: self.contacts.clone(),
             controls: &self.controls,
             contact_driver: &self.contact_driver,
+            initial_positions: self.initial_positions.clone(),
         };
         Ok(Encoded::encode(KIND, &header)?
             .with_children(vec![self.board.export()?, self.resources.export()?]))
@@ -163,6 +166,7 @@ impl Session {
             resources,
             controls: header.controls,
             contact_driver: header.contact_driver,
+            initial_positions: header.initial_positions,
         };
         self.validate_snapshot(&saved)?;
         Ok(saved)

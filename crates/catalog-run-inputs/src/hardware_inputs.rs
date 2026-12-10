@@ -360,7 +360,7 @@ pub struct Xt20TouchPanelInput {
     pub input_ready_irq: u64,
 }
 
-/// A byte I2C controller present on the body, with an empty bus.
+/// A byte I2C controller present on the body, with at most one peer on its bus.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -368,9 +368,30 @@ pub struct Xt20TouchPanelInput {
 pub struct ByteI2cInput {
     /// Declared basis.
     pub basis: String,
-    /// Touch chip answering on this bus; the bus has no peer when absent.
+    /// Touch chip answering on this bus. At most one of `touch_chip` and `register_chip` is
+    /// declared; the bus has no peer when both are absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub touch_chip: Option<TouchChipInput>,
+    /// Register-file chip answering on this bus.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub register_chip: Option<RegisterChipInput>,
+}
+
+/// A chip with one-byte register addresses: the first byte of a write selects a register,
+/// later bytes write and reads return from it, and the register advances after each byte.
+/// Only declared registers exist; an access to any other fails the run. At most 128
+/// registers.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "ResetRegisterChipInput"))]
+pub struct RegisterChipInput {
+    /// Seven-bit bus address.
+    pub address: u8,
+    /// Register values at power-on, as register and value pairs.
+    pub registers: Vec<(u8, u8)>,
+    /// Declared basis.
+    pub basis: String,
 }
 
 /// A touch chip with 16-bit register addresses and an input-ready interrupt.

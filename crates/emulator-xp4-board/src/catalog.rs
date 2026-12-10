@@ -68,7 +68,18 @@ pub struct Catalog {
 }
 impl Catalog {
     pub fn new(resolved: &ResolvedConfiguration) -> Result<Self, String> {
-        let soc = serde_json::to_value(&resolved.reference.soc).map_err(|e| e.to_string())?;
+        let mut soc = serde_json::to_value(&resolved.reference.soc).map_err(|e| e.to_string())?;
+        // The instruction rate is an emulation choice of the processor, kept beside
+        // its hardware record; the body's execution clock overrides it.
+        if let (Some(soc), Some(rate)) = (
+            soc.as_object_mut(),
+            resolved.processor_emulation()?.instructions_per_tick,
+        ) {
+            soc.insert(
+                "instructions_per_tick".into(),
+                serde_json::to_value(rate).map_err(|e| e.to_string())?,
+            );
+        }
         let mut board = match resolved.board() {
             Some(board) => serde_json::to_value(board).map_err(|e| e.to_string())?,
             None => json!({}),
@@ -300,7 +311,12 @@ impl Catalog {
                 declared["numerator"].clone(),
                 declared["denominator"].clone(),
             ],
-            _ => vec![json!(1), json!(1)],
+            _ => {
+                return Err(
+                    "neither the processor emulation nor the body declares an instruction rate"
+                        .into(),
+                );
+            }
         };
         let (n, d) = (
             rate.first().and_then(Value::as_u64),
@@ -370,13 +386,35 @@ impl Catalog {
                     let irq = block
                         .interrupt(None)
                         .ok_or_else(|| format!("{} has no interrupt line", block.id()))?;
-                    let peer = match input["touch_chip"].as_object() {
-                        Some(touch) => {
+                    let peer = match (input["touch_chip"].as_object(), input["register_chip"].as_object()) {
+                        (Some(_), Some(_)) => {
+                            return Err(format!(
+                                "byte I2C bus {bus} declares both a touch chip and a register chip"
+                            ));
+                        }
+                        (Some(touch), None) => {
                             let mut profile = touch.clone();
                             profile.remove("basis");
                             json!({"Touch": profile})
                         }
-                        None => json!("Empty"),
+                        (None, Some(chip)) => {
+                            let mut registers = serde_json::Map::new();
+                            for pair in chip["registers"].as_array().into_iter().flatten() {
+                                let register = pair[0].as_u64().ok_or_else(|| {
+                                    format!("byte I2C bus {bus} register chip has a bad register")
+                                })?;
+                                if registers
+                                    .insert(register.to_string(), pair[1].clone())
+                                    .is_some()
+                                {
+                                    return Err(format!(
+                                        "byte I2C bus {bus} register chip declares register {register:#x} twice"
+                                    ));
+                                }
+                            }
+                            json!({"Register": {"address": chip["address"], "registers": registers}})
+                        }
+                        (None, None) => json!("Empty"),
                     };
                     Ok(json!({
                         "base": block.base(),
@@ -717,6 +755,16 @@ impl Catalog {
         }
     }
 
+    /// Whether `block`'s window is register storage: a register-storage block,
+    /// or a byte I2C channel that keeps storage when the body declares no bus.
+    fn keeps_storage(&self, block: Block<'_>) -> bool {
+        match block.device["model"].as_str() {
+            Some("register_storage") => true,
+            Some("byte_i2c") => block.device["storage_without_bus"] == true && !self.builds(block),
+            _ => false,
+        }
+    }
+
     /// The SD host windows the body declares an SD card in.
     fn sd_card_hosts(&self) -> Vec<u64> {
         self.board["sd_cards"]
@@ -770,7 +818,7 @@ impl Catalog {
             owned.push((clock.0, clock.0 + 2));
         }
         let mut out = Vec::new();
-        for block in self.with_device("register_storage") {
+        for block in self.blocks().filter(|&b| self.keeps_storage(b)) {
             let mut segments = vec![(block.base(), block.base() + block.size())];
             for &(lo, hi) in &owned {
                 segments = segments
@@ -1120,28 +1168,22 @@ fn xp4_lens_link(selection: &ResolvedSelection) -> Result<Option<lens_link::Conf
     if hz == 0 || !hz.is_multiple_of(1_000_000) {
         return Err("XP4 lens SPI clock needs whole ticks per microsecond".into());
     }
-    let ticks = |us: u64| {
-        us.checked_mul(hz / 1_000_000)
-            .ok_or("XP4 lens timing overflows")
-    };
     let part = selection
         .parts
         .iter()
         .find(|part| part.id == mount.lens_part_id)
         .ok_or("XP4 lens mount needs an installed part")?;
     let PartModel::Peripheral {
-        interface:
-            PeripheralPart::XMountLens {
-                preset,
-                sense_unpowered,
-                startup_us,
-                busy_us,
-                operation_us,
-            },
+        interface: PeripheralPart::XMountLens { lens },
     } = &part.model
     else {
         return Err(format!("Part {} is not an X-mount lens", part.id));
     };
+    let mut lens = serde_json::to_value(lens).map_err(|error| error.to_string())?;
+    lens["schema"] = json!(part.schema);
+    lens["id"] = json!(part.id);
+    let lens: lens_link::Description =
+        serde_json::from_value(lens).map_err(|error| format!("Part {}: {error}", part.id))?;
     let signals = |id: &str| {
         body.connections
             .iter()
@@ -1208,14 +1250,17 @@ fn xp4_lens_link(selection: &ResolvedSelection) -> Result<Option<lens_link::Conf
         },
         supplies: [pad(first)?, pad(second)?],
         sense,
-        sense_unpowered: sense_unpowered.clone(),
-        timing: fujimod_emulator_xp4_io::lens_link::Timing {
-            ticks_per_ms: hz / 1000,
-            startup_ticks: ticks(*startup_us)?,
-            busy_ticks: ticks(*busy_us)?,
-            min_operation_ticks: ticks(*operation_us)?,
-        },
-        lens: preset.clone(),
+        sense_unpowered: lens.electrical.sense_unpowered.clone(),
+        timing: lens_link::Timing::from_description(
+            lens_link::DescriptionTiming {
+                startup_us: lens.timing.startup_us,
+                busy_us: lens.timing.busy_us,
+                operation_us: lens.timing.operation_us,
+            },
+            hz,
+        )?,
+        ticks_per_second: hz,
+        lens,
         mounted: mount.mounted,
         miso_high: mount.miso_high,
         supply_data_only: mount.supply_data_only,
@@ -1354,6 +1399,45 @@ mod tests {
         assert_eq!(fields["byte_i2c"].as_array().unwrap().len(), 1);
     }
 
+    #[test]
+    fn byte_i2c_channel_one_without_a_bus_keeps_register_storage() {
+        // X-T3 5.11 and X-E4 2.01 boot write 0xfff3e018 and declare no bus 1.
+        let held = |id: &str| {
+            let catalog = Catalog::new(&ResolvedConfiguration::bundled(id).unwrap()).unwrap();
+            catalog
+                .register_storage()
+                .unwrap()
+                .iter()
+                .any(|&(lo, hi)| lo <= 0xfff3_e018 && hi >= 0xfff3_e01c)
+        };
+        assert!(held("xt3-511"));
+        assert!(!held("xs10-311"));
+    }
+
+    #[test]
+    fn declared_register_chip_becomes_a_register_peer() {
+        let catalog = Catalog::new(&ResolvedConfiguration::bundled("xs10-311").unwrap()).unwrap();
+        let fields = catalog.body_fields().unwrap();
+        let bus = &fields["byte_i2c"][0];
+        assert_eq!(bus["base"], json!(0xfff3_e000u64));
+        assert_eq!(bus["peer"]["Register"]["address"], json!(0x36));
+        assert_eq!(bus["peer"]["Register"]["registers"]["4"], json!(0x47));
+        assert_eq!(bus["peer"]["Register"]["registers"]["5"], json!(0x33));
+        assert!(catalog.builds(catalog.block("byte-i2c-1").unwrap()));
+
+        let mut both = Catalog::new(&ResolvedConfiguration::bundled("xs10-311").unwrap()).unwrap();
+        both.board["byte_i2c_inputs"]["1"]["touch_chip"] =
+            xt3().board["byte_i2c_inputs"]["2"]["touch_chip"].clone();
+        assert!(both.body_fields().unwrap_err().contains("both"));
+
+        let mut twice = Catalog::new(&ResolvedConfiguration::bundled("xs10-311").unwrap()).unwrap();
+        twice.board["byte_i2c_inputs"]["1"]["register_chip"]["registers"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!([4, 0]));
+        assert!(twice.body_fields().unwrap_err().contains("twice"));
+    }
+
     fn xt3() -> Catalog {
         Catalog::new(&ResolvedConfiguration::bundled("xt3-511").unwrap()).unwrap()
     }
@@ -1437,6 +1521,22 @@ mod tests {
                 !fallback
                     .iter()
                     .any(|&(a, b)| a < address + 4 && b > address)
+            );
+        }
+    }
+
+    #[test]
+    fn xp4_bodies_run_at_the_processor_rate_unless_they_declare_their_own() {
+        for (id, resolved) in xp4_configurations() {
+            let catalog = Catalog::new(&resolved).unwrap();
+            let expected = match &catalog.board["execution_clock"]["instructions_per_tick"] {
+                Value::Array(rate) => json!(rate),
+                _ => json!([6, 1]),
+            };
+            assert_eq!(
+                catalog.body_fields().unwrap()["instructions_per_tick"],
+                expected,
+                "{id}"
             );
         }
     }

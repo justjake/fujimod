@@ -1,0 +1,496 @@
+{
+  "$schema": "https://fujimod.com/schemas/control-links.schema.json",
+  "schema": 1,
+  "id": "xs10-311-control-links",
+  "firmware_id": "xs10-311",
+  "inputs": [
+    {
+      "id": "row-4",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_button"
+      },
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "controls-gpio-0-0",
+        "expected_level": false,
+        "scanner": {
+          "kind": "combined",
+          "source": 0,
+          "lower": 1,
+          "upper": 1
+        }
+      },
+      "basis": "A kind_4 scanner row on source 0 reads the combined contact on GPIO 0-0, as on the X-E4 2.01. The body's gpio_interrupts routes release GPIO 0.0 and 0.1 high at reset and the stock S1/S2 rows follow half and full press, so the contact is active low."
+    },
+    {
+      "id": "row-5",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_button"
+      },
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "controls-gpio-0-1",
+        "expected_level": false,
+        "scanner": {
+          "kind": "combined",
+          "source": 1,
+          "lower": 1,
+          "upper": 2
+        }
+      },
+      "basis": "A kind_4 scanner row on source 1 reads the combined contact on GPIO 0-1, as on the X-E4 2.01. The body's gpio_interrupts routes release GPIO 0.0 and 0.1 high at reset and the stock S1/S2 rows follow half and full press, so the contact is active low."
+    },
+    {
+      "id": "row-7",
+      "target": {
+        "kind": "control",
+        "control_id": "focus_stick.down"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-9",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14357,
+            "upper": 14355
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row with source 9 compares ADC channel 9 with the configuration u16 bounds at the witnessed byte offsets, as the X-E4 2.01 rows for the focus stick (8DIR_D) do on their channel."
+    },
+    {
+      "id": "row-8",
+      "target": {
+        "kind": "control",
+        "control_id": "focus_stick.left"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-9",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14361,
+            "upper": 14359
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row with source 9 compares ADC channel 9 with the configuration u16 bounds at the witnessed byte offsets, as the X-E4 2.01 rows for the focus stick (8DIR_L) do on their channel."
+    },
+    {
+      "id": "row-9",
+      "target": {
+        "kind": "control",
+        "control_id": "focus_stick.right"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-9",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14369,
+            "upper": 14367
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row with source 9 compares ADC channel 9 with the configuration u16 bounds at the witnessed byte offsets, as the X-E4 2.01 rows for the focus stick (8DIR_R) do on their channel."
+    },
+    {
+      "id": "row-10",
+      "target": {
+        "kind": "control",
+        "control_id": "focus_stick.up"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-9",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14377,
+            "upper": 14375
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row with source 9 compares ADC channel 9 with the configuration u16 bounds at the witnessed byte offsets, as the X-E4 2.01 rows for the focus stick (8DIR_U) do on their channel."
+    },
+    {
+      "id": "row-11",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-9",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14385,
+            "upper": 14383
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row with source 9 compares ADC channel 9 with the configuration u16 bounds at the witnessed byte offsets, as the X-E4 2.01 rows for the focus stick diagonals do on their channel."
+    },
+    {
+      "id": "row-12",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-9",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14373,
+            "upper": 14371
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row with source 9 compares ADC channel 9 with the configuration u16 bounds at the witnessed byte offsets, as the X-E4 2.01 rows for the focus stick diagonals do on their channel."
+    },
+    {
+      "id": "row-13",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-9",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14381,
+            "upper": 14379
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row with source 9 compares ADC channel 9 with the configuration u16 bounds at the witnessed byte offsets, as the X-E4 2.01 rows for the focus stick diagonals do on their channel."
+    },
+    {
+      "id": "row-14",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-9",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14365,
+            "upper": 14363
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row with source 9 compares ADC channel 9 with the configuration u16 bounds at the witnessed byte offsets, as the X-E4 2.01 rows for the focus stick diagonals do on their channel."
+    },
+    {
+      "id": "row-16",
+      "target": {
+        "kind": "control",
+        "control_id": "menu_ok_button"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-5",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 72514,
+            "upper": 72512
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row with source 5 compares ADC channel 5 with the configuration u16 bounds at the witnessed byte offsets, as the X-E4 2.01 rows for MENU/OK (EXE_M) do on their channel."
+    },
+    {
+      "id": "row-17",
+      "target": {
+        "kind": "control",
+        "control_id": "display_back_button"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-5",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 72510,
+            "upper": 72508
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row with source 5 compares ADC channel 5 with the configuration u16 bounds at the witnessed byte offsets, as the X-E4 2.01 rows for DISP/BACK (DISP_B) do on their channel."
+    },
+    {
+      "id": "row-18",
+      "target": {
+        "kind": "control",
+        "control_id": "drive_delete_button"
+      },
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "controls-gpio-8-5",
+        "expected_level": false,
+        "scanner": {
+          "kind": "direct"
+        }
+      },
+      "basis": "A kind_2 scanner row with source (bank << 16) | pin reads GPIO bank 8 pin 5 directly; its witness bounds (pressed 1, released 0) match the X-E4 2.01 active-low DRIVE row."
+    },
+    {
+      "id": "row-19",
+      "target": {
+        "kind": "control",
+        "control_id": "playback_button"
+      },
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "controls-gpio-8-6",
+        "expected_level": false,
+        "scanner": {
+          "kind": "direct"
+        }
+      },
+      "basis": "A kind_2 scanner row with source (bank << 16) | pin reads GPIO bank 8 pin 6 directly; its witness bounds (pressed 1, released 0) match the X-E4 2.01 active-low K_PLAY row."
+    },
+    {
+      "id": "row-28",
+      "target": {
+        "kind": "control",
+        "control_id": "quick_menu_button"
+      },
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "controls-gpio-0-13",
+        "expected_level": false,
+        "scanner": {
+          "kind": "direct"
+        }
+      },
+      "basis": "A kind_2 scanner row with source (bank << 16) | pin reads GPIO bank 0 pin 13 directly; its witness bounds (pressed 1, released 0) match the X-E4 2.01 active-low K_Q row."
+    },
+    {
+      "id": "row-32",
+      "target": {
+        "kind": "control",
+        "control_id": "mode_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 13986,
+            "upper": 13984
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row with source 6 compares ADC channel 6 with the configuration u16 bounds at the witnessed byte offsets: the mode dial at AUTO. On a real X-S10 3.11 (2026-12-09, read-only service capture of the ADC sample array at 0x018227d0) channel 6 read 306 at AUTO, 609 at SP, 1205 at the movie position F, 3026 at A and 4091 at P, each inside its band; the other positions (S, M, C1 to C4, FILTER) follow the bands' voltage order along the dial."
+    },
+    {
+      "id": "row-33",
+      "target": {
+        "kind": "control",
+        "control_id": "mode_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 13990,
+            "upper": 13988
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row with source 6 compares ADC channel 6 with the configuration u16 bounds at the witnessed byte offsets: the mode dial at P. On a real X-S10 3.11 (2026-12-09, read-only service capture of the ADC sample array at 0x018227d0) channel 6 read 306 at AUTO, 609 at SP, 1205 at the movie position F, 3026 at A and 4091 at P, each inside its band; the other positions (S, M, C1 to C4, FILTER) follow the bands' voltage order along the dial."
+    },
+    {
+      "id": "row-34",
+      "target": {
+        "kind": "control",
+        "control_id": "mode_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 13994,
+            "upper": 13992
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row with source 6 compares ADC channel 6 with the configuration u16 bounds at the witnessed byte offsets: the mode dial at S. On a real X-S10 3.11 (2026-12-09, read-only service capture of the ADC sample array at 0x018227d0) channel 6 read 306 at AUTO, 609 at SP, 1205 at the movie position F, 3026 at A and 4091 at P, each inside its band; the other positions (S, M, C1 to C4, FILTER) follow the bands' voltage order along the dial."
+    },
+    {
+      "id": "row-35",
+      "target": {
+        "kind": "control",
+        "control_id": "mode_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 13998,
+            "upper": 13996
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row with source 6 compares ADC channel 6 with the configuration u16 bounds at the witnessed byte offsets: the mode dial at A. On a real X-S10 3.11 (2026-12-09, read-only service capture of the ADC sample array at 0x018227d0) channel 6 read 306 at AUTO, 609 at SP, 1205 at the movie position F, 3026 at A and 4091 at P, each inside its band; the other positions (S, M, C1 to C4, FILTER) follow the bands' voltage order along the dial."
+    },
+    {
+      "id": "row-36",
+      "target": {
+        "kind": "control",
+        "control_id": "mode_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14002,
+            "upper": 14000
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row with source 6 compares ADC channel 6 with the configuration u16 bounds at the witnessed byte offsets: the mode dial at M. On a real X-S10 3.11 (2026-12-09, read-only service capture of the ADC sample array at 0x018227d0) channel 6 read 306 at AUTO, 609 at SP, 1205 at the movie position F, 3026 at A and 4091 at P, each inside its band; the other positions (S, M, C1 to C4, FILTER) follow the bands' voltage order along the dial."
+    },
+    {
+      "id": "row-37",
+      "target": {
+        "kind": "control",
+        "control_id": "mode_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14006,
+            "upper": 14004
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row with source 6 compares ADC channel 6 with the configuration u16 bounds at the witnessed byte offsets: the mode dial at C1. On a real X-S10 3.11 (2026-12-09, read-only service capture of the ADC sample array at 0x018227d0) channel 6 read 306 at AUTO, 609 at SP, 1205 at the movie position F, 3026 at A and 4091 at P, each inside its band; the other positions (S, M, C1 to C4, FILTER) follow the bands' voltage order along the dial."
+    },
+    {
+      "id": "row-38",
+      "target": {
+        "kind": "control",
+        "control_id": "mode_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14010,
+            "upper": 14008
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row with source 6 compares ADC channel 6 with the configuration u16 bounds at the witnessed byte offsets: the mode dial at C2. On a real X-S10 3.11 (2026-12-09, read-only service capture of the ADC sample array at 0x018227d0) channel 6 read 306 at AUTO, 609 at SP, 1205 at the movie position F, 3026 at A and 4091 at P, each inside its band; the other positions (S, M, C1 to C4, FILTER) follow the bands' voltage order along the dial."
+    },
+    {
+      "id": "row-39",
+      "target": {
+        "kind": "control",
+        "control_id": "mode_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14014,
+            "upper": 14012
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row with source 6 compares ADC channel 6 with the configuration u16 bounds at the witnessed byte offsets: the mode dial at C3. On a real X-S10 3.11 (2026-12-09, read-only service capture of the ADC sample array at 0x018227d0) channel 6 read 306 at AUTO, 609 at SP, 1205 at the movie position F, 3026 at A and 4091 at P, each inside its band; the other positions (S, M, C1 to C4, FILTER) follow the bands' voltage order along the dial."
+    },
+    {
+      "id": "row-40",
+      "target": {
+        "kind": "control",
+        "control_id": "mode_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14018,
+            "upper": 14016
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row with source 6 compares ADC channel 6 with the configuration u16 bounds at the witnessed byte offsets: the mode dial at C4. On a real X-S10 3.11 (2026-12-09, read-only service capture of the ADC sample array at 0x018227d0) channel 6 read 306 at AUTO, 609 at SP, 1205 at the movie position F, 3026 at A and 4091 at P, each inside its band; the other positions (S, M, C1 to C4, FILTER) follow the bands' voltage order along the dial."
+    },
+    {
+      "id": "row-41",
+      "target": {
+        "kind": "control",
+        "control_id": "mode_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14022,
+            "upper": 14020
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row with source 6 compares ADC channel 6 with the configuration u16 bounds at the witnessed byte offsets: the mode dial at F. On a real X-S10 3.11 (2026-12-09, read-only service capture of the ADC sample array at 0x018227d0) channel 6 read 306 at AUTO, 609 at SP, 1205 at the movie position F, 3026 at A and 4091 at P, each inside its band; the other positions (S, M, C1 to C4, FILTER) follow the bands' voltage order along the dial."
+    },
+    {
+      "id": "row-42",
+      "target": {
+        "kind": "control",
+        "control_id": "mode_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14026,
+            "upper": 14024
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row with source 6 compares ADC channel 6 with the configuration u16 bounds at the witnessed byte offsets: the mode dial at FILTER. On a real X-S10 3.11 (2026-12-09, read-only service capture of the ADC sample array at 0x018227d0) channel 6 read 306 at AUTO, 609 at SP, 1205 at the movie position F, 3026 at A and 4091 at P, each inside its band; the other positions (S, M, C1 to C4, FILTER) follow the bands' voltage order along the dial."
+    },
+    {
+      "id": "row-43",
+      "target": {
+        "kind": "control",
+        "control_id": "mode_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14030,
+            "upper": 14028
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row with source 6 compares ADC channel 6 with the configuration u16 bounds at the witnessed byte offsets: the mode dial at SP. On a real X-S10 3.11 (2026-12-09, read-only service capture of the ADC sample array at 0x018227d0) channel 6 read 306 at AUTO, 609 at SP, 1205 at the movie position F, 3026 at A and 4091 at P, each inside its band; the other positions (S, M, C1 to C4, FILTER) follow the bands' voltage order along the dial."
+    }
+  ]
+}

@@ -291,7 +291,8 @@ pub struct Request {
     pub picture_focus: Option<fujimod_emulator_session::SceneFocus>,
     /// A virtual access point attached to the run's MT5931 endpoint.
     pub access_point: Option<serde_json::Map<String, serde_json::Value>>,
-    /// The lens description file of the lens on an EXR II body's X-mount
+    /// The lens part folder (its `part.json` and records) or a standalone lens
+    /// description file beside its records, for an EXR II body's X-mount
     /// connector. `None`: an empty mount.
     pub lens: Option<std::path::PathBuf>,
     /// Internal flash and SD card kept from an earlier open, for a power-on.
@@ -1065,6 +1066,14 @@ pub(crate) fn construct(
     }
     if let Start::Loader(image) = request.start.clone() {
         place_loader_image(&mut camera.session, image)?;
+        // A loader start returns before REC, so install the same catalog panel
+        // a booted camera gets there.
+        connect_controls(
+            &mut camera.session,
+            &resolved,
+            camera.ticks_per_second,
+            Stage::BootRom,
+        )?;
     }
     let holds = BootHolds {
         resolved: resolved.clone(),
@@ -1243,14 +1252,33 @@ fn finish_boot(
                 .set_position(&control, &position)
                 .map_err(|error| OpenError::at(Stage::Rec, error))?;
         }
-        // The boot panel was compiled before the firmware's calibration existed;
-        // connect again so presses answer the loaded firmware.
-        session.controls = None;
-        session.contact_driver = None;
     }
-    fujimod_emulator_controls::connect(session, &resolved.reference, ticks_per_second)
+    // A panel compiled before the firmware's calibration existed is replaced
+    // so presses answer the loaded firmware.
+    session.controls = None;
+    session.contact_driver = None;
+    connect_controls(session, resolved, ticks_per_second, Stage::Rec)
+}
+
+/// Build and install the catalog's physical-controls panel for this session.
+fn connect_controls(
+    session: &mut Session,
+    resolved: &ResolvedConfiguration,
+    ticks_per_second: u64,
+    stage: Stage,
+) -> Result<(), OpenError> {
+    let controls = if stage == Stage::BootRom {
+        fujimod_emulator_controls::connect_provisional(
+            session,
+            &resolved.reference,
+            ticks_per_second,
+        )
+    } else {
+        fujimod_emulator_controls::connect(session, &resolved.reference, ticks_per_second)
+    };
+    controls
         .map(|_| ())
-        .map_err(|error| OpenError::at(Stage::Rec, error))
+        .map_err(|error| OpenError::at(stage, error))
 }
 
 /// The boot combination a name selects from the body's controls document.
@@ -1317,9 +1345,12 @@ fn hold_boot_inputs(
     }
     let located = fujimod_catalog_wiring::locate(&resolved.reference)
         .map_err(|error| OpenError::at(Stage::BootRom, error))?;
-    let controls =
-        fujimod_emulator_controls::compile(&located, &session.definition, None, ticks_per_second)
-            .map_err(|error| OpenError::at(Stage::BootRom, error))?;
+    let controls = fujimod_emulator_controls::compile_provisional(
+        &located,
+        &session.definition,
+        ticks_per_second,
+    )
+    .map_err(|error| OpenError::at(Stage::BootRom, error))?;
     session
         .configure_controls(controls.wiring)
         .map_err(|error| OpenError::at(Stage::BootRom, error))?;

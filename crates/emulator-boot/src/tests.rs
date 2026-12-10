@@ -1390,6 +1390,26 @@ fn exr2_construction_connects_the_x100t_leaf_shutter_sensor() {
 }
 
 #[test]
+fn exr2_x_trans_bodies_declare_the_avc_codec() {
+    let x70 = prepare("x70-110-rec", &[]).unwrap();
+    for firmware in ["xe2-411", "xe2s-111"] {
+        let run = prepare(firmware, &[]).unwrap();
+        assert_eq!(
+            model(&run, "avc_codec"),
+            model(&x70, "avc_codec"),
+            "{firmware}"
+        );
+    }
+}
+
+#[test]
+fn xe2_declares_the_xe2s_x_mount_lens() {
+    let xe2 = prepare("xe2-411", &[]).unwrap();
+    let xe2s = prepare("xe2s-111", &[]).unwrap();
+    assert_eq!(model(&xe2, "lens"), model(&xe2s, "lens"));
+}
+
+#[test]
 fn exr2_construction_declares_the_xe2s_still_chain() {
     let prepared = prepare("xe2s-111", &[]).unwrap();
     let readback = &model(&prepared, "peripheral_13_image_input")["memory_outputs"];
@@ -1583,13 +1603,14 @@ fn exr2_construction_receives_the_declared_microphone_input() {
 #[test]
 fn exr2_construction_takes_declared_movie_readout_timings() {
     let mut resolved = ResolvedConfiguration::bundled("xe2s-111").unwrap();
-    resolved
+    let options = &mut resolved
         .configuration
         .preset
         .as_mut()
         .unwrap()
-        .factory_options
-        .raw_readback_ticks = Some(100_000);
+        .factory_options;
+    options.raw_readback_ticks = Some(100_000);
+    options.image_work_data_ticks = None;
     let stills = prepared(resolved.clone()).unwrap();
     assert_eq!(
         model(&stills, "image_output_0")["options"]["clock"]["ticks"],
@@ -1609,5 +1630,9 @@ fn exr2_construction_takes_declared_movie_readout_timings() {
     );
     for bank in ["image_output_0", "image_output_1"] {
         assert_eq!(model(&timed, bank)["options"]["clock"]["ticks"], 100_000);
+        assert_eq!(
+            model(&timed, bank)["options"]["still_clock"]["ticks"],
+            400_000
+        );
     }
 }

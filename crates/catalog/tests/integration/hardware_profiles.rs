@@ -112,6 +112,73 @@ fn a_construction_node_input_is_checked_with_its_body() {
 }
 
 #[test]
+fn xe2_family_declares_the_mounted_lens_aperture_ring() {
+    use fujimod_catalog::reference::{ConnectionKind, ConnectionSignal};
+    use fujimod_catalog_controls::{
+        ControlBehavior, ControlMotion, ControlSurface, InputBinding, PhysicalControls,
+    };
+    for (id, manual_page) in [("xe2", 46), ("xe2s", 48)] {
+        let body = body(id);
+        let connection = body
+            .connections
+            .iter()
+            .find(|connection| connection.id == "lens-aperture-ring")
+            .unwrap();
+        assert_eq!(connection.kind, ConnectionKind::Lens);
+        assert!(matches!(
+            connection.signals.as_slice(),
+            [ConnectionSignal::LensApertureRing]
+        ));
+
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../catalog/bodies")
+            .join(id)
+            .join("controls.json");
+        let controls: PhysicalControls = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        controls.validate().unwrap();
+        let ring = &controls.controls["aperture_ring"];
+        assert_eq!(ring.location, ControlSurface::Lens);
+        assert_eq!(ring.manual_page, Some(manual_page));
+        assert_eq!(ring.connection_ids, ["lens-aperture-ring"]);
+        let Some(ControlBehavior::Ring {
+            motion: ControlMotion::Positions { positions },
+            ..
+        }) = &ring.behavior
+        else {
+            panic!("{id} aperture ring has no positions");
+        };
+        let ids: Vec<&str> = ring
+            .positions
+            .iter()
+            .map(|position| position.id.as_str())
+            .collect();
+        assert_eq!(ids[0], "A");
+        assert_eq!(ids[1], "1");
+        assert_eq!(ids[22], "11");
+        assert_eq!(ids[28], "22");
+        assert!(
+            ring.positions
+                .iter()
+                .all(|position| position.label.as_deref() == Some(position.id.as_str()))
+        );
+        let values: Vec<u16> = positions
+            .iter()
+            .map(|position| match position.key {
+                Some(InputBinding::LensApertureRing { value }) => value,
+                ref other => panic!("{id}: {other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            values,
+            [
+                0, 10, 11, 12, 14, 16, 18, 20, 22, 25, 28, 32, 36, 40, 45, 50, 56, 64, 71, 80, 90,
+                100, 110, 130, 140, 160, 180, 200, 220,
+            ]
+        );
+    }
+}
+
+#[test]
 fn resting_inputs_declare_no_session_choices() {
     let mut body = body("x70");
     body.validate("x70").unwrap();
@@ -163,6 +230,18 @@ fn bus_drain_must_be_aligned_and_name_processors() {
     let drain = &mut body.hardware.as_mut().unwrap().bus_drain[0];
     drain.processor_ids = vec!["core0".into(), "core0".into()];
     assert!(body.validate("xt5").is_err());
+}
+
+#[test]
+fn xm5_declares_its_card_detect_pin() {
+    let body = self::body("xm5");
+    body.validate("xm5").unwrap();
+    let hardware = body.hardware.as_ref().unwrap();
+    assert_eq!(hardware.card_slots.len(), 1);
+    assert_eq!(
+        hardware.card_slots[0].detect_connection_id,
+        "sd-card-detect"
+    );
 }
 
 #[test]

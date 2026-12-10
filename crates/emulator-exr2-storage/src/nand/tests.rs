@@ -127,6 +127,29 @@ fn read_dma_commits_bytes_before_status_irq_and_never_on_early_ticks_or_host_sav
     assert_eq!(h.irqs.len(), 1);
 }
 #[test]
+fn large_page_pio_reads_return_the_sector_their_column_names() {
+    for command in [0x8020f3, 0x8020c3] {
+        let mut m = model(false);
+        let mut h = TestHost::new();
+        let page: Vec<u8> = (0..4).flat_map(|sector| [0x50 + sector; 512]).collect();
+        m.medium.program(1, &page, &[]).unwrap();
+        for sector in 0..4u32 {
+            for (o, v) in [
+                (0, 1),
+                (0x1c, 0x300001),
+                (0x20, sector * 0x210),
+                (0x24, 1),
+                (8, command),
+            ] {
+                write(&mut m, &mut h, o, v);
+            }
+            let due = m.next_deadline(0).unwrap();
+            tick(&mut m, &mut h, due);
+            assert_eq!(m.aperture, [0x50 + sector as u8; 512]);
+        }
+    }
+}
+#[test]
 fn program_erase_and_retention_preserve_committed_data_across_fresh_controllers() {
     let mut m = model(false);
     let mut h = TestHost::new();

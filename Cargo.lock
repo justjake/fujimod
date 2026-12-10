@@ -2304,6 +2304,7 @@ name = "fujimod-catalog-wiring"
 version = "0.1.0"
 dependencies = [
  "fujimod-catalog",
+ "fujimod-catalog-construction",
  "fujimod-catalog-controls",
  "fujimod-workspace-hack",
  "serde",
@@ -2521,6 +2522,7 @@ dependencies = [
  "fujimod-workspace-hack",
  "postcard",
  "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -2861,6 +2863,7 @@ dependencies = [
  "fujimod-emulator-devices",
  "fujimod-emulator-exr2-plan",
  "fujimod-emulator-exr2-resources",
+ "fujimod-emulator-exr2-system",
  "fujimod-emulator-exr2-uart",
  "fujimod-emulator-parts-io",
  "fujimod-emulator-parts-lens",
@@ -2892,6 +2895,7 @@ dependencies = [
  "fujimod-emulator-devices",
  "fujimod-emulator-exr2-plan",
  "fujimod-emulator-exr2-resources",
+ "fujimod-emulator-parts-io",
  "fujimod-workspace-hack",
  "serde",
  "serde_json",
@@ -3184,6 +3188,7 @@ dependencies = [
  "libm",
  "serde",
  "serde_json",
+ "zstd",
 ]
 
 [[package]]
@@ -3294,9 +3299,11 @@ dependencies = [
  "fujimod-emulator-exr2-images",
  "fujimod-emulator-exr2-io",
  "fujimod-emulator-exr2-resources",
+ "fujimod-emulator-exr2-serial",
  "fujimod-emulator-exr2-storage",
  "fujimod-emulator-imaging",
  "fujimod-emulator-ip",
+ "fujimod-emulator-parts-lens",
  "fujimod-emulator-storage",
  "fujimod-framebuffer",
  "fujimod-perf",
@@ -3789,12 +3796,15 @@ name = "fujimod-python-emulator"
 version = "0.1.0"
 dependencies = [
  "fujimod-camera",
+ "fujimod-catalog",
  "fujimod-catalog-assets",
  "fujimod-catalog-configuration",
  "fujimod-catalog-settings",
+ "fujimod-catalog-wiring",
  "fujimod-emulator",
  "fujimod-emulator-boot",
  "fujimod-emulator-camera",
+ "fujimod-emulator-controls",
  "fujimod-emulator-cpu",
  "fujimod-emulator-devices",
  "fujimod-emulator-exr2-plan",
@@ -3856,6 +3866,7 @@ dependencies = [
  "fujimod-catalog-resolution",
  "fujimod-emulator",
  "fujimod-emulator-boot",
+ "fujimod-emulator-cpu",
  "fujimod-emulator-exr2-board",
  "fujimod-emulator-models",
  "fujimod-emulator-session",

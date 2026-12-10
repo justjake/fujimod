@@ -1,6 +1,7 @@
 use super::*;
 use fujimod_emulator_devices::test_host::{TestHost, read, write};
 use fujimod_emulator_parts_io::serial::{Frame, Wire};
+use fujimod_emulator_parts_lens::x_mount;
 fn pad(port: u8, pin: u8, mux: u32) -> Pad {
     Pad {
         pin: Pin { port, pin },
@@ -70,23 +71,11 @@ fn setup_mount(
         },
         attached.then(|| {
             (
-                x_mount_link::Configuration {
-                    peer_parameters: 0xb801,
-                    parameters: 0xb801,
-                    identification: (0..128).collect(),
-                    status: 0x80,
-                    aperture_ring: 0,
-                    focus_ring: 0xffff,
-                    detail_status: 0x14,
-                    read_catalogs: vec![],
-                    fixed_replies: vec![],
-                    operation_families: vec![],
-                    focus: None,
-                },
-                x_mount_lens::Timing {
+                lens_spec(),
+                x_mount::Timing {
                     startup_ticks: 100,
-                    busy_ticks: None,
-                    operation_ticks: None,
+                    busy_ticks: 0,
+                    operation_ticks: 0,
                 },
             )
         }),
@@ -96,6 +85,18 @@ fn setup_mount(
     )
     .unwrap();
     (lens, gpio, controller, TestHost::new())
+}
+fn lens_spec() -> x_mount::Spec {
+    let mut spec = x_mount::Spec::preset("xf18-55").unwrap();
+    spec.identification = (0..128).collect();
+    spec.extended = None;
+    spec.catalogs.clear();
+    spec.link.status = 0x80;
+    spec.link.detail_status = 0x14;
+    spec.link.focus_ring = 0xffff;
+    spec.link.replies.clear();
+    spec.link.operation_families.clear();
+    spec
 }
 fn configure(g: &mut gpio::Gpio, h: &mut TestHost) {
     for (port, words) in [
@@ -367,6 +368,51 @@ fn an_empty_mount_drives_no_pad_and_has_no_deadline() {
     assert_eq!(lens.next_deadline(0), None);
     advance(&mut lens, &mut host, 0);
     assert!(!gpio.pads().input_level(Pin { port: 13, pin: 5 }).unwrap());
+}
+
+#[test]
+fn a_panel_aperture_ring_position_sets_the_mounted_lens_ring() {
+    use fujimod_emulator_devices::capability::LensApertureRing;
+    use fujimod_emulator_devices::parts::switch_panel::{
+        Case, Circuit, Control, Signal, Spec, SwitchPanel,
+    };
+    let (mut lens, _, _, _) = setup();
+    let panel = SwitchPanel::new(Spec {
+        controls: vec![Control {
+            id: "aperture_ring".into(),
+            label: "Aperture ring".into(),
+            kind: "ring".into(),
+            positions: vec!["A".into(), "2.8".into()],
+            initial: "A".into(),
+            unavailable: None,
+        }],
+        circuits: vec![Circuit {
+            controls: vec!["aperture_ring".into()],
+            cases: [("A", 0), ("2.8", 28)]
+                .into_iter()
+                .map(|(position, value)| Case {
+                    positions: vec![position.into()],
+                    signals: vec![Signal::LensApertureRing {
+                        node: "lens".into(),
+                        value,
+                    }],
+                })
+                .collect(),
+        }],
+    })
+    .unwrap();
+    assert_eq!(lens.aperture_ring().unwrap(), 0);
+    let next = panel.transition("aperture_ring", "2.8").unwrap();
+    for signal in next.signals().unwrap() {
+        match signal {
+            Signal::LensApertureRing { node, value } => {
+                assert_eq!(node, "lens");
+                lens.set_aperture_ring(value).unwrap();
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+    assert_eq!(lens.aperture_ring().unwrap(), 1);
 }
 
 #[test]

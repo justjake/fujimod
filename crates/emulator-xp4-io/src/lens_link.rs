@@ -7,8 +7,10 @@ use crate::spi::Input;
 use fujimod_emulator_devices::{checkpoint::Checkpoint, parts::gpio::InputIrq};
 use fujimod_emulator_ip::socionext::gpio::{OutputWatcher, Pins, SharedPins, SharedWatcher};
 use fujimod_emulator_parts_io::serial::{Frame, Wire};
-pub use fujimod_emulator_parts_lens::x_mount_model::Timing;
-use fujimod_emulator_parts_lens::x_mount_model::{Port, Spec, UNDRIVEN_BYTE};
+pub use fujimod_emulator_parts_lens::x_mount::{Description, DescriptionTiming, Timing};
+use fujimod_emulator_parts_lens::x_mount::{
+    Pins as LensPins, Port, Spec, UNDRIVEN_BYTE as UNDRIVEN,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
@@ -31,7 +33,7 @@ pub struct Signal {
 }
 
 /// Explicit wiring and model inputs for one XP4 lens connector.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
     pub base: u64,
@@ -42,7 +44,9 @@ pub struct Config {
     pub sense: Vec<Pad>,
     pub sense_unpowered: Vec<bool>,
     pub timing: Timing,
-    pub lens: String,
+    /// Board ticks per second, for the lens description's microsecond timing.
+    pub ticks_per_second: u64,
+    pub lens: fujimod_emulator_parts_lens::x_mount::Description,
     pub mounted: bool,
     /// The supply follows the data register alone. Otherwise a pad set in
     /// either of the bank's first two registers counts as driven.
@@ -123,7 +127,7 @@ impl OutputWatcher for State {
         if powered == self.lens.powered() {
             return;
         }
-        self.lens.tick(now, powered);
+        self.lens.tick(now, LensPins::supplied(powered));
 
         let ready = self.config.ready;
         pins.cancel_inputs(ready.port, ready.pin);
@@ -148,9 +152,9 @@ pub struct LensLink {
 impl LensLink {
     pub fn new(pins: SharedPins, config: Config) -> Result<Self, String> {
         config.validate()?;
-        let spec = Spec::preset(&config.lens)
-            .ok_or_else(|| format!("Unknown X-mount lens preset {}", config.lens))?;
-        let lens = Port::new(spec, config.timing)?;
+        let spec = Spec::invented(&config.lens)
+            .map_err(|error| format!("XP4 lens {}: {error}", config.lens.id))?;
+        let lens = Port::with_timing(spec, config.timing, config.ticks_per_second)?;
         let state = State { config, lens };
         let mut bank = pins.lock().map_err(|_| "GPIO pins poisoned")?;
         state.apply_presence(&mut bank);
@@ -173,7 +177,11 @@ impl LensLink {
         if !state.config.mounted {
             return Err("XP4 lens mount is empty".into());
         }
-        state.lens.set_aperture_ring(ring);
+        state.lens.set_aperture_ring(ring)
+    }
+    /// Answer every undeclared request with zero, as discovery mode does.
+    pub fn set_discovery(&self, discovery: bool) -> Result<(), String> {
+        self.lock()?.lens.set_discovery(discovery);
         Ok(())
     }
 }
@@ -198,13 +206,9 @@ impl Input for LensLink {
         let mut pins = self.pins.lock().map_err(|_| "GPIO pins poisoned")?;
         let mut state = self.lock()?;
         let powered = state.lens.powered();
-        state.lens.tick(tick, powered);
+        state.lens.tick(tick, LensPins::supplied(powered));
         if !state.lens.serving() {
-            return Ok(if state.config.miso_high {
-                UNDRIVEN_BYTE
-            } else {
-                0
-            });
+            return Ok(if state.config.miso_high { UNDRIVEN } else { 0 });
         }
 
         let previous = state.lens.ready_release_tick();
@@ -259,5 +263,34 @@ impl Input for LensLink {
             return Err("XP4 lens link saved state differs".into());
         }
         state.lens.restore(&value["lens"])
+    }
+
+    fn lens_aperture_ring(
+        &self,
+    ) -> Option<&(dyn fujimod_emulator_devices::capability::LensApertureRing + 'static)> {
+        Some(self)
+    }
+
+    fn lens_aperture_ring_mut(
+        &mut self,
+    ) -> Option<&mut (dyn fujimod_emulator_devices::capability::LensApertureRing + 'static)> {
+        Some(self)
+    }
+}
+
+impl fujimod_emulator_devices::capability::LensApertureRing for LensLink {
+    fn aperture_ring(&self) -> Result<u16, String> {
+        let state = self.lock()?;
+        if !state.config.mounted {
+            return Ok(0);
+        }
+        Ok(state.lens.aperture_ring())
+    }
+    fn set_aperture_ring(&mut self, f_tenths: u16) -> Result<(), String> {
+        let state = self.lock()?;
+        if !state.config.mounted {
+            return Ok(());
+        }
+        state.lens.set_aperture_ring(f_tenths)
     }
 }

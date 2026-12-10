@@ -464,6 +464,7 @@ pub fn build_with_spi_inputs(
         board,
         controls: None,
         contact_driver: None,
+        initial_positions: Default::default(),
         resources: fujimod_emulator_exr2_resources::Resources::default(),
         nodes,
         contacts: Default::default(),

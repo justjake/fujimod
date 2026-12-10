@@ -926,7 +926,7 @@ pub(crate) fn open_from(
                 }
             }
             if handover == Some(super::Handover::Target) {
-                // The Hypervisor engine holds EL0/EL1 only. The core's real state arrives
+                // The receiving engine holds EL0/EL1 only. The core's real state arrives
                 // from the Unicorn session before this board runs.
                 for (register, value) in &mut start.registers {
                     if *register == Register::Pstate {

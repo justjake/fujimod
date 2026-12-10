@@ -24,3 +24,4 @@ cmake = { version = "0.1", optional = true }
 
 [target.'cfg(all(any(target_arch = "aarch64", target_arch = "x86_64"), any(target_os = "linux", target_os = "macos", target_os = "windows")))'.dev-dependencies]
 fujimod-emulator-cpu-unicorn.workspace = true
+serde_json = "1"

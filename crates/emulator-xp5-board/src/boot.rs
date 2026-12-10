@@ -1164,31 +1164,33 @@ fn lens_wire(
         .find(|part| &part.id == lens_id)
         .ok_or_else(|| format!("no lens part {lens_id}"))?;
     let fujimod_catalog::reference::PartModel::Peripheral {
-        interface:
-            fujimod_catalog::assembly::PeripheralPart::XMountLens {
-                preset,
-                sense_unpowered,
-                startup_us,
-                busy_us,
-                operation_us,
-            },
+        interface: fujimod_catalog::assembly::PeripheralPart::XMountLens { lens },
     } = &lens.model
     else {
         return Err(format!("part {lens_id} is not an X-mount lens"));
     };
-    wire.insert("lens".into(), toml::Value::String(preset.clone()));
+    let preset = lens_id.strip_suffix("-lens").unwrap_or(lens_id);
+    wire.insert("lens".into(), toml::Value::String(preset.into()));
+    let mut description =
+        toml::Value::try_from(lens).map_err(|error| format!("part {lens_id}: {error}"))?;
+    if let toml::Value::Table(table) = &mut description {
+        table.insert("schema".into(), integer(1));
+        table.insert("id".into(), toml::Value::String(lens_id.clone()));
+    }
+    wire.insert("description".into(), description);
     wire.insert(
         "sense_unpowered".into(),
         toml::Value::Array(
-            sense_unpowered
+            lens.electrical
+                .sense_unpowered
                 .iter()
                 .map(|level| toml::Value::Boolean(*level))
                 .collect(),
         ),
     );
-    wire.insert("startup_us".into(), integer(*startup_us));
-    wire.insert("busy_us".into(), integer(*busy_us));
-    wire.insert("operation_us".into(), integer(*operation_us));
+    wire.insert("startup_us".into(), integer(lens.timing.startup_us));
+    wire.insert("busy_us".into(), integer(lens.timing.busy_us));
+    wire.insert("operation_us".into(), integer(lens.timing.operation_us));
     Ok(Some(wire))
 }
 
@@ -2862,9 +2864,10 @@ pub struct OpenOptions {
     pub aprofile: Vec<(usize, aprofile::Config)>,
     pub images: Vec<MemoryImage>,
     pub scene: Option<Value>,
-    /// Lay out scheduler windows and device domains as this engine would,
-    /// instead of `engine`. A board that hands its state to a board of
-    /// another engine needs that board's device graph.
+    /// Lay out scheduler windows and device domains as a board on this engine
+    /// would, instead of `engine`, and keep the A53 cores off Dynarmic A64 (the
+    /// M4 still follows `companion_backend`). A board that hands its state to
+    /// another engine or CPU backend needs the receiving board's device graph.
     pub windows_as: Option<RunEngine>,
 }
 
@@ -2911,6 +2914,59 @@ pub fn companion_backend(configured: Option<RunCpuBackend>) -> RunCpuBackend {
     })
 }
 
+/// Whether a board on `engine` runs its A53 cores on Dynarmic A64 when its
+/// scheduler windows allow: by default on a Linux host that builds it
+/// (`factory::dynarmic_a64_available`), or as
+/// `FUJIMOD_XP5_DYNARMIC_A64` (1 or 0) says. Dynarmic A64 runs guest EL0 and
+/// EL1 only, as the Hypervisor engine does.
+pub fn dynarmic_a64_selected(engine: RunEngine) -> bool {
+    match std::env::var("FUJIMOD_XP5_DYNARMIC_A64").as_deref() {
+        Ok("1") => true,
+        Ok("0") => false,
+        _ => {
+            cfg!(target_os = "linux")
+                && engine != RunEngine::Hypervisor
+                && factory::dynarmic_a64_available()
+        }
+    }
+}
+
+/// Whether an XP5 board runs in fixed scheduler windows: in strict interactive
+/// runs, as `FUJIMOD_XP5_PARALLEL_WINDOWS` (1 or 0) says, otherwise when its
+/// A53 cores run on the Hypervisor engine (`hvf`) or Dynarmic A64 (`a64`) and
+/// its processors support windows on this host (`supported`).
+pub fn fixed_windows(
+    hvf: bool,
+    a64: bool,
+    mode: Mode,
+    policy: fujimod_emulator_cpu::ExecutionPolicy,
+    supported: bool,
+) -> bool {
+    mode == Mode::Strict
+        && policy == fujimod_emulator_cpu::ExecutionPolicy::Interactive
+        && match std::env::var("FUJIMOD_XP5_PARALLEL_WINDOWS").as_deref() {
+            Ok("1") => true,
+            Ok("0") => false,
+            _ => (hvf || a64) && supported,
+        }
+}
+
+/// Whether an XP5 board on `engine` opened with this mode and policy runs its
+/// A53 cores at guest EL0 and EL1 only: on the Hypervisor engine, or on
+/// Dynarmic A64, which `open` selects only together with fixed windows.
+/// `supported` is whether its processors support windows on this host
+/// (`factory::Graph::supports_parallel_windows`). A start that enters above
+/// EL1 runs those stages on Unicorn first and hands the cores over.
+pub fn a53_el1_only(
+    engine: RunEngine,
+    mode: Mode,
+    policy: fujimod_emulator_cpu::ExecutionPolicy,
+    supported: bool,
+) -> bool {
+    engine == RunEngine::Hypervisor
+        || (dynarmic_a64_selected(engine) && fixed_windows(false, true, mode, policy, supported))
+}
+
 /// Open a caller-described XP5 board using FujiMod's standard bus, CPU factory
 /// and session, with the inputs that drive its keys and GPIO pins. Firmware
 /// selection and byte identity policy belong to caller.
@@ -2920,33 +2976,22 @@ pub fn open(
     let policy = options.execution_policy;
     let mut factory_options = factory::Options::new(options.engine);
     let hvf = options.engine == RunEngine::Hypervisor;
-    let a64_setting = std::env::var("FUJIMOD_XP5_DYNARMIC_A64");
-    let a64 = options.windows_as.is_none()
-        && match a64_setting.as_deref() {
-            Ok("1") => true,
-            Ok("0") => false,
-            _ => {
-                cfg!(target_os = "linux")
-                    && !hvf
-                    && factory::dynarmic_a64_available()
-                    && options.processors.aprofile_starts_below_el3()
-            }
-        };
-    let window_setting = std::env::var("FUJIMOD_XP5_PARALLEL_WINDOWS");
-    let windows_for = |hvf: bool| {
-        options.mode == Mode::Strict
-            && policy == fujimod_emulator_cpu::ExecutionPolicy::Interactive
-            && match window_setting.as_deref() {
-                Ok("1") => true,
-                Ok("0") => false,
-                _ => (hvf || a64) && options.processors.supports_parallel_windows(),
-            }
-    };
-    let parallel_windows = options.windows_as.is_none() && windows_for(hvf);
+    // A handover source keeps its A53 cores off Dynarmic A64; its M4 still
+    // follows `companion_backend`.
+    let a64 = options.windows_as.is_none() && dynarmic_a64_selected(options.engine);
+    let supported = options.processors.supports_parallel_windows();
+    let windows_for =
+        |hvf: bool, a64: bool| fixed_windows(hvf, a64, options.mode, policy, supported);
+    // A handover source runs its stages in order, whatever
+    // `FUJIMOD_XP5_PARALLEL_WINDOWS` says: only the board it hands to has windows.
+    let parallel_windows = options.windows_as.is_none() && windows_for(hvf, a64);
     // Device domains follow the board this one hands its state to: a windowed
     // board has none, so a handover source runs without them too.
     let device_domains = !options.windows_as.map_or(parallel_windows, |engine| {
-        windows_for(engine == RunEngine::Hypervisor)
+        windows_for(
+            engine == RunEngine::Hypervisor,
+            dynarmic_a64_selected(engine),
+        )
     });
     if parallel_windows {
         let ticks_per_second = options
@@ -3035,6 +3080,7 @@ pub fn open(
         board,
         controls: None,
         contact_driver: None,
+        initial_positions: Default::default(),
         resources: Default::default(),
         nodes,
         contacts,
@@ -3048,6 +3094,7 @@ pub fn open(
 #[cfg(test)]
 mod domain_selection_tests {
     use super::{assign_window_domains, device_windows};
+    use fujimod_catalog_configuration::RunEngine;
     use fujimod_catalog_resolution::ResolvedConfiguration;
     use fujimod_emulator::board::bus::{Bus, Mode};
     use fujimod_emulator_devices::graph::{DeviceGraph, DeviceWindow};
@@ -3089,6 +3136,44 @@ mod domain_selection_tests {
         crate::board::register_all(&mut graph, windows, &mut resources, &mut unknown).unwrap();
         assign_window_domains(&mut graph, windows).unwrap();
         graph
+    }
+
+    #[test]
+    fn a53_cores_run_el1_only_on_hypervisor_or_dynarmic_a64_in_windows() {
+        use fujimod_emulator_cpu::ExecutionPolicy::{Exact, Interactive};
+        // The Hypervisor engine always runs EL0 and EL1 only.
+        for supported in [false, true] {
+            assert!(super::a53_el1_only(
+                RunEngine::Hypervisor,
+                Mode::Strict,
+                Exact,
+                supported
+            ));
+        }
+        // Unicorn leaves the A53 cores to Dynarmic A64 only in strict
+        // interactive windows, which need processors that support them.
+        assert!(!super::a53_el1_only(
+            RunEngine::Unicorn,
+            Mode::Strict,
+            Exact,
+            true
+        ));
+        assert!(!super::a53_el1_only(
+            RunEngine::Unicorn,
+            Mode::Discovery,
+            Interactive,
+            true
+        ));
+        assert!(!super::a53_el1_only(
+            RunEngine::Unicorn,
+            Mode::Strict,
+            Interactive,
+            false
+        ));
+        assert_eq!(
+            super::a53_el1_only(RunEngine::Unicorn, Mode::Strict, Interactive, true),
+            super::dynarmic_a64_selected(RunEngine::Unicorn)
+        );
     }
 
     #[test]

@@ -130,8 +130,8 @@ pub struct Options {
     /// A virtual phone that joins the access point the camera serves, as
     /// its serialized MT5931 option. Absence leaves no phone.
     pub phone: Option<Value>,
-    /// The lens description file of the lens on the body's X-mount
-    /// connector. Absence leaves the mount empty.
+    /// The lens part folder or standalone description file of the lens on the
+    /// body's X-mount connector. Absence leaves the mount empty.
     pub lens: Option<std::path::PathBuf>,
     /// Explicit 20-byte MT5931 capability fixture for a run that exercises
     /// stock Wi-Fi initialization. Absence refuses the capability query.
@@ -1072,7 +1072,7 @@ pub struct Request {
     pub scene: Option<std::path::PathBuf>,
     /// A virtual access point attached to the run's MT5931 endpoint.
     pub access_point: Option<Value>,
-    /// The lens description file of the lens on an EXR II body's X-mount connector.
+    /// The lens part folder or description file on an EXR II body's X-mount connector.
     pub lens: Option<std::path::PathBuf>,
 }
 
@@ -1191,11 +1191,31 @@ pub fn open_request(
             })
         }
     };
-    let mut camera = open(resolved, inputs)?;
+    let mut camera = match inputs {
+        #[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
+        StartupInputs::Xp5(startup) => open_xp5(resolved, startup)?,
+        inputs => open(resolved, inputs)?,
+    };
     if let Some(card) = card_after_open {
         media::insert(&mut camera.session, &card)?;
     }
     Ok(camera)
+}
+
+/// Open an XP5 start. A start that enters above EL1 on a board whose A53
+/// cores run EL0 and EL1 only runs those stages on Unicorn first and hands
+/// the cores over (`xp5::handover`); any other start opens as `open` does.
+/// The EL3 stages are bounded in guest time only: an opened camera has no run
+/// budget, so it carries no wall limit and no power-on origin.
+#[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
+pub fn open_xp5(resolved: ResolvedConfiguration, startup: xp5::Startup) -> Result<Camera, String> {
+    if startup.handover.is_none()
+        && let Some(engines) =
+            xp5::handover::engines(&resolved, startup.mode, startup.execution_policy)?
+    {
+        return Ok(xp5::handover::open(&resolved, startup, engines, None, None)?.camera);
+    }
+    open(resolved, StartupInputs::Xp5(startup))
 }
 
 /// Open a supported configured board from caller-selected files.
@@ -1912,6 +1932,7 @@ fn open_prepared_epoch(
         board,
         controls: None,
         contact_driver: None,
+        initial_positions: Default::default(),
         resources: built.resources,
         nodes: built.node_ids,
         contacts: built.contacts,

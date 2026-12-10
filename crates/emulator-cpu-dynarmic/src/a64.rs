@@ -1972,6 +1972,32 @@ mod tests {
     }
 
     #[test]
+    fn portable_state_keeps_the_active_stack_pointer_over_a_stale_banked_register() {
+        // At EL1t the active stack pointer is SP_EL0. An engine that holds it apart
+        // from the banked registers can capture an old SP_EL0; the active value wins.
+        let source = mapped_el1();
+        write(&source, Register::Pstate, 0x3c4);
+        write(&source, Register::Sp, 0x1800);
+        let bytes = arm64::checkpoint::State::capture(&source)
+            .unwrap()
+            .encode_portable()
+            .unwrap();
+        let mut json: serde_json::Value = serde_json::from_slice(&bytes[8..]).unwrap();
+        let index = arm64::checkpoint::SYSTEM
+            .iter()
+            .position(|&encoding| encoding == 0xc208)
+            .unwrap();
+        json["system"][index] = 0x1700.into();
+        let mut stale = arm64::checkpoint::PORTABLE_MAGIC.to_vec();
+        serde_json::to_writer(&mut stale, &json).unwrap();
+
+        let target = mapped_el1();
+        let imported = target.import_snapshot(&stale).unwrap();
+        target.restore(imported.as_ref()).unwrap();
+        assert_eq!(read(&target, Register::Sp), 0x1800);
+    }
+
+    #[test]
     fn portable_a64_checkpoint_restores_banked_and_vector_state() {
         let source = mapped_el1();
         write(&source, Register::Pstate, 0x3c5);
@@ -1996,6 +2022,41 @@ mod tests {
         assert_eq!(read(&target, sys(0xc208)), 0x1700);
         assert_eq!(read(&target, sys(0xc005)), 0x8000_0003);
         assert_eq!(target.pins.levels(), (false, true));
+    }
+
+    #[test]
+    fn another_engines_portable_state_restores_through_import() {
+        let source = mapped_el1();
+        write(&source, Register::Pstate, 0x3c5);
+        write(&source, Register::X(7), 0x1234_5678_9abc_def0);
+        write(&source, Register::Sp, 0x1800);
+        write(&source, sys(0xc208), 0x1700);
+        write(&source, sys(0xc200), 4);
+        write(&source, sys(0xc201), 0x400);
+        write(&source, Register::Pc, 0x500);
+        source.write_register(Register::V(3), &[0xa5; 16]).unwrap();
+        let state = arm64::checkpoint::State::capture(&source).unwrap();
+        let portable = state.encode_portable().unwrap();
+        assert!(portable.starts_with(arm64::checkpoint::PORTABLE_MAGIC));
+
+        let target = mapped_el1();
+        let imported = target.import_snapshot(&portable).unwrap();
+        target.restore(imported.as_ref()).unwrap();
+        assert_eq!(read(&target, Register::Pstate), 0x3c5);
+        assert_eq!(read(&target, Register::Pc), 0x500);
+        assert_eq!(read(&target, Register::X(7)), 0x1234_5678_9abc_def0);
+        assert_eq!(read(&target, Register::Sp), 0x1800);
+        assert_eq!(read(&target, sys(0xc208)), 0x1700);
+        assert_eq!(read(&target, sys(0xc200)), 4);
+        assert_eq!(read(&target, sys(0xc201)), 0x400);
+        let mut vector = [0; 16];
+        target.read_register(Register::V(3), &mut vector).unwrap();
+        assert_eq!(vector, [0xa5; 16]);
+
+        // A portable body that does not parse is refused, not read as a document.
+        let mut broken = portable.clone();
+        broken.truncate(portable.len() - 1);
+        assert!(target.import_snapshot(&broken).is_err());
     }
 
     #[test]

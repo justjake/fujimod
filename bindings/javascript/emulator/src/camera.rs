@@ -473,6 +473,7 @@ impl Session {
             definition,
             controls: None,
             contact_driver: None,
+            initial_positions: Default::default(),
             board,
             nodes: built.node_ids,
             resources: built.resources,

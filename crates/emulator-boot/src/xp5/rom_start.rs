@@ -174,6 +174,12 @@ impl Handoff {
                 ))
                 .map_err(|error| format!("card-handoff.toml: {error}")),
             ),
+            "xt5-432" => Some(
+                toml::from_str(include_str!(
+                    "../../../../catalog/firmware/xt5/4.32/xp5-boot/card-handoff.toml"
+                ))
+                .map_err(|error| format!("card-handoff.toml: {error}")),
+            ),
             "xh2-530" => Some(
                 toml::from_str(include_str!(
                     "../../../../catalog/firmware/xh2/5.30/xp5-boot/card-handoff.toml"
@@ -447,6 +453,27 @@ mod tests {
         assert_eq!(park.len(), 24);
         assert_eq!(&park[..4], &0xd503_207fu32.to_le_bytes()); // wfi
         assert_eq!(&park[16..], &0x1234_5678_9abc_def0u64.to_le_bytes());
+    }
+
+    #[test]
+    fn x_t5_rom_overlays_start_in_the_declared_mask_rom() {
+        for firmware in ["xt5-431", "xt5-432"] {
+            let config = fujimod_catalog_resolution::ResolvedConfiguration::with_overlays(
+                firmware,
+                &[format!("{firmware}-rom-start")],
+            )
+            .unwrap();
+            assert_eq!(config.start, fujimod_catalog_configuration::RunStart::Rom);
+            assert_eq!(
+                super::super::boot_rom_use(firmware, config.start),
+                crate::BootRomUse::Required
+            );
+            let identity = config.reference.firmware.boot_rom.as_ref().unwrap();
+            assert_eq!(identity.address, ROM_BASE);
+            assert_eq!(identity.content.size, ROM_SIZE as u64);
+            assert_eq!(identity.content.sha256, ROM_SHA256);
+            assert!(Handoff::for_firmware(firmware).unwrap().is_ok());
+        }
     }
 
     #[test]

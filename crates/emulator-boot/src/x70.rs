@@ -2255,6 +2255,10 @@ pub(super) fn assemble(
                 "routes": "imaging_routes",
             });
         }
+        // The bank's declared readout clock. Run inputs below retime its
+        // continuous live-view frames; a still's one-shot readout keeps this.
+        let declared_output_clock = matches!(rule.name, "image_output_0" | "image_output_1")
+            .then(|| recipe["options"]["clock"].clone());
         apply_soc_blocks(&mut recipe, rule, selection)?;
         apply_body_facts(
             &mut recipe,
@@ -2307,6 +2311,11 @@ pub(super) fn assemble(
                 .and_then(|p| p.factory_options.image_work_data_ticks)
         {
             recipe["options"]["clock"]["ticks"] = json!(ticks);
+        }
+        if let Some(declared) = declared_output_clock
+            && recipe["options"]["clock"] != declared
+        {
+            recipe["options"]["still_clock"] = declared;
         }
         let model: Model = serde_json::from_value(recipe.clone())
             .map_err(|error| format!("X70 node {}: {error}", rule.name))?;

@@ -1,6 +1,6 @@
-//! The handover cache: the board a Hypervisor start reaches when its EL3
+//! The handover cache: the board an engine handover reaches when its EL3
 //! stages end on Unicorn, kept so a later start with the same inputs skips
-//! those stages and resumes on the Hypervisor engine at once.
+//! those stages and resumes on the receiving engine at once.
 //!
 //! Saves live in the state directory (`FUJIMOD_STATE_DIR`, or `/tmp/fujimod`)
 //! under `handover-cache/<firmware>/`, one zstd file per key:
@@ -9,7 +9,7 @@
 //! v1-<key>.handover.zst = zstd( "FMHAND01"
 //!                               origin tick: u64, core count: u32, counts: u64 * n
 //!                               handover tick: u64, stage instructions: u64
-//!                               the portable session checkpoint, rebound to Hypervisor )
+//!                               the portable session checkpoint, rebound to the receiver )
 //! ```
 //!
 //! The key hashes everything the EL3 stages can depend on: the resolved run
@@ -20,7 +20,7 @@
 //! `XT5_*` environment, and the running executable's own bytes, so any
 //! rebuild starts again from the ROM.
 //!
-//! A save is used only when it imports into the freshly opened Hypervisor
+//! A save is used only when it imports into the freshly opened receiving
 //! session, whose definition must equal the saved one; anything else runs the
 //! EL3 stages and replaces it. `FUJIMOD_HANDOVER_CACHE=0` turns the cache off.
 //! The cache holds at most `FUJIMOD_HANDOVER_CACHE_MAX` bytes (4 GiB by
@@ -446,6 +446,24 @@ mod tests {
         assert_ne!(base, key(&configuration, &request, "build-b", &[]));
         let behaviour = [("FUJIMOD_POLL_LOOPS".to_owned(), "0".to_owned())];
         assert_ne!(base, key(&configuration, &request, "build-a", &behaviour));
+        // The EL3 stages read `XT5_*` inputs too: the erased flash blocks of
+        // the installed image change what they run on, so each value keys.
+        let erased = |value: &str| [("XT5_FLASH_ERASED".to_owned(), value.to_owned())];
+        let with_erased = key(&configuration, &request, "build-a", &erased("0x0-0x1000"));
+        assert_ne!(base, with_erased);
+        assert_ne!(
+            with_erased,
+            key(
+                &configuration,
+                &request,
+                "build-a",
+                &erased("0x1000-0x2000")
+            )
+        );
+        assert_eq!(
+            with_erased,
+            key(&configuration, &request, "build-a", &erased("0x0-0x1000"))
+        );
         fs::write(directory.join("marble_init.bin"), b"stage two").unwrap();
         assert_ne!(base, key(&configuration, &request, "build-a", &[]));
         fs::write(directory.join("marble_init.bin"), b"stage one").unwrap();

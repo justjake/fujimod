@@ -47,6 +47,17 @@ pub trait Input: Send {
     fn set_input(&mut self, _register: u8, _value: u16) -> Result<bool, String> {
         Ok(false)
     }
+    /// A part whose external input moves a mounted lens's aperture ring.
+    fn lens_aperture_ring(
+        &self,
+    ) -> Option<&(dyn fujimod_emulator_devices::capability::LensApertureRing + 'static)> {
+        None
+    }
+    fn lens_aperture_ring_mut(
+        &mut self,
+    ) -> Option<&mut (dyn fujimod_emulator_devices::capability::LensApertureRing + 'static)> {
+        None
+    }
 }
 pub struct FixedPin(pub bool);
 impl Input for FixedPin {
@@ -562,6 +573,16 @@ impl Device for Spi {
             0xfff38000 => "xp4-spi6",
             _ => "xp4-spi",
         }
+    }
+    fn lens_aperture_ring(
+        &self,
+    ) -> Option<&(dyn fujimod_emulator_devices::capability::LensApertureRing + 'static)> {
+        self.input.lens_aperture_ring()
+    }
+    fn lens_aperture_ring_mut(
+        &mut self,
+    ) -> Option<&mut (dyn fujimod_emulator_devices::capability::LensApertureRing + 'static)> {
+        self.input.lens_aperture_ring_mut()
     }
     fn projected_value_until(
         &self,
@@ -1101,5 +1122,69 @@ mod tests {
             .restore_checkpoint(&plain.checkpoint().unwrap())
             .unwrap();
         assert_eq!(restored.save(), plain.save());
+    }
+
+    #[derive(Default)]
+    struct RingPeer(u16);
+    impl Input for RingPeer {
+        fn exchange(&mut self, _: u32, _: u16, _: u64) -> Result<u16, String> {
+            Ok(0)
+        }
+        fn checkpoint(&self) -> Result<Checkpoint, String> {
+            Checkpoint::encode("ring-peer", &self.0)
+        }
+        fn validate_checkpoint(&self, data: &Checkpoint) -> Result<(), String> {
+            let _: u16 = data.decode("ring-peer")?;
+            Ok(())
+        }
+        fn restore_checkpoint(&mut self, data: &Checkpoint) -> Result<(), String> {
+            self.0 = data.decode("ring-peer")?;
+            Ok(())
+        }
+        fn save(&self) -> Value {
+            json!(self.0)
+        }
+        fn restore(&mut self, value: &Value) -> Result<(), String> {
+            self.0 = serde_json::from_value(value.clone()).map_err(|error| error.to_string())?;
+            Ok(())
+        }
+        fn lens_aperture_ring(
+            &self,
+        ) -> Option<&(dyn fujimod_emulator_devices::capability::LensApertureRing + 'static)>
+        {
+            Some(self)
+        }
+        fn lens_aperture_ring_mut(
+            &mut self,
+        ) -> Option<&mut (dyn fujimod_emulator_devices::capability::LensApertureRing + 'static)>
+        {
+            Some(self)
+        }
+    }
+    impl fujimod_emulator_devices::capability::LensApertureRing for RingPeer {
+        fn aperture_ring(&self) -> Result<u16, String> {
+            Ok(self.0)
+        }
+        fn set_aperture_ring(&mut self, value: u16) -> Result<(), String> {
+            self.0 = value;
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn the_spi_controller_delegates_the_lens_aperture_ring() {
+        let mut spi = Spi::new(0x1000, Box::new(RingPeer::default()));
+        assert_eq!(
+            spi.lens_aperture_ring().unwrap().aperture_ring().unwrap(),
+            0
+        );
+        spi.lens_aperture_ring_mut()
+            .unwrap()
+            .set_aperture_ring(56)
+            .unwrap();
+        assert_eq!(
+            spi.lens_aperture_ring().unwrap().aperture_ring().unwrap(),
+            56
+        );
     }
 }

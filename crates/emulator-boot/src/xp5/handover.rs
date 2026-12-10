@@ -1,20 +1,24 @@
-//! A Hypervisor start whose first stages run above EL1.
+//! A start whose first stages run above EL1, on a board whose A53 cores run
+//! guest EL0 and EL1 only.
 //!
-//! The Hypervisor engine runs guest EL0 and EL1 only, while a ROM, SD card or
-//! setup start enters each A53 at EL3. Such a start runs on Unicorn until every
-//! A53 has left EL2/EL3 for the operating system, then the stopped Unicorn
-//! session is checkpointed and restored into a Hypervisor session opened from
-//! the same inputs. Both sessions lay out the Hypervisor board's scheduler
-//! windows and device graph (`Handover::Source`), so everything except the
-//! A53 cores restores as saved; the cores travel as backend-neutral ARMv8-A
-//! state. The EL3 firmware left behind is not carried: a later SMC, HVC or
-//! return to EL3 stops the Hypervisor run with an error.
+//! A start whose first stages run above EL1, on a board whose A53 cores run
+//! guest EL0 and EL1 only.
+//!
+//! The Hypervisor engine and Dynarmic A64 run guest EL0 and EL1 only, while a
+//! ROM, SD card or setup start enters each A53 at EL3. Such a start runs on
+//! Unicorn until every A53 has left EL2/EL3 for the operating system, then the
+//! stopped Unicorn session is checkpointed and restored into a session opened
+//! from the same inputs on the receiving engine. Both sessions lay out the
+//! receiving board's scheduler windows and device graph (`Handover::Source`),
+//! so everything except the A53 cores restores as saved; the cores travel as
+//! backend-neutral ARMv8-A state. The EL3 firmware left behind is not carried:
+//! a later SMC, HVC or return to EL3 stops the receiving run with an error.
 use super::handover_cache::{Boundary, Entry, HandoverCache};
 use super::{Handover, Startup};
 use fujimod_catalog_configuration::{RunEngine, RunStart};
 use fujimod_catalog_resolution::ResolvedConfiguration;
-use fujimod_emulator::board::{Board, factory};
-use fujimod_emulator_cpu::{Model, Register, arm64::checkpoint::State};
+use fujimod_emulator::board::{Board, bus::Mode};
+use fujimod_emulator_cpu::{ExecutionPolicy, Model, Register, arm64::checkpoint::State};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -34,20 +38,56 @@ pub(crate) struct Engines {
     target: RunEngine,
 }
 
-/// Pick the startup and continuation engines for an XP5 start entering at EL3.
-pub(crate) fn engines(configuration: &ResolvedConfiguration) -> Option<Engines> {
+/// The engine a configuration runs on.
+fn engine(configuration: &ResolvedConfiguration) -> RunEngine {
+    configuration
+        .configuration
+        .execution
+        .as_ref()
+        .map_or(RunEngine::Unicorn, |execution| execution.engine)
+}
+
+/// Pick the startup and continuation engines for an XP5 start entering at EL3
+/// on a board whose A53 cores run EL0 and EL1 only in this mode and policy.
+pub(crate) fn engines(
+    configuration: &ResolvedConfiguration,
+    mode: Mode,
+    policy: ExecutionPolicy,
+) -> Result<Option<Engines>, String> {
+    Ok(needed(configuration, mode, policy)?.then(|| Engines {
+        source: RunEngine::Unicorn,
+        target: engine(configuration),
+    }))
+}
+
+/// Whether a run of this configuration in `mode` under `policy` starts above
+/// EL1 on a board whose A53 cores run EL0 and EL1 only, and so runs its first
+/// stages on Unicorn.
+pub(crate) fn needed(
+    configuration: &ResolvedConfiguration,
+    mode: Mode,
+    policy: ExecutionPolicy,
+) -> Result<bool, String> {
     if !matches!(
         configuration.start,
         RunStart::Rom | RunStart::SdCard | RunStart::Setup
     ) {
-        return None;
+        return Ok(false);
     }
-    let target = configuration.configuration.execution.as_ref()?.engine;
-    let source = factory::aarch64_el3_bootstrap(target)?;
-    Some(Engines { source, target })
+    // The receiving board decides from the same processor graph.
+    let supported = fujimod_emulator_board_graph::supports_parallel_windows(
+        &configuration.reference,
+        crate::cpu_backend(configuration),
+    )?;
+    Ok(fujimod_emulator_xp5_board::boot::a53_el1_only(
+        engine(configuration),
+        mode,
+        policy,
+        supported,
+    ))
 }
 
-/// The Hypervisor session and the boundary its run is measured from.
+/// The receiving session and the boundary its run is measured from.
 pub(crate) struct Handed {
     pub camera: crate::Camera,
     /// Guest tick and instruction counts at power-on, before the EL3 stages.
@@ -84,7 +124,7 @@ fn a53_levels(board: &Board) -> Result<Vec<(usize, u64)>, String> {
     Ok(levels)
 }
 
-/// Refuse a handover whose EL2/EL3 configuration the Hypervisor engine
+/// Refuse a handover whose EL2/EL3 configuration the receiving engine
 /// cannot reproduce: exception routing above EL1 or a stage-2 translation.
 /// A register that cannot be read refuses too: the check cannot vouch for it.
 fn check_el3_configuration(board: &Board, core: usize) -> Result<(), String> {
@@ -107,13 +147,13 @@ fn check_el3_configuration(board: &Board, core: usize) -> Result<(), String> {
     Ok(())
 }
 
-/// Run the EL3 stages on Unicorn and return the Hypervisor session that
+/// Run the EL3 stages on Unicorn and return the receiving session that
 /// continues from the first boundary where every A53 is at EL0 or EL1.
 ///
 /// A start whose inputs match a saved handover skips the EL3 stages and
 /// resumes the saved board instead (see `handover_cache`). `wall` bounds the
 /// host time from here on, the EL3 stages included; the returned deadline is
-/// what remains of it for the Hypervisor run.
+/// what remains of it for the receiving run.
 pub(crate) fn open(
     configuration: &ResolvedConfiguration,
     request: Startup,
@@ -166,6 +206,7 @@ pub(crate) fn open(
             ),
         }
     }
+    let receiver = engine(configuration);
     let mut source = configuration.clone();
     source.override_engine(engines.source)?;
     let mut source_request = request.clone();
@@ -247,7 +288,7 @@ pub(crate) fn open(
     let handover_tick = board.now();
     let instructions: u64 = board.instruction_counts().iter().sum();
     let saved = session.checkpoint(None)?.export_checkpoint()?;
-    // Free the Unicorn board's memory before the Hypervisor board maps its own.
+    // Free the Unicorn board's memory before the receiving board maps its own.
     drop(session);
     let stage_wall = wall_start.elapsed();
     let mut target_request = request;
@@ -264,11 +305,12 @@ pub(crate) fn open(
     let point = camera.session.import_checkpoint(&saved)?;
     camera.session.restore(&point)?;
     eprintln!(
-        "FUJIMOD XP5 handover: Unicorn ran the EL3 stages to {:.3} guest s ({instructions} instructions, {} A53 at EL{:?}) in {:.3} s; Hypervisor continues ({:.3} s total)",
+        "FUJIMOD XP5 handover: Unicorn ran the EL3 stages to {:.3} guest s ({instructions} instructions, {} A53 at EL{:?}) in {:.3} s; {} continues ({:.3} s total)",
         handover_tick.saturating_sub(origin.0) as f64 / ticks_per_second as f64,
         levels.len(),
         levels.iter().map(|&(_, level)| level).collect::<Vec<_>>(),
         stage_wall.as_secs_f64(),
+        receiving(receiver),
         wall_start.elapsed().as_secs_f64(),
     );
     if let Some((entry, max_bytes)) = &entry {
@@ -297,7 +339,16 @@ pub(crate) fn open(
     })
 }
 
-/// Open the Hypervisor session and restore a saved handover into it. The
+/// What runs the A53 cores after the handover, for the log.
+fn receiving(engine: RunEngine) -> &'static str {
+    if engine == RunEngine::Unicorn {
+        "Dynarmic A64"
+    } else {
+        "Hypervisor"
+    }
+}
+
+/// Open the receiving session and restore a saved handover into it. The
 /// import refuses a save whose session definition differs from this one's.
 fn resume(
     configuration: &ResolvedConfiguration,
@@ -322,26 +373,58 @@ fn resume(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fujimod_catalog_configuration::RunCpuBackend;
 
     #[test]
-    fn only_hypervisor_starts_that_enter_above_el1_hand_over() {
-        let sd_card = || {
+    fn starts_above_el1_hand_over_to_an_el1_only_engine() {
+        let interactive = ExecutionPolicy::Interactive;
+        let mut configuration =
             ResolvedConfiguration::with_overlays("xh2-533", &["xh2-533-sd-card-start".into()])
-                .unwrap()
-        };
-        let mut configuration = sd_card();
+                .unwrap();
         configuration
             .override_engine(RunEngine::Hypervisor)
             .unwrap();
-        let handover = engines(&configuration).unwrap();
+        let handover = engines(&configuration, Mode::Strict, interactive)
+            .unwrap()
+            .unwrap();
         assert_eq!(handover.source, RunEngine::Unicorn);
         assert_eq!(handover.target, RunEngine::Hypervisor);
+        assert!(needed(&configuration, Mode::Strict, interactive).unwrap());
+        assert!(needed(&configuration, Mode::Strict, ExecutionPolicy::Exact).unwrap());
+        // On Unicorn only Dynarmic A64 in strict interactive windows takes the
+        // cores; exact and discovery runs never hand over.
         configuration.override_engine(RunEngine::Unicorn).unwrap();
-        assert!(engines(&configuration).is_none());
-        // The loader start enters the operating system at EL1 and stays on HVF.
+        assert!(!needed(&configuration, Mode::Strict, ExecutionPolicy::Exact).unwrap());
+        assert!(!needed(&configuration, Mode::Discovery, interactive).unwrap());
+        // A companion on Unicorn rules windows out, so the A53 cores stay on
+        // Unicorn and keep their EL3 start.
+        // With the default companion, the host decides.
+        let supported = fujimod_emulator_board_graph::supports_parallel_windows(
+            &configuration.reference,
+            crate::cpu_backend(&configuration),
+        )
+        .unwrap();
+        assert_eq!(
+            needed(&configuration, Mode::Strict, interactive).unwrap(),
+            supported
+                && fujimod_emulator_xp5_board::boot::dynarmic_a64_selected(RunEngine::Unicorn)
+        );
+        // A Dynarmic companion allows windows, so a host with Dynarmic A64
+        // hands the cores over.
+        configuration
+            .override_cpu_backend(RunCpuBackend::Dynarmic)
+            .unwrap();
+        if fujimod_emulator_xp5_board::boot::dynarmic_a64_selected(RunEngine::Unicorn) {
+            assert!(needed(&configuration, Mode::Strict, interactive).unwrap());
+        }
+        configuration
+            .override_cpu_backend(RunCpuBackend::Unicorn)
+            .unwrap();
+        assert!(!needed(&configuration, Mode::Strict, interactive).unwrap());
+        // The loader start enters the operating system at EL1 and needs none.
         let mut loader = ResolvedConfiguration::bundled("xh2-533").unwrap();
         loader.override_engine(RunEngine::Hypervisor).unwrap();
         assert_eq!(loader.start, RunStart::Loader);
-        assert!(engines(&loader).is_none());
+        assert!(!needed(&loader, Mode::Strict, interactive).unwrap());
     }
 }

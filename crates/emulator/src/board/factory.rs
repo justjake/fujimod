@@ -688,35 +688,27 @@ pub const fn dynarmic_a64_available() -> bool {
     ))
 }
 
+/// Whether processors of these models, each on its backend, can run in fixed
+/// windows on this host.
+pub fn windows_supported(processors: impl IntoIterator<Item = (Model, RunCpuBackend)>) -> bool {
+    cfg!(all(
+        not(target_os = "emscripten"),
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    )) && processors.into_iter().all(|(model, backend)| match model {
+        Model::ArmV8A => true,
+        Model::CortexA7 | Model::CortexM4 => backend == RunCpuBackend::Dynarmic,
+        _ => false,
+    })
+}
+
 impl Graph {
     /// Whether the declared processors can run in fixed windows on this host.
     pub fn supports_parallel_windows(&self) -> bool {
-        cfg!(all(
-            not(target_os = "emscripten"),
-            any(target_arch = "aarch64", target_arch = "x86_64")
-        )) && self
-            .processors
-            .iter()
-            .all(|processor| match processor.model {
-                Model::ArmV8A => true,
-                Model::CortexA7 => processor.cpu_backend == RunCpuBackend::Dynarmic,
-                Model::CortexM4 => processor.cpu_backend == RunCpuBackend::Dynarmic,
-                _ => false,
-            })
-    }
-
-    /// Whether every A-profile core starts below EL3. The Dynarmic A64
-    /// backend has no EL3, so a board started there keeps Unicorn's A53s.
-    pub fn aprofile_starts_below_el3(&self) -> bool {
-        self.processors
-            .iter()
-            .filter(|processor| processor.model == Model::ArmV8A)
-            .all(|processor| {
-                processor
-                    .registers
-                    .iter()
-                    .all(|&(register, value)| register != Register::Pstate || value >> 2 & 3 != 3)
-            })
+        windows_supported(
+            self.processors
+                .iter()
+                .map(|processor| (processor.model, processor.cpu_backend)),
+        )
     }
 
     fn coherence_domain(&self, options: &Options) -> Result<Option<CoherenceDomain>, String> {
@@ -1246,15 +1238,6 @@ mod peripheral_page_tests {
                 },
             ],
         }
-    }
-    #[test]
-    fn an_el3_start_is_not_below_el3() {
-        let mut graph = graph();
-        assert!(graph.aprofile_starts_below_el3());
-        graph.processors[0].registers = vec![(Register::Pstate, 0x3c5)];
-        assert!(graph.aprofile_starts_below_el3());
-        graph.processors[0].registers = vec![(Register::Pstate, 0x3cd)];
-        assert!(!graph.aprofile_starts_below_el3());
     }
     #[test]
     fn sparse_registers_share_a_native_page() {

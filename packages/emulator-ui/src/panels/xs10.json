@@ -1,0 +1,175 @@
+{
+  "schema": 1,
+  "body": "xs10",
+  "detentSounds": {
+    "mode_dial": "firm",
+    "function_dial": "compact",
+    "front_command_dial": "compact",
+    "rear_command_dial": "compact"
+  },
+  "layout": [
+    {
+      "kind": "grid",
+      "className": "g2",
+      "children": [
+        {
+          "kind": "control",
+          "id": "function_dial",
+          "variant": "ticks",
+          "caption": "Fn DIAL"
+        },
+        {
+          "kind": "control",
+          "id": "mode_dial",
+          "variant": "dial",
+          "caption": "MODE"
+        },
+        {
+          "kind": "control",
+          "id": "shutter_button",
+          "variant": "shutter",
+          "caption": "SHUTTER"
+        },
+        {
+          "kind": "control",
+          "id": "power_switch",
+          "variant": "segment",
+          "operation": "power",
+          "caption": "POWER",
+          "labels": {
+            "ON": "ON",
+            "OFF": "OFF"
+          }
+        },
+        {
+          "kind": "row",
+          "className": "pairrow",
+          "children": [
+            {
+              "kind": "control",
+              "id": "movie_recording_button",
+              "variant": "record"
+            },
+            {
+              "kind": "control",
+              "id": "iso_button",
+              "variant": "key",
+              "face": ["ISO"]
+            }
+          ]
+        },
+        {
+          "kind": "row",
+          "className": "pairrow",
+          "children": [
+            {
+              "kind": "control",
+              "id": "function_button",
+              "variant": "key",
+              "face": ["Fn"]
+            },
+            {
+              "kind": "control",
+              "id": "flash_pop_up_lever",
+              "variant": "key",
+              "icon": "flash"
+            }
+          ]
+        },
+        {
+          "kind": "control",
+          "id": "front_command_dial",
+          "variant": "ticks",
+          "caption": "FRONT DIAL"
+        },
+        {
+          "kind": "control",
+          "id": "rear_command_dial",
+          "variant": "ticks",
+          "caption": "REAR DIAL"
+        }
+      ]
+    },
+    {
+      "kind": "divider"
+    },
+    {
+      "kind": "grid",
+      "className": "back",
+      "children": [
+        {
+          "kind": "column",
+          "className": "c1",
+          "children": [
+            {
+              "kind": "grid",
+              "className": "side-keys",
+              "children": [
+                {
+                  "kind": "control",
+                  "id": "playback_button",
+                  "variant": "key",
+                  "icon": "playback"
+                },
+                {
+                  "kind": "control",
+                  "id": "drive_delete_button",
+                  "variant": "key",
+                  "icon": "delete"
+                },
+                {
+                  "kind": "control",
+                  "id": "ae_lock_button",
+                  "variant": "key",
+                  "face": ["AEL"]
+                },
+                {
+                  "kind": "control",
+                  "id": "af_on_button",
+                  "variant": "key",
+                  "face": ["AFON"]
+                },
+                {
+                  "kind": "control",
+                  "id": "quick_menu_button",
+                  "variant": "key",
+                  "face": ["Q"]
+                },
+                {
+                  "kind": "control",
+                  "id": "display_back_button",
+                  "variant": "key",
+                  "face": ["DISP", "BACK"]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "column",
+          "className": "c2 clusters",
+          "children": [
+            {
+              "kind": "dpad",
+              "id": "focus_stick",
+              "caption": "FOCUS LEVER",
+              "bindings": {
+                "up": "focus_stick.up",
+                "down": "focus_stick.down",
+                "left": "focus_stick.left",
+                "right": "focus_stick.right"
+              }
+            },
+            {
+              "kind": "control",
+              "id": "menu_ok_button",
+              "variant": "key",
+              "face": ["MENU", "OK"]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "combos": []
+}

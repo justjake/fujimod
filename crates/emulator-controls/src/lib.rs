@@ -108,6 +108,9 @@ struct Checks<'a> {
     nodes: &'a Nodes<'a>,
     calibration: Option<&'a dyn Calibration>,
     location: Option<ConfigurationLocation>,
+    /// A loader panel exists before the firmware loads its configuration, so
+    /// calibrated bands contribute no checks until the REC panel replaces it.
+    provisional: bool,
     /// Calibration offsets of every admitted band on each ADC channel.
     channel_tags: BTreeMap<u8, BTreeSet<u32>>,
     /// The located predicate behind each scanner record.
@@ -170,7 +173,10 @@ impl Checks<'_> {
             }
         }
         if !tags.is_empty() && (self.calibration.is_none() || self.location.is_none()) {
-            return Err("Calibrated input has no checked loaded-calibration location".into());
+            if !self.provisional {
+                return Err("Calibrated input has no checked loaded-calibration location".into());
+            }
+            tags.clear();
         }
         for tag in tags {
             let raw = self
@@ -236,7 +242,30 @@ pub fn compile(
     calibration: Option<&dyn Calibration>,
     ticks_per_second: u64,
 ) -> Result<Controls, String> {
+    compile_with(located, definition, calibration, ticks_per_second, false)
+}
+
+/// Compile a loader start's panel before the firmware has loaded the
+/// configuration its ADC bands are checked against. Calibrated bands keep
+/// their scanner checks and omit only the loaded-bound checks; the REC panel
+/// replaces this one once the configuration exists.
+pub fn compile_provisional(
+    located: &Located,
+    definition: &Value,
+    ticks_per_second: u64,
+) -> Result<Controls, String> {
+    compile_with(located, definition, None, ticks_per_second, true)
+}
+
+fn compile_with(
+    located: &Located,
+    definition: &Value,
+    calibration: Option<&dyn Calibration>,
+    ticks_per_second: u64,
+    provisional: bool,
+) -> Result<Controls, String> {
     let nodes = Nodes::new(definition)?;
+    let poll_ticks = (ticks_per_second / 1000).max(1);
     // Rotary steps go to the encoder, never to scanner buttons.
     // Each control's rotary encoder, resolved once.
     let encoders: Vec<Result<Option<contact_driver::Interface>, String>> = located
@@ -304,6 +333,7 @@ pub fn compile(
         nodes: &nodes,
         calibration,
         location: located.calibration,
+        provisional,
         channel_tags,
         sources,
     };
@@ -339,7 +369,7 @@ pub fn compile(
                         position: state.position.clone(),
                         ready: Vec::new(),
                         expected: Vec::new(),
-                        hold_ticks: 0,
+                        hold_ticks: if provisional { poll_ticks } else { 0 },
                     })
                 }
             })
@@ -434,7 +464,6 @@ pub fn compile(
             });
         }
     }
-    let poll_ticks = (ticks_per_second / 1000).max(1);
     Ok(Controls {
         wiring: switch_panel::Spec {
             controls: plan.controls,
@@ -525,11 +554,30 @@ pub fn connect(
     selection: &ResolvedSelection,
     ticks_per_second: u64,
 ) -> Result<Vec<Problem>, String> {
+    connect_with(session, selection, ticks_per_second, true)
+}
+
+/// Install the catalog panel a loader start exposes before its firmware has
+/// loaded the configuration calibrated bands are checked against.
+pub fn connect_provisional(
+    session: &mut Session,
+    selection: &ResolvedSelection,
+    ticks_per_second: u64,
+) -> Result<Vec<Problem>, String> {
+    connect_with(session, selection, ticks_per_second, false)
+}
+
+fn connect_with(
+    session: &mut Session,
+    selection: &ResolvedSelection,
+    ticks_per_second: u64,
+    live: bool,
+) -> Result<Vec<Problem>, String> {
     if session.controls.is_some() {
         return Ok(Vec::new());
     }
     let located = fujimod_catalog_wiring::locate(selection)?;
-    let controls = {
+    let controls = if live {
         let calibration = located
             .calibration
             .map(|location| LiveCalibration::new(session, location))
@@ -542,6 +590,8 @@ pub fn connect(
                 .map(|calibration| calibration as &dyn Calibration),
             ticks_per_second,
         )?
+    } else {
+        compile_provisional(&located, &session.definition, ticks_per_second)?
     };
     session.configure_controls(controls.wiring)?;
     if let Err(error) = session.configure_contact_driver(controls.confirmation) {

@@ -1234,14 +1234,39 @@
               {
                 "base": 4294459392,
                 "size": 32
+              }
+            ],
+            "model": {
+              "kind": "power",
+              "gpio": "serial_gpio"
+            }
+          },
+          {
+            "boot_entries": [
+              "rom",
+              "loader"
+            ],
+            "dependencies": [
+              "serial_gpio",
+              "irq0"
+            ],
+            "name": "lens",
+            "windows": [
+              {
+                "base": 4293927040,
+                "size": 64
+              },
+              {
+                "base": 4293927104,
+                "size": 64
               },
               {
                 "base": 4294205568,
                 "size": 16
               },
               {
-                "base": 4293927040,
-                "size": 64
+                "base": 4294459520,
+                "size": 36
               },
               {
                 "base": 4294542592,
@@ -1249,8 +1274,110 @@
               }
             ],
             "model": {
-              "kind": "power",
-              "gpio": "serial_gpio"
+              "kind": "x-mount-lens",
+              "transport": {
+                "serial_base": 4294459520,
+                "dma_base": 4293926912,
+                "routing_base": 4294542592,
+                "channels": [
+                  2,
+                  3
+                ],
+                "transmit_request": 9,
+                "receive_request": 8,
+                "frame_ticks": 64,
+                "irq_targets": [
+                  [
+                    2,
+                    0,
+                    93
+                  ],
+                  [
+                    3,
+                    0,
+                    94
+                  ]
+                ],
+                "uart": {
+                  "base": 4294205568,
+                  "transmit_request": 18,
+                  "byte_ticks": 4
+                }
+              },
+              "pins": {
+                "supplies": [
+                  {
+                    "pin": {
+                      "pin": 14,
+                      "port": 2
+                    },
+                    "mux": 0
+                  },
+                  {
+                    "pin": {
+                      "pin": 15,
+                      "port": 2
+                    },
+                    "mux": 0
+                  }
+                ],
+                "reset": {
+                  "pin": {
+                    "pin": 12,
+                    "port": 2
+                  },
+                  "mux": 0
+                },
+                "ready": {
+                  "pin": {
+                    "pin": 7,
+                    "port": 0
+                  },
+                  "mux": 1
+                },
+                "ready_line": 15,
+                "clock": {
+                  "pin": {
+                    "pin": 8,
+                    "port": 13
+                  },
+                  "mux": 1
+                },
+                "transmit": {
+                  "pin": {
+                    "pin": 2,
+                    "port": 13
+                  },
+                  "mux": 1
+                },
+                "receive": {
+                  "pin": {
+                    "pin": 5,
+                    "port": 13
+                  },
+                  "mux": 1
+                },
+                "contacts": [
+                  {
+                    "pin": {
+                      "pin": 8,
+                      "port": 13
+                    },
+                    "high": true
+                  },
+                  {
+                    "pin": {
+                      "pin": 5,
+                      "port": 13
+                    },
+                    "high": true
+                  }
+                ]
+              },
+              "gpio": "serial_gpio",
+              "controllers": [
+                "irq0"
+              ]
             }
           },
           {
@@ -1822,6 +1949,37 @@
                 "line": 74
               },
               "stream": "capture_29_stream"
+            }
+          },
+          {
+            "boot_entries": [
+              "rom",
+              "loader"
+            ],
+            "dependencies": [
+              "irq0",
+              "irq1"
+            ],
+            "name": "avc_codec",
+            "windows": [
+              {
+                "base": 4294312960,
+                "size": 256
+              },
+              {
+                "base": 4294314752,
+                "size": 1280
+              }
+            ],
+            "model": {
+              "kind": "avc-codec",
+              "options": {
+                "backend": "software"
+              },
+              "irq": {
+                "core": 0,
+                "line": 75
+              }
             }
           },
           {
@@ -2920,6 +3078,7 @@
           "stillisp",
           "imagescaler",
           "imagewarp",
+          "avccodec",
           "jpegencoder",
           "rawreadback",
           "jpegdecoder",
@@ -2959,6 +3118,7 @@
           "stillisp",
           "imagescaler",
           "imagewarp",
+          "avccodec",
           "jpegencoder",
           "rawreadback",
           "jpegdecoder",
@@ -3140,6 +3300,11 @@
           {
             "kind": "ImageWarpControl",
             "name": "imagewarp",
+            "refs": {}
+          },
+          {
+            "kind": "AvcCodecControl",
+            "name": "avccodec",
             "refs": {}
           },
           {
@@ -3561,6 +3726,15 @@
     {
       "id": "usb",
       "kind": "usb"
+    },
+    {
+      "id": "lens-aperture-ring",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "lens_aperture_ring"
+        }
+      ]
     },
     {
       "id": "controls-adc-5",

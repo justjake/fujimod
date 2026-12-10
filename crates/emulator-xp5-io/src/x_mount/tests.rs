@@ -125,6 +125,33 @@ fn no_lens_leaves_the_pads_alone() {
     assert!(build_lens(&options(), "zoom9000", 1_000_000_000).is_err());
 }
 
+#[test]
+fn the_connector_exposes_the_mounted_lens_aperture_ring() {
+    let mut device = connector(Pins::shared(), "xf23");
+    assert_eq!(
+        device
+            .lens_aperture_ring()
+            .unwrap()
+            .aperture_ring()
+            .unwrap(),
+        0
+    );
+    device
+        .lens_aperture_ring_mut()
+        .unwrap()
+        .set_aperture_ring(56)
+        .unwrap();
+    assert_eq!(device.lens().unwrap().aperture_ring(), 7);
+    assert_eq!(
+        device
+            .lens_aperture_ring()
+            .unwrap()
+            .aperture_ring()
+            .unwrap(),
+        7
+    );
+}
+
 /// Exchange bytes through the PL022 registers: CR0 8-bit mode 3, prescaler 2.
 fn spi(device: &mut Connector, host: &mut RecordingHost, now: &mut u64, bytes: &[u8]) -> Vec<u8> {
     let mut out = vec![];
@@ -149,7 +176,7 @@ fn spi(device: &mut Connector, host: &mut RecordingHost, now: &mut u64, bytes: &
 
 #[test]
 fn the_serial_controller_carries_lens_frames_and_checkpoints() {
-    use fujimod_emulator_parts_lens::x_mount_model::family;
+    use fujimod_emulator_parts_lens::x_mount::family;
     let pins = Pins::shared();
     let mut device = connector(pins.clone(), "xf18-55");
     let mut host = RecordingHost::default();
@@ -169,7 +196,7 @@ fn the_serial_controller_carries_lens_frames_and_checkpoints() {
     }
     // Feedback request, acknowledgment, then an idle header collects the reply.
     let encode = |payload: u16, fam: u16, ack: bool| {
-        // Same framing as x_mount_link::Packet (5-bit additive check).
+        // Same framing as the X-mount packet check (5-bit additive check).
         let mut word = ((payload as u32) << 16) | ((fam as u32) << 6) | (u32::from(ack) << 15);
         let check = ([27, 22, 17, 12, 7]
             .iter()
@@ -202,4 +229,45 @@ fn the_serial_controller_carries_lens_frames_and_checkpoints() {
     // A run with another lens refuses the checkpoint.
     let other = connector(Pins::shared(), "prime");
     assert!(other.validate_checkpoint(&saved).is_err());
+}
+
+#[test]
+fn a_catalog_lens_description_reaches_the_mounted_lens() {
+    use fujimod_emulator_parts_lens::x_mount::Description;
+    let mut options = options();
+    options.description = Some(Description::preset("xf16-80").unwrap());
+    let lens = build_lens(&options, "xf16-80", 1_000_000_000)
+        .unwrap()
+        .unwrap();
+    assert_eq!(lens.name(), "XF16-80mmF4 R OIS WR");
+    lens.set_aperture_ring(40).unwrap();
+    assert_eq!(lens.aperture_ring(), 1);
+}
+
+#[test]
+fn the_manifest_description_table_deserializes() {
+    use fujimod_emulator_parts_lens::x_mount::Description;
+    let mut table: toml::Table = toml::from_str(
+        r#"
+        detect = { port = 0, pin = 11 }
+        sense = [{ port = 10, pin = 0 }, { port = 10, pin = 1 }, { port = 10, pin = 2 }]
+        sense_unpowered = [true, false, true]
+        supplies = [{ port = 15, pin = 9 }, { port = 15, pin = 10 }]
+        ready = { port = 14, pin = 1 }
+        ready_low_line = 131
+        ready_high_line = 115
+        startup_us = 2000
+        busy_us = 20000
+        "#,
+    )
+    .unwrap();
+    table.insert(
+        "description".into(),
+        toml::Value::try_from(Description::preset("xf16-80").unwrap()).unwrap(),
+    );
+    let options: Options = toml::Value::Table(table).try_into().unwrap();
+    let lens = build_lens(&options, "xf16-80", 1_000_000_000)
+        .unwrap()
+        .unwrap();
+    assert_eq!(lens.name(), "XF16-80mmF4 R OIS WR");
 }
