@@ -1883,7 +1883,7 @@ impl Board {
         if self.cpu(core)?.model() != fujimod_emulator_cpu::Model::CortexM4 {
             return Err("M-profile controller requires a Cortex-M4 execution model".into());
         }
-        if self.state.borrow().instructions.iter().any(|n| *n != 0) {
+        if !self.epoch_is_unexecuted() {
             return Err("cannot install a processor controller after execution".into());
         }
         if self.state.borrow().mprofile[core].is_some() {
@@ -1922,7 +1922,7 @@ impl Board {
             return Err("A-profile controller requires an AArch64 processor".into());
         }
         let mut state = self.state.borrow_mut();
-        if state.instructions.iter().any(|n| *n != 0) || state.aprofile[core].is_some() {
+        if state.instructions != state.epoch_instructions || state.aprofile[core].is_some() {
             return Err("A-profile controller must be installed once before execution".into());
         }
         if state.interrupts.as_ref().is_none_or(|g| core >= g.cores) {
