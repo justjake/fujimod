@@ -3753,8 +3753,7 @@
       "event": 38,
       "debug_key": "ISO",
       "target": {
-        "kind": "control",
-        "control_id": "drive_button"
+        "kind": "unclaimed"
       },
       "scanner": {
         "index": 11,
@@ -4049,7 +4048,7 @@
       "debug_key": "DELETE",
       "target": {
         "kind": "control",
-        "control_id": "fn2_button"
+        "control_id": "drive_button"
       },
       "scanner": {
         "index": 20,
