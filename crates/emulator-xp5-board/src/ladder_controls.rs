@@ -324,24 +324,25 @@ when 0.14 went low and released when it went high."
             .collect(),
         basis: XM5_FILM.into(),
     });
-    // The command dials are the encoder scanner's (FUN_0151a064, three records at 0x1e25f88,
-    // count 0x1af5840): record 0 samples a Gray pair on GPIO pin words 9 and 10 (port 0, pins 9
-    // and 10, sampler mode 0 of FUN_0151ac30) for physical 0x4f and 0x50 (events 71 and 70,
-    // beside CMD2_PUSH at 69): the front dial, wired as the X-T5's front dial. Record 1 reads
-    // ADC 13 in sixteen bands (100..351 up to 3686..4095, FUN_0151aec0) for physical 0x66 and
-    // 0x67 (events 38 and 39), the layout of the X-S20's ADC wheels: the rear dial.
+    // The command dials are the encoder scanner's (FUN_0151a064, three 0x28-byte entries at
+    // 0x1e25f88, count 0x1af5840): two sample a Gray pair on GPIO pin words 9 and 10 (port 0,
+    // pins 9 and 10, sampler mode 0 of FUN_0151ac30) for physical 0x4f and 0x50 (events 71 and
+    // 70, beside CMD2_PUSH at 69): the front dial. The third reads ADC 13 in sixteen bands
+    // (100..351 up to 3686..4095, FUN_0151aec0) for physical 0x66 and 0x67 (events 38 and 39),
+    // the layout of the X-S20's ADC wheels: the rear dial.
     options.front_dial = Some(ladders::QuadratureDial {
         outputs: ladders::QuadratureOutputs::Gpio {
             pins: [Pin { port: 0, pin: 9 }, Pin { port: 0, pin: 10 }],
         },
         rest_phase: 3,
-        edge_period_ms: 2,
-        edges_per_step: 1,
-        basis:
-            "X-M5 1.30 encoder record 0 (0x1e25f88, descriptor 0x1e25d30, sampler mode 0): phase \
-= level(0.9) << 1 | level(0.10) from pin words 9 and 10 at 0x1e25db8, reporting physical 0x4f and \
-0x50 (events 71 and 70)."
-                .into(),
+        edge_period_ms: 50,
+        edges_per_step: 4,
+        basis: "X-M5 1.30 encoder entries 0x1e25f88 and 0x1e25fb0 (descriptor 0x1e25d30, sampler mode \
+0): phase = level(0.9) << 1 | level(0.10) from pin words 9 and 10 at 0x1e25db8, scanned every 1.5 ms. \
+The descriptor's callback 0x151b2d8 steps a state machine (handlers at 0x1e25f60) that reports \
+through 0x15195d0 on reaching phase 0: on a strict boot, 3, 2, 0, 1, 3 at 50 ms per edge gave \
+physical 0x4f and 3, 1, 0, 2, 3 gave 0x50, once each, so a detent is one Gray cycle back to rest."
+            .into(),
     });
     options.rear_dial = Some(ladders::CommandDial::Quadrature(ladders::QuadratureDial {
         outputs: ladders::QuadratureOutputs::Wheel {
