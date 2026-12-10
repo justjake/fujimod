@@ -313,6 +313,43 @@ pub fn compile(
         });
         controls.push(control);
     }
+    for dial in &options.coded_dials {
+        let (id, label) = names
+            .positions
+            .get(&dial.name)
+            .ok_or_else(|| format!("dial {} has no catalog control", dial.name))?;
+        let initial = dial
+            .position_at(idle.adc)
+            .ok_or_else(|| format!("{id} reads no position on ADC channels {:?}", dial.channels))?;
+        controls.push(Control {
+            id: id.clone(),
+            label: label.clone(),
+            kind: "dial".into(),
+            positions: dial.positions.iter().map(|p| p.label.clone()).collect(),
+            initial: initial.label.clone(),
+            unavailable: None,
+        });
+        circuits.push(Circuit {
+            controls: vec![id.clone()],
+            cases: dial
+                .positions
+                .iter()
+                .map(|p| Case {
+                    positions: vec![p.label.clone()],
+                    signals: dial
+                        .channels
+                        .iter()
+                        .zip(&p.levels)
+                        .map(|(&channel, &high)| Signal::Analog {
+                            node: nodes.adc.clone(),
+                            channel: usize::from(channel),
+                            value: if high { dial.high } else { dial.low },
+                        })
+                        .collect(),
+                })
+                .collect(),
+        });
+    }
     for switch in &options.switches {
         let (id, label) = names
             .positions
