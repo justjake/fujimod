@@ -11,7 +11,7 @@
     "sha256": "2232face09762324bfc9bd7506efc72f0573e9f61e94da2137f594538df90823"
   },
   "input_readers": {
-    "calibration": null,
+    "calibration": 19518840,
     "scanner": {
       "stable_offset": 25,
       "stable_width": 1,
@@ -1828,14 +1828,37 @@
           "upper": 1
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-3",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14178,
+            "upper": 14176
+          },
+          {
+            "kind": "configuration_u16",
+            "lower": 14170,
+            "upper": 14168
+          },
+          {
+            "kind": "configuration_u16",
+            "lower": 14162,
+            "upper": 14160
+          }
+        ],
+        "callback": 19123080,
+        "expected_result": 1
+      }
     },
     {
       "id": "row-21",
       "event": 1,
       "debug_key": "EXE_M",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "menu_ok_button"
       },
       "scanner": {
         "index": 21,
@@ -1847,7 +1870,29 @@
           "upper": 1
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-3",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14174,
+            "upper": 14172
+          },
+          {
+            "kind": "configuration_u16",
+            "lower": 14170,
+            "upper": 14168
+          },
+          {
+            "kind": "configuration_u16",
+            "lower": 14158,
+            "upper": 14156
+          }
+        ],
+        "callback": 19122932,
+        "expected_result": 1
+      }
     },
     {
       "id": "row-22",
@@ -1866,14 +1911,37 @@
           "upper": 1
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-3",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14166,
+            "upper": 14164
+          },
+          {
+            "kind": "configuration_u16",
+            "lower": 14162,
+            "upper": 14160
+          },
+          {
+            "kind": "configuration_u16",
+            "lower": 14158,
+            "upper": 14156
+          }
+        ],
+        "callback": 19122784,
+        "expected_result": 1
+      }
     },
     {
       "id": "row-23",
       "event": 9,
       "debug_key": "DISP_B",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "disp_back_button"
       },
       "scanner": {
         "index": 23,
@@ -1885,14 +1953,22 @@
           "upper": 0
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "controls-gpio-9-5",
+        "expected_level": false,
+        "scanner": {
+          "kind": "direct"
+        }
+      }
     },
     {
       "id": "row-24",
       "event": 10,
       "debug_key": "K_PLAY",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "playback_button"
       },
       "scanner": {
         "index": 24,
@@ -1904,7 +1980,14 @@
           "upper": 0
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "controls-gpio-9-6",
+        "expected_level": false,
+        "scanner": {
+          "kind": "direct"
+        }
+      }
     },
     {
       "id": "row-25",
