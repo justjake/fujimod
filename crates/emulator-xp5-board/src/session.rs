@@ -124,6 +124,20 @@ impl PanelInputs {
                 })
                 .ok_or_else(|| format!("{} has no position {position}", found.name))?;
             (found.name.clone(), label.label.clone())
+        } else if let Some(found) = self.options.coded_dials.iter().find(|d| {
+            d.name.eq_ignore_ascii_case(wanted)
+                || d.aliases.iter().any(|a| a.eq_ignore_ascii_case(wanted))
+        }) {
+            let label = found
+                .positions
+                .iter()
+                .find(|p| {
+                    std::iter::once(&p.label)
+                        .chain(&p.aliases)
+                        .any(|l| l.eq_ignore_ascii_case(position.trim()))
+                })
+                .ok_or_else(|| format!("{} has no position {position}", found.name))?;
+            (found.name.clone(), label.label.clone())
         } else if let Some(found) = self
             .options
             .switches
