@@ -39,6 +39,9 @@ retargets pull requests stacked on one to `main`. An admin cannot approve their
 own pull request, so PR CI's **Merge** job lands an admin's pull request with
 auto-merge on once its tested commit passes, using the `PR_CI_MERGE_TOKEN`
 secret of the `pr-ci-merge` environment, which only `main` may deploy to.
+A trusted author's pull request with auto-merge on lands the same way unless
+it changes `.github/`. The repository variable `PR_CI_TRUSTED_AUTHORS` lists
+trusted authors' GitHub logins, separated by spaces or commas.
 Admins may bypass both rules when merging by hand.
 
 Three workflows keep a pull request's code away from write access:
