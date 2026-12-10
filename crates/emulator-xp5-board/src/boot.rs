@@ -1268,8 +1268,19 @@ fn serial_endpoints(
             row.insert("kind".into(), toml::Value::String(kind.into()));
         };
         match interface {
-            PeripheralPart::PowerController { .. } => {
+            PeripheralPart::PowerController { wake_alarm, .. } => {
                 kind(&mut row, "power-controller");
+                if let Some(alarm) = wake_alarm {
+                    let mut table = toml::Table::new();
+                    table.insert("low".into(), integer(i64::from(alarm.seconds_low)));
+                    table.insert("high".into(), integer(i64::from(alarm.seconds_high)));
+                    table.insert("enable".into(), integer(i64::from(alarm.enable)));
+                    table.insert(
+                        "enable_value".into(),
+                        integer(i64::from(alarm.enable_value)),
+                    );
+                    row.insert("wake_alarm".into(), toml::Value::Table(table));
+                }
                 let Some(Input::Clock {
                     seconds,
                     valid,

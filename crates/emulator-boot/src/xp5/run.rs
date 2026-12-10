@@ -479,6 +479,7 @@ impl RunHost {
             firmware,
             state,
             inputs,
+            latest_inputs: _,
             outputs,
             card_write_back,
         } = facts;

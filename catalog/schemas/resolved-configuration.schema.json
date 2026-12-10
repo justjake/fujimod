@@ -24558,6 +24558,17 @@
                 }
               ],
               "description": "Transport the controller speaks, when located."
+            },
+            "wake_alarm": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PowerWakeAlarm"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Wake alarm that restores the supply, when located."
             }
           },
           "required": [
@@ -25748,6 +25759,52 @@
         "result_register",
         "accept_mask",
         "accept_value"
+      ],
+      "type": "object"
+    },
+    "PowerWakeAlarm": {
+      "additionalProperties": false,
+      "description": "The wake alarm of a power controller: writing `enable_value` to `enable`\narms a wake after the number of seconds held in the `seconds_low` and\n`seconds_high` registers, and any other value to `enable` disarms it.",
+      "properties": {
+        "enable": {
+          "description": "Register whose write arms or disarms the alarm.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "enable_value": {
+          "description": "Value written to `enable` that arms the alarm.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "evidence": {
+          "$ref": "#/$defs/Evidence",
+          "description": "How the alarm was established."
+        },
+        "seconds_high": {
+          "description": "Register holding the high word of the delay in seconds.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "seconds_low": {
+          "description": "Register holding the low word of the delay in seconds.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "seconds_low",
+        "seconds_high",
+        "enable",
+        "enable_value",
+        "evidence"
       ],
       "type": "object"
     },

@@ -747,6 +747,9 @@ pub enum PeripheralPart {
         /// USB port detection this controller answers, when located.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         port_detection: Option<PowerPortDetection>,
+        /// Wake alarm that restores the supply, when located.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        wake_alarm: Option<PowerWakeAlarm>,
     },
     /// Serial calibration-register protocol.
     SerialCalibrationRegisters,
@@ -980,6 +983,31 @@ pub enum PowerControllerTransport {
         /// Sum the four request bytes reach modulo 256.
         request_sum: u8,
     },
+}
+
+/// The wake alarm of a power controller: writing `enable_value` to `enable`
+/// arms a wake after the number of seconds held in the `seconds_low` and
+/// `seconds_high` registers, and any other value to `enable` disarms it.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(deny_unknown_fields))]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct PowerWakeAlarm {
+    /// Register holding the low word of the delay in seconds.
+    pub seconds_low: u8,
+    /// Register holding the high word of the delay in seconds.
+    pub seconds_high: u8,
+    /// Register whose write arms or disarms the alarm.
+    pub enable: u8,
+    /// Value written to `enable` that arms the alarm.
+    pub enable_value: u16,
+    /// How the alarm was established.
+    pub evidence: Evidence,
 }
 
 /// USB port detection a power controller answers.

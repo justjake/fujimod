@@ -934,6 +934,16 @@ pub struct Camera {
 }
 
 impl Camera {
+    /// Take the handle that publishes the inputs of each board a power cycle
+    /// rebuilds, when this camera power cycles.
+    #[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
+    pub fn take_xp5_latest_inputs(
+        &mut self,
+    ) -> Option<fujimod_emulator_xp5_board::power_cycle::LatestInputs> {
+        self.xp5
+            .as_mut()
+            .and_then(|facts| facts.latest_inputs.take())
+    }
     /// Take the XP5 physical input handle when transferring a camera to a binding.
     #[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
     pub fn take_xp5_inputs(

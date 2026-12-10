@@ -46,7 +46,7 @@
       "parts": [
         {
           "kind": "clock",
-          "part_id": "power-controller",
+          "part_id": "xs20-power-controller",
           "seconds": 845151906,
           "valid": true
         },
@@ -107,7 +107,7 @@
     ],
     "serial_attachments": [
       {
-        "part_id": "power-controller",
+        "part_id": "xs20-power-controller",
         "controller_id": "spi8",
         "connection_id": "power-controller-bus",
         "select_connection_id": "power-controller-select"
@@ -628,7 +628,7 @@
     }
   ],
   "parts": [
-    "power-controller",
+    "xs20-power-controller",
     "xs20-serial-nor",
     "bis-configuration",
     "xs20-image-sensor",
@@ -642,7 +642,7 @@
   "wiring": [
     {
       "source_id": "spi8",
-      "target_id": "power-controller",
+      "target_id": "xs20-power-controller",
       "signal": "serial_data"
     },
     {
