@@ -201,8 +201,9 @@ fn xt3_lens_startup_interrupt_and_aperture_ring_are_visible_over_spi() {
 
 #[test]
 fn a_body_without_a_lens_mount_has_no_lens_control_or_spi0_peer() {
-    let input = input("xe4-201-handoff");
-    assert!(input.get("xp4_lens_link").is_none());
+    // The X-E4 declares its X-mount; the same body without that declaration is the lens-free case.
+    let mut input = input("xe4-201-handoff");
+    assert!(input.as_object_mut().unwrap().remove("xp4_lens_link").is_some());
     let (camera, controls) = board(input);
     assert!(controls.set_lens_aperture_ring(1).is_err());
     camera.write(0x1000, &0xe590_1000u32.to_le_bytes()).unwrap();
