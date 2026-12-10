@@ -184,7 +184,7 @@ is named after the stock menus.
 ## Components
 
 A screen declares what is on it in these terms; the theme draws them
-([fusion.md](fusion.md) has the first drawing of each).
+(see the [shared design kit](fusion.md#shared-drawings)).
 
 - **Menu**: a titled list. Group items under section headers; collapse what
   most owners skip.
