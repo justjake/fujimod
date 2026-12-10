@@ -55,6 +55,18 @@ pub struct Node {
     pub dependencies: Vec<String>,
     pub model: Model,
 }
+/// Clock-gate bits a block needs before its registers answer: the `clock`
+/// node's latch word at byte `offset` must hold every bit of `mask`. Other
+/// accesses are refused as unclocked, and stop the run when `stall` is set.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LatchClockGate {
+    pub clock: String,
+    pub offset: u32,
+    pub mask: u32,
+    pub block: String,
+    pub stall: bool,
+}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Adapter {
@@ -388,6 +400,8 @@ pub enum Model {
     #[serde(rename = "register-stub")]
     RegisterStub {
         options: fujimod_emulator_devices::exr::register_stub::Options,
+        #[serde(default)]
+        clock_gate: Option<LatchClockGate>,
     },
     ExrAdc {
         options: fujimod_emulator_devices::exr::adc::Options,
@@ -660,9 +674,25 @@ impl Model {
 }
 
 impl Model {
+    /// The block name and stall policy of a node whose MMIO windows the board
+    /// gates on a declared clock.
+    pub fn mmio_clock_gate(&self) -> Option<(String, bool)> {
+        match self {
+            Self::RegisterStub {
+                clock_gate: Some(gate),
+                ..
+            } => Some((gate.block.clone(), gate.stall)),
+            _ => None,
+        }
+    }
+
     pub fn node_references(&self) -> Vec<&str> {
         let mut refs = vec![];
         match self {
+            Self::RegisterStub {
+                clock_gate: Some(gate),
+                ..
+            } => refs.push(gate.clock.as_str()),
             Self::Power { gpio, .. }
             | Self::ContactActuator { gpio, .. }
             | Self::ContactCam { gpio, .. } => refs.push(gpio.as_str()),
