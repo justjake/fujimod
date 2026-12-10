@@ -2879,6 +2879,9 @@ pub struct OpenOptions {
     /// M4 still follows `companion_backend`). A board that hands its state to
     /// another engine or CPU backend needs the receiving board's device graph.
     pub windows_as: Option<RunEngine>,
+    /// Open the board as a later epoch of a power-cycled timeline: virtual time
+    /// starts at the first value, instruction counters continue from the second.
+    pub epoch: Option<(u64, Vec<u64>)>,
 }
 
 fn validate_images(graph: &factory::Graph, images: &[MemoryImage]) -> Result<(), String> {
@@ -3029,6 +3032,9 @@ pub fn open(
             );
         }
     }
+    if let Some((tick, counts)) = options.epoch {
+        factory_options = factory_options.with_epoch(tick, counts);
+    }
     validate_images(&options.processors, &options.images)?;
     options.processors.validate()?;
     let assembly = assemble_devices_with_domains(
@@ -3135,6 +3141,7 @@ mod domain_selection_tests {
             storage: None,
             displays: Default::default(),
             pwm: Default::default(),
+            power: None,
         }
     }
 

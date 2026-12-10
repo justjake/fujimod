@@ -3,14 +3,8 @@
 //! The owner delivers register writes and hold levels at virtual ticks. A
 //! pending wake tells the board owner to reconstruct the powered system while
 //! retaining its external media and the controller's persistent state.
+use crate::power_supply::{PowerSupply, Supply};
 use serde::{Deserialize, Serialize};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Supply {
-    On,
-    Off,
-    Wake,
-}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -136,6 +130,21 @@ impl WakeAlarm {
         }
         self.supply = Supply::On;
         Ok(())
+    }
+}
+
+impl PowerSupply for WakeAlarm {
+    fn supply(&self) -> Supply {
+        self.supply
+    }
+    fn next_deadline(&self) -> Option<u64> {
+        WakeAlarm::next_deadline(self)
+    }
+    fn advance(&mut self, at: u64) -> Result<(), String> {
+        WakeAlarm::advance(self, at)
+    }
+    fn retained(&self) -> Option<Vec<u8>> {
+        self.packet.map(|packet| packet.to_vec())
     }
 }
 

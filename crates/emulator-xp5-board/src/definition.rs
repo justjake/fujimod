@@ -237,6 +237,7 @@ impl Definition {
                 .map(Display::config)
                 .collect::<Result<_, _>>()?,
             pwm: Default::default(),
+            power: None,
         };
         let (mut session, inputs) = boot::open(boot::OpenOptions {
             definition,
@@ -252,6 +253,7 @@ impl Definition {
             images: vec![],
             scene: None,
             windows_as: None,
+            epoch: None,
         })?;
         if let Some(panel) = controls {
             session.install_panel(panel)?;

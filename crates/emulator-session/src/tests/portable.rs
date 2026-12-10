@@ -302,7 +302,7 @@ fn serialized_checkpoint_resumes_a_fresh_session_and_checks_image_and_graph_iden
 
 #[test]
 fn power_cycle_retains_card_and_packet_and_runs_no_instructions_while_off() {
-    use crate::power_cycle::{ColdBoot, PowerCycle};
+    use crate::power_cycle::{ColdBoot, ColdEpoch, PowerCycle};
     use fujimod_emulator_devices::exr2::{clock, wake_alarm::WakeAlarm};
     struct Builder;
     impl ColdBoot for Builder {
@@ -310,14 +310,20 @@ fn power_cycle_retains_card_and_packet_and_runs_no_instructions_while_off() {
             &mut self,
             tick: u64,
             counts: Vec<u64>,
-            packet: [u8; 16],
-        ) -> Result<Session, String> {
+            retained: Vec<u8>,
+        ) -> Result<ColdEpoch, String> {
             let power = Arc::new(Mutex::new(WakeAlarm::new(
                 1_000_000,
                 clock::POWER_HOLD_RELEASE_LIMIT_TICKS,
             )?));
-            power.lock().unwrap().initialize_packet(packet)?;
-            Ok(card_session_with_power(Some((tick, counts)), Some(power)))
+            power
+                .lock()
+                .unwrap()
+                .initialize_packet(retained.try_into().map_err(|_| "packet length")?)?;
+            Ok(ColdEpoch {
+                session: card_session_with_power(Some((tick, counts)), Some(power.clone())),
+                supply: power,
+            })
         }
     }
     let power = Arc::new(Mutex::new(
@@ -330,12 +336,12 @@ fn power_cycle_retains_card_and_packet_and_runs_no_instructions_while_off() {
         p.write(0, 0x6a, 0).unwrap();
         p.write(0, 0x68, 1).unwrap();
     }
-    let mut session = card_session_with_power(None, Some(power));
+    let mut session = card_session_with_power(None, Some(power.clone()));
     session.logic_input("usb_cable", true).unwrap();
     session
         .configure_power_cycle(
             PowerCycle::new(
-                "clocks".into(),
+                power.clone(),
                 crate::durable::Spec {
                     cards: vec!["sd".into()],
                     nands: vec![],

@@ -46,6 +46,9 @@ pub struct Resources {
     pub displays: BTreeMap<u64, display::Config>,
     /// Extended-timer PWM words, read by the IBIS stage model behind input capture.
     pub pwm: fujimod_emulator_xp5_io::timer::PwmOutputs,
+    /// The supply rail the power latch releases and the power controller's
+    /// wake alarm restores. Without one, releasing the latch fails the run.
+    pub power: Option<fujimod_emulator_devices::xp5::power_rail::PowerRail>,
 }
 fn register_with_resources(
     bus: &mut DeviceGraph,
@@ -815,6 +818,9 @@ fn register_with_resources(
                     serde_json::from_value(serde_json::to_value(latch).map_err(|e| e.to_string())?)
                         .map_err(|e| format!("GPIO power latch: {e}"))?,
                 )?;
+                if let Some(rail) = &resources.power {
+                    gpio = gpio.with_power_rail(rail.clone());
+                }
             }
             bus.register(window.base, window.size, Box::new(gpio))?;
         }
@@ -827,6 +833,7 @@ fn register_with_resources(
                     resources.pins.clone(),
                     &window.options,
                     resources.counting_dial,
+                    resources.power.as_ref(),
                 )?),
             )?;
         }
