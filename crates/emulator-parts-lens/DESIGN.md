@@ -37,6 +37,10 @@ XP5 PL022.
   mounted lens turns it into its stop. A stop the lens does not have refuses.
 - The ring is reachable from whichever session node hosts the lens.
 
+## Planned ring controls
+
+The focus ring joins the same path later. The zoom ring is out of scope.
+
 ## The description
 
 A lens is a part in `catalog/parts/<id>/`: `part.json` holds the lens
@@ -98,8 +102,27 @@ A body's catalog can name its default lens part. For an EXR II body, the
 camera description's `lens` field accepts a path to a lens part directory or
 to its description file, relative to the camera description.
 
+Python's `Board.open_camera(..., lens=...)` uses the same lens path.
+
+## Planned lens selection and changes
+
+- Python: `Board.open_camera(..., lens=...)` takes a lens part name, a path
+  to a lens folder, or `None` for an empty mount; omitted, the body's default.
+
+- CLI: `--lens NAME`, `--lens PATH` or `--lens none`; omitted, the default.
+  `fujimod-emulator lenses` lists the catalog's lenses.
+- While running: `board.detach_lens()` drops the detect contacts and lens
+  power; `board.attach_lens(NAME_OR_PATH)` mounts a lens, which the firmware
+  then identifies. Both take effect at the next quantum.
+- `board.lens_state()` reports the mounted lens, ring stop, focus position and
+  aperture.
+
 ## Controls
 
 FujiMod connects the physical-controls panel at the loader and again at REC
 when the firmware's control configuration is available. The mounted lens's
 capability supplies the aperture ring positions.
+
+### Planned control updates
+
+Attaching another lens updates its stops.

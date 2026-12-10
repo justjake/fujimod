@@ -1,5 +1,13 @@
 # Pipelined USB over shares (protocol 5)
 
+Agreed design, 2026-10-19.
+
+## Problem
+
+A shared camera sits behind a network hop (WebRTC data channel or relay
+WebSocket) of tens of milliseconds. Pipelining allows the controller to keep
+sending transfers while replies arrive.
+
 ## Model: the Postgres extended-query pipeline
 
 The controller streams operations without waiting. The exporter runs them on
@@ -77,3 +85,5 @@ full. A canceled call fences the connection.
 
 FujiMod command sequences can stream reads, writes and guarded comparisons.
 The USB owner applies the guards before advancing to dependent commands.
+`read_memory_many` and `write_memory_many` submit their commands as batches.
+Range reads and writes stream them with one sync per 1024 commands.
