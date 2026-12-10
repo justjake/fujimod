@@ -249,12 +249,23 @@ tag byte 0x3804 (2) samples. Labels follow the rows' UI events 20540 + k for the
 /// source, not an ADC channel or a callback); its mode dial is twelve bands on ADC 7 and
 /// its film simulation dial a four-channel code on ADC 5, 6, 8 and 9.
 fn xm5_extension(options: &mut ladders::Options, initial_mode: u16) -> Result<(), String> {
-    options.gpio_keys = vec![ladders::GpioKey {
-        key: Key::Quick,
-        pin: Pin { port: 0, pin: 13 },
-        active_high: false,
-        basis: XM5_GPIO.into(),
-    }];
+    options.gpio_keys = vec![
+        ladders::GpioKey {
+            key: Key::Quick,
+            pin: Pin { port: 0, pin: 13 },
+            active_high: false,
+            basis: XM5_GPIO.into(),
+        },
+        ladders::GpioKey {
+            key: Key::FrontPush,
+            pin: Pin { port: 0, pin: 14 },
+            active_high: false,
+            basis: "X-M5 1.30 scanner row 46 (physical 0x51, CMD2_PUSH, callback 0x1517354) reads \
+GPIO pin word 0x0e (0.14) while encoder record 2 is idle; a strict boot delivered physical 81 pressed \
+when 0.14 went low and released when it went high."
+                .into(),
+        },
+    ];
     let mut mode = positions(&[
         ("AUTO", &[], 100, 460, false),
         ("P", &[], 461, 767, false),
@@ -2007,7 +2018,10 @@ mod tests {
             .iter()
             .map(|gpio| (gpio.key, gpio.pin.port, gpio.pin.pin, gpio.active_high))
             .collect();
-        assert_eq!(pins, [(Key::Quick, 0, 13, false)]);
+        assert_eq!(
+            pins,
+            [(Key::Quick, 0, 13, false), (Key::FrontPush, 0, 14, false)]
+        );
         // The film simulation dial: a four-channel code on ADC 5, 6, 8 and 9,
         // twelve distinct codes in their order around the dial; the run's
         // power-on samples (all low) read PROVIA/STANDARD.
