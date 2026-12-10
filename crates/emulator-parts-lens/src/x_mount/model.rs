@@ -339,6 +339,7 @@ struct State {
 struct Unit {
     spec: Spec,
     timing: Timing,
+    aperture_state: ApertureStateLayout,
     ticks_per_second: u64,
     discovery: bool,
     state: State,
@@ -349,6 +350,7 @@ impl Unit {
     fn new(
         spec: Spec,
         timing: Timing,
+        aperture_state: ApertureStateLayout,
         ticks_per_second: u64,
         discovery: bool,
     ) -> Result<Self, String> {
@@ -367,6 +369,7 @@ impl Unit {
         Ok(Self {
             spec,
             timing,
+            aperture_state,
             ticks_per_second,
             discovery,
             state,
@@ -568,9 +571,11 @@ impl Unit {
                 position as u16
             }
             APERTURE_STATE => {
-                // The stop index shares APERTURE_DRIVE's low six fraction bits;
-                // stock compares the state it reads back with the target it set.
-                (self.aperture_position(now) as u16 & 0x3f) << 6
+                let index = self.aperture_position(now) as u16 & 0x3f;
+                match self.aperture_state {
+                    ApertureStateLayout::DriveField => index << 6,
+                    ApertureStateLayout::StopByte => index << 8,
+                }
             }
             ZOOM_STATE => 0,
             STATUS => {
@@ -894,22 +899,37 @@ const EVENT_REPLY_OVERFLOW: u32 = 0x1_0004;
 const EVENT_FIRST_FOCUS: u32 = 0x1_0006;
 const EVENT_FIRST_APERTURE: u32 = 0x1_0007;
 
+/// Where an APERTURE_STATE reply carries the iris stop index. The lens answers
+/// the same request on every body; which layout a body's firmware decodes is
+/// the host's declaration, because the body-side setting that selects it on a
+/// real lens is not located.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ApertureStateLayout {
+    /// The index in APERTURE_DRIVE's six-bit field (bit 6). The X-E2 4.11
+    /// compares the state it reads with the drive target it set.
+    DriveField,
+    /// The index in the high byte, a fraction in the low byte. X-M5 1.30
+    /// 0x01685c48 and X-T5 4.31 take the stop from the reply's high byte.
+    StopByte,
+}
+
 #[derive(Clone)]
 pub struct Port(Arc<Mutex<Unit>>);
 
 impl Port {
-    /// Build a lens at `ticks_per_second` from its description's timing.
-    pub fn new(spec: Spec, ticks_per_second: u64) -> Result<Self, String> {
-        spec.validate()?;
-        let timing = Timing::from_description(spec.timing, ticks_per_second)?;
-        Self::with_timing(spec, timing, ticks_per_second)
-    }
-    /// Build a lens with body-side timing overrides.
-    pub fn with_timing(spec: Spec, timing: Timing, ticks_per_second: u64) -> Result<Self, String> {
+    /// Build a lens with body-side timing, answering APERTURE_STATE in the
+    /// layout the body decodes.
+    pub fn with_timing(
+        spec: Spec,
+        timing: Timing,
+        aperture_state: ApertureStateLayout,
+        ticks_per_second: u64,
+    ) -> Result<Self, String> {
         spec.validate()?;
         Ok(Self(Arc::new(Mutex::new(Unit::new(
             spec,
             timing,
+            aperture_state,
             ticks_per_second,
             false,
         )?))))

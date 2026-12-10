@@ -7,10 +7,10 @@ use crate::spi::Input;
 use fujimod_emulator_devices::{checkpoint::Checkpoint, parts::gpio::InputIrq};
 use fujimod_emulator_ip::socionext::gpio::{OutputWatcher, Pins, SharedPins, SharedWatcher};
 use fujimod_emulator_parts_io::serial::{Frame, Wire};
-pub use fujimod_emulator_parts_lens::x_mount::{Description, DescriptionTiming, Timing};
 use fujimod_emulator_parts_lens::x_mount::{
-    Pins as LensPins, Port, Spec, UNDRIVEN_BYTE as UNDRIVEN,
+    ApertureStateLayout, Pins as LensPins, Port, Spec, UNDRIVEN_BYTE as UNDRIVEN,
 };
+pub use fujimod_emulator_parts_lens::x_mount::{Description, DescriptionTiming, Timing};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
@@ -154,7 +154,14 @@ impl LensLink {
         config.validate()?;
         let spec = Spec::invented(&config.lens)
             .map_err(|error| format!("XP4 lens {}: {error}", config.lens.id))?;
-        let lens = Port::with_timing(spec, config.timing, config.ticks_per_second)?;
+        // No XP4 firmware's decoder is checked; the drive field is the layout
+        // this link has reported since the EXR II fix.
+        let lens = Port::with_timing(
+            spec,
+            config.timing,
+            ApertureStateLayout::DriveField,
+            config.ticks_per_second,
+        )?;
         let state = State { config, lens };
         let mut bank = pins.lock().map_err(|_| "GPIO pins poisoned")?;
         state.apply_presence(&mut bank);

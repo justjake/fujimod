@@ -19,7 +19,9 @@ use fujimod_emulator_devices::checkpoint::Checkpoint;
 use fujimod_emulator_devices::parts::pins::Pin;
 use fujimod_emulator_devices::xp5::pins::{Pins, SharedPins};
 use fujimod_emulator_devices::{Cx, Device};
-use fujimod_emulator_parts_lens::x_mount::{FixedReply, PinLevels, Port, Spec, Timing};
+use fujimod_emulator_parts_lens::x_mount::{
+    ApertureStateLayout, FixedReply, PinLevels, Port, Spec, Timing,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -144,7 +146,13 @@ pub fn build_lens(
         busy_ticks: ticks(busy_us)?,
         operation_ticks: ticks(options.operation_us)?,
     };
-    Ok(Some(Port::with_timing(spec, timing, ticks_per_second)?))
+    // X-M5 1.30 0x01685c48 and X-T5 4.31 read the stop from the reply's high byte.
+    Ok(Some(Port::with_timing(
+        spec,
+        timing,
+        ApertureStateLayout::StopByte,
+        ticks_per_second,
+    )?))
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
