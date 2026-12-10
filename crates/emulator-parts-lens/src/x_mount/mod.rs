@@ -437,11 +437,11 @@ impl Description {
     }
 }
 
-/// Families the X-T5 sends whose meaning is not modeled; they answer zero.
+/// Families the X-T5 and the X-E5 send whose meaning is not modeled; they answer zero.
 fn model_replies() -> Vec<FixedReply> {
     [
         0x10, 0x11, 0x12, 0x13, 0x15, 0x16, 0x19, 0x2b, 0x31, 0x33, 0x3e, 0x3f, 0xc8, 0xc9, 0x11a,
-        0x35,
+        0x35, 0x27,
     ]
     .into_iter()
     .map(|family| FixedReply { family, payload: 0 })
