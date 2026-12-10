@@ -23,8 +23,8 @@ response is a durable storage acknowledgment, so the browser can then request
 camera deletion. An ambiguous GitHub response returns 202 with the report ID,
 retains the archive and never automatically repeats the GitHub request. Retrieve
 that ID from the private bucket to reconcile it manually. Receipts also include
-`shareUrl`; see [Shared files](SHARED_FILES.md). Records and archives persist until maintainers delete
-them; there is no automatic retention policy yet.
+`shareUrl`; see [Shared files](SHARED_FILES.md). Records and archives persist
+until maintainers delete them.
 
 ## Reports without a camera QR link
 
@@ -54,8 +54,8 @@ is the only module that writes the bucket; `bucket.test.ts` fails on any other
 direct write. Query it with the Cloudflare CLI:
 
 ```sh
-cf d1 query 73658419-4432-430f-9ac8-53fa5a87d19b \
-  --sql "SELECT started_at, state, kind, id, summary FROM objects ORDER BY started_at DESC LIMIT 20"
+node ../../scripts/cloudflare/wrangler.ts d1 execute fujimod-reports --remote \
+  --command "SELECT started_at, state, kind, id, summary FROM objects ORDER BY started_at DESC LIMIT 20"
 ```
 
 Schema changes go in `migrations/`; apply them with
@@ -74,9 +74,8 @@ pnpm exec wrangler secret put GITHUB_ISSUES_TOKEN
 pnpm run deploy
 ```
 
-Never reuse a developer's local GitHub credential implicitly. The token stays in
-Worker secrets. The Wrangler v2 migration adds the `IssueReports` Durable Object;
-existing USB sharing objects and TURN secrets remain intact.
+The GitHub token is a Worker secret. The Wrangler configuration declares the
+`IssueReports` Durable Object and its migration.
 
 Maintainers can retrieve a report with their Cloudflare credentials:
 

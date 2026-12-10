@@ -6,7 +6,7 @@ pieces plus the controls its screen needs alone. When two screens need the
 same thing, it belongs here.
 
 - `materials.ts`: colors, text sizes and surfaces (accent, column, tracks, glass).
-- `looks.tsx`: the looks (Glass, High contrast, Fujimod menu, Black) and
+- `themes.ts`: editor and playback theme tables. `looks.tsx` provides
   `DesignFrame`, which wraps a prototype page with the look switches.
 - `screen.tsx`: `CameraScreen` (the 720 by 480 screen the looks apply in),
   `Fit` (scales it to the page), `Card` (glass over the picture), `KeyHint`
@@ -18,14 +18,14 @@ same thing, it belongs here.
 - `controls.tsx`: the row controls: `Choice` (a strip of words or artwork)
   and `Dial` (a scale with drag, swipe and settle).
 - `artwork.tsx`: `Artwork`, `Wordmark` and `Monogram`, and artwork URLs.
-  Stock camera artwork is never published: only the development server
-  serves it, and a published page draws the fallback instead.
+  Local review can serve operator-supplied artwork. Published pages use
+  the built-in film tiles and stand-ins.
 - `design.css`: Tailwind sources and the look variables.
 
 [HIG.md](HIG.md) is the interface guidelines every screen follows: why we
 design this way, who for, the principles, keys, themes, materials and
-components. [fusion.md](fusion.md) is how the playback demo and the custom
-settings editor become one prototype on one kit.
+components. [fusion.md](fusion.md) describes the shared kit and the
+playback editor integration.
 
 Add a prototype to `PROTOTYPES` in `src/docs/design/Index.tsx` and to the
-routes in `src/app.tsx`, `scripts/prerender.ts` and `src/page-metadata.ts`.
+routes in `src/App.tsx`, `scripts/prerender.ts` and `src/page-metadata.ts`.

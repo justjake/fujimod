@@ -46,7 +46,9 @@ application/json`; responses are JSON with `Cache-Control: no-store`.
    JSON bodies are bounded to 1 MiB and messages to 12000 characters. The first
    finish payload is retained before writing both metadata objects, so retries
    finish that same payload. Success returns `{ id, shareUrl }`; finished retries return the same link.
-   A completed creation retry also includes `shareUrl`.
+   A completed creation retry also includes `shareUrl`. The
+   `reportArchive: true` intake used by general reports returns an ID without a
+   share URL.
 
 Model, serial and name are at most 200 characters each; characters outside
 `[A-Za-z0-9._-]` become underscores. Empty components and `.`/`..` are rejected.

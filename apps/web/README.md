@@ -19,8 +19,8 @@ remain separate from the Solid components that display their state. The
 [emulator UI package](../../packages/emulator-ui/README.md) owns the reusable
 session and workspace; `src/home/controller.ts` owns homepage policy.
 
-`pnpm run build` renders `/`, `/dev-tools/` and `/bug/` through start mode's
-production request handler. Deploy **`dist/client/`**, which contains the full
+`pnpm run build` prerenders the routes listed in `scripts/prerender.ts` through
+start mode's production request handler. Deploy **`dist/client/`**, which contains the full
 page HTML, CSS and browser assets; static hosting needs no running SSR server.
 `dist/server/` is a build-time renderer. `pnpm run build:local-preview` uses
 `dist-local-preview/{client,server}`. Both build commands fail if a page cannot
@@ -90,13 +90,11 @@ package and nusb's WebUSB backend. Connect opens the browser's FF80 device
 picker. A single bulk interface is selected automatically; multiple interfaces
 require a choice. WebUSB needs a supporting browser and HTTPS.
 
-The connection target selects Camera · USB or Simulator. Simulator runs the actual
-firmware in a dedicated worker. Its WebUSB device forwards descriptor, control
-and bulk transactions to the emulator's USB controller; nusb and the Rust FF80
-core process the same bytes as a hardware connection. The page's physical
-`navigator.usb` stays intact. Firmware is selected by its full DAT hash and must
-have a registered `emulate.usb` runtime and checked scenario. Locally configured
-DATs can be used directly; otherwise Connect simulator opens a DAT chooser.
+**Simulated camera** offers saved emulator cameras with a suitable
+`emulate.usb` runtime. Its WebUSB adapter forwards control and bulk transactions
+to the emulated USB controller in a dedicated worker. nusb and the Rust FF80
+core own the connection as they do for physical cameras. See
+[Simulated USB](src/dev-tools/SIMULATED_USB.md).
 
 Commands are printable ASCII with a selectable line ending. Responses and
 connection events share one log pane. Pending responses are polled for up to
@@ -120,11 +118,11 @@ FUJIMOD_WEB_URL=https://your-host.ts.net/ pnpm run test:dev-tools:browser
 This checks production Wasm against a simulated WebUSB device in desktop/mobile
 Chromium, plus the unsupported-browser state in WebKit. It never opens hardware.
 
-The firmware integration check uses that same simulator connection, with physical
-USB forbidden in the page. It cold-boots firmware and checks the stock console:
+The firmware integration check cold-boots saved cameras through simulated USB
+and checks each camera's identity and decoded log:
 
 ```sh
-FUJIMOD_WEB_URL=https://your-host.ts.net/ node src/dev-tools/browser-emulator.ts
+FUJIMOD_WEB_URL=https://your-host.example/ node src/dev-tools/simulated-camera.browser.ts
 ```
 
 ## Camera viewer
@@ -134,18 +132,17 @@ The web app does not build, load or ship the standalone Bevy simulation, its
 Wasm modules, camera model or environment assets.
 Vite Plus provides the development server, builds, Oxlint, Oxfmt and Vitest.
 Solid components own the homepage, camera controls, SD browser, viewer overlays, dialogs and status displays. Drop a
-DAT anywhere on the viewer, or choose it there. The whole-file SHA-256 selects
+DAT onto the homepage. The whole-file SHA-256 selects
 `public/catalog.json`: firmware ID, body, model, optional engine artifact and
 optional device controls. Unrecognized files stay on the neutral camera silhouette;
 recognized bodies without installed capabilities show unsupported. Patching
 and emulation are independent capabilities. Release-only patch entries also
 work without a web app source change.
 
-The homepage opens **Your cameras** without loading emulator code, creating its
-worker or downloading its runtime. The engine is imported only after launching
-supplied firmware or opening a saved camera. Loading shows each runtime asset's
-status and consumed bytes, with percentage, transfer rate and estimated remaining
-time when a decoded total is available. Completed assets stay visible during
+The homepage shows **Launch Fujimod** without creating an emulator worker or
+downloading its runtime. Launch loads or downloads the X70 1.10 DAT and resumes
+its latest Fujimod camera or creates one. Loading shows each step's progress,
+with received and expected sizes for transfers of known size. Completed assets stay visible during
 initialization. Waiting for headers, module imports and guest setup use
 indeterminate progress. The overlay clears when the camera is ready or loading
 fails. `src/home/lazy-loading.browser.ts` holds the real engine import and Wasm
@@ -153,8 +150,8 @@ binary download to check deferred loading in Chromium and WebKit.
 `src/home/downloads.browser.ts` checks measured transfer progress during a
 bandwidth-limited cold boot and the deterministic preview route.
 
-Firmwares declaring catalog `emulate.sceneInput` expose the webcam button beside
-Viewer settings. It requests video only and sends bounded RGB frames through
+Firmwares declaring catalog `emulate.sceneInput` expose the webcam button in
+the viewer toolbar. It requests video only and sends bounded RGB frames through
 `Engine.setScene`, waiting for each submission before capturing another. Disabling
 it restores the default scene. Reset, restart, faults, page hide and unload stop
 capture and release all tracks. `src/home/webcam.browser.ts` checks the virtual
@@ -169,11 +166,11 @@ are shown in the library and preserve any previous successful transaction.
 
 `@fujimod/emulator-ui/engine/api` is the web app's emulator boundary. The standalone Rust Wasm
 worker owns execution, pacing, request ordering and native history. Rendering
-and panel code contain no register addresses or firmware bindings. Inputs,
-labels, support and positions come from native `state.inputs`. Layout, printed
-faces and gestures belong to `packages/emulator-ui/src/panels/x70.json`; icons and badge styling
-belong to `packages/emulator-ui/src/feedback/presentation.json`. The X70 panel uses semantic body
-control IDs throughout. A firmware catalog supplies the checked Wasm artifact
+and panel code contain no register addresses or firmware bindings. Native
+`state.inputs` supplies supported inputs and positions. Layout presets live
+under `packages/emulator-ui/src/panels/`. Printed controls and their semantic
+IDs come from the catalog. Input badges use
+[`catalog/input-presentation.json`](../../catalog/input-presentation.json). A firmware catalog supplies the checked Wasm artifact
 bundle; there is one engine implementation.
 
 `@fujimod/emulator-ui/viewer/lcd` composes actual guest LCD frames and fault feedback. Native
@@ -288,7 +285,9 @@ pnpm run check
 pnpm test
 pnpm run build
 FUJIMOD_WEB_URL=https://your-host.ts.net:port node tests/wasm.browser.ts
-FUJIMOD_WEB_URL=https://your-host.ts.net:port node tests/wasm-camera.browser.ts
+FUJIMOD_WEB_URL=https://your-host.example/ \
+FUJIMOD_WASM_EXPECT_EXECUTION=/path/to/receipt.json \
+FUJIMOD_WASM_DAT_SHA256="$expected_sha256" node tests/wasm-camera.browser.ts
 node tests/speed.browser.ts --url 'https://your-host.ts.net:port/?scenario=x70-lcd#workspace' \
   --engine chromium --output build/fresh-speed-chromium
 ```
@@ -313,7 +312,7 @@ Tests stay next to the code they cover. `pnpm test` runs the emulator UI package
 tests and then the web app tests. `.test.tsx` tests use jsdom, and `.test.ts`
 tests use Node. Import test APIs from `vite-plus/test`; call Solid 2 `flush()`
 before asserting batched UI changes. Use `pnpm run format -- path/to/file.tsx`
-for selected files. The runtime and DOM package are pinned to Solid 2.0.0-rc.15.
+for selected files. The Solid runtime and DOM package are pinned in `package.json`.
 See [the engine contract](src/engine/WASM.md) for transport and history behavior.
 
 ### Local production preview

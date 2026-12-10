@@ -53,26 +53,24 @@ uses `Hello` with capabilities `files` and `sha256`, one `ManifestBatch`, then
 answers `Committed` after checking CRC32 and SHA-256 and moving the file into
 place. The sender waits for each file's commit before starting the next one.
 
-Directory sync adds three protobuf fields without a new message or a version
-bump:
+Directory sync uses these protobuf fields:
 
 - `ManifestEntry.directory` marks an empty directory.
 - `ManifestEntry.sha256` carries the whole-file digest, letting a receiver skip
   files it already has and detect replacements.
 - `ManifestBatch.complete` marks a full snapshot. A sync receiver removes paths
   in its managed destination that this one does not list. One-shot senders
-  leave it false, so older receivers ignore the field.
+  leave it false.
 
 The `sync` capability in `Hello` tells the client it can wait for later
 snapshots. Each snapshot is an ordinary manifest/wants/chunks/committed round
 on the same data channel; the server offers the next one only when its scan sees
 a change.
 
-## Browser receivers
+## Share links
 
-The printed link is the existing Dev Tools capability URL. It is currently a
-rendezvous ticket for `fujimod-send sync`; a browser page that speaks these
-frames is not built yet.
+Use the printed Dev Tools capability URL as the link argument to
+`fujimod-send receive` or `fujimod-send sync`.
 
 ## Checks
 
