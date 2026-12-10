@@ -25,8 +25,8 @@ import { EmulatorFeedback } from '@fujimod/emulator-ui/Feedback';
 import { ViewportControls } from '@fujimod/emulator-ui/ViewportControls';
 import '../home/site.css';
 
-/** Firmware IDs of the bodies the release ships; the camera table outlines them. */
-const released: ReadonlySet<string> = new Set(releaseBodies);
+/** Firmware IDs of the bodies the next release ships; the camera table outlines them. */
+const nextRelease: ReadonlySet<string> = new Set(releaseBodies);
 
 export default function Home() {
   const [state, setState] = createHomeState();
@@ -185,7 +185,7 @@ export default function Home() {
               />
             </Show>
           </EmulatorWorkspace>
-          <CameraTable columns={generations} progress={cameraProgress} released={released} />
+          <CameraTable columns={generations} progress={cameraProgress} nextRelease={nextRelease} />
         </main>
         <footer id="preview-credit" hidden={!state.idle}>
           <Show when={state.previewCredit}>
