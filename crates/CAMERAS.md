@@ -1,5 +1,7 @@
 # Opening a camera
 
+Agreed design, 2026-11-25.
+
 ## Shared camera description
 
 A person or an agent opens an emulated camera by naming a firmware and how it
@@ -38,7 +40,9 @@ SD card, optionally with a combination held or another SD card inserted. A
 stock start can instead place a caller-verified image at address zero and
 start the first core at the native loader.
 
-The emulator reads the supplied inputs. Writing a boot cache entry is optional.
+The emulator reads only the inputs it is given; the boot cache is optional.
+The FujiMod layer also owns the downloaded SD cards and autostart flash it
+stores under the state directory.
 
 A failed open names how far the boot got: boot ROM, firmware loaded, REC.
 
@@ -166,8 +170,9 @@ integration tests run without a ROM.
 Each boot that reaches REC is saved as a portable checkpoint keyed by the
 firmware files, the resolved configuration, the internal flash, the SD card's
 files and options, the combination, the execution policy, the engine and the
-builder's version. A later open uses a saved boot when it restores into a matching session that
-still reports REC.
+builder's version. A saved boot is used only when
+it restores into a freshly built session that still reports REC. In the X70
+timing comparison, restoring took about 0.4 s and booting took about 1.2 s.
 
 - The cache holds at most 1 GiB, or `FUJIMOD_BOOT_CACHE_MAX` bytes. Saving
   past the limit deletes the least recently used saves first.
@@ -186,6 +191,8 @@ its EL3 stages on Unicorn, then hands over to the selected Hypervisor or
 Dynarmic A64 engine. The CLI can save a portable checkpoint rebound to the
 receiving engine in `handover-cache/<firmware>/v1-<key>.handover.zst`. A later
 matching start restores it before running the A53s on the receiving engine.
+In the X-H2 5.33 SD card timing comparison, the cache skipped about a minute
+of Unicorn execution.
 
 - The key hashes the resolved configuration, the bytes of every file the run
   names (update, boot ROM, manifest, card image and files, scene, flash
@@ -216,3 +223,12 @@ matching start restores it before running the A53s on the receiving engine.
   layer.
 - The website supplies a prepared runtime graph, firmware bytes and boot media
   to its [Wasm worker](../apps/web/src/engine/WASM.md).
+
+## Planned host migration
+
+The website, the desktop app, the MCP camera module, the
+`fujimod-emulator` CLI and the Python binding all open cameras the same way,
+so a camera boots and behaves the same in each of them.
+
+Hosts that build boards another way move to these layers, one body at a
+time.

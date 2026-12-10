@@ -75,8 +75,8 @@ are refused.
 4. **Output** (`dng.rs`, `preview.rs`): a three-sample LinearRaw DNG, 16
    bits per sample, written one strip per merge strip after a header that
    already holds every strip offset; plus an sRGB PNG preview. The DNG uses
-   the as-shot neutral and an sRGB-primaries color matrix, so color is
-   approximate; resolution and noise are
+   the as-shot neutral and an sRGB-primaries color matrix (no calibrated
+   X-H2S matrix yet), so color is approximate; resolution and noise are
    measured on the linear data.
 5. **Measurement** (`measure.rs`, `demosaic.rs`, `markesteijn.rs`): ISO
    12233 slanted-edge MTF and flat-patch noise of the merge, of the
@@ -458,4 +458,7 @@ the decoded planes must agree with the camera's own JPEGs.
 - The exposure stage merges brackets of single frames from CFA; merging
   bursts per exposure step first (an image stage) and the focus stage are
   declared in `plan.rs` and not built.
-- The tested brackets span only 2.67 EV and never clip.
+## Next
+
+- The tested brackets span only 2.67 EV and never clip; a wider bracket of a
+  scene with clipped highlights is the next real test.

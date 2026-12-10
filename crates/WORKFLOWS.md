@@ -1,4 +1,4 @@
-# Camera workflows
+# Camera workflows: design (agreed with the owner, 2026-10-19)
 
 Camera procedures (service-mode checks, the factory-reset guard, debug mode on
 and off, bulk-read setup, mod install) are shared Rust code, so Dev Tools,
@@ -19,7 +19,7 @@ addresses, bytes and limits the caller supplies, with no firmware knowledge:
   each both ways and fail on any mismatch.
 - Configuration byte read/write with readback, for live and stored views.
 
-**`fujimod-workflows`: camera and firmware policy.** It combines `fujimod-usb`
+**`fujimod-workflows`: camera and firmware policy.** It contains no protocol code. It combines `fujimod-usb`
 operations with firmware data:
 
 - Firmware tables selected by firmware id (never by model name): addresses,
@@ -41,3 +41,12 @@ operations with firmware data:
 The JavaScript binding exposes workflows to Dev Tools. The Python binding
 exposes the shared mod installation and diagnostic operations. See the
 [workflow crate README](workflows/README.md) for the Rust APIs and checks.
+
+## Validation
+
+Workflows are tested against the protocol fixtures and the emulator before any
+camera run.
+
+### Planned hardware validation
+
+Battery removal as the service-mode exit has not yet been exercised on a camera.

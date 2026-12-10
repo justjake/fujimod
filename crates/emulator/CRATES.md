@@ -72,8 +72,8 @@ From the bottom of the graph to the top:
    edit rebuilds neither the storage interface nor the emulator. They
    construct nodes through the constructor registry and depend on the interface
    and plan crates only.
-6. `fujimod-emulator`: execution and scheduling. It depends on the CPU and
-   device interface crates only. `fujimod-emulator-session` sits above it: a
+6. `fujimod-emulator`: execution and scheduling. Its dependencies include
+   the CPU and device interfaces, run configuration and Arm processor support. `fujimod-emulator-session` sits above it: a
    session holds a board with its EXR II resources, inputs, media, history and
    checkpoints, and reaches devices through capability traits and image inputs
    through `ImageResources`, never through concrete model or image types.
@@ -175,6 +175,178 @@ reads RAF input through the sensor decoders the constructor registry holds.
   them: the generic timer and Cortex-A53 implementation registers in
   `board::aprofile`, the ARMv7-M NVIC in `architecture::mprofile`. The
   emulator depends on no model crate.
+
+## Planned steps
+
+Each step keeps every build and test working, lands as its own commit, and
+records the rebuild costs below before and after.
+
+- Plan options, handles and the constructor registry. Remaining: XP5 and XP4
+  device assembly. Their device assembly still names models. The XP5 resources
+  hold model types (mailbox pins and channel, flash storage, display configuration and
+  its pixel order) and some kinds are assembled in groups (imaging, general
+  DMA, clock banks); the XP4 session drives its ADC, GPIO and USB models by
+  type. Each needs those handles in the interface, registered group
+  assemblers and capabilities before its assembly can move to a registry.
+- X70 boot policy (`emulator-boot/src/x70.rs`) stays only if it names plan and interface
+  types alone; otherwise it moves to the EXR II board crate.
+
+## Refactor results
+
+The entries below record the changes and measurements at each step.
+
+1. The Python module and the binaries have their own crates.
+2. `fujimod-emulator-exr2-plan` received the EXR II plans and initially held
+   their resources.
+   `fujimod-emulator-exr2-board` constructs devices and is reached through
+   `register_board_builder()`.
+3. Models split into crates. XP4 and XP5 by subsystem (`-xp4-{storage,display,io}`,
+   `-xp5-{imaging,storage,display,io}`), IP (`-ip-arm`, `-ip-dmp`, `-ip`),
+   graphics, storage, parts by function (`-parts-{lens,sensor,controls,io}`),
+   the EXR II subsystems
+   (`-exr2-{display,i2c,gpu,audio,serial,codecs,storage,companion,system,io,boot-serial}`),
+   the EXR II ISP (`-exr2-isp-{input,face,statistics,output}`), the image
+   codecs (`-image-codecs`) and the sensor input models the XP4 and XP5 boards
+   share (`-sensor-input`). Imaging and scene left the devices crate as the
+   image layer; X70 REC live view was bit-identical before and after.
+4. Plan options, handles and the constructor registry for EXR II. Plans
+   carry model options as JSON, the handles their resources share are
+   interface types, and every EXR II model is built by the constructor its
+   crate registers. The plan does not depend on the model crates. The board
+   crate registers their constructors.
+5. Capabilities and interrupt delivery. The EXR II sessions reach devices
+   through capabilities, XP4 boards and XP5 boot left the emulator, and the GIC
+   is reached through its interface trait, so neither the emulator nor
+   the Python binding libraries depend on a model crate.
+6. Bindings. The Python binding libraries depend on no model crate;
+   XP4 sessions are bound in `fujimod-python-xp4`. The former single
+   `fujimod-python` crate is split by area into crates that compile in
+   parallel, so a catalog edit no longer waits for every binding to rebuild
+   after the emulator.
+7. Final link. Relinking the extension module took
+   2.7–3.3 s end to end with the default Apple linker, 3.4–4.2 s with
+   `-no_deduplicate` and 3.4–10 s with `lld` (load average 14), so the default
+   stays. Release builds carry no debug info.
+8. Image interface and implementation. The image layer split into the
+   interface and its two implementation crates, so the emulator, the plan and
+   the Python binding libraries no longer rebuild after an optics, rendering,
+   RAW or RAF edit. X70 REC live view stayed bit-identical, with identical
+   guest instruction counts, through two seconds after REC.
+9. Catalog and its bindings. The catalog split by domain into
+   `fujimod-catalog-{content,service,construction,controls,remote,settings,bulk}` (content and service split again in step 12)
+   below `fujimod-catalog`, the reference catalog of SoCs, parts, bodies and
+   firmware and their hardware profiles. `fujimod-catalog-configuration`
+   holds the run configurations above it and `fujimod-catalog-schemas` the
+   schema generator. USB, the workflows and the USB bindings depend on the
+   service crate only, and the EXR II plan and models on the construction
+   crate. The service definition bindings (`fujimod-python-service`) and the
+   ff80 session lease (now in `fujimod-python-usb-base`) left the catalog and USB
+   bindings. The catalog-driven boot moved from the emulator into
+   `fujimod-emulator-boot`, and the run input preparation from the emulator
+   and the storage interface into `fujimod-emulator-preparation`, so the
+   emulator depends on no catalog crate except the content and construction
+   crates and no settings crate. The X70 boot to REC ran the same 48,023,300
+   guest instructions after both moves, with the same host instructions
+   retired. The remote bindings borrow a board's session through
+   `fujimod-python-base`, so they no longer wait for the emulator bindings.
+10. Feature splits, run inputs and the final link. The `typescript` and
+    `testing` features are gone, so `cargo test -p`, the workspace, the
+    Python extension and the JavaScript builds share one copy of each crate
+    under them; the catalog crates keep their TypeScript declarations off
+    Emscripten, and the JavaScript synthetic USB endpoints are the test-only
+    `fujimod-javascript-testing` crate. `fujimod-catalog-run-inputs` holds
+    the run options, device profiles and native, firmware and hardware
+    inputs beside the reference catalog. `fujimod-python-boot` installs the
+    catalog boot behind a hook in `fujimod-python-base`, so the Python
+    emulator bindings no longer wait for the boot crate. Release builds no
+    longer strip the extension, which took 0.6 s of every rebuild; the dist
+    profile still strips published artifacts.
+11. Simulation workspace, EXR II resources and build scripts. The Bevy
+    simulation is its own Cargo workspace with its own lockfile and target
+    directory, so its features no longer widen the shared third-party crates
+    and `cargo test -p` reuses the workspace build's crates. The plan's
+    resources, their checkpoint and the `wire!` macro are
+    `fujimod-emulator-exr2-resources`, and the image interface keeps the
+    sensor decoders, so the emulator no longer depends on the plan. Release
+    builds optimize the workspace build scripts, whose binding generator
+    parses the App80 and service sources on every USB or service edit. The X70
+    boot to REC ran the same 48,023,300 guest instructions with the same host
+    instructions retired.
+12. App80, catalog identity and progress. App80 is `fujimod-usb-app80`,
+    firmware identities and service workflow contracts are `fujimod-catalog-workflows`,
+    and the Python App80 bindings are `fujimod-python-app80`, so a service
+    definition edit no longer reaches `fujimod-usb` or the USB bindings. The
+    identifier checks are `fujimod-catalog-identity` and the content-addressed
+    assets with their file provider are `fujimod-catalog-assets`, so the
+    emulator depends on no catalog crate. The EXR II plan carries the video
+    encoder options as JSON and no longer depends on the construction
+    catalog. Bring-up progress documents moved to `catalog/progress`, outside
+    the tree the catalog's build script watches, so regenerating them no
+    longer rebuilds the catalog chain.
+13. Sessions, run configuration resolution and TypeScript derives. The
+    emulator's sessions are `fujimod-emulator-session`, above the execution
+    core, so an image interface edit no longer rebuilds the emulator. Run
+    configurations no longer depend on the reference catalog:
+    `fujimod-catalog-resolution` resolves them, applies their overlays and
+    checks every identity they use against the selected hardware, so a
+    catalog edit reaches the boot crate through a 0.1 s crate instead of the
+    configuration crate. `HardwareSelection` moved to the construction crate.
+    The catalog crates derive their TypeScript declarations only on wasm32
+    outside Emscripten, the target the JavaScript bindings build for, so
+    native builds no longer expand them; the reference catalog builds in
+    1.1 s instead of 1.5 s. The X70 boot to REC ran the same 48,023,300
+    guest instructions with the same host instructions retired, and the
+    JavaScript declarations, `camera.generated.ts`, the JSON Schemas and the
+    Python types are unchanged.
+14. App80 session hooks and the module's catalog boot. The session
+    lease crate became `fujimod-python-usb-base`, which holds the
+    `fujimod.usb` exception types, USB error conversion and the session hooks
+    the USB bindings install when they register. The App80 bindings lease and
+    run operations through it, so they no longer wait for the USB bindings.
+    The extension module installs the catalog boot itself, so
+    `fujimod-python-boot` is gone and the module links right after the boot
+    crate.
+15. Image handles behind the resources' image part. The image wires
+    (frame period, image grid, exposure, ISP parameters, memory outputs,
+    streams, output channels, phase edges) and the image, statistics and
+    sensor inputs are `fujimod-emulator-exr2-images`, which implements the
+    `ImageResources` trait of `fujimod-emulator-exr2-resources`. Sessions,
+    their history and checkpoints reach the image part only through the
+    trait, and input logs carry RAF frames in the image part's encoding. The
+    lens focus, aperture and focus-axis position, and the EXR II interrupt
+    outputs and routes, moved to the device interface, and the EXR II plan
+    carries every image model's options as JSON. The resources, the plan,
+    the session, the remote crates and the models that name no image type
+    no longer rebuild after an image interface edit. Portable checkpoints
+    keep their format: a checkpoint written before restores after and the
+    reverse, with identical fingerprints. The X70 boot to REC and two
+    seconds of live view gave identical screenshots, ticks and instruction
+    counts at every quarter second, and the boot to REC ran the same
+    48,023,300 guest instructions with the same host instructions retired.
+    The image part also installs the preparation that builds a run's image,
+    statistics and sensor inputs from their JSON documents, so preparation,
+    the boot crate and the emulator bindings name no image type either.
+16. Firmware identities. `FirmwareIdentity`, `Digest` and
+    `IdentityError` are `fujimod-catalog-firmware-identity`, below the camera
+    and service definitions, so a camera definition edit no longer reaches
+    the service definitions, App80 or the App80 bindings, and their generated
+    service values rebuild only when the service definitions or App80 change.
+17. App80 command types and Python values: `fujimod-usb-app80-types` holds
+    command identifiers, requests and replies, the firmware codec catalog and
+    its value types below USB. `fujimod-usb-app80` holds the ff80 mailbox and
+    session operations. Generated Python command values moved to
+    `fujimod-python-app80-values`, whose domain dependencies are App80 types
+    and `fujimod-python-service`; `fujimod-python-app80` registers transport
+    operations. JavaScript and Python callers use the types crate directly.
+    The generated Python and TypeScript value declarations retain their public
+    names, and the Python namespace remains `fujimod.usb.app80`.
+18. Reference catalog documents: `fujimod-catalog` stores physical controls,
+    firmware control IDs, generated input facts and remote layouts as JSON
+    values. The controls and remote crates decode and validate those documents
+    at their use boundaries; remote facts are assembled from a resolved
+    selection in the remote crate. The reference catalog no longer depends on
+    either decoder crate, so edits there skip the catalog and resolution. Boot
+    names the controls and remote fact types it decodes directly.
 
 ## Recorded rebuild costs
 

@@ -33,8 +33,9 @@ nothing beyond the frame's `MosaicSites`:
 - `binned(dimensions)` reads source rows through the same row accessor in one
   pass, holding at most the rows a bin overlaps.
 
-The scene cache keeps the frame's scene. A mosaic scene stores its cell means
-without full-resolution row prefix sums. Binned scenes keep their prefix sums.
+The scene cache keeps the current frame's full scene, about the size of its
+`MosaicSites` cell means. Binned scenes keep their prefix sums. No cache needs a
+pixel-count bound for the full scene; binned and readout caches have separate bounds.
 
 ## No retained file bytes
 

@@ -28,7 +28,7 @@ Git LFS supplies bundles for macOS arm64 and Linux arm64. An optimized build
 fetches its bundle if the checkout has only a pointer. If that fetch fails,
 the build warns and uses the incremental release profile. A missing or
 incompatible bundle also uses the incremental release profile, including on
-Linux x86-64. The build uses the saved profile without training firmware.
+Linux x86-64. Each build invokes Cargo once and needs no training firmware.
 
 ## Refresh a profile
 
@@ -104,9 +104,20 @@ accepted through calibrated MENU/OK ADC presses on the guest timeline. The
 report distinguishes normal REC (`system_mode` 1) and first-start REC (3).
 It includes pending-operation state and never counts a discovery run as a boot.
 
-Put persistent inputs and execution policy in the [camera description](../emulator-camera/README.md#the-camera-description).
-Set `--instruction-limit COUNT` for a positive instruction budget. The EXR II
-boot path defaults to two billion instructions.
+Optional persistent inputs and execution policy:
+
+- The [camera description](../emulator-camera/README.md#the-camera-description)
+  accepts `nand_image` for a committed NAND JSON image exported by the emulator,
+  or a complete 128 MiB main-area image (without OOB/spare bytes) whose firmware
+  prefix matches the selected update. The committed format verifies geometry
+  and firmware base identity.
+- The EXR II Rust boot input can supply the 16-byte MCU persistent packet,
+  including marker byte `0xaa` at offset 14 and an eight-bit zero sum. User
+  settings stored in NAND belong in the NAND image.
+- `--instruction-limit COUNT`: a positive instruction budget. The EXR II
+  boot path defaults to two billion instructions.
+- The camera description's `execution_policy` selects `interactive` or
+  `exact`; choose `exact` to stop at instruction boundaries.
 
 The command prints a JSON report and exits 0 at REC, 2 at an instruction limit
 or execution frontier, and 1 for invalid inputs or screenshot errors. A requested
@@ -130,8 +141,8 @@ Rust embedding passes a resolved run and startup inputs to
 `fujimod_emulator_boot::open`. It returns a `Camera` holding a
 `fujimod_emulator_session::Session`. The board owns execution, and the session
 supplies inputs and passive observations. `to_rec` advances a mutable session
-and returns the stopped report. The Python package exposes the same construction through
-`fujimod.emulator.Board.from_inputs`.
+and returns the stopped report. No Python runtime is required. The Python
+package exposes the same construction through `fujimod.emulator.Board.from_inputs`.
 
 ## Generic SDHC embedding
 

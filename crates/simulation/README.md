@@ -1,8 +1,8 @@
 # Camera environment simulation
 
 Shared Rust/Bevy 0.20.0 world, physical camera rig and observer rendering.
-The web app uses LCD-only rendering. This standalone crate provides camera
-model rendering, picking, dial pivots and firmware LCD textures.
+The web app currently uses LCD-only rendering. This standalone crate retains
+camera model rendering, picking, dial pivots and firmware LCD textures.
 Environments live beside the implementation in
 `environments/`; native and browser rendering consume the same prepared asset.
 There are no device-specific quality variants.
@@ -108,6 +108,7 @@ node crates/simulation/build-web.ts
 python3 crates/simulation/environments/crouch-end-station/test_prepare.py
 ```
 
+The web app currently uses LCD-only rendering and does not build or load this crate.
 Build its standalone Wasm modules explicitly with the command above. Generated
 bindings and Wasm live under `bindings/javascript/pkg/simulation/`, never in
 source control. The generated entry points are `fujimod/simulation/webgl2` and

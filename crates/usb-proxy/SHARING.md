@@ -157,6 +157,8 @@ Sharing is displayed independently of the device connection state.
 
 ## Camera disconnects and battery
 
+Agreed design, 2026-10-18.
+
 - **A share outlives its camera.** The share link (room and key) lasts until
   sharing is turned off. When the camera disconnects, the owner stays in the room
   and reports the device offline with a reason (`battery`, `unplugged`,
@@ -205,6 +207,12 @@ These operations are separate from battery reports and urgent camera alerts.
 Rust USB sessions expose `owner_status(message)` and `owner_attention(message)`,
 also available on native Python sessions. Local USB status does nothing; local
 USB attention fails because it has no owner page.
+
+### Planned controller battery checks
+
+Controller tools read it when a session opens,
+between jobs and periodically during long jobs, and send it to the owner as a
+status message.
 
 ## Persistent links and the native owner
 
