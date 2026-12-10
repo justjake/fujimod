@@ -988,6 +988,13 @@
       "basis": "The firmware caches ADC channel 2 at 0x227b440 + 2 * channel (the refresh loop at 0x1517940 stores one 12-bit sample per channel, and an emulator run shows channel 0 holding the run's battery sample) and reads it as a 12-bit value. No released level is established here: it is the run's ADC sample for this channel.",
       "rungs": [
         {
+          "control_id": "focus_stick",
+          "band_low": 0,
+          "band_high": 788,
+          "sample": 394,
+          "basis": "Band 0..788, halfwords of the factory configuration page read through the stock tag reader 0x15a6404 (tags 0x38b7 low, 0x38b5 high; read in the emulator after a strict boot, page pointer 0x7508000); callback 0x1516a48 accepts this band for physical key 93 (8DIR_PUSH, scanner row 50) alone. The sample is the band midpoint."
+        },
+        {
           "control_id": "menu_ok_button",
           "band_low": 2618,
           "band_high": 3066,

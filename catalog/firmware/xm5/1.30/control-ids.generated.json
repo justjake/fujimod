@@ -1694,7 +1694,8 @@
       "event": 51,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "connection",
+        "connection_id": "lens-detect"
       },
       "scanner": {
         "index": 0,
@@ -1732,7 +1733,8 @@
       "event": 15,
       "debug_key": "CARD",
       "target": {
-        "kind": "unclaimed"
+        "kind": "connection",
+        "connection_id": "sd-card-detect"
       },
       "scanner": {
         "index": 2,
