@@ -1657,14 +1657,51 @@ pub fn panel_names(resolved: &ResolvedConfiguration) -> Result<crate::panel::Nam
         Some(names) => proximity_target(resolved)?.map(|target| (names, target)),
         None => None,
     };
+    let lens_aperture_ring = lens_ring(&controls, &positions);
     Ok(crate::panel::Names {
         keys,
         positions,
         shutter,
         eye_sensor,
+        lens_aperture_ring,
         rear_dial: dial("rear_command_dial")?,
         front_dial: dial("front_command_dial")?,
         fn_dial: dial("fn_dial")?,
+    })
+}
+
+/// The ring whose catalog positions set a mounted lens's aperture ring, unless a body dial
+/// already owns that control.
+fn lens_ring(
+    controls: &PhysicalControls,
+    dials: &std::collections::BTreeMap<String, (String, String)>,
+) -> Option<crate::panel::LensRing> {
+    use fujimod_catalog_controls::{ControlBehavior, ControlMotion, InputBinding};
+    controls.controls.iter().find_map(|(id, control)| {
+        let Some(ControlBehavior::Ring {
+            motion: ControlMotion::Positions { positions },
+            ..
+        }) = &control.behavior
+        else {
+            return None;
+        };
+        let bound: Vec<(String, u16)> = positions
+            .iter()
+            .filter_map(|position| match &position.key {
+                Some(InputBinding::LensApertureRing { value }) => {
+                    Some((position.id.clone(), *value))
+                }
+                _ => None,
+            })
+            .collect();
+        (!bound.is_empty() && !dials.values().any(|(owner, _)| owner == id)).then(|| {
+            crate::panel::LensRing {
+                id: id.clone(),
+                label: control.name.clone(),
+                positions: bound,
+                node: None,
+            }
+        })
     })
 }
 

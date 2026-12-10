@@ -1472,6 +1472,7 @@ fn catalog_lenses_load_and_invented_records_match_the_generator() {
             && description.id != "xf35mmf2-r-wr-lens"
             && description.id != "xf23mmf2.8-r-wr-lens"
             && description.id != "xf23mmf1.4-r-lens"
+            && description.id != "xf50mmf1.0-r-wr-lens"
         {
             continue;
         }
@@ -1514,7 +1515,7 @@ fn catalog_lenses_load_and_invented_records_match_the_generator() {
             }
         }
     }
-    assert_eq!(seen, 5);
+    assert_eq!(seen, 6);
 }
 
 #[test]

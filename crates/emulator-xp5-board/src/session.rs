@@ -110,6 +110,21 @@ impl PanelInputs {
                 position: position.trim().to_ascii_lowercase(),
             });
         }
+        if let Some(ring) = self.names.lens_aperture_ring.as_ref().filter(|ring| {
+            ring.node.is_some()
+                && (wanted.eq_ignore_ascii_case(&ring.id) || wanted.eq_ignore_ascii_case("ring"))
+        }) {
+            let name = position.trim();
+            let (found, _) = ring
+                .positions
+                .iter()
+                .find(|(id, _)| id.eq_ignore_ascii_case(name))
+                .ok_or_else(|| format!("{} has no position {position}", ring.id))?;
+            return Ok(Scheduled::Position {
+                id: ring.id.clone(),
+                position: found.clone(),
+            });
+        }
         let (model, label) = if let Some(found) = self.options.dials.iter().find(|d| {
             d.name.eq_ignore_ascii_case(wanted)
                 || d.aliases.iter().any(|a| a.eq_ignore_ascii_case(wanted))
