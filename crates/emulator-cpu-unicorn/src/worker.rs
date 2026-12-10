@@ -769,6 +769,11 @@ enum Operation {
     SetWindowSoleProcessor(bool),
     SetDeviceReadAnchor(Option<DeviceReadAnchor>),
     ExceptionEntries,
+    StartGuestProfile,
+    GuestProfilePhase(GuestProfilePhase),
+    WatchGuestEntries(Vec<u64>),
+    TakeGuestEntrySamples,
+    FinishGuestProfile,
     #[cfg(test)]
     CallbackContexts,
 }
@@ -971,7 +976,12 @@ impl Operation {
             | Self::SelectArmv7aAffinityPolicy(_)
             | Self::SetWindowSoleProcessor(_)
             | Self::SetDeviceReadAnchor(_)
-            | Self::ExceptionEntries => return None,
+            | Self::ExceptionEntries
+            | Self::StartGuestProfile
+            | Self::GuestProfilePhase(_)
+            | Self::WatchGuestEntries(_)
+            | Self::TakeGuestEntrySamples
+            | Self::FinishGuestProfile => return None,
             #[cfg(test)]
             Self::CallbackContexts => return None,
         })
@@ -1014,6 +1024,8 @@ enum Value {
     Identity(u32),
     Counters(Vec<(&'static str, u64)>),
     ExceptionEntries(Option<armv7a::Entries>),
+    GuestBlocks(Option<Vec<GuestBlockCount>>),
+    GuestSamples(Vec<GuestEntrySample>),
 }
 
 struct CallbackContext {
@@ -2431,6 +2443,20 @@ fn dispatch(context: &WorkerLoop, engine: &Engine, operation: Operation) -> Resu
             Value::Unit
         }
         Operation::ExceptionEntries => Value::ExceptionEntries(cpu.exception_entries()),
+        Operation::StartGuestProfile => {
+            cpu.start_guest_profile()?;
+            Value::Unit
+        }
+        Operation::GuestProfilePhase(phase) => {
+            cpu.guest_profile_phase(phase)?;
+            Value::Unit
+        }
+        Operation::WatchGuestEntries(addresses) => {
+            cpu.watch_guest_entries(&addresses)?;
+            Value::Unit
+        }
+        Operation::TakeGuestEntrySamples => Value::GuestSamples(cpu.take_guest_entry_samples()?),
+        Operation::FinishGuestProfile => Value::GuestBlocks(cpu.finish_guest_profile()?),
     };
     Ok(result)
 }
@@ -2922,6 +2948,27 @@ impl Cpu for CpuWorker {
             *self.external_store_gate.borrow_mut() = Some((domain, active));
         }
         Ok(active)
+    }
+    fn start_guest_profile(&self) -> Result<(), String> {
+        self.unit(Operation::StartGuestProfile)
+    }
+    fn guest_profile_phase(&self, phase: GuestProfilePhase) -> Result<(), String> {
+        self.unit(Operation::GuestProfilePhase(phase))
+    }
+    fn watch_guest_entries(&self, addresses: &[u64]) -> Result<(), String> {
+        self.unit(Operation::WatchGuestEntries(addresses.to_vec()))
+    }
+    fn take_guest_entry_samples(&self) -> Result<Vec<GuestEntrySample>, String> {
+        match self.rpc(Operation::TakeGuestEntrySamples)? {
+            Value::GuestSamples(samples) => Ok(samples),
+            _ => Err("Unicorn CPU worker returned an unexpected reply".into()),
+        }
+    }
+    fn finish_guest_profile(&self) -> Result<Option<Vec<GuestBlockCount>>, String> {
+        match self.rpc(Operation::FinishGuestProfile)? {
+            Value::GuestBlocks(blocks) => Ok(blocks),
+            _ => Err("Unicorn CPU worker returned an unexpected reply".into()),
+        }
     }
     fn exception_entries(&self) -> Option<armv7a::Entries> {
         match self.rpc(Operation::ExceptionEntries).ok()? {
