@@ -1708,6 +1708,38 @@ impl Xp4Video {
     }
 }
 
+/// The XP4 imaging engine whose block carries the `KB_` trace tags: its
+/// register page, the line its completion raises and the run time a start
+/// takes. Read by the board option `kb_engine`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "ResetXp4KbEngine"))]
+pub struct Xp4KbEngine {
+    /// Declared basis.
+    pub basis: String,
+    /// Register window base.
+    pub base: u64,
+    /// Interrupt line of the engine's completion.
+    pub irq: u64,
+    /// Ticks from a start to the engine's completion (a stand-in).
+    pub run_ticks: u64,
+}
+
+impl Xp4KbEngine {
+    /// Refuse an empty basis, an unaligned window and a zero run time.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.basis.trim().is_empty() || !self.base.is_multiple_of(0x1000) || self.run_ticks == 0
+        {
+            return Err(
+                "XP4 KB engine requires a basis, a page-aligned base and a non-zero run time"
+                    .into(),
+            );
+        }
+        Ok(())
+    }
+}
+
 /// The XP4 still develop from the sensor: a full-height sensor RAW DMA
 /// frame is the still picture, written from the host scene, and RECC
 /// develops its bands from the picture it recorded through the colour pages
@@ -1952,6 +1984,9 @@ pub struct HardwareReset {
     /// Declared XP4 video unit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub xp4_video: Option<Xp4Video>,
+    /// Declared XP4 imaging engine whose block carries the `KB_` trace tags.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub xp4_kb_engine: Option<Xp4KbEngine>,
     /// Declared XP4 still develop from the sensor.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub xp4_still_develop: Option<Xp4StillDevelop>,

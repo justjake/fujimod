@@ -3147,6 +3147,41 @@
         },
         {
           "additionalProperties": false,
+          "description": "Imaging engine whose block carries the `KB_` trace tags.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "evidence": {
+              "description": "Evidence for the declared timing, when it is a stand-in.",
+              "items": {
+                "$ref": "#/$defs/Evidence"
+              },
+              "type": "array"
+            },
+            "model": {
+              "const": "kb_engine",
+              "type": "string"
+            },
+            "run_ticks": {
+              "description": "Ticks for one run.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "model",
+            "run_ticks"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "Still DSP host interface.",
           "properties": {
             "basis": {
@@ -19550,6 +19585,17 @@
           ],
           "description": "Declared XP4 channel-1 dot-LCD DMA transport."
         },
+        "xp4_kb_engine": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResetXp4KbEngine"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Declared XP4 imaging engine whose block carries the `KB_` trace tags."
+        },
         "xp4_sensor_frame_timing": {
           "anyOf": [
             {
@@ -30479,6 +30525,41 @@
         "basis",
         "transfer_bytes",
         "delay_ticks"
+      ],
+      "type": "object"
+    },
+    "ResetXp4KbEngine": {
+      "additionalProperties": false,
+      "description": "The XP4 imaging engine whose block carries the `KB_` trace tags: its\nregister page, the line its completion raises and the run time a start\ntakes. Read by the board option `kb_engine`.",
+      "properties": {
+        "base": {
+          "description": "Register window base.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "basis": {
+          "description": "Declared basis.",
+          "type": "string"
+        },
+        "irq": {
+          "description": "Interrupt line of the engine's completion.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "run_ticks": {
+          "description": "Ticks from a start to the engine's completion (a stand-in).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "basis",
+        "base",
+        "irq",
+        "run_ticks"
       ],
       "type": "object"
     },

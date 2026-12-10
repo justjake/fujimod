@@ -513,6 +513,17 @@ pub enum BlockDevice {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         basis: Option<String>,
     },
+    /// Imaging engine whose block carries the `KB_` trace tags.
+    KbEngine {
+        /// Ticks for one run.
+        run_ticks: u64,
+        /// Evidence for the declared timing, when it is a stand-in.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        evidence: Vec<crate::provenance::Evidence>,
+        /// Declared basis.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        basis: Option<String>,
+    },
     /// Still DSP host interface.
     Dsp {
         /// Ticks for one command.
@@ -1112,6 +1123,7 @@ impl BlockDevice {
                         | BlockDevice::H264Encoder { .. }
                         | BlockDevice::StillEngine { .. }
                         | BlockDevice::FilterEngine { .. }
+                        | BlockDevice::KbEngine { .. }
                         | BlockDevice::Dsp { .. }
                         | BlockDevice::RegisterBlock { .. }
                         | BlockDevice::ImagingPhy { .. }
