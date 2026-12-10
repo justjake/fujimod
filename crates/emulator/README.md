@@ -28,7 +28,7 @@ Git LFS supplies bundles for macOS arm64 and Linux arm64. An optimized build
 fetches its bundle if the checkout has only a pointer. If that fetch fails,
 the build warns and uses the incremental release profile. A missing or
 incompatible bundle also uses the incremental release profile, including on
-Linux x86-64. Each build invokes Cargo once and needs no training firmware.
+Linux x86-64. The build uses the saved profile without training firmware.
 
 ## Refresh a profile
 
@@ -88,7 +88,7 @@ target/release-emulator/fujimod-emulator boot --screenshot /path/to/lcd.png --ca
 
 The body and firmware select the firmware's run configuration, which supplies
 the execution policy and scene inputs; its processor decides the startup path
-(`crates/emulator-camera/README.md`). `--camera` may also be a file path or
+([Opening an emulated camera](../emulator-camera/README.md)). `--camera` may also be a file path or
 `-` for standard input, and `--actions` a list of timed inputs. Unsupported start entries or physical inputs are
 refused during preparation.
 
@@ -130,8 +130,7 @@ Rust embedding passes a resolved run and startup inputs to
 `fujimod_emulator_boot::open`. It returns a `Camera` holding a
 `fujimod_emulator_session::Session`. The board owns execution, and the session
 supplies inputs and passive observations. `to_rec` advances a mutable session
-and returns the stopped report. No Python
-runtime is required. The Python package exposes the same construction through
+and returns the stopped report. The Python package exposes the same construction through
 `fujimod.emulator.Board.from_inputs`.
 
 ## Generic SDHC embedding

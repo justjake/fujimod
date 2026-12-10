@@ -100,6 +100,6 @@ to its description file, relative to the camera description.
 
 ## Controls
 
-FujiMod builds the physical-controls panel for every run, including runs that
-start at the loader. The aperture ring is in it when a lens with a ring is
-mounted, and attaching another lens updates its stops.
+FujiMod connects the physical-controls panel at the loader and again at REC
+when the firmware's control configuration is available. The mounted lens's
+capability supplies the aperture ring positions.

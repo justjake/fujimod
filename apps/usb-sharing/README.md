@@ -1,8 +1,7 @@
 # USB sharing Worker
 
 Production rendezvous and temporary Cloudflare TURN credentials for the static
-[web application](../web/README.md). This Worker is available for testing at
-`https://share.fujimod.com`. The website is intentionally unpublished.
+[web application](../web/README.md). The sharing Worker serves `https://share.fujimod.com` for `https://fujimod.com`.
 See the [hosting configuration](../web/DEPLOYMENT.md).
 
 Each share room is a hibernating SQLite Durable Object. It routes opaque,
@@ -40,7 +39,7 @@ until R2 is enabled for the account, because `wrangler.jsonc` binds the private
 [issue-report](ISSUE_REPORTS.md) bucket.
 
 The production endpoint is `wss://share.fujimod.com/usb-proxy/signal`.
-The Cloudflare release workflow passes this public URL to the static build.
+The Web deploy workflow passes this public URL through `FUJIMOD_SIGNAL_URL`.
 Rebuild/release the site after changing it; no secret is included in the app.
 Production builds without a configured service disable Share. Local development and local-preview
 builds continue to use the existing local Rust signaling service by default.

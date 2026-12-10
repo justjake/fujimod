@@ -35,11 +35,6 @@ The catalog check fails when a non-mechanical, non-touch control has none of
 `boot` records each mode a body supports. Every body with `boot.sd` also
 records `boot.firmware_update`, from its manual's firmware update procedure.
 
-Existing bodies are brought up to this rule with a one-time migration that
-writes the facts into `controls.json` for review. The free-text icons it finds
-(`playback`, `delete`, `movie recording`, `flash pop-up`) become enum values.
-The migration is not kept.
-
 ## One mapping from control to component
 
 `src/ui/control-part.ts` maps a catalog control, and optionally one of its
@@ -79,8 +74,8 @@ not located.
 
 ## Shared drawing
 
-The live components in `src/ui/controls.tsx` split into a drawing part and an
-interactive wrapper. The drawing parts move to `src/ui/control-faces.tsx`:
+The live components in `src/ui/controls.tsx` wrap the drawing functions in
+`src/ui/control-faces.tsx` with input handlers:
 `KeyFace`, `ShutterFace`, `CommandFace`, `RockerFace`, `PadFace` and
 `PositionsFace`. Each
 takes a `ControlPart` and a `size: 'panel' | 'mini'`, and draws the held part
@@ -133,8 +128,8 @@ on while holding these. Minis wrap to further lines rather than overlapping.
 Users:
 
 - The panel's POWER-ON COMBOS: `Combo` wraps `PowerComboKeys` with its hover,
-  highlight and run behavior, followed by `+ POWER` and the combo's label. `PowerCombo` keeps `label`, `modes` and the
-  derived `inputs`; its `keys` field is removed.
+  highlight and run behavior, followed by `+ POWER` and the combo's label.
+  `PowerCombo` supplies `label`, `modes` and the derived `inputs`.
 - Recovery's boot step draws `PowerComboKeys` with modes `sd` and
   `firmware_update`. When the system card lights the green LED, it draws `sd`
   until the LED lights, then `firmware_update` until the screen lights.
@@ -145,19 +140,13 @@ Users:
 
 `defaultLayout` takes the body's `PhysicalControls` beside the session's
 `ControlInput` list. Inputs still decide what is supported and which positions
-exist; the face, icon and caption of each node come from `marking`. Grouping
+exist; default markings come from the catalog. An explicit panel face or icon takes
+precedence. Grouping
 into D-pads and command controls reads `behavior.kind` instead of id suffixes.
 Body panels such as `src/panels/x70.json` keep their explicit nodes.
 
 The session controller receives the body's `PhysicalControls` with the boot
 configuration from the web app, which reads them from the catalog.
-
-## Removed
-
-`controlFace`, its glyph table and the caption table in `default-layout.ts`;
-`describeBootHold` and the key guessing in `panelBootCombos` in
-`apps/web/src/cameras/boot-options.ts`; `PowerCombo.keys`. The "Default
-layouts" section of `apps/web/EMULATOR_UI.md` is rewritten to point here.
 
 ## Checks
 
@@ -168,6 +157,5 @@ layouts" section of `apps/web/EMULATOR_UI.md` is rewritten to point here.
 - Component tests draw the X70's `sd` and `firmware_update` sequence: the
   rocker with the push arrow into its tab and `COMMAND` beside it, the record
   key and the DISP/BACK key, without the power switch.
-- A development-only page at `/review/power-combos/` draws every body's SD
-  sequence at phone width for visual review, titled with each body's model
-  name.
+- The local review component in `apps/web/src/development/power-combos.tsx`
+  draws body combinations at phone width.

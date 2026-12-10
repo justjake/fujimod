@@ -22,8 +22,8 @@ callbacks. `protect` may return success when the allocation is already executabl
 
 `Installer::install` prepares the image, publishes hooks with INSTALL, and runs
 INIT. `prepare` and `publish` expose the same steps separately for callers that
-need a policy check before publication. `status`, `rollback`, `init`, `set`, and
-`read` reuse the lease. Every control operation verifies immutable code, the
+need a policy check before publication. `status`, `teardown`, `rollback`,
+`init`, `set` and `read` reuse the lease. Every control operation verifies immutable code, the
 cookie, a fresh caller token, the mailbox, and hook readback. Supply distinct
 nonzero tokens to distinguish replies from previous operations. A control
 operation asks the body for one ownership `read_many`, one `write_many` of the
@@ -33,10 +33,11 @@ a synchronization and one more hook `read_many`. Writes are not read back one by
 one: the mailbox echo and the hook words verify the resulting state. `set` only
 writes; its caller verifies the state the write produces.
 
-Preparation failure frees the allocation. Once INSTALL is attempted, including
-unknown completion, the region is retained even after rollback. Lease records
-are serializable; their persistence and eventual reclamation belong to the
-caller. Dropping an in-flight operation does not initiate asynchronous cleanup.
+Preparation failure attempts to free the allocation. Once INSTALL is attempted,
+rollback alone keeps the region. Explicit `release` checks that hooks have
+been restored, teardown has finished if initialization ran, and no resources
+are held before freeing the region. Lease
+records are serializable and the caller owns their persistence. Dropping an in-flight operation does not initiate asynchronous cleanup.
 The caller must retain its recorded allocation when completion is unknown.
 
 Python uses `fujimod.runtime_install.Installer`. Its awaitable `Body` supplies

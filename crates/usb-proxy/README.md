@@ -108,7 +108,8 @@ the exporter runs operations strictly in order and streams a result for each;
 `sync` waits for every outcome. A failed operation or expectation makes the
 exporter discard everything after it, without touching USB, until the sync.
 `request` is one operation and its sync. A controller keeps at most 4096
-operations and 1 MiB of payload in flight.
+operations and 1 MiB of payload in flight. One larger operation can run
+alone within the 8 MiB transfer limit.
 
 Every message is one [postcard](https://postcard.jamesmunns.com/wire-format)
 value: varints, length-prefixed strings and byte strings, one-varint enum tags.

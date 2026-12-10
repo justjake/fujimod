@@ -3,7 +3,8 @@
 `fujimod-recovery` constructs SD startup files from an official update supplied
 by the caller. It checks the complete DAT identity, decoded source hashes,
 initialized mappings, BSS, expected old words, header policy, and file names.
-The official DAT is included unchanged at its required card-root name.
+Full recovery archives include the official DAT unchanged at the updater's
+required card-root name.
 
 ## Starting from an SD card
 
@@ -23,7 +24,7 @@ SD boot has two purposes: recover a camera after a bad firmware flash by
 booting the card and flashing new firmware, and dual-boot another operating
 system that loads and saves settings normally.
 
-A card holds the files the boot ROM requires plus one OS image. The OS image
+A full-system card holds its processor's startup files and initialized OS image. The OS image
 is everything the firmware update installs, unpacked with overlays applied.
 The first stage loads it into RAM and runs it. Wherever the stock firmware
 would read bytes the update installed into internal storage, it reads them
@@ -37,7 +38,7 @@ File names follow the Fujifilm service manuals' SD_BOOT packages:
 | ----------------------- | --------------------------------------- | -------------------------------------------------------------------------------------- |
 | EXR, EXR Pro            | `ffsys.bin`, `ffboot.bin`, `ffuser.bin` | ROM settings header; small loader (the ROM reads only 16 bits of its length); OS image |
 | EXR II, X-Processor Pro | `ffsys.bin`, `ffboot.bin`               | ROM settings header; OS image                                                          |
-| X-Processor 4           | `ffinit.bin`, `ffboot.bin`              | ROM-run first stage that sets up DRAM; OS image                                        |
+| X-Processor 4           | `ffinit.bin`, `ffboot.bin`, and `ffdata.bin` when needed | ROM-run first stage, OS image, and optional separately read firmware data |
 | X-Processor 5           | `marble_init.bin`, `ffboot.bin`         | ROM-run first stage that sets up DRAM; OS image                                        |
 
 Booting with zeroed or scrambled internal storage is out of scope.
