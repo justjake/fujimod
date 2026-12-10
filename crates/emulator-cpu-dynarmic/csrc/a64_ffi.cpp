@@ -20,6 +20,7 @@ struct DynarmicA64 final : Dynarmic::A64::UserCallbacks {
     const DynarmicA64Callbacks callbacks;
     Dynarmic::A64::SystemState system;
     Dynarmic::ExclusiveMonitor monitor{1};
+    Dynarmic::A64::GuestProfile profile;
     Jit jit;
     DynarmicA64Run outcome{};
     uint64_t budget = 0;
@@ -33,6 +34,7 @@ struct DynarmicA64 final : Dynarmic::A64::UserCallbacks {
         Dynarmic::A64::UserConfig config{this};
         config.global_monitor = &monitor;
         config.external_exclusive_monitor = true;
+        config.guest_profile = &profile;
         config.external_halt_word = callbacks.halt_word;
         config.hook_system_instructions = true;
         config.coherent_el1_data_cache = true;
@@ -234,6 +236,51 @@ uint64_t dynarmic_a64_run_local(DynarmicA64* instance, uint64_t maximum) {
 void dynarmic_a64_stop(DynarmicA64* instance) { instance->jit.HaltExecution(HaltReason::UserDefined1); }
 void dynarmic_a64_stop_for_poll(DynarmicA64* instance) { instance->jit.HaltExecution(HaltReason::UserDefined3); }
 void dynarmic_a64_clear_cache(DynarmicA64* instance) { instance->jit.ClearCache(); }
+bool dynarmic_a64_profile_supported(void) {
+#if defined(__x86_64__) || defined(_M_X64)
+    return true;
+#else
+    return false;
+#endif
+}
+void dynarmic_a64_profile_start(DynarmicA64* instance, const uint64_t* watched, size_t count) {
+    auto& profile = instance->profile;
+    profile.blocks.clear();
+    profile.block_by_address.clear();
+    profile.watches.clear();
+    profile.watch_by_address.clear();
+    for (size_t i = 0; i < count; i++) profile.AddWatch(watched[i]);
+    profile.phase = 0;
+    profile.enabled = true;
+    // Translations made before this point carry no counters.
+    instance->jit.ClearCache();
+}
+void dynarmic_a64_profile_phase(DynarmicA64* instance, uint32_t phase) { instance->profile.phase = phase ? 1 : 0; }
+void dynarmic_a64_profile_stop(DynarmicA64* instance) {
+    instance->profile.enabled = false;
+    instance->jit.ClearCache();
+}
+size_t dynarmic_a64_profile_block_count(const DynarmicA64* instance) { return instance->profile.blocks.size(); }
+size_t dynarmic_a64_profile_blocks(const DynarmicA64* instance, DynarmicA64ProfileBlock* out, size_t capacity) {
+    size_t written = 0;
+    for (const auto& block : instance->profile.blocks) {
+        if (written == capacity) break;
+        out[written++] = {block.address, block.entries, block.instructions[0], block.instructions[1]};
+    }
+    return written;
+}
+size_t dynarmic_a64_profile_watches(const DynarmicA64* instance, DynarmicA64ProfileWatch* out, size_t capacity) {
+    size_t written = 0;
+    for (const auto& watch : instance->profile.watches) {
+        if (written == capacity) break;
+        DynarmicA64ProfileWatch& item = out[written++];
+        item.address = watch.address;
+        item.entries = watch.entries;
+        for (size_t i = 0; i < DYNARMIC_A64_PROFILE_SAMPLES; i++)
+            for (size_t r = 0; r < 8; r++) item.registers[i][r] = watch.registers[i][r];
+    }
+    return written;
+}
 void dynarmic_a64_invalidate(DynarmicA64* instance, uint64_t address, size_t length) {
     if (length) instance->jit.InvalidateCacheRange(address, length);
 }
