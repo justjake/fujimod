@@ -869,3 +869,66 @@ fn exact_checkpoint_restores_the_touch_peer_mid_report() {
     );
     assert!(model(peer()).restore_checkpoint(&saved).is_err());
 }
+
+#[test]
+fn level_candidate_uses_register_semantics_not_a_write_script() {
+    let profile = LevelProfile {
+        address: 0x1d,
+        sample_counts: [-1024, 512, 1024],
+    };
+    let mut t = Transport {
+        peer: Peer::Level(profile),
+        selected: false,
+        pointer: None,
+        expect_pointer: false,
+        pointer_high: None,
+        touch: None,
+        level: Some(LevelState::new()),
+    };
+    assert!(!t.address(0x38));
+    assert!(t.address(0x3a));
+    for (r, v) in [(0x31, 0), (0x11, 0x80), (0x0e, 0), (0x17, 0)] {
+        t.check_write(r).unwrap();
+        t.write(r).unwrap();
+        t.check_write(v).unwrap();
+        t.write(v).unwrap();
+        t.stop();
+        assert!(t.address(0x3a));
+    }
+    t.check_write(1).unwrap();
+    t.write(1).unwrap();
+    t.address(0x3b);
+    assert!(t.read().is_err());
+    t.stop();
+    t.address(0x3a);
+    t.check_write(0x2a).unwrap();
+    t.write(0x2a).unwrap();
+    t.check_write(1).unwrap();
+    t.write(1).unwrap();
+    t.stop();
+    t.address(0x3a);
+    t.check_write(1).unwrap();
+    t.write(1).unwrap();
+    t.address(0x3b);
+    for expected in [0xc0, 0, 0x20, 0, 0x40, 0] {
+        assert_eq!(t.read().unwrap(), expected);
+        t.consume().unwrap();
+    }
+    t.stop();
+    t.address(0x3a);
+    assert!(t.check_write(0x0d).is_err());
+    t.check_write(0x2a).unwrap();
+    t.write(0x2a).unwrap();
+    assert!(t.check_write(0x65).is_err());
+    t.check_write(0).unwrap();
+    t.write(0).unwrap();
+    t.stop();
+    t.address(0x3a);
+    t.check_write(0x2a).unwrap();
+    t.write(0x2a).unwrap();
+    t.check_write(0x65).unwrap();
+    t.write(0x65).unwrap();
+    let saved = serde_json::to_value(&t).unwrap();
+    let restored: Transport = serde_json::from_value(saved.clone()).unwrap();
+    assert_eq!(serde_json::to_value(restored).unwrap(), saved);
+}
