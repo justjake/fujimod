@@ -19539,6 +19539,17 @@
           ],
           "description": "Declared USB PHY programming-port state."
         },
+        "xp4_dotlcd": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResetXp4DotLcd"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Declared XP4 channel-1 dot-LCD DMA transport."
+        },
         "xp4_sensor_frame_timing": {
           "anyOf": [
             {
@@ -27884,6 +27895,21 @@
             "type": "integer"
           },
           "type": "array"
+        },
+        "pad_readback": {
+          "description": "External pad readback mask per bank for input-direction data reads.",
+          "items": {
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 16,
+          "minItems": 16,
+          "type": [
+            "array",
+            "null"
+          ]
         }
       },
       "required": [
@@ -29535,6 +29561,10 @@
           "minimum": 0,
           "type": "integer"
         },
+        "single_read_descriptor": {
+          "description": "Accept the sensor command block's single-read DMA descriptor.",
+          "type": "boolean"
+        },
         "statistics_scene": {
           "$ref": "#/$defs/ResetStatisticsScene",
           "description": "Declared statistics scene."
@@ -30402,6 +30432,42 @@
         "name",
         "offset",
         "value"
+      ],
+      "type": "object"
+    },
+    "ResetXp4DotLcd": {
+      "additionalProperties": false,
+      "description": "Declared XP4 channel-1 dot-LCD DMA transport hypothesis.",
+      "properties": {
+        "basis": {
+          "description": "Declared basis.",
+          "type": "string"
+        },
+        "delay_ticks": {
+          "description": "Virtual ticks from DMA start to transfer completion.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "force_error": {
+          "description": "Report a transfer error instead of completing normally.",
+          "type": "boolean"
+        },
+        "never_complete": {
+          "description": "Keep DMA transfers permanently pending without completing.",
+          "type": "boolean"
+        },
+        "transfer_bytes": {
+          "description": "Number of bytes in each DMA transfer (four-byte aligned, up to 16 MiB).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "basis",
+        "transfer_bytes",
+        "delay_ticks"
       ],
       "type": "object"
     },
