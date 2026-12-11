@@ -557,7 +557,7 @@ fn missing_mount_map_fails_before_opening_usb() {
         })
         .expect("the catalog has a debug identity without a memory map")
         .to_string();
-    match UsbDevice::connect(firmware, None, limits, None, false) {
+    match UsbDevice::connect(DiscoverySource::Local, firmware, None, limits, None, false) {
         Err(error) => {
             assert_eq!(
                 error.to_string(),

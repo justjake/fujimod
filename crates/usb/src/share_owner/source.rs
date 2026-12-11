@@ -1,6 +1,6 @@
 //! A share can export its own native owner or forward an existing USB owner.
 use super::*;
-use crate::connection::{Device, DeviceFilter};
+use crate::connection::{Device, DeviceFilter, DiscoverySource};
 use fujimod_usb_proxy::{Client, RemoteDevice};
 use std::collections::{BTreeSet, HashMap};
 
@@ -34,11 +34,12 @@ impl Source {
             claim: Mutex::new(None),
         }
     }
-    pub async fn configured_proxy(selector: Option<&str>) -> crate::Result<Option<Self>> {
-        if std::env::var_os("FUJIMOD_USB_PROXY_URL").is_none() {
-            return Ok(None);
-        }
-        let mut devices = crate::connection::discover(DeviceFilter::Fujifilm).await?;
+    pub async fn proxy(
+        source: &DiscoverySource,
+        selector: Option<&str>,
+        ready: Option<std::path::PathBuf>,
+    ) -> crate::Result<Self> {
+        let mut devices = crate::connection::discover(source, DeviceFilter::Fujifilm).await?;
         if let Some(selector) = selector {
             devices.retain(|device| {
                 device.bus_id() == selector || device.serial_number() == Some(selector)
@@ -50,12 +51,12 @@ impl Source {
         let Device::Proxy(device) = devices.remove(0) else {
             return Err(error("Expected proxy camera"));
         };
-        Ok(Some(Self::Proxy {
+        Ok(Self::Proxy {
             device: Box::new(device),
-            ready: std::env::var_os("FUJIMOD_USB_AGENT_READY").map(Into::into),
+            ready,
             clients: Mutex::new(HashMap::new()),
             claimed: Mutex::new(BTreeSet::new()),
-        }))
+        })
     }
     pub fn descriptor(&self) -> &fujimod_usb_proxy::Device {
         match self {
@@ -178,7 +179,7 @@ impl Source {
                             let endpoint: Endpoint =
                                 serde_json::from_slice(&std::fs::read(path).map_err(error)?)
                                     .map_err(error)?;
-                            Client::connect(&endpoint.url, &endpoint.token).await?
+                            device.connect_via(&endpoint.url, &endpoint.token).await?
                         } else {
                             device.connect().await?
                         });
@@ -213,7 +214,7 @@ mod tests {
     use super::*;
     use async_tungstenite::tungstenite::Message as Frame;
 
-    async fn server() -> (String, Arc<Mutex<Vec<Operation>>>) {
+    async fn server(expected_token: &'static str) -> (String, Arc<Mutex<Vec<Operation>>>) {
         let listener = async_net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("ws://{}/usb-proxy/ws", listener.local_addr().unwrap());
         let calls = Arc::new(Mutex::new(Vec::new()));
@@ -229,7 +230,9 @@ mod tests {
                             let mut pipeline = Pipeline::default();
                             while let Some(Ok(Frame::Binary(raw))) = socket.next().await {
                                 let message = Message::decode(&raw).unwrap();
-                                let reply = if matches!(message, Message::Hello { .. }) {
+                                let reply = if let Message::Hello { token, reason, .. } = message {
+                                    assert_eq!(token, expected_token);
+                                    assert_eq!(reason.as_deref(), Some("forwarding test"));
                                     Some(Message::Ready {
                                         version: VERSION,
                                         id: "test".into(),
@@ -289,8 +292,7 @@ mod tests {
     #[test]
     fn proxy_share_forwards_sessions_and_reloads_the_agent_endpoint() {
         futures_lite::future::block_on(async {
-            let (url, first) = server().await;
-            let device = Client::discover(&url, "test").await.unwrap().remove(0);
+            let (url, first) = server("test").await;
             let ready = std::env::temp_dir()
                 .join(format!("fujimod-share-source-{}.json", std::process::id()));
             std::fs::write(
@@ -298,12 +300,17 @@ mod tests {
                 serde_json::to_vec(&serde_json::json!({"url": url, "token": "test"})).unwrap(),
             )
             .unwrap();
-            let source = Source::Proxy {
-                device: Box::new(device),
-                ready: Some(ready.clone()),
-                clients: Mutex::default(),
-                claimed: Mutex::default(),
-            };
+            let source = Source::proxy(
+                &DiscoverySource::Proxy {
+                    url,
+                    token: "test".into(),
+                    reason: Some("forwarding test".into()),
+                },
+                Some("camera"),
+                Some(ready.clone()),
+            )
+            .await
+            .unwrap();
             let open = Operation::Open {
                 configuration: 1,
                 interface: 0,
@@ -330,10 +337,10 @@ mod tests {
                 first.lock().unwrap().as_slice(),
                 [Operation::List, Operation::Open { .. }, Operation::Close]
             ));
-            let (next_url, second) = server().await;
+            let (next_url, second) = server("next").await;
             std::fs::write(
                 &ready,
-                serde_json::to_vec(&serde_json::json!({"url": next_url, "token": "test"})).unwrap(),
+                serde_json::to_vec(&serde_json::json!({"url": next_url, "token": "next"})).unwrap(),
             )
             .unwrap();
             assert!(source.execute("two", message(open)).await.error.is_none());

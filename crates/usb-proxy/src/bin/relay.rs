@@ -16,7 +16,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
         .collect();
-    let mut app = fujimod_usb_proxy::relay::router(token, origins.clone())?;
+    let bindings = std::env::var_os("FUJIMOD_USB_PROXY_BINDINGS")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../bindings/javascript")
+        });
+    let mut app = fujimod_usb_proxy::relay::router(token, origins.clone(), bindings)?;
     // Local development only: pages that share a camera register their link.
     if let Ok(directory) = std::env::var("FUJIMOD_USB_PROXY_DEV_SHARES") {
         app = app.merge(fujimod_usb_proxy::dev_shares::router(

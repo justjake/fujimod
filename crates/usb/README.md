@@ -566,13 +566,12 @@ studied layout); the host does not add a compensating write.
 ## Remote USB
 
 The [USB proxy crate](../usb-proxy/README.md) exports browser-permitted devices
-through a relay. `connection::discover_proxy(url, token, filter)` returns the
-same local-or-remote `connection::Device` used by `interfaces` and
-`Connection::open`. Both bindings expose this discovery API, including Pyodide.
-Native callers may instead set `FUJIMOD_USB_PROXY_URL` and
-`FUJIMOD_USB_PROXY_TOKEN` for existing discovery calls. Remote failure never
-falls back to a local device. ff80 commands, trace records and completion
-fencing execute in this core for either transport.
+through a relay. Rust callers pass a `DiscoverySource` to
+`connection::discover`. `DiscoverySource::Local` enumerates this host's USB
+devices. For a known remote endpoint, `connection::discover_proxy(url, token,
+filter)` also works in Rust, native Python, JavaScript and Pyodide. The returned
+`connection::Device` works with `interfaces` and `Connection::open`.
+ff80 commands, trace records and completion fencing work with either source.
 
 ## Session reclaim and callback invocation
 

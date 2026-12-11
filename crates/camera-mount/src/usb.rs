@@ -4,7 +4,9 @@ use crate::{Device, Region, Result, transport::Transport};
 use fujimod_catalog::ReferenceCatalog;
 use fujimod_catalog_bulk::FirmwareBulk;
 use fujimod_usb::{
-    connection::{self, Connection, DeviceFilter, InterfaceSelection, TransferOptions},
+    connection::{
+        self, Connection, DeviceFilter, DiscoverySource, InterfaceSelection, TransferOptions,
+    },
     ff80::{
         Session, SessionState,
         commands::{
@@ -68,8 +70,11 @@ impl Sessions for Target {
         connection.begin_session(None).await
     }
 }
-async fn target(device_id: Option<String>) -> std::result::Result<Target, String> {
-    let mut devices = connection::discover(DeviceFilter::Diagnostic)
+async fn target(
+    source: &DiscoverySource,
+    device_id: Option<String>,
+) -> std::result::Result<Target, String> {
+    let mut devices = connection::discover(source, DeviceFilter::Diagnostic)
         .await
         .map_err(|e| e.to_string())?;
     if let Some(id) = device_id {
@@ -102,11 +107,12 @@ async fn target(device_id: Option<String>) -> std::result::Result<Target, String
     })
 }
 fn automatic_firmware(
+    source: &DiscoverySource,
     device_id: Option<String>,
     catalog: &ReferenceCatalog,
 ) -> std::result::Result<String, String> {
     block_on(async {
-        let mut target = target(device_id).await?;
+        let mut target = target(source, device_id).await?;
         let mut session = target.open().await.map_err(|e| e.to_string())?;
         let identity = async {
             let product = session.device_info(InfoSelector::Product).await?;
@@ -564,6 +570,7 @@ impl UsbDevice {
     /// its allocation until idle cleanup. With `hold`, the preflight's session
     /// and helper qualification serve every request until close.
     pub fn connect(
+        source: DiscoverySource,
         firmware: String,
         device_id: Option<String>,
         limits: DebugMemoryLimits,
@@ -572,7 +579,7 @@ impl UsbDevice {
     ) -> std::result::Result<(Self, Vec<Region>), Box<dyn std::error::Error + Send + Sync>> {
         let catalog = ReferenceCatalog::bundled()?;
         let firmware = if firmware == "auto" {
-            automatic_firmware(device_id.clone(), &catalog)?
+            automatic_firmware(&source, device_id.clone(), &catalog)?
         } else {
             firmware
         };
@@ -618,7 +625,7 @@ impl UsbDevice {
             .name("camera-mount-usb".into())
             .spawn(move || {
                 block_on(async {
-                    let target = target(device_id).await;
+                    let target = target(&source, device_id).await;
                     let target = match target {
                         Ok(target) => target,
                         Err(error) => {
