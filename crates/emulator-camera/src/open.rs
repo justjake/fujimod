@@ -1287,11 +1287,20 @@ fn finish_boot(
                 .map_err(|error| OpenError::at(Stage::Rec, error))?;
         }
     }
+    if board_installs_panel(resolved) {
+        return Ok(());
+    }
     // A panel compiled before the firmware's calibration existed is replaced
     // so presses answer the loaded firmware.
     session.controls = None;
     session.contact_driver = None;
     connect_controls(session, resolved, ticks_per_second, Stage::Rec)
+}
+
+/// Whether the board builds its own control panel when it opens, from the
+/// body's ladders, so the camera layer neither compiles nor replaces one.
+fn board_installs_panel(resolved: &ResolvedConfiguration) -> bool {
+    matches!(boot::startup_path(resolved), Ok(StartupPath::Xp5))
 }
 
 /// Build and install the catalog's physical-controls panel for this session.
@@ -1376,20 +1385,22 @@ fn hold_boot_inputs(
     if holds.is_empty() {
         return Ok(());
     }
-    let located = fujimod_catalog_wiring::locate(&resolved.reference)
+    if !board_installs_panel(resolved) {
+        let located = fujimod_catalog_wiring::locate(&resolved.reference)
+            .map_err(|error| OpenError::at(Stage::BootRom, error))?;
+        let controls = fujimod_emulator_controls::compile_provisional(
+            &located,
+            &session.definition,
+            ticks_per_second,
+        )
         .map_err(|error| OpenError::at(Stage::BootRom, error))?;
-    let controls = fujimod_emulator_controls::compile_provisional(
-        &located,
-        &session.definition,
-        ticks_per_second,
-    )
-    .map_err(|error| OpenError::at(Stage::BootRom, error))?;
-    session
-        .configure_controls(controls.wiring)
-        .map_err(|error| OpenError::at(Stage::BootRom, error))?;
-    session
-        .configure_contact_driver(controls.confirmation)
-        .map_err(|error| OpenError::at(Stage::BootRom, error))?;
+        session
+            .configure_controls(controls.wiring)
+            .map_err(|error| OpenError::at(Stage::BootRom, error))?;
+        session
+            .configure_contact_driver(controls.confirmation)
+            .map_err(|error| OpenError::at(Stage::BootRom, error))?;
+    }
     for hold in holds {
         let driver = session
             .contact_driver
