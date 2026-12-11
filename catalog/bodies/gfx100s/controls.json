@@ -27,6 +27,51 @@
     }
   },
   "controls": {
+    "ael_button": {
+      "name": "AEL button",
+      "location": "rear",
+      "manual_page": 3,
+      "face": "AEL",
+      "assignable": true,
+      "pushable": true,
+      "mechanical": false,
+      "behavior": {
+        "kind": "button"
+      }
+    },
+    "af_on_button": {
+      "name": "AFON button",
+      "location": "rear",
+      "manual_page": 3,
+      "face": "AFON",
+      "assignable": true,
+      "pushable": true,
+      "mechanical": false,
+      "behavior": {
+        "kind": "button"
+      }
+    },
+    "delete_button": {
+      "name": "Delete button",
+      "location": "rear",
+      "manual_page": 3,
+      "icon": "delete",
+      "assignable": false,
+      "pushable": true,
+      "mechanical": false,
+      "behavior": {
+        "kind": "button"
+      }
+    },
+    "diopter_adjustment": {
+      "name": "Diopter adjustment control",
+      "location": "top",
+      "manual_page": 2,
+      "short_name": "DIOPTER",
+      "assignable": false,
+      "pushable": false,
+      "mechanical": true
+    },
     "disp_back_button": {
       "name": "DISP (display)/BACK button",
       "location": "rear",
@@ -46,6 +91,145 @@
         }
       }
     },
+    "drive_button": {
+      "name": "DRIVE button",
+      "location": "rear",
+      "manual_page": 3,
+      "face": "DRIVE",
+      "assignable": false,
+      "pushable": true,
+      "mechanical": false,
+      "behavior": {
+        "kind": "button"
+      }
+    },
+    "fn1_button": {
+      "name": "Fn1 / exposure compensation button",
+      "location": "top",
+      "manual_page": 2,
+      "face": "Fn1",
+      "assignable": true,
+      "pushable": true,
+      "mechanical": false,
+      "behavior": {
+        "kind": "button"
+      }
+    },
+    "fn2_button": {
+      "name": "Fn2 button",
+      "location": "top",
+      "manual_page": 2,
+      "face": "Fn2",
+      "assignable": true,
+      "pushable": true,
+      "mechanical": false,
+      "behavior": {
+        "kind": "button"
+      }
+    },
+    "fn3_button": {
+      "name": "Fn3 button",
+      "location": "top",
+      "manual_page": 2,
+      "face": "Fn3",
+      "assignable": true,
+      "pushable": true,
+      "mechanical": false,
+      "behavior": {
+        "kind": "button"
+      }
+    },
+    "fn4_button": {
+      "name": "Fn4 button",
+      "location": "front",
+      "manual_page": 2,
+      "face": "Fn4",
+      "assignable": true,
+      "pushable": true,
+      "mechanical": false,
+      "behavior": {
+        "kind": "button"
+      }
+    },
+    "focus_mode_selector": {
+      "name": "Focus mode selector",
+      "location": "rear",
+      "manual_page": 3,
+      "short_name": "FOCUS",
+      "assignable": false,
+      "pushable": false,
+      "positions": [
+        {
+          "id": "S",
+          "label": "S"
+        },
+        {
+          "id": "C",
+          "label": "C"
+        },
+        {
+          "id": "M",
+          "label": "M"
+        }
+      ],
+      "mechanical": false,
+      "behavior": {
+        "kind": "switch",
+        "positions": [
+          {
+            "id": "S"
+          },
+          {
+            "id": "C"
+          },
+          {
+            "id": "M"
+          }
+        ]
+      }
+    },
+    "focus_stick": {
+      "name": "Focus stick (focus lever)",
+      "location": "rear",
+      "manual_page": 3,
+      "short_name": "FOCUS",
+      "assignable": false,
+      "pushable": true,
+      "mechanical": false,
+      "behavior": {
+        "kind": "pad",
+        "directions": {
+          "up": null,
+          "down": null,
+          "left": null,
+          "right": null
+        }
+      }
+    },
+    "front_command_dial": {
+      "name": "Front command dial",
+      "location": "front",
+      "manual_page": 3,
+      "short_name": "FRONT DIAL",
+      "assignable": false,
+      "pushable": true,
+      "mechanical": false,
+      "behavior": {
+        "kind": "dial",
+        "motion": {
+          "kind": "steps"
+        }
+      }
+    },
+    "lens_release_button": {
+      "name": "Lens release button",
+      "location": "front",
+      "manual_page": 2,
+      "short_name": "LENS",
+      "assignable": false,
+      "pushable": false,
+      "mechanical": true
+    },
     "menu_ok_button": {
       "name": "MENU/OK button",
       "location": "rear",
@@ -63,6 +247,134 @@
           "kind": "debug_key",
           "name": "EXE_M"
         }
+      }
+    },
+    "mode_dial": {
+      "name": "Mode dial",
+      "location": "top",
+      "manual_page": 2,
+      "short_name": "MODE",
+      "assignable": false,
+      "pushable": false,
+      "positions": [
+        {
+          "id": "P",
+          "label": "P"
+        },
+        {
+          "id": "S",
+          "label": "S"
+        },
+        {
+          "id": "A",
+          "label": "A"
+        },
+        {
+          "id": "M",
+          "label": "M"
+        },
+        {
+          "id": "C1",
+          "label": "C1"
+        },
+        {
+          "id": "C2",
+          "label": "C2"
+        },
+        {
+          "id": "C3",
+          "label": "C3"
+        },
+        {
+          "id": "C4",
+          "label": "C4"
+        },
+        {
+          "id": "C5",
+          "label": "C5"
+        },
+        {
+          "id": "C6",
+          "label": "C6"
+        }
+      ],
+      "mechanical": false,
+      "behavior": {
+        "kind": "dial",
+        "motion": {
+          "kind": "positions",
+          "positions": [
+            {
+              "id": "P"
+            },
+            {
+              "id": "S"
+            },
+            {
+              "id": "A"
+            },
+            {
+              "id": "M"
+            },
+            {
+              "id": "C1"
+            },
+            {
+              "id": "C2"
+            },
+            {
+              "id": "C3"
+            },
+            {
+              "id": "C4"
+            },
+            {
+              "id": "C5"
+            },
+            {
+              "id": "C6"
+            }
+          ]
+        }
+      }
+    },
+    "mode_dial_lock": {
+      "name": "Mode dial lock release",
+      "location": "top",
+      "manual_page": 2,
+      "short_name": "DIAL LOCK",
+      "assignable": false,
+      "pushable": false,
+      "mechanical": true
+    },
+    "on_off_switch": {
+      "name": "ON/OFF switch",
+      "location": "top",
+      "manual_page": 2,
+      "short_name": "POWER",
+      "assignable": false,
+      "pushable": false,
+      "positions": [
+        {
+          "id": "OFF",
+          "label": "OFF"
+        },
+        {
+          "id": "ON",
+          "label": "ON"
+        }
+      ],
+      "mechanical": false,
+      "behavior": {
+        "kind": "switch",
+        "positions": [
+          {
+            "id": "OFF"
+          },
+          {
+            "id": "ON"
+          }
+        ]
       }
     },
     "playback_button": {
@@ -84,6 +396,18 @@
         }
       }
     },
+    "q_button": {
+      "name": "Q button",
+      "location": "rear",
+      "manual_page": 3,
+      "face": "Q",
+      "assignable": true,
+      "pushable": true,
+      "mechanical": false,
+      "behavior": {
+        "kind": "button"
+      }
+    },
     "rear_command_dial": {
       "name": "Rear command dial",
       "location": "rear",
@@ -97,6 +421,18 @@
         "motion": {
           "kind": "steps"
         }
+      }
+    },
+    "secondary_backlight_button": {
+      "name": "Secondary monitor backlight button",
+      "location": "rear",
+      "manual_page": 3,
+      "short_name": "BACKLIGHT",
+      "assignable": false,
+      "pushable": true,
+      "mechanical": false,
+      "behavior": {
+        "kind": "button"
       }
     },
     "shutter_button": {
@@ -113,6 +449,59 @@
           "full_press": null,
           "half_press": null
         }
+      }
+    },
+    "still_movie_switch": {
+      "name": "STILL/MOVIE mode switch",
+      "location": "top",
+      "manual_page": 2,
+      "short_name": "STILL MOV",
+      "assignable": false,
+      "pushable": false,
+      "positions": [
+        {
+          "id": "STILL",
+          "label": "STILL"
+        },
+        {
+          "id": "MOVIE",
+          "label": "MOVIE"
+        }
+      ],
+      "mechanical": false,
+      "behavior": {
+        "kind": "switch",
+        "positions": [
+          {
+            "id": "STILL"
+          },
+          {
+            "id": "MOVIE"
+          }
+        ]
+      }
+    },
+    "touchscreen": {
+      "name": "LCD touch screen",
+      "location": "rear",
+      "manual_page": 3,
+      "assignable": true,
+      "pushable": false,
+      "mechanical": false,
+      "behavior": {
+        "kind": "touch"
+      }
+    },
+    "view_mode_button": {
+      "name": "VIEW MODE button",
+      "location": "rear",
+      "manual_page": 3,
+      "face": "VIEW MODE",
+      "assignable": false,
+      "pushable": true,
+      "mechanical": false,
+      "behavior": {
+        "kind": "button"
       }
     }
   }
