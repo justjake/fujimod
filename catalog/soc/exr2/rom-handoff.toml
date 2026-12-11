@@ -1,10 +1,18 @@
 # Measured from the shared EXR II ROM, using stock X70 1.10 and X100T 1.11.
 # ROM SHA-256 4ecedfbfc1910bde488d36abe4380621f8845e6afcfc6cf54a49a33ec0abf9be.
 # Each write is [guest tick, physical address, width in bytes, value].
-# The NAND-controller transactions that load stage 1 are performed by the loader.
+# The loader reads stage 1 directly from NAND.
 rom_sha256 = "4ecedfbfc1910bde488d36abe4380621f8845e6afcfc6cf54a49a33ec0abf9be"
 tick = 2499
 phase = 20
+retired_instructions = 59996
+# NAND configuration that stage 1 saves and restores after its own transfers.
+# Each entry is [physical address, value] after the ROM's last transfer.
+nand_readback = [
+    [0xfff52050, 0x22312131],
+    [0xfff52058, 0x00000200],
+    [0xfff52078, 0x00000605],
+]
 writes = [
     [   2, 0xfff88084, 4, 0x00000001],
     [  86, 0xfff89008, 4, 0x0c000c00],
@@ -208,7 +216,7 @@ writes = [
     [2499, 0xfff98008, 4, 0x00000002],
 ]
 
-# The X100T has one different DRAM PHY value, at the same point in the sequence.
+# The X100T has one different DRAM PHY value, keyed by its zero-based write index.
 [write_overrides.x100t]
 112 = 0x04040001
 

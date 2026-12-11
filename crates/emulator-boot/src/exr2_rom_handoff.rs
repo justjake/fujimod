@@ -14,6 +14,8 @@ pub(crate) struct Handoff {
     pub rom_sha256: String,
     tick: u64,
     phase: u64,
+    retired_instructions: usize,
+    nand_readback: Vec<(u64, u64)>,
     writes: Vec<(u64, u64, u8, u64)>,
     write_overrides: BTreeMap<String, BTreeMap<String, u64>>,
     core0: Processor,
@@ -39,6 +41,12 @@ impl Handoff {
             .as_str()
             .ok_or("EXR II ROM hand-off needs a body")?;
         let overrides = self.write_overrides.get(body);
+        let nand = session.nand_medium("nand")?;
+        let geometry = if nand.options().page_bytes == 512 {
+            4
+        } else {
+            1
+        };
         let writes =
             self.writes
                 .iter()
@@ -54,9 +62,17 @@ impl Handoff {
                             .unwrap_or(value),
                     },
                 );
+        let nand_state = std::iter::once((0xfff5_2000, geometry))
+            .chain(self.nand_readback.iter().copied())
+            .map(|(address, value)| StartupDeviceWrite {
+                tick: self.tick,
+                address,
+                size: 4,
+                value,
+            });
         session
             .board
-            .initialize_device_bus(0, writes, self.tick, self.phase)?;
+            .initialize_device_bus(0, writes.chain(nand_state), self.tick, self.phase)?;
         load_stage_one(session)?;
 
         let cpu = session.board.cpu(0)?;
@@ -90,7 +106,10 @@ impl Handoff {
                 .board
                 .write_register(0, register, u64::from(value))?;
         }
-        Ok(())
+        let quantum = super::session_quantum(session)?;
+        session
+            .board
+            .initialize_processor_turn(0, self.retired_instructions, quantum)
     }
 }
 
