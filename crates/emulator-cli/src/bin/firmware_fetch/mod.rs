@@ -1,5 +1,6 @@
 use super::Command;
 use fujimod_emulator_camera::{Library, RECORD_DIRECTORY, RECORD_FILE};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -52,8 +53,13 @@ pub(super) fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Option<C
     Ok(Some(Command::FirmwareFetch(Arguments { library, ids })))
 }
 
+#[derive(Deserialize)]
+struct Downloads {
+    updates: BTreeMap<String, String>,
+}
+
 pub(super) fn run(arguments: Arguments) -> Result<(), String> {
-    let downloads: BTreeMap<String, String> =
+    let downloads: Downloads =
         serde_json::from_str(DOWNLOADS).map_err(|error| error.to_string())?;
     let library = Library::new(arguments.library).map_err(|error| error.to_string())?;
     for id in arguments.ids {
@@ -67,6 +73,7 @@ pub(super) fn run(arguments: Arguments) -> Result<(), String> {
             continue;
         }
         let url = downloads
+            .updates
             .get(&id)
             .ok_or_else(|| format!("{id} has no public update download"))?;
 
