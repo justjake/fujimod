@@ -14,6 +14,17 @@ use std::time::{Duration, Instant};
 // that hardware work is live.
 const SOFTWARE_INTERRUPT_GRANT: u64 = 256;
 
+/// The instructions one processor runs per turn while software interrupt work
+/// is live. A processor's own hint may ask for more to amortize its handoff,
+/// but a rendezvous that every core leaves after seeing all flags set needs the
+/// other cores to run before the initiator can start its next request: a
+/// 1024-instruction grant let the initiator clear the flags again first and
+/// left a core spinning forever, while 256 and fewer completed every run.
+fn software_interrupt_grant(hint: Option<NonZeroU64>) -> u64 {
+    hint.map_or(SOFTWARE_INTERRUPT_GRANT, NonZeroU64::get)
+        .min(SOFTWARE_INTERRUPT_GRANT)
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct WindowTicks {
     pub standard: u64,
@@ -942,9 +953,7 @@ impl Board {
                 let admission = if !is_window_aprofile(cpu.model()) {
                     WindowRun::Independent
                 } else if let Some(turns) = &turns {
-                    let grant = cpu
-                        .instruction_grant_hint()
-                        .map_or(SOFTWARE_INTERRUPT_GRANT, NonZeroU64::get);
+                    let grant = software_interrupt_grant(cpu.instruction_grant_hint());
                     let turn = turns.turn(core, grant);
                     WindowRun::Counted(
                         if let Some(start) = start.as_ref().filter(|_| first_dispatch) {
@@ -1228,6 +1237,16 @@ mod tests {
     use fujimod_catalog_configuration::RunEngine;
     use fujimod_emulator_devices::{Cx, Device};
     use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn software_interrupt_grants_never_exceed_the_rendezvous_safe_size() {
+        assert_eq!(software_interrupt_grant(None), SOFTWARE_INTERRUPT_GRANT);
+        assert_eq!(
+            software_interrupt_grant(NonZeroU64::new(1024)),
+            SOFTWARE_INTERRUPT_GRANT
+        );
+        assert_eq!(software_interrupt_grant(NonZeroU64::new(64)), 64);
+    }
 
     struct Probe(Arc<Mutex<Vec<u64>>>, std::thread::ThreadId);
     impl Device for Probe {

@@ -170,6 +170,7 @@ fn devices_and_resources(
     card_images: &[(u64, &fujimod_emulator_devices::parts::sd_card::Card)],
     soc: &Soc,
     companion_core: Option<usize>,
+    power: Option<&super::Power>,
 ) -> Result<(Vec<DeviceWindow>, xp5_board::Resources), String> {
     let pins = fujimod_emulator_devices::xp5::pins::Pins::shared();
     let companion = match state
@@ -197,6 +198,7 @@ fn devices_and_resources(
         storage: None,
         displays: BTreeMap::new(),
         pwm: Default::default(),
+        power: power.map(|power| power.rail.clone()),
     };
     for &(base, card) in card_images {
         // A raw card image replaces the formatted volume of its slot: `--card-image` in slot 1,
@@ -209,6 +211,12 @@ fn devices_and_resources(
     }
     for window in &mut windows {
         match window.kind.as_str() {
+            "flash-storage" if power.is_some_and(|power| power.flash.borrow().is_some()) => {
+                // A cold epoch keeps what the guest wrote to flash.
+                resources.storage = power.and_then(|power| power.flash.borrow().clone());
+                window.options.remove("dat_origin");
+                window.options.remove("xor");
+            }
             "flash-storage" => {
                 let number = |key: &str| {
                     window
@@ -240,6 +248,9 @@ fn devices_and_resources(
                     ))),
                     other => return Err(format!("unknown flash storage medium {other}")),
                 });
+                if let Some(power) = power {
+                    *power.flash.borrow_mut() = resources.storage.clone();
+                }
                 window.options.remove("dat_origin");
                 window.options.remove("xor");
             }
@@ -779,6 +790,7 @@ pub(crate) fn open_from(
     profile: Option<&super::profile::Placed>,
     flash_seeds: &[(u64, std::path::PathBuf)],
     handover: Option<super::Handover>,
+    power: Option<&super::Power>,
 ) -> Result<Opened, String> {
     let mask_rom = rom.is_some_and(|start| matches!(start.entry, Entry::MaskRom(_)));
     let rom_state;
@@ -1280,6 +1292,7 @@ pub(crate) fn open_from(
             .processors
             .iter()
             .position(|processor| processor.model == ProcessorModel::CortexM4),
+        power,
     )?;
     if windows.is_empty() {
         return Err("X100VI caller boot manifest has no device windows".into());
@@ -1288,7 +1301,12 @@ pub(crate) fn open_from(
     {
         return Err("flash seeds require a single flash storage device".into());
     }
-    let applied_seeds = seed_flash(resources.storage.as_ref(), profile, flash_seeds)?;
+    // A cold epoch's flash already holds the seeds and profile of the first.
+    let applied_seeds = if power.is_some_and(|power| power.epoch.is_some()) {
+        Vec::new()
+    } else {
+        seed_flash(resources.storage.as_ref(), profile, flash_seeds)?
+    };
     let mut images = initial_images(firmware, state)?;
     if let Some(Entry::MaskRom(bytes)) = rom.map(|rom| &rom.entry) {
         images.push(MemoryImage {
@@ -1454,6 +1472,7 @@ pub(crate) fn open_from(
             Some(super::Handover::Source(engine)) => Some(engine),
             _ => None,
         },
+        epoch: power.and_then(|power| power.epoch.clone()),
     })?;
     session.board.set_report_tick_rate(ticks_per_second);
     if let Some((options, names)) = panel {

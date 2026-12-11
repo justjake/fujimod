@@ -3394,6 +3394,17 @@
                 "integer",
                 "null"
               ]
+            },
+            "power_latch": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/GpioPin"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The output pin that holds the supply on; driving it low cuts the supply."
             }
           },
           "required": [
@@ -17108,6 +17119,29 @@
         }
       ]
     },
+    "GpioPin": {
+      "additionalProperties": false,
+      "description": "One GPIO pin: a port of the bank and a pin of that port.",
+      "properties": {
+        "pin": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "port": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "port",
+        "pin"
+      ],
+      "type": "object"
+    },
     "GpioPinLevel": {
       "additionalProperties": false,
       "description": "One input pad level at reset.",
@@ -19391,6 +19425,17 @@
             }
           ],
           "description": "Declared USB PHY programming-port state."
+        },
+        "xp4_dotlcd": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResetXp4DotLcd"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Declared XP4 channel-1 dot-LCD DMA transport."
         },
         "xp4_sensor_frame_timing": {
           "anyOf": [
@@ -24377,6 +24422,17 @@
                 }
               ],
               "description": "Transport the controller speaks, when located."
+            },
+            "wake_alarm": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PowerWakeAlarm"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Wake alarm that restores the supply, when located."
             }
           },
           "required": [
@@ -25567,6 +25623,52 @@
         "result_register",
         "accept_mask",
         "accept_value"
+      ],
+      "type": "object"
+    },
+    "PowerWakeAlarm": {
+      "additionalProperties": false,
+      "description": "The wake alarm of a power controller: writing `enable_value` to `enable`\narms a wake after the number of seconds held in the `seconds_low` and\n`seconds_high` registers, and any other value to `enable` disarms it.",
+      "properties": {
+        "enable": {
+          "description": "Register whose write arms or disarms the alarm.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "enable_value": {
+          "description": "Value written to `enable` that arms the alarm.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "evidence": {
+          "$ref": "#/$defs/Evidence",
+          "description": "How the alarm was established."
+        },
+        "seconds_high": {
+          "description": "Register holding the high word of the delay in seconds.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "seconds_low": {
+          "description": "Register holding the low word of the delay in seconds.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "seconds_low",
+        "seconds_high",
+        "enable",
+        "enable_value",
+        "evidence"
       ],
       "type": "object"
     },
@@ -27577,6 +27679,58 @@
       ],
       "type": "object"
     },
+    "ResetFixedSpiInputs": {
+      "additionalProperties": false,
+      "description": "Declared fixed-level spi input facts.",
+      "properties": {
+        "basis": {
+          "description": "Declared basis.",
+          "type": "string"
+        },
+        "level": {
+          "description": "Declared level.",
+          "type": "string"
+        },
+        "power_checksum_registers": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResetPowerChecksumRegisters"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Declared power checksum registers."
+        },
+        "power_registers": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResetPowerRegisters"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Declared power registers."
+        },
+        "stabilizer_link": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResetStabilizerLink"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Declared in-body stabilizer controller on this port."
+        }
+      },
+      "required": [
+        "basis",
+        "level"
+      ],
+      "type": "object"
+    },
     "ResetFlashApertureContents": {
       "additionalProperties": false,
       "description": "Contents behind a memory-mapped flash read aperture.",
@@ -27737,6 +27891,21 @@
             "type": "integer"
           },
           "type": "array"
+        },
+        "pad_readback": {
+          "description": "External pad readback mask per bank for input-direction data reads.",
+          "items": {
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 16,
+          "minItems": 16,
+          "type": [
+            "array",
+            "null"
+          ]
         }
       },
       "required": [
@@ -29149,6 +29318,19 @@
           "minimum": 0,
           "type": "integer"
         },
+        "retained_commit_group": {
+          "description": "Optional subset of stored words required for each retained commit.",
+          "items": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "retained_valid_mask": {
           "description": "Declared retained valid mask.",
           "format": "uint64",
@@ -29388,6 +29570,10 @@
           "minimum": 0,
           "type": "integer"
         },
+        "single_read_descriptor": {
+          "description": "Accept the sensor command block's single-read DMA descriptor.",
+          "type": "boolean"
+        },
         "statistics_scene": {
           "$ref": "#/$defs/ResetStatisticsScene",
           "description": "Declared statistics scene."
@@ -29611,56 +29797,15 @@
       "type": "object"
     },
     "ResetSpiInputs": {
-      "additionalProperties": false,
-      "description": "Declared spi inputs facts.",
-      "properties": {
-        "basis": {
-          "description": "Declared basis.",
-          "type": "string"
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ResetFixedSpiInputs"
         },
-        "level": {
-          "description": "Declared level.",
-          "type": "string"
-        },
-        "power_checksum_registers": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ResetPowerChecksumRegisters"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Declared power checksum registers."
-        },
-        "power_registers": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ResetPowerRegisters"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Declared power registers."
-        },
-        "stabilizer_link": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ResetStabilizerLink"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Declared in-body stabilizer controller on this port."
+        {
+          "$ref": "#/$defs/UnknownSpiInput"
         }
-      },
-      "required": [
-        "basis",
-        "level"
       ],
-      "type": "object"
+      "description": "A fixed/protocol SPI input or an explicitly unknown peer."
     },
     "ResetStabilizerLink": {
       "additionalProperties": false,
@@ -30255,6 +30400,42 @@
         "name",
         "offset",
         "value"
+      ],
+      "type": "object"
+    },
+    "ResetXp4DotLcd": {
+      "additionalProperties": false,
+      "description": "Declared XP4 channel-1 dot-LCD DMA transport hypothesis.",
+      "properties": {
+        "basis": {
+          "description": "Declared basis.",
+          "type": "string"
+        },
+        "delay_ticks": {
+          "description": "Virtual ticks from DMA start to transfer completion.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "force_error": {
+          "description": "Report a transfer error instead of completing normally.",
+          "type": "boolean"
+        },
+        "never_complete": {
+          "description": "Keep DMA transfers permanently pending without completing.",
+          "type": "boolean"
+        },
+        "transfer_bytes": {
+          "description": "Number of bytes in each DMA transfer (four-byte aligned, up to 16 MiB).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "basis",
+        "transfer_bytes",
+        "delay_ticks"
       ],
       "type": "object"
     },
@@ -35356,6 +35537,24 @@
         "firmware_id",
         "firmware_sha256",
         "ui_setting_names"
+      ],
+      "type": "object"
+    },
+    "UnknownSpiInput": {
+      "additionalProperties": false,
+      "description": "Explicit peer that must refuse unmodeled traffic, without an assumed level.",
+      "properties": {
+        "basis": {
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "unknown_peer": {
+          "const": true
+        }
+      },
+      "required": [
+        "basis",
+        "unknown_peer"
       ],
       "type": "object"
     },

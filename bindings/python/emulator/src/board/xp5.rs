@@ -5,6 +5,24 @@ use fujimod_catalog_configuration::RunEngine;
 pub(super) struct Opened {
     pub session: fujimod_emulator_session::Session,
     pub inputs: fujimod_emulator_xp5_board::session::Inputs,
+    /// Publishes the inputs of each board a power cycle rebuilds. The session
+    /// is rebuilt in place, so the inputs held here reach a dead board once the
+    /// supply has cycled; every method that drives the board adopts the newest
+    /// ones first ([`Opened::adopt_latest`]).
+    pub latest_inputs: Option<fujimod_emulator_xp5_board::power_cycle::LatestInputs>,
+}
+impl Opened {
+    /// Drive the board the session holds now: take the inputs a power cycle
+    /// published since the last call.
+    pub fn adopt_latest(&mut self) {
+        if let Some(latest) = self
+            .latest_inputs
+            .as_ref()
+            .and_then(|latest| latest.borrow_mut().take())
+        {
+            self.inputs = latest;
+        }
+    }
 }
 
 impl Board {
@@ -40,7 +58,11 @@ impl Board {
             memory_watch: None,
             function_watch: None,
             instruction_points: BTreeMap::new(),
-            backend: Some(Backend::Xp5(Box::new(Opened { session, inputs }))),
+            backend: Some(Backend::Xp5(Box::new(Opened {
+                session,
+                inputs,
+                latest_inputs: None,
+            }))),
             objects: BTreeMap::new(),
             failures: Failures::default(),
             read_limit,
@@ -52,7 +74,10 @@ impl Board {
 impl Board {
     fn xp5_opened_mut(&mut self, what: &str) -> PyResult<&mut Opened> {
         match self.backend.as_mut() {
-            Some(Backend::Xp5(opened)) => Ok(opened),
+            Some(Backend::Xp5(opened)) => {
+                opened.adopt_latest();
+                Ok(opened)
+            }
             _ => Err(PyValueError::new_err(format!(
                 "XP5 {what} requires an XP5 graph"
             ))),
@@ -105,18 +130,49 @@ impl Board {
                 "Physical XP5 GPIO input requires an XP5 graph",
             ));
         };
+        opened.adopt_latest();
         opened
             .inputs
             .gpio(&mut opened.session, port, pin, high)
             .map_err(error)
     }
-    fn xp5_gpio_level(&self, port: usize, pin: usize) -> PyResult<bool> {
-        let Some(Backend::Xp5(opened)) = self.backend.as_ref() else {
+    fn xp5_gpio_level(&mut self, port: usize, pin: usize) -> PyResult<bool> {
+        let Some(Backend::Xp5(opened)) = self.backend.as_mut() else {
             return Err(PyValueError::new_err(
                 "Physical XP5 GPIO input requires an XP5 graph",
             ));
         };
+        opened.adopt_latest();
         opened.inputs.gpio_level(port, pin).map_err(error)
+    }
+    /// The power controller's registers by index, as last written. Readable
+    /// while the supply is off; a board that does not power cycle refuses.
+    fn xp5_power_controller_registers(&self) -> PyResult<BTreeMap<usize, u16>> {
+        let Some(Backend::Xp5(opened)) = self.backend.as_ref() else {
+            return Err(PyValueError::new_err(
+                "XP5 power controller registers require an XP5 board",
+            ));
+        };
+        let registers =
+            fujimod_emulator_xp5_board::power_cycle::controller_registers(&opened.session)
+                .map_err(error)?;
+        Ok(registers.into_iter().enumerate().collect())
+    }
+    /// "on", "off" (powered down, waiting for the wake alarm) or "wake".
+    fn xp5_power_supply(&self) -> PyResult<&'static str> {
+        use fujimod_emulator_devices::power_supply::Supply;
+        let Some(Backend::Xp5(opened)) = self.backend.as_ref() else {
+            return Err(PyValueError::new_err(
+                "XP5 power supply requires an XP5 board",
+            ));
+        };
+        Ok(
+            match fujimod_emulator_xp5_board::power_cycle::supply(&opened.session).map_err(error)? {
+                Supply::On => "on",
+                Supply::Off => "off",
+                Supply::Wake => "wake",
+            },
+        )
     }
     fn xp5_key(&mut self, at_ns: u64, key: &str, pressed: bool) -> PyResult<()> {
         let Some(Backend::Xp5(opened)) = self.backend.as_mut() else {
@@ -124,6 +180,7 @@ impl Board {
                 "Physical XP5 key input requires an XP5 graph",
             ));
         };
+        opened.adopt_latest();
         let key = fujimod_emulator_xp5_board::session::Key::parse(key).map_err(error)?;
         opened
             .inputs
@@ -170,10 +227,11 @@ impl Board {
     }
     /// A completed transaction's reply as JSON ("Ack", "Nak", "Stall" or
     /// {"Data": [...]}), or None while it is pending.
-    fn xp5_usb_reply(&self, transaction: u64) -> PyResult<Option<String>> {
-        let Some(Backend::Xp5(opened)) = self.backend.as_ref() else {
+    fn xp5_usb_reply(&mut self, transaction: u64) -> PyResult<Option<String>> {
+        let Some(Backend::Xp5(opened)) = self.backend.as_mut() else {
             return Err(PyValueError::new_err("XP5 USB reply requires an XP5 graph"));
         };
+        opened.adopt_latest();
         Ok(opened
             .inputs
             .usb_reply(&opened.session, transaction)
@@ -188,10 +246,11 @@ impl Board {
             .map_err(error)
     }
     /// The DWC3 saved state (registers, endpoints, running) as JSON.
-    fn xp5_usb_state(&self) -> PyResult<String> {
-        let Some(Backend::Xp5(opened)) = self.backend.as_ref() else {
+    fn xp5_usb_state(&mut self) -> PyResult<String> {
+        let Some(Backend::Xp5(opened)) = self.backend.as_mut() else {
             return Err(PyValueError::new_err("XP5 USB state requires an XP5 graph"));
         };
+        opened.adopt_latest();
         Ok(opened
             .inputs
             .usb_state(&opened.session)

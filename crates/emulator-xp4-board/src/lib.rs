@@ -8,6 +8,7 @@ mod dsp;
 mod jpeg;
 pub mod memory;
 pub mod shared;
+mod spi_selection;
 mod still;
 
 pub use definition::{Definition, NorImmutablePrefix};

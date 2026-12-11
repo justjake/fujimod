@@ -144,11 +144,13 @@ impl Board {
             Opened::Xp5 {
                 session,
                 inputs,
+                latest_inputs,
                 read_limit,
             } => (
                 Backend::Xp5(Box::new(super::xp5::Opened {
                     session: *session,
                     inputs: *inputs,
+                    latest_inputs,
                 })),
                 read_limit,
             ),

@@ -1079,6 +1079,24 @@ class Session:
             raise TypeError("XP5 GPIO input needs an integer port and pin")
         return self._native_board().xp5_gpio_level(port, pin)
 
+    def power_controller_registers(self) -> dict[int, int]:
+        """The XP5 power controller's registers by index, as last written.
+
+        Readable while the supply is off. A board whose catalog declares no wake
+        alarm does not power cycle and raises.
+        """
+        return self._native_board().xp5_power_controller_registers()
+
+    def power_supply(self) -> str:
+        """The XP5 supply: "on", "off" (waiting for the wake alarm) or "wake".
+
+        A run reaching the wake time rebuilds the board in place with fresh
+        processors, the retained power controller registers, flash and SD
+        cards. The physical inputs (`xp5_gpio_input`, `xp5_key`, ...) follow
+        the rebuilt board; nothing the host held about the old one stays valid.
+        """
+        return self._native_board().xp5_power_supply()
+
     def xp5_key(self, at_ns: int, key: str, pressed: bool) -> None:
         """Queue a declared key-model edge at an absolute guest nanosecond."""
         if (

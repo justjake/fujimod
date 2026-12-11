@@ -388,7 +388,8 @@ mod tests {
     }
     #[test]
     fn declared_power_peer_receives_the_actual_hold_writes() {
-        use super::super::wake_alarm::{Supply, WakeAlarm};
+        use super::super::wake_alarm::WakeAlarm;
+        use crate::power_supply::Supply;
         let mut clock = clock();
         let power = Arc::new(Mutex::new(
             WakeAlarm::new(12_000_000, POWER_HOLD_RELEASE_LIMIT_TICKS).unwrap(),
@@ -405,7 +406,8 @@ mod tests {
     }
     #[test]
     fn connected_power_off_pauses_the_runtime_at_the_release_deadline() {
-        use super::super::wake_alarm::{Supply, WakeAlarm};
+        use super::super::wake_alarm::WakeAlarm;
+        use crate::power_supply::Supply;
         let mut clock = clock();
         let power = Arc::new(Mutex::new(
             WakeAlarm::new(12_000_000, POWER_HOLD_RELEASE_LIMIT_TICKS).unwrap(),

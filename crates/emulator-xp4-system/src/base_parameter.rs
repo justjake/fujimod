@@ -46,8 +46,7 @@ impl Inputs {
         }
         if self.command6_delays.is_some_and(|delays| {
             delays.iter().any(|delay| {
-                !(1..=1_000_000).contains(&delay.request_ticks)
-                    || !(1..=1_000_000).contains(&delay.settle_ticks)
+                !(1..=1_000_000).contains(&delay.request_ticks) || delay.settle_ticks > 1_000_000
             })
         }) {
             return Err("Invalid explicit XP4 command-6 parameter delays".into());
@@ -298,7 +297,9 @@ impl BaseParameters {
             ],
         ));
         cx.schedule(deadlines.0, tokens.0);
-        cx.schedule(deadlines.1, tokens.1);
+        if deadlines.1 != deadlines.0 {
+            cx.schedule(deadlines.1, tokens.1);
+        }
     }
     pub(crate) fn next_deadline(&self) -> Option<u64> {
         self.pending
@@ -322,9 +323,12 @@ impl BaseParameters {
                 && pending.request_token == token
                 && pending.request_at <= cx.now()
             {
+                let immediate = pending.request_at == pending.settle_at;
                 pending.phase = Phase::Settling;
                 let label = if pending.command == 3 {
                     "XP4 experimental command 3 acknowledged; settling remains busy"
+                } else if immediate {
+                    "XP4 experimental command 6 acknowledged; settling completes immediately"
                 } else {
                     "XP4 experimental command 6 acknowledged; settling remains busy"
                 };
@@ -336,6 +340,20 @@ impl BaseParameters {
                         ("tick", Field::int(cx.now())),
                     ],
                 ));
+                if immediate {
+                    let pending = self.pending[index].take().unwrap();
+                    self.applied[index] = pending.pair;
+                    self.status[index] = 0;
+                    self.settled[index] = true;
+                    cx.record(Record::new(
+                        "XP4 experimental base parameters settled; status bit cleared",
+                        [
+                            ("status_address", Field::int(BASES[index] + 0xf0)),
+                            ("deadline", Field::int(pending.settle_at)),
+                            ("tick", Field::int(cx.now())),
+                        ],
+                    ));
+                }
             } else if pending.phase == Phase::Settling
                 && pending.settle_token == token
                 && pending.settle_at <= cx.now()
@@ -395,6 +413,7 @@ impl BaseParameters {
                     || p.pair != self.staged[index]
                     || p.request_at < request_ticks
                     || p.request_at.checked_add(settle_ticks) != Some(p.settle_at)
+                    || (settle_ticks == 0 && p.phase == Phase::Settling)
                     || p.request_token == 0
                     || p.request_token.checked_add(1) != Some(p.settle_token)
                     || p.settle_token > generation

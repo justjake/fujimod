@@ -2516,6 +2516,7 @@ impl Part {
                     registers,
                     transport,
                     port_detection,
+                    wake_alarm,
                 } => {
                     let mut taken = [false; 128];
                     for row in registers {
@@ -2547,6 +2548,20 @@ impl Part {
                             "power controller {} has an invalid port detection",
                             self.id
                         ));
+                    }
+                    if let Some(alarm) = wake_alarm {
+                        if [alarm.seconds_low, alarm.seconds_high, alarm.enable]
+                            .iter()
+                            .any(|register| *register >= 128)
+                            || alarm.seconds_low == alarm.seconds_high
+                            || [alarm.seconds_low, alarm.seconds_high].contains(&alarm.enable)
+                        {
+                            return Err(format!(
+                                "power controller {} has an invalid wake alarm",
+                                self.id
+                            ));
+                        }
+                        alarm.evidence.validate()?;
                     }
                     if let Some(crate::assembly::PowerControllerTransport::ChecksumPowerSpi {
                         register_mask,

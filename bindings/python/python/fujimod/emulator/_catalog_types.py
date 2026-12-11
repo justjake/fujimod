@@ -836,6 +836,7 @@ class BlockDeviceVariant63(TypedDict, total=False):
     model: Required[Literal["xp5_gpio"]]
     pad_model: NotRequired[GpioPadModel | None]
     port: NotRequired[int | None]
+    power_latch: NotRequired[GpioPin | None]
 
 
 class BlockDeviceVariant64(TypedDict, total=False):
@@ -3715,6 +3716,11 @@ class GpioOutputWord(TypedDict, total=False):
 type GpioPadModel = Literal["data-latch"]
 
 
+class GpioPin(TypedDict, total=False):
+    pin: Required[int]
+    port: Required[int]
+
+
 class GpioPinLevel(TypedDict, total=False):
     high: Required[bool]
     pin: Required[int]
@@ -4098,6 +4104,7 @@ class HardwareReset(TypedDict, total=False):
     temperature_input: NotRequired[ResetTemperatureInput | None]
     usb_cable: NotRequired[ResetUsbCable | None]
     usb_phy_input: NotRequired[ResetUsbPhy | None]
+    xp4_dotlcd: NotRequired[ResetXp4DotLcd | None]
     xp4_sensor_frame_timing: NotRequired[ResetXp4SensorFrameTiming | None]
     xp4_still_develop: NotRequired[ResetXp4StillDevelop | None]
     xp4_storage_dma_audio: NotRequired[ResetXp4StorageDmaAudio | None]
@@ -5134,6 +5141,7 @@ class PeripheralPartVariant10(TypedDict, total=False):
     port_detection: NotRequired[PowerPortDetection | None]
     registers: NotRequired[list[PowerControllerRegister]]
     transport: NotRequired[PowerControllerTransport | None]
+    wake_alarm: NotRequired[PowerWakeAlarm | None]
 
 
 class PeripheralPartVariant11(TypedDict, total=False):
@@ -5431,6 +5439,14 @@ class PowerPortDetection(TypedDict, total=False):
     request_register: Required[int]
     request_value: Required[int]
     result_register: Required[int]
+
+
+class PowerWakeAlarm(TypedDict, total=False):
+    enable: Required[int]
+    enable_value: Required[int]
+    evidence: Required[Evidence]
+    seconds_high: Required[int]
+    seconds_low: Required[int]
 
 
 type ProcessorArchitecture = Literal["arm32", "aarch64"]
@@ -5824,6 +5840,14 @@ class ResetExternalInputs(TypedDict, total=False):
     gpio: Required[list[ResetPadLevel]]
 
 
+class ResetFixedSpiInputs(TypedDict, total=False):
+    basis: Required[str]
+    level: Required[str]
+    power_checksum_registers: NotRequired[ResetPowerChecksumRegisters | None]
+    power_registers: NotRequired[ResetPowerRegisters | None]
+    stabilizer_link: NotRequired[ResetStabilizerLink | None]
+
+
 class ResetFlashApertureContents(TypedDict, total=False):
     basis: Required[str]
     contents: Required[str]
@@ -5855,6 +5879,7 @@ class ResetFlashCalibrationRecord(TypedDict, total=False):
 class ResetGpioInput(TypedDict, total=False):
     basis: Required[str]
     levels: Required[list[int]]
+    pad_readback: NotRequired[list[int] | None]
 
 
 class ResetGpioInterruptRoute(TypedDict, total=False):
@@ -6078,6 +6103,7 @@ class ResetRtc(TypedDict, total=False):
     initial_staged_word: NotRequired[int | None]
     read_high: Required[int]
     read_low: Required[int]
+    retained_commit_group: NotRequired[list[int] | None]
     retained_valid_mask: Required[int]
     stage_high: Required[int]
     stage_low: Required[int]
@@ -6124,6 +6150,7 @@ class ResetSensorInput(TypedDict, total=False):
     basis: Required[str]
     frame_active_ticks: Required[int]
     frame_period_ticks: Required[int]
+    single_read_descriptor: NotRequired[bool]
     statistics_scene: Required[ResetStatisticsScene]
 
 
@@ -6159,12 +6186,7 @@ class ResetShutterInput(TypedDict, total=False):
     step_ticks: Required[int]
 
 
-class ResetSpiInputs(TypedDict, total=False):
-    basis: Required[str]
-    level: Required[str]
-    power_checksum_registers: NotRequired[ResetPowerChecksumRegisters | None]
-    power_registers: NotRequired[ResetPowerRegisters | None]
-    stabilizer_link: NotRequired[ResetStabilizerLink | None]
+type ResetSpiInputs = ResetFixedSpiInputs | UnknownSpiInput
 
 
 class ResetStabilizerLink(TypedDict, total=False):
@@ -6269,6 +6291,14 @@ class ResetWords(TypedDict, total=False):
     name: Required[str]
     offset: Required[int]
     value: Required[int]
+
+
+class ResetXp4DotLcd(TypedDict, total=False):
+    basis: Required[str]
+    delay_ticks: Required[int]
+    force_error: NotRequired[bool]
+    never_complete: NotRequired[bool]
+    transfer_bytes: Required[int]
 
 
 class ResetXp4SensorExposure(TypedDict, total=False):
@@ -7930,6 +7960,11 @@ UiSettingNames = TypedDict(
     },
     total=False,
 )
+
+
+class UnknownSpiInput(TypedDict, total=False):
+    basis: Required[str]
+    unknown_peer: Required[Literal[True]]
 
 
 class UpdateRange(TypedDict, total=False):

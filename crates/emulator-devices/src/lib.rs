@@ -20,6 +20,7 @@ pub mod lz_osd;
 pub mod map;
 pub mod math;
 pub mod parts;
+pub mod power_supply;
 pub mod record;
 pub mod signals;
 pub mod state;

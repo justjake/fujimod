@@ -17,6 +17,25 @@ pub struct Callbacks {
     pub observe_write: unsafe extern "C" fn(*mut c_void, u64, u32),
 }
 
+pub const PROFILE_SAMPLES: usize = 64;
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct ProfileBlock {
+    pub address: u64,
+    pub entries: u64,
+    pub idle_instructions: u64,
+    pub key_instructions: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct ProfileWatch {
+    pub address: u64,
+    pub entries: u64,
+    pub registers: [[u64; 8]; PROFILE_SAMPLES],
+}
+
 pub const STOPPED: u32 = 0;
 pub const SYSTEM: u32 = 1;
 pub const WAIT_IRQ: u32 = 2;
@@ -45,6 +64,21 @@ pub struct Run {
 unsafe extern "C" {
     pub fn dynarmic_a64_create(callbacks: *const Callbacks) -> *mut Raw;
     pub fn dynarmic_a64_destroy(jit: *mut Raw);
+    pub fn dynarmic_a64_profile_supported() -> bool;
+    pub fn dynarmic_a64_profile_start(jit: *mut Raw, watched: *const u64, count: usize);
+    pub fn dynarmic_a64_profile_phase(jit: *mut Raw, phase: u32);
+    pub fn dynarmic_a64_profile_stop(jit: *mut Raw);
+    pub fn dynarmic_a64_profile_block_count(jit: *const Raw) -> usize;
+    pub fn dynarmic_a64_profile_blocks(
+        jit: *const Raw,
+        out: *mut ProfileBlock,
+        capacity: usize,
+    ) -> usize;
+    pub fn dynarmic_a64_profile_watches(
+        jit: *const Raw,
+        out: *mut ProfileWatch,
+        capacity: usize,
+    ) -> usize;
     pub fn dynarmic_a64_run(jit: *mut Raw, budget: u64, fill_budget: bool, run: *mut Run);
     pub fn dynarmic_a64_local_instructions(jit: *mut Raw) -> u64;
     pub fn dynarmic_a64_run_local(jit: *mut Raw, maximum: u64) -> u64;

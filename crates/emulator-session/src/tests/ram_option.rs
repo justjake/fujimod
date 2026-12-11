@@ -1,5 +1,5 @@
 use super::*;
-use crate::power_cycle::{ColdBoot, PowerCycle};
+use crate::power_cycle::{ColdBoot, ColdEpoch, PowerCycle};
 use fujimod_catalog_configuration::RunEngine;
 use fujimod_emulator_cpu::arm;
 use fujimod_emulator_devices::exr2::{clock, wake_alarm::WakeAlarm};
@@ -35,14 +35,20 @@ fn selected_ram_survives_a_modeled_restart() {
             &mut self,
             tick: u64,
             counts: Vec<u64>,
-            packet: [u8; 16],
-        ) -> Result<Session, String> {
+            retained: Vec<u8>,
+        ) -> Result<ColdEpoch, String> {
             let power = Arc::new(Mutex::new(WakeAlarm::new(
                 1_000_000,
                 clock::POWER_HOLD_RELEASE_LIMIT_TICKS,
             )?));
-            power.lock().unwrap().initialize_packet(packet)?;
-            Ok(card_session_with_power(Some((tick, counts)), Some(power)))
+            power
+                .lock()
+                .unwrap()
+                .initialize_packet(retained.try_into().map_err(|_| "packet length")?)?;
+            Ok(ColdEpoch {
+                session: card_session_with_power(Some((tick, counts)), Some(power.clone())),
+                supply: power,
+            })
         }
     }
     let power = Arc::new(Mutex::new(
@@ -55,11 +61,11 @@ fn selected_ram_survives_a_modeled_restart() {
         p.write(0, 0x6a, 0).unwrap();
         p.write(0, 0x68, 1).unwrap();
     }
-    let mut session = card_session_with_power(None, Some(power));
+    let mut session = card_session_with_power(None, Some(power.clone()));
     session
         .configure_power_cycle(
             PowerCycle::new(
-                "clocks".into(),
+                power.clone(),
                 crate::durable::Spec {
                     cards: vec!["sd".into()],
                     nands: vec![],
@@ -106,19 +112,25 @@ fn cold_restart_reinitializes_unselected_ram_to_power_on_fill() {
             &mut self,
             tick: u64,
             counts: Vec<u64>,
-            packet: [u8; 16],
-        ) -> Result<Session, String> {
+            retained: Vec<u8>,
+        ) -> Result<ColdEpoch, String> {
             let power = Arc::new(Mutex::new(WakeAlarm::new(
                 1_000_000,
                 clock::POWER_HOLD_RELEASE_LIMIT_TICKS,
             )?));
-            power.lock().unwrap().initialize_packet(packet)?;
-            Ok(card_session_with_power_alias_and_fill(
-                Some((tick, counts)),
-                Some(power),
-                false,
-                Some(0xff),
-            ))
+            power
+                .lock()
+                .unwrap()
+                .initialize_packet(retained.try_into().map_err(|_| "packet length")?)?;
+            Ok(ColdEpoch {
+                session: card_session_with_power_alias_and_fill(
+                    Some((tick, counts)),
+                    Some(power.clone()),
+                    false,
+                    Some(0xff),
+                ),
+                supply: power,
+            })
         }
     }
     let power = Arc::new(Mutex::new(
@@ -131,10 +143,11 @@ fn cold_restart_reinitializes_unselected_ram_to_power_on_fill() {
         p.write(0, 0x6a, 0).unwrap();
         p.write(0, 0x68, 1).unwrap();
     }
-    let mut session = card_session_with_power_alias_and_fill(None, Some(power), false, Some(0xff));
+    let mut session =
+        card_session_with_power_alias_and_fill(None, Some(power.clone()), false, Some(0xff));
     session
         .configure_power_cycle(PowerCycle::new(
-            "clocks".into(),
+            power.clone(),
             crate::durable::Spec {
                 cards: vec!["sd".into()],
                 nands: vec![],
@@ -180,18 +193,24 @@ fn retained_backing_without_identity_bus_mapping_survives_restart() {
             &mut self,
             tick: u64,
             counts: Vec<u64>,
-            packet: [u8; 16],
-        ) -> Result<Session, String> {
+            retained: Vec<u8>,
+        ) -> Result<ColdEpoch, String> {
             let power = Arc::new(Mutex::new(WakeAlarm::new(
                 1_000_000,
                 clock::POWER_HOLD_RELEASE_LIMIT_TICKS,
             )?));
-            power.lock().unwrap().initialize_packet(packet)?;
-            Ok(card_session_with_power_and_alias(
-                Some((tick, counts)),
-                Some(power),
-                true,
-            ))
+            power
+                .lock()
+                .unwrap()
+                .initialize_packet(retained.try_into().map_err(|_| "packet length")?)?;
+            Ok(ColdEpoch {
+                session: card_session_with_power_and_alias(
+                    Some((tick, counts)),
+                    Some(power.clone()),
+                    true,
+                ),
+                supply: power,
+            })
         }
     }
     let power = Arc::new(Mutex::new(
@@ -204,11 +223,11 @@ fn retained_backing_without_identity_bus_mapping_survives_restart() {
         p.write(0, 0x6a, 0).unwrap();
         p.write(0, 0x68, 1).unwrap();
     }
-    let mut session = card_session_with_power_and_alias(None, Some(power), true);
+    let mut session = card_session_with_power_and_alias(None, Some(power.clone()), true);
     session
         .configure_power_cycle(
             PowerCycle::new(
-                "clocks".into(),
+                power.clone(),
                 crate::durable::Spec {
                     cards: vec!["sd".into()],
                     nands: vec![],

@@ -34,6 +34,7 @@ mod ffi;
 mod frozen;
 #[cfg(test)]
 mod frozen_tests;
+mod guest_profile;
 #[cfg(test)]
 mod hook_tlb_flush_tests;
 pub mod jit;
@@ -212,6 +213,7 @@ impl Library {
             mmio: RefCell::new(BTreeMap::new()),
             mmio_contexts: RefCell::new(Vec::new()),
             unmapped: Box::new(Cell::new(None)),
+            guest_profile: RefCell::new(None),
         };
         frozen::register_engine(core.identity, raw as usize);
         check(&core.api, unsafe {
@@ -347,6 +349,8 @@ pub struct Core {
     mmio: RefCell<BTreeMap<u64, MmioMapping>>,
     // The address of the latest unmapped access, which failure messages name.
     unmapped: Box<Cell<Option<u64>>>,
+    /// The block-entry profile of an active guest profile run.
+    guest_profile: RefCell<Option<guest_profile::Active>>,
 }
 
 /// One installed code-store observer: the Rust callback and its context.
@@ -1141,6 +1145,19 @@ impl Core {
 impl Cpu for Core {
     fn identity(&self) -> Identity {
         self.identity
+    }
+
+    fn start_guest_profile(&self) -> Result<(), String> {
+        self.begin_guest_profile()
+    }
+
+    fn guest_profile_phase(&self, phase: GuestProfilePhase) -> Result<(), String> {
+        self.set_guest_profile_phase(phase);
+        Ok(())
+    }
+
+    fn finish_guest_profile(&self) -> Result<Option<Vec<GuestBlockCount>>, String> {
+        self.end_guest_profile()
     }
 
     fn model(&self) -> Model {

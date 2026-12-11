@@ -651,6 +651,9 @@ pub struct GpioInput {
     pub basis: String,
     /// Declared levels.
     pub levels: Vec<u64>,
+    /// External pad readback mask per bank for input-direction data reads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pad_readback: Option<[u16; 16]>,
 }
 
 /// Declared inputs gpio facts.
@@ -819,6 +822,9 @@ pub struct SensorInput {
     pub frame_active_ticks: u64,
     /// Declared frame period ticks.
     pub frame_period_ticks: u64,
+    /// Accept the sensor command block's single-read DMA descriptor.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub single_read_descriptor: bool,
     /// Declared statistics scene.
     pub statistics_scene: StatisticsScene,
 }
@@ -992,6 +998,9 @@ pub struct Rtc {
     pub ticks_per_second: u64,
     /// Declared valid mask.
     pub valid_mask: u64,
+    /// Optional subset of stored words required for each retained commit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retained_commit_group: Option<Vec<u8>>,
     /// Allow reading the staged seconds halves.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stage_readback: bool,
@@ -1044,12 +1053,59 @@ pub struct PowerChecksumRegisters {
     pub rules: Option<PowerPeerRules>,
 }
 
-/// Declared spi inputs facts.
+/// A fixed/protocol SPI input or an explicitly unknown peer.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(untagged)]
+#[cfg_attr(feature = "schema", schemars(rename = "ResetSpiInputs"))]
+pub enum SpiInputs {
+    Fixed(Box<FixedSpiInputs>),
+    Unknown(UnknownSpiInput),
+}
+
+/// Explicit peer that must refuse unmodeled traffic, without an assumed level.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[cfg_attr(feature = "schema", schemars(rename = "ResetSpiInputs"))]
-pub struct SpiInputs {
+pub struct UnknownSpiInput {
+    #[serde(deserialize_with = "nonempty_basis")]
+    #[cfg_attr(feature = "schema", schemars(schema_with = "basis_schema"))]
+    pub basis: String,
+    #[serde(deserialize_with = "deserialize_true")]
+    #[cfg_attr(feature = "schema", schemars(schema_with = "true_schema"))]
+    pub unknown_peer: bool,
+}
+fn nonempty_basis<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    let value = String::deserialize(d)?;
+    if value.trim().is_empty() {
+        Err(serde::de::Error::custom("basis must be nonempty"))
+    } else {
+        Ok(value)
+    }
+}
+#[cfg(feature = "schema")]
+fn basis_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({"type": "string", "pattern": "\\S"})
+}
+fn deserialize_true<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    let value = bool::deserialize(d)?;
+    if value {
+        Ok(true)
+    } else {
+        Err(serde::de::Error::custom("unknown_peer must be true"))
+    }
+}
+#[cfg(feature = "schema")]
+fn true_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({"const": true})
+}
+
+/// Declared fixed-level spi input facts.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "ResetFixedSpiInputs"))]
+pub struct FixedSpiInputs {
     /// Declared basis.
     pub basis: String,
     /// Declared level.
@@ -1567,6 +1623,46 @@ impl Xp4SensorFrameTiming {
     }
 }
 
+/// Declared XP4 channel-1 dot-LCD DMA transport hypothesis.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "ResetXp4DotLcd"))]
+pub struct Xp4DotLcd {
+    /// Declared basis.
+    pub basis: String,
+    /// Number of bytes in each DMA transfer (four-byte aligned, up to 16 MiB).
+    pub transfer_bytes: u32,
+    /// Virtual ticks from DMA start to transfer completion.
+    pub delay_ticks: u64,
+    /// Keep DMA transfers permanently pending without completing.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub never_complete: bool,
+    /// Report a transfer error instead of completing normally.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub force_error: bool,
+}
+
+impl Xp4DotLcd {
+    /// Refuse an empty basis, an unaligned or out-of-range transfer length, and
+    /// an out-of-range completion delay.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.basis.trim().is_empty() {
+            return Err("XP4 dot-LCD requires a basis".into());
+        }
+        if self.transfer_bytes == 0
+            || self.transfer_bytes > 16 * 1024 * 1024
+            || !self.transfer_bytes.is_multiple_of(4)
+        {
+            return Err("Invalid dot-LCD transfer length".into());
+        }
+        if !(1..=54_000_000).contains(&self.delay_ticks) {
+            return Err("Invalid dot-LCD completion delay".into());
+        }
+        Ok(())
+    }
+}
+
 /// The XP4 video unit (an Arm Mali-V61 style host interface; the X-T4 drives
 /// it from both its H.264 and H.265 encoder paths). Read by the board option
 /// `mali_v61`.
@@ -1865,6 +1961,9 @@ pub struct HardwareReset {
     /// Declared frame timing of one XP4 sensor readout.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub xp4_sensor_frame_timing: Option<Xp4SensorFrameTiming>,
+    /// Declared XP4 channel-1 dot-LCD DMA transport.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub xp4_dotlcd: Option<Xp4DotLcd>,
     /// Declared shutter.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shutter: Option<ShutterInput>,
@@ -1913,6 +2012,23 @@ pub type SerialEndpointInputs = (u64, u64, Vec<u64>, bool, Vec<Vec<u64>>);
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unknown_spi_peer_requires_an_exclusive_declaration() {
+        use serde_json::{from_value, json, to_value};
+
+        let unknown = json!({"unknown_peer": true, "basis": "Controller wiring only"});
+        let peer: SpiInputs = from_value(unknown.clone()).unwrap();
+        assert!(matches!(peer, SpiInputs::Unknown(_)));
+        assert_eq!(to_value(peer).unwrap(), unknown);
+        for invalid in [
+            json!({"unknown_peer": false, "basis": "Controller wiring only"}),
+            json!({"unknown_peer": true, "basis": "  "}),
+            json!({"unknown_peer": true, "basis": "Controller wiring only", "level": "low"}),
+        ] {
+            assert!(from_value::<SpiInputs>(invalid).is_err());
+        }
+    }
 
     #[test]
     fn sensor_frame_timing_refuses_no_basis_and_no_clock() {
@@ -1972,6 +2088,67 @@ mod tests {
         unexplained.basis = " ".into();
         assert!(unexplained.validate().is_err());
     }
+
+    #[test]
+    fn dotlcd_sensor_single_read_and_gpio_pad_readback_default_off_and_validate() {
+        let gpio: GpioInput = serde_json::from_value(serde_json::json!({
+            "basis": "declared",
+            "levels": vec![0u64; 16],
+        }))
+        .unwrap();
+        assert!(gpio.pad_readback.is_none());
+        let gpio_with_readback = serde_json::json!({
+            "basis": "declared",
+            "levels": vec![0u64; 16],
+            "pad_readback": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 272, 0, 0, 0, 0, 0],
+        });
+        let parsed_gpio: GpioInput = serde_json::from_value(gpio_with_readback.clone()).unwrap();
+        assert_eq!(parsed_gpio.pad_readback.unwrap()[10], 272);
+        assert_eq!(
+            serde_json::to_value(parsed_gpio).unwrap(),
+            gpio_with_readback
+        );
+
+        let sensor_base = serde_json::json!({
+            "basis": "declared",
+            "frame_active_ticks": 450_000,
+            "frame_period_ticks": 900_000,
+            "statistics_scene": {
+                "black_level": 1024,
+                "luma": 2048,
+                "name": "flat gray",
+                "samples_per_cell": 1024,
+                "signal_shift": 2,
+            }
+        });
+        let sensor: SensorInput = serde_json::from_value(sensor_base.clone()).unwrap();
+        assert!(!sensor.single_read_descriptor);
+        assert_eq!(serde_json::to_value(&sensor).unwrap(), sensor_base);
+        let mut sensor_opt_in = sensor_base;
+        sensor_opt_in["single_read_descriptor"] = true.into();
+        let sensor: SensorInput = serde_json::from_value(sensor_opt_in.clone()).unwrap();
+        assert!(sensor.single_read_descriptor);
+        assert_eq!(serde_json::to_value(sensor).unwrap(), sensor_opt_in);
+
+        let dotlcd = |basis: &str, transfer_bytes, delay_ticks| Xp4DotLcd {
+            basis: basis.into(),
+            transfer_bytes,
+            delay_ticks,
+            never_complete: false,
+            force_error: false,
+        };
+        assert!(dotlcd("declared", 256, 64).validate().is_ok());
+        assert!(dotlcd(" ", 256, 64).validate().is_err());
+        assert!(dotlcd("declared", 0, 64).validate().is_err());
+        assert!(dotlcd("declared", 254, 64).validate().is_err());
+        assert!(
+            dotlcd("declared", 16 * 1024 * 1024 + 4, 64)
+                .validate()
+                .is_err()
+        );
+        assert!(dotlcd("declared", 256, 0).validate().is_err());
+        assert!(dotlcd("declared", 256, 54_000_001).validate().is_err());
+    }
 }
 
 #[cfg(test)]
@@ -1988,12 +2165,18 @@ mod rtc_tests {
             "initial_control":0, "initial_seconds":0, "ticks_per_second":10});
         let rtc: Rtc = serde_json::from_value(base.clone()).unwrap();
         assert!(!rtc.stage_readback && !rtc.idempotent_retained_commit);
+        assert_eq!(rtc.retained_commit_group, None);
         assert_eq!(serde_json::to_value(&rtc).unwrap(), base);
         let mut enabled = base;
+        enabled["retained_commit_group"] = json!([31, 32, 33, 34]);
         enabled["stage_readback"] = true.into();
         enabled["idempotent_retained_commit"] = true.into();
         let rtc: Rtc = serde_json::from_value(enabled.clone()).unwrap();
         assert!(rtc.stage_readback && rtc.idempotent_retained_commit);
+        assert_eq!(
+            rtc.retained_commit_group.as_deref(),
+            Some(&[31, 32, 33, 34][..])
+        );
         assert_eq!(serde_json::to_value(rtc).unwrap(), enabled);
     }
 }

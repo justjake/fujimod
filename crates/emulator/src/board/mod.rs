@@ -1437,12 +1437,20 @@ impl Board {
     }
     /// Begin block-level guest observations while all processors are stopped.
     pub fn start_guest_profile(&self) -> Result<(), String> {
+        self.start_guest_profile_watching(&[])
+    }
+    /// Begin the profile and also keep the registers at the first entries of the
+    /// given function addresses on every processor that can observe them.
+    pub fn start_guest_profile_watching(&self, watch: &[u64]) -> Result<(), String> {
         if self.guest_profile_active.get() {
             return Err("guest profile is already active".into());
         }
         let mut started = Vec::<usize>::new();
         for (index, cpu) in self.cpus.iter().enumerate() {
-            if let Err(error) = cpu.start_guest_profile() {
+            let begun = cpu
+                .watch_guest_entries(watch)
+                .and_then(|()| cpu.start_guest_profile());
+            if let Err(error) = begun {
                 for started_index in started {
                     let _ = self.cpus[started_index].finish_guest_profile();
                 }
@@ -1460,7 +1468,10 @@ impl Board {
             .iter()
             .enumerate()
             .filter_map(|(core, cpu)| match cpu.finish_guest_profile() {
-                Ok(Some(blocks)) => Some(serde_json::json!({"core": core, "blocks": blocks})),
+                Ok(Some(blocks)) => {
+                    let entries = cpu.take_guest_entry_samples().unwrap_or_default();
+                    Some(serde_json::json!({"core": core, "blocks": blocks, "entries": entries}))
+                }
                 Ok(None) => None,
                 Err(error) => Some(serde_json::json!({"core": core, "error": error})),
             })
@@ -1872,7 +1883,7 @@ impl Board {
         if self.cpu(core)?.model() != fujimod_emulator_cpu::Model::CortexM4 {
             return Err("M-profile controller requires a Cortex-M4 execution model".into());
         }
-        if self.state.borrow().instructions.iter().any(|n| *n != 0) {
+        if !self.epoch_is_unexecuted() {
             return Err("cannot install a processor controller after execution".into());
         }
         if self.state.borrow().mprofile[core].is_some() {
@@ -1911,7 +1922,7 @@ impl Board {
             return Err("A-profile controller requires an AArch64 processor".into());
         }
         let mut state = self.state.borrow_mut();
-        if state.instructions.iter().any(|n| *n != 0) || state.aprofile[core].is_some() {
+        if state.instructions != state.epoch_instructions || state.aprofile[core].is_some() {
             return Err("A-profile controller must be installed once before execution".into());
         }
         if state.interrupts.as_ref().is_none_or(|g| core >= g.cores) {

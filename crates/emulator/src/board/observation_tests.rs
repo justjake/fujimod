@@ -879,6 +879,59 @@ fn fresh_epoch_preserves_host_time_and_instruction_totals() {
 }
 
 #[test]
+fn a_fresh_epoch_installs_its_processor_controllers_before_it_executes() {
+    let mut graph = a7_graph();
+    graph.processors[0].model = Model::ArmV8A;
+    graph.processors[0].registers = vec![(Register::Pc, CODE), (Register::Pstate, 0x3c5)];
+    graph.processors.push(Processor {
+        cpu_backend: Default::default(),
+        model: Model::CortexM4,
+        registers: vec![],
+        released: false,
+        parked_until_sgi: false,
+        mprofile: Some(super::mprofile::Config {
+            clock_hz: 600_000_000,
+            board_ticks_per_second: 1_000_000_000,
+            vector_base: 0,
+        }),
+        rprofile: None,
+    });
+    graph.mappings.push(MemoryMap {
+        core: 1,
+        address: 0,
+        physical: OTHER,
+        size: 0x1000,
+        permissions: 7,
+    });
+    // The previous epoch's counters are nonzero; the new epoch has not executed.
+    let mut board = graph
+        .build(
+            Options::new(RunEngine::Unicorn)
+                .with_translation_cache_size_bytes(1 << 20)
+                .with_epoch(9000, vec![321, 7]),
+            Bus::new(Mode::Strict),
+            None,
+        )
+        .unwrap();
+    assert_eq!(board.instruction_counts(), [321, 7]);
+    assert!(board.epoch_is_unexecuted());
+    let config = super::mprofile::Config {
+        clock_hz: 600_000_000,
+        board_ticks_per_second: 1_000_000_000,
+        vector_base: 0,
+    };
+    // Installed once by the build; a second install is refused for that
+    // reason, not because the old epoch executed.
+    let error = board.configure_mprofile(1, config, vec![]).unwrap_err();
+    assert!(error.contains("already installed"), "{error}");
+    words(&board, CODE, &[0xd503201f, 0x1400_0000]); // nop; b .
+    run(&mut board, 4);
+    assert!(!board.epoch_is_unexecuted());
+    let error = board.configure_mprofile(1, config, vec![]).unwrap_err();
+    assert!(error.contains("after execution"), "{error}");
+}
+
+#[test]
 fn supply_off_deadline_stops_execution_and_only_power_time_can_advance() {
     struct SupplyOff {
         due: Option<u64>,
@@ -949,10 +1002,8 @@ fn supply_off_deadline_stops_execution_and_only_power_time_can_advance() {
 
 #[test]
 fn connected_clock_removes_power_at_the_guest_hold_deadline() {
-    use fujimod_emulator_devices::exr2::{
-        clock,
-        wake_alarm::{Supply, WakeAlarm},
-    };
+    use fujimod_emulator_devices::exr2::{clock, wake_alarm::WakeAlarm};
+    use fujimod_emulator_devices::power_supply::Supply;
     use std::sync::{Arc, Mutex};
     let power = Arc::new(Mutex::new(
         WakeAlarm::new(12_000_000, clock::POWER_HOLD_RELEASE_LIMIT_TICKS).unwrap(),

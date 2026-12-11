@@ -1268,8 +1268,19 @@ fn serial_endpoints(
             row.insert("kind".into(), toml::Value::String(kind.into()));
         };
         match interface {
-            PeripheralPart::PowerController { .. } => {
+            PeripheralPart::PowerController { wake_alarm, .. } => {
                 kind(&mut row, "power-controller");
+                if let Some(alarm) = wake_alarm {
+                    let mut table = toml::Table::new();
+                    table.insert("low".into(), integer(i64::from(alarm.seconds_low)));
+                    table.insert("high".into(), integer(i64::from(alarm.seconds_high)));
+                    table.insert("enable".into(), integer(i64::from(alarm.enable)));
+                    table.insert(
+                        "enable_value".into(),
+                        integer(i64::from(alarm.enable_value)),
+                    );
+                    row.insert("wake_alarm".into(), toml::Value::Table(table));
+                }
                 let Some(Input::Clock {
                     seconds,
                     valid,
@@ -1607,6 +1618,7 @@ fn block_window(
         BlockDevice::Xp5Gpio {
             port: None,
             pad_model,
+            power_latch,
             ..
         } => {
             use fujimod_catalog_configuration::application::ApplicationBlockInput;
@@ -1620,6 +1632,15 @@ fn block_window(
             };
             if let Some(fujimod_catalog::soc::GpioPadModel::DataLatch) = pad_model {
                 options.insert("pad_model".into(), toml::Value::String("data-latch".into()));
+            }
+            if let Some(latch) = power_latch {
+                options.insert(
+                    "power_latch".into(),
+                    table(vec![
+                        ("port", integer(u64::from(latch.port))),
+                        ("pin", integer(u64::from(latch.pin))),
+                    ]),
+                );
             }
             // A pin's interrupt is wired when the body connects something to that pin; the
             // companion core (core4) takes its pins on its own controller.
@@ -2869,6 +2890,9 @@ pub struct OpenOptions {
     /// M4 still follows `companion_backend`). A board that hands its state to
     /// another engine or CPU backend needs the receiving board's device graph.
     pub windows_as: Option<RunEngine>,
+    /// Open the board as a later epoch of a power-cycled timeline: virtual time
+    /// starts at the first value, instruction counters continue from the second.
+    pub epoch: Option<(u64, Vec<u64>)>,
 }
 
 fn validate_images(graph: &factory::Graph, images: &[MemoryImage]) -> Result<(), String> {
@@ -3019,6 +3043,9 @@ pub fn open(
             );
         }
     }
+    if let Some((tick, counts)) = options.epoch {
+        factory_options = factory_options.with_epoch(tick, counts);
+    }
     validate_images(&options.processors, &options.images)?;
     options.processors.validate()?;
     let assembly = assemble_devices_with_domains(
@@ -3125,6 +3152,7 @@ mod domain_selection_tests {
             storage: None,
             displays: Default::default(),
             pwm: Default::default(),
+            power: None,
         }
     }
 

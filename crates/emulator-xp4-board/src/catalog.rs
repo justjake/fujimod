@@ -369,6 +369,10 @@ impl Catalog {
         }
         if self.device("gpio").is_some() {
             out.insert("gpio".into(), board["gpio_input"]["levels"].clone());
+            let pad_readback = &board["gpio_input"]["pad_readback"];
+            if !pad_readback.is_null() {
+                out.insert("gpio_pad_readback".into(), pad_readback.clone());
+            }
         }
         if let Some(shutter) = board["shutter"].as_object() {
             let mut wiring = shutter.clone();
@@ -454,9 +458,14 @@ impl Catalog {
             );
         }
         let mut plain = Vec::new();
+        let mut unknown = Vec::new();
         for (port, block) in &spi {
             let pin = &inputs[port.as_str()];
-            let high = pin["level"] == "high";
+            if crate::spi_selection::unknown_spi_input(pin)? {
+                unknown.push(block.base());
+                continue;
+            }
+            let high = crate::spi_selection::fixed_spi_level(pin)?;
             if let Some(power) = pin.get("power_registers") {
                 let cs = &power["chip_select"];
                 out.insert(
@@ -511,6 +520,9 @@ impl Catalog {
             }
         }
         out.insert("spi_inputs".into(), json!(plain));
+        if !unknown.is_empty() {
+            out.insert("unknown_spi_inputs".into(), json!(unknown));
+        }
         let mut hosts = Vec::new();
         for card in board["sd_cards"].as_array().into_iter().flatten() {
             let base = card["host_base"]
@@ -603,6 +615,9 @@ impl Catalog {
                     buffer
                 ]),
             );
+            if sensor["single_read_descriptor"] == true {
+                out.insert("sensor_single_read_descriptor".into(), json!(true));
+            }
             // The sensor pulses its frame start line at every frame start,
             // with no enable or status word.
             match lines(command, "frame-start").as_slice() {
@@ -638,6 +653,11 @@ impl Catalog {
         }
         if let Some(channels) = board["xp4_storage_dma_linked"]["channels"].as_array() {
             out.insert("storage_dma_linked".into(), json!(channels));
+        }
+        if let Some(panel) = board["xp4_dotlcd"].as_object() {
+            let mut config = panel.clone();
+            config.remove("basis");
+            out.insert("xp4_dotlcd".into(), Value::Object(config));
         }
         let cpu_tick = || {
             self.soc["clocks"]
@@ -1358,6 +1378,45 @@ mod tests {
     }
 
     #[test]
+    fn selected_unknown_spi_keeps_other_bundled_xt3_inputs() {
+        let mut resolved = ResolvedConfiguration::bundled("xt3-511").unwrap();
+        let before = Catalog::new(&resolved).unwrap().body_fields().unwrap();
+        let mut inputs = resolved.hardware_inputs().unwrap().clone();
+        let ports = inputs.spi_inputs.as_mut().unwrap();
+        assert!(ports.contains_key("3"));
+        ports.insert(
+            "3".into(),
+            serde_json::from_value(json!({
+                "basis": "Synthetic unknown input for a catalog projection test",
+                "unknown_peer": true
+            }))
+            .unwrap(),
+        );
+        if let Some(preset) = resolved.configuration.preset.as_mut()
+            && preset.power_on_inputs.is_some()
+        {
+            preset.power_on_inputs = Some(inputs);
+        } else {
+            resolved
+                .reference
+                .body
+                .hardware
+                .as_mut()
+                .unwrap()
+                .reset_inputs = Some(inputs);
+        }
+        let after = Catalog::new(&resolved).unwrap().body_fields().unwrap();
+        let address = 0xfff3_5000u64;
+        assert_eq!(after["unknown_spi_inputs"], json!([address]));
+        let mut expected = before["spi_inputs"].as_array().unwrap().clone();
+        assert!(expected.iter().any(|entry| entry[0] == address));
+        expected.retain(|entry| entry[0] != address);
+        assert_eq!(after["spi_inputs"], json!(expected));
+        assert_eq!(after["power_spi"], before["power_spi"]);
+        assert!(before.get("unknown_spi_inputs").is_none());
+    }
+
+    #[test]
     fn gfx_bank_commands_replace_only_their_own_words() {
         let resolved = ResolvedConfiguration::bundled("gfx100s-213-cpu-entry").unwrap();
         let catalog = Catalog::new(&resolved).unwrap();
@@ -1809,5 +1868,105 @@ mod tests {
             }
         }
         assert!(peers > 0);
+    }
+
+    #[test]
+    fn dotlcd_sensor_single_read_and_pad_readback_are_opt_in_in_catalog() {
+        for (id, resolved) in xp4_configurations() {
+            let fields = Catalog::new(&resolved).unwrap().body_fields().unwrap();
+            assert!(!fields.contains_key("xp4_dotlcd"), "{id}");
+            assert!(!fields.contains_key("gpio_pad_readback"), "{id}");
+            assert!(
+                !fields.contains_key("sensor_single_read_descriptor"),
+                "{id}"
+            );
+        }
+
+        let mut catalog = xt3();
+        let mut masks = vec![0u64; 16];
+        masks[10] = 272;
+        catalog.board["gpio_input"]["pad_readback"] = json!(masks);
+        catalog.board["sensor_input"]["single_read_descriptor"] = json!(true);
+        catalog.board["xp4_dotlcd"] = json!({
+            "basis": "Declared catalog input.",
+            "transfer_bytes": 19488,
+            "delay_ticks": 64
+        });
+        let mut definition = catalog.processor_fields().unwrap();
+        definition.extend(catalog.body_fields().unwrap());
+        assert_eq!(definition["gpio_pad_readback"][10], json!(272));
+        assert_eq!(definition["sensor_single_read_descriptor"], json!(true));
+        assert_eq!(
+            definition["xp4_dotlcd"],
+            json!({"transfer_bytes": 19488, "delay_ticks": 64})
+        );
+        definition.remove("boot_sram");
+        definition.insert("discovery".into(), json!(false));
+        if let Some(scene) = definition
+            .get_mut("imaging")
+            .and_then(|imaging| imaging.pointer_mut("/3/5"))
+            && !scene.is_string()
+            && !scene.is_null()
+        {
+            *scene = json!(scene.to_string());
+        }
+        let parsed: crate::Definition =
+            serde_json::from_value(Value::Object(definition)).expect("definition parses");
+        assert!(parsed.sensor_single_read_descriptor);
+        assert_eq!(parsed.gpio_pad_readback.unwrap()[10], 272);
+        assert_eq!(parsed.xp4_dotlcd.unwrap().transfer_bytes, 19488);
+    }
+
+    #[test]
+    fn rtc_group_survives_body_fields_and_constructor_checks_membership() {
+        use fujimod_emulator_ip::socionext::gpio::Pins;
+        use fujimod_emulator_xp4_io::{
+            checksum_power_serial::ChecksumPowerSerial, rtc::StagedConfig,
+        };
+        use std::collections::BTreeMap;
+        let resolved = ResolvedConfiguration::bundled("xt4-212").unwrap();
+        let mut catalog = Catalog::new(&resolved).unwrap();
+        let pin = catalog.board["spi_inputs"]
+            .as_object_mut()
+            .unwrap()
+            .values_mut()
+            .find_map(|pin| pin.get_mut("power_checksum_registers"))
+            .unwrap();
+        let rtc = json!({"control":100,"read_low":101,"read_high":102,
+            "stage_low":103,"stage_high":104,"commit_value":514,
+            "valid_mask":2,"retained_valid_mask":1,
+            "strobe":{"mask":512,"set_through_ticks":2,"clear_from_ticks":5},
+            "initial_control":0,"initial_seconds":0,"ticks_per_second":10,
+            "retained_commit_group":[31,32,33,34],"stage_readback":true,
+            "idempotent_retained_commit":true});
+        let catalog_rtc: fujimod_catalog_configuration::hardware_inputs::Rtc =
+            serde_json::from_value(rtc.clone()).unwrap();
+        let catalog_rtc = serde_json::to_value(catalog_rtc).unwrap();
+        assert_eq!(catalog_rtc, rtc);
+        pin["rtc"] = catalog_rtc;
+        let fields = catalog.body_fields().unwrap();
+        assert_eq!(fields["checksum_power_spi"][7], rtc);
+        let config: StagedConfig =
+            serde_json::from_value(fields["checksum_power_spi"][7].clone()).unwrap();
+        let retained = vec![2, 17, 18, 31, 32, 33, 34];
+        let pins = Pins::new([0; 16]);
+        let make = |cfg| {
+            ChecksumPowerSerial::new(
+                pins.clone(),
+                12,
+                5,
+                true,
+                false,
+                BTreeMap::new(),
+                vec![],
+                Some(cfg),
+                retained.clone(),
+                None,
+            )
+        };
+        assert!(make(config.clone()).is_ok());
+        let mut invalid = config;
+        invalid.retained_commit_group = Some(vec![31, 32, 33, 99]);
+        assert!(make(invalid).is_err());
     }
 }

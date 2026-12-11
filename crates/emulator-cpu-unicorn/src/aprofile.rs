@@ -28,6 +28,7 @@ mod coherent_cpu;
 #[cfg(test)]
 mod coherent_cpu_tests;
 mod exclusive_hook;
+mod guest_entries;
 mod translation_attributes;
 #[cfg(test)]
 mod translation_attributes_tests;
@@ -93,6 +94,11 @@ struct Execution {
     observers: RefCell<BTreeMap<usize, Observer>>,
     index: RefCell<observers::Index>,
     next: Cell<usize>,
+    /// Entry addresses the next guest profile captures registers at.
+    guest_watch: RefCell<Vec<u64>>,
+    guest_capture: RefCell<Option<guest_entries::Capture>>,
+    /// Registers captured at watched entries by the profile that finished last.
+    guest_samples: RefCell<Vec<GuestEntrySample>>,
     devices: RefCell<BTreeMap<u64, (usize, HookId)>>,
     coherence: RefCell<Option<coherent_cpu::Coherent>>,
     coherent: Cell<bool>,
@@ -243,6 +249,9 @@ impl Core {
             observers: RefCell::new(BTreeMap::new()),
             index: RefCell::new(observers::Index::default()),
             next: Cell::new(1),
+            guest_watch: RefCell::new(Vec::new()),
+            guest_capture: RefCell::new(None),
+            guest_samples: RefCell::new(Vec::new()),
             devices: RefCell::new(BTreeMap::new()),
             coherence: RefCell::new(None),
             coherent: Cell::new(false),
