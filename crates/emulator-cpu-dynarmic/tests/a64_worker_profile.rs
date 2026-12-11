@@ -28,6 +28,10 @@ fn run(cpu: &dyn Cpu, instructions: usize) {
 
 #[test]
 fn a_worker_forwards_the_guest_profile_to_the_a64_core() {
+    if !Core::supports_guest_profiling() {
+        eprintln!("skipped: Dynarmic's A64 guest profiling requires the x86-64 host backend");
+        return;
+    }
     let cpu = spawn_external_window_aprofile(0, SharedMemory::default(), |pins, _pause| {
         let core = Core::new(Default::default(), pins)?;
         core.map_zeroed(0, 0x2000, 7)?;

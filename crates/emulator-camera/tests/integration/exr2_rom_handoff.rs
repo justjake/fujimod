@@ -155,12 +155,7 @@ fn x70_110_rom_and_handoff_have_identical_device_writes_and_rec() {
     let Some(library) = library_for("x70-110") else {
         return;
     };
-    if library
-        .files_with_available_rom("x70-110")
-        .unwrap()
-        .boot_rom
-        .is_none()
-    {
+    if !library.has_boot_rom("x70-110").unwrap() {
         eprintln!("skipped: equivalence requires the X70 1.10 boot ROM");
         return;
     }

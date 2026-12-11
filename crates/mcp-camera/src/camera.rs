@@ -1,5 +1,5 @@
 //! One emulated camera, owned by its thread.
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 
 use fujimod_camera::{
     CameraDescription, Library, Request as CameraOpenRequest, Stage, StateDir, open as open_camera,
@@ -46,7 +46,7 @@ impl OpenRequest {
 
 pub struct Camera {
     session: Session,
-    resolved: ResolvedConfiguration,
+    resolved: Arc<ResolvedConfiguration>,
     quantum: usize,
     ticks_per_second: u64,
     checkpoints: BTreeMap<String, Snapshot>,

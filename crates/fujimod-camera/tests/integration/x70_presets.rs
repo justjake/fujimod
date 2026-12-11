@@ -4,23 +4,9 @@
 //!
 //! Set \`FUJIMOD_FIRMWARE_LIBRARY\` to a firmware library. The state
 //! directory is a scratch directory under \`/tmp\`.
-use fujimod_camera::{BootCache, ExecutionPolicy, Library, Preset, Request, Stage, StateDir, open};
+use crate::support::{FIRMWARE, library, rom_library, state};
+use fujimod_camera::{BootCache, ExecutionPolicy, Library, Opened, Preset, Request, Stage, open};
 use std::time::{Duration, Instant};
-
-fn library() -> Option<Library> {
-    let library = Library::from_env().unwrap_or_else(|error| panic!("firmware library: {error}"));
-    library
-        .firmwares()
-        .iter()
-        .any(|firmware| firmware.id == "x70-110")
-        .then_some(library)
-}
-
-fn state() -> StateDir {
-    StateDir::at(
-        std::env::temp_dir().join(format!("fujimod-camera-presets-{}", std::process::id())),
-    )
-}
 
 fn request(preset: Preset) -> Request {
     Request {
@@ -45,7 +31,7 @@ fn unbooted(preset: Preset, files: Option<Vec<(String, Vec<u8>)>>) -> Request {
 }
 
 #[test]
-fn the_x70_sd_card_boot_starts_from_the_stock_internal_flash() {
+fn the_x70_stock_boot_starts_from_the_stock_internal_flash() {
     let Some(library) = library() else {
         eprintln!("skipped: set FUJIMOD_FIRMWARE_LIBRARY");
         return;
@@ -53,21 +39,46 @@ fn the_x70_sd_card_boot_starts_from_the_stock_internal_flash() {
     let state = state();
     let stock = open(&library, &state, unbooted(Preset::Stock, None))
         .expect("stock open before the first instruction");
-    let card = open(&library, &state, unbooted(Preset::SdCard, Some(Vec::new())))
-        .expect("SD card open before the first instruction");
-    let facts = library.nand_boot("x70-110").expect("X70 NAND boot facts");
-    let stock_flash = fujimod_camera::read_flash(stock.session(), facts).expect("stock flash");
-    let card_flash = fujimod_camera::read_flash(card.session(), facts).expect("card flash");
-    assert_eq!(
-        card_flash, stock_flash,
-        "the SD card boot did not start from the stock internal flash"
+    assert_stock_flash(&library, &stock);
+}
+
+#[test]
+fn the_x70_sd_card_boot_starts_from_the_stock_internal_flash() {
+    let Some(library) = rom_library(FIRMWARE) else {
+        return;
+    };
+    let card = open(
+        &library,
+        &state(),
+        unbooted(Preset::SdCard, Some(Vec::new())),
+    )
+    .expect("SD card open before the first instruction");
+    assert_stock_flash(&library, &card);
+}
+
+fn assert_stock_flash(library: &Library, opened: &Opened) {
+    let facts = library.nand_boot(FIRMWARE).expect("X70 NAND boot facts");
+    let actual = fujimod_camera::read_flash(opened.session(), facts).expect("internal flash");
+    let nand = opened.session().nand_medium("nand").expect("NAND medium");
+    let geometry = nand.options();
+    let spare_bytes = geometry.pages_per_block as usize * geometry.spare_bytes;
+    let update = library.files(FIRMWARE, false).expect("stock update").update;
+    let mut expected = Vec::with_capacity(actual.len());
+    for block in &facts.stage1.blocks {
+        let offset = (facts.stage1.dat_bias + block.native_offset) as usize;
+        let bytes = &update.bytes()[offset..offset + block.bytes as usize];
+        expected.extend(bytes.iter().map(|byte| !byte));
+        expected.resize(expected.len() + spare_bytes, 0xff);
+    }
+    assert!(
+        actual == expected,
+        "internal flash differs from the stock update"
     );
 }
 
 #[test]
 fn the_x70_release_card_opens_to_rec_twice() {
-    let Some(library) = library() else {
-        eprintln!("skipped: set FUJIMOD_FIRMWARE_LIBRARY");
+    let Some(library) = rom_library(FIRMWARE) else {
         return;
     };
     let state = state();
@@ -106,8 +117,7 @@ fn the_x70_release_card_opens_to_rec_twice() {
 
 #[test]
 fn the_x70_autostart_opens_to_rec_twice_from_one_keep_flash() {
-    let Some(library) = library() else {
-        eprintln!("skipped: set FUJIMOD_FIRMWARE_LIBRARY");
+    let Some(library) = rom_library(FIRMWARE) else {
         return;
     };
     let state = state();

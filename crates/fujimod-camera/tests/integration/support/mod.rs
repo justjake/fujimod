@@ -41,12 +41,29 @@ use fujimod_recovery::Recipe;
 pub const FIRMWARE: &str = "x70-110";
 
 pub fn library() -> Option<Library> {
+    library_for(FIRMWARE)
+}
+
+fn library_for(firmware: &str) -> Option<Library> {
     let library = Library::from_env().unwrap_or_else(|error| panic!("firmware library: {error}"));
     library
         .firmwares()
         .iter()
-        .any(|firmware| firmware.id == FIRMWARE)
+        .any(|installed| installed.id == firmware)
         .then_some(library)
+}
+
+/// The inputs a real SD boot or autostart installation needs.
+pub fn rom_library(firmware: &str) -> Option<Library> {
+    let Some(library) = library_for(firmware) else {
+        eprintln!("skipped: firmware library has no {firmware} update");
+        return None;
+    };
+    if !library.has_boot_rom(firmware).expect("catalog boot ROM") {
+        eprintln!("skipped: firmware library has no boot ROM for {firmware}");
+        return None;
+    }
+    Some(library)
 }
 
 /// A scratch state directory for this test process.
