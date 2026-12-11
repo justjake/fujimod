@@ -1365,8 +1365,18 @@ fn xp4_flash<L: Lookup>(index: &L, firmware: &str, image_origin: u64) -> Result<
     }))
 }
 
-/// Locate X-T3 5.11's mapped XP4 flash reader and its initialized-state guard.
+/// Locate an XP4 packet-ABI flash reader and its initialized-state guard.
 fn xp4_packet_flash<L: Lookup>(index: &L, firmware: &str, image_origin: u64) -> Result<Value> {
+    const XT3_STATE: Xp4StateLayout = Xp4StateLayout {
+        part: 0x4c,
+        mode: 0x50,
+        bytes: 0x54,
+    };
+    const LATER_XP4_STATE: Xp4StateLayout = Xp4StateLayout {
+        part: 0x58,
+        mode: 0x5c,
+        bytes: 0x60,
+    };
     let (
         command,
         reader_address,
@@ -1376,18 +1386,44 @@ fn xp4_packet_flash<L: Lookup>(index: &L, firmware: &str, image_origin: u64) -> 
         prepare_word,
         state_address,
         initializer_bytes,
+        state_layout,
     ) = match firmware {
         "xt3-511" => (
             0x01074fb8, 0x0107536c, 0x01074df8, 0x01075808, 0x010763cc, 68, 0x0155a69c, 0x128,
+            XT3_STATE,
         ),
         "xt30-201" => (
-            0x0106f1ec, 0x0106f5a0, 0x0106f02c, 0x0106fa3c, 0x010706fc, 68, 0x01503894, 0x138,
+            0x0106f1ec,
+            0x0106f5a0,
+            0x0106f02c,
+            0x0106fa3c,
+            0x010706fc,
+            68,
+            0x01503894,
+            0x138,
+            LATER_XP4_STATE,
         ),
         "xe4-201" => (
-            0x011c79d0, 0x011c7d84, 0x011c7810, 0x011c8220, 0x011c8bc0, 61, 0x01711a1c, 0x138,
+            0x011c79d0,
+            0x011c7d84,
+            0x011c7810,
+            0x011c8220,
+            0x011c8bc0,
+            61,
+            0x01711a1c,
+            0x138,
+            LATER_XP4_STATE,
         ),
         "xt4-212" => (
-            0x011a65c4, 0x011a6978, 0x011a6404, 0x011a6e14, 0x011a77b4, 61, 0x01788d50, 0x138,
+            0x011a65c4,
+            0x011a6978,
+            0x011a6404,
+            0x011a6e14,
+            0x011a77b4,
+            61,
+            0x01788d50,
+            0x138,
+            LATER_XP4_STATE,
         ),
         _ => return Err("unsupported XP4 packet flash layout".into()),
     };
@@ -1478,6 +1514,7 @@ fn xp4_packet_flash<L: Lookup>(index: &L, firmware: &str, image_origin: u64) -> 
         reader_address,
         initializer_address,
         state_address,
+        state_layout,
     )?;
     code_ranges.push(facts.copy.span("flash scratch copy"));
     state_checks.push(facts.mode_check);
@@ -1499,6 +1536,13 @@ fn xp4_packet_flash<L: Lookup>(index: &L, firmware: &str, image_origin: u64) -> 
     }))
 }
 
+#[derive(Clone, Copy)]
+struct Xp4StateLayout {
+    part: u64,
+    mode: u64,
+    bytes: u64,
+}
+
 struct Xp4StockQueryFacts {
     copy: Routine,
     scratch: Value,
@@ -1511,23 +1555,23 @@ struct Xp4StockQueryFacts {
 ///
 /// The reader calls a staging copy that takes its buffer from driver state
 /// `+0x38` and its piece size from `+0x14`, and the initializer stores both.
-/// The part identification stores the active NOR part descriptor at `+0x58`,
-/// one per manufacturer it recognizes, and the mode setter stores the read
-/// mode byte at `+0x5c`. Every routine that writes either word is verified,
-/// so the published descriptors are all the driver can select. Mode 0 is the
-/// polled path the reader was analyzed for.
+/// The part identification stores the active NOR part descriptor at
+/// `layout.part` (`+0x4c` on X-T3 5.11, `+0x58` on later XP4 bodies), one per
+/// manufacturer it recognizes, and the mode setter stores the read mode byte at
+/// `layout.mode` (`+0x50` on X-T3 5.11, `+0x5c` on later XP4 bodies). Every
+/// routine that writes either word is verified, so the published descriptors
+/// are all the driver can select. Mode 0 is the polled path the reader was
+/// analyzed for.
 fn xp4_stock_query_facts<L: Lookup>(
     locator: &Locator<'_, L>,
     reader_words: &[u32],
     reader_address: u64,
     initializer_address: u64,
     state_address: u64,
+    layout: Xp4StateLayout,
 ) -> Result<Xp4StockQueryFacts> {
     const POINTER: u64 = 0x38;
     const SIZE: u64 = 0x14;
-    const PART: u64 = 0x58;
-    const MODE: u64 = 0x5c;
-    const STATE_BYTES: u64 = 0x60;
     let words_at = |address: u64, count: usize| -> Result<Vec<u32>> {
         Ok(locator
             .index
@@ -1603,7 +1647,10 @@ fn xp4_stock_query_facts<L: Lookup>(
     // Each store of the part word is movw/movt r3 to the word and movw/movt
     // r2 to a mapped descriptor, then str r2, [r3].
     let mut descriptors = BTreeSet::new();
-    for site in writers(state_address + PART)?.into_values().flatten() {
+    for site in writers(state_address + layout.part)?
+        .into_values()
+        .flatten()
+    {
         let words = words_at(site.saturating_sub(16), 5)?;
         let descriptor = arm_mov_pair_for(words[2], words[3], 2).unwrap_or(0);
         let mapped = locator
@@ -1611,7 +1658,7 @@ fn xp4_stock_query_facts<L: Lookup>(
             .read(locator.firmware, &locator.unit, descriptor, 4)
             .map_err(|error| error.to_string())?
             .is_some();
-        if !pair_is(&words[..2], 3, state_address + PART)
+        if !pair_is(&words[..2], 3, state_address + layout.part)
             || words[4] != 0xe5832000
             || descriptor == 0
             || !mapped
@@ -1625,12 +1672,12 @@ fn xp4_stock_query_facts<L: Lookup>(
     }
 
     // The mode setter is movw/movt r3 to the byte, then strb r0, [r3].
-    let modes = writers(state_address + MODE)?;
+    let modes = writers(state_address + layout.mode)?;
     let [(mode_setter, sites)] = &modes.into_iter().collect::<Vec<_>>()[..] else {
         return Err("XP4 flash read mode is not set by one routine".into());
     };
     let mode = words_at(*mode_setter, 5)?;
-    if !pair_is(&mode[2..4], 3, state_address + MODE)
+    if !pair_is(&mode[2..4], 3, state_address + layout.mode)
         || mode[4] != 0xe5c30000
         || *sites != BTreeSet::from([mode_setter + 16])
     {
@@ -1640,12 +1687,12 @@ fn xp4_stock_query_facts<L: Lookup>(
     Ok(Xp4StockQueryFacts {
         copy,
         scratch: json!({
-            "state":{"address":state_address,"size":STATE_BYTES},
+            "state":{"address":state_address,"size":layout.bytes},
             "pointer":state_address + POINTER,
             "size":state_address + SIZE
         }),
-        part: json!({"address":state_address + PART,"descriptors":descriptors}),
-        mode_check: json!({"name":"flash read mode","address":state_address + MODE,"size":1,"value":0}),
+        part: json!({"address":state_address + layout.part,"descriptors":descriptors}),
+        mode_check: json!({"name":"flash read mode","address":state_address + layout.mode,"size":1,"value":0}),
     })
 }
 
@@ -2345,7 +2392,11 @@ mod tests {
     /// reader, the scratch stores of the initializer, a part identification
     /// with two descriptor stores and a mode setter. `part_stores` and
     /// `mode_writers` replace those routines' words and write references.
-    fn stock_driver(part_stores: &[(u32, u32)], mode_writers: &[u64]) -> Index {
+    fn stock_driver(
+        part_stores: &[(u32, u32)],
+        mode_writers: &[u64],
+        layout: Xp4StateLayout,
+    ) -> Index {
         const STATE: u32 = 0x2000;
         let movw = |rd: u32, value: u32| {
             0xe300_0000 | ((value & 0xf000) << 4) | (rd << 12) | (value & 0xfff)
@@ -2364,12 +2415,14 @@ mod tests {
         words[init + 27] = movt(4, STATE);
         words[init + 39] = 0xe584_0014;
         words[init + 44] = 0xe584_3038;
+        let part_addr = STATE + layout.part as u32;
+        let mode_addr = STATE + layout.mode as u32;
         let mut part_sites = vec![];
         for (n, &(descriptor, store)) in part_stores.iter().enumerate() {
             let site = at(0x1a00) + n * 5;
             words[site..site + 5].copy_from_slice(&[
-                movw(3, STATE + 0x58),
-                movt(3, STATE + 0x58),
+                movw(3, part_addr),
+                movt(3, part_addr),
                 movw(2, descriptor),
                 movt(2, descriptor),
                 store,
@@ -2378,8 +2431,8 @@ mod tests {
         }
         for &setter in mode_writers {
             let site = at(setter);
-            words[site + 2] = movw(3, STATE + 0x5c);
-            words[site + 3] = movt(3, STATE + 0x5c);
+            words[site + 2] = movw(3, mode_addr);
+            words[site + 3] = movt(3, mode_addr);
             words[site + 4] = 0xe5c3_0000;
         }
         let write = |site: u64, target: u32| Reference {
@@ -2403,14 +2456,14 @@ mod tests {
                 0x80,
                 part_sites
                     .iter()
-                    .map(|&site| write(site, STATE + 0x58))
+                    .map(|&site| write(site, part_addr))
                     .collect(),
             ),
         ];
         functions.extend(
             mode_writers
                 .iter()
-                .map(|&setter| function(setter, 0x20, vec![write(setter + 16, STATE + 0x5c)])),
+                .map(|&setter| function(setter, 0x20, vec![write(setter + 16, mode_addr)])),
         );
         let mut index = Index::new();
         index
@@ -2440,38 +2493,56 @@ mod tests {
             0xeb00_0000 | (((target as i64 - site as i64 - 8) / 4) as u32 & 0xff_ffff)
         };
         let reader = [0, 0, 0, branch(0x100c, 0x1400), 0, branch(0x1014, 0x1600)];
-        let facts = |index: &Index| {
+        let facts = |index: &Index, layout: Xp4StateLayout| {
             let locator = Locator {
                 index,
                 firmware: "test",
                 unit: "main".into(),
             };
-            xp4_stock_query_facts(&locator, &reader, 0x1000, 0x1800, 0x2000)
+            xp4_stock_query_facts(&locator, &reader, 0x1000, 0x1800, 0x2000, layout)
         };
         const STORE: u32 = 0xe583_2000;
-        let found = facts(&stock_driver(
-            &[(0x2200, STORE), (0x2100, STORE), (0x2200, STORE)],
-            &[0x1c00],
-        ))
-        .unwrap();
-        assert_eq!(found.copy.header.key.address, 0x1400);
-        assert_eq!(
-            found.part,
-            json!({"address":0x2058,"descriptors":[0x2100,0x2200]})
-        );
-        assert_eq!(found.scratch["pointer"], 0x2038);
-        assert_eq!(found.mode_check["address"], 0x205c);
-
-        // A store of another register, an unmapped descriptor, no
-        // identification, or a second mode setter refuses.
-        for (stores, setters) in [
-            (&[(0x2100, STORE), (0x2200, 0xe583_1000)][..], &[0x1c00][..]),
-            (&[(0x2100, STORE), (0x9000, STORE)], &[0x1c00]),
-            (&[], &[0x1c00]),
-            (&[(0x2100, STORE)], &[0x1c00, 0x1d00]),
-            (&[(0x2100, STORE)], &[]),
+        for layout in [
+            Xp4StateLayout {
+                part: 0x4c,
+                mode: 0x50,
+                bytes: 0x54,
+            },
+            Xp4StateLayout {
+                part: 0x58,
+                mode: 0x5c,
+                bytes: 0x60,
+            },
         ] {
-            assert!(facts(&stock_driver(stores, setters)).is_err());
+            let found = facts(
+                &stock_driver(
+                    &[(0x2200, STORE), (0x2100, STORE), (0x2200, STORE)],
+                    &[0x1c00],
+                    layout,
+                ),
+                layout,
+            )
+            .unwrap();
+            assert_eq!(found.copy.header.key.address, 0x1400);
+            assert_eq!(
+                found.part,
+                json!({"address":0x2000 + layout.part,"descriptors":[0x2100,0x2200]})
+            );
+            assert_eq!(found.scratch["state"]["size"], layout.bytes);
+            assert_eq!(found.scratch["pointer"], 0x2038);
+            assert_eq!(found.mode_check["address"], 0x2000 + layout.mode);
+
+            // A store of another register, an unmapped descriptor, no
+            // identification, or a second mode setter refuses.
+            for (stores, setters) in [
+                (&[(0x2100, STORE), (0x2200, 0xe583_1000)][..], &[0x1c00][..]),
+                (&[(0x2100, STORE), (0x9000, STORE)], &[0x1c00]),
+                (&[], &[0x1c00]),
+                (&[(0x2100, STORE)], &[0x1c00, 0x1d00]),
+                (&[(0x2100, STORE)], &[]),
+            ] {
+                assert!(facts(&stock_driver(stores, setters, layout), layout).is_err());
+            }
         }
     }
 }
