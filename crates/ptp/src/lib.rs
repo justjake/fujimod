@@ -3,11 +3,13 @@
 mod container;
 mod dataset;
 mod session;
+mod stream;
 mod usb;
 
 pub use container::{Container, ContainerKind};
 pub use dataset::{DeviceInfo, Reader, write_string};
 pub use session::{Reply, Session};
+pub use stream::StreamTransport;
 pub use usb::{UsbPipe, UsbTransport};
 
 use std::fmt;
