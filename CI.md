@@ -91,20 +91,18 @@ The public release assets remain addressable by their commit.
 
 Emulator integration tests read firmware from a library named by
 `FUJIMOD_FIRMWARE_LIBRARY` and return early without one. CI runs them with a
-library holding X70 1.10 and X100T 1.11.
+library holding the X70 1.10 and X100T 1.11 updates and their shared EXR II
+boot ROM.
 
-- `configurations/firmware-downloads.json` maps each firmware id to a public
-  download link for its update file. The web app and the fetch command both
-  read it; the catalog record's update size and SHA-256 check what arrives.
-- `fujimod-emulator firmware fetch --library DIR ID...` downloads each update,
-  checks it against the catalog and writes it with its source record
-  (`firmware/<model>/<version>/firmware.json`). A firmware already present and
-  matching is left alone. `mise run firmware-fetch` fetches CI's set into
-  `target/ci-firmware`.
-- The library holds no boot ROM: a boot ROM is read from a camera, never
-  downloaded. The public-update tests verify both updates and build their
-  EXR II SD-boot inputs. Tests that start an EXR II camera need an owner-supplied
-  ROM and skip with the CI library.
+- `configurations/firmware-downloads.json` lists public updates by firmware
+  ID and published boot ROMs by SHA-256. The web app reads the update links.
+- `fujimod-emulator firmware fetch --library DIR ID...` checks each download's
+  size and SHA-256 against the selected firmware's catalog record. Its source
+  record (`firmware/<model>/<version>/firmware.json`) names the update and any
+  published boot ROM. Both EXR II records point to one ROM file. Matching files
+  are reused. `mise run firmware-fetch` populates `target/ci-firmware`.
+- The library supplies the stock-boot tests and the public-update tests that
+  build the EXR II SD-boot inputs.
 - The Rust test build job restores the library from a cache keyed on the
   catalog records of CI's firmwares, fetches on a miss and saves it. Each test
   shard restores it and sets `FUJIMOD_FIRMWARE_LIBRARY`.

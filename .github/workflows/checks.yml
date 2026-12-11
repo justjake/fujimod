@@ -157,9 +157,9 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target/ci-firmware
-          key: firmware-library-v1-${{ hashFiles('catalog/firmware/x70/1.10/firmware.json', 'catalog/firmware/x100t/1.11/firmware.json') }}
+          key: firmware-library-v2-${{ hashFiles('catalog/firmware/x70/1.10/firmware.json', 'catalog/firmware/x100t/1.11/firmware.json') }}
       - run: mise run rust-test-archive
-      - name: Fetch public firmware updates
+      - name: Fetch public firmware and boot ROM
         if: steps.firmware-cache.outputs.cache-hit != 'true'
         run: mise run firmware-fetch
       - name: Save public firmware library
@@ -232,8 +232,12 @@ jobs:
         env:
           FUJIMOD_FIRMWARE_LIBRARY: ${{ github.workspace }}/target/ci-firmware
         run: |
-          test -s "$FUJIMOD_FIRMWARE_LIBRARY/firmware/x70/1.10/firmware.json"
-          test -s "$FUJIMOD_FIRMWARE_LIBRARY/firmware/x100t/1.11/firmware.json"
+          for firmware in x70/1.10 x100t/1.11; do
+            record="$FUJIMOD_FIRMWARE_LIBRARY/firmware/$firmware/firmware.json"
+            expected=$(jq -er '.boot_rom.content.sha256' "catalog/firmware/$firmware/firmware.json")
+            rom=$(jq -er '.boot_rom.source.path' "$record")
+            (cd "$FUJIMOD_FIRMWARE_LIBRARY" && printf '%s  %s\n' "$expected" "$rom" | sha256sum --strict --check)
+          done
           mise run rust-test-shard -- ${{ matrix.shard }}/3
 
   desktop-app:
