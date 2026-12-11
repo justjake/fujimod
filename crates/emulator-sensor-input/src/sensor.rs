@@ -43,6 +43,9 @@ pub struct SensorState {
     /// The still channel's destination was programmed and no frame has used it yet.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub still_programmed: bool,
+    /// The unit's run word (+0x404 bit 0) was set and no frame has started since.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unit_running: bool,
     /// With an [`ExposureLaw`]: the sensor reads out a still picture (see
     /// [`ExposureLaw::still`]).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -77,6 +80,7 @@ impl Default for SensorState {
             movie_field: None,
             earlier_still_raws: Vec::new(),
             still_programmed: false,
+            unit_running: false,
             still_readout: false,
             live_exposure: None,
             timed_frame_end: None,
@@ -315,6 +319,7 @@ pub struct Sensor(
     Option<SceneReadout>,
     Option<Arc<ExposureLaw>>,
     Option<GeneratorTiming>,
+    Option<u32>,
 );
 impl Sensor {
     pub fn new(routes: Option<ImageRoutes>, gates: Gates) -> Self {
@@ -333,7 +338,25 @@ impl Sensor {
             None,
             None,
             None,
+            None,
         )
+    }
+    /// Raise `irq` as an edge at the first frame start after the unit's run word (+0x404 bit 0,
+    /// [`UNIT_RUN`]) is set. Set it before the sensor is cloned into its devices.
+    ///
+    /// INFERRED, not read from a register: the firmware registers a callback on this line before
+    /// it sets the word (X-S20 3.30 0x303f778: timer unit 0x27, logical interrupt 0x81 = INTID
+    /// 168, callback 0x303f758 posts imaging event 0x159e) and a 20 s software timer that posts
+    /// event 0x159f instead. Which event ends the wait, and what raises the line, was not read.
+    pub fn with_unit_done_interrupt(mut self, irq: u32) -> Self {
+        self.10 = Some(irq);
+        self
+    }
+    /// The unit's run word was written.
+    pub fn unit_run(&self, run: bool) {
+        if self.10.is_some() {
+            self.0.lock().unwrap().unit_running = run;
+        }
     }
     /// Let the frame length follow the sensor command block's timing generator in one readout
     /// (see [`GeneratorTiming`]). Set it before the sensor is cloned into its devices.
@@ -566,6 +589,10 @@ impl Sensor {
         // edge at every frame start. Its source is INFERRED from the neighbouring
         // CCDTG lines 164/166, not decoded from a register.
         if start && let Some(irq) = routes.frame_start_pulse {
+            cx.set_irq(irq, true);
+            cx.set_irq(irq, false);
+        }
+        if start && let Some(irq) = self.10 && std::mem::take(&mut s.unit_running) {
             cx.set_irq(irq, true);
             cx.set_irq(irq, false);
         }
@@ -1132,6 +1159,10 @@ const UNIT_TOKEN: u64 = CHANNEL_TOKEN | UNIT_CONTROL;
 fn unit_latch(o: u64) -> bool {
     matches!(o, 0x400..=0x42c)
 }
+
+/// Sensor unit run word (XP5): bit 0 set by the setter 0x135a10c (X-S20 3.30), the last write of
+/// the configuration at imaging state 0x303f778 ([`Sensor::with_unit_done_interrupt`]).
+const UNIT_RUN: u64 = 0x404;
 pub struct Command {
     base: u64,
     state: State,
@@ -1501,6 +1532,9 @@ impl Device for Command {
                 self.drive_unit_irq(cx);
             }
             _ if unit_latch(o) => {
+                if o == UNIT_RUN {
+                    self.sensor.unit_run(value & 1 != 0);
+                }
                 self.state.registers.insert(o, value);
             }
             _ if self.retain_unmodeled && o < self.retain_limit => {
@@ -2877,6 +2911,43 @@ mod tests {
         }
     }
 
+    #[test]
+    fn unit_run_raises_the_done_interrupt_at_the_next_frame_start_once() {
+        let routes = ImageRoutes {
+            dma: None,
+            timing: [166, 164],
+            line_stride: false,
+            frame_start_pulse: Some(165),
+        };
+        let sensor = Sensor::new(Some(routes), gates((0x51, 8))).with_unit_done_interrupt(168);
+        let mut command = Command::new(0xff948000, sensor.clone(), 17).unwrap();
+        let mut host = RecordingHost::default();
+        let pulses = |host: &RecordingHost| -> Vec<bool> {
+            host.irqs
+                .iter()
+                .filter(|(line, _)| *line == 168)
+                .map(|(_, level)| *level)
+                .collect()
+        };
+        // Frames without a run request raise nothing.
+        sensor.timing(&mut Cx::new(&mut host, 0, 0, 0), true);
+        assert!(pulses(&host).is_empty());
+        let mut cx = Cx::new(&mut host, 1, 0, 0);
+        command.write(&mut cx, 0xff948000 + UNIT_RUN, 4, 1);
+        assert!(cx.refusal().is_none() && !cx.is_unmodeled());
+        sensor.timing(&mut Cx::new(&mut host, 0, 0, 0), false);
+        assert!(pulses(&host).is_empty(), "only a frame start completes it");
+        sensor.timing(&mut Cx::new(&mut host, 0, 0, 0), true);
+        assert_eq!(pulses(&host), [true, false]);
+        sensor.timing(&mut Cx::new(&mut host, 0, 0, 0), true);
+        assert_eq!(pulses(&host), [true, false], "one edge per request");
+        // A cleared run word withdraws the request.
+        let mut cx = Cx::new(&mut host, 1, 0, 0);
+        command.write(&mut cx, 0xff948000 + UNIT_RUN, 4, 1);
+        command.write(&mut cx, 0xff948000 + UNIT_RUN, 4, 0);
+        sensor.timing(&mut Cx::new(&mut host, 0, 0, 0), true);
+        assert_eq!(pulses(&host), [true, false]);
+    }
     #[test]
     fn stopping_the_sensor_unit_acknowledges_before_it_can_be_reconfigured() {
         let sensor = Sensor::new(None, gates((0x51, 8)));
