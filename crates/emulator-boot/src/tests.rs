@@ -1647,3 +1647,77 @@ fn exr2_construction_takes_declared_movie_readout_timings() {
         );
     }
 }
+
+/// A camera on a one-core synthetic board whose resources wire `usb_cable`
+/// when `wired`.
+fn cable_camera(wired: bool) -> Camera {
+    let graph: factory::Graph = serde_json::from_value(json!({
+        "processors":[{"model":"cortex-r5f","registers":[],"released":true,"mprofile":null,"rprofile":{"cp14_identity":21930,"tcm":{"btcm":{"bytes":4096,"reset":1879048193},"atcm":{"bytes":8192,"reset":4294934529u32}}}}],
+        "ram":[{"base":0,"size":4096}],"dma_mappings":[],
+        "mappings":[{"core":0,"address":0,"physical":0,"size":4096,"permissions":7}],
+        "peripherals":[],"decoders":[],"instructions_per_tick":[24,1]
+    }))
+    .unwrap();
+    let board = graph
+        .build(
+            factory::Options::new(fujimod_catalog_configuration::RunEngine::Unicorn),
+            Bus::new(Mode::Strict),
+            None,
+        )
+        .unwrap();
+    let mut resources = fujimod_emulator_exr2_resources::Resources::default();
+    if wired {
+        resources.wires.insert(
+            "usb_cable".into(),
+            fujimod_emulator_exr2_resources::Wire::logic_level(false),
+        );
+        resources
+            .users
+            .insert("usb_cable".into(), Default::default());
+    }
+    Camera {
+        session: Session {
+            definition: json!({"fixture":"usb-cable"}),
+            board,
+            controls: None,
+            contact_driver: None,
+            initial_positions: Default::default(),
+            resources,
+            nodes: BTreeMap::new(),
+            contacts: BTreeMap::new(),
+            power_cycle: None,
+            window_action: None,
+            recording_frames: Default::default(),
+        },
+        read_limit: 4096,
+        ticks_per_second: 1_000_000,
+        quantum: 1000,
+        #[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
+        xp5: None,
+    }
+}
+
+#[test]
+fn a_camera_plugs_its_usb_cable_through_the_wired_level_and_refuses_without_one() {
+    let mut camera = cable_camera(true);
+    camera.usb_cable(true).unwrap();
+    assert!(
+        camera
+            .session
+            .resources
+            .logic_level("usb_cable")
+            .unwrap()
+            .high()
+    );
+    camera.usb_cable(false).unwrap();
+    assert!(
+        !camera
+            .session
+            .resources
+            .logic_level("usb_cable")
+            .unwrap()
+            .high()
+    );
+    let refused = cable_camera(false).usb_cable(true).unwrap_err();
+    assert!(refused.contains("no USB cable input"), "{refused}");
+}
