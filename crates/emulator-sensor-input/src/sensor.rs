@@ -43,6 +43,10 @@ pub struct SensorState {
     /// The still channel's destination was programmed and no frame has used it yet.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub still_programmed: bool,
+    /// The still channel's second destination ([`SECOND_LANE`]) was programmed and no frame has
+    /// used it yet.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub second_programmed: bool,
     /// The unit's run word (+0x404 bit 0) was set and no frame has started since.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unit_running: bool,
@@ -80,6 +84,7 @@ impl Default for SensorState {
             movie_field: None,
             earlier_still_raws: Vec::new(),
             still_programmed: false,
+            second_programmed: false,
             unit_running: false,
             still_readout: false,
             live_exposure: None,
@@ -243,6 +248,29 @@ impl Default for StillRaw {
 }
 /// Still channel pictures kept besides the last one ([`SensorState::earlier_still_raws`]).
 pub const EARLIER_STILL_RAWS: usize = 7;
+/// The word offsets, from the channel base, of a RAW DMA channel's second destination. Its
+/// words repeat the first destination's (+0x0c, +0x10, +0x14, +0x18 and the size at +0x04 /
+/// +0x08) at +0x34 higher: size +0x38 / +0x3c, address +0x40 (bits 34..32) / +0x44, pitch
+/// +0x48 (high, zero) / +0x4c, and its enable is bit 0 of +0x50. X-S20 3.30 burst programming
+/// writes them with the first destination, then walks the first destination through the other
+/// lines of an interleaved picture (four pitch-wide fields at line pitch four times the
+/// packed line); roles decoded from its accessor functions and the observed writes.
+struct SecondLane {
+    width: u64,
+    lines: u64,
+    address_high: u64,
+    address: u64,
+    pitch: u64,
+    enable: u64,
+}
+const SECOND_LANE: SecondLane = SecondLane {
+    width: 0x38,
+    lines: 0x3c,
+    address_high: 0x40,
+    address: 0x44,
+    pitch: 0x4c,
+    enable: 0x50,
+};
 impl StillRaw {
     /// The bytes from the first line's start to the last line's start plus one pitch.
     fn end(&self) -> u64 {
@@ -555,6 +583,12 @@ impl Sensor {
         {
             s.still_programmed = true;
         }
+        if self
+            .3
+            .is_some_and(|still| offset == [0x40, 0xc0][still.channel] + SECOND_LANE.address)
+        {
+            s.second_programmed = true;
+        }
         let Some(routes) = self.1 else { return };
         if let Some(dma) = routes.dma {
             for (enable, pending, irq) in [(0x60, 0x64, dma[0]), (0xe0, 0xe4, dma[1])] {
@@ -592,7 +626,10 @@ impl Sensor {
             cx.set_irq(irq, true);
             cx.set_irq(irq, false);
         }
-        if start && let Some(irq) = self.10 && std::mem::take(&mut s.unit_running) {
+        if start
+            && let Some(irq) = self.10
+            && std::mem::take(&mut s.unit_running)
+        {
             cx.set_irq(irq, true);
             cx.set_irq(irq, false);
         }
@@ -809,6 +846,20 @@ impl Sensor {
         // holds packed 12-bit lines.
         let packed12 =
             reg(0x14) & 7 == 0 && pitch * 2 >= u64::from(width) * 3 && pitch < u64::from(width) * 2;
+        // A picture read out as interleaved fields: with the second destination enabled, a
+        // pitch that holds several packed 12-bit lines is the line pitch of that many fields,
+        // each field's lines every `fields` lines of the picture.
+        let packed_line = fujimod_emulator_imaging::xtrans::packed12_bytes(width as usize) as u64;
+        let second_address = u64::from(reg(SECOND_LANE.address))
+            | (u64::from(reg(SECOND_LANE.address_high) & 7) << 32);
+        let fields = (reg(SECOND_LANE.enable) & 1 != 0
+            && reg(0x14) & 7 == 0
+            && second_address != 0
+            && packed_line != 0)
+            .then(|| pitch / packed_line)
+            .filter(|fields| *fields >= 2 && pitch % fields == 0 && pitch / fields >= packed_line)
+            .map(|fields| fields as u32);
+        let packed12 = packed12 || fields.is_some();
         if !packed12 && still.sixteen_bit_codes >> code & 1 == 0 {
             return Err(format!(
                 "still RAW DMA channel {}: format code {code} (+{:#x} = {format:#x}) is not decoded; \
@@ -840,31 +891,128 @@ impl Sensor {
         if pitch * u64::from(lines - 1) + line > 128 * 1024 * 1024 {
             return Err("still RAW frame exceeds functional DMA limit".into());
         }
+        let second_lane = (s.second_programmed && reg(SECOND_LANE.enable) & 1 != 0).then(|| {
+            (
+                second_address,
+                u64::from(reg(SECOND_LANE.pitch)),
+                (
+                    reg(SECOND_LANE.width) & 0x7fff,
+                    reg(SECOND_LANE.lines) & 0x7fff,
+                ),
+            )
+        });
+        let (second_width, second_lines) = (
+            reg(SECOND_LANE.width) & 0x7fff,
+            reg(SECOND_LANE.lines) & 0x7fff,
+        );
         let exposure = self.relative_exposure();
         let scene = (still.scene)(cx);
-        let (left, top) = write_scene(
-            cx,
-            &scene,
-            (address, pitch),
-            (width, lines),
-            packed12,
-            still.optical_black,
-            xtrans::Response::xt5(exposure * fujimod_emulator_imaging::frame::scene_luminance(cx)),
-        )?;
+        let response =
+            xtrans::Response::xt5(exposure * fujimod_emulator_imaging::frame::scene_luminance(cx));
+        let (left, top, picture, second) = if let Some(fields) = fields {
+            // Interleaved fields: the second destination is field 0 of the picture, the first
+            // destination's field follows from its address (one picture line further per
+            // field). The picture, at the line pitch, is what a reader develops.
+            let stride = pitch / u64::from(fields);
+            let field_of = |address: u64| {
+                (i128::from(address) - i128::from(second_address))
+                    .div_euclid(i128::from(stride))
+                    .rem_euclid(i128::from(fields)) as u32
+            };
+            write_field(
+                cx,
+                &scene,
+                (address, pitch),
+                (width, lines),
+                (fields, field_of(address)),
+                response,
+            )?;
+            let second = s.second_programmed && second_lines != 0;
+            if second {
+                write_field(
+                    cx,
+                    &scene,
+                    (second_address, pitch),
+                    (second_width.min(width), second_lines),
+                    (fields, 0),
+                    response,
+                )?;
+                s.second_programmed = false;
+            }
+            let picture = StillRaw {
+                address: second_address,
+                pitch: stride,
+                width,
+                lines: lines * fields,
+                packed12: true,
+                phase: (0, 0),
+                exposure,
+            };
+            (0, 0, picture, second)
+        } else {
+            let (left, top) = write_scene(
+                cx,
+                &scene,
+                (address, pitch),
+                (width, lines),
+                packed12,
+                still.optical_black,
+                response,
+            )?;
+            // The second destination, when it is enabled and was programmed since it last
+            // received a frame: it takes the same scene beside the first.
+            let second = match second_lane {
+                Some((address, pitch, (width, lines)))
+                    if address != 0 && width != 0 && lines != 0 =>
+                {
+                    if pitch < line || (!packed12 && pitch % 2 != 0) {
+                        return Err(format!(
+                            "still RAW DMA channel {} second destination: pitch {pitch:#x} does \
+                             not hold {width} {} samples",
+                            still.channel,
+                            if packed12 { "packed 12-bit" } else { "16-bit" }
+                        ));
+                    }
+                    write_scene(
+                        cx,
+                        &scene,
+                        (address, pitch),
+                        (width, lines),
+                        packed12,
+                        still.optical_black,
+                        response,
+                    )?;
+                    s.second_programmed = false;
+                    true
+                }
+                _ => false,
+            };
+            let picture = StillRaw {
+                address,
+                pitch,
+                width,
+                lines,
+                packed12,
+                phase: (0, 0),
+                exposure,
+            };
+            (left, top, picture, second)
+        };
         s.still_programmed = false;
         s.frames[still.channel] += 1;
         s.last_dma[still.channel] = (address, width, lines);
-        let picture = StillRaw {
-            address,
-            pitch,
-            width,
-            lines,
-            packed12,
-            phase: (0, 0),
-            exposure,
-        };
-        s.record_still_raw(picture);
+        if s.still_raw.is_some_and(|last| {
+            last.address == picture.address && last.pitch == picture.pitch && fields.is_some()
+        }) {
+            s.still_raw = Some(picture);
+        } else {
+            s.record_still_raw(picture);
+        }
         let status = base + 0x24;
+        // A frame that also filled the second destination reports both: bit 0 for the first
+        // and bit 1 for the second (X-S20 3.30: its burst waits for one more frame completion
+        // than it has first-destination frames; the ISR runs the frame callback for each bit).
+        let done = if second { 3 } else { done };
         let value = s.image.get(&status).copied().unwrap_or(0) | done;
         s.image.insert(status, value);
         let enabled = s.image.get(&(base + 0x20)).copied().unwrap_or(0);
@@ -962,6 +1110,34 @@ fn write_scene(
         },
     )?;
     Ok((left, top))
+}
+/// Write the lines of `scene` that belong to one field of an interleaved packed 12-bit
+/// picture: the picture has `lines * fields` lines, and field `field` holds every `fields`-th
+/// one starting at `field`, written at `address` and then every `pitch` bytes.
+fn write_field(
+    cx: &mut Cx<'_>,
+    scene: &fujimod_emulator_imaging::frame::Scene,
+    (address, pitch): (u64, u64),
+    (width, lines): (u32, u32),
+    (fields, field): (u32, u32),
+    response: xtrans::Response,
+) -> Result<(), String> {
+    let lut = response.mosaic_lut();
+    let mut samples = vec![0u8; width as usize * 2];
+    let mut packed = vec![0u8; fujimod_emulator_imaging::xtrans::packed12_bytes(width as usize)];
+    fujimod_emulator_imaging::frame::render_rgb_lines(
+        scene,
+        width as usize,
+        (lines * fields) as usize,
+        |y, rgb| {
+            if y % fields as usize != field as usize {
+                return Ok(());
+            }
+            xtrans::mosaic_line_with(rgb, (y, 0), &mut samples, &lut);
+            xtrans::pack12_line(&samples, &mut packed);
+            cx.ram_write(address + pitch * (y / fields as usize) as u64, &packed)
+        },
+    )
 }
 /// Line `y` of frame `frame` of the explicit RAW14 moving ramp (the normal REC14 profile) into
 /// `out`: sample `x` is `(31 x + 17 y + 131 frame) mod 2^14`. `out` holds the whole line: two
@@ -2363,6 +2539,84 @@ mod tests {
         write(&mut host, 0xd0, 0);
         let error = frame(&mut host).unwrap_err();
         assert!(error.contains("format code 1"), "{error}");
+    }
+    #[test]
+    fn interleaved_fields_fill_one_picture_with_the_second_destination_as_field_zero() {
+        let sensor = Sensor::new(
+            Some(ImageRoutes {
+                dma: Some([162, 163]),
+                timing: [166, 164],
+                line_stride: false,
+                frame_start_pulse: None,
+            }),
+            gates((0x59, 4)),
+        )
+        .with_still_channel(StillChannel {
+            channel: 1,
+            sixteen_bit_codes: 1 << 5,
+            scene: bars,
+            optical_black: (0, 0),
+        });
+        // 16 samples are 24 packed bytes; picture line pitch 26, four fields, so field pitch 104.
+        let mut host = RecordingHost {
+            ram: vec![0x55; 0x400],
+            ram_base: 0x1_0000_0000,
+            ..Default::default()
+        };
+        let write = |host: &mut RecordingHost, offset, value| {
+            sensor.image_write(&mut Cx::new(host, 0, 0, 0), offset, value)
+        };
+        let frame = |host: &mut RecordingHost| {
+            sensor.frame_start(1);
+            sensor.frame(&mut Cx::new(host, 0, 0, 0), 1)
+        };
+        for (offset, value) in [
+            (0xdc, 5 << 16),
+            (0xc4, 16),
+            (0xc8, 2),
+            (0xcc, 1),
+            (0xd0, 0x1a),
+            (0xd8, 0x68),
+            (0xf8, 16),
+            (0xfc, 2),
+            (0x100, 1),
+            (0x104, 0),
+            (0x10c, 0x68),
+            (0x110, 1),
+            (0xe0, 0xf),
+            (0xc0, 1),
+        ] {
+            write(&mut host, offset, value);
+        }
+        // Field 1 (first destination, one line past the second) and field 0 land in an
+        // eight-line picture of 26-byte lines; both bits are reported.
+        frame(&mut host).unwrap();
+        let line = |host: &RecordingHost, y: usize| host.ram[y * 26..y * 26 + 24].to_vec();
+        assert_ne!(line(&host, 0), vec![0x55; 24]);
+        assert_ne!(line(&host, 1), vec![0x55; 24]);
+        assert_eq!(line(&host, 2), vec![0x55; 24]);
+        assert_eq!(line(&host, 3), vec![0x55; 24]);
+        assert_ne!(line(&host, 4), vec![0x55; 24]);
+        assert_ne!(line(&host, 5), vec![0x55; 24]);
+        assert_eq!(line(&host, 6), vec![0x55; 24]);
+        assert_eq!(sensor.image_reg(0xe4), 3);
+        assert_eq!(
+            sensor.still_raw(),
+            Some(StillRaw {
+                address: 0x1_0000_0000,
+                pitch: 26,
+                width: 16,
+                lines: 8,
+                packed12: true,
+                ..Default::default()
+            })
+        );
+        // Field 2 follows from the first destination's next address, with no second frame.
+        write(&mut host, 0xe4, 3);
+        write(&mut host, 0xd0, 0x34);
+        frame(&mut host).unwrap();
+        assert_ne!(line(&host, 2), vec![0x55; 24]);
+        assert_eq!(sensor.image_reg(0xe4), 2);
     }
     trait RevFind {
         fn rev_find(&self, irq: u32) -> bool;
