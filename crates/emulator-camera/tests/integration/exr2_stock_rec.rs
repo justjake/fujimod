@@ -3,10 +3,10 @@
 //! Set `FUJIMOD_FIRMWARE_LIBRARY` to a firmware library. Without it
 //! each test returns without opening a camera.
 use crate::support;
-use support::state;
+use support::{library, state};
 
 use fujimod_emulator_camera::{
-    ExecutionPolicy, FirmwareChoice, Library, Request, Stage, open, open_unbooted,
+    ExecutionPolicy, FirmwareChoice, Request, Stage, open, open_unbooted,
 };
 
 /// The four EXR II bodies whose runtime profiles declare X70's hardware.
@@ -28,44 +28,15 @@ fn request((body, firmware): (&str, &str)) -> Request {
     }
 }
 
-fn stock_open_reaches_rec(library: &Library, selection: (&str, &str)) {
-    let firmware = selection.1;
-    let opened = open(library, &state(), request(selection))
-        .unwrap_or_else(|error| panic!("{firmware}: {error}"));
-    assert_eq!(opened.stage, Stage::Rec, "{firmware} stopped short of REC");
-}
-
-fn check_stock(selection: (&str, &str)) {
-    let library = Library::from_env().expect("firmware library");
-    let firmware = selection.1;
-    if !library.firmwares().iter().any(|entry| entry.id == firmware) {
-        eprintln!("skipped: the firmware library lacks {firmware} or its boot ROM");
-        return;
-    }
-    stock_open_reaches_rec(&library, selection);
-}
-
-#[test]
-fn x70_110_stock_open_reaches_rec() {
-    check_stock(("x70", "x70-110"));
-}
-
-#[test]
-fn x100t_111_stock_open_reaches_rec() {
-    check_stock(("x100t", "x100t-111"));
-}
-
 /// The stock firmware runs on the body's declared EXR II hardware into REC.
 #[test]
 fn stock_opens_boot_the_declared_hardware_to_rec_mode() {
-    let library = Library::from_env().expect("firmware library");
-    let available = library.firmwares();
+    let Some(library) = library() else {
+        eprintln!("skipped: set FUJIMOD_FIRMWARE_LIBRARY");
+        return;
+    };
     for selection in BODIES {
         let firmware = selection.1;
-        if !available.iter().any(|entry| entry.id == firmware) {
-            eprintln!("skipped: the firmware library lacks {firmware} or its boot ROM");
-            continue;
-        }
         let mut opened = open_unbooted(&library, request(selection))
             .unwrap_or_else(|error| panic!("{firmware}: {error}"));
         opened
@@ -116,14 +87,14 @@ fn stock_opens_boot_the_declared_hardware_to_rec_mode() {
 /// The camera API's stock open reaches REC on every sibling body.
 #[test]
 fn stock_open_through_the_camera_api_reaches_rec() {
-    let library = Library::from_env().expect("firmware library");
-    let available = library.firmwares();
+    let Some(library) = library() else {
+        eprintln!("skipped: set FUJIMOD_FIRMWARE_LIBRARY");
+        return;
+    };
     for selection in BODIES {
         let firmware = selection.1;
-        if !available.iter().any(|entry| entry.id == firmware) {
-            eprintln!("skipped: the firmware library lacks {firmware} or its boot ROM");
-            continue;
-        }
-        stock_open_reaches_rec(&library, selection);
+        let opened = open(&library, &state(), request(selection))
+            .unwrap_or_else(|error| panic!("{firmware}: {error}"));
+        assert_eq!(opened.stage, Stage::Rec, "{firmware} stopped short of REC");
     }
 }
