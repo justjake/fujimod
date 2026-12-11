@@ -1,4 +1,5 @@
 use super::Command;
+use fujimod_emulator_boot::firmware_file::read_encoded;
 use fujimod_emulator_camera::{Library, RECORD_DIRECTORY, RECORD_FILE};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -56,6 +57,7 @@ pub(super) fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Option<C
 #[derive(Deserialize)]
 struct Downloads {
     updates: BTreeMap<String, String>,
+    boot_roms: BTreeMap<String, String>,
 }
 
 pub(super) fn run(arguments: Arguments) -> Result<(), String> {
@@ -68,14 +70,17 @@ pub(super) fn run(arguments: Arguments) -> Result<(), String> {
             .update
             .as_ref()
             .ok_or_else(|| format!("{id} has no catalog update identity"))?;
-        if library.files(&id, false).is_ok() {
+        let rom = firmware.boot_rom.as_ref().and_then(|rom| {
+            downloads
+                .boot_roms
+                .get(&rom.content.sha256)
+                .map(|url| (&rom.content, url))
+        });
+        let has_update = library.files(&id, false).is_ok();
+        if has_update && rom.is_none() {
             println!("{id}: verified existing update");
             continue;
         }
-        let url = downloads
-            .updates
-            .get(&id)
-            .ok_or_else(|| format!("{id} has no public update download"))?;
 
         let directory = format!(
             "{RECORD_DIRECTORY}/{}/{}",
@@ -97,17 +102,53 @@ pub(super) fn run(arguments: Arguments) -> Result<(), String> {
                 record_path.display()
             ));
         }
-        // The identity in the path lets an older record keep referring to its
-        // bytes until the new record is published.
-        let relative_update = format!("{directory}/original/{}.DAT", identity.sha256);
-        let update_path = library.path().join(&relative_update);
-        download(url, identity.size, &identity.sha256, &update_path)?;
-
-        record["source"] = json!({
-            "path": relative_update,
-            "size": identity.size,
-            "sha256": identity.sha256,
-        });
+        let mut changed = !has_update;
+        if has_update {
+            println!("{id}: verified existing update");
+        } else {
+            let url = downloads
+                .updates
+                .get(&id)
+                .ok_or_else(|| format!("{id} has no public update download"))?;
+            // An older record keeps referring to its bytes until the new record is published.
+            let relative_update = format!("{directory}/original/{}.DAT", identity.sha256);
+            let update_path = library.path().join(&relative_update);
+            download(url, identity.size, &identity.sha256, &update_path)?;
+            record["source"] = json!({
+                "path": relative_update,
+                "size": identity.size,
+                "sha256": identity.sha256,
+            });
+            println!("{id}: downloaded and verified {}", update_path.display());
+        }
+        if let Some((content, url)) = rom {
+            // Firmwares that share a ROM all name the same verified file.
+            let relative_rom = format!("{RECORD_DIRECTORY}/boot-rom/{}.bin", content.sha256);
+            let rom_path = library.path().join(&relative_rom);
+            let matches = read_encoded(&rom_path, content.size).is_ok_and(|bytes| {
+                bytes.len() as u64 == content.size
+                    && format!("{:x}", Sha256::digest(bytes)) == content.sha256
+            });
+            if !matches {
+                download(url, content.size, &content.sha256, &rom_path)?;
+                println!("{id}: downloaded and verified {}", rom_path.display());
+            }
+            let source = json!({
+                "content": content,
+                "source": {
+                    "path": relative_rom,
+                    "size": content.size,
+                    "sha256": content.sha256,
+                },
+            });
+            if record["boot_rom"] != source {
+                record["boot_rom"] = source;
+                changed = true;
+            }
+        }
+        if !changed {
+            continue;
+        }
         let mut record_file = temporary(&record_path)?;
         serde_json::to_writer_pretty(&mut record_file, &record)
             .map_err(|error| format!("{}: {error}", record_path.display()))?;
@@ -115,7 +156,6 @@ pub(super) fn run(arguments: Arguments) -> Result<(), String> {
             .write_all(b"\n")
             .map_err(|error| at(&record_path, error))?;
         publish(record_file, &record_path)?;
-        println!("{id}: downloaded and verified {}", update_path.display());
     }
     Ok(())
 }
