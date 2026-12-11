@@ -3746,6 +3746,9 @@ dependencies = [
 [[package]]
 name = "fujimod-ptp"
 version = "0.1.0"
+dependencies = [
+ "futures-lite",
+]
 
 [[package]]
 name = "fujimod-python-app80"
