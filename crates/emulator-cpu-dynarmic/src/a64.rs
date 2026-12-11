@@ -1477,10 +1477,36 @@ impl Cpu for Core {
                     self.clear_reservation()?;
                     return Ok(Exit::Stopped);
                 }
+                ffi::UNDEFINED | ffi::SVC => {
+                    let exception = if result.reason == ffi::SVC {
+                        arm64::Synchronous::SupervisorCall(result.instruction as u16)
+                    } else {
+                        arm64::Synchronous::Undefined
+                    };
+                    let preferred = if result.reason == ffi::SVC {
+                        result.pc + 4
+                    } else {
+                        result.pc
+                    };
+                    arm64::enter_synchronous(self, exception, preferred)?;
+                    self.clear_reservation()?;
+                    return Ok(Exit::Stopped);
+                }
                 _ => {
                     let mut word = [0; 4];
-                    let opcode = self
-                        .read_virtual(result.pc, Access::Fetch, &mut word)
+                    let fetched = self.read_virtual(result.pc, Access::Fetch, &mut word);
+                    // The decoder has no entry for the reserved encoding group
+                    // (bit 31 clear, bits 28:25 zero, which holds UDF): the
+                    // architecture leaves all of it unallocated.
+                    if fetched.is_ok()
+                        && result.reason == ffi::UNSUPPORTED
+                        && u32::from_le_bytes(word) & 0x9e00_0000 == 0
+                    {
+                        arm64::enter_synchronous(self, arm64::Synchronous::Undefined, result.pc)?;
+                        self.clear_reservation()?;
+                        return Ok(Exit::Stopped);
+                    }
+                    let opcode = fetched
                         .ok()
                         .map(|()| format!("{:#010x}", u32::from_le_bytes(word)))
                         .unwrap_or_else(|| "unavailable opcode".into());
@@ -1547,7 +1573,9 @@ impl Cpu for Core {
             Hook::HostWrite { range, .. } => format!("host write {range:?}"),
             Hook::Fault { .. } => "fault".into(),
         };
-        Err(format!("unsupported or duplicate Dynarmic A64 hook: {kind}"))
+        Err(format!(
+            "unsupported or duplicate Dynarmic A64 hook: {kind}"
+        ))
     }
     fn remove_hook(&self, hook: HookId) -> Result<(), String> {
         if hook.owner == self.identity && hook.key == 1 && self.barrier.take().is_some() {
@@ -1673,6 +1701,68 @@ mod tests {
 
     /// Random SIMD and floating-point data-processing instructions on random
     /// register state give the same registers, flags and FPSR as Unicorn.
+    /// Run `main` from EL1 with the vectors at virtual 0x800 and a handler
+    /// that records ESR_EL1, ELR_EL1 and SPSR_EL1 at virtual 0x1000, then
+    /// ERETs (to ELR_EL1 + 4 when `advance`). Returns the records and X0.
+    fn synchronous_entry(from: u64, main: &[u32], advance: bool) -> [u64; 4] {
+        let core = mapped_el1();
+        code(&core, 0x20_0400, main);
+        // MRS X10, ESR_EL1; MRS X11, ELR_EL1; MRS X12, SPSR_EL1; three STRs.
+        let mut handler = vec![
+            0xd538_520a,
+            0xd538_402b,
+            0xd538_400c,
+            0xf900_002a,
+            0xf900_042b,
+            0xf900_082c,
+        ];
+        if advance {
+            // ADD X11, X11, #4; MSR ELR_EL1, X11.
+            handler.extend([0x9100_116b, 0xd518_402b]);
+        }
+        // ERET.
+        handler.push(0xd69f_03e0);
+        let vector = if from & 1 == 0 { 0x800 } else { 0xa00 };
+        code(&core, 0x20_0000 + vector, &handler);
+        write(&core, sys(0xc600), 0x800);
+        write(&core, Register::X(1), 0x1000);
+        write(&core, Register::Pstate, from);
+        let mut begin = 0x400;
+        for _ in 0..4 {
+            if let Exit::Hint(Hint::WaitForInterrupt) = run(&core, begin, 16) {
+                let mut recorded = [0; 4];
+                for (i, slot) in recorded.iter_mut().take(3).enumerate() {
+                    let mut bytes = [0; 8];
+                    core.read_memory(0x20_1000 + 8 * i as u64, &mut bytes)
+                        .unwrap();
+                    *slot = u64::from_le_bytes(bytes);
+                }
+                recorded[3] = read(&core, Register::X(0));
+                return recorded;
+            }
+            begin = read(&core, Register::Pc);
+        }
+        panic!("the guest never reached its WFI");
+    }
+
+    #[test]
+    fn udf_enters_the_el1_vector_and_eret_resumes_after_it() {
+        // UDF #0; MOV X0, #7; WFI.
+        for from in [4, 5] {
+            let got = synchronous_entry(from, &[0, 0xd280_00e0, 0xd503_207f], true);
+            assert_eq!(got, [0x0200_0000, 0x400, from, 7], "from {from:#x}");
+        }
+    }
+
+    #[test]
+    fn svc_enters_the_el1_vector_with_its_immediate_and_returns_to_the_next_instruction() {
+        // SVC #0x12; MOV X0, #7; WFI.
+        for from in [4, 5] {
+            let got = synchronous_entry(from, &[0xd400_0241, 0xd280_00e0, 0xd503_207f], false);
+            assert_eq!(got, [0x5600_0012, 0x404, from, 7], "from {from:#x}");
+        }
+    }
+
     #[test]
     fn an_unaligned_store_across_a_page_boundary_writes_both_pages() {
         let core = mapped_el1_with_ram(0x4000);
