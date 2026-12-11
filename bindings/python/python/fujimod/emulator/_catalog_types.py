@@ -7807,6 +7807,7 @@ class SocBlock(TypedDict, total=False):
 
 
 class SocBlockInterrupt(TypedDict, total=False):
+    asserted_level: NotRequired[bool | None]
     core: NotRequired[str | None]
     line: Required[int]
     output: Required[str]
