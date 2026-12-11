@@ -454,6 +454,12 @@ pub trait Device: Send + std::any::Any {
     fn lens_aperture_ring(&self) -> Option<&(dyn crate::capability::LensApertureRing + 'static)> {
         None
     }
+    fn lens_mount(&self) -> Option<&(dyn crate::capability::LensMount + 'static)> {
+        None
+    }
+    fn lens_mount_mut(&mut self) -> Option<&mut (dyn crate::capability::LensMount + 'static)> {
+        None
+    }
     fn lens_aperture_ring_mut(
         &mut self,
     ) -> Option<&mut (dyn crate::capability::LensApertureRing + 'static)> {

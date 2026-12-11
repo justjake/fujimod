@@ -1642,8 +1642,9 @@ fn block_window(
                     ]),
                 );
             }
-            // A pin's interrupt is wired when the body connects something to that pin; the
-            // companion core (core4) takes its pins on its own controller.
+            // A pin's interrupt is wired when the body connects something to that pin; the line
+            // is asserted at the block's declared pad level, otherwise at the signal's active
+            // level. The companion core (core4) takes its pins on its own controller.
             let mut irqs = [
                 ("input_irqs", Vec::new()),
                 ("companion_input_irqs", Vec::new()),
@@ -1683,7 +1684,10 @@ fn block_window(
                     ("port", integer(u64::from(port))),
                     ("pin", integer(u64::from(pin))),
                     ("line", integer(u64::from(interrupt.line))),
-                    ("active_high", toml::Value::Boolean(active)),
+                    (
+                        "active_high",
+                        toml::Value::Boolean(interrupt.asserted_level.unwrap_or(active)),
+                    ),
                 ]));
             }
             for (key, rows) in irqs {
@@ -3202,6 +3206,30 @@ mod domain_selection_tests {
             super::a53_el1_only(RunEngine::Unicorn, Mode::Strict, Interactive, true),
             super::dynarmic_a64_selected(RunEngine::Unicorn)
         );
+    }
+
+    #[test]
+    fn the_lens_detect_interrupt_is_asserted_while_no_lens_is_fitted() {
+        // The body declares the contact active low (a fitted lens pulls it down); the block
+        // asserts INTID 111 at the high level, so the removal handler sees an empty mount.
+        let resolved = ResolvedConfiguration::bundled("xm5-130").unwrap();
+        let windows = device_windows(&resolved, &super::catalog_dram(&resolved)).unwrap();
+        let gpio = windows
+            .iter()
+            .find(|window| window.kind == "gpio" && window.base == 0xff90_7000)
+            .unwrap();
+        let irqs = gpio.options["input_irqs"].as_array().unwrap();
+        let route = |port: i64, pin: i64| {
+            irqs.iter()
+                .find(|irq| {
+                    irq["port"].as_integer() == Some(port) && irq["pin"].as_integer() == Some(pin)
+                })
+                .unwrap()
+        };
+        let detect = route(0, 11);
+        assert_eq!(detect["line"].as_integer(), Some(111));
+        assert_eq!(detect["active_high"].as_bool(), Some(true));
+        assert_eq!(route(0, 0)["line"].as_integer(), Some(116));
     }
 
     #[test]

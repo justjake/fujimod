@@ -334,6 +334,9 @@ struct State {
     aperture_ring_changed: bool,
     reported_focus: Option<i16>,
     logged: BTreeSet<u32>,
+    /// Off the mount: the body's clocks reach no lens and read the idle line.
+    #[serde(default)]
+    detached: bool,
 }
 
 struct Unit {
@@ -401,6 +404,7 @@ impl Unit {
             aperture_ring_changed: changed,
             reported_focus: None,
             logged,
+            detached: false,
         }
     }
     fn axis(&self, focus: bool) -> Axis {
@@ -913,6 +917,9 @@ pub enum ApertureStateLayout {
     StopByte,
 }
 
+/// The serial token of a frame begun with no lens on the mount.
+const DETACHED_TOKEN: u64 = u64::MAX;
+
 #[derive(Clone)]
 pub struct Port(Arc<Mutex<Unit>>);
 
@@ -933,6 +940,30 @@ impl Port {
             ticks_per_second,
             false,
         )?))))
+    }
+    /// Put another lens in this port's place, unpowered, keeping the body-side
+    /// layout, rate and discovery setting. Every clone of the port, such as the
+    /// serial wire, then talks to the new lens.
+    pub fn replace(&self, spec: Spec) -> Result<(), String> {
+        spec.validate()?;
+        let mut unit = self.0.lock().unwrap();
+        let timing = Timing::from_description(spec.timing, unit.ticks_per_second)?;
+        *unit = Unit::new(
+            spec,
+            timing,
+            unit.aperture_state,
+            unit.ticks_per_second,
+            unit.discovery,
+        )?;
+        Ok(())
+    }
+    /// Take the lens off the mount: it loses power, and until a lens is fitted
+    /// with `replace` the body's clocks read the idle line.
+    pub fn detach(&self) -> Result<(), String> {
+        let spec = self.0.lock().unwrap().spec.clone();
+        self.replace(spec)?;
+        self.0.lock().unwrap().state.detached = true;
+        Ok(())
     }
     /// Answer every undeclared request with zero and log it, as discovery mode
     /// treats other unmodeled hardware.
@@ -1141,6 +1172,9 @@ impl Wire for Port {
             return Err("X-mount lens requires byte-wide SPI mode 3".into());
         }
         let unit = self.0.lock().unwrap();
+        if unit.state.detached {
+            return Ok(DETACHED_TOKEN);
+        }
         if !unit.state.power.serving() {
             return Err("X-mount lens is not powered and ready".into());
         }
@@ -1148,6 +1182,10 @@ impl Wire for Port {
     }
     fn finish(&mut self, token: u64, frame: Frame, now: u64) -> Result<u16, String> {
         let mut unit = self.0.lock().unwrap();
+        if unit.state.detached || token == DETACHED_TOKEN {
+            // No lens on the mount, or it was taken off while the byte shifted.
+            return Ok(UNDRIVEN_BYTE);
+        }
         unit.settle(now);
         if token >> 32 != unit.state.epoch as u64 {
             // The camera cut power or held reset while the byte shifted: the

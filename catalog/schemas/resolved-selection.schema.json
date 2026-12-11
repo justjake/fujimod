@@ -34915,6 +34915,13 @@
       "additionalProperties": false,
       "description": "One interrupt output raised by a SoC block.",
       "properties": {
+        "asserted_level": {
+          "description": "Pad level that asserts a pin output's line; absent when the line follows the active\nlevel of the body signal wired to the pad.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "core": {
           "description": "Processor core receiving a fixed route; absent when the controller selects it.",
           "type": [
