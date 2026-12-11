@@ -1219,6 +1219,7 @@ pub fn open_request(
 
 /// Mount the catalog X-mount lens part at `path` (its `part.json` or folder) on the body's
 /// lens mount in place of the body's default lens.
+#[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
 fn fit_lens_part(
     resolved: &mut ResolvedConfiguration,
     path: &std::path::Path,
