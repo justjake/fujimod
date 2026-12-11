@@ -3,7 +3,7 @@ use crate::support::Board;
 use fujimod_catalog_configuration::RunEngine;
 use fujimod_catalog_resolution::ResolvedConfiguration;
 use fujimod_emulator_cpu::arm;
-use fujimod_emulator_parts_lens::x_mount_model::family::{
+use fujimod_emulator_parts_lens::x_mount::family::{
     APERTURE_RING, IDENTIFICATION, STATE_REQUEST, STATUS,
 };
 use fujimod_emulator_xp4_board::{catalog::Catalog, shared};
@@ -173,15 +173,15 @@ fn xt3_lens_startup_interrupt_and_aperture_ring_are_visible_over_spi() {
     }
 
     assert_eq!(request(&camera, APERTURE_RING, 0), 0);
-    controls.set_lens_aperture_ring(7).unwrap();
+    controls.set_lens_aperture_ring(40).unwrap();
     assert_eq!(request(&camera, STATUS, 0) & 0x10, 0x10);
 
     let saved = camera.checkpoint().unwrap();
     let (restored, restored_controls) = board(input);
     restored.restore(&saved).unwrap();
     assert_eq!(request(&restored, STATUS, 0) & 0x10, 0x10);
-    assert_eq!(request(&restored, APERTURE_RING, 0), 7);
-    restored_controls.set_lens_aperture_ring(7).unwrap();
+    assert_eq!(request(&restored, APERTURE_RING, 0), 1);
+    restored_controls.set_lens_aperture_ring(40).unwrap();
     assert_eq!(request(&restored, STATUS, 0) & 0x10, 0);
     restored_controls.set_lens_aperture_ring(0).unwrap();
     assert_eq!(request(&restored, APERTURE_RING, 0), 0);

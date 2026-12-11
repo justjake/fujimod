@@ -5,6 +5,11 @@
 //! layout locates the user profile, its header and journal records are built
 //! the same way from the stock profile defaults. Stock firmware reads the
 //! result as it would a camera's own settings.
+//!
+//! A firmware without a bank starts its configuration store from a window of
+//! the update. A requested setting in that store is carried by a saved copy
+//! of the store: the window, zero-filled to the copy's reads, with the
+//! setting applied, placed where stock startup reads the copy.
 #![forbid(unsafe_code)]
 use fujimod_catalog_settings::{FirmwareSettings, ProfileFieldSource, SectionLength, UpdateRange};
 use std::collections::BTreeMap;
@@ -15,6 +20,9 @@ use std::collections::BTreeMap;
 pub struct Settings {
     pub bank: Option<Bank>,
     pub profile: Option<Profile>,
+    /// The saved configuration copy as `(flash offset, bytes)` ranges, when a
+    /// requested setting is in the `configuration` store.
+    pub saved_configuration: Vec<(u64, Vec<u8>)>,
 }
 
 /// The user profile: the power controller's header and the flash journal records.
@@ -131,6 +139,13 @@ pub fn build(
             // for settings that reference header/record stores instead.
             None => vec![],
         };
+        if let Some(saved) = layout.configuration.as_ref().and_then(|w| w.saved.as_ref()) {
+            // Stock startup zero-fills the store before it copies the window.
+            let mut store = bank_bytes.clone();
+            store.resize(bank_bytes.len().max(saved.extent() as usize), 0);
+            store.truncate(saved.extent() as usize);
+            stores.insert("configuration", store);
+        }
         stores.insert("bank", bank_bytes);
         if layout.bank.is_none() && layout.configuration.is_none() {
             // The RAM configuration store a profile layout may name for
@@ -298,12 +313,31 @@ fn profile<'a>(
         }
     };
     let bank = stores.remove("bank").expect("bank store");
+    let saved = layout.configuration.as_ref().and_then(|w| w.saved.as_ref());
+    let saved_configuration = match (saved, stores.remove("configuration")) {
+        (Some(saved), Some(store))
+            if requested
+                .keys()
+                .any(|name| layout.settings[name].store == "configuration") =>
+        {
+            saved
+                .reads
+                .iter()
+                .map(|read| {
+                    let range = read.offset as usize..(read.offset + read.bytes) as usize;
+                    (saved.flash_offset + read.offset, store[range].to_vec())
+                })
+                .collect()
+        }
+        _ => Vec::new(),
+    };
     Ok(Settings {
         bank: placed.map(|placed| Bank {
             bytes: bank,
             ..placed
         }),
         profile,
+        saved_configuration,
     })
 }
 
@@ -328,7 +362,13 @@ fn apply_requested(
         let store = stores
             .get_mut(setting.store.as_str())
             .ok_or_else(|| format!("setting {name} names an absent store"))?;
-        put(store, setting.offset, encoded);
+        match setting.mask {
+            None => put(store, setting.offset, encoded),
+            Some(mask) => {
+                let byte = &mut store[setting.offset as usize];
+                *byte = *byte & !mask | encoded[0];
+            }
+        }
         if let Some(writes) = setting.additional_writes.get(value) {
             for write in writes {
                 let store = stores
@@ -383,10 +423,13 @@ fn put(store: &mut [u8], offset: u64, value: &[u8]) {
 /// The value name a bank holds for the bank setting `name`, when it matches one.
 pub fn value(layout: &FirmwareSettings, bank: &[u8], name: &str) -> Option<String> {
     let setting = layout.settings.get(name).filter(|s| s.store == "bank")?;
+    let offset = setting.offset as usize;
     setting.values.iter().find_map(|(value, encoded)| {
-        let offset = setting.offset as usize;
-        (bank.get(offset..offset + encoded.len()) == Some(encoded.as_slice()))
-            .then(|| value.clone())
+        let held = match setting.mask {
+            None => bank.get(offset..offset + encoded.len()) == Some(encoded.as_slice()),
+            Some(mask) => bank.get(offset).map(|byte| byte & mask) == Some(encoded[0]),
+        };
+        held.then(|| value.clone())
     })
 }
 

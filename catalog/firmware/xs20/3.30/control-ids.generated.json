@@ -1678,7 +1678,19 @@
           "upper": 14028
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-8",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14030,
+            "upper": 14028
+          }
+        ],
+        "callback": null,
+        "expected_result": null
+      }
     },
     {
       "id": "row-5",
@@ -1697,7 +1709,19 @@
           "upper": 14024
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-8",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14026,
+            "upper": 14024
+          }
+        ],
+        "callback": null,
+        "expected_result": null
+      }
     },
     {
       "id": "row-6",
@@ -1716,7 +1740,19 @@
           "upper": 14020
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-8",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14022,
+            "upper": 14020
+          }
+        ],
+        "callback": null,
+        "expected_result": null
+      }
     },
     {
       "id": "row-7",
@@ -1735,7 +1771,19 @@
           "upper": 14016
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-8",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14018,
+            "upper": 14016
+          }
+        ],
+        "callback": null,
+        "expected_result": null
+      }
     },
     {
       "id": "row-8",
@@ -1754,7 +1802,19 @@
           "upper": 14012
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-8",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14014,
+            "upper": 14012
+          }
+        ],
+        "callback": null,
+        "expected_result": null
+      }
     },
     {
       "id": "row-9",
@@ -1773,7 +1833,19 @@
           "upper": 14008
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-8",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14010,
+            "upper": 14008
+          }
+        ],
+        "callback": null,
+        "expected_result": null
+      }
     },
     {
       "id": "row-10",
@@ -1792,7 +1864,19 @@
           "upper": 14004
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-8",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14006,
+            "upper": 14004
+          }
+        ],
+        "callback": null,
+        "expected_result": null
+      }
     },
     {
       "id": "row-11",
@@ -1811,7 +1895,19 @@
           "upper": 14000
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-8",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14002,
+            "upper": 14000
+          }
+        ],
+        "callback": null,
+        "expected_result": null
+      }
     },
     {
       "id": "row-12",
@@ -1830,7 +1926,19 @@
           "upper": 13996
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-8",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 13998,
+            "upper": 13996
+          }
+        ],
+        "callback": null,
+        "expected_result": null
+      }
     },
     {
       "id": "row-13",
@@ -1849,7 +1957,19 @@
           "upper": 13992
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-8",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 13994,
+            "upper": 13992
+          }
+        ],
+        "callback": null,
+        "expected_result": null
+      }
     },
     {
       "id": "row-14",
@@ -1868,7 +1988,19 @@
           "upper": 13988
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-8",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 13990,
+            "upper": 13988
+          }
+        ],
+        "callback": null,
+        "expected_result": null
+      }
     },
     {
       "id": "row-15",
@@ -1887,7 +2019,19 @@
           "upper": 13984
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-8",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 13986,
+            "upper": 13984
+          }
+        ],
+        "callback": null,
+        "expected_result": null
+      }
     },
     {
       "id": "row-16",
@@ -2027,7 +2171,8 @@
       "event": 9,
       "debug_key": "DISP_B",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "disp_back_button"
       },
       "scanner": {
         "index": 23,
@@ -2039,7 +2184,19 @@
           "upper": 14401
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-13",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14403,
+            "upper": 14401
+          }
+        ],
+        "callback": null,
+        "expected_result": null
+      }
     },
     {
       "id": "row-24",
@@ -2058,7 +2215,19 @@
           "upper": 14405
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-13",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14407,
+            "upper": 14405
+          }
+        ],
+        "callback": null,
+        "expected_result": null
+      }
     },
     {
       "id": "row-25",
@@ -2077,7 +2246,19 @@
           "upper": 14473
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-14",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14475,
+            "upper": 14473
+          }
+        ],
+        "callback": null,
+        "expected_result": null
+      }
     },
     {
       "id": "row-26",
@@ -2096,7 +2277,19 @@
           "upper": 14477
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-14",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14479,
+            "upper": 14477
+          }
+        ],
+        "callback": null,
+        "expected_result": null
+      }
     },
     {
       "id": "row-27",
@@ -2115,7 +2308,19 @@
           "upper": 14481
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-14",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14483,
+            "upper": 14481
+          }
+        ],
+        "callback": null,
+        "expected_result": null
+      }
     },
     {
       "id": "row-28",
@@ -2134,7 +2339,19 @@
           "upper": 14485
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-14",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14487,
+            "upper": 14485
+          }
+        ],
+        "callback": null,
+        "expected_result": null
+      }
     },
     {
       "id": "row-29",
@@ -2153,7 +2370,19 @@
           "upper": 14489
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-14",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14491,
+            "upper": 14489
+          }
+        ],
+        "callback": null,
+        "expected_result": null
+      }
     },
     {
       "id": "row-30",
@@ -2172,7 +2401,19 @@
           "upper": 14493
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-14",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14495,
+            "upper": 14493
+          }
+        ],
+        "callback": null,
+        "expected_result": null
+      }
     },
     {
       "id": "row-31",
@@ -2191,7 +2432,19 @@
           "upper": 14497
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-14",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14499,
+            "upper": 14497
+          }
+        ],
+        "callback": null,
+        "expected_result": null
+      }
     },
     {
       "id": "row-32",
@@ -2210,7 +2463,19 @@
           "upper": 14501
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-14",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14503,
+            "upper": 14501
+          }
+        ],
+        "callback": null,
+        "expected_result": null
+      }
     },
     {
       "id": "row-33",
@@ -2312,7 +2577,8 @@
       "event": 51,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "connection",
+        "connection_id": "lens-detect"
       },
       "scanner": {
         "index": 38,
@@ -2350,7 +2616,8 @@
       "event": 15,
       "debug_key": "CARD",
       "target": {
-        "kind": "unclaimed"
+        "kind": "connection",
+        "connection_id": "sd-card-detect"
       },
       "scanner": {
         "index": 40,
@@ -2445,7 +2712,8 @@
       "event": 22,
       "debug_key": "POP",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "flash_pop_up_lever"
       },
       "scanner": {
         "index": 45,

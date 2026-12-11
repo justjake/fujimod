@@ -660,6 +660,37 @@
                       }
                     ]
                   }
+                },
+                {
+                  "endpoint": {
+                    "kind": "panel",
+                    "options": {
+                      "used_mask": 65535
+                    }
+                  },
+                  "gpio": "serial_gpio",
+                  "options": {
+                    "base": 4294459456,
+                    "queue": "single",
+                    "selection": [
+                      {
+                        "high": false,
+                        "pin": {
+                          "pin": 1,
+                          "port": 11
+                        }
+                      }
+                    ],
+                    "transfer_ticks": 4,
+                    "transports": [
+                      {
+                        "bits": 16,
+                        "configuration": 24,
+                        "control": 224,
+                        "receive": false
+                      }
+                    ]
+                  }
                 }
               ]
             }
@@ -919,6 +950,28 @@
               "rom",
               "loader"
             ],
+            "dependencies": [],
+            "name": "phase_detection",
+            "windows": [
+              {
+                "base": 4294066176,
+                "size": 208
+              },
+              {
+                "base": 4294070276,
+                "size": 164
+              }
+            ],
+            "model": {
+              "kind": "phase-detection",
+              "routes": "imaging_routes"
+            }
+          },
+          {
+            "boot_entries": [
+              "rom",
+              "loader"
+            ],
             "dependencies": [
               "peripheral_16_parameters"
             ],
@@ -1078,7 +1131,8 @@
             ],
             "model": {
               "kind": "nand",
-              "medium": "nand"
+              "medium": "nand",
+              "clock_gate": "clocks"
             }
           },
           {
@@ -1233,14 +1287,39 @@
               {
                 "base": 4294459392,
                 "size": 32
+              }
+            ],
+            "model": {
+              "kind": "power",
+              "gpio": "serial_gpio"
+            }
+          },
+          {
+            "boot_entries": [
+              "rom",
+              "loader"
+            ],
+            "dependencies": [
+              "serial_gpio",
+              "irq0"
+            ],
+            "name": "lens",
+            "windows": [
+              {
+                "base": 4293927040,
+                "size": 64
+              },
+              {
+                "base": 4293927104,
+                "size": 64
               },
               {
                 "base": 4294205568,
                 "size": 16
               },
               {
-                "base": 4293927040,
-                "size": 64
+                "base": 4294459520,
+                "size": 36
               },
               {
                 "base": 4294542592,
@@ -1248,8 +1327,110 @@
               }
             ],
             "model": {
-              "kind": "power",
-              "gpio": "serial_gpio"
+              "kind": "x-mount-lens",
+              "transport": {
+                "serial_base": 4294459520,
+                "dma_base": 4293926912,
+                "routing_base": 4294542592,
+                "channels": [
+                  2,
+                  3
+                ],
+                "transmit_request": 9,
+                "receive_request": 8,
+                "frame_ticks": 64,
+                "irq_targets": [
+                  [
+                    2,
+                    0,
+                    93
+                  ],
+                  [
+                    3,
+                    0,
+                    94
+                  ]
+                ],
+                "uart": {
+                  "base": 4294205568,
+                  "transmit_request": 18,
+                  "byte_ticks": 4
+                }
+              },
+              "pins": {
+                "supplies": [
+                  {
+                    "pin": {
+                      "pin": 14,
+                      "port": 2
+                    },
+                    "mux": 0
+                  },
+                  {
+                    "pin": {
+                      "pin": 15,
+                      "port": 2
+                    },
+                    "mux": 0
+                  }
+                ],
+                "reset": {
+                  "pin": {
+                    "pin": 12,
+                    "port": 2
+                  },
+                  "mux": 0
+                },
+                "ready": {
+                  "pin": {
+                    "pin": 7,
+                    "port": 0
+                  },
+                  "mux": 1
+                },
+                "ready_line": 15,
+                "clock": {
+                  "pin": {
+                    "pin": 8,
+                    "port": 13
+                  },
+                  "mux": 1
+                },
+                "transmit": {
+                  "pin": {
+                    "pin": 2,
+                    "port": 13
+                  },
+                  "mux": 1
+                },
+                "receive": {
+                  "pin": {
+                    "pin": 5,
+                    "port": 13
+                  },
+                  "mux": 1
+                },
+                "contacts": [
+                  {
+                    "pin": {
+                      "pin": 8,
+                      "port": 13
+                    },
+                    "high": true
+                  },
+                  {
+                    "pin": {
+                      "pin": 5,
+                      "port": 13
+                    },
+                    "high": true
+                  }
+                ]
+              },
+              "gpio": "serial_gpio",
+              "controllers": [
+                "irq0"
+              ]
             }
           },
           {
@@ -2250,7 +2431,8 @@
           "phase_ticks": 2,
           "command": "packed_writes",
           "command_controls": [
-            0
+            0,
+            196608
           ],
           "phase_ack": "inactive",
           "clock": {
@@ -2391,6 +2573,12 @@
           "completion_ticks": 1000,
           "reset_ticks": 2
         },
+        "phase_detection": {
+          "kind": "phase-detection",
+          "arithmetic": "aperture_sad",
+          "data_ticks": 1800,
+          "stop_ticks": 2
+        },
         "power_peripherals": {
           "kind": "power",
           "transfer_ticks": 4,
@@ -2517,7 +2705,7 @@
           "kind": "statistics",
           "clock": {
             "kind": "fixed",
-            "ticks": 400000
+            "ticks": 12000
           },
           "ack_ticks": 2,
           "stop_ticks": 2,
@@ -3298,6 +3486,7 @@
             ],
             "mode_change_frames": 2,
             "synced_modes": [
+              12,
               44
             ],
             "saturation_lux_seconds": 1.0,
@@ -3582,6 +3771,46 @@
           "port": 12,
           "pin": 6,
           "active_level": true
+        }
+      ]
+    },
+    {
+      "id": "hdmi",
+      "kind": "hdmi",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 1,
+          "active_level": false
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "addresses": [
+          {
+            "firmware_id": "xe2s-111",
+            "address": 9958504,
+            "space": "code"
+          },
+          {
+            "firmware_id": "xe2s-111",
+            "address": 9958540,
+            "space": "code"
+          }
+        ]
+      }
+    },
+    {
+      "id": "usb",
+      "kind": "usb"
+    },
+    {
+      "id": "lens-aperture-ring",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "lens_aperture_ring"
         }
       ]
     },

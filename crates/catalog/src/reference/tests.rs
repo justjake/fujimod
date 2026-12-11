@@ -44,3 +44,66 @@ fn stable_identities_are_bounded_and_not_paths() {
         assert!(validate_id(identity).is_err(), "{identity}");
     }
 }
+
+#[test]
+fn control_links_fill_unset_facts_and_refuse_generated_ones() {
+    use serde_json::json;
+    use std::collections::BTreeMap;
+    let generated = || {
+        BTreeMap::from([(
+            "firmware".to_owned(),
+            json!({"inputs": [
+                {"id": "row-1", "target": {"kind": "unclaimed"}, "electrical": null},
+                {"id": "row-2", "target": {"kind": "unclaimed"},
+                 "electrical": {"kind": "gpio", "connection_id": "pin"}}
+            ]}),
+        )])
+    };
+    let apply = |ids: &mut BTreeMap<String, serde_json::Value>, inputs| {
+        super::apply_control_links(ids, "firmware", &json!({"id": "links", "inputs": inputs}))
+    };
+    let shutter = json!({"kind": "control", "control_id": "shutter_button"});
+    let contact = json!({"kind": "gpio", "connection_id": "contact"});
+
+    let mut ids = generated();
+    apply(
+        &mut ids,
+        json!([{"id": "row-1", "target": shutter, "electrical": contact, "basis": "b"}]),
+    )
+    .unwrap();
+    assert_eq!(ids["firmware"]["inputs"][0]["target"], shutter);
+    assert_eq!(ids["firmware"]["inputs"][0]["electrical"], contact);
+
+    for (inputs, refusal) in [
+        (
+            json!([{"id": "row-2", "electrical": contact, "basis": "b"}]),
+            "already set",
+        ),
+        (
+            json!([{"id": "row-1", "target": {"kind": "unclaimed"}, "basis": "b"}]),
+            "already do",
+        ),
+        (
+            json!([{"id": "row-9", "electrical": contact, "basis": "b"}]),
+            "do not locate",
+        ),
+        (json!([{"id": "row-1", "basis": "b"}]), "link nothing"),
+        (
+            json!([
+                {"id": "row-1", "electrical": contact, "basis": "b"},
+                {"id": "row-1", "target": shutter, "basis": "b"}
+            ]),
+            "twice",
+        ),
+    ] {
+        let error = apply(&mut generated(), inputs).unwrap_err();
+        assert!(error.contains(refusal), "{error}");
+    }
+    let error = super::apply_control_links(
+        &mut generated(),
+        "other",
+        &json!({"id": "links", "inputs": []}),
+    )
+    .unwrap_err();
+    assert!(error.contains("no generated control IDs"), "{error}");
+}

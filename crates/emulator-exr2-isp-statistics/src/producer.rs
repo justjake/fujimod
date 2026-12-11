@@ -1,6 +1,10 @@
 //! FFF18000 statistics DMA and FFF28000 parameter/LUT bank. External banks or
 //! selected gradient arithmetic consume the connected packed-luma raster; DMA
 //! uses an explicit transfer clock. No configuration hashes or finite lifetimes.
+//! A completed record does not block the next frame edge: its acknowledge
+//! handshake stays strict while the next accumulation latches and runs. A
+//! completion while the previous record is unacknowledged is an unsupported
+//! overrun.
 use fujimod_emulator_devices::exr2::irq_routes::{Irq, IrqRoutes};
 use fujimod_emulator_devices::work::Job;
 use fujimod_emulator_devices::{Cx, Device};
@@ -146,6 +150,8 @@ pub struct Block18000 {
     ack_due: [Option<u64>; 2],
     ack_step: AckStep,
     ack_channel: Option<usize>,
+    /// A completed record whose handshake starts when the current one's ends.
+    ack_queued: bool,
     pending: Option<Transfer>,
     raster_completion: Option<RasterCompletion>,
     seen_frame: u64,
@@ -215,6 +221,7 @@ impl Block18000 {
             ack_due: [None; 2],
             ack_step: AckStep::Clear,
             ack_channel: None,
+            ack_queued: false,
             pending: None,
             raster_completion: None,
             seen_frame: 0,
@@ -327,6 +334,14 @@ impl Block18000 {
             && r[0x8f8 / 4] == 0x10000000
             && r[0x500 / 4..0x524 / 4].iter().all(|v| *v != 0)
     }
+    /// The record under handshake is acknowledged once its last channel's ACK
+    /// request is written; the remaining reads only confirm the flag cleared.
+    fn acknowledged(&self) -> bool {
+        match self.ack_channel {
+            None => true,
+            Some(ch) => ch == 1 && matches!(self.ack_step, AckStep::ReadClear | AckStep::ReadFlag),
+        }
+    }
     fn histogram(&self) -> bool {
         let r = &self.registers;
         r[1] == 0x33173317 && r[2] & 1 != 0 && r[0x984 / 4] == 1 && r[0x9f8 / 4] == 0x10000000
@@ -340,10 +355,9 @@ impl Block18000 {
             return Ok(());
         }
         self.seen_frame = edge.index;
-        if self.pending.is_some()
-            || self.ack_channel.is_some()
-            || self.ack_due.iter().any(Option::is_some)
-        {
+        // A completed record under handshake does not block the next
+        // accumulation; only an unfinished one refuses the edge.
+        if self.pending.is_some() {
             return Ok(());
         }
         let live = self.live();
@@ -675,6 +689,12 @@ impl Block18000 {
                 self.pending = None;
                 self.raster_completion = None;
             } else {
+                // One completed record may wait behind an acknowledged one; a
+                // completion beside an unacknowledged record has no modeled law.
+                let queue = self.ack_channel.is_some();
+                if queue && (self.ack_queued || !self.acknowledged()) {
+                    return Err("unsupported statistics completion overrun: a record completed while the previous record was unacknowledged".into());
+                }
                 self.finish_raster()?;
                 for s in &self.spans {
                     if p.destinations[s.destination] != 0 {
@@ -689,8 +709,12 @@ impl Block18000 {
                     dma::write(cx, p.destinations[9] as u64, &self.histogram_bytes)?;
                 }
                 self.pending = None;
-                self.ack_channel = Some(0);
-                self.ack_step = AckStep::Clear;
+                if queue {
+                    self.ack_queued = true;
+                } else {
+                    self.ack_channel = Some(0);
+                    self.ack_step = AckStep::Clear;
+                }
                 p.route.raise(cx)?;
             }
         }
@@ -706,7 +730,14 @@ impl Block18000 {
             (x, AckStep::ReadClear) if x == clear => self.ack_step = AckStep::ReadFlag,
             (x, AckStep::ReadFlag) if x == flag => {
                 if self.registers[flag / 4] == 0 {
-                    self.ack_channel = if ch == 0 { Some(1) } else { None };
+                    self.ack_channel = if ch == 0 {
+                        Some(1)
+                    } else if self.ack_queued {
+                        self.ack_queued = false;
+                        Some(0)
+                    } else {
+                        None
+                    };
                     self.ack_step = AckStep::Clear;
                 } else {
                     self.ack_step = AckStep::ReadClear;
@@ -759,6 +790,7 @@ impl Device for Block18000 {
                 self.histogram_bytes.as_slice(),
                 self.wiring.grid.is_some(),
                 self.raster_snapshot(),
+                self.ack_queued,
             ),
         )
     }
@@ -779,6 +811,7 @@ impl Device for Block18000 {
             Vec<u8>,
             bool,
             Option<Result<RasterBanks, String>>,
+            bool,
         ) = saved.decode(self.name())?;
         if s.10 != self.wiring.grid.is_some()
             || s.0.len() != 1024
@@ -787,6 +820,9 @@ impl Device for Block18000 {
             || s.11.is_some() && s.6.is_none()
         {
             return Err("statistics snapshot bank length differs".into());
+        }
+        if s.12 && s.5.is_none() {
+            return Err("statistics snapshot queues a record without a handshake".into());
         }
         Ok(())
     }
@@ -808,6 +844,7 @@ impl Device for Block18000 {
             histogram,
             _,
             raster,
+            ack_queued,
         ): (
             Vec<u32>,
             Vec<u32>,
@@ -821,6 +858,7 @@ impl Device for Block18000 {
             Vec<u8>,
             bool,
             Option<Result<RasterBanks, String>>,
+            bool,
         ) = saved.decode(self.name())?;
         self.registers.copy_from_slice(&registers);
         self.global.copy_from_slice(&global);
@@ -828,6 +866,7 @@ impl Device for Block18000 {
         self.ack_due = ack_due;
         self.ack_step = ack_step;
         self.ack_channel = ack_channel;
+        self.ack_queued = ack_queued;
         self.pending = pending;
         self.raster_completion = raster.map(RasterCompletion::Ready);
         self.seen_frame = seen_frame;
@@ -841,6 +880,7 @@ impl Device for Block18000 {
         Ok(
             serde_json::json!({"options":self.options,"registers":self.registers.as_slice(),"global":self.global.as_slice(),
             "stop_due":self.stop_due,"ack_due":self.ack_due,"ack_step":self.ack_step,"ack_channel":self.ack_channel,
+            "ack_queued":self.ack_queued,
             "pending":self.pending,"seen_frame":self.seen_frame,"spans":self.spans,
             "raster_result":self.raster_snapshot(),"statistics_grid":self.wiring.grid.is_some(),
             "histogram":fujimod_emulator_devices::state::bytes(&self.histogram_bytes)}),
@@ -849,7 +889,7 @@ impl Device for Block18000 {
     fn save(&self) -> serde_json::Value {
         serde_json::json!({"registers":self.registers.as_slice(),"global":self.global.as_slice(),
             "seen_frame":self.seen_frame,"stop_due":self.stop_due,"pending_due":self.pending.map(|p|p.due),
-            "ack_channel":self.ack_channel,"ack_due":self.ack_due,
+            "ack_channel":self.ack_channel,"ack_queued":self.ack_queued,"ack_due":self.ack_due,
             "computed_source":self.pixel_cache.source(),
             "histogram_destination":self.pending.filter(|p|p.histogram).map(|p|p.destinations[9])})
     }

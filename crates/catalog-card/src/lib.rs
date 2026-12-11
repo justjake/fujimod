@@ -103,6 +103,14 @@ pub struct StockSdk {
     pub drive_map: u32,
     pub ui_address: u32,
     pub normal_ui: u32,
+    /// Width in bytes of the mode value at `ui_address` (1, 2 or 4); the word
+    /// read there is masked to it, since a narrow mode shares its word with
+    /// other state. Absent means 4.
+    #[serde(
+        default = "default_ui_mode_bytes",
+        skip_serializing_if = "is_default_ui_mode_bytes"
+    )]
+    pub ui_mode_bytes: u32,
     pub open: u32,
     pub read: u32,
     pub write: u32,
@@ -123,6 +131,24 @@ pub struct StockSdk {
     pub directory_size_bytes: u32,
     pub chunk_bytes: u32,
     pub end_of_directory_status: u32,
+}
+
+fn default_ui_mode_bytes() -> u32 {
+    4
+}
+fn is_default_ui_mode_bytes(bytes: &u32) -> bool {
+    *bytes == 4
+}
+
+impl StockSdk {
+    /// Mask selecting the mode value within the word at `ui_address`.
+    pub fn ui_mode_mask(&self) -> u32 {
+        match self.ui_mode_bytes {
+            1 => 0xff,
+            2 => 0xffff,
+            _ => u32::MAX,
+        }
+    }
 }
 
 impl FirmwareCard {
@@ -238,6 +264,8 @@ impl FirmwareCard {
                     || p.table_bytes < 4
                     || p.table_bytes > 4096
                     || u64::from(p.callback_offset) + 4 > u64::from(p.table_bytes)
+                    || !matches!(p.ui_mode_bytes, 1 | 2 | 4)
+                    || p.normal_ui & !p.ui_mode_mask() != 0
                     || p.directory_context_bytes < 48
                     || p.directory_context_bytes > 256
                     || p.directory_attribute_offset >= p.directory_context_bytes

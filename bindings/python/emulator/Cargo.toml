@@ -13,8 +13,11 @@ test = false
 doctest = false
 
 [dependencies]
+fujimod-catalog.workspace = true
+fujimod-catalog-wiring.workspace = true
 fujimod-catalog-configuration.workspace = true
 fujimod-framebuffer.workspace = true
+fujimod-emulator-controls.workspace = true
 fujimod-emulator-session.workspace = true
 fujimod-emulator-xpp.workspace = true
 fujimod-emulator-ip.workspace = true

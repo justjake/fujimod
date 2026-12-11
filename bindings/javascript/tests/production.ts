@@ -6,6 +6,12 @@ import * as raw from '../pkg/fujimod.js';
 await initialize({
   module_or_path: await readFile(new URL('../pkg/fujimod_bg.wasm', import.meta.url)),
 });
+await test('production wasm decompresses the embedded reference catalog', () => {
+  const selection = catalog.selections().find(({ firmware }) => firmware.id === 'x70-110');
+  assert.ok(selection, 'x70-110 is in the bundled catalog');
+  assert.equal(selection.body.id, 'x70');
+  assert.ok(selection.parts.length > 0);
+});
 await test('production build excludes synthetic endpoint entry points', () => {
   assert.equal('TestScript' in raw, false);
   assert.equal('TestExchange' in raw, false);

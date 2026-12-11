@@ -31,6 +31,48 @@ impl Keyframe {
         Ok((header.runtime.timeline.now(), header.runtime.instructions))
     }
 
+    /// Rebind a portable archive to a board of another execution engine:
+    /// replace processor states, in board order, with forms that engine reads,
+    /// and take the receiving board's hook wiring and exclusive monitors,
+    /// which follow its engine.
+    /// Everything else is carried as saved and validated on import.
+    pub fn for_engine(
+        encoded: &Encoded,
+        states: &[Option<std::sync::Arc<[u8]>>],
+        receiver: &Board,
+    ) -> Result<Encoded, String> {
+        let mut header = Self::portable_header(encoded)?;
+        if states.len() != header.processors {
+            return Err("replacement processor state count differs".into());
+        }
+        header.hooks = receiver
+            .hook_wiring()
+            .iter()
+            .map(|(core, _)| *core)
+            .collect();
+        let mut blobs = encoded.blobs().to_vec();
+        for (blob, state) in blobs.iter_mut().zip(states) {
+            if let Some(state) = state {
+                *blob = state.clone();
+            }
+        }
+        // Engines register different exclusive-monitor owners. No reservation
+        // survives the switch: the receiver's monitors start empty, and a
+        // store-exclusive pending across it fails and is retried by the guest.
+        let exclusive = receiver
+            .state
+            .try_borrow()
+            .map_err(|_| "engine switch requires a stopped board")?
+            .exclusive
+            .lock()
+            .map_err(|_| "exclusive monitors poisoned")?
+            .export_checkpoint();
+        blobs[header.processors] = exclusive.into();
+        Ok(Encoded::encode(KIND, &header)?
+            .with_blobs(blobs)
+            .with_children(encoded.children().to_vec()))
+    }
+
     pub fn portable_policy(encoded: &Encoded) -> Result<ExecutionPolicy, String> {
         Ok(Self::portable_header(encoded)?.runtime.execution_policy)
     }
@@ -40,7 +82,7 @@ impl Keyframe {
     ) -> Result<Header<Saved, decoder::Checkpoint, observe::Entries>, String> {
         let header: Header<Saved, decoder::Checkpoint, observe::Entries> = encoded.decode(KIND)?;
         if encoded.blobs().len() != header.processors + 1
-            || encoded.children().len() != 2
+            || !(2..=3).contains(&encoded.children().len())
             || header.processors != header.runtime.instructions.len()
         {
             return Err("snapshot processor or child count differs".into());
@@ -52,9 +94,6 @@ impl Keyframe {
     pub fn export(&self) -> Result<Encoded, String> {
         if let Some(reason) = &self.durable_blocker {
             return Err(reason.clone());
-        }
-        if self.domain.is_some() {
-            return Err("portable snapshots do not yet carry a device domain".into());
         }
         let header = Header {
             runtime: &self.saved,
@@ -77,18 +116,19 @@ impl Keyframe {
             .map(|cpu| cpu.export().map(Into::into))
             .collect::<Result<Vec<_>, _>>()?;
         blobs.push(self.exclusive.export_checkpoint().into());
+        let mut children = vec![self.memory.export()?, self.devices.export()?];
+        if let Some(domain) = &self.domain {
+            children.push(domain.export()?);
+        }
         Ok(Encoded::encode(KIND, &header)?
             .with_blobs(blobs)
-            .with_children(vec![self.memory.export()?, self.devices.export()?]))
+            .with_children(children))
     }
 }
 impl Board {
     pub fn import_keyframe(&self, encoded: &Encoded) -> Result<Keyframe, String> {
         if let Some(reason) = self.durable_blocker() {
             return Err(reason);
-        }
-        if self.state.borrow().domain.is_some() {
-            return Err("portable snapshots do not yet carry a device domain".into());
         }
         let state = self
             .state
@@ -99,13 +139,18 @@ impl Board {
         let n = self.cpus.len();
         if header.processors != n
             || encoded.blobs().len() != n + 1
-            || encoded.children().len() != 2
-            || header.hooks
-                != self
-                    .hook_wiring()
-                    .iter()
-                    .map(|(core, _)| *core)
-                    .collect::<Vec<_>>()
+            || encoded.children().len() != 2 + usize::from(state.domain.is_some())
+            // A board with parallel windows wires its processors' hooks
+            // differently (window workers); the import takes this board's own
+            // wiring, so a keyframe from an ordered board of the same
+            // definition carries over into Interactive windows.
+            || (self.parallel_window_ticks.is_none()
+                && header.hooks
+                    != self
+                        .hook_wiring()
+                        .iter()
+                        .map(|(core, _)| *core)
+                        .collect::<Vec<_>>())
             || header.mmio != self.mmio
             || header.controllers
                 != state
@@ -119,7 +164,29 @@ impl Board {
             || header.next_core >= n
             || header.quantum == Some(0)
         {
-            return Err("snapshot processor/execution wiring differs".into());
+            let hooks = self
+                .hook_wiring()
+                .iter()
+                .map(|(core, _)| *core)
+                .collect::<Vec<_>>();
+            let part = if header.processors != n || encoded.blobs().len() != n + 1 {
+                "processors"
+            } else if encoded.children().len() != 2 + usize::from(state.domain.is_some()) {
+                "device domain"
+            } else if header.hooks != hooks {
+                "hooks"
+            } else if header.mmio != self.mmio {
+                "MMIO views"
+            } else if header.observations != self.observation_topology() {
+                "observations"
+            } else if header.isolated_core.is_some() || header.quantum == Some(0) {
+                "scheduler"
+            } else {
+                "interrupt controllers"
+            };
+            return Err(format!(
+                "snapshot processor/execution wiring differs ({part})"
+            ));
         }
         let saved = &header.runtime;
         if [
@@ -177,6 +244,11 @@ impl Board {
         state.decoders.validate_checkpoint(&header.decoders)?;
         let memory = state.memory.import_checkpoint(&encoded.children()[0])?;
         let devices = state.bus.import_checkpoint(&encoded.children()[1])?;
+        let domain = state
+            .domain
+            .as_ref()
+            .map(|service| service.import_checkpoint(&encoded.children()[2]))
+            .transpose()?;
         let exclusive = state
             .exclusive
             .lock()
@@ -192,7 +264,7 @@ impl Board {
             owner: Rc::downgrade(&self.state),
             processors,
             devices,
-            domain: None,
+            domain,
             memory,
             decoders: header.decoders,
             exclusive,

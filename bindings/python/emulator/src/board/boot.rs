@@ -75,7 +75,7 @@ fn declared_power_on_ram_fill(definition: &serde_json::Value) -> Option<u8> {
 #[pymethods]
 impl Board {
     #[staticmethod]
-    #[pyo3(signature=(*, configuration_id, update, boot_rom=None, card_image=None, card_files=Vec::new(), second_card_image=None, second_card_files=Vec::new(), scene=None, overlays=Vec::new(), nand=None, settings=None, clock_seconds_2000=None, preferred_languages=Vec::new(), camera=None, access_point=None, capability_reply=None, camera_settings=std::collections::BTreeMap::new(), flash_seeds=Vec::new(), engine=None, cpu_backend=None, manifest=None, application_plan=None, discovery=false, quantum=None, instruction_rate=None))]
+    #[pyo3(signature=(*, configuration_id, update, boot_rom=None, card_image=None, card_files=Vec::new(), second_card_image=None, second_card_files=Vec::new(), scene=None, overlays=Vec::new(), nand=None, settings=None, clock_seconds_2000=None, preferred_languages=Vec::new(), camera=None, access_point=None, phone=None, capability_reply=None, camera_settings=std::collections::BTreeMap::new(), flash_seeds=Vec::new(), execution_policy=None, engine=None, cpu_backend=None, manifest=None, application_plan=None, discovery=false, quantum=None, instruction_rate=None))]
     fn from_inputs(
         configuration_id: String,
         update: PathBuf,
@@ -92,9 +92,11 @@ impl Board {
         preferred_languages: Vec<String>,
         camera: Option<PathBuf>,
         access_point: Option<String>,
+        phone: Option<String>,
         capability_reply: Option<Vec<u8>>,
         camera_settings: std::collections::BTreeMap<String, String>,
         flash_seeds: Vec<(u64, PathBuf)>,
+        execution_policy: Option<String>,
         engine: Option<String>,
         cpu_backend: Option<String>,
         manifest: Option<PathBuf>,
@@ -120,9 +122,11 @@ impl Board {
                 preferred_languages,
                 camera,
                 access_point,
+                phone,
                 capability_reply,
                 camera_settings,
                 flash_seeds,
+                execution_policy,
                 engine,
                 cpu_backend,
                 manifest,
@@ -140,11 +144,13 @@ impl Board {
             Opened::Xp5 {
                 session,
                 inputs,
+                latest_inputs,
                 read_limit,
             } => (
                 Backend::Xp5(Box::new(super::xp5::Opened {
                     session: *session,
                     inputs: *inputs,
+                    latest_inputs,
                 })),
                 read_limit,
             ),

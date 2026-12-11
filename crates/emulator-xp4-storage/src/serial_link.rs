@@ -21,6 +21,16 @@ pub struct Exchange {
     pub end: u64,
 }
 
+/// Shared identity and position of a timed exchange before a word shifts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TransferProgress {
+    pub start: u64,
+    pub end: u64,
+    pub width: u64,
+    pub words: u64,
+    pub completed: u64,
+}
+
 /// One controller as the DMA engine sees it.
 pub trait SerialPeer: Send + Sync {
     /// Request enables the controller drives: bit 0 transmit, bit 1 receive.
@@ -28,6 +38,15 @@ pub trait SerialPeer: Send + Sync {
     /// Refuses while the controller runs an exchange or holds programmed-I/O
     /// words that are queued or shifting.
     fn check_idle(&self) -> Result<(), String>;
+    /// Whether this controller requires each DMA word at its shift tick.
+    /// False preserves the existing completion-batched path.
+    fn timed(&self) -> Result<bool, String> {
+        Ok(false)
+    }
+    /// Refuse a disagreement before reading memory or shifting the next word.
+    fn verify(&self, _progress: TransferProgress) -> Result<(), String> {
+        Err("timed peer verification unavailable".into())
+    }
     /// Starts a full-duplex exchange of `bytes` bytes, moved in transfers of
     /// `width` bytes, at tick `start`. Refuses before changing anything when
     /// the controller cannot run it.

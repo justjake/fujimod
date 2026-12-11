@@ -237,16 +237,11 @@ fn cpacr_changes_invalidate_warm_thumb_translations() {
 fn native_batch_continues_across_cps_and_stops_at_wfi() {
     let cpu = Core::new(Model::CortexM4).unwrap();
     install_program(&cpu, &[0x3001, 0x3001, 0x3001, 0xb672, 0x3001, 0xbf30]);
-    let mut rechecked = false;
+    // CPSID i raises the mask, which cannot make an exception deliverable,
+    // so the batch runs through it without a recheck.
     let exit = cpu
         .run_mprofile_batch(request(CODE, 20), &mut |observation| match observation {
-            MProfileObservation::Recheck { pc } => {
-                assert_eq!(pc, CODE + 8);
-                assert_eq!(cpu.instruction_progress(), Some(4));
-                assert_eq!(get(&cpu, Register::Arm32(Arm::Primask)), 1);
-                rechecked = true;
-                Ok(MProfileAction::Execute)
-            }
+            MProfileObservation::Recheck { pc } => panic!("unexpected recheck at {pc:#x}"),
             MProfileObservation::Instruction { pc, first } => {
                 assert_eq!((pc, first), (CODE + 10, 0xbf30));
                 Ok(MProfileAction::Stop)
@@ -254,7 +249,7 @@ fn native_batch_continues_across_cps_and_stops_at_wfi() {
         })
         .unwrap();
     assert!(matches!(exit, Exit::Stopped));
-    assert!(rechecked);
+    assert_eq!(get(&cpu, Register::Arm32(Arm::Primask)), 1);
     assert_eq!(cpu.instruction_progress(), Some(5));
     assert_eq!(get(&cpu, Register::Pc), CODE + 10);
     assert_eq!(get(&cpu, Register::Arm32(Arm::R(0))), 4);
@@ -466,7 +461,7 @@ fn gated_store_hooks_see_stores_only_while_a_reservation_is_live() {
 #[test]
 fn a_worker_services_dynarmic_batch_observations_on_its_owner_thread() {
     let owner = std::thread::current().id();
-    let cpu = fujimod_emulator_cpu_unicorn::worker::spawn_mprofile_backend(move || {
+    let cpu = fujimod_emulator_cpu_unicorn::worker::spawn_mprofile_backend(0, move || {
         assert_ne!(std::thread::current().id(), owner);
         Ok(Box::new(Core::new(Model::CortexM4)?))
     })

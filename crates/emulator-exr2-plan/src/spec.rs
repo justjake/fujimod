@@ -136,6 +136,9 @@ pub enum SerialEndpoint {
     Fixed {
         options: serde_json::Value,
     },
+    WordRegisters {
+        options: serde_json::Value,
+    },
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -235,17 +238,13 @@ pub enum Model {
     },
     XMountLens {
         transport: serde_json::Value,
-        configuration: serde_json::Value,
-        startup_ticks: u64,
-        /// Ticks after startup until the lens returns its ready output high; absent keeps it low.
-        #[serde(default)]
-        busy_ticks: Option<u64>,
-        /// Ticks each started lens operation holds the ready output low; absent reports none.
-        #[serde(default)]
-        operation_ticks: Option<u64>,
         pins: serde_json::Value,
         gpio: String,
         controllers: Vec<String>,
+        /// The lens description file of the lens on the mount, a run input;
+        /// absent, the mount is empty.
+        #[serde(default)]
+        lens: Option<std::path::PathBuf>,
     },
     SerialDma {
         options: serde_json::Value,
@@ -267,6 +266,8 @@ pub enum Model {
     Nand {
         options: serde_json::Value,
         medium: String,
+        #[serde(default)]
+        clock_gate: Option<String>,
     },
     ExternalFrames {
         options: serde_json::Value,
@@ -538,6 +539,10 @@ pub enum Model {
         options: serde_json::Value,
         irq: fujimod_emulator_devices::exr2::irq_routes::Irq,
     },
+    /// EXR Pro JPEG codec page and its DMA page; options carry both bases and both interrupts.
+    ExrProJpeg {
+        options: serde_json::Value,
+    },
     Block11000 {
         options: serde_json::Value,
     },
@@ -629,6 +634,7 @@ impl Model {
             Model::ImageTransfer { .. } => "image-transfer",
             Model::JpegEncoder { .. } => "jpeg-encoder",
             Model::JpegDecoder { .. } => "jpeg-decoder",
+            Model::ExrProJpeg { .. } => "exr-pro-jpeg",
             Model::Block11000 { .. } => "block11000",
             Model::FaceDetector { .. } => "face-detector",
             Model::FaceResults { .. } => "face-results",
@@ -660,6 +666,10 @@ impl Model {
             Self::Power { gpio, .. }
             | Self::ContactActuator { gpio, .. }
             | Self::ContactCam { gpio, .. } => refs.push(gpio.as_str()),
+            Self::Nand {
+                clock_gate: Some(clock),
+                ..
+            } => refs.push(clock.as_str()),
             Self::SdHost {
                 pins, clock_gate, ..
             } => {

@@ -14,7 +14,10 @@ export async function fetchFirmware(
   if (!response.ok || !response.body) throw Error(`Firmware download failed (${response.status}).`);
   const bytes = new Uint8Array(firmware.bytes);
   let received = 0;
-  for await (const chunk of response.body) {
+  // Safari's ReadableStream is not async iterable; read it explicitly.
+  const reader = response.body.getReader();
+  for (let read = await reader.read(); !read.done; read = await reader.read()) {
+    const chunk = read.value;
     if (received + chunk.byteLength > bytes.byteLength)
       throw Error('The downloaded firmware failed its integrity check.');
     bytes.set(chunk, received);

@@ -212,6 +212,7 @@ impl Session {
                     sd: BTreeMap::new(),
                     displays: scanouts,
                     pwm: Default::default(),
+                    power: None,
                 };
                 board::register_all(&mut devices, &windows, &mut resources, &mut |w| {
                     Err(format!("unsupported device {}@{:#x}", w.kind, w.base))
@@ -323,6 +324,7 @@ impl Session {
                 definition,
                 controls: None,
                 contact_driver: None,
+                initial_positions: Default::default(),
                 board,
                 resources: Default::default(),
                 nodes,

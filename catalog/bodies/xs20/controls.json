@@ -37,7 +37,26 @@
     ]
   },
   "boot": {
+    "sd": {
+      "usb": false,
+      "hold": [
+        {
+          "id": "iso_button"
+        },
+        {
+          "id": "movie_recording_button"
+        }
+      ]
+    },
+    "firmware_update": {
+      "hold": [
+        {
+          "id": "disp_back_button"
+        }
+      ]
+    },
     "service": {
+      "usb": true,
       "hold": [
         {
           "id": "focus_stick.up"
@@ -55,6 +74,9 @@
       "location": "rear",
       "manual_page": 317,
       "face": "AEL",
+      "connection_ids": [
+        "controls-adc-5"
+      ],
       "assignable": true,
       "pushable": true,
       "default_function": "AE LOCK ONLY.",
@@ -68,12 +90,386 @@
       "location": "rear",
       "manual_page": 317,
       "face": "AFON",
+      "connection_ids": [
+        "controls-adc-5"
+      ],
       "assignable": true,
       "pushable": true,
       "default_function": "AF-ON.",
       "mechanical": false,
       "behavior": {
         "kind": "button"
+      }
+    },
+    "aperture_ring": {
+      "name": "Aperture ring",
+      "location": "lens",
+      "short_name": "APERTURE",
+      "connection_ids": [
+        "lens-aperture-ring"
+      ],
+      "assignable": false,
+      "pushable": false,
+      "positions": [
+        {
+          "id": "A",
+          "label": "A"
+        },
+        {
+          "id": "1",
+          "label": "1"
+        },
+        {
+          "id": "1.1",
+          "label": "1.1"
+        },
+        {
+          "id": "1.2",
+          "label": "1.2"
+        },
+        {
+          "id": "1.4",
+          "label": "1.4"
+        },
+        {
+          "id": "1.6",
+          "label": "1.6"
+        },
+        {
+          "id": "1.8",
+          "label": "1.8"
+        },
+        {
+          "id": "2",
+          "label": "2"
+        },
+        {
+          "id": "2.2",
+          "label": "2.2"
+        },
+        {
+          "id": "2.5",
+          "label": "2.5"
+        },
+        {
+          "id": "2.8",
+          "label": "2.8"
+        },
+        {
+          "id": "3.2",
+          "label": "3.2"
+        },
+        {
+          "id": "3.6",
+          "label": "3.6"
+        },
+        {
+          "id": "4",
+          "label": "4"
+        },
+        {
+          "id": "4.5",
+          "label": "4.5"
+        },
+        {
+          "id": "5",
+          "label": "5"
+        },
+        {
+          "id": "5.6",
+          "label": "5.6"
+        },
+        {
+          "id": "6.4",
+          "label": "6.4"
+        },
+        {
+          "id": "7.1",
+          "label": "7.1"
+        },
+        {
+          "id": "8",
+          "label": "8"
+        },
+        {
+          "id": "9",
+          "label": "9"
+        },
+        {
+          "id": "10",
+          "label": "10"
+        },
+        {
+          "id": "11",
+          "label": "11"
+        },
+        {
+          "id": "13",
+          "label": "13"
+        },
+        {
+          "id": "14",
+          "label": "14"
+        },
+        {
+          "id": "16",
+          "label": "16"
+        },
+        {
+          "id": "18",
+          "label": "18"
+        },
+        {
+          "id": "20",
+          "label": "20"
+        },
+        {
+          "id": "22",
+          "label": "22"
+        }
+      ],
+      "default_function": "Sets aperture; A lets the camera select aperture.",
+      "mechanical": false,
+      "behavior": {
+        "kind": "ring",
+        "motion": {
+          "kind": "positions",
+          "positions": [
+            {
+              "id": "A",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 0
+              },
+              "asserted": true
+            },
+            {
+              "id": "1",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 10
+              },
+              "asserted": true
+            },
+            {
+              "id": "1.1",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 11
+              },
+              "asserted": true
+            },
+            {
+              "id": "1.2",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 12
+              },
+              "asserted": true
+            },
+            {
+              "id": "1.4",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 14
+              },
+              "asserted": true
+            },
+            {
+              "id": "1.6",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 16
+              },
+              "asserted": true
+            },
+            {
+              "id": "1.8",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 18
+              },
+              "asserted": true
+            },
+            {
+              "id": "2",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 20
+              },
+              "asserted": true
+            },
+            {
+              "id": "2.2",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 22
+              },
+              "asserted": true
+            },
+            {
+              "id": "2.5",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 25
+              },
+              "asserted": true
+            },
+            {
+              "id": "2.8",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 28
+              },
+              "asserted": true
+            },
+            {
+              "id": "3.2",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 32
+              },
+              "asserted": true
+            },
+            {
+              "id": "3.6",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 36
+              },
+              "asserted": true
+            },
+            {
+              "id": "4",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 40
+              },
+              "asserted": true
+            },
+            {
+              "id": "4.5",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 45
+              },
+              "asserted": true
+            },
+            {
+              "id": "5",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 50
+              },
+              "asserted": true
+            },
+            {
+              "id": "5.6",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 56
+              },
+              "asserted": true
+            },
+            {
+              "id": "6.4",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 64
+              },
+              "asserted": true
+            },
+            {
+              "id": "7.1",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 71
+              },
+              "asserted": true
+            },
+            {
+              "id": "8",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 80
+              },
+              "asserted": true
+            },
+            {
+              "id": "9",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 90
+              },
+              "asserted": true
+            },
+            {
+              "id": "10",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 100
+              },
+              "asserted": true
+            },
+            {
+              "id": "11",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 110
+              },
+              "asserted": true
+            },
+            {
+              "id": "13",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 130
+              },
+              "asserted": true
+            },
+            {
+              "id": "14",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 140
+              },
+              "asserted": true
+            },
+            {
+              "id": "16",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 160
+              },
+              "asserted": true
+            },
+            {
+              "id": "18",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 180
+              },
+              "asserted": true
+            },
+            {
+              "id": "20",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 200
+              },
+              "asserted": true
+            },
+            {
+              "id": "22",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 220
+              },
+              "asserted": true
+            }
+          ]
+        },
+        "endless": false
       }
     },
     "battery_chamber_cover_latch": {
@@ -136,12 +532,19 @@
       "location": "rear",
       "manual_page": 17,
       "face": "DISP/BACK",
+      "connection_ids": [
+        "controls-adc-13"
+      ],
       "assignable": false,
       "pushable": true,
       "default_function": "Change the display view or go back; press and hold to open function-button role selection.",
       "mechanical": false,
       "behavior": {
-        "kind": "button"
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "DISP_B"
+        }
       }
     },
     "drive_delete_button": {
@@ -149,6 +552,9 @@
       "location": "rear",
       "manual_page": 5,
       "face": "DRIVE",
+      "connection_ids": [
+        "controls-adc-5"
+      ],
       "assignable": false,
       "pushable": true,
       "default_function": "Display the drive-mode menu while shooting; delete pictures during playback.",
@@ -162,12 +568,43 @@
       "location": "top",
       "manual_page": 123,
       "icon": "flash",
+      "connection_ids": [
+        "controls-gpio-0-8"
+      ],
       "assignable": false,
       "pushable": false,
+      "positions": [
+        {
+          "id": "raised",
+          "label": "Raised"
+        },
+        {
+          "id": "lowered",
+          "label": "Lowered"
+        }
+      ],
       "default_function": "Raise the built-in flash.",
       "mechanical": false,
       "behavior": {
-        "kind": "lever"
+        "kind": "lever",
+        "positions": [
+          {
+            "id": "raised",
+            "key": {
+              "kind": "debug_key",
+              "name": "POP"
+            },
+            "asserted": true
+          },
+          {
+            "id": "lowered",
+            "key": {
+              "kind": "debug_key",
+              "name": "POP"
+            },
+            "asserted": false
+          }
+        ]
       }
     },
     "fn_button": {
@@ -175,6 +612,9 @@
       "location": "rear",
       "manual_page": 317,
       "face": "Fn",
+      "connection_ids": [
+        "controls-gpio-5-7"
+      ],
       "assignable": true,
       "pushable": true,
       "default_function": "WHITE BALANCE.",
@@ -188,6 +628,9 @@
       "location": "top",
       "manual_page": 7,
       "short_name": "FN",
+      "connection_ids": [
+        "controls-adc-9"
+      ],
       "assignable": true,
       "pushable": false,
       "default_function": "DEFAULT: select a filter in FILTER mode and Film Simulation in AUTO, P, S, A, M, F, Vlog, and C1/C2/C3/C4 modes.",
@@ -204,6 +647,10 @@
       "location": "rear",
       "manual_page": 5,
       "short_name": "FOCUS",
+      "connection_ids": [
+        "controls-adc-14",
+        "controls-adc-13"
+      ],
       "assignable": true,
       "pushable": true,
       "positions": [
@@ -241,6 +688,9 @@
       "location": "top",
       "manual_page": 6,
       "short_name": "FRONT DIAL",
+      "connection_ids": [
+        "controls-encoder-adc-1-2"
+      ],
       "assignable": true,
       "pushable": false,
       "default_function": "Rotate to choose an AUTO scene mode; adjust program shift in P and FILTER; choose shutter speed in S; adjust aperture in A and M when the lens aperture ring is absent or set to A; select menu tabs or pages; select quick-menu items; or view other pictures in playback.",
@@ -257,6 +707,9 @@
       "location": "top",
       "manual_page": 317,
       "face": "ISO",
+      "connection_ids": [
+        "controls-gpio-0-14"
+      ],
       "assignable": true,
       "pushable": true,
       "default_function": "ISO.",
@@ -283,6 +736,9 @@
       "location": "rear",
       "manual_page": 22,
       "face": "MENU/OK",
+      "connection_ids": [
+        "controls-adc-13"
+      ],
       "assignable": false,
       "pushable": true,
       "default_function": "Display the menus, confirm a selection, or select a menu item.",
@@ -296,6 +752,9 @@
       "location": "top",
       "manual_page": 4,
       "short_name": "MODE",
+      "connection_ids": [
+        "controls-adc-8"
+      ],
       "assignable": false,
       "pushable": false,
       "positions": [
@@ -400,6 +859,9 @@
       "location": "top",
       "manual_page": 317,
       "icon": "record",
+      "connection_ids": [
+        "controls-gpio-0-13"
+      ],
       "assignable": true,
       "pushable": true,
       "default_function": "MOVIE RECORDING RELEASE; press to start or stop movie recording.",
@@ -413,6 +875,9 @@
       "location": "top",
       "manual_page": 41,
       "face": "ON/OFF",
+      "connection_ids": [
+        "controls-power-controller-00"
+      ],
       "assignable": false,
       "pushable": false,
       "positions": [
@@ -444,6 +909,9 @@
       "location": "rear",
       "manual_page": 50,
       "icon": "playback",
+      "connection_ids": [
+        "controls-adc-5"
+      ],
       "assignable": false,
       "pushable": true,
       "default_function": "Start playback.",
@@ -457,6 +925,9 @@
       "location": "top",
       "manual_page": 317,
       "face": "Q",
+      "connection_ids": [
+        "controls-gpio-5-8"
+      ],
       "assignable": true,
       "pushable": true,
       "default_function": "QUICK MENU; display the quick menu.",
@@ -470,6 +941,9 @@
       "location": "top",
       "manual_page": 6,
       "short_name": "REAR DIAL",
+      "connection_ids": [
+        "controls-adc-3"
+      ],
       "assignable": true,
       "pushable": false,
       "default_function": "Rotate to adjust exposure compensation in P, S, A, and FILTER; choose shutter speed in M; highlight menu items; adjust quick-menu settings; or zoom during playback.",
@@ -486,6 +960,10 @@
       "location": "top",
       "manual_page": 49,
       "short_name": "SHUTTER",
+      "connection_ids": [
+        "controls-gpio-0-0",
+        "controls-gpio-0-1"
+      ],
       "assignable": false,
       "pushable": true,
       "default_function": "Half-press to focus and lock focus and exposure; press fully to take a photograph. In F (movie) mode or Vlog mode, press to start and stop movie recording.",

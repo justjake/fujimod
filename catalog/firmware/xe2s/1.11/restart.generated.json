@@ -62,6 +62,12 @@
       "sha256": "a24e70be4d27be3abe2bdf8e326000db2a2786325a36efe4f3842e2794a40a28"
     },
     {
+      "name": "profile_header_store",
+      "address": 9058084,
+      "size": 80,
+      "sha256": "ef6796fbd2999290f21db3b8c87063473b866957fd692a21967f7c39eabe2051"
+    },
+    {
       "name": "deferred_timer_start",
       "address": 9685472,
       "size": 504,
@@ -110,7 +116,15 @@
       },
       "deadline_parameter": 0,
       "rollover_parameter": 13,
-      "fixed_interval": null
+      "fixed_interval": null,
+      "boot_flag": {
+        "address": 13357131,
+        "mask": 16,
+        "publish": {
+          "function": 9058084,
+          "header": 13357120
+        }
+      }
     },
     "early_boot": {
       "kind": "exr2_polled_alarm",

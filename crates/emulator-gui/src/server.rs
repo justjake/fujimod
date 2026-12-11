@@ -133,8 +133,7 @@ pub fn serve<R: Run>(
         run.step()?;
         let frames = run.frames()?;
         viewer.show(&frames)?;
-        viewer.publish_metrics(&run);
-        viewer.hold_to_real_time(&run);
+        viewer.finish_step(&run);
     }
     run.finish()
 }
@@ -382,6 +381,12 @@ impl Viewer {
         Ok(())
     }
 
+    /// Publish the run's speed and apply its speed limit after a live guest step.
+    pub fn finish_step(&mut self, run: &dyn Run) {
+        self.publish_metrics(run);
+        self.hold_to_real_time(run);
+    }
+
     /// In real time, wait while the guest is ahead of the wall clock, at most a frame.
     fn hold_to_real_time(&mut self, run: &dyn Run) {
         let Some((wall, start)) = self.real_time else {
@@ -478,6 +483,16 @@ impl Viewer {
             } => (serial, action, args),
         };
         let id = self.controllers[index].id.clone();
+        // Input log (local): every GUI control action with guest time, as a line that can be
+        // replayed into an action list. Grep run.log for "FUJIMOD gui input".
+        if matches!(
+            action.as_str(),
+            "press" | "release" | "rotate" | "set_position" | "touch"
+        ) {
+            let rate = u128::from(run.ticks_per_second().max(1));
+            let t_ms = u128::from(run.session().board.now()) * 1000 / rate;
+            eprintln!("FUJIMOD gui input t_ms={t_ms} {action} {args}");
+        }
         Some(
             command_args(args)
                 .and_then(|args| self.command(run.session_mut(), &id, &action, args))

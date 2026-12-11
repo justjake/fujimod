@@ -185,6 +185,13 @@ class Board:
                 raise ValueError("engine must be 'unicorn' or 'hypervisor'")
             if definition.mode not in ("strict", "discovery"):
                 raise ValueError("mode must be 'strict' or 'discovery'")
+            if definition.translation_cache_size_bytes is not None and (
+                type(definition.translation_cache_size_bytes) is not int
+                or not (1 << 20) <= definition.translation_cache_size_bytes < (1 << 32)
+            ):
+                raise ValueError(
+                    "translation_cache_size_bytes must be an integer between 1 MiB and 4 GiB"
+                )
         if isinstance(definition, Xp4Definition):
             if any(image.core is not None for image, _ in images):
                 raise ValueError("XP4 input images require physical addresses")
@@ -214,6 +221,7 @@ class Board:
                 execution_mode=definition.mode,
                 continue_refusals=definition.continue_refusals,
                 engine=definition.engine,
+                translation_cache_size_bytes=definition.translation_cache_size_bytes,
             )
         try:
             for image, data in images:
@@ -245,9 +253,11 @@ class Board:
         preferred_languages: Sequence[str] = (),
         camera: str | PathLike[str] | None = None,
         access_point: Mapping[str, object] | None = None,
+        phone: Mapping[str, object] | None = None,
         capability_reply: Sequence[int] | None = None,
         camera_settings: Mapping[str, str] | None = None,
         flash_seeds: Sequence[tuple[int, str | PathLike[str]]] = (),
+        execution_policy: Literal["exact", "interactive"] | None = None,
         engine: str | None = None,
         cpu_backend: Literal["unicorn", "dynarmic"] | None = None,
         manifest: str | PathLike[str] | None = None,
@@ -292,12 +302,21 @@ class Board:
         loopback port and optional NTP server. Absence leaves the endpoint
         without an RF peer.
 
+        ``phone`` is a virtual phone (its station ``address``) that joins the
+        access point the camera serves, as a phone joins it for a companion
+        app. Absence leaves no phone.
+
         ``capability_reply`` is an explicit 20-byte MT5931 capability body,
         needed before stock Wi-Fi initialization accepts command 0x80. It is a
         declared fixture, not a recovered chip reply.
 
         ``flash_seeds`` supplies nonoverlapping (byte offset, path) ranges for XP5
         flash. File bytes override the installed image and any user profile records.
+
+        ``execution_policy`` is the CPU policy an XP5 board opens with. Its
+        scheduler windows, and so whether its A53 cores run on Hypervisor or
+        Dynarmic A64, are chosen at opening; ``set_execution_policy`` later
+        does not change them.
 
         ``camera_settings`` names the settings of the user profile an XP5
         loader start boots with, such as ``{"setup": "done", "language":
@@ -347,6 +366,11 @@ class Board:
             if not isinstance(access_point, Mapping):
                 raise TypeError("access_point must be a mapping or None")
             access_point_text = json.dumps(dict(access_point))
+        phone_text = None
+        if phone is not None:
+            if not isinstance(phone, Mapping):
+                raise TypeError("phone must be a mapping or None")
+            phone_text = json.dumps(dict(phone))
         capability = None
         if capability_reply is not None:
             if isinstance(capability_reply, (str, bytes)):
@@ -391,9 +415,11 @@ class Board:
             preferred_languages=list(preferred_languages),
             camera=camera,
             access_point=access_point_text,
+            phone=phone_text,
             capability_reply=capability,
             camera_settings=selected_settings,
             flash_seeds=list(flash_seeds),
+            execution_policy=execution_policy,
             engine=engine,
             cpu_backend=cpu_backend,
             manifest=manifest,
@@ -429,6 +455,8 @@ class Board:
         picture: str | PathLike[str] | None = None,
         picture_ev: float | None = None,
         picture_focus: str | None = None,
+        access_point: Mapping[str, object] | None = None,
+        lens: str | PathLike[str] | None = None,
         engine: Literal["unicorn", "hypervisor"] | None = None,
         execution_policy: ExecutionPolicy | None = None,
         boot: Literal["stock", "sd-card", "autostart"] | None = None,
@@ -439,6 +467,10 @@ class Board:
         firmware_files: Mapping[str, object] | None = None,
         application_plan: str | PathLike[str] | None = None,
         face_result_profile: Literal["empty", "box64x20", "box172x120"] | None = None,
+        audio_input_profile: Literal["declared-silent-stereo-pcm48000"] | None = None,
+        raw_readback_ticks: int | None = None,
+        image_work_data_ticks: int | None = None,
+        data_cache_checked: Sequence[Mapping[str, int]] = (),
         overlays: Sequence[str] = (),
         run_to_rec: bool | None = None,
         boot_cache: bool | None = None,
@@ -462,6 +494,10 @@ class Board:
         reference, and `picture_focus` the lens position at which it is in
         focus (`N` lens units or `N%` of the travel); `set_scene_ev` and
         `set_scene_focus` change them later.
+        `access_point` configures the virtual network of a modeled MT5931
+        Wi-Fi endpoint, using the same mapping as `from_inputs`.
+        `lens` is the path of a lens description for an EXR II body's
+        X-mount; the mount is empty when omitted.
         Each card (`sd_card`, `sd_card_2`, `cfexpress_card`) is a mapping of
         `present`, `write_protected` and one of `files` (card path to
         `{"source": path}` or `{"bytes": data}`), `directory` or `image`,
@@ -472,8 +508,12 @@ class Board:
         that declares no REC readiness facts, the board is returned before its
         first instruction with the boot controls held: run it and call
         `release_holds` to finish the boot. `snapshot` restores a checkpoint
-        file instead of booting. Relative paths resolve from the current
-        directory.
+        file instead of booting. `data_cache_checked` lists physical RAM
+        ranges (`{"address": ..., "size": ...}`) the processors' data-cache
+        model follows, so a stale or dirty line read through the uncached
+        alias is refused; it is slow, uses the Unicorn backend and never the
+        boot cache, and applies to EXR II bodies. Relative paths resolve from
+        the current directory.
         """
         request: dict[str, object] = {"body": cls._identifier(body, "body")}
         if firmware is not None:
@@ -487,6 +527,10 @@ class Board:
                     "settings must map nonempty setting names to nonempty value names"
                 )
             request["settings"] = dict(settings)
+        if access_point is not None:
+            if not isinstance(access_point, Mapping):
+                raise TypeError("access_point must be a mapping")
+            request["access_point"] = dict(access_point)
         for slot, card in (
             ("sd_card", sd_card),
             ("sd_card_2", sd_card_2),
@@ -510,6 +554,7 @@ class Board:
             ("boot", boot),
             ("hold", hold),
             ("face_result_profile", face_result_profile),
+            ("audio_input_profile", audio_input_profile),
         ):
             if text is not None:
                 if type(text) is not str:
@@ -530,6 +575,8 @@ class Board:
             if type(picture_focus) is not str:
                 raise TypeError("picture_focus must be a string")
             request["picture_focus"] = picture_focus
+        if lens is not None:
+            request["lens"] = cls._input_path(lens, "lens")
         if loader_image is not None:
             if not isinstance(loader_image, Mapping) or set(loader_image) != {
                 "path",
@@ -552,6 +599,24 @@ class Board:
                 key: cls._input_path(cast("str | PathLike[str]", value), key)
                 for key, value in firmware_files.items()
             }
+        if isinstance(data_cache_checked, (str, bytes)) or not isinstance(
+            data_cache_checked, Sequence
+        ):
+            raise TypeError("data_cache_checked must be a sequence of ranges")
+        ranges: list[dict[str, int]] = []
+        for item in data_cache_checked:
+            if (
+                not isinstance(item, Mapping)
+                or set(item) != {"address", "size"}
+                or any(type(value) is not int or value < 0 for value in item.values())
+                or item["size"] < 1
+            ):
+                raise TypeError(
+                    "data_cache_checked ranges map address and size to integers, size >= 1"
+                )
+            ranges.append({"address": item["address"], "size": item["size"]})
+        if ranges:
+            request["data_cache_checked"] = ranges
         if isinstance(overlays, (str, bytes)) or not isinstance(overlays, Sequence):
             raise TypeError("overlays must be a sequence of catalog overlay IDs")
         if any(type(overlay) is not str or not overlay for overlay in overlays):
@@ -563,6 +628,14 @@ class Board:
                 if type(flag) is not bool:
                     raise TypeError(f"{name} must be a bool")
                 request[name] = flag
+        for name, ticks in (
+            ("raw_readback_ticks", raw_readback_ticks),
+            ("image_work_data_ticks", image_work_data_ticks),
+        ):
+            if ticks is not None:
+                if type(ticks) is not int or ticks < 1:
+                    raise TypeError(f"{name} must be a positive int")
+                request[name] = ticks
         native = _native.Board.open_camera(json.dumps(request))
         quantum = native.boot_quantum
         if type(quantum) is not int or quantum < 1:
@@ -1006,6 +1079,24 @@ class Session:
             raise TypeError("XP5 GPIO input needs an integer port and pin")
         return self._native_board().xp5_gpio_level(port, pin)
 
+    def power_controller_registers(self) -> dict[int, int]:
+        """The XP5 power controller's registers by index, as last written.
+
+        Readable while the supply is off. A board whose catalog declares no wake
+        alarm does not power cycle and raises.
+        """
+        return self._native_board().xp5_power_controller_registers()
+
+    def power_supply(self) -> str:
+        """The XP5 supply: "on", "off" (waiting for the wake alarm) or "wake".
+
+        A run reaching the wake time rebuilds the board in place with fresh
+        processors, the retained power controller registers, flash and SD
+        cards. The physical inputs (`xp5_gpio_input`, `xp5_key`, ...) follow
+        the rebuilt board; nothing the host held about the old one stays valid.
+        """
+        return self._native_board().xp5_power_supply()
+
     def xp5_key(self, at_ns: int, key: str, pressed: bool) -> None:
         """Queue a declared key-model edge at an absolute guest nanosecond."""
         if (
@@ -1019,6 +1110,29 @@ class Session:
         if not isinstance(key, str) or not key:
             raise TypeError("XP5 key must have a name")
         self._native_board().xp5_key(at_ns, key, pressed)
+
+    def xp5_install_mod(
+        self, build: str | PathLike[str], firmware_id: str, firmware_sha256: str
+    ) -> dict[str, object]:
+        """Install a built emulator mod between run slices and return the loader's report.
+
+        The build is a `manifest.json` or the directory holding one, built for the firmware
+        the caller names; every hook site's stock word is checked in guest RAM. Before the
+        load-ready word holds its value nothing is written. The hook words are attached all or
+        none; a refused attach leaves the payload in its reservations.
+        """
+        if not isinstance(firmware_id, str) or not firmware_id:
+            raise TypeError("XP5 mod install needs a firmware id")
+        if not isinstance(firmware_sha256, str) or len(firmware_sha256) != 64:
+            raise TypeError("XP5 mod install needs the firmware's SHA-256")
+        return cast(
+            "dict[str, object]",
+            json.loads(
+                self._native_board().xp5_install_mod(
+                    fspath(build), firmware_id, firmware_sha256
+                )
+            ),
+        )
 
     def xp5_set_position(self, at_ns: int, dial: str, position: str) -> None:
         """Queue a latched dial or switch position at an absolute guest nanosecond."""
@@ -1116,6 +1230,14 @@ class Session:
     def control_state(self) -> dict[str, object]:
         """Return available controls, current positions and queued transitions."""
         return _json_object(json.loads(self._native_board().control_state()))
+
+    def contact_driver_spec(self) -> dict[str, object]:
+        """Return the installed contact driver's exact specification."""
+        return _json_object(json.loads(self._native_board().contact_driver_spec()))
+
+    def control_wiring(self) -> dict[str, object]:
+        """Return the installed switch panel's wiring and initial positions."""
+        return _json_object(json.loads(self._native_board().control_wiring()))
 
     def card_state(self, node: str) -> dict[str, object]:
         """Return the modeled SD card's contacts, capacity and faults."""

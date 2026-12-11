@@ -1,5 +1,5 @@
 export { credit as previewCredit } from './parts.json';
-import panelData from './panel.json';
+import panelData from '@fujimod/emulator-ui/panels/x70.json';
 import controls from '../../../../catalog/bodies/x70/controls.json';
 import { panelBootCombos } from '../../src/cameras/boot-options';
 import type { PhysicalControls } from 'fujimod';

@@ -4,7 +4,13 @@
 use fujimod_emulator_devices::parts::nand::Nand;
 use fujimod_emulator_devices::{Cx, Device};
 use serde::{Deserialize, Serialize};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 
+/// Column stride of one 512-byte sector and its 16 spare bytes.
+const SECTOR_COLUMN: u32 = 0x210;
 const OFFSETS: &[usize] = &[
     0, 4, 8, 0x10, 0x18, 0x1c, 0x20, 0x24, 0x28, 0x30, 0x40, 0x44, 0x48, 0x4c, 0x50, 0x54, 0x58,
     0x5c, 0x60, 0x70, 0x74, 0x78, 0x7c, 0x98, 0xc8, 0xe8, 0x804, 0x80c, 0x810, 0x820, 0x824, 0x828,
@@ -65,8 +71,25 @@ pub struct NandController {
     jobs_started: u64,
     staged: Option<u64>,
     cache: Option<Cache>,
+    clock_gate: Option<Arc<AtomicBool>>,
 }
 impl NandController {
+    /// Refuse register access while this clock enable is off. On the camera
+    /// the boot ROM's NAND waits never finish with the NAND clock stopped.
+    pub fn with_clock_gate(mut self, gate: Arc<AtomicBool>) -> Self {
+        self.clock_gate = Some(gate);
+        self
+    }
+    fn clock_stopped(&self, cx: &mut Cx<'_>) -> bool {
+        let stopped = self
+            .clock_gate
+            .as_ref()
+            .is_some_and(|gate| !gate.load(Ordering::Relaxed));
+        if stopped {
+            cx.fail("NAND controller accessed with its clock stopped (FFF88030 bit 0x800 clear)");
+        }
+        stopped
+    }
     pub fn new(options: Options, medium: Nand) -> Result<Self, String> {
         if options.erase_ticks == 0 {
             return Err("NAND erase delay must be positive".into());
@@ -88,6 +111,7 @@ impl NandController {
             jobs_started: 0,
             staged: None,
             cache: None,
+            clock_gate: None,
         })
     }
     pub fn medium(&self) -> &Nand {
@@ -376,10 +400,15 @@ impl NandController {
             0x800001 | 0x802001 | 0x802041 if setup == 0x300000 && column == 0x200 => {
                 self.read_job(cx, offset, 512, true, None, false)
             }
-            0x800033 | 0x802033 | 0x8020f3
-                if matches!(setup, 0x300000 | 0x300001) && column == 0 =>
+            // 0xc3 is the verify read of 0xf3; without the DMA bits 0x300 both are PIO.
+            0x800033 | 0x802033 | 0x8020f3 | 0x8020c3
+                if matches!(setup, 0x300000 | 0x300001)
+                    && column.is_multiple_of(SECTOR_COLUMN)
+                    && column < 4 * SECTOR_COLUMN =>
             {
-                self.read_job(cx, offset, 512, false, None, false)
+                // A sector's column counts 512 data and 16 spare bytes.
+                let sector = (column / SECTOR_COLUMN) as u64 * 512;
+                self.read_job(cx, offset + sector, 512, false, None, false)
             }
             0x8013b3 | 0x8033b3 | 0x8023c3 | 0x8023f3
                 if setup & !0x1ff == 0x300000 && column == 0 =>
@@ -399,7 +428,9 @@ impl NandController {
                 )?;
                 self.read_job(cx, offset, count, false, Some(destination), false)
             }
-            _ => Err(format!("unsupported NAND command {command:#x} or setup")),
+            _ => Err(format!(
+                "unsupported NAND command {command:#x} or setup {setup:#x} column {column:#x} row {row:#x}"
+            )),
         }
     }
     fn small_read(&mut self, cx: &mut Cx<'_>, command: u32) -> Result<(), String> {
@@ -653,6 +684,9 @@ impl Device for NandController {
             cx.unmodeled();
             return 0;
         };
+        if self.clock_stopped(cx) {
+            return 0;
+        }
         if o >= 0x400 && o + size as usize <= 0x600 && matches!(size, 1 | 2 | 4) {
             let mut bytes = [0; 8];
             bytes[..size as usize]
@@ -674,6 +708,9 @@ impl Device for NandController {
             cx.unmodeled();
             return;
         };
+        if self.clock_stopped(cx) {
+            return;
+        }
         if o >= 0x400 && o + size as usize <= 0x600 && matches!(size, 1 | 2 | 4) {
             self.aperture[o - 0x400..o - 0x400 + size as usize]
                 .copy_from_slice(&value.to_le_bytes()[..size as usize]);

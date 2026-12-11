@@ -5,8 +5,8 @@
   --phase-camera: #d95926;
   --phase-mods: #199e70;
   --phase-sd-card: #c98500;
-  /* The outline around bodies a contributor owns. */
-  --owned-outline: rgb(255 255 255 / 30%);
+  /* The outline around bodies the next release ships. */
+  --next-release-outline: rgb(255 255 255 / 30%);
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 350px), 1fr));
   gap: 32px 40px;
@@ -41,12 +41,12 @@
   margin-right: 5px;
   background: var(--c);
 }
-#camera-table .legend li.owned::before {
+#camera-table .legend li.next-release::before {
   width: 12px;
   height: 6px;
   border-radius: 3px;
   background: none;
-  box-shadow: 0 0 0 1px var(--owned-outline) inset;
+  box-shadow: 0 0 0 1px var(--next-release-outline) inset;
 }
 #camera-table .gen h4 {
   margin: 0 0 4px;
@@ -78,16 +78,16 @@
   color: var(--faint);
 }
 
-/* Bodies a contributor owns: a 1px outline 2px outside the track, following its rounded ends. */
-.progress-row.owned .bar {
+/* Bodies the next release ships: a 1px outline 2px outside the track, following its rounded ends. */
+.progress-row.next-release .bar {
   position: relative;
 }
-.progress-row.owned .bar::after {
+.progress-row.next-release .bar::after {
   content: '';
   position: absolute;
   inset: 4px -3px auto;
   height: 10px;
-  border: 1px solid var(--owned-outline);
+  border: 1px solid var(--next-release-outline);
   border-radius: 5px;
   box-sizing: border-box;
   pointer-events: none;
@@ -241,13 +241,6 @@
   font-weight: 400;
   color: var(--faint);
 }
-.progress-row .tip .owners {
-  margin-top: 8px;
-  color: var(--dim);
-}
-.progress-row .tip .owners a {
-  color: #d1d1d6;
-}
 .progress-row .tip .help {
   display: block;
   margin-top: 8px;
@@ -266,12 +259,6 @@
   font-size: 12px;
   line-height: 1.8;
   color: #6e6e73;
-}
-#camera-table .rest .owned {
-  padding: 0 3px;
-  border-radius: 4px;
-  outline: 1px solid var(--owned-outline);
-  outline-offset: 2px;
 }
 #camera-table .rest b {
   display: block;

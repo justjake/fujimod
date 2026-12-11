@@ -1,6 +1,6 @@
 [package]
 name = "fujimod-emulator-parts-wifi"
-description = "SDIO Wi-Fi module part: enumeration, ROM download, MT5931 HIF and a virtual access point"
+description = "SDIO Wi-Fi module part: enumeration, ROM download and MT5931 HIF"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -14,9 +14,9 @@ doctest = false
 [dependencies]
 fujimod-emulator-devices.workspace = true
 fujimod-emulator-ip.workspace = true
+fujimod-emulator-parts-wifi-network.workspace = true
 serde_json = "1"
 serde = { version = "1", features = ["derive", "rc"] }
-smoltcp.workspace = true
 aes-kw = { version = "0.3", default-features = false }
 hmac = "0.13"
 pbkdf2 = { version = "0.13", default-features = false, features = ["hmac"] }
@@ -25,6 +25,7 @@ fujimod-workspace-hack.workspace = true
 
 [dev-dependencies]
 ciborium = "0.2.2"
+smoltcp.workspace = true
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

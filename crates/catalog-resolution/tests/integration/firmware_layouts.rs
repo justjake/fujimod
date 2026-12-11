@@ -54,7 +54,10 @@ fn xt30_boot_inputs_declare_the_usb_port_and_its_port_detection() {
     assert_eq!(phy.parallel, 0);
     assert_eq!(phy.registers, vec![0; 32]);
     let power = inputs.spi_inputs.expect("declared power registers");
-    let registers = power["1"].power_registers.as_ref().unwrap();
+    let fujimod_catalog_run_inputs::hardware_inputs::SpiInputs::Fixed(pin) = &power["1"] else {
+        panic!("expected fixed SPI peer")
+    };
+    let registers = pin.power_registers.as_ref().unwrap();
     assert_eq!(registers.inputs.get("21"), Some(&1));
 }
 

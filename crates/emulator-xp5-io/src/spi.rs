@@ -462,6 +462,18 @@ impl fujimod_emulator_devices::capability::SerialStatus for Spi {
             .endpoint
             .set_input_bits(register, 0xffff, value)
     }
+    fn status_input_bits(
+        &mut self,
+        route: usize,
+        register: u8,
+        mask: u16,
+        value: u16,
+    ) -> Result<(), String> {
+        self.route(route)?;
+        self.attachments[route]
+            .endpoint
+            .set_input_bits(register, mask, value & mask)
+    }
 }
 /// The one attached part that counts a command dial.
 impl fujimod_emulator_devices::capability::RotaryInput for Spi {

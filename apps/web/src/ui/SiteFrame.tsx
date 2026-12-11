@@ -8,6 +8,11 @@ export function SiteFrame(props: { class?: string; children: JSX.Element }) {
   const path = new URL(getRequestEvent()?.request.url ?? window.location.href).pathname;
   const pages = [
     { label: 'Manual', href: manualRoot, current: isManualPath(path) },
+    {
+      label: 'SDK',
+      href: '/docs/',
+      current: /^\/docs(?:\/?$|\/(?:sdk|fluid-kit)(?:\/|$))/.test(path),
+    },
     { label: 'Emulator', href: '/#software' },
     { label: 'Safety', href: '/safety', current: /^\/safety\/?$/.test(path) },
     { label: 'Dev Tools', href: '/dev-tools/', current: isDevToolsPath(path) },

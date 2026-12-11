@@ -16,6 +16,7 @@ pub struct Renderer {
     input: Input,
     parameters: ParameterHandle,
     projection: Option<Arc<super::optics::Projection>>,
+    scenes: Arc<super::optics::SceneCache>,
     previous: Option<Arc<Image>>,
 }
 enum Input {
@@ -43,6 +44,7 @@ pub struct Image {
     gain: [u32; 3],
     digital_gain_q10: u32,
     projection: Option<Arc<super::optics::Projection>>,
+    scenes: Arc<super::optics::SceneCache>,
     outputs: Mutex<Vec<(ImageLayout, Arc<[u8]>)>>,
     measurements: Mutex<Vec<([usize; 2], Vec<[usize; 4]>, ExposedFrame)>>,
     histograms: Mutex<Vec<([usize; 2], [usize; 4], [u8; 1024])>>,
@@ -69,6 +71,11 @@ impl Renderer {
         parameters: ParameterHandle,
         projection: Option<super::optics::Projection>,
     ) -> Result<Self, String> {
+        let projection = projection.map(Arc::new);
+        let scenes = projection
+            .as_ref()
+            .map(|p| p.scene_cache())
+            .unwrap_or_default();
         Ok(Self {
             frames,
             input: Input::Physical {
@@ -77,7 +84,8 @@ impl Renderer {
                 calibration: calibration.validate()?,
             },
             parameters,
-            projection: projection.map(Arc::new),
+            projection,
+            scenes,
             previous: None,
         })
     }
@@ -91,6 +99,7 @@ impl Renderer {
             input: Input::Normalized(calibration.validate()?),
             parameters,
             projection: None,
+            scenes: Arc::new(super::optics::SceneCache::default()),
             previous: None,
         })
     }
@@ -223,6 +232,7 @@ impl Renderer {
             gain,
             digital_gain_q10: digital as u32,
             projection: self.projection.clone(),
+            scenes: self.scenes.clone(),
             outputs: Mutex::new(Vec::new()),
             measurements: Mutex::new(Vec::new()),
             histograms: Mutex::new(Vec::new()),
@@ -283,12 +293,17 @@ impl Image {
             })
             .transpose()?
             .map(Arc::new);
+        let scenes = projection
+            .as_ref()
+            .map(|p| p.scene_cache())
+            .unwrap_or_default();
         Ok(Self {
             exposure,
             film,
             gain,
             digital_gain_q10,
             projection,
+            scenes,
             outputs: Mutex::new(Vec::new()),
             measurements: Mutex::new(Vec::new()),
             histograms: Mutex::new(Vec::new()),
@@ -382,7 +397,7 @@ impl Image {
         if let Some(projection) = &self.projection {
             projection.prepare_binned_windows(&mut frame, dimensions, grid, prepared_windows)?
         } else {
-            super::optics::bin_exposure(&mut frame, dimensions)?
+            super::optics::bin_exposure(&mut frame, dimensions, &self.scenes)?
         }
         frame.view = view;
         Ok(frame)
@@ -955,6 +970,22 @@ mod tests {
         assert_eq!(frame.histograms.lock().unwrap().len(), 1);
     }
     #[test]
+    fn projection_free_path_reuses_binned_scene() {
+        let (mut renderer, _, exposure) = renderer();
+        let first_image = renderer.capture().unwrap().unwrap();
+        assert!(first_image.projection.is_none());
+        let first = first_image.measurement([64, 48]).unwrap();
+        // A later capture shares the renderer's scene cache, so the same
+        // pixels reuse their binned scene across images.
+        exposure.lock().unwrap().seconds *= 2.;
+        let second_image = renderer.capture().unwrap().unwrap();
+        assert!(!Arc::ptr_eq(&first_image, &second_image));
+        let second = second_image.measurement([64, 48]).unwrap();
+        assert_eq!(first.sample_dimensions(), [64, 48]);
+        assert_eq!(second.sample_dimensions(), [64, 48]);
+        assert_eq!(second_image.scenes.builds(), 1);
+    }
+    #[test]
     fn exact_and_upscaled_outputs_match_the_scalar_renderer() {
         let (mut renderer, _, _) = renderer();
         let image = renderer.capture().unwrap().unwrap();
@@ -1027,6 +1058,7 @@ mod tests {
                         ExposedFrame::capture(&frames, &exposure, &aperture, calibration)
                             .unwrap()
                             .unwrap();
+                    let scenes = crate::optics::SceneCache::default();
                     if let Some(p) = projection() {
                         sampled.focus_shift_mm = Some(p.focus().unwrap());
                         p.prepare_binned_windows(
@@ -1040,6 +1072,7 @@ mod tests {
                         crate::optics::bin_exposure(
                             &mut sampled,
                             [width.min(out_width), height.min(out_height)],
+                            &scenes,
                         )
                         .unwrap();
                     }

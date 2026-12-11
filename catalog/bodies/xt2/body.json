@@ -115,18 +115,23 @@
           4
         ]
       },
-      "sd_card": {
-        "basis": "Borrowed discovery input from xt20-discovery, not measured on an X-T2. X-T20 basis: Declared, not measured: an empty 8 GiB SDHC card with high speed and without UHS-I or UHS-II modes, formatted as one FAT32 partition from sector 8192 with 32 KiB clusters, the layout of the other FujiMod REC configurations. A card was inserted during the measured power-ons (bank 10 bit 4 CARD_DET low); its identity, size and contents are not read.",
-        "format": {
-          "filesystem": "fat32",
-          "label": "CAMERA",
-          "partition_start": 8192,
-          "sectors_per_cluster": 64
-        },
-        "high_speed": true,
-        "rca": 1,
-        "sectors": 16777216
-      },
+      "sd_cards": [
+        {
+          "card": {
+            "basis": "Borrowed discovery input from xt20-discovery, not measured on an X-T2. X-T20 basis: Declared, not measured: an empty 8 GiB SDHC card with high speed and without UHS-I or UHS-II modes, formatted as one FAT32 partition from sector 8192 with 32 KiB clusters, the layout of the other FujiMod REC configurations. A card was inserted during the measured power-ons (bank 10 bit 4 CARD_DET low); its identity, size and contents are not read.",
+            "format": {
+              "filesystem": "fat32",
+              "label": "CAMERA",
+              "partition_start": 8192,
+              "sectors_per_cluster": 64
+            },
+            "high_speed": true,
+            "rca": 1,
+            "sectors": 16777216
+          },
+          "host_base": 4294516736
+        }
+      ],
       "idle_serial_ports": [
         {
           "basis": "Borrowed discovery input from xt20-discovery, not measured on an X-T2. X-T20 basis: Measured: nothing answers on serial channel 3 (logical device 0xb of the 0xed389c table). X-T20 2.11 section 5 0xc94358 sends a command byte, then 0xaa fill bytes, reading each received byte from +0x60 (0xc4b964) into the frame buffer at 0x11ddc55. In the s1 REC capture (2026-10-29) that buffer holds 23 ff: the command byte the body heard while sending it, then the idle-high line. The link's state byte 0x11dda50 is 0xff (0xc92a04), and the record 0x11ddb49 that command 0x20 fills (dispatcher 0xc92a28) is zero, so UI_SETP_FLASH_KIND (0x3e1) stays 0. On a port that read back its send word, the 0xaa fill decoded as flash kind 2, model 5 (0xc20090, 0xcec52c), and the AE statistics gate 0x1a36b55 stayed closed. Here every received byte reads 0xff, including the command byte, which the camera hears as sent.",
@@ -217,17 +222,21 @@
         }
       },
       "sensor_frame": {
-        "basis": "Borrowed discovery input from xt20-discovery, not measured on an X-T2. X-T20 basis: Declared approximation, not measured: the still read-out writes the declared virtual scene through the profile's linear response as X-Trans u16 samples, in the buffer and geometry the firmware programs.",
-        "profile": "xpp-declared-virtual-scene-linear-srgb-xtrans-u16-v1"
+        "basis": "Borrowed discovery input from xt20-discovery, not measured on an X-T2. X-T20 basis: Declared approximation, not measured: the still read-out writes the declared virtual scene through the profile's linear response as X-Trans u16 samples, in the buffer and geometry the firmware programs. The X-Trans site at the read-out buffer origin is (2, 0): X-T20 2.11 writes its RAF from 38 lines into the buffer, 128 samples back, after the still RAW pass has moved the raster up two lines and back 128 samples, so the file's first sample is buffer line 40, sample 0, and this phase gives it the X-Trans pattern the file's header names (tag 0x131), checked on an emulated RAF.",
+        "profile": "xpp-declared-virtual-scene-linear-srgb-xtrans-u16-v1",
+        "tile_phase": [
+          2,
+          0
+        ]
       },
       "still_development": {
-        "basis": "Borrowed discovery input from xt20-discovery, not measured on an X-T2. X-T20 basis: Declared approximation, not measured. X-T20 2.11 develops the read-out on 0xfff98000 (step marker 0x6023320: source +0x08 and stride +0x0c, size +0x14, mode +0x18, destination +0x1c and stride +0x20) and scales the picture on 0xfffc3000 (step marker 0x6023330: sizes +0x08/+0x10/+0x14, steps +0x18/+0x1c, source +0xc0/+0xc4, destination +0xc8/+0xcc, format +0x100). The first resizer job writes the packed 4:2:2 picture that the JPEG encoder reads at 0x80000000. The development source starts 16 lines into the read-out buffer, at X-Trans site (2, 2). The color is that of the color unit 0xfff47000, whose words a PROVIA and a Velvia shot program differently: the encodings of the X70 film stage at the X70 offset minus 0x100, with the curve widths of +0xa58 (inferred from the curve's slope joints). White balance is relative: the scene renders neutral at the reference gains, the AUTO white balance this body's firmware programs (+0x100/+0x104) for the declared zone statistics, and other programmed gains act by their ratio to it. A second, still-only tone stage is programmed at 0xfffac000: its description set 0xf79168 writes registers 0xfffac100..0xfffac2cc from a compact RAM block (offsets +0x00..+0x10c), with the 3x3 matrix at +0x204 and three 15-word tone slots at +0x21c/+0x258/+0x294. Measured in an emulated still, a film change moves the matrix (0xfffac204..0x218) and the three slots (0xfffac21c..0x2cc); the slots hold the same words as the color unit's 0x400/0x43c/0x478 copies. The unit's page block (description set 0xf73884) carries a copy of the brightness table at 0xfffac008..0x02c and of the white-balance gains at 0xfffac064/0x68 (the same ratios as the color unit's +0x100/+0x104, scaled and clamped, so the color copy stays the white-balance source). The still block has no width, chroma or luma-band words: those stages stay the color unit's.",
+        "basis": "Borrowed discovery input from xt20-discovery, not measured on an X-T2. X-T20 basis: Declared approximation, not measured. X-T20 2.11 develops the read-out on 0xfff98000 (step marker 0x6023320: source +0x08 and stride +0x0c, size +0x14, mode +0x18, destination +0x1c and stride +0x20) and scales the picture on 0xfffc3000 (step marker 0x6023330: sizes +0x08/+0x10/+0x14, steps +0x18/+0x1c, source +0xc0/+0xc4, destination +0xc8/+0xcc, format +0x100). The first resizer job writes the packed 4:2:2 picture that the JPEG encoder reads at 0x80000000. The development source starts 16 lines into the read-out buffer, at X-Trans site (0, 0). The color is that of the color unit 0xfff47000, whose words a PROVIA and a Velvia shot program differently: the encodings of the X70 film stage at the X70 offset minus 0x100, with the curve widths of +0xa58 (inferred from the curve's slope joints). White balance is relative: the scene renders neutral at the reference gains, the AUTO white balance this body's firmware programs (+0x100/+0x104) for the declared zone statistics, and other programmed gains act by their ratio to it. A second, still-only tone stage is programmed at 0xfffac000: its description set 0xf79168 writes registers 0xfffac100..0xfffac2cc from a compact RAM block (offsets +0x00..+0x10c), with the 3x3 matrix at +0x204 and three 15-word tone slots at +0x21c/+0x258/+0x294. Measured in an emulated still, a film change moves the matrix (0xfffac204..0x218) and the three slots (0xfffac21c..0x2cc); the slots hold the same words as the color unit's 0x400/0x43c/0x478 copies. The unit's page block (description set 0xf73884) carries a copy of the brightness table at 0xfffac008..0x02c and of the white-balance gains at 0xfffac064/0x68 (the same ratios as the color unit's +0x100/+0x104, scaled and clamped, so the color copy stays the white-balance source). The still block has no width, chroma or luma-band words: those stages stay the color unit's.",
         "profile": "xpp-declared-xtrans-nearest-fff47-film-relative-wb-422-v1",
         "developer": 4294541312,
         "resizer": 4294717440,
         "source_phase": [
-          2,
-          2
+          0,
+          0
         ],
         "color": 4294209536,
         "tone": 4294623232,

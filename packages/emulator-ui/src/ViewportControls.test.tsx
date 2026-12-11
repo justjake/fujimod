@@ -83,6 +83,49 @@ function mount() {
   };
 }
 
+test('the speed reading updates and the speed-limit button names its current setting', () => {
+  const [state, setState] = createStore({ speed: 1.42, realTime: false });
+  const host = document.createElement('div');
+  document.body.append(host);
+  dispose = render(
+    () => (
+      <ViewportControls
+        active
+        title="Camera"
+        speed={state.speed}
+        realTime={state.realTime}
+        toggleRealTime={() =>
+          setState((s) => {
+            s.realTime = !s.realTime;
+          })
+        }
+        modSupported={false}
+        modEnabled={false}
+        modDisabled
+        selectMod={() => {}}
+      />
+    ),
+    host,
+  );
+  flush();
+  const gauge = host.querySelector('#camera-speed');
+  const button = host.querySelector<HTMLButtonElement>('#real-time-toggle')!;
+  expect(gauge?.textContent).toBe('140%');
+  expect(button.textContent).toBe('No limit');
+
+  button.click();
+  setState((s) => {
+    s.speed = 1;
+  });
+  flush();
+  expect(gauge?.textContent).toBe('100%');
+  expect(button.textContent).toBe('Limit 100%');
+
+  button.click();
+  flush();
+  expect(button.textContent).toBe('No limit');
+});
+
 test('the visible webcam button toggles capture and reflects its state', () => {
   const t = mount();
   const button = t.host.querySelector<HTMLButtonElement>('#webcam-toggle')!;

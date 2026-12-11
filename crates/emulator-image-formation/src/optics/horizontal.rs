@@ -124,7 +124,7 @@ impl Cache {
     ) -> Option<Prepared> {
         // Do not extend the lifetime of a scene prefix beyond its own cache
         // policy. The retained RGB16 means use at most 24 MiB per projection.
-        if scene.dimensions[0] * scene.dimensions[1] > super::CACHE_PIXELS {
+        if scene.dimensions[0] * scene.dimensions[1] > super::scene::SCENE_CACHE_PIXELS {
             self.entries.clear();
             self.pixels = 0;
             self.last.clear();
@@ -220,7 +220,7 @@ impl Cache {
         // full plane on top of the two admitted by the cache budget.
         let pixels = coordinates.xs.len() * (end - begin + 2);
         while self.pixels + pixels > self.budget
-            || self.retained_scene_pixels(&scene) > super::CACHE_PIXELS
+            || self.retained_scene_pixels(&scene) > super::scene::SCENE_CACHE_PIXELS
         {
             self.pixels -= self.entries.pop_front().unwrap().len();
         }
@@ -418,7 +418,10 @@ mod tests {
                         project_axes(&scene, coords, radius, fraction)
                     );
                     assert!(cache.pixels <= cache.budget);
-                    assert!(cache.retained_scene_pixels(&scene) <= super::super::CACHE_PIXELS);
+                    assert!(
+                        cache.retained_scene_pixels(&scene)
+                            <= super::super::scene::SCENE_CACHE_PIXELS
+                    );
                 }
             }
         }

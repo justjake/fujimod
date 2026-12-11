@@ -20,6 +20,12 @@ use fujimod_emulator_imaging::scene::FrameEdge;
 use fujimod_emulator_parts_sensor::sensor::Sensor;
 use serde::{Deserialize, Serialize};
 
+/// A comparator word's output (bit 31) belongs to the hardware: each fire
+/// toggles it and clears the start bit, and writes leave it. X-E2S cards 46-49
+/// read every comparator 0x3, 0x10003 (start), 0x80000003 (fire), 0x80010003
+/// (start), 0x3 (fire), in that order and no other.
+const COMPARATOR_OUTPUT: u32 = 0x8000_0000;
+
 pub struct Wiring {
     pub frame_period: Option<fujimod_emulator_imaging::timing::FramePeriod>,
     pub statistics_grid: Option<fujimod_emulator_imaging::analysis::GridHandle>,
@@ -49,6 +55,14 @@ struct State {
     phase_pending: [u32; 2],
     phase_period: u64,
     sensor_due: Option<u64>,
+    /// `sensor_due` ends a frame that a phase gate started.
+    gated_frame: bool,
+    /// Whether the sensor was in global reset when the running frame began,
+    /// and the receiver raster (0x58) it began with.
+    #[serde(default)]
+    frame_start: Option<(bool, u32)>,
+    /// Guest tick at which the running sensor frame began.
+    frame_tick: u64,
     capture_ack: bool,
     capture_irq_sent: bool,
     raw3_ack: bool,
@@ -59,9 +73,10 @@ struct State {
     raw3_dma: Transfer,
     raw_origins: std::collections::BTreeMap<u64, [usize; 2]>,
     /// Sensor-clock frame edge held until its RAW channel-2 readout completes,
-    /// for sensors whose capture frames end at readout.
+    /// for sensors whose capture frames end at readout, and whether it ends
+    /// an exposure frame (no phase-0 edge).
     #[serde(default)]
-    readout_edge: Option<FrameEdge>,
+    readout_edge: Option<(FrameEdge, bool)>,
     /// Guest tick at which each started comparator reaches its point in the
     /// sensor frame. Firing clears its started bit (16) and drives its output.
     #[serde(default)]
@@ -140,6 +155,9 @@ impl ImageInput {
                 phase_pending: [0; 2],
                 phase_period: 0,
                 sensor_due,
+                gated_frame: false,
+                frame_start: None,
+                frame_tick: 0,
                 capture_ack: false,
                 capture_irq_sent: false,
                 raw3_ack: false,
@@ -208,13 +226,24 @@ impl ImageInput {
         let gates = self.clock_gates();
         let period = self.phase_period()?;
         if period != self.state.phase_period {
+            let clocked = self.state.phase_period > 0;
             self.state.phase_due = [None; 2];
             self.state.phase_period = period;
+            // A running frame ends on its own schedule and the new period
+            // starts with the next one (X-E2S card 49: the still's raster
+            // changed from 18.95 ms to 82.8 ms frames 0.3 ms after the
+            // selection, and the next edge still came 18.95 ms after it;
+            // 1/15 CL, kit 65: a raster change 1.0 ms into a free-running
+            // 25 ms frame left its edge 25.0 ms after the previous one).
+            let running = clocked && self.state.sensor_due.is_some_and(|t| t > now);
             if self.wiring.frame_period.is_some()
                 && self.options.sensor_period_ticks.is_some()
                 && period > 0
+                && !running
             {
                 self.state.sensor_due = Some(due(now, period)?);
+                self.state.gated_frame = false;
+                self.state.frame_tick = now;
             }
         }
         if self.uses_sensor_clock() {
@@ -309,10 +338,22 @@ impl ImageInput {
         }
         Ok(())
     }
-    /// Publish one sensor-clock frame edge to every enabled phase gate.
-    fn publish_frame_edge(&mut self, edge: FrameEdge, cx: &mut Cx<'_>) -> Result<(), String> {
+    /// Publish one sensor-clock frame edge to every enabled phase gate. A
+    /// free-running frame that began under global reset and kept its receiver
+    /// raster ends without a phase-0 edge: the still's exposure frame (X-E2S
+    /// card 64, CL at 1/250: every 82.8 ms frame begun with 3373 lines ended
+    /// in irq 41 with phase status 0 and no irq 39, with or without a release;
+    /// card 63, single at 1/15: the 151.5 ms frame ended likewise). The frame
+    /// before it, whose raster changed to 3373 lines, and live-view frames
+    /// raised both.
+    fn publish_frame_edge(
+        &mut self,
+        edge: FrameEdge,
+        exposure_frame: bool,
+        cx: &mut Cx<'_>,
+    ) -> Result<(), String> {
         for (i, enabled) in self.clock_gates().into_iter().enumerate() {
-            if enabled {
+            if enabled && !(i == 0 && exposure_frame) {
                 self.publish_phase(i, edge, cx)?;
             }
         }
@@ -558,6 +599,8 @@ impl ImageInput {
                 return Err("unknown or pending input phase fields".into());
             }
             if v & 3 == 2 {
+                // The comparator's output is not part of the request.
+                let (old, v) = (old & !COMPARATOR_OUTPUT, v & !COMPARATOR_OUTPUT);
                 let preserve = self.options.phase_ack == PhaseAck::PreserveFields;
                 // An input-enable clock runs from the same enable bit that
                 // gates it, so a phase published while the input runs is
@@ -608,8 +651,17 @@ impl ImageInput {
                 }
                 0x154 => self.command_arm(cx, v)?,
                 0x94 if v != 0 => {
-                    if v != 1 || !self.state.command_armed || self.state.r[0x154 / 4] != 0x10001 {
-                        return Err("input command START requires an armed channel".into());
+                    // START with no command armed sends nothing and
+                    // completes, whether the channel was never enabled or its
+                    // last command already went out. X-E2S 1.11 does this when
+                    // two tasks run the command routine at once: the second
+                    // finds the command channel taken, ignores the error and
+                    // starts anyway.
+                    if v != 1 || self.state.command_armed && self.state.r[0x154 / 4] != 0x10001 {
+                        return Err("input command START with an unknown channel state".into());
+                    }
+                    if !self.state.command_armed {
+                        self.state.command_bytes.clear();
                     }
                     self.state.command_due = Some(due(cx.now(), self.options.command_ticks)?);
                 }
@@ -648,15 +700,15 @@ impl ImageInput {
         }
         self.state.r[o / 4] = if [0x350, 0x36c, 0x3b4].contains(&o) {
             0
+        } else if Self::phase(o).is_some() {
+            v & !COMPARATOR_OUTPUT | old & COMPARATOR_OUTPUT
         } else {
             v
         };
-        if let Some(i) = Self::phase(o) {
-            if v & 0x10000 == 0 {
-                self.state.comparator_due[i] = None;
-            } else if let Some(output) = &self.wiring.comparator_outputs[i] {
-                output.drive(false);
-            }
+        if let Some(i) = Self::phase(o)
+            && v & 0x10000 == 0
+        {
+            self.state.comparator_due[i] = None;
         }
         if matches!(o, 0x28 | 0x2c) {
             self.publish_grid()?;
@@ -670,18 +722,30 @@ impl ImageInput {
     fn start_gated_frame(&mut self, before: [bool; 2], cx: &mut Cx<'_>) -> Result<(), String> {
         let after = self.clock_gates();
         let opened: Vec<usize> = (0..2).filter(|&i| after[i] && !before[i]).collect();
+        // A gate opening beside an open one joins its running frame (X-E2S
+        // card 49: after the still's source-1 selection, opening source 0
+        // 1.3 ms later left the next edge 18.95 ms after the first). Only a
+        // selection with bit 16 starts one (card 64: the selection stock
+        // writes as 0x1 at 1976.71 ms raised no irq 39 in the 2.45 ms before
+        // its next write).
         if opened.is_empty()
+            || self.state.r[0x38c / 4] & 0x10000 == 0
             || !self.uses_sensor_clock()
-            || !self
-                .options
-                .clock
-                .as_ref()
-                .is_some_and(|c| c.gate_start_edges)
-            || self.wiring.sensor.as_ref().is_none_or(|s| s.syncing())
+            || !self.gate_start_edges()
         {
             return Ok(());
         }
         let now = cx.now();
+        // The joining selection still arms the comparators, at their points in
+        // the frame it joined: X-E2S card 64 had comparator 1, at
+        // line 400 (9.85 ms), fired 10.12 ms after a frame's start and 8.80 ms
+        // after the selection that joined it.
+        if before.contains(&true) {
+            return self.arm_comparators(self.state.frame_tick, now);
+        }
+        if self.wiring.sensor.as_ref().is_none_or(|s| s.syncing()) {
+            return self.arm_comparators(now, now);
+        }
         let index = {
             let edges = self
                 .wiring
@@ -699,8 +763,16 @@ impl ImageInput {
         let period = self.phase_period()?;
         if period > 0 {
             self.state.sensor_due = Some(due(now, period)?);
+            self.state.gated_frame = true;
         }
-        self.arm_comparators(now)
+        self.state.frame_tick = now;
+        self.arm_comparators(now, now)
+    }
+    fn gate_start_edges(&self) -> bool {
+        self.options
+            .clock
+            .as_ref()
+            .is_some_and(|c| c.gate_start_edges)
     }
     fn publish_grid(&self) -> Result<(), String> {
         if let Some(grid) = &self.wiring.statistics_grid {
@@ -714,8 +786,9 @@ impl ImageInput {
     /// A started comparator (bit 16) fires once, at its point in the sensor
     /// frame that begins at `frame_start`: line (bits 0..13) times the
     /// receiver's horizontal period plus clock (bits 16..29), in sensor pixel
-    /// clocks. Without a sensor frame clock no point has a guest time.
-    fn arm_comparators(&mut self, frame_start: u64) -> Result<(), String> {
+    /// clocks. Without a sensor frame clock no point has a guest time. A point
+    /// the frame has passed by `now` waits for the next frame that arms it.
+    fn arm_comparators(&mut self, frame_start: u64, now: u64) -> Result<(), String> {
         let Some(sensor) = &self.wiring.sensor else {
             return Ok(());
         };
@@ -728,7 +801,10 @@ impl ImageInput {
             let point = self.state.r[(o + 4) / 4];
             let clocks = u64::from(point & 0x3fff) * horizontal + u64::from(point >> 16 & 0x3fff);
             if let Some(ticks) = sensor.pixel_clock_ticks(clocks) {
-                self.state.comparator_due[i] = Some(due(frame_start, ticks.max(1))?);
+                let tick = due(frame_start, ticks.max(1))?;
+                if tick > now {
+                    self.state.comparator_due[i] = Some(tick);
+                }
             }
         }
         Ok(())
@@ -739,9 +815,10 @@ impl ImageInput {
                 continue;
             };
             self.state.comparator_due[i] = None;
-            self.state.r[(0xc4 + i * 0x14) / 4] &= !0x10000;
+            let word = &mut self.state.r[(0xc4 + i * 0x14) / 4];
+            *word = (*word ^ COMPARATOR_OUTPUT) & !0x10000;
             if let Some(output) = &self.wiring.comparator_outputs[i] {
-                output.drive(true);
+                output.drive(*word & COMPARATOR_OUTPUT != 0);
             }
             if let Some(sensor) = &mut self.wiring.sensor {
                 sensor.comparator_edge(i, tick)?;
@@ -911,9 +988,11 @@ impl ImageInput {
             self.state.r[0] |= 1;
         }
         if self.state.command_due.is_some_and(|t| now >= t) {
-            self.sensor_timing()?;
-            if let Some(sensor) = &mut self.wiring.sensor {
-                sensor.command(&self.state.command_bytes)?;
+            if !self.state.command_bytes.is_empty() {
+                self.sensor_timing()?;
+                if let Some(sensor) = &mut self.wiring.sensor {
+                    sensor.command(&self.state.command_bytes)?;
+                }
             }
             self.state.command_due = None;
             self.state.command_armed = false;
@@ -966,18 +1045,42 @@ impl ImageInput {
         if self.state.sensor_due.is_some_and(|t| now >= t) {
             let period = self.selected_period(self.options.sensor_period_ticks.unwrap())?;
             let old = self.state.sensor_due.unwrap();
+            let gated = std::mem::take(&mut self.state.gated_frame);
             self.state.sensor_due = Some(due(
                 old,
                 ((now - old) / period + 1)
                     .checked_mul(period)
                     .ok_or("sensor clock overflow")?,
             )?);
+            self.state.frame_tick = self.state.sensor_due.unwrap() - period;
             let idle = self.state.dma.deadline().is_none();
+            let raster = self.state.r[0x58 / 4] & 0x3fff;
+            let global_reset = self
+                .wiring
+                .sensor
+                .as_ref()
+                .is_some_and(|s| s.global_reset());
+            let exposure_frame = !gated && self.state.frame_start == Some((true, raster));
+            self.state.frame_start = Some((global_reset, raster));
             let latched = self.frame(cx)?;
-            self.arm_comparators(old)?;
+            // X-E2S cards 49, 62 and 63: with 0xfff1038c reading 0x10200, a
+            // restarted comparator fired at its point after the next source
+            // selection (0.2 ms after it at line 0), never in the free-running
+            // frames between. Card 64: with it reading 0x10201 (bit 0, phase
+            // 0's gate), comparators started during the still's exposure
+            // frame fired at their point in the next frame (1.58 ms after its
+            // irq 41, at line 49).
+            if !self.gate_start_edges() || self.clock_gates()[0] {
+                self.arm_comparators(old, old)?;
+            }
             if latched && self.uses_sensor_clock() {
                 let sensor = self.wiring.sensor.as_ref().unwrap();
-                let at_readout_end = sensor.edge_at_raw_readout_end();
+                // X-E2S kit 65 (1/15, CL): each burst RAW, latched at the end
+                // of its exposure frame, completed 0.21-0.22 ms before that
+                // frame's irq 41 (224.44 / 224.66 ms and three more). The
+                // single still's RAW, latched at a phase-0 edge, completed
+                // 13 ms after its edge.
+                let at_readout_end = sensor.edge_at_raw_readout_end() || exposure_frame;
                 let edge = sensor
                     .frames
                     .lock()
@@ -985,9 +1088,9 @@ impl ImageInput {
                     .edge
                     .unwrap();
                 if idle && self.state.dma.deadline().is_some() && at_readout_end {
-                    self.state.readout_edge = Some(edge);
+                    self.state.readout_edge = Some((edge, exposure_frame));
                 } else {
-                    self.publish_frame_edge(edge, cx)?;
+                    self.publish_frame_edge(edge, exposure_frame, cx)?;
                 }
             }
         }
@@ -1004,9 +1107,9 @@ impl ImageInput {
         // The held capture frame ends when its RAW readout lands, after the
         // RAW completion interrupt above.
         if self.state.dma.deadline().is_none()
-            && let Some(edge) = self.state.readout_edge.take()
+            && let Some((edge, exposure_frame)) = self.state.readout_edge.take()
         {
-            self.publish_frame_edge(FrameEdge { tick: now, ..edge }, cx)?;
+            self.publish_frame_edge(FrameEdge { tick: now, ..edge }, exposure_frame, cx)?;
         }
         if self.state.raw3_dma.write(cx)? {
             self.state.raw3_ack = true;
@@ -1118,6 +1221,9 @@ impl Device for ImageInput {
             phase_pending,
             phase_period,
             sensor_due,
+            gated_frame,
+            frame_start,
+            frame_tick,
             capture_ack,
             capture_irq_sent,
             raw3_ack,
@@ -1132,7 +1238,7 @@ impl Device for ImageInput {
         } = &self.state;
         let state = serde_json::json!({"r":r,"reset":reset,"command_due":command_due,"command_armed":command_armed,
             "raw_exposure":raw_exposure,"command_done":command_done,"command_bytes":fujimod_emulator_devices::state::bytes(command_bytes),"phases":phases,
-            "phase_due":phase_due,"phase_pending":phase_pending,"phase_period":phase_period,"sensor_due":sensor_due,"capture_ack":capture_ack,
+            "phase_due":phase_due,"phase_pending":phase_pending,"phase_period":phase_period,"sensor_due":sensor_due,"gated_frame":gated_frame,"frame_start":frame_start,"frame_tick":frame_tick,"capture_ack":capture_ack,
             "capture_irq_sent":capture_irq_sent,"raw3_ack":raw3_ack,"raw3_irq_sent":raw3_irq_sent,
             "readback_due":readback_due,"stop_due":stop_due,"dma":dma.fingerprint(),"raw3_dma":raw3_dma.fingerprint(),"raw_origins":raw_origins,"readout_edge":readout_edge,"comparator_due":comparator_due});
         let sensor = self.wiring.sensor.as_ref().map(|s| s.fingerprint());

@@ -342,7 +342,7 @@ pub(crate) async fn read(
         selection.controller_mode(),
         selection.allows_uncorrectable(),
         match selection {
-            super::Selection::Spare(spare, offsets) => Some((spare, offsets)),
+            super::Selection::Pages(spare, offsets) => Some((spare, offsets)),
             _ => None,
         },
         callbacks,
@@ -385,14 +385,18 @@ async fn execute(
     target: BulkRange,
     controller_mode: u32,
     allow_uncorrectable: bool,
-    spare: Option<(&super::SpareReader, &[u64])>,
+    pages: Option<(Option<&super::SpareReader>, &[u64])>,
     callbacks: &mut super::Callbacks<'_>,
 ) -> bulk::Result<Backup> {
     // Stock code is read through its uncached view before publishing any callback.
     let checks: Vec<_> = p
         .checks
         .iter()
-        .chain(spare.iter().flat_map(|(s, _)| &s.checks))
+        .chain(
+            pages
+                .iter()
+                .flat_map(|(s, _)| s.iter().flat_map(|s| &s.checks)),
+        )
         .map(|c| CodeCheck {
             address: c.address | bulk.code_alias,
             ..c.clone()
@@ -550,7 +554,7 @@ async fn execute(
                 bulk::hex(&sha256_bytes(&control)) == p.control_sha256,
                 "Control chunk differs from update; no backup read",
             )?;
-            if let Some((spare, offsets)) = spare {
+            if let Some((spare, offsets)) = pages {
                 let page = u64::from(
                     flash
                         .reader
@@ -575,8 +579,8 @@ async fn execute(
                         &mut nand_read_stats,
                         base + u64::from(p.observer_offset - p.reader_offset),
                         lease,
-                        2,
-                        Some(spare.entry as u32),
+                        if spare.is_some() { 2 } else { 0 },
+                        spare.map(|s| s.entry as u32),
                     )
                     .await?;
                     all.extend_from_slice(&bytes);

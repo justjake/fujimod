@@ -65,11 +65,11 @@
             "pins": [
               {
                 "port": 1,
-                "pin": 2
+                "pin": 4
               },
               {
                 "port": 1,
-                "pin": 3
+                "pin": 5
               }
             ],
             "rest_phase": 2
@@ -82,11 +82,11 @@
             "pins": [
               {
                 "port": 1,
-                "pin": 4
+                "pin": 2
               },
               {
                 "port": 1,
-                "pin": 5
+                "pin": 3
               }
             ],
             "rest_phase": 2
@@ -95,8 +95,9 @@
       ],
       "limits": [
         "Command-dial edge pacing comes from the emulator, not from camera measurement: on the stock REC X-T20 2.11 graph board the dial poller 0xc8f440 runs every 120000 board ticks (2.5 ms at 48 MHz; 13 entries over 6M executed instructions, deltas 115447..124850, median 119945), and it posts a step after one stable poll (descriptor field +0x14 = 1 at 0xf7a584), so each declared phase edge is held for 240000 ticks, two poll periods.",
-        "One firmware step is one full Gray cycle (0xc8fb80 forms 2*A+B from bank 1 bits 2/3 and 4/5; table 0xf7a668 front, 0xf7a64c rear posts 0x25/0x3d for 0->1 and 0x24/0x3c for 1->0). Edges per physical detent are not measured, so the model steps in firmware steps and claims no detent count.",
-        "The declared rest phase 2 (A high, B low) is the power-on GPIO bank 1 word 0x1014; one capture held bits 3/5 high instead, so the dial's physical rest position is not established."
+        "One firmware step is one full Gray cycle (0xc8fb80 forms 2*A+B from bank 1 bits 2/3 and 4/5; table 0xf7a668 for bits 2/3 posts CMD_RIGHT/CMD_LEFT (0x25/0x24) and 0xf7a64c for bits 4/5 posts CMD2_R/CMD2_L (0x3d/0x3c) for 0->1 and 1->0). Edges per physical detent are not measured, so the model steps in firmware steps and claims no detent count.",
+        "The declared rest phase 2 (A high, B low) is the power-on GPIO bank 1 word 0x1014; one capture held bits 3/5 high instead, so the dial's physical rest position is not established.",
+        "Bits 4/5 are the front dial and bits 2/3 the rear: on an X-T20 2.11 camera (2026-12-05) the rear dial zooms the picture in playback and the front dial moves to another picture, as the owner's manual (p. 8-9) describes, and on the emulator a step on bits 4/5 (CMD2_R) moves playback to another picture while steps on bits 2/3 do not. The camera's pins were not read. The menu does not tell the dials apart on the camera: both move the highlight one item, although steps on bits 4/5 paged the stock REC menu on the emulator (2026-11-30), a difference not yet explained. This matches the X-T3, whose CMD keys are the rear dial and CMD2 keys the front."
       ]
     },
     "reset_inputs": {
@@ -195,18 +196,23 @@
           4
         ]
       },
-      "sd_card": {
-        "basis": "Declared, not measured: an empty 8 GiB SDHC card with high speed and without UHS-I or UHS-II modes, formatted as one FAT32 partition from sector 8192 with 32 KiB clusters, the layout of the other FujiMod REC configurations. A card was inserted during the measured power-ons (bank 10 bit 4 CARD_DET low); its identity, size and contents are not read.",
-        "format": {
-          "filesystem": "fat32",
-          "label": "CAMERA",
-          "partition_start": 8192,
-          "sectors_per_cluster": 64
-        },
-        "high_speed": true,
-        "rca": 1,
-        "sectors": 16777216
-      },
+      "sd_cards": [
+        {
+          "card": {
+            "basis": "Declared, not measured: an empty 8 GiB SDHC card with high speed and without UHS-I or UHS-II modes, formatted as one FAT32 partition from sector 8192 with 32 KiB clusters, the layout of the other FujiMod REC configurations. A card was inserted during the measured power-ons (bank 10 bit 4 CARD_DET low); its identity, size and contents are not read.",
+            "format": {
+              "filesystem": "fat32",
+              "label": "CAMERA",
+              "partition_start": 8192,
+              "sectors_per_cluster": 64
+            },
+            "high_speed": true,
+            "rca": 1,
+            "sectors": 16777216
+          },
+          "host_base": 4294516736
+        }
+      ],
       "idle_serial_ports": [
         {
           "basis": "Measured: nothing answers on serial channel 3 (logical device 0xb of the 0xed389c table). X-T20 2.11 section 5 0xc94358 sends a command byte, then 0xaa fill bytes, reading each received byte from +0x60 (0xc4b964) into the frame buffer at 0x11ddc55. In the s1 REC capture (2026-10-29) that buffer holds 23 ff: the command byte the body heard while sending it, then the idle-high line. The link's state byte 0x11dda50 is 0xff (0xc92a04), and the record 0x11ddb49 that command 0x20 fills (dispatcher 0xc92a28) is zero, so UI_SETP_FLASH_KIND (0x3e1) stays 0. On a port that read back its send word, the 0xaa fill decoded as flash kind 2, model 5 (0xc20090, 0xcec52c), and the AE statistics gate 0x1a36b55 stayed closed. Here every received byte reads 0xff, including the command byte, which the camera hears as sent.",
@@ -293,24 +299,44 @@
               764,
               168
             ]
+          },
+          "daylight": {
+            "basis": "Declared approximation. color_matrix is the X-T20's D65 color matrix as LibRaw lists it (src/tables/colordata.cpp, one entry for the X-T2 and X-T20, the matrices Adobe's DNG converter uses), not measured on this camera. Through it a white surface lit by sRGB daylight reads 0.436:1:0.620 per site, near the 0.405:1:0.73 measured on the camera's neutral targets under daylight (2026-11-05). white (0.59 of full scale) is chosen, not measured: it stands for a correctly metered exposure of the picture's white.",
+            "color_matrix": [
+              11434,
+              -4948,
+              -1210,
+              -3746,
+              12042,
+              1903,
+              -666,
+              1479,
+              5235
+            ],
+            "white": 9666
           }
         }
       },
       "sensor_frame": {
-        "basis": "Declared approximation, not measured: the still read-out writes the declared virtual scene through the profile's linear response as X-Trans u16 samples, in the buffer and geometry the firmware programs.",
-        "profile": "xpp-declared-virtual-scene-linear-srgb-xtrans-u16-v1"
+        "basis": "Declared approximation, not measured: the still read-out writes the declared virtual scene through the profile's linear response as X-Trans u16 samples, in the buffer and geometry the firmware programs. The X-Trans site at the read-out buffer origin is (2, 0): X-T20 2.11 writes its RAF from 38 lines into the buffer, 128 samples back, after the still RAW pass has moved the raster up two lines and back 128 samples, so the file's first sample is buffer line 40, sample 0, and this phase gives it the X-Trans pattern the file's header names (tag 0x131), checked on an emulated RAF.",
+        "profile": "xpp-declared-virtual-scene-linear-srgb-xtrans-u16-v1",
+        "tile_phase": [
+          2,
+          0
+        ]
       },
       "still_development": {
-        "basis": "Declared approximation, not measured. X-T20 2.11 develops the read-out on 0xfff98000 (step marker 0x6023320: source +0x08 and stride +0x0c, size +0x14, mode +0x18, destination +0x1c and stride +0x20) and scales the picture on 0xfffc3000 (step marker 0x6023330: sizes +0x08/+0x10/+0x14, steps +0x18/+0x1c, source +0xc0/+0xc4, destination +0xc8/+0xcc, format +0x100). The first resizer job writes the packed 4:2:2 picture that the JPEG encoder reads at 0x80000000. The development source starts 16 lines into the read-out buffer, at X-Trans site (2, 2). The stock uncompressed playback job starts 24 rows above RAF mosaic row zero, so its X-Trans phase is (0, 0). The two origins use the same developer format and stride; the declared model distinguishes the sensor input through the readout port geometry. The color is that of the color unit 0xfff47000, whose words a PROVIA and a Velvia shot program differently: the encodings of the X70 film stage at the X70 offset minus 0x100, with the curve widths of +0xa58 (inferred from the curve's slope joints). White balance is relative: the scene renders neutral at the reference gains, the AUTO white balance this body's firmware programs (+0x100/+0x104) for the declared zone statistics, and other programmed gains act by their ratio to it. A second, still-only tone stage is programmed at 0xfffac000: its description set 0xf79168 writes registers 0xfffac100..0xfffac2cc from a compact RAM block (offsets +0x00..+0x10c), with the 3x3 matrix at +0x204 and three 15-word tone slots at +0x21c/+0x258/+0x294. Measured in an emulated still, a film change moves the matrix (0xfffac204..0x218) and the three slots (0xfffac21c..0x2cc); the slots hold the same words as the color unit's 0x400/0x43c/0x478 copies. The unit's page block (description set 0xf73884) carries a copy of the brightness table at 0xfffac008..0x02c and of the white-balance gains at 0xfffac064/0x68 (the same ratios as the color unit's +0x100/+0x104, scaled and clamped, so the color copy stays the white-balance source). The still block has no width, chroma or luma-band words: those stages stay the color unit's.",
+        "basis": "Declared approximation, not measured. X-T20 2.11 develops the read-out on 0xfff98000 (step marker 0x6023320: source +0x08 and stride +0x0c, size +0x14, mode +0x18, destination +0x1c and stride +0x20) and scales the picture on 0xfffc3000 (step marker 0x6023330: sizes +0x08/+0x10/+0x14, steps +0x18/+0x1c, source +0xc0/+0xc4, destination +0xc8/+0xcc, format +0x100). The first resizer job writes the packed 4:2:2 picture that the JPEG encoder reads at 0x80000000. The development source starts 16 lines into the read-out buffer, at X-Trans site (0, 0). The RAW pass (mode 0x010c0c02) writes its secondary port one line and 128 samples before its input; the declared identity pass moves the raster to that port and one line further up, so the RAF (written from 38 lines into the read-out buffer, 128 samples back, with its picture named at (16, 16)) holds the picture a shot crops at input (40, 16). The second line is declared from that agreement, not decoded. The stock uncompressed playback job starts 24 rows above RAF mosaic row zero, so its X-Trans phase is (0, 0). The two origins use the same developer format and stride; the declared model distinguishes the sensor input through the readout port geometry. The color is that of the color unit 0xfff47000, whose words a PROVIA and a Velvia shot program differently: the encodings of the X70 film stage at the X70 offset minus 0x100, with the curve widths of +0xa58 (inferred from the curve's slope joints). White balance is relative: the scene renders neutral at the reference gains, the AUTO white balance this body's firmware programs (+0x100/+0x104) for the declared zone statistics, and other programmed gains act by their ratio to it. A second, still-only tone stage is programmed at 0xfffac000: its description set 0xf79168 writes registers 0xfffac100..0xfffac2cc from a compact RAM block (offsets +0x00..+0x10c), with the 3x3 matrix at +0x204 and three 15-word tone slots at +0x21c/+0x258/+0x294. Measured in an emulated still, a film change moves the matrix (0xfffac204..0x218) and the three slots (0xfffac21c..0x2cc); the slots hold the same words as the color unit's 0x400/0x43c/0x478 copies. The unit's page block (description set 0xf73884) carries a copy of the brightness table at 0xfffac008..0x02c and of the white-balance gains at 0xfffac064/0x68 (the same ratios as the color unit's +0x100/+0x104, scaled and clamped, so the color copy stays the white-balance source). The still block has no width, chroma or luma-band words. Its neighbour, the still YCbCr unit 0xfffad000, has the chroma pair and luma bands: a shot programs 0xfffad224/0x228 and 0xfffad260..0x274 with the color unit's +0x504/+0x508 and +0x540..+0x554 words, and RAW conversion (playback menu) programs them without reprogramming the color unit, clearing the chroma pair for ACROS and setting the chroma toning at 0xfffad248/0x24c/0x25c for SEPIA, so the still development takes them from there; the widths stay the color unit's. ACROS conversion then runs the development engine a second time with mode 0x013a3a01 on its own packed 4:2:2 output.",
         "profile": "xpp-declared-xtrans-nearest-fff47-film-relative-wb-media-422-v1",
         "developer": 4294541312,
         "resizer": 4294717440,
         "source_phase": [
-          2,
-          2
+          0,
+          0
         ],
         "color": 4294209536,
         "tone": 4294623232,
+        "ycbcr": 4294627328,
         "white_balance_reference": [
           734,
           604,
@@ -821,6 +847,86 @@
       "kind": "control"
     },
     {
+      "id": "controls-gpio-0-0",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 0,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "controls-gpio-0-1",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 1,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "controls-gpio-0-14",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 14,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "controls-gpio-0-15",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 15,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "controls-gpio-11-5",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 11,
+          "pin": 5,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "controls-adc-1",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 1
+        }
+      ]
+    },
+    {
+      "id": "controls-adc-3",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 3
+        }
+      ]
+    },
+    {
       "id": "controls-adc-4",
       "kind": "control",
       "signals": [
@@ -831,25 +937,45 @@
       ]
     },
     {
-      "id": "controls-encoder-front",
+      "id": "controls-adc-6",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 6
+        }
+      ]
+    },
+    {
+      "id": "controls-adc-7",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 7
+        }
+      ]
+    },
+    {
+      "id": "controls-contacts-10-9-10-10",
       "kind": "control",
       "signals": [
         {
           "kind": "gpio",
-          "port": 1,
-          "pin": 2,
+          "port": 10,
+          "pin": 9,
           "active_level": true
         },
         {
           "kind": "gpio",
-          "port": 1,
-          "pin": 3,
+          "port": 10,
+          "pin": 10,
           "active_level": true
         }
       ]
     },
     {
-      "id": "controls-encoder-rear",
+      "id": "controls-encoder-front",
       "kind": "control",
       "signals": [
         {
@@ -862,6 +988,24 @@
           "kind": "gpio",
           "port": 1,
           "pin": 5,
+          "active_level": true
+        }
+      ]
+    },
+    {
+      "id": "controls-encoder-rear",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 1,
+          "pin": 2,
+          "active_level": true
+        },
+        {
+          "kind": "gpio",
+          "port": 1,
+          "pin": 3,
           "active_level": true
         }
       ]

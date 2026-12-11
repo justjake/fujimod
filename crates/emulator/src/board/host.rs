@@ -22,7 +22,11 @@ impl Board {
     pub fn device_states(&self, kind: &str) -> Result<serde_json::Value, String> {
         let state = self.state.try_borrow().map_err(|_| "board is executing")?;
         self.track_device_kind(kind, &state.bus);
-        Ok(serde_json::json!(state.bus.device_states(kind)))
+        let mut states = state.bus.device_states(kind);
+        if let Some(domain) = &state.domain {
+            states.extend(domain.device_states(kind)?);
+        }
+        Ok(serde_json::json!(states))
     }
 
     /// Every record devices have published, oldest first, each as its name
@@ -384,5 +388,77 @@ fn plain(value: &fujimod_emulator_devices::Value) -> serde_json::Value {
                 })
                 .collect(),
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{Board, bus, domain, memory};
+    use fujimod_emulator_cpu::timeline::Ratio;
+    use fujimod_emulator_cpu::{Cpu, Model};
+    use fujimod_emulator_cpu_unicorn::Library;
+    use fujimod_emulator_devices::Device;
+
+    struct DomainProbe;
+    impl Device for DomainProbe {
+        fn name(&self) -> &'static str {
+            "domain-probe"
+        }
+        fn read(&mut self, _: &mut fujimod_emulator_devices::Cx<'_>, _: u64, _: u8) -> u64 {
+            0
+        }
+        fn write(&mut self, _: &mut fujimod_emulator_devices::Cx<'_>, _: u64, _: u8, _: u64) {}
+        fn diagnostic_state(&self) -> serde_json::Value {
+            serde_json::json!({"ok": true})
+        }
+    }
+
+    #[test]
+    fn device_states_includes_device_domain() {
+        let library = Library::linked().unwrap();
+        let make_cpu = || -> Box<dyn Cpu> {
+            let raw = library.open(Model::CortexR5F, 4 << 20).unwrap();
+            Box::new(
+                fujimod_emulator_cpu_unicorn::rprofile::core::Core::new(
+                    raw,
+                    fujimod_emulator_cpu_unicorn::rprofile::core::Options::default(),
+                    fujimod_emulator_cpu_unicorn::rprofile::core::Wiring {
+                        memory: Default::default(),
+                    },
+                )
+                .unwrap(),
+            )
+        };
+        let mut local = bus::Bus::new(bus::Mode::Strict);
+        let device = local
+            .register(0x8000_0000, 0x1000, Box::new(DomainProbe))
+            .unwrap();
+        let (shared, seed, slots) = domain::seed(
+            "m4",
+            bus::GraphBuses {
+                shared: bus::Bus::new(bus::Mode::Strict),
+                domains: [("m4".into(), local)].into(),
+                slots: vec![bus::DeviceSlot {
+                    domain: Some("m4".into()),
+                    device,
+                }],
+                links: Vec::new(),
+            },
+        )
+        .unwrap();
+        let mut board = Board::new(
+            vec![make_cpu()],
+            shared,
+            Ratio::new(1, 1).unwrap(),
+            None,
+            vec![true],
+            memory::Memory::default(),
+        )
+        .unwrap();
+        board.attach_domain(seed.unwrap(), slots, 0).unwrap();
+        assert_eq!(
+            board.device_states("domain-probe").unwrap(),
+            serde_json::json!([{"ok": true}])
+        );
     }
 }

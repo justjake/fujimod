@@ -11,31 +11,31 @@
     "reset_inputs": {
       "adc_input": {
         "ambient_celsius": 25,
-        "basis": "Declared catalog input.",
+        "basis": "Measured on a real X-S10 3.11 on 2026-12-09: the firmware's ADC sample array at 0x018227d0 (channels 0..11), read with a read-only service capture in service mode, with the mode dial at AUTO and no control held. Channels 0, 10 and 11 feed the analog thermal checks (classifier 0x012a04b8) and drifted by tens of codes between captures (2789/2708/2560 a minute earlier); these are one warm camera's readings, not calibrated temperatures. Channel 5 (MENU/OK below 962, DISP/BACK 962..2393) rests at 4083 and channel 9 (focus stick bands up to 3685) at 4084, above their configuration bands. Channel 6 is the mode dial: 306 at AUTO, 609 at SP, 1205 at the movie position, 3026 at A, 4091 at P.",
         "samples": [
-          2048,
-          0,
-          0,
-          4095,
-          0,
-          0,
-          0,
-          0,
-          2048,
-          0,
-          2048,
-          0
+          2752,
+          3604,
+          282,
+          25,
+          4085,
+          4083,
+          306,
+          4092,
+          18,
+          4084,
+          2666,
+          2475
         ],
         "thermal_channels": [
           0,
-          8,
-          10
+          10,
+          11
         ]
       },
       "gpio_input": {
-        "basis": "Declared catalog input.",
+        "basis": "Declared catalog input, not measured. Port 0 bits 0 and 1 (shutter S1/S2) and bit 13 (Q), and port 8 bits 5 (DRIVE/delete) and 6 (playback), rest high: their scanner rows read them active low, so a low resting level would read as held keys. The X-T30 declares the same port 8 bits high.",
         "levels": [
-          3,
+          8195,
           0,
           0,
           0,
@@ -43,7 +43,7 @@
           0,
           0,
           0,
-          0,
+          96,
           0,
           0,
           0,
@@ -53,6 +53,23 @@
           0
         ]
       },
+      "sd_cards": [
+        {
+          "card": {
+            "basis": "Declared, not measured: an empty 8 GiB SDHC card with high speed, formatted as one FAT32 partition from sector 8192 with 32 KiB clusters, as on the X-E4 and X-T4. Without a declared card no SD host is built and the X-S10 3.11 REC screen reports a card error. The physical card, its identity and card-detect wiring are not read.",
+            "format": {
+              "filesystem": "fat32",
+              "label": "CAMERA",
+              "partition_start": 8192,
+              "sectors_per_cluster": 64
+            },
+            "high_speed": true,
+            "rca": 1,
+            "sectors": 16777216
+          },
+          "host_base": 4294721536
+        }
+      ],
       "kernel_unit": "kernel",
       "loader_handoff": {
         "address": 10485760,
@@ -118,12 +135,463 @@
           }
         ]
       },
+      "byte_i2c_inputs": {
+        "1": {
+          "basis": "X-S10 3.11 battery fuel gauge on byte I2C bus 1 (0xfff3e000, interrupt 66): the firmware's I2C device table entry 10 names seven-bit address 0x36 on bus 1, and its battery code reads the charge word from register 4. Other peers that table places on bus 1 are not modeled.",
+          "register_chip": {
+            "address": 54,
+            "registers": [
+              [
+                4,
+                71
+              ],
+              [
+                5,
+                51
+              ],
+              [
+                10,
+                0
+              ],
+              [
+                11,
+                0
+              ],
+              [
+                12,
+                0
+              ],
+              [
+                13,
+                0
+              ],
+              [
+                14,
+                0
+              ],
+              [
+                15,
+                0
+              ],
+              [
+                24,
+                0
+              ],
+              [
+                25,
+                0
+              ],
+              [
+                26,
+                0
+              ],
+              [
+                27,
+                0
+              ],
+              [
+                62,
+                0
+              ],
+              [
+                63,
+                0
+              ],
+              [
+                64,
+                0
+              ],
+              [
+                65,
+                0
+              ],
+              [
+                66,
+                0
+              ],
+              [
+                67,
+                0
+              ],
+              [
+                68,
+                0
+              ],
+              [
+                69,
+                0
+              ],
+              [
+                70,
+                0
+              ],
+              [
+                71,
+                0
+              ],
+              [
+                72,
+                0
+              ],
+              [
+                73,
+                0
+              ],
+              [
+                74,
+                0
+              ],
+              [
+                75,
+                0
+              ],
+              [
+                76,
+                0
+              ],
+              [
+                77,
+                0
+              ],
+              [
+                78,
+                0
+              ],
+              [
+                79,
+                0
+              ],
+              [
+                80,
+                0
+              ],
+              [
+                81,
+                0
+              ],
+              [
+                82,
+                0
+              ],
+              [
+                83,
+                0
+              ],
+              [
+                84,
+                0
+              ],
+              [
+                85,
+                0
+              ],
+              [
+                86,
+                0
+              ],
+              [
+                87,
+                0
+              ],
+              [
+                88,
+                0
+              ],
+              [
+                89,
+                0
+              ],
+              [
+                90,
+                0
+              ],
+              [
+                91,
+                0
+              ],
+              [
+                92,
+                0
+              ],
+              [
+                93,
+                0
+              ],
+              [
+                94,
+                0
+              ],
+              [
+                95,
+                0
+              ],
+              [
+                96,
+                0
+              ],
+              [
+                97,
+                0
+              ],
+              [
+                98,
+                0
+              ],
+              [
+                99,
+                0
+              ],
+              [
+                100,
+                0
+              ],
+              [
+                101,
+                0
+              ],
+              [
+                102,
+                0
+              ],
+              [
+                103,
+                0
+              ],
+              [
+                104,
+                0
+              ],
+              [
+                105,
+                0
+              ],
+              [
+                106,
+                0
+              ],
+              [
+                107,
+                0
+              ],
+              [
+                108,
+                0
+              ],
+              [
+                109,
+                0
+              ],
+              [
+                110,
+                0
+              ],
+              [
+                111,
+                0
+              ],
+              [
+                112,
+                0
+              ],
+              [
+                113,
+                0
+              ],
+              [
+                114,
+                0
+              ],
+              [
+                115,
+                0
+              ],
+              [
+                116,
+                0
+              ],
+              [
+                117,
+                0
+              ],
+              [
+                118,
+                0
+              ],
+              [
+                119,
+                0
+              ],
+              [
+                120,
+                0
+              ],
+              [
+                121,
+                0
+              ],
+              [
+                122,
+                0
+              ],
+              [
+                123,
+                0
+              ],
+              [
+                124,
+                0
+              ],
+              [
+                125,
+                0
+              ],
+              [
+                126,
+                0
+              ],
+              [
+                127,
+                0
+              ],
+              [
+                128,
+                0
+              ],
+              [
+                129,
+                0
+              ],
+              [
+                130,
+                0
+              ],
+              [
+                131,
+                0
+              ],
+              [
+                132,
+                0
+              ],
+              [
+                133,
+                0
+              ],
+              [
+                134,
+                0
+              ],
+              [
+                135,
+                0
+              ],
+              [
+                136,
+                0
+              ],
+              [
+                137,
+                0
+              ],
+              [
+                138,
+                0
+              ],
+              [
+                139,
+                0
+              ],
+              [
+                140,
+                0
+              ],
+              [
+                141,
+                0
+              ],
+              [
+                142,
+                0
+              ],
+              [
+                143,
+                0
+              ],
+              [
+                144,
+                0
+              ],
+              [
+                145,
+                0
+              ],
+              [
+                146,
+                0
+              ],
+              [
+                147,
+                0
+              ],
+              [
+                148,
+                0
+              ],
+              [
+                149,
+                0
+              ],
+              [
+                150,
+                0
+              ],
+              [
+                151,
+                0
+              ],
+              [
+                152,
+                0
+              ],
+              [
+                153,
+                0
+              ],
+              [
+                154,
+                0
+              ],
+              [
+                155,
+                0
+              ],
+              [
+                156,
+                0
+              ],
+              [
+                157,
+                0
+              ],
+              [
+                158,
+                0
+              ],
+              [
+                159,
+                0
+              ]
+            ],
+            "basis": "Register 4 and 5 hold the charge word 0x4733 that a real X-S10 on firmware 3.11 had read from its fuel gauge (RAM 0x01821b1e, read 2026-12-08 in service mode with a read-only service capture; the camera showed 73 percent). The other registers are the ones the firmware writes at start-up and during charge tracking (0x0a, 0x0c, 0x0e, 0x18, 0x1a, 0x3e and the 0x40-0x9f table), declared zero; their real values, and register 0x0e as read back, were not measured."
+          }
+        }
+      },
       "spi_inputs": {
         "1": {
           "basis": "Declared catalog input.",
           "level": "low",
           "power_checksum_registers": {
-            "basis": "Four-byte checksum transport; synthetic status inputs and unset RTC. Registers 2 and 14 read 0x0000 and 0x0011, physical service-mode samples stable over five seconds (register 14 with the headphone field clear); writes to them refuse. Stored words initially read zero. Clock loads preserve retained validity. Control reads retain the load strobe through the declared set window, refuse the unresolved interval, then clear it. After fresh writes to every retained word, the declared validity update latches without a clock reload or persistence effect. Independent control operations and alarm enables refuse.",
+            "basis": "Four-byte checksum transport; synthetic status inputs and a staged RTC that starts unset. Registers 2 and 14 read 0x0000 and 0x0011, physical service-mode samples stable over five seconds (register 14 with the headphone field clear); writes to register 2 refuse. One physical X-S10 3.11 SD startup with USB attached (2026-12-01), read passively at the stock callers without added transactions, supplied these values: register 25 read 0x0018 at the initializer and the status waiter, registers 37 and 38 read zero, and the status poller read register 3 as 0x01be and register 4 as 0x02c6. Each value was seen in that one startup and is declared as a constant input for the whole run; how they change over time is not modeled. Register 25 keeps its USB-attached value while the virtual USB cable input is low: the firmware tests its bits 0x30 for USB power status, as on the X-E4, and bit 0x08 is unexplained. The same startup read 0xffff from staging registers 29 and 30 at the initializer, declared as their initial value with staging readback, and the stock writes the retained control value again while the clock already holds it latched, which the clock accepts without a reload. Stored words initially read zero. Clock loads preserve retained validity. Control reads retain the load strobe through the declared set window, refuse the unresolved interval, then clear it. After fresh writes to every retained word, the declared validity update latches without a clock reload or persistence effect. Independent control operations and alarm enables refuse.",
             "chip_select": {
               "active_high": true,
               "pin": 5,
@@ -139,7 +607,12 @@
               "0": 0,
               "14": 17,
               "16": 0,
-              "2": 0
+              "2": 0,
+              "25": 24,
+              "3": 446,
+              "37": 0,
+              "38": 0,
+              "4": 710
             },
             "retained_registers": [
               42,
@@ -157,13 +630,25 @@
               "retained_valid_mask": 1,
               "stage_high": 30,
               "stage_low": 29,
+              "initial_staged_word": 65535,
               "strobe": {
                 "clear_from_ticks": 5940000,
                 "mask": 512,
                 "set_through_ticks": 9720
               },
               "ticks_per_second": 54000000,
-              "valid_mask": 2
+              "valid_mask": 2,
+              "stage_readback": true,
+              "idempotent_retained_commit": true
+            },
+            "rules": {
+              "basis": "In the same startup the stock writes back register 14's value after reading it, and writes register 18 = 0x0097 before power-off (the X-E4 body keeps the same loader write as a retained word). Register 18 is plain storage here: no read of it before that write was observed, so such a read refuses. Neither write changes another register or supplies a power effect.",
+              "echo_input_writes": [
+                14
+              ],
+              "stored_registers": [
+                18
+              ]
             }
           }
         },
@@ -184,6 +669,50 @@
           "level": "low"
         }
       },
+      "usb_cable": {
+        "basis": "The X-S10 VBUS pin is not known. Bank 15 pin 15 is a declared virtual cable input following the X-E4 and X-T3 Discovery profiles. The firmware's cable-present strap is the shared usb-condition word at 0xfff4a300 (bit 0), which a physical X-S10 service-mode entry with USB attached confirmed. The initial GPIO level is low and the USB controller starts disconnected; a later virtual host may negotiate high speed.",
+        "vbus_bank": 15,
+        "vbus_pin": 15,
+        "speed": "high"
+      },
+      "usb_phy_input": {
+        "basis": "Virtual zeroed USB PHY parallel input and register bytes following the X-E4 and X-T3 Discovery profiles; X-S10 PHY inputs are not measured.",
+        "parallel": 0,
+        "registers": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
       "temperature_input": {
         "basis": "Declared catalog input.",
         "millicelsius": 25000
@@ -197,25 +726,25 @@
           "kind": "adc",
           "block_id": "adc",
           "samples": [
-            2048,
-            0,
-            0,
-            4095,
-            0,
-            0,
-            0,
-            0,
-            2048,
-            0,
-            2048,
-            0
+            2752,
+            3604,
+            282,
+            25,
+            4085,
+            4083,
+            306,
+            4092,
+            18,
+            4084,
+            2666,
+            2475
           ]
         },
         {
           "kind": "gpio",
           "block_id": "gpio",
           "levels": [
-            3,
+            8195,
             0,
             0,
             0,
@@ -223,7 +752,7 @@
             0,
             0,
             0,
-            0,
+            96,
             0,
             0,
             0,
@@ -445,8 +974,8 @@
     ],
     "thermal_connection_ids": [
       "thermal-0",
-      "thermal-8",
-      "thermal-10"
+      "thermal-10",
+      "thermal-11"
     ]
   },
   "storage_slots": [
@@ -487,22 +1016,112 @@
       ]
     },
     {
-      "id": "thermal-8",
-      "kind": "control",
-      "signals": [
-        {
-          "kind": "adc",
-          "channel": 8
-        }
-      ]
-    },
-    {
       "id": "thermal-10",
       "kind": "control",
       "signals": [
         {
           "kind": "adc",
           "channel": 10
+        }
+      ]
+    },
+    {
+      "id": "thermal-11",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 11
+        }
+      ]
+    },
+    {
+      "id": "controls-gpio-0-0",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 0,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "controls-gpio-0-1",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 1,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "controls-gpio-0-13",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 13,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "controls-gpio-8-5",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 8,
+          "pin": 5,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "controls-gpio-8-6",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 8,
+          "pin": 6,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "controls-adc-5",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 5
+        }
+      ]
+    },
+    {
+      "id": "controls-adc-6",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 6
+        }
+      ]
+    },
+    {
+      "id": "controls-adc-9",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 9
         }
       ]
     }

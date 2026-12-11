@@ -828,6 +828,20 @@
           "band_high": 2342,
           "sample": 2227,
           "basis": "Band 2112..2342 is [cfg3929, cfg3927] of the X100VI 1.31 default configuration page (read in the emulator from configuration RAM 0x7508000 after cfg_initialize loads it from flash defaults); callback 0x14dcbb8 accepts it for scanner code 0x77 (UI 9, DISP/BACK) with no other key held. The sample is the band midpoint."
+        },
+        {
+          "control_id": "playback_button",
+          "band_low": 2639,
+          "band_high": 3110,
+          "sample": 2874,
+          "basis": "Band [cfg3931, cfg392f] of the X100VI 1.31 default configuration page (read in the emulator from configuration RAM 0x7508000 after cfg_initialize loads it from flash defaults), read through 0x15699e8 by callback 0x14dcc4c for scanner row 106; ADC slot 0x20dec68 + 2*channel. The sample is the band midpoint."
+        },
+        {
+          "control_id": "focus_stick",
+          "band_low": 0,
+          "band_high": 789,
+          "sample": 394,
+          "basis": "Band [cfg391d, cfg391b] of the X100VI 1.31 default configuration page (read in the emulator from configuration RAM 0x7508000 after cfg_initialize loads it from flash defaults), read through 0x15699e8 by the ADC 11 scanner callback for scanner row 103; ADC slot 0x20dec68 + 2*channel. The sample is the band midpoint."
         }
       ]
     },
@@ -866,6 +880,64 @@
           "band_high": 3765,
           "sample": 3409,
           "basis": "Band 3053..3765 is [cfg38a5, cfg38a3] of the X100VI 1.31 default configuration page (read in the emulator from configuration RAM 0x7508000 after cfg_initialize loads it from flash defaults); the ADC14 scanner row accepts it for scanner code 0x67 (UI 0x40) with no other key held. The sample is the band midpoint."
+        }
+      ]
+    },
+    {
+      "wire": {
+        "kind": "adc",
+        "channel": 2
+      },
+      "levels": 4096,
+      "basis": "X100VI 1.31 scanner callbacks read ADC slot 0x20dec68 + 2*2.",
+      "rungs": [
+        {
+          "control_id": "quick_menu_button",
+          "band_low": 2112,
+          "band_high": 2489,
+          "sample": 2300,
+          "basis": "Band [cfg38b9, cfg38b7] of the X100VI 1.31 default configuration page (read in the emulator from configuration RAM 0x7508000 after cfg_initialize loads it from flash defaults), read through 0x15699e8 by callback 0x14dcd74 for scanner row 104; ADC slot 0x20dec68 + 2*channel. The sample is the band midpoint."
+        }
+      ]
+    },
+    {
+      "wire": {
+        "kind": "adc",
+        "channel": 4
+      },
+      "levels": 4096,
+      "basis": "X100VI 1.31 scanner callbacks read ADC slot 0x20dec68 + 2*4.",
+      "rungs": [
+        {
+          "control_id": "af_ae_lock_button",
+          "band_low": 2639,
+          "band_high": 3110,
+          "sample": 2874,
+          "basis": "Band [cfg38e5, cfg38e3] of the X100VI 1.31 default configuration page (read in the emulator from configuration RAM 0x7508000 after cfg_initialize loads it from flash defaults), read through 0x15699e8 by callback 0x14dcb24 for scanner row 108; ADC slot 0x20dec68 + 2*channel. The sample is the band midpoint."
+        },
+        {
+          "control_id": "drive_delete_button",
+          "band_low": 2112,
+          "band_high": 2342,
+          "sample": 2227,
+          "basis": "Band [cfg38dd, cfg38db] of the X100VI 1.31 default configuration page (read in the emulator from configuration RAM 0x7508000 after cfg_initialize loads it from flash defaults), read through 0x15699e8 by callback 0x14dca90 for scanner row 109; ADC slot 0x20dec68 + 2*channel. The sample is the band midpoint."
+        }
+      ]
+    },
+    {
+      "wire": {
+        "kind": "adc",
+        "channel": 9
+      },
+      "levels": 4096,
+      "basis": "X100VI 1.31 scanner callbacks read ADC slot 0x20dec68 + 2*9.",
+      "rungs": [
+        {
+          "control_id": "viewfinder_selector",
+          "band_low": 2639,
+          "band_high": 3110,
+          "sample": 2874,
+          "basis": "Band [cfg390d, cfg390b] of the X100VI 1.31 default configuration page (read in the emulator from configuration RAM 0x7508000 after cfg_initialize loads it from flash defaults), read through 0x15699e8 by callback 0x14dc98c for scanner row 113; ADC slot 0x20dec68 + 2*channel. The sample is the band midpoint."
         }
       ]
     }

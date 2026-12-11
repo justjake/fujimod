@@ -70,6 +70,66 @@ pub(crate) fn place(
     Ok(Value::Array(placed))
 }
 
+/// Place a complete stock profile in a freshly prepared update and its loader handoff.
+pub(crate) fn place_catalog_profile(
+    resolved: &ResolvedConfiguration,
+    nor: &mut Vec<u8>,
+    handoff: &mut [u8],
+    header_offset: u64,
+    requested: &BTreeMap<String, String>,
+) -> Result<Value, String> {
+    let layout = resolved
+        .reference
+        .settings
+        .as_ref()
+        .ok_or("selected firmware has no settings layout")?;
+    let profile = layout
+        .profile
+        .as_ref()
+        .ok_or("firmware has no user profile")?;
+    for name in requested.keys() {
+        let setting = layout
+            .settings
+            .get(name)
+            .ok_or_else(|| format!("unknown camera setting {name}"))?;
+        if setting.store != "header" && !profile.records.contains_key(&setting.store) {
+            return Err(format!("camera setting {name} is not in the user profile"));
+        }
+    }
+    let mut built = fujimod_settings::build(layout, nor, requested, None)?
+        .profile
+        .ok_or("the settings layout built no user profile")?;
+    let offset =
+        usize::try_from(header_offset).map_err(|_| "profile header offset is too large")?;
+    let end = offset
+        .checked_add(built.header.len())
+        .ok_or("profile header extent overflow")?;
+    handoff
+        .get_mut(offset..end)
+        .ok_or("profile header is outside the loader handoff")?
+        .copy_from_slice(&built.header);
+    built.records.sort_by_key(|record| record.block);
+    let mut placed = Vec::new();
+    for record in built.records {
+        let address = u64::from(record.block) * NOR_UNIT;
+        let end = address
+            .checked_add(record.bytes.len() as u64)
+            .filter(|end| *end <= crate::firmware_file::MAX_BYTES)
+            .ok_or("profile journal exceeds the supported flash image size")?;
+        let address =
+            usize::try_from(address).map_err(|_| "profile journal offset is too large")?;
+        if address < nor.len() {
+            return Err(
+                "profile journal overlaps the installed update or an earlier journal".into(),
+            );
+        }
+        nor.resize(end as usize, 0xff);
+        nor[address..].copy_from_slice(&record.bytes);
+        placed.push(json!({"built_at": address}));
+    }
+    Ok(Value::Array(placed))
+}
+
 /// Where one record's sealed copies lie: back to back from the start of its block.
 struct Journal {
     block: u32,

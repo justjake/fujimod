@@ -1164,31 +1164,33 @@ fn lens_wire(
         .find(|part| &part.id == lens_id)
         .ok_or_else(|| format!("no lens part {lens_id}"))?;
     let fujimod_catalog::reference::PartModel::Peripheral {
-        interface:
-            fujimod_catalog::assembly::PeripheralPart::XMountLens {
-                preset,
-                sense_unpowered,
-                startup_us,
-                busy_us,
-                operation_us,
-            },
+        interface: fujimod_catalog::assembly::PeripheralPart::XMountLens { lens },
     } = &lens.model
     else {
         return Err(format!("part {lens_id} is not an X-mount lens"));
     };
-    wire.insert("lens".into(), toml::Value::String(preset.clone()));
+    let preset = lens_id.strip_suffix("-lens").unwrap_or(lens_id);
+    wire.insert("lens".into(), toml::Value::String(preset.into()));
+    let mut description =
+        toml::Value::try_from(lens).map_err(|error| format!("part {lens_id}: {error}"))?;
+    if let toml::Value::Table(table) = &mut description {
+        table.insert("schema".into(), integer(1));
+        table.insert("id".into(), toml::Value::String(lens_id.clone()));
+    }
+    wire.insert("description".into(), description);
     wire.insert(
         "sense_unpowered".into(),
         toml::Value::Array(
-            sense_unpowered
+            lens.electrical
+                .sense_unpowered
                 .iter()
                 .map(|level| toml::Value::Boolean(*level))
                 .collect(),
         ),
     );
-    wire.insert("startup_us".into(), integer(*startup_us));
-    wire.insert("busy_us".into(), integer(*busy_us));
-    wire.insert("operation_us".into(), integer(*operation_us));
+    wire.insert("startup_us".into(), integer(lens.timing.startup_us));
+    wire.insert("busy_us".into(), integer(lens.timing.busy_us));
+    wire.insert("operation_us".into(), integer(lens.timing.operation_us));
     Ok(Some(wire))
 }
 
@@ -1266,8 +1268,19 @@ fn serial_endpoints(
             row.insert("kind".into(), toml::Value::String(kind.into()));
         };
         match interface {
-            PeripheralPart::PowerController { .. } => {
+            PeripheralPart::PowerController { wake_alarm, .. } => {
                 kind(&mut row, "power-controller");
+                if let Some(alarm) = wake_alarm {
+                    let mut table = toml::Table::new();
+                    table.insert("low".into(), integer(i64::from(alarm.seconds_low)));
+                    table.insert("high".into(), integer(i64::from(alarm.seconds_high)));
+                    table.insert("enable".into(), integer(i64::from(alarm.enable)));
+                    table.insert(
+                        "enable_value".into(),
+                        integer(i64::from(alarm.enable_value)),
+                    );
+                    row.insert("wake_alarm".into(), toml::Value::Table(table));
+                }
                 let Some(Input::Clock {
                     seconds,
                     valid,
@@ -1362,8 +1375,16 @@ fn serial_endpoints(
                     array(block.iter().map(|v| i64::from(*v)).collect()),
                 );
             }
-            PeripheralPart::Lsm6dsConfigurationRegisters => {
-                kind(&mut row, "lsm6ds-configuration-registers");
+            PeripheralPart::Lsm6dsConfigurationRegisters
+            | PeripheralPart::Icm42688ConfigurationRegisters => {
+                kind(
+                    &mut row,
+                    if matches!(interface, PeripheralPart::Lsm6dsConfigurationRegisters) {
+                        "lsm6ds-configuration-registers"
+                    } else {
+                        "icm42688-configuration-registers"
+                    },
+                );
                 let Some(Input::Motion {
                     temperature,
                     angular_rate,
@@ -1597,6 +1618,7 @@ fn block_window(
         BlockDevice::Xp5Gpio {
             port: None,
             pad_model,
+            power_latch,
             ..
         } => {
             use fujimod_catalog_configuration::application::ApplicationBlockInput;
@@ -1610,6 +1632,15 @@ fn block_window(
             };
             if let Some(fujimod_catalog::soc::GpioPadModel::DataLatch) = pad_model {
                 options.insert("pad_model".into(), toml::Value::String("data-latch".into()));
+            }
+            if let Some(latch) = power_latch {
+                options.insert(
+                    "power_latch".into(),
+                    table(vec![
+                        ("port", integer(u64::from(latch.port))),
+                        ("pin", integer(u64::from(latch.pin))),
+                    ]),
+                );
             }
             // A pin's interrupt is wired when the body connects something to that pin; the
             // companion core (core4) takes its pins on its own controller.
@@ -1910,7 +1941,11 @@ fn block_window(
             options.insert("completion_us".into(), integer(1000));
             "imaging-resize"
         }
-        BlockDevice::ImagingPaf { .. } => "imaging-paf",
+        BlockDevice::ImagingPaf { .. } => {
+            // A PAF run completes with interrupt 195 after this time (imaging_paf notes).
+            options.insert("completion_us".into(), integer(1000));
+            "imaging-paf"
+        }
         BlockDevice::ImagingPreview {
             focus_statistics, ..
         } => {
@@ -1953,8 +1988,11 @@ fn block_window(
             "imaging-resz"
         }
         BlockDevice::InputCapture {
-            transmit_requests, ..
+            channels,
+            transmit_requests,
+            ..
         } => {
+            options.insert("channels".into(), integer(u64::from(*channels)));
             if !transmit_requests.is_empty() {
                 options.insert(
                     "dma_transmit".into(),
@@ -2302,7 +2340,14 @@ fn block_window(
             "sdhci"
         }
         BlockDevice::Decompressor { .. } => "lz",
-        BlockDevice::Movdc { .. } => "movdc",
+        BlockDevice::Movdc { .. } => {
+            if body_hardware(selection)
+                .is_some_and(|hardware| hardware.frame_end_stop_blocks.contains(&block.id))
+            {
+                options.insert("stop_at_frame_end".into(), toml::Value::Boolean(true));
+            }
+            "movdc"
+        }
         BlockDevice::SensorCommand { .. } => {
             options.insert("command_latency_us".into(), integer(1));
             // The sensor chip's facts are the body's one image-sensor part.
@@ -2316,13 +2361,15 @@ fn block_window(
                                 read_gate,
                                 standby_gate,
                                 fast_readout,
+                                generator_timing,
                                 ..
                             },
-                    } => Some((read_gate, standby_gate, fast_readout)),
+                    } => Some((read_gate, standby_gate, fast_readout, generator_timing)),
                     _ => None,
                 })
                 .collect();
-            let [(read_gate, standby_gate, fast_readout)] = sensors.as_slice() else {
+            let [(read_gate, standby_gate, fast_readout, generator_timing)] = sensors.as_slice()
+            else {
                 return Err(format!(
                     "block {}: body {} installs {} image-sensor parts; the sensor command \
                      interface needs exactly one",
@@ -2345,6 +2392,17 @@ fn block_window(
                     integer(u64::from(readout.readout)),
                 );
                 options.insert("frame_timing_line_ns".into(), integer(readout.line_ns));
+            }
+            if let Some(timing) = generator_timing {
+                options.insert(
+                    "generator_timing_readout".into(),
+                    integer(u64::from(timing.readout)),
+                );
+                options.insert(
+                    "generator_timing_shutter".into(),
+                    integer(u64::from(timing.shutter_register)),
+                );
+                options.insert("generator_timing_clock_hz".into(), integer(timing.clock_hz));
             }
             "imaging-sensor"
         }
@@ -2630,12 +2688,14 @@ impl fujimod_emulator_devices::parts::pins::Pins for DialPads {
 /// Session node names of the command dials' encoders.
 pub const REAR_DIAL_NODE: &str = "rear-dial";
 pub const FRONT_DIAL_NODE: &str = "front-dial";
+pub const FN_DIAL_NODE: &str = "fn-dial";
 
-/// The encoders of a body's quadrature command dials.
+/// The encoders of a body's quadrature command and Fn dials.
 #[derive(Default)]
 pub struct Dials {
     pub rear: Option<fujimod_emulator_parts_controls::encoder::Options>,
     pub front: Option<fujimod_emulator_parts_controls::encoder::Options>,
+    pub function: Option<fujimod_emulator_parts_controls::encoder::Options>,
 }
 
 pub fn assemble_devices(
@@ -2678,14 +2738,18 @@ fn assemble_devices_with_domains(
     let mut encoders = Vec::new();
     let mut gpio_sources = Vec::new();
     let mut adc_sources = Vec::new();
-    for (name, options) in [(REAR_DIAL_NODE, dials.rear), (FRONT_DIAL_NODE, dials.front)] {
+    for (name, options) in [
+        (REAR_DIAL_NODE, dials.rear),
+        (FRONT_DIAL_NODE, dials.front),
+        (FN_DIAL_NODE, dials.function),
+    ] {
         let Some(options) = options else { continue };
         let (outputs, sources) = match &options.outputs {
             Outputs::Gpio => (
                 OutputWiring::Gpio(Box::new(DialPads(resources.pins.clone()))),
                 &mut gpio_sources,
             ),
-            Outputs::Adc { .. } => (
+            Outputs::Adc { .. } | Outputs::Wheel { .. } => (
                 OutputWiring::Adc(
                     resources
                         .adc_samples
@@ -2821,6 +2885,14 @@ pub struct OpenOptions {
     pub aprofile: Vec<(usize, aprofile::Config)>,
     pub images: Vec<MemoryImage>,
     pub scene: Option<Value>,
+    /// Lay out scheduler windows and device domains as a board on this engine
+    /// would, instead of `engine`, and keep the A53 cores off Dynarmic A64 (the
+    /// M4 still follows `companion_backend`). A board that hands its state to
+    /// another engine or CPU backend needs the receiving board's device graph.
+    pub windows_as: Option<RunEngine>,
+    /// Open the board as a later epoch of a power-cycled timeline: virtual time
+    /// starts at the first value, instruction counters continue from the second.
+    pub epoch: Option<(u64, Vec<u64>)>,
 }
 
 fn validate_images(graph: &factory::Graph, images: &[MemoryImage]) -> Result<(), String> {
@@ -2866,6 +2938,59 @@ pub fn companion_backend(configured: Option<RunCpuBackend>) -> RunCpuBackend {
     })
 }
 
+/// Whether a board on `engine` runs its A53 cores on Dynarmic A64 when its
+/// scheduler windows allow: by default on a Linux host that builds it
+/// (`factory::dynarmic_a64_available`), or as
+/// `FUJIMOD_XP5_DYNARMIC_A64` (1 or 0) says. Dynarmic A64 runs guest EL0 and
+/// EL1 only, as the Hypervisor engine does.
+pub fn dynarmic_a64_selected(engine: RunEngine) -> bool {
+    match std::env::var("FUJIMOD_XP5_DYNARMIC_A64").as_deref() {
+        Ok("1") => true,
+        Ok("0") => false,
+        _ => {
+            cfg!(target_os = "linux")
+                && engine != RunEngine::Hypervisor
+                && factory::dynarmic_a64_available()
+        }
+    }
+}
+
+/// Whether an XP5 board runs in fixed scheduler windows: in strict interactive
+/// runs, as `FUJIMOD_XP5_PARALLEL_WINDOWS` (1 or 0) says, otherwise when its
+/// A53 cores run on the Hypervisor engine (`hvf`) or Dynarmic A64 (`a64`) and
+/// its processors support windows on this host (`supported`).
+pub fn fixed_windows(
+    hvf: bool,
+    a64: bool,
+    mode: Mode,
+    policy: fujimod_emulator_cpu::ExecutionPolicy,
+    supported: bool,
+) -> bool {
+    mode == Mode::Strict
+        && policy == fujimod_emulator_cpu::ExecutionPolicy::Interactive
+        && match std::env::var("FUJIMOD_XP5_PARALLEL_WINDOWS").as_deref() {
+            Ok("1") => true,
+            Ok("0") => false,
+            _ => (hvf || a64) && supported,
+        }
+}
+
+/// Whether an XP5 board on `engine` opened with this mode and policy runs its
+/// A53 cores at guest EL0 and EL1 only: on the Hypervisor engine, or on
+/// Dynarmic A64, which `open` selects only together with fixed windows.
+/// `supported` is whether its processors support windows on this host
+/// (`factory::Graph::supports_parallel_windows`). A start that enters above
+/// EL1 runs those stages on Unicorn first and hands the cores over.
+pub fn a53_el1_only(
+    engine: RunEngine,
+    mode: Mode,
+    policy: fujimod_emulator_cpu::ExecutionPolicy,
+    supported: bool,
+) -> bool {
+    engine == RunEngine::Hypervisor
+        || (dynarmic_a64_selected(engine) && fixed_windows(false, true, mode, policy, supported))
+}
+
 /// Open a caller-described XP5 board using FujiMod's standard bus, CPU factory
 /// and session, with the inputs that drive its keys and GPIO pins. Firmware
 /// selection and byte identity policy belong to caller.
@@ -2875,20 +3000,23 @@ pub fn open(
     let policy = options.execution_policy;
     let mut factory_options = factory::Options::new(options.engine);
     let hvf = options.engine == RunEngine::Hypervisor;
-    let a64_setting = std::env::var("FUJIMOD_XP5_DYNARMIC_A64");
-    let a64 = match a64_setting.as_deref() {
-        Ok("1") => true,
-        Ok("0") => false,
-        _ => cfg!(target_os = "linux") && !hvf && factory::dynarmic_a64_available(),
-    };
-    let window_setting = std::env::var("FUJIMOD_XP5_PARALLEL_WINDOWS");
-    let parallel_windows = options.mode == Mode::Strict
-        && policy == fujimod_emulator_cpu::ExecutionPolicy::Interactive
-        && match window_setting.as_deref() {
-            Ok("1") => true,
-            Ok("0") => false,
-            _ => (hvf || a64) && options.processors.supports_parallel_windows(),
-        };
+    // A handover source keeps its A53 cores off Dynarmic A64; its M4 still
+    // follows `companion_backend`.
+    let a64 = options.windows_as.is_none() && dynarmic_a64_selected(options.engine);
+    let supported = options.processors.supports_parallel_windows();
+    let windows_for =
+        |hvf: bool, a64: bool| fixed_windows(hvf, a64, options.mode, policy, supported);
+    // A handover source runs its stages in order, whatever
+    // `FUJIMOD_XP5_PARALLEL_WINDOWS` says: only the board it hands to has windows.
+    let parallel_windows = options.windows_as.is_none() && windows_for(hvf, a64);
+    // Device domains follow the board this one hands its state to: a windowed
+    // board has none, so a handover source runs without them too.
+    let device_domains = !options.windows_as.map_or(parallel_windows, |engine| {
+        windows_for(
+            engine == RunEngine::Hypervisor,
+            dynarmic_a64_selected(engine),
+        )
+    });
     if parallel_windows {
         let ticks_per_second = options
             .aprofile
@@ -2915,6 +3043,9 @@ pub fn open(
             );
         }
     }
+    if let Some((tick, counts)) = options.epoch {
+        factory_options = factory_options.with_epoch(tick, counts);
+    }
     validate_images(&options.processors, &options.images)?;
     options.processors.validate()?;
     let assembly = assemble_devices_with_domains(
@@ -2922,7 +3053,7 @@ pub fn open(
         options.dials,
         options.resources,
         options.mode,
-        !parallel_windows,
+        device_domains,
     )?;
     let DeviceAssembly {
         contacts,
@@ -2950,7 +3081,8 @@ pub fn open(
     };
     let mut board = options.processors.build_with_domain(
         factory_options.with_mprofile_domain_worker(
-            !parallel_windows
+            device_domains
+                && !parallel_windows
                 && options.mode == Mode::Strict
                 && policy == fujimod_emulator_cpu::ExecutionPolicy::Interactive,
         ),
@@ -2975,6 +3107,7 @@ pub fn open(
         board,
         controls: None,
         contact_driver: None,
+        initial_positions: Default::default(),
         resources: Default::default(),
         nodes,
         contacts,
@@ -2988,6 +3121,7 @@ pub fn open(
 #[cfg(test)]
 mod domain_selection_tests {
     use super::{assign_window_domains, device_windows};
+    use fujimod_catalog_configuration::RunEngine;
     use fujimod_catalog_resolution::ResolvedConfiguration;
     use fujimod_emulator::board::bus::{Bus, Mode};
     use fujimod_emulator_devices::graph::{DeviceGraph, DeviceWindow};
@@ -3018,6 +3152,7 @@ mod domain_selection_tests {
             storage: None,
             displays: Default::default(),
             pwm: Default::default(),
+            power: None,
         }
     }
 
@@ -3029,6 +3164,44 @@ mod domain_selection_tests {
         crate::board::register_all(&mut graph, windows, &mut resources, &mut unknown).unwrap();
         assign_window_domains(&mut graph, windows).unwrap();
         graph
+    }
+
+    #[test]
+    fn a53_cores_run_el1_only_on_hypervisor_or_dynarmic_a64_in_windows() {
+        use fujimod_emulator_cpu::ExecutionPolicy::{Exact, Interactive};
+        // The Hypervisor engine always runs EL0 and EL1 only.
+        for supported in [false, true] {
+            assert!(super::a53_el1_only(
+                RunEngine::Hypervisor,
+                Mode::Strict,
+                Exact,
+                supported
+            ));
+        }
+        // Unicorn leaves the A53 cores to Dynarmic A64 only in strict
+        // interactive windows, which need processors that support them.
+        assert!(!super::a53_el1_only(
+            RunEngine::Unicorn,
+            Mode::Strict,
+            Exact,
+            true
+        ));
+        assert!(!super::a53_el1_only(
+            RunEngine::Unicorn,
+            Mode::Discovery,
+            Interactive,
+            true
+        ));
+        assert!(!super::a53_el1_only(
+            RunEngine::Unicorn,
+            Mode::Strict,
+            Interactive,
+            false
+        ));
+        assert_eq!(
+            super::a53_el1_only(RunEngine::Unicorn, Mode::Strict, Interactive, true),
+            super::dynarmic_a64_selected(RunEngine::Unicorn)
+        );
     }
 
     #[test]
@@ -3364,7 +3537,9 @@ mod image_sensor_tests {
         for firmware in ["xt5-431", "xh2-530", "xe5-112", "x100vi-131"] {
             let options = sensor(&ResolvedConfiguration::bundled(firmware).unwrap()).unwrap();
             assert_eq!(options.get("read_gate"), Some(&gate(0x59, 4)), "{firmware}");
-            assert_eq!(options.get("standby_gate"), Some(&gate(0, 1)), "{firmware}");
+            // The X-H2's part has no standby gate (x-trans-5-hr-image-sensor-xh2).
+            let standby = (!firmware.starts_with("xh2")).then(|| gate(0, 1));
+            assert_eq!(options.get("standby_gate"), standby.as_ref(), "{firmware}");
             assert_eq!(
                 (
                     options["frame_timing_readout"].as_integer(),
@@ -3390,6 +3565,18 @@ mod image_sensor_tests {
         assert_eq!(options.get("read_gate"), Some(&gate(0x51, 8)));
         assert_eq!(options.get("standby_gate"), Some(&gate(0, 1)));
         assert!(!options.contains_key("frame_timing_readout"));
+        // The X-S20's X-Trans CMOS 4 drives fast AF (reg 0x01 = 17) from the timing generator.
+        let options = sensor(&ResolvedConfiguration::bundled("xs20-330").unwrap()).unwrap();
+        assert_eq!(options.get("read_gate"), Some(&gate(0x51, 8)));
+        assert_eq!(options.get("standby_gate"), Some(&gate(0, 1)));
+        assert_eq!(
+            (
+                options["generator_timing_readout"].as_integer(),
+                options["generator_timing_shutter"].as_integer(),
+                options["generator_timing_clock_hz"].as_integer(),
+            ),
+            (Some(17), Some(24), Some(72_000_000))
+        );
     }
 
     #[test]
@@ -3553,6 +3740,10 @@ mod gpio_feedback_tests {
     fn a_body_card_slot_wires_its_hosts_card_detect_pad() {
         assert_eq!(
             sd_detect(&resolved("xe5-112")).unwrap(),
+            serde_json::json!({"port": 11, "pin": 12, "active_high": false})
+        );
+        assert_eq!(
+            sd_detect(&resolved("xs20-330")).unwrap(),
             serde_json::json!({"port": 11, "pin": 12, "active_high": false})
         );
         // A body that declares no slot leaves the host without a detect pad.

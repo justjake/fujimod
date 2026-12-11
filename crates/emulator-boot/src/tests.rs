@@ -2,12 +2,18 @@ use super::*;
 use fujimod_catalog_configuration::Exr2RunScene;
 use fujimod_catalog_controls::{ElectricalInput, InputTarget};
 
+impl Prepared {
+    fn plan(&self) -> Plan {
+        Plan::parse(&serde_json::to_vec(&self.devices_value).unwrap()).unwrap()
+    }
+}
+
 /// The reference X70's NAND sections in the catalog.
-fn reference_camera() -> PathBuf {
-    PathBuf::from(concat!(
+fn reference_camera() -> CameraSections {
+    CameraSections::Directory(PathBuf::from(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../catalog/bodies/x70/cameras/reference"
-    ))
+    )))
 }
 
 #[test]
@@ -107,7 +113,6 @@ fn x70_movie_start_reaches_the_avc_codec_and_isp_diagnostics() {
 #[test]
 fn display_timing_does_not_publish_an_output_hold_wire() {
     let prepared = prepare("x70-110-rec", &[]).unwrap();
-    assert!(!prepared.plan.wires.contains_key("display_output_hold"));
     assert!(
         prepared.devices_value["wires"]
             .get("display_output_hold")
@@ -611,10 +616,13 @@ fn shipped_preparation_opens_the_same_board_as_selected_files() {
                 preferred_languages: vec![],
                 camera: Some(reference_camera()),
                 access_point: None,
+                lens: None,
                 capability_reply: None,
+                phone: None,
                 sd_card_transfer_ticks: None,
                 card_layout: None,
                 card_initialization_fault: None,
+                data_cache_checked: Vec::new(),
             },
             Mode::Strict,
         )
@@ -659,10 +667,13 @@ fn restart_payload_reconstructs_the_rom_board_after_wake() {
             preferred_languages: vec![],
             camera: Some(reference_camera()),
             access_point: None,
+            lens: None,
             capability_reply: None,
+            phone: None,
             sd_card_transfer_ticks: None,
             card_layout: None,
             card_initialization_fault: None,
+            data_cache_checked: Vec::new(),
         },
         Mode::Strict,
     )
@@ -958,8 +969,16 @@ fn iris_motor_uses_the_body_mechanical_stops_beyond_the_optical_table() {
     );
 }
 
-#[test]
-fn serial_spi1_refuses_a_shift_with_both_chip_selects_low() {
+/// Builds only a run's GPIO and SPI1 nodes, writes `gpio` (port, register
+/// value) pairs, programs SPI1's control and configuration words and shifts
+/// `word`, returning the SPI controller's refusal.
+fn spi1_shift(
+    spec: &Prepared,
+    gpio: &[(u64, u64)],
+    control: u64,
+    configuration: u64,
+    word: u64,
+) -> Option<String> {
     use fujimod_emulator_devices::{Cx, Host, Record};
     struct Clock(u64);
     impl Host for Clock {
@@ -981,42 +1000,51 @@ fn serial_spi1_refuses_a_shift_with_both_chip_selects_low() {
     }
     const GPIO: u64 = 0xfff89000;
     const SPI1: u64 = 0xfff84040;
+    let mut document = spec.devices_value.clone();
+    document["nodes"].as_array_mut().unwrap().retain(|n| {
+        ["irq0", "irq1", "clocks", "serial_gpio", "serial_spi1"]
+            .contains(&n["name"].as_str().unwrap())
+    });
+    fujimod_emulator_exr2_board::register_board_builder();
+    fujimod_emulator_models::register();
+    let mut built = Plan::parse(&serde_json::to_vec(&document).unwrap())
+        .unwrap()
+        .build(
+            fujimod_emulator_exr2_resources::Resources::default(),
+            0,
+            &mut RefuseAdapters,
+        )
+        .unwrap();
+    let (gpio_id, spi) = (built.node_ids["serial_gpio"], built.node_ids["serial_spi1"]);
+    let mut host = Clock(0);
+    let mut access = |id: usize, address: u64, value: u64| {
+        let mut cx = Cx::new(&mut host, 0, 0, id);
+        built.graph.nodes[id]
+            .device
+            .write(&mut cx, address, 4, value);
+        cx.take_refusal()
+    };
+    for &(port, value) in gpio {
+        assert_eq!(access(gpio_id, GPIO + port * 0x40, value), None);
+    }
+    assert_eq!(access(spi, SPI1, control), None);
+    assert_eq!(access(spi, SPI1 + 4, configuration), None);
+    access(spi, SPI1 + 0x1c, word)
+}
+
+#[test]
+fn serial_spi1_refuses_a_shift_with_both_chip_selects_low() {
     let spec = prepare("x70-110-rec", &[]).unwrap();
     // Drive the panel select (GPIO11/3) and the shared register-endpoint
     // select (GPIO12/3), then shift a word in one endpoint's transport.
     let shift = |panel_high: bool, configuration: u64, word: u64| {
-        let mut document = spec.devices_value.clone();
-        document["nodes"].as_array_mut().unwrap().retain(|n| {
-            ["irq0", "irq1", "clocks", "serial_gpio", "serial_spi1"]
-                .contains(&n["name"].as_str().unwrap())
-        });
-        fujimod_emulator_exr2_board::register_board_builder();
-        fujimod_emulator_models::register();
-        let mut built = Plan::parse(&serde_json::to_vec(&document).unwrap())
-            .unwrap()
-            .build(
-                fujimod_emulator_exr2_resources::Resources::default(),
-                0,
-                &mut RefuseAdapters,
-            )
-            .unwrap();
-        let (gpio, spi) = (built.node_ids["serial_gpio"], built.node_ids["serial_spi1"]);
-        let mut host = Clock(0);
-        let mut access = |id: usize, address: u64, value: u64| {
-            let mut cx = Cx::new(&mut host, 0, 0, id);
-            built.graph.nodes[id]
-                .device
-                .write(&mut cx, address, 4, value);
-            cx.take_refusal()
-        };
-        assert_eq!(
-            access(gpio, GPIO + 11 * 0x40, 1 << 19 | u64::from(panel_high) << 3),
-            None
-        );
-        assert_eq!(access(gpio, GPIO + 12 * 0x40, 1 << 19), None);
-        assert_eq!(access(spi, SPI1, 0xe0), None);
-        assert_eq!(access(spi, SPI1 + 4, configuration), None);
-        access(spi, SPI1 + 0x1c, word)
+        spi1_shift(
+            &spec,
+            &[(11, 1 << 19 | u64::from(panel_high) << 3), (12, 1 << 19)],
+            0xe0,
+            configuration,
+            word,
+        )
     };
     // Calibrated-register write and MCU register read.
     for (configuration, word) in [(0x30004, 0x8000), (6, 0x4100)] {
@@ -1027,6 +1055,23 @@ fn serial_spi1_refuses_a_shift_with_both_chip_selects_low() {
                 .contains("no attached SPI route")
         );
     }
+}
+
+#[test]
+fn xe2s_viewfinder_panel_accepts_stock_eye_sensor_switch_words() {
+    // X-E2S 1.11 stock's switch to the viewfinder (USB debug key EYE_SEN ON)
+    // selects GPIO11/1 low and shifts 16-bit words with control 0xe0 and
+    // configuration 0x18.
+    let spec = prepare("xe2s-111", &[]).unwrap();
+    assert_eq!(
+        spi1_shift(&spec, &[(11, 1 << 17)], 0xe0, 0x18, 0x1234),
+        None
+    );
+    assert!(
+        spi1_shift(&spec, &[(11, 1 << 17 | 1 << 1)], 0xe0, 0x18, 0x1234)
+            .unwrap()
+            .contains("no attached SPI route")
+    );
 }
 
 #[test]
@@ -1050,7 +1095,7 @@ fn video_encoder_backend_is_selected_in_the_prepared_graph() {
         assert_eq!(model(&run, "avc_codec")["options"]["backend"], name);
         assert_eq!(model(&run, "avc_codec")["irq"], json!({"core":0,"line":75}));
         assert_eq!(
-            run.plan
+            run.plan()
                 .nodes
                 .iter()
                 .find(|n| n.name == "avc_codec")
@@ -1074,7 +1119,7 @@ fn declared_pcm_input_selects_one_duplex_audio_channel_in_the_prepared_graph() {
         .factory_options
         .audio_input_profile = Some(RunAudioInputProfile::DeclaredSilentStereoPcm48000);
     let run = prepared(resolved).unwrap();
-    assert!(!run.plan.nodes.iter().any(|node| node.name == "audio_dma"));
+    assert!(!run.plan().nodes.iter().any(|node| node.name == "audio_dma"));
     assert_eq!(
         model(&run, "audio_registers")["kind"],
         "serial-audio-duplex"
@@ -1088,7 +1133,7 @@ fn declared_pcm_input_selects_one_duplex_audio_channel_in_the_prepared_graph() {
         0
     );
     assert_eq!(
-        run.plan
+        run.plan()
             .nodes
             .iter()
             .find(|node| node.name == "audio_registers")
@@ -1198,6 +1243,29 @@ fn statistics_dma_uses_its_selected_latency_instead_of_the_scene_frame_period() 
 mod output_timing;
 
 #[test]
+fn x70_display_profile_changes_only_the_display_clock() {
+    let base = prepare("x70-110", &[]).unwrap();
+    let fast = prepare("x70-110", &["x70-110-display-60hz".into()]).unwrap();
+    assert_eq!(
+        model(&base, "display_timing")["options"]["frame_ticks"],
+        400_000
+    );
+    assert_eq!(
+        model(&fast, "display_timing")["options"]["frame_ticks"],
+        200_000
+    );
+    for name in [
+        "live_frames",
+        "image_input",
+        "image_output_0",
+        "image_output_1",
+        "statistics",
+    ] {
+        assert_eq!(model(&fast, name), model(&base, name), "{name}");
+    }
+}
+
+#[test]
 fn exr2_image_transfer_maps_cpu_pages_and_keeps_device_register_bounds() {
     // The image-transfer block occupies 32 bytes, smaller than a CPU page.
     let prepared = crate::prepare("x70-110-rec", &[]).unwrap();
@@ -1240,6 +1308,7 @@ fn common_open_checks_generation_before_loading_startup_files() {
         execution_policy: fujimod_emulator_cpu::ExecutionPolicy::Exact,
         camera_settings: Default::default(),
         flash_seeds: Vec::new(),
+        handover: None,
     });
     assert_eq!(
         open(resolved, inputs).err().unwrap(),
@@ -1295,6 +1364,52 @@ fn exr2_construction_connects_the_declared_sensor_to_a_physical_scene() {
 }
 
 #[test]
+fn exr2_construction_connects_the_x100t_leaf_shutter_sensor() {
+    let prepared = prepare("x100t-111", &[]).unwrap();
+    let sensor = exr2::SENSOR_FRAMES;
+    assert_eq!(prepared.scene["sensors"][sensor]["pixels"], "rgb24");
+    let nodes = prepared.devices_value["nodes"].as_array().unwrap();
+    let kind = |kind: &str| {
+        nodes
+            .iter()
+            .find(|node| node["model"]["kind"] == kind)
+            .unwrap()
+    };
+    let input = &kind("image-input")["model"];
+    assert_eq!(input["options"]["clock"]["source"]["kind"], "sensor");
+    assert_eq!(input["sensor"]["frames"], sensor);
+    let controls = &input["sensor"]["controls"];
+    assert_eq!(controls["kind"], "xtrans16");
+    // A fixed 23 mm lens projects the scene; a leaf shutter has no curtains.
+    assert_eq!(controls["projection"]["focal_length_mm"], 23.0);
+    assert!(controls["options"]["curtains"].is_null());
+    assert_eq!(
+        kind("external-frames")["model"]["radiometric"]["frames"],
+        sensor
+    );
+}
+
+#[test]
+fn exr2_x_trans_bodies_declare_the_avc_codec() {
+    let x70 = prepare("x70-110-rec", &[]).unwrap();
+    for firmware in ["xe2-411", "xe2s-111"] {
+        let run = prepare(firmware, &[]).unwrap();
+        assert_eq!(
+            model(&run, "avc_codec"),
+            model(&x70, "avc_codec"),
+            "{firmware}"
+        );
+    }
+}
+
+#[test]
+fn xe2_declares_the_xe2s_x_mount_lens() {
+    let xe2 = prepare("xe2-411", &[]).unwrap();
+    let xe2s = prepare("xe2s-111", &[]).unwrap();
+    assert_eq!(model(&xe2, "lens"), model(&xe2s, "lens"));
+}
+
+#[test]
 fn exr2_construction_declares_the_xe2s_still_chain() {
     let prepared = prepare("xe2s-111", &[]).unwrap();
     let readback = &model(&prepared, "peripheral_13_image_input")["memory_outputs"];
@@ -1333,8 +1448,57 @@ fn exr2_construction_declares_the_xe2s_still_chain() {
         release
     );
     assert_eq!(wires[release], json!({"logic-level": false}));
-    // X-E2S card 62: the still-prep drive mode 0x2c keeps sync and a source
-    // selection starts its frame at once.
+    // X-E2S cards 62 (probe-only build, 0x2c) and 49 (full build, 0x0c): the
+    // still-prep drive mode keeps sync and a source selection starts its frame
+    // at once.
+    let input = model(&prepared, "peripheral_13_image_input");
+    assert_eq!(input["options"]["clock"]["gate_start_edges"], true);
+    assert_eq!(
+        input["sensor"]["controls"]["options"]["synced_modes"],
+        json!([0x0c, 0x2c])
+    );
+}
+
+#[test]
+fn exr2_construction_declares_the_xe2_still_chain() {
+    let prepared = prepare("xe2-411", &[]).unwrap();
+    let readback = &model(&prepared, "peripheral_13_image_input")["memory_outputs"];
+    for output in ["image_output_0", "image_output_1"] {
+        assert_eq!(&model(&prepared, output)["memory_outputs"], readback);
+    }
+    let stream = &model(&prepared, "peripheral_29_warp")["stream"];
+    assert_eq!(
+        &model(&prepared, "peripheral_31_jpeg_encoder")["stream"],
+        stream
+    );
+    let wires = &prepared.devices_value["wires"];
+    assert_eq!(wires[readback.as_str().unwrap()], "memory-outputs");
+    assert_eq!(wires[stream.as_str().unwrap()], "stream");
+    for (name, line) in [
+        ("peripheral_26_prefilter", 49),
+        ("peripheral_27_raw_statistics", 50),
+        ("peripheral_28_still_processor", 61),
+        ("image_combination", 68),
+    ] {
+        assert_eq!(model(&prepared, name)["irq"]["line"], line, "{name}");
+    }
+    assert_eq!(
+        model(&prepared, "peripheral_28_still_processor")["options"]["cfa"],
+        model(&prepared, "peripheral_13_image_input")["options"]["cfa"]
+    );
+    // The X-E2 shares the X-E2S's shutter contacts, so its charge cam takes
+    // the same attached part and is released by comparator 0.
+    let cam = model(&prepared, "acquisition_contacts");
+    assert_eq!(cam["kind"], "contact-cam");
+    assert_eq!(cam["options"]["initial_run_ticks"], 525_000);
+    assert_eq!(cam["options"]["release_ticks"], 75_000);
+    let release = cam["release"].as_str().unwrap();
+    assert_eq!(
+        model(&prepared, "peripheral_13_image_input")["comparator_outputs"][0],
+        release
+    );
+    assert_eq!(wires[release], json!({"logic-level": false}));
+    // The still-prep drive mode 0x2c keeps sync, as on the X-E2S.
     let input = model(&prepared, "peripheral_13_image_input");
     assert_eq!(input["options"]["clock"]["gate_start_edges"], true);
     assert_eq!(
@@ -1345,9 +1509,15 @@ fn exr2_construction_declares_the_xe2s_still_chain() {
 
 #[test]
 fn exr2_construction_answers_its_face_detector_with_declared_results() {
+    for firmware in ["xe2-411", "xe2s-111"] {
+        face_results(firmware);
+    }
+}
+
+fn face_results(firmware: &str) {
     use fujimod_catalog_run_inputs::RunFaceResultProfile;
     let face = |profile: Option<RunFaceResultProfile>| {
-        let mut resolved = ResolvedConfiguration::bundled("xe2s-111").unwrap();
+        let mut resolved = ResolvedConfiguration::bundled(firmware).unwrap();
         resolved
             .configuration
             .preset
@@ -1370,4 +1540,99 @@ fn exr2_construction_answers_its_face_detector_with_declared_results() {
         (&boxed["kind"], &boxed["profile"]),
         (&json!("face-results"), &json!("box64x20"))
     );
+}
+
+#[test]
+fn every_exr2_body_has_its_usb_endpoints_and_an_unplugged_hdmi_display() {
+    let display = fujimod_catalog_configuration::bundled_asset("synthetic-hdmi-1080p60").unwrap();
+    assert_eq!(display.len(), 256);
+    for run in ["x70-110-rec", "xe2-411", "xe2s-111"] {
+        let prepared = prepared(ResolvedConfiguration::bundled(run).unwrap()).unwrap();
+        // The endpoint engine is hardware; the cable stays unplugged.
+        let usb = model(&prepared, "usb");
+        assert_eq!(usb["options"]["endpoints"]["packet_bytes"], 512, "{run}");
+        assert!(usb["endpoints"]["irq"].is_object(), "{run}");
+        assert_eq!(
+            prepared.devices_value["wires"]["usb_cable"]["logic-level"], false,
+            "{run}"
+        );
+        let sink = model(&prepared, "hdmisink");
+        assert_eq!(sink["options"]["connected"], false, "{run}");
+        assert_eq!(sink["options"]["edid"], json!(display), "{run}");
+    }
+    // The X-E2 bodies' active-low HDMI cable contact reads unplugged.
+    for run in ["xe2-411", "xe2s-111"] {
+        let prepared = prepared(ResolvedConfiguration::bundled(run).unwrap()).unwrap();
+        let port0 = model(&prepared, "serial_gpio")["options"]["input_levels"][0]
+            .as_u64()
+            .unwrap();
+        assert_ne!(port0 & 0b10, 0, "{run}");
+    }
+}
+
+#[test]
+fn exr2_construction_receives_the_declared_microphone_input() {
+    use fujimod_catalog_run_inputs::RunAudioInputProfile;
+    let audio = |profile: Option<RunAudioInputProfile>| {
+        let mut resolved = ResolvedConfiguration::bundled("xe2s-111").unwrap();
+        resolved
+            .configuration
+            .preset
+            .as_mut()
+            .unwrap()
+            .factory_options
+            .audio_input_profile = profile;
+        model(&prepared(resolved).unwrap(), "serial_audio_transmitter").clone()
+    };
+    let stills = audio(None);
+    assert_eq!(stills["kind"], "serial-audio-transmitter");
+    let movie = audio(Some(RunAudioInputProfile::DeclaredSilentStereoPcm48000));
+    assert_eq!(movie["kind"], "serial-audio-duplex");
+    assert_eq!(movie["routes"], stills["routes"]);
+    assert_eq!(movie["options"]["transmit"], stills["options"]);
+    assert_eq!(movie["options"]["sinks"], json!([true, true]));
+    assert_eq!(
+        (
+            &movie["options"]["receive"]["sample_rate"],
+            &movie["options"]["receive"]["sample"]
+        ),
+        (&json!(48_000), &json!(0))
+    );
+}
+
+#[test]
+fn exr2_construction_takes_declared_movie_readout_timings() {
+    let mut resolved = ResolvedConfiguration::bundled("xe2s-111").unwrap();
+    let options = &mut resolved
+        .configuration
+        .preset
+        .as_mut()
+        .unwrap()
+        .factory_options;
+    options.raw_readback_ticks = Some(100_000);
+    options.image_work_data_ticks = None;
+    let stills = prepared(resolved.clone()).unwrap();
+    assert_eq!(
+        model(&stills, "image_output_0")["options"]["clock"]["ticks"],
+        400_000
+    );
+    resolved
+        .configuration
+        .preset
+        .as_mut()
+        .unwrap()
+        .factory_options
+        .image_work_data_ticks = Some(100_000);
+    let timed = prepared(resolved).unwrap();
+    assert_eq!(
+        model(&timed, "peripheral_13_image_input")["options"]["readback_ticks"],
+        100_000
+    );
+    for bank in ["image_output_0", "image_output_1"] {
+        assert_eq!(model(&timed, bank)["options"]["clock"]["ticks"], 100_000);
+        assert_eq!(
+            model(&timed, bank)["options"]["still_clock"]["ticks"],
+            400_000
+        );
+    }
 }

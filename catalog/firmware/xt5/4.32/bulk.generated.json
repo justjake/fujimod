@@ -1,0 +1,212 @@
+{
+  "$schema": "https://fujimod.com/schemas/bulk.generated.schema.json",
+  "schema": 1,
+  "id": "xt5-432-bulk",
+  "firmware_id": "xt5-432",
+  "product": "X-T5",
+  "internal_version": "2.18",
+  "code_alias": 0,
+  "source": {
+    "mechanism": "pattern_zero_base",
+    "registered_buffer": 58819744,
+    "source_state": 64749216,
+    "configuration_pointer": 33975696,
+    "configuration_bytes": 8257536,
+    "system_mode_address": 40290960,
+    "capacity": 65536
+  },
+  "window": {
+    "address": 0,
+    "size": 1610612736
+  },
+  "code_checks": [
+    {
+      "name": "bulk_2c020a0",
+      "address": 46145696,
+      "size": 180,
+      "sha256": "b3426513240ac0a18452286d915220705e1d230e69f9f3cc6ae598246dc619c1"
+    },
+    {
+      "name": "bulk_2c02ad4",
+      "address": 46148308,
+      "size": 184,
+      "sha256": "dd277e47195d6013c35ca5bce328c7e0065fc15c69777c1f70984973ae0ce9db"
+    },
+    {
+      "name": "bulk_2c03930",
+      "address": 46151984,
+      "size": 196,
+      "sha256": "52cd5ba74056b691be64d80a83a17874380fc6f04b9e31c3531648f7e87e30f1"
+    },
+    {
+      "name": "bulk_2c02d8c",
+      "address": 46149004,
+      "size": 80,
+      "sha256": "7f21df587f5436f0c82d0a7eb91d41ca7acbbdbe74c4047b1b13c75e245f764f"
+    },
+    {
+      "name": "bulk_2c03be8",
+      "address": 46152680,
+      "size": 388,
+      "sha256": "31c4863df514121a2edaf03aff3848db1744344e66fa680494162e73ca8e0914"
+    },
+    {
+      "name": "bulk_2c023c0",
+      "address": 46146496,
+      "size": 36,
+      "sha256": "d84cb594b6917f6172a73179c8b78d01d459981d2db215af71b255dfdcdffa5d"
+    },
+    {
+      "name": "bulk_2c023e4",
+      "address": 46146532,
+      "size": 36,
+      "sha256": "6ad82f4c0c4380a3a90369f25b5f5e1e94a58a3ade0d16e2589f9b90e4907361"
+    },
+    {
+      "name": "bulk_2c023a0",
+      "address": 46146464,
+      "size": 32,
+      "sha256": "d2653c02c4c4f50b3f302cea05c6b6a943b41a084e799fd5542caccc58b4b11f"
+    },
+    {
+      "name": "bulk_14f63ac",
+      "address": 21980076,
+      "size": 12,
+      "sha256": "1bac26eabc2c0504256ef67b7c3a8cb6056c159dfb6a047eb44ee2ba4be08a83"
+    },
+    {
+      "name": "bulk_2c95398",
+      "address": 46748568,
+      "size": 224,
+      "sha256": "5cbde560c6f435ad337176aa757f5bfcda44f532978336628e654362755c8610"
+    },
+    {
+      "name": "bulk_1494f04",
+      "address": 21581572,
+      "size": 40,
+      "sha256": "91fa970eec30a12d3a61fabe3c3b2b62e4691ec7c0973d740b81721095ca9485"
+    },
+    {
+      "name": "bulk_14950e8",
+      "address": 21582056,
+      "size": 44,
+      "sha256": "61ef1030d4787545b278561fdf3b274e3d35506ba9912a94cd72678577f0409a"
+    },
+    {
+      "name": "bulk_1494e78",
+      "address": 21581432,
+      "size": 84,
+      "sha256": "59b4b0fdea5d0bc26642184497e9de768984ce31a389faed2fd945016a07f3d4"
+    },
+    {
+      "name": "bulk_149b3d0",
+      "address": 21607376,
+      "size": 284,
+      "sha256": "c58d145f05afb13ffcd258c65ea7fea98fc40db5af5381866bcbf2a8826d2b66"
+    },
+    {
+      "name": "bulk_2dc5cc8",
+      "address": 47996104,
+      "size": 56,
+      "sha256": "118c144753fa2f5277dd0275aeacc6f342bb47573366b3981ecb3be640d05933"
+    },
+    {
+      "name": "bulk_133a2d0",
+      "address": 20161232,
+      "size": 108,
+      "sha256": "d0d290610474bb62db671c2bd8989149d67e79afaeaf509c412de99e64dc4875"
+    },
+    {
+      "name": "bulk_133a33c",
+      "address": 20161340,
+      "size": 108,
+      "sha256": "030c7b59ddba7fb72e876a7519483bfaf858465742383d83fac8fc2554dd2765"
+    }
+  ],
+  "probes": [
+    {
+      "address": 46145696,
+      "size": 128
+    },
+    {
+      "address": 46148308,
+      "size": 128
+    }
+  ],
+  "mapped_probe": {
+    "name": "bulk_mapped_probe",
+    "address": 46145536,
+    "size": 4096,
+    "sha256": "2f7e2671609759ba8820b216227f86b05399840b574cb45996536386009d3a5e"
+  },
+  "scopes": [
+    {
+      "name": "quick",
+      "basis": "Mapped update ranges in the RAM window through the highest located transfer-state address, rounded to 1 MiB. Static BSS and heap extents beyond it are not established.",
+      "ranges": [
+        {
+          "name": "firmware",
+          "address": 0,
+          "size": 65011712
+        }
+      ]
+    },
+    {
+      "name": "full",
+      "basis": "The recorded RAM capture window; its first 16 KiB and high SRAM are excluded.",
+      "ranges": [
+        {
+          "name": "ram",
+          "address": 0,
+          "size": 1610612736
+        }
+      ]
+    }
+  ],
+  "upload": {
+    "pointer": 58819744,
+    "pointer_bytes": 8,
+    "capacity_address": 58819752,
+    "configuration_checks": [],
+    "piece_bytes": 65536,
+    "address_alignment": 32,
+    "code_checks": [
+      {
+        "name": "bulk_upload_command",
+        "address": 46147592,
+        "size": 204,
+        "sha256": "1f95af7be34bfad42f24f70ad8950c4baf375f70471c46fdd3032df5b701c39f"
+      },
+      {
+        "name": "bulk_upload_data",
+        "address": 46147952,
+        "size": 152,
+        "sha256": "a3a2354f8c15b11b8ed8a4be403e4a6b18c3a2f340748bd2861edfd47cbe2be8"
+      },
+      {
+        "name": "bulk_upload_complete",
+        "address": 46146068,
+        "size": 284,
+        "sha256": "9e2f17d0c4db2ddd85a7ffdab6f730c9428ca5edc2d8e378c31ec93a8a235ed2"
+      },
+      {
+        "name": "bulk_upload_setup",
+        "address": 46151764,
+        "size": 220,
+        "sha256": "54c8c103937d845ac06daedca7fc1bd03c8e7305af67cbee2ad639c49307e835"
+      },
+      {
+        "name": "bulk_upload_dispatch",
+        "address": 46152680,
+        "size": 388,
+        "sha256": "31c4863df514121a2edaf03aff3848db1744344e66fa680494162e73ca8e0914"
+      },
+      {
+        "name": "bulk_upload_le32",
+        "address": 46146532,
+        "size": 36,
+        "sha256": "6ad82f4c0c4380a3a90369f25b5f5e1e94a58a3ade0d16e2589f9b90e4907361"
+      }
+    ]
+  }
+}

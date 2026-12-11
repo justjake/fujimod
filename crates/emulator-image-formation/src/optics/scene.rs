@@ -1,5 +1,10 @@
 use fujimod_emulator_imaging::scene::{Frame, FramePixels, mosaic::MappedSites};
-use std::{borrow::Cow, sync::Arc};
+#[cfg(test)]
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::{
+    borrow::Cow,
+    sync::{Arc, Mutex},
+};
 
 /// Immutable scene irradiance. Row prefixes are independent of the lens,
 /// exposure and readout window; each scene is linearized once per projection.
@@ -224,6 +229,82 @@ impl Scene {
             return self.linear(x, y);
         }
         self.row(y).horizontal(x, radius, fraction)
+    }
+}
+
+/// Full and binned scenes shared by every optics consumer of one frame. The
+/// scene depends only on the immutable pixels, so a frame binned at one
+/// dimension serves every readout that asks for it.
+#[derive(Default)]
+pub(crate) struct SceneCache {
+    scene: Mutex<Option<Arc<Scene>>>,
+    binned: Mutex<Vec<Arc<Scene>>>,
+    #[cfg(test)]
+    builds: AtomicUsize,
+}
+// A full-resolution metering grid exceeds four megapixels. Retain the binned
+// scene while that immutable frame drives statistics for several consumers.
+pub(super) const SCENE_CACHE_PIXELS: usize = 16 * 1024 * 1024;
+impl SceneCache {
+    /// The frame's full-resolution linear scene. The scene of the current
+    /// sensor frame is always retained, whatever its size: frames are immutable
+    /// and rarely replaced. Mosaic scenes retain cell means and build row
+    /// prefixes on demand; RGB scenes retain their small row prefixes.
+    pub(super) fn full_scene(&self, frame: &Arc<Frame>) -> Result<Arc<Scene>, String> {
+        let mut cache = self
+            .scene
+            .lock()
+            .map_err(|_| "optical scene cache poisoned")?;
+        if let Some(old) = cache.as_ref().filter(|old| old.frame.same_pixels(frame)) {
+            return Ok(old.clone());
+        }
+        let scene = Arc::new(Scene::new(frame.clone())?);
+        *cache = Some(scene.clone());
+        Ok(scene)
+    }
+    /// The frame's scene binned to `dimensions`, rebuilt only when the pixels
+    /// or dimensions change.
+    pub(super) fn binned_scene(
+        &self,
+        frame: &Arc<Frame>,
+        dimensions: [usize; 2],
+    ) -> Result<Arc<Scene>, String> {
+        let mut cache = self
+            .binned
+            .lock()
+            .map_err(|_| "binned scene cache poisoned")?;
+        cache.retain(|p| p.frame.same_pixels(frame));
+        if let Some(old) = cache.iter().find(|p| p.dimensions == dimensions) {
+            return Ok(old.clone());
+        }
+        // A cached binned scene needs no full-resolution scene: a sensor frame
+        // larger than the scene cache is linearized once per size.
+        #[cfg(test)]
+        self.builds.fetch_add(1, Ordering::Relaxed);
+        let binned = Arc::new(self.full_scene(frame)?.binned(dimensions));
+        let cost = dimensions[0] * dimensions[1];
+        while cache
+            .iter()
+            .map(|p| p.dimensions[0] * p.dimensions[1])
+            .sum::<usize>()
+            + cost
+            > SCENE_CACHE_PIXELS
+            && !cache.is_empty()
+        {
+            cache.remove(0);
+        }
+        if cost <= SCENE_CACHE_PIXELS {
+            cache.push(binned.clone());
+        }
+        Ok(binned)
+    }
+    #[cfg(test)]
+    pub(crate) fn builds(&self) -> usize {
+        self.builds.load(Ordering::Relaxed)
+    }
+    #[cfg(test)]
+    pub(super) fn binned_scenes(&self) -> Vec<Arc<Scene>> {
+        self.binned.lock().unwrap().clone()
     }
 }
 

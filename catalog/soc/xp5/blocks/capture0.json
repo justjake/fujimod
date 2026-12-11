@@ -15,6 +15,7 @@
   ],
   "device": {
     "model": "input_capture",
+    "channels": 5,
     "transmit_requests": [
       {
         "channel": 2,
@@ -31,6 +32,7 @@
         "xe5-112",
         "xh2-530",
         "xh2s-730",
+        "xs20-330",
         "xt5-431"
       ]
     }

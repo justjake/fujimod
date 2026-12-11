@@ -42,6 +42,15 @@ size = 0x1a0000
 base = 0xfb400000
 size = 0x1a0000
 
+# Boot SRAM, 256 KiB. The SoC profile maps it only for ROM/SD starts, but the application keeps its
+# AE and contrast AF statistics banks here (0xff800000 and 0xff8075a0, 0x75a0 bytes each). The
+# statistics model writes its frames into this RAM (the statistics block lies in declared RAM, so it
+# registers no device window). Without this region the frames stay in the model and the guest reads
+# the boot SRAM's own contents as statistics, so the contrast AF sees no scene.
+[[ram]]
+base = 0xff800000
+size = 0x40000
+
 # Run input: no card in either SD slot. A body without a second socket reads the same empty slot.
 [[sd]]
 base = 0xff9b0000

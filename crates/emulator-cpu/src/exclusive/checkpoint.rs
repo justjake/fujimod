@@ -10,7 +10,15 @@ impl super::Saved {
     pub fn to_bytes(self) -> Vec<u8> {
         let mut bytes = Vec::with_capacity(40);
         bytes.extend_from_slice(b"FJEXCL01");
-        bytes.extend_from_slice(&self.epoch.to_le_bytes());
+        // The epoch rejects a snapshot taken before a later write. Without a
+        // reservation there is nothing for a restore to reject, so the epoch
+        // it happens to have observed carries no architectural state.
+        let epoch = if self.reservation.is_some() {
+            self.epoch
+        } else {
+            0
+        };
+        bytes.extend_from_slice(&epoch.to_le_bytes());
         bytes.extend_from_slice(&self.reservation.map_or(0, |r| r.address).to_le_bytes());
         bytes.extend_from_slice(&(self.reservation.map_or(0, |r| r.size) as u64).to_le_bytes());
         bytes
@@ -102,7 +110,10 @@ impl Monitors {
             live: cores.values().any(|slot| slot.reservation.is_some()),
             cores,
             store_guards: Vec::new(),
+            mirror: Default::default(),
             window_writes: Default::default(),
+            cas_values: Default::default(),
+            value_checked: false,
         })
     }
 }
@@ -135,6 +146,15 @@ mod tests {
         let mut bad = bytes;
         bad[32..40].fill(0);
         assert!(super::super::Saved::from_bytes(&bad).is_err());
+    }
+
+    #[test]
+    fn snapshot_without_a_reservation_does_not_carry_the_write_epoch() {
+        let mut domain = Monitors::default();
+        let owner = domain.register(64).unwrap();
+        let saved = domain.save(owner).to_bytes();
+        domain.written(Some((0x1000, 4))).unwrap();
+        assert_eq!(domain.save(owner).to_bytes(), saved);
     }
 
     #[test]

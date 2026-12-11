@@ -1,4 +1,38 @@
-import { histSvg, ICONS, LIBRARY_TABS, sceneHtml } from './icons';
+import type { Picture } from '../../design/kit/terms';
+import { histChannelsSvg, histSvg, ICONS, LIBRARY_TABS, sceneHtml } from './icons';
+import type { CompareModel, ComparePane } from './views/compare';
+import type { EraseModel } from './views/erase';
+import type {
+  LibArea,
+  LibBody,
+  LibChrome,
+  LibFlip,
+  LibGridEntry,
+  LibModel,
+  LibRight,
+  LibRing,
+  LibThumb,
+} from './views/lib';
+import { thumbCell, type LibCell } from './views/cell';
+import { monthCells } from './views/month';
+import type { PickerModel } from './views/picker';
+import type { PurgeModel } from './views/purge';
+import type { SecEntry, ViewRow } from './views/parts';
+import type { ActionsModel } from './views/actions';
+import type { QPageModel } from './views/qpage';
+import type { RejectsModel } from './views/rejects';
+import type { SlotPickModel } from './views/slotpick';
+import type {
+  SingleHist,
+  SingleHud,
+  SingleInfoBody,
+  SingleModel,
+  SinglePhotoBody,
+  SingleStrip,
+} from './views/single';
+import type { StackModel } from './views/stack';
+import type { ZoomModel } from './views/zoom';
+import { mountView, type ComponentView, type ViewModel } from './views/views';
 import {
   buildSampleCard,
   dateOf,
@@ -20,10 +54,13 @@ import {
   type CardSettings,
   type CustomSlot,
   type DemoOptions,
+  type FilmSim,
   type GridItem,
   type HintMap,
   type KeyCode,
+  type OpenEditorRequest,
   type Photo,
+  type PhotoEditVersion,
   type PhotoGroup,
   type PlaybackState,
   type Session,
@@ -92,6 +129,7 @@ interface RenderSnapshot {
   inGroup: PhotoGroup | null;
   tab: number;
   disp: 0 | 1 | 2;
+  histOverlay: boolean;
   infoPage: number;
   z: number | null;
   movie: boolean;
@@ -189,8 +227,12 @@ export class PlaybackEngine {
 
   private screenEl: HTMLDivElement | null = null;
   private viewEl: HTMLDivElement | null = null;
+  /** Each mounted screen component's unmount, by its view. */
+  private mounted = new Map<HTMLElement, () => void>();
   private toastEl: HTMLDivElement | null = null;
   private onChange: ((snap: UiSnapshot) => void) | null = null;
+  private onOpenEditor: ((req: OpenEditorRequest) => void) | null = null;
+  private onKeyIntercept: ((k: KeyCode) => boolean) | null = null;
 
   private toastTimer: ReturnType<typeof setTimeout> | undefined;
   private toastSeq = 0;
@@ -201,10 +243,20 @@ export class PlaybackEngine {
   private ringPrev: Record<string, { ctx: unknown; x: number; y: number }> = {};
   private rollSkip = false;
   private rollFreeze = false;
+  private groupFlip: {
+    focusScreenY: number;
+    byPhoto: Map<Photo, { x: number; y: number }>;
+    byGroup: Map<PhotoGroup, { x: number; y: number }>;
+    heads: number[];
+    expanding: boolean;
+  } | null = null;
   private lastRej: { p: Photo; rejected: boolean; picked: boolean } | null = null;
+  private seenTips = new Set<string>();
   private movieTimer: ReturnType<typeof setInterval> | undefined;
   private olds: HTMLDivElement[] = [];
   private oldTimers: ReturnType<typeof setTimeout>[] = [];
+  private preloaded: HTMLImageElement[] = [];
+  private preloadTimer: ReturnType<typeof setTimeout> | undefined;
 
   // Pointer/gesture state
   private ptrs = new Map<number, { x: number; y: number }>();
@@ -215,9 +267,18 @@ export class PlaybackEngine {
   private eraseHeld = false;
   private cleanups: (() => void)[] = [];
 
-  constructor(initialPpi = 96, onChange?: (snap: UiSnapshot) => void) {
+  constructor(
+    initialPpi = 96,
+    onChange?: (snap: UiSnapshot) => void,
+    hooks?: {
+      onOpenEditor?: (req: OpenEditorRequest) => void;
+      onKeyIntercept?: (k: KeyCode) => boolean;
+    },
+  ) {
     this.OPT = defaultOptions(initialPpi);
     this.onChange = onChange ?? null;
+    this.onOpenEditor = hooks?.onOpenEditor ?? null;
+    this.onKeyIntercept = hooks?.onKeyIntercept ?? null;
     this.build();
   }
 
@@ -231,6 +292,7 @@ export class PlaybackEngine {
     this.st = {
       view: 'single',
       disp: 0,
+      histOverlay: false,
       infoPage: 0,
       photo: null,
       inGroup: null,
@@ -267,25 +329,97 @@ export class PlaybackEngine {
     };
     this.rollPrev = {};
     this.ringPrev = {};
+    this.groupFlip = null;
     this.lastRej = null;
+    this.seenTips.clear();
     this.refresh();
     const last = this.chrono().at(-1);
-    this.st.photo = last ? this.itemPhoto(last) : null;
+    const intro = this.live().find((p) => p.img === 16);
+    this.st.photo = intro ?? (last ? this.itemPhoto(last) : null);
     this.st.lib.pcur = Math.max(0, this.live().filter((p) => p.picked).length - 1);
   }
 
-  /** Render initial view HTML string (usable during SSR before mount). */
-  initialHtml(): string {
-    return this.renderViewHtml(this.st.view);
-  }
-
   snapshot(): UiSnapshot {
+    const p = this.st.photo;
     return {
       options: { ...this.OPT },
       settings: { ...this.S },
       hints: this.currentHints(),
       view: this.st.view,
+      inGroup: Boolean(this.st.inGroup),
+      onGroup: Boolean(p?.group && this.gOn(p.group)),
+      disp: this.st.disp,
+      libTab: this.st.lib.tab,
+      rejectCount: this.rejects().length,
+      compareZoom: this.st.cmp?.z ?? 1,
     };
+  }
+
+  /** Jump back to a specific photo in single view (used by guided tour cleanup). */
+  focusPhoto(p: Photo | null): void {
+    this.stopMovie();
+    this.st.view = 'single';
+    this.st.disp = 0;
+    this.st.inGroup = null;
+    if (p && !p.erased) {
+      this.st.photo = p.group && this.gOn(p.group) ? this.keyOf(p.group) : p;
+    } else {
+      this.focusPrimaryBurst();
+      return;
+    }
+    this.render('a-fade');
+  }
+
+  /** Return signed ▶ (+)/◀ (-) step count from current photo to target photo in navList(). */
+  stepsToPhoto(target: Photo | null): number {
+    if (!target || target.erased || !this.st.photo) return 0;
+    const list = this.navList();
+    const fromIdx = this.itemIndexOf(this.st.photo, list);
+    const toIdx = this.itemIndexOf(target, list);
+    if (fromIdx < 0 || toIdx < 0) return 0;
+    return toIdx - fromIdx;
+  }
+
+  /** Return signed ▶ (+)/◀ (-) step count from current photo to a scene prefix in navList(). */
+  stepsToScene(prefix: string): number {
+    const match = this.live().find((p) => String(p.img ?? '').startsWith(prefix));
+    return this.stepsToPhoto(match ?? null);
+  }
+
+  /** Jump to a sample scene/group by image prefix (e.g. 'ot', 'pb', 'iv', 'ol', 'dg'). */
+  focusScene(prefix: string): void {
+    this.stopMovie();
+    const match = this.live().find((p) => String(p.img ?? '').startsWith(prefix));
+    if (!match) {
+      this.focusPrimaryBurst();
+      return;
+    }
+    this.st.view = 'single';
+    this.st.disp = 0;
+    this.st.inGroup = null;
+    this.st.photo = match.group && this.gOn(match.group) ? this.keyOf(match.group) : match;
+    this.render('a-fade');
+  }
+
+  /** Jump back to the primary burst in single view (used by guided tour actions). */
+  focusPrimaryBurst(): void {
+    this.stopMovie();
+    const rev = [...this.groups].reverse();
+    const burst =
+      rev.find((g) => this.gOn(g) && g.kind === 'burst') ?? rev.find((g) => this.gOn(g));
+    this.st.view = 'single';
+    this.st.disp = 0;
+    this.st.inGroup = null;
+    if (burst) {
+      this.st.photo = this.keyOf(burst);
+    }
+    this.render('a-fade');
+  }
+
+  private tipOnce(id: string, msg: string): void {
+    if (this.seenTips.has(id)) return;
+    this.seenTips.add(id);
+    this.toast(msg, 2800);
   }
 
   private emit(): void {
@@ -407,14 +541,20 @@ export class PlaybackEngine {
       if (!k) return;
       if (k === 'ok' && t instanceof HTMLElement && t.tagName === 'BUTTON') return;
       e.preventDefault();
+      if (k === 'q' && e.shiftKey) {
+        if (this.onKeyIntercept?.('qLong')) return;
+        return;
+      }
       if (k === 'erase' && (e.shiftKey || e.repeat)) {
         if (this.eraseHeld) return;
         this.eraseHeld = true;
         if (e.repeat) this.undoLastReject();
+        if (this.onKeyIntercept?.('eraseLong')) return;
         this.press('eraseLong');
         return;
       }
       if (!e.repeat) this.eraseHeld = false;
+      if (this.onKeyIntercept?.(k)) return;
       this.press(k);
     };
     document.addEventListener('keydown', onKeyDown);
@@ -430,18 +570,74 @@ export class PlaybackEngine {
     ];
 
     this.render('');
+    this.preloadImages();
+  }
+
+  private preloadImages(): void {
+    if (typeof Image === 'undefined') return;
+    if (this.preloadTimer) clearTimeout(this.preloadTimer);
+    this.preloaded = [];
+
+    const seen = new Set<string>();
+    const wave1: string[] = [];
+    const wave2: string[] = [];
+
+    const addUrl = (p: Photo | null | undefined, out: string[]) => {
+      if (!p || p.img === undefined) return;
+      const url = `/features/playback/img/${p.img}.webp`;
+      if (seen.has(url)) return;
+      seen.add(url);
+      out.push(url);
+    };
+
+    // Prioritize cover frames radiating outward from the landing photo so scrolling feels instant
+    const items = this.navList();
+    const curIdx = this.st.photo ? Math.max(0, this.itemIndexOf(this.st.photo, items)) : 0;
+    for (let d = 0; d < items.length; d++) {
+      if (curIdx + d < items.length) addUrl(this.itemPhoto(items[curIdx + d]), wave1);
+      if (d > 0 && curIdx - d >= 0) addUrl(this.itemPhoto(items[curIdx - d]), wave1);
+    }
+    // Then warm all remaining burst / interval sibling frames in the background
+    for (const p of this.photos) addUrl(p, wave2);
+
+    const warm = (urls: readonly string[]) => {
+      for (const url of urls) {
+        const img = new Image();
+        img.decoding = 'async';
+        img.src = url;
+        if (typeof img.decode === 'function') {
+          void img.decode().catch(() => {
+            /* ignore decode errors in jsdom or cancelled loads */
+          });
+        }
+        this.preloaded.push(img);
+      }
+    };
+
+    warm(wave1);
+    this.preloadTimer = setTimeout(() => {
+      this.preloadTimer = undefined;
+      warm(wave2);
+    }, 250);
   }
 
   unmount(): void {
     this.stopMovie();
     this.clearToast();
     this.dropOld();
+    if (this.preloadTimer) {
+      clearTimeout(this.preloadTimer);
+      this.preloadTimer = undefined;
+    }
+    this.preloaded = [];
     if (this.tapTimer) clearTimeout(this.tapTimer);
     if (this.G?.lp) clearTimeout(this.G.lp);
     this.cleanups.forEach((fn) => fn());
     this.cleanups = [];
     this.ptrs.clear();
     this.G = null;
+    this.mounted.forEach((unmount) => unmount());
+    this.mounted.clear();
     this.screenEl = null;
     this.viewEl = null;
     this.toastEl = null;
@@ -477,7 +673,7 @@ export class PlaybackEngine {
 
   reset(): void {
     this.stopMovie();
-    this.OPT.theme = 'fuji';
+    this.OPT.theme = 'playback-black';
     this.OPT.layout = 'tabs';
     this.OPT.railHide = false;
     this.OPT.hudStyle = 'soft';
@@ -530,6 +726,18 @@ export class PlaybackEngine {
     }
     if (this.S.keyMode === 'MIDDLE') return fr[Math.floor(fr.length / 2)];
     return fr[0];
+  }
+
+  /** Show a change made to the photos from outside the screen, as the
+   * Collection's actions make. */
+  changed(): void {
+    this.refresh();
+    const p = this.st.photo;
+    if (p?.erased) {
+      const next = this.live().at(-1) ?? null;
+      this.st.photo = next && next.group && this.gOn(next.group) ? this.keyOf(next.group) : next;
+    }
+    this.render('');
   }
 
   refresh(): void {
@@ -590,7 +798,7 @@ export class PlaybackEngine {
 
   /* ---------- toast ---------- */
 
-  toast(text: string): void {
+  toast(text: string, ms = 1350): void {
     this.toastSeq++;
     if (!this.toastEl) return;
     this.toastEl.textContent = text;
@@ -598,7 +806,7 @@ export class PlaybackEngine {
     if (this.toastTimer) clearTimeout(this.toastTimer);
     this.toastTimer = setTimeout(() => {
       this.toastEl?.classList.remove('show');
-    }, 1350);
+    }, ms);
   }
 
   clearToast(): void {
@@ -612,37 +820,8 @@ export class PlaybackEngine {
     return `<div class="title"><div class="t">${t}</div>${right}</div>`;
   }
 
-  private pgHtml(a: number, b: number): string {
-    return `<div class="pg"><b>${a}</b><i>/${b}</i></div>`;
-  }
-
   private fCls(on: boolean): string {
     return on ? (this.rowBarAnim ? ' f bmv' : ' f') : '';
-  }
-
-  private rowsHtml(list: readonly ListRow[], cur: number, size?: number): string {
-    return list
-      .map(
-        (r, i) =>
-          `<div data-i="${i}" class="row${this.fCls(i === cur)}${r.dim ? ' dim' : ''}" style="${size ? `font-size:${size}px` : ''}"><span>${r.label}</span><span class="val"><span class="${r.cls ?? ''}">${r.value ?? ''}</span>${r.noChev ? '' : ICONS.chev}</span></div>`,
-      )
-      .join('');
-  }
-
-  private barHtml(items: readonly (readonly [string, string])[]): string {
-    return `<div class="bar">${items
-      .map(
-        ([k, t], i) =>
-          `<div class="${i === items.length - 1 && items.length > 2 ? 'end' : ''}"><span class="k">${k}</span>${t}</div>`,
-      )
-      .join('')}</div>`;
-  }
-
-  private marksHtml(p: Photo): string {
-    const pop = p === this.badgePopPhoto ? ' bpop' : '';
-    if (p.rejected) return `<span class="rej${pop}" aria-label="Reject">${ICONS.x()}</span>`;
-    if (p.picked) return `<span class="pick${pop}" aria-label="Picked">${ICONS.check()}</span>`;
-    return '';
   }
 
   private starsHtml(n: number): string {
@@ -651,10 +830,32 @@ export class PlaybackEngine {
     return `<span style="display:inline-flex;gap:3px" aria-label="Rated ${n} of 5">${h}</span>`;
   }
 
-  private scrolledAttr(oldTop: number, newTop: number): string {
+  /** How far a scrolled list moved since the last frame, including the
+   * distance carried over from a scroll the user is still making. */
+  private scrollDy(oldTop: number, newTop: number): number {
     const dy = newTop - oldTop + this.scrollCarry;
     this.scrollCarry = 0;
-    return dy ? ` sc scrolly" style="--dy:${dy}px;` : ' sc" style="';
+    return dy;
+  }
+
+  /** Where a strip of thumbnails sits to center item `i`, and how far it
+   * moved since the last frame. */
+  private rollMotion(
+    key: string,
+    ctx: unknown,
+    xs: readonly number[],
+    i: number,
+    cx: number,
+  ): { tx: number; d: number } {
+    const pr = this.rollPrev[key];
+    let d = 0;
+    if (!this.rollFreeze) {
+      if (!this.rollSkip && pr && pr.ctx === ctx && pr.i !== i && xs[pr.i] !== undefined) {
+        d = (xs[i] ?? 0) - xs[pr.i];
+      }
+      this.rollPrev[key] = { ctx, i };
+    }
+    return { tx: cx - (xs[i] ?? 0), d };
   }
 
   private rollStrip(
@@ -665,18 +866,12 @@ export class PlaybackEngine {
     cx: number,
     inner: string,
   ): string {
-    const pr = this.rollPrev[key];
-    let d = 0;
-    if (!this.rollFreeze) {
-      if (!this.rollSkip && pr && pr.ctx === ctx && pr.i !== i && xs[pr.i] !== undefined) {
-        d = (xs[i] ?? 0) - xs[pr.i];
-      }
-      this.rollPrev[key] = { ctx, i };
-    }
-    return `<div style="position:absolute;left:0;top:0;transform:translateX(${cx - (xs[i] ?? 0)}px)"><div class="${d ? 'rollmv' : ''}" style="position:relative;--rx:${d}px">${inner}</div></div>`;
+    const { tx, d } = this.rollMotion(key, ctx, xs, i, cx);
+    return `<div style="position:absolute;left:0;top:0;transform:translateX(${tx}px)"><div class="${d ? 'rollmv' : ''}" style="position:relative;--rx:${d}px">${inner}</div></div>`;
   }
 
-  private ringAt(key: string, ctx: unknown, x: number, y: number, w: number, h: number): string {
+  /** How far a focus ring moves from where it was; records where it is now. */
+  private ringMotion(key: string, ctx: unknown, x: number, y: number): { dx: number; dy: number } {
     const pr = this.ringPrev[key];
     let dx = 0;
     let dy = 0;
@@ -687,7 +882,7 @@ export class PlaybackEngine {
       }
       this.ringPrev[key] = { ctx, x, y };
     }
-    return `<div class="ring${dx || dy ? ' rmv' : ''}" style="left:${x - 5}px;top:${y - 5}px;right:auto;bottom:auto;width:${w + 10}px;height:${h + 10}px;--fx:${dx}px;--fy:${dy}px;z-index:3"></div>`;
+    return { dx, dy };
   }
 
   private groupRoll(
@@ -711,10 +906,6 @@ export class PlaybackEngine {
 
   private canvasBg(): string {
     return '<div class="abs bgcanvas" style="inset:0;background:#1b1b1b"></div>';
-  }
-
-  private dotHtml(c: string): string {
-    return `<span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${c};box-shadow:0 1px 2px rgba(0,0,0,.65),inset 0 0 0 1px rgba(255,255,255,.22)"></span>`;
   }
 
   private scrollFor(y: number, h: number, scroll: number, view: number): number {
@@ -1025,6 +1216,39 @@ export class PlaybackEngine {
 
   private toggleGrouped(focusPhoto: Photo | null): void {
     const fp = focusPhoto ?? this.st.photo;
+    this.groupFlip = null;
+    if (this.st.view === 'lib' && this.st.lib.tab === 0 && !this.filmOn(0)) {
+      const A = this.geo();
+      const g = this.gm(A.w, this.st.lib.cols);
+      const oldL = this.gridLayout(this.libSections(), g);
+      const oldSc = this.st.lib.scroll[0];
+      const { r: oldR, rows: oldRs } = this.gridPos(oldL, this.st.lib.cur);
+      const focusScreenY = (oldRs[oldR] ? oldRs[oldR].y + g.lift : 0) - oldSc;
+      const byPhoto = new Map<Photo, { x: number; y: number }>();
+      const byGroup = new Map<PhotoGroup, { x: number; y: number }>();
+      const heads: number[] = [];
+      for (const row of oldL.rows) {
+        if (row.head) {
+          heads.push(row.y - oldSc);
+        } else if (row.items) {
+          row.items.forEach((it, j) => {
+            const sx = j * (g.cw + g.gap);
+            const sy = row.y + g.lift - oldSc;
+            const p = this.itemPhoto(it);
+            byPhoto.set(p, { x: sx, y: sy });
+            if (it.stack) byGroup.set(it.stack, { x: sx, y: sy });
+            else if (p.group && !byGroup.has(p.group)) byGroup.set(p.group, { x: sx, y: sy });
+          });
+        }
+      }
+      this.groupFlip = {
+        focusScreenY,
+        byPhoto,
+        byGroup,
+        heads,
+        expanding: this.S.grouped,
+      };
+    }
     this.st.inGroup = null;
     this.S.grouped = !this.S.grouped;
     this.refresh();
@@ -1055,6 +1279,554 @@ export class PlaybackEngine {
       this.st.lib.cur = Math.max(0, i);
     }
     this.st.lib.ptab = this.st.lib.tab;
+    this.tipOnce('lib', 'REAR DIAL RESIZES GRID · Fn STACKED / FLAT');
+  }
+
+  /** Sync a C1-C7 custom slot label from the Custom Settings Editor. */
+  syncSlot(slot: CustomSlot, recipeName: string): void {
+    this.liveSlots[slot] = recipeName;
+    if (this.st.view === 'single' && this.st.disp === 2) this.render('');
+    else this.emit();
+  }
+
+  /** Add a developed JPEG from the Custom Settings Editor back into the card (and group). */
+  addDevelopedPhoto(
+    sourcePhoto: Photo | null,
+    opts: {
+      dataUrl: string;
+      recipeName: string;
+      film: FilmSim;
+      slot: string;
+      summary: Record<string, string>;
+      select?: boolean;
+    },
+  ): Photo {
+    const base = sourcePhoto ?? this.st.photo ?? this.live().at(-1);
+    const maxNo = this.photos.reduce((m, x) => Math.max(m, x.no), 360);
+    const created: Photo = {
+      no: maxNo + 1,
+      abs: base ? base.abs + 1 : 28 * 86400 + 19 * 3600,
+      scene: base?.scene ?? 'sunset',
+      img: base?.img,
+      developedUrl: opts.dataUrl,
+      developedSummary: opts.summary,
+      x: base?.x ?? 50,
+      exp: 1,
+      person: base?.person ?? false,
+      fp: base?.fp,
+      film: opts.film,
+      recipe: opts.recipeName,
+      c: opts.slot,
+      ss: base?.ss ?? '1/250',
+      f: base?.f ?? 'F5.6',
+      iso: base?.iso ?? 'ISO 200',
+      ev: base?.ev ?? '±0',
+      mode: base?.mode ?? 'A · MULTI',
+      lens: base?.lens ?? 'XF35mmF1.4 R',
+      fl: base?.fl ?? '35mm',
+      drive: 'RAW DEV',
+      type: 'still',
+      group: base?.group ?? null,
+      picked: true,
+      rejected: false,
+      rating: 0,
+      protect: false,
+      jpeg: true,
+      raw: false,
+      erased: false,
+      dur: 0,
+    };
+    const srcIdx = base ? this.photos.indexOf(base) : -1;
+    if (srcIdx >= 0) this.photos.splice(srcIdx + 1, 0, created);
+    else this.photos.push(created);
+    if (base?.group) {
+      const gi = base.group.frames.indexOf(base);
+      if (gi >= 0) base.group.frames.splice(gi + 1, 0, created);
+      else base.group.frames.push(created);
+    }
+    this.refresh();
+    if (opts.select !== false) {
+      this.st.photo = created;
+      if (created.group && this.gOn(created.group)) {
+        this.st.inGroup = created.group;
+      }
+      this.st.view = 'single';
+      this.st.disp = 0;
+    }
+    this.render('');
+    return created;
+  }
+
+  /** Apply a non-destructive edit version (from the Lightroom-style editor) to a photo.
+   *  Supports both 'inplace' (updates photo in-place, version history inside editor) and
+   *  'promote' (promotes edited burst keepers to top-level / stacks multi-version singles). */
+  applyPhotoVersion(
+    sourcePhoto: Photo | null,
+    opts: {
+      versions: PhotoEditVersion[];
+      activeVersion: number;
+      dataUrl?: string;
+      recipeName: string;
+      film: FilmSim;
+      slot: string;
+      summary: Record<string, string>;
+      silent?: boolean;
+    },
+  ): Photo | null {
+    const base = sourcePhoto ?? this.st.photo;
+    if (!base) return null;
+    const versions = opts.versions.map((v, idx) =>
+      idx === opts.activeVersion && idx > 0
+        ? { ...v, developedUrl: opts.dataUrl ?? v.developedUrl, summary: opts.summary }
+        : { ...v },
+    );
+    const active = versions[opts.activeVersion] ?? versions[0];
+
+    const promoteMode = this.OPT.groupEditMode === 'promote';
+    const inGroupMode = this.OPT.groupEditMode === 'ingroup';
+    const srcNo = base.sourcePhotoNo ?? base.no;
+    const sourceOrigin = this.photos.find((x) => !x.erased && x.no === srcNo);
+    const isBurstFrame = Boolean(base.group && base.group.kind !== 'edit');
+    const originInBurst = Boolean(sourceOrigin?.group && sourceOrigin.group.kind !== 'edit');
+
+    // Reverted to ORIG (version 0)
+    if (opts.activeVersion <= 0) {
+      if ((promoteMode || inGroupMode) && originInBurst && sourceOrigin) {
+        sourceOrigin.versions = versions;
+        sourceOrigin.activeVersion = 0;
+        if (!opts.silent) {
+          if (inGroupMode && sourceOrigin.group) sourceOrigin.group.key = sourceOrigin;
+          this.st.inGroup = sourceOrigin.group ?? null;
+          this.st.photo = sourceOrigin;
+          this.toast('SHOWING ORIGINAL');
+        }
+        this.render('');
+        return sourceOrigin;
+      }
+      if ((promoteMode || inGroupMode) && base.group?.kind === 'edit') {
+        const origin =
+          base.group.frames.find((x) => !x.erased && x.no === srcNo) ??
+          base.group.frames.find((x) => !x.erased && !x.versionLabel) ??
+          base;
+        for (const f of base.group.frames) f.versions = versions;
+        origin.activeVersion = 0;
+        base.group.key = origin;
+        if (!opts.silent) {
+          this.st.photo = origin;
+          this.toast('SHOWING ORIGINAL');
+        }
+        this.render('');
+        return origin;
+      }
+      base.versions = versions;
+      base.activeVersion = 0;
+      base.developedUrl = undefined;
+      base.developedSummary = undefined;
+      base.versionId = undefined;
+      base.versionLabel = undefined;
+      base.recipe = opts.recipeName;
+      base.film = opts.film;
+      base.c = opts.slot;
+      this.render('');
+      if (!opts.silent) this.toast('REVERTED TO ORIGINAL');
+      return base;
+    }
+
+    // Option A — Promote edited burst frame to top-level right beside the burst (1-level deep).
+    // Handles BOTH launching Q from the burst frame AND re-editing/forking its promoted copy!
+    if (promoteMode && (isBurstFrame || originInBurst)) {
+      const burstOrigin = sourceOrigin ?? base;
+      const burstGroup = burstOrigin.group;
+      burstOrigin.versions = versions;
+      burstOrigin.activeVersion = opts.activeVersion;
+      const siblings = this.photos.filter((x) => !x.erased && x.sourcePhotoNo === srcNo);
+      const existingPromoted = siblings.find(
+        (x) => x.versionId === active.id || x.versionLabel === active.label,
+      );
+      if (existingPromoted) {
+        existingPromoted.versions = versions;
+        existingPromoted.activeVersion = opts.activeVersion;
+        existingPromoted.versionId = active.id;
+        existingPromoted.versionLabel = active.label;
+        existingPromoted.developedUrl = opts.dataUrl ?? existingPromoted.developedUrl;
+        existingPromoted.developedSummary = opts.summary;
+        existingPromoted.recipe = opts.recipeName;
+        existingPromoted.film = opts.film;
+        existingPromoted.c = opts.slot;
+        for (const sib of siblings) sib.versions = versions;
+        if (existingPromoted.group?.kind === 'edit') existingPromoted.group.key = existingPromoted;
+        this.refresh();
+        if (!opts.silent) {
+          this.st.inGroup = null;
+          this.st.photo = existingPromoted;
+          this.toast(`UPDATED ${active.label} · ${opts.recipeName.toUpperCase()}`);
+        }
+        this.render('');
+        return existingPromoted;
+      }
+
+      const maxNo = this.photos.reduce((m, x) => Math.max(m, x.no), 360);
+      let editGroup: PhotoGroup | null =
+        siblings[0]?.group?.kind === 'edit' ? siblings[0].group : null;
+      if (!editGroup && siblings.length >= 1) {
+        editGroup = {
+          kind: 'edit',
+          short: 'EDIT',
+          label: `EDITS · DSCF${String(srcNo).padStart(4, '0')}`,
+          setting: 'bursts',
+          frames: [...siblings],
+          key: null,
+          ungrouped: false,
+        };
+        for (const sib of siblings) sib.group = editGroup;
+        this.groups.push(editGroup);
+      }
+
+      const lastBurstFrame = burstGroup?.frames.at(-1) ?? burstOrigin;
+      const promoted: Photo = {
+        ...burstOrigin,
+        no: maxNo + 1,
+        abs: lastBurstFrame.abs + 1 + siblings.length,
+        developedUrl: opts.dataUrl,
+        developedSummary: opts.summary,
+        versions,
+        activeVersion: opts.activeVersion,
+        versionId: active.id,
+        versionLabel: active.label,
+        sourcePhotoNo: srcNo,
+        film: opts.film,
+        recipe: opts.recipeName,
+        c: opts.slot,
+        drive: 'EDIT',
+        group: editGroup,
+        picked: true,
+        rejected: false,
+        jpeg: true,
+        raw: false,
+      };
+      const insertAfter = siblings.at(-1) ?? lastBurstFrame;
+      const idx = this.photos.indexOf(insertAfter);
+      if (idx >= 0) this.photos.splice(idx + 1, 0, promoted);
+      else this.photos.push(promoted);
+      if (editGroup) {
+        editGroup.frames.push(promoted);
+        editGroup.key = promoted;
+        for (const f of editGroup.frames) f.versions = versions;
+      }
+      this.refresh();
+      if (!opts.silent) {
+        this.st.inGroup = null;
+        this.st.photo = promoted;
+        this.st.view = 'single';
+        this.st.disp = 0;
+        this.toast(
+          editGroup
+            ? `SAVED ${active.label} · EDIT STACK (${editGroup.frames.length})`
+            : `SAVED ${active.label} · PROMOTED TO GALLERY`,
+        );
+      }
+      this.render('');
+      return promoted;
+    }
+
+    // Option A on a standalone single still (or its EDIT stack): keep ORIG as frame 1 and stack looks
+    if (promoteMode && !isBurstFrame && !originInBurst) {
+      const origin = sourceOrigin ?? base;
+      let editGroup: PhotoGroup | null =
+        origin.group?.kind === 'edit'
+          ? origin.group
+          : base.group?.kind === 'edit'
+            ? base.group
+            : null;
+      if (!editGroup) {
+        editGroup = {
+          kind: 'edit',
+          short: 'EDIT',
+          label: `EDITS · DSCF${String(srcNo).padStart(4, '0')}`,
+          setting: 'bursts',
+          frames: [origin],
+          key: null,
+          ungrouped: false,
+        };
+        origin.group = editGroup;
+        origin.activeVersion = 0;
+        origin.versionId = undefined;
+        origin.versionLabel = undefined;
+        origin.developedUrl = undefined;
+        this.groups.push(editGroup);
+      }
+
+      const existingVer = editGroup.frames.find(
+        (x) =>
+          !x.erased &&
+          x.sourcePhotoNo === srcNo &&
+          (x.versionId === active.id || x.versionLabel === active.label),
+      );
+      if (existingVer) {
+        existingVer.versions = versions;
+        existingVer.activeVersion = opts.activeVersion;
+        existingVer.versionId = active.id;
+        existingVer.versionLabel = active.label;
+        existingVer.developedUrl = opts.dataUrl ?? existingVer.developedUrl;
+        existingVer.developedSummary = opts.summary;
+        existingVer.recipe = opts.recipeName;
+        existingVer.film = opts.film;
+        existingVer.c = opts.slot;
+        for (const f of editGroup.frames) f.versions = versions;
+        editGroup.key = existingVer;
+        this.refresh();
+        if (!opts.silent) {
+          this.st.photo = existingVer;
+          this.st.inGroup = null;
+          this.toast(`UPDATED ${active.label} · EDIT STACK (${editGroup.frames.length})`);
+        }
+        this.render('');
+        return existingVer;
+      }
+
+      const maxNo = this.photos.reduce((m, x) => Math.max(m, x.no), 360);
+      const verPhoto: Photo = {
+        ...origin,
+        no: maxNo + 1,
+        abs: origin.abs + editGroup.frames.length,
+        developedUrl: opts.dataUrl,
+        developedSummary: opts.summary,
+        versions,
+        activeVersion: opts.activeVersion,
+        versionId: active.id,
+        versionLabel: active.label,
+        sourcePhotoNo: srcNo,
+        film: opts.film,
+        recipe: opts.recipeName,
+        c: opts.slot,
+        drive: 'EDIT',
+        group: editGroup,
+        picked: true,
+        rejected: false,
+        jpeg: true,
+        raw: false,
+      };
+      const idx = this.photos.indexOf(editGroup.frames.at(-1) ?? origin);
+      if (idx >= 0) this.photos.splice(idx + 1, 0, verPhoto);
+      else this.photos.push(verPhoto);
+      editGroup.frames.push(verPhoto);
+      editGroup.key = verPhoto;
+      for (const f of editGroup.frames) f.versions = versions;
+      this.refresh();
+      if (!opts.silent) {
+        this.st.photo = verPhoto;
+        this.st.inGroup = null;
+        this.st.view = 'single';
+        this.st.disp = 0;
+        this.toast(`SAVED ${active.label} · EDIT STACK (${editGroup.frames.length})`);
+      }
+      this.render('');
+      return verPhoto;
+    }
+
+    // Option C — Add to group: standalone photo creates an EDIT group (latest look picked & key);
+    // already-grouped photo adds the new version directly into that same group (5 -> 6 frames).
+    if (inGroupMode) {
+      const origin = sourceOrigin ?? base;
+      let targetGroup: PhotoGroup | null = origin.group ?? base.group ?? null;
+      let createdNewGroup = false;
+      if (!targetGroup) {
+        targetGroup = {
+          kind: 'edit',
+          short: 'EDIT',
+          label: `EDITS · DSCF${String(srcNo).padStart(4, '0')}`,
+          setting: 'bursts',
+          frames: [origin],
+          key: null,
+          ungrouped: false,
+        };
+        origin.group = targetGroup;
+        origin.activeVersion = 0;
+        origin.versionId = undefined;
+        origin.versionLabel = undefined;
+        origin.developedUrl = undefined;
+        this.groups.push(targetGroup);
+        createdNewGroup = true;
+      }
+
+      origin.versions = versions;
+      origin.activeVersion = 0;
+
+      const syncSiblings = () => {
+        for (const f of targetGroup!.frames) {
+          if (f === origin || f.sourcePhotoNo === srcNo) f.versions = versions;
+        }
+      };
+
+      const existingVer = targetGroup.frames.find(
+        (x) =>
+          !x.erased &&
+          x.sourcePhotoNo === srcNo &&
+          (x.versionId === active.id || x.versionLabel === active.label),
+      );
+      if (existingVer) {
+        existingVer.versions = versions;
+        existingVer.activeVersion = opts.activeVersion;
+        existingVer.versionId = active.id;
+        existingVer.versionLabel = active.label;
+        existingVer.developedUrl = opts.dataUrl ?? existingVer.developedUrl;
+        existingVer.developedSummary = opts.summary;
+        existingVer.recipe = opts.recipeName;
+        existingVer.film = opts.film;
+        existingVer.c = opts.slot;
+        existingVer.picked = true;
+        existingVer.rejected = false;
+        syncSiblings();
+        targetGroup.key = existingVer;
+        this.refresh();
+        if (!opts.silent) {
+          this.st.photo = existingVer;
+          this.toast(
+            `UPDATED ${active.label} · ${targetGroup.short} (${targetGroup.frames.length})`,
+          );
+        }
+        this.render('');
+        return existingVer;
+      }
+
+      const maxNo = this.photos.reduce((m, x) => Math.max(m, x.no), 360);
+      const siblingsInGroup = targetGroup.frames.filter(
+        (x) => !x.erased && x.sourcePhotoNo === srcNo,
+      );
+      const insertAfter = siblingsInGroup.at(-1) ?? origin;
+      const verPhoto: Photo = {
+        ...origin,
+        no: maxNo + 1,
+        abs: insertAfter.abs,
+        developedUrl: opts.dataUrl,
+        developedSummary: opts.summary,
+        versions,
+        activeVersion: opts.activeVersion,
+        versionId: active.id,
+        versionLabel: active.label,
+        sourcePhotoNo: srcNo,
+        film: opts.film,
+        recipe: opts.recipeName,
+        c: opts.slot,
+        drive: targetGroup.kind === 'edit' ? 'EDIT' : origin.drive,
+        group: targetGroup,
+        picked: true,
+        rejected: false,
+        jpeg: true,
+        raw: false,
+      };
+      const pIdx = this.photos.indexOf(insertAfter);
+      if (pIdx >= 0) this.photos.splice(pIdx + 1, 0, verPhoto);
+      else this.photos.push(verPhoto);
+      const gIdx = targetGroup.frames.indexOf(insertAfter);
+      if (gIdx >= 0) targetGroup.frames.splice(gIdx + 1, 0, verPhoto);
+      else targetGroup.frames.push(verPhoto);
+      targetGroup.key = verPhoto;
+      syncSiblings();
+      this.refresh();
+      if (!opts.silent) {
+        this.st.photo = verPhoto;
+        this.st.view = 'single';
+        this.st.disp = 0;
+        this.toast(
+          createdNewGroup
+            ? `SAVED ${active.label} · NEW EDIT GROUP (${targetGroup.frames.length})`
+            : `SAVED ${active.label} · ADDED TO ${targetGroup.short} (${targetGroup.frames.length})`,
+        );
+      }
+      this.render('');
+      return verPhoto;
+    }
+
+    base.versions = versions;
+    base.activeVersion = opts.activeVersion;
+    base.versionId = active.id;
+    base.developedUrl = opts.dataUrl ?? base.developedUrl;
+    base.developedSummary = opts.summary;
+    base.versionLabel = active.label;
+    base.recipe = opts.recipeName;
+    base.film = opts.film;
+    base.c = opts.slot;
+    this.render('');
+    if (!opts.silent) {
+      this.toast(`SAVED ${active.label} · ${opts.recipeName.toUpperCase()}`);
+    }
+    return base;
+  }
+
+  /** Open the Custom Settings / RAW Editor for a photo or group. */
+  private triggerEditor(p: Photo | null, g: PhotoGroup | null): void {
+    if (!p && !g) return;
+    if (p && p.type === 'movie') {
+      this.toast('RAW development is for still photos');
+      return;
+    }
+    const isEditable = (f: Photo) =>
+      f.raw || Boolean(f.versions?.length || f.sourcePhotoNo !== undefined);
+    // An 'edit' version stack edits the selected photo's own version history directly
+    const groupForEditor = g && g.kind === 'edit' ? null : g;
+    let candidates: Photo[];
+    if (groupForEditor) {
+      const groupAll = this.gFrames(groupForEditor);
+      const baseRaws = groupAll.filter((f) => f.raw && f.sourcePhotoNo === undefined);
+      if (baseRaws.length > 0) {
+        candidates = [...baseRaws];
+        if (p && p.sourcePhotoNo !== undefined) {
+          const origIdx = candidates.findIndex((f) => f.no === p.sourcePhotoNo);
+          if (origIdx >= 0) candidates[origIdx] = p;
+          else if (isEditable(p)) candidates.push(p);
+        }
+      } else {
+        candidates = groupAll.filter(isEditable);
+      }
+    } else {
+      candidates = p && isEditable(p) ? [p] : [];
+    }
+    if (!candidates.length) {
+      this.toast(g ? 'No RAW files in this group' : 'This frame has no RAW file');
+      return;
+    }
+    const target =
+      p && candidates.includes(p) ? p : groupForEditor ? this.keyOf(groupForEditor) : candidates[0];
+    const activeIndex = Math.max(0, candidates.indexOf(target));
+    if (this.onOpenEditor) {
+      this.stopMovie();
+      this.onOpenEditor({ photos: candidates, activeIndex, group: groupForEditor });
+    } else {
+      this.toast(
+        groupForEditor
+          ? `Opens Custom Settings Editor with ${candidates.length} RAWs (${target.recipe})`
+          : `Opens Custom Settings Editor with ${target.recipe}`,
+      );
+    }
+  }
+
+  /** Resolve the source original photo for an edited version copy, if it exists. */
+  private originOf(p: Photo | null): Photo | null {
+    if (!p || p.sourcePhotoNo === undefined || p.sourcePhotoNo === p.no) return null;
+    return this.photos.find((x) => !x.erased && x.no === p.sourcePhotoNo) ?? null;
+  }
+
+  /** Jump directly to the original frame for an edited version copy. */
+  private jumpToOriginal(p: Photo | null): boolean {
+    const orig = this.originOf(p);
+    if (!orig) return false;
+    this.st.view = 'single';
+    this.st.photo = orig;
+    this.st.inGroup = orig.group && this.gOn(orig.group) ? orig.group : null;
+    this.st.zoom = null;
+    this.st.disp = 0;
+    this.toast(`ORIGINAL · ${fno(orig)}`);
+    return true;
+  }
+
+  /** Build an OpenEditorRequest for the currently selected photo/group (used by external UI triggers). */
+  openEditorForCurrent(): boolean {
+    const p = this.st.photo;
+    if (!p || p.type === 'movie') return false;
+    const g = this.st.inGroup ?? (p.group && this.gOn(p.group) ? p.group : null);
+    this.triggerEditor(p, g);
+    return true;
   }
 
   private openPicker(k: CardSettingKey): void {
@@ -1077,6 +1849,9 @@ export class PlaybackEngine {
   private openActions(g: PhotoGroup, from: ViewName, frame: Photo | null = null): void {
     this.st.act = { g, cur: 0, scroll: 0, from, frame };
     this.st.view = 'actions';
+    if (frame || (from === 'single' && this.st.inGroup)) {
+      this.tipOnce('q-scope', 'TURN FRONT DIAL TO SWITCH FRAME / GROUP');
+    }
   }
 
   private focusPoint(p: Photo): [number, number] {
@@ -1161,6 +1936,9 @@ export class PlaybackEngine {
     if (p.rejected) p.picked = false;
     this.badgePopPhoto = p;
     if (p.rejected && p.protect) this.toast('Protected · skipped by Erase Rejects');
+    else if (p.rejected) {
+      this.tipOnce('soft-reject', 'SOFT-REJECTED (NOT DELETED) · HOLD ERASE TO REVIEW');
+    }
   }
 
   private undoLastReject(): void {
@@ -1171,11 +1949,55 @@ export class PlaybackEngine {
     }
   }
 
-  private removePhoto(p: Photo): void {
+  /** Clean up version links after one or more photos are marked erased.
+   *  - Erasing an edited copy prunes its look from the source photo & surviving siblings (never touches the RAW).
+   *  - Erasing an original photo detaches surviving edited copies into standalone rendered JPEGs (no RAW link).
+   *  Returns the count of surviving edited copies detached into plain JPEGs. */
+  private cleanupAfterErase(erased: readonly Photo[]): number {
+    let detachedToJpeg = 0;
+    for (const p of erased) {
+      // 1) Original erased -> surviving edited copies remain as plain rendered JPEGs
+      const derived = this.photos.filter(
+        (x) => !x.erased && x.sourcePhotoNo === p.no && x.no !== p.no,
+      );
+      for (const d of derived) {
+        d.sourcePhotoNo = undefined;
+        d.versions = undefined;
+        d.activeVersion = undefined;
+        d.raw = false;
+        d.jpeg = true;
+        detachedToJpeg++;
+      }
+
+      // 2) Edited copy erased -> prune its look from the original and surviving siblings
+      if (p.sourcePhotoNo !== undefined && p.sourcePhotoNo !== p.no && p.versionId) {
+        const srcNo = p.sourcePhotoNo;
+        const removedId = p.versionId;
+        const related = this.photos.filter(
+          (x) => !x.erased && (x.no === srcNo || x.sourcePhotoNo === srcNo),
+        );
+        for (const r of related) {
+          if (!r.versions?.length) continue;
+          const nextVers = r.versions.filter((v, idx) => idx === 0 || v.id !== removedId);
+          r.versions = nextVers;
+          if (r.versionId) {
+            const foundIdx = nextVers.findIndex((v) => v.id === r.versionId);
+            r.activeVersion = foundIdx >= 0 ? foundIdx : 0;
+          } else {
+            r.activeVersion = Math.min(r.activeVersion ?? 0, nextVers.length - 1);
+          }
+        }
+      }
+    }
+    return detachedToJpeg;
+  }
+
+  private removePhoto(p: Photo): number {
     const wasGroup = this.st.inGroup;
     const list = wasGroup ? this.gFrames(wasGroup) : this.chrono().map((it) => this.itemPhoto(it));
     const i = list.indexOf(p);
     p.erased = true;
+    const detached = this.cleanupAfterErase([p]);
     this.refresh();
     if (this.st.photo === p) {
       if (wasGroup && this.gFrames(wasGroup).length) {
@@ -1188,6 +2010,7 @@ export class PlaybackEngine {
         this.st.photo = l.length ? this.itemPhoto(l[Math.min(Math.max(i, 0), l.length - 1)]) : null;
       }
     }
+    return detached;
   }
 
   private safeView(v: ViewName): ViewName {
@@ -1201,31 +2024,41 @@ export class PlaybackEngine {
     return v;
   }
 
+  private startMovie(): void {
+    const m = this.st.movie;
+    const p = this.st.photo;
+    if (!p || p.type !== 'movie') return;
+    if (m.playing) return;
+    m.playing = true;
+    if (this.movieTimer) clearInterval(this.movieTimer);
+    if (m.t >= p.dur) m.t = 0;
+    this.movieTimer = setInterval(() => {
+      if (!this.st.photo || this.st.photo.type !== 'movie') {
+        this.stopMovie();
+        return;
+      }
+      m.t += 0.2;
+      if (m.t >= this.st.photo.dur) {
+        m.t = this.st.photo.dur;
+        this.stopMovie();
+      }
+      if (this.st.view === 'single') this.render('');
+    }, 200);
+  }
+
   private toggleMovie(): void {
     const m = this.st.movie;
     const p = this.st.photo;
-    if (!p) return;
-    m.playing = !m.playing;
-    if (this.movieTimer) clearInterval(this.movieTimer);
-    if (m.playing) {
-      if (m.t >= p.dur) m.t = 0;
-      this.movieTimer = setInterval(() => {
-        if (!this.st.photo || this.st.photo.type !== 'movie') {
-          this.stopMovie();
-          return;
-        }
-        m.t += 0.2;
-        if (m.t >= this.st.photo.dur) {
-          m.t = this.st.photo.dur;
-          this.stopMovie();
-        }
-        if (this.st.view === 'single') this.render('');
-      }, 200);
-    }
+    if (!p || p.type !== 'movie') return;
+    if (m.playing) this.stopMovie();
+    else this.startMovie();
   }
 
-  private stopMovie(): void {
-    if (this.st) this.st.movie.playing = false;
+  private stopMovie(resetTime = false): void {
+    if (this.st) {
+      this.st.movie.playing = false;
+      if (resetTime) this.st.movie.t = 0;
+    }
     if (this.movieTimer) {
       clearInterval(this.movieTimer);
       this.movieTimer = undefined;
@@ -1303,17 +2136,6 @@ export class PlaybackEngine {
     ];
   }
 
-  private qScopeHeader(active: 'frame' | 'group', hasSwitch: boolean, label: string): string {
-    const qBadge =
-      '<span style="width:28px;height:28px;border-radius:4px;border:1.5px solid #ddd;display:inline-flex;align-items:center;justify-content:center;font-size:17px;font-weight:700;letter-spacing:0">Q</span>';
-    if (!hasSwitch) {
-      return `<span style="display:inline-flex;align-items:center;gap:12px">${qBadge}${label}</span>`;
-    }
-    const pill = (id: 'frame' | 'group', txt: string) =>
-      `<span data-qscope="${id}" style="padding:3px 10px;border-radius:4px;font-size:16px;letter-spacing:1.4px;cursor:pointer;${active === id ? 'background:#e6e6e6;color:#111;font-weight:600' : 'color:#aaa;border:1px solid #3c3c3c'}">${txt}</span>`;
-    return `<span style="display:inline-flex;align-items:center;gap:8px">${qBadge}${pill('frame', 'FRAME')}${pill('group', 'GROUP')}</span>`;
-  }
-
   private actionItems(g: PhotoGroup): ListRow[] {
     const fr = this.gFrames(g);
     const keep = fr.filter((f) => !f.rejected);
@@ -1336,18 +2158,24 @@ export class PlaybackEngine {
       noChev: nc,
     };
     const keySlot = this.liveSlotOf(key.recipe);
+    const activeFrame = this.st.inGroup ? this.st.photo : key;
+    const origForActive = this.originOf(activeFrame);
+    const gotoOrigRows: ListRow[] = origForActive
+      ? [{ label: 'GO TO ORIGINAL', value: fno(origForActive), a: 'gotoOrig' }]
+      : [];
     if (this.OPT.qStack === 'drawer') {
       return [
         ...(this.OPT.groupToggle === 'qtop' ? [gRow] : []),
         { label: 'RATING', value: rateVal, cls: rates.length > 1 ? 'muted' : '', a: 'rate' },
         { label: 'PROTECT', value: prot ? 'ON' : 'OFF', a: 'protect', noChev: nc },
         {
-          label: 'RAW CONVERSION',
+          label: 'EDIT',
           value: hasRaw ? key.recipe : 'NO RAW',
           cls: hasRaw ? '' : 'muted',
           a: 'raw',
           dim: !hasRaw,
         },
+        ...gotoOrigRows,
         {
           label: 'LOAD RECIPE TO SHOOT',
           value: key.c ? (keySlot ? `IN ${keySlot}` : 'CHOOSE SLOT') : '',
@@ -1368,6 +2196,8 @@ export class PlaybackEngine {
         },
         { label: this.gOn(g) ? 'UNGROUP THIS' : 'STACK AGAIN', value: '', a: 'ungroup' },
         ...(this.OPT.groupToggle === 'qview' ? [{ label: '', sec: 'VIEW' }, gRow] : []),
+        { label: '', sec: 'SETTINGS' },
+        { label: 'PLAYBACK SETTINGS', value: '', a: 'menu' },
       ];
     }
     return [
@@ -1375,12 +2205,13 @@ export class PlaybackEngine {
       { label: 'RATE GROUP', value: rateVal, cls: rates.length > 1 ? 'muted' : '', a: 'rate' },
       { label: 'PROTECT GROUP', value: prot ? 'ON' : 'OFF', a: 'protect', noChev: nc },
       {
-        label: 'RAW CONVERT ALL',
+        label: 'EDIT ALL',
         value: hasRaw ? key.recipe : 'NO RAW',
         cls: hasRaw ? '' : 'muted',
         a: 'raw',
         dim: !hasRaw,
       },
+      ...gotoOrigRows,
       { label: 'COMPARE PICKS', value: String(fr.filter((f) => f.picked).length), a: 'cmp' },
       { label: this.gOn(g) ? 'UNGROUP THIS' : 'STACK AGAIN', value: '', a: 'ungroup' },
       ...(this.OPT.groupToggle === 'fn' ? [] : [gRow]),
@@ -1392,6 +2223,7 @@ export class PlaybackEngine {
         dim: !others.length,
         noChev: true,
       },
+      { label: 'PLAYBACK SETTINGS', value: '', a: 'menu' },
     ];
   }
 
@@ -1419,6 +2251,8 @@ export class PlaybackEngine {
       { label: 'MARK REJECT', value: p.rejected ? 'ON' : 'OFF', a: 'reject', noChev: nc },
     ];
     const slotNow = this.liveSlotOf(p.recipe);
+    const canRaw = p.raw || Boolean(p.versions?.length || p.sourcePhotoNo !== undefined);
+    const origPhoto = this.originOf(p);
     const tail: ListRow[] =
       p.type === 'movie'
         ? [
@@ -1428,12 +2262,15 @@ export class PlaybackEngine {
           ]
         : [
             {
-              label: 'RAW CONVERSION',
-              value: p.raw ? p.recipe : 'NO RAW',
-              cls: p.raw ? '' : 'muted',
+              label: 'EDIT',
+              value: canRaw ? p.recipe : 'NO RAW',
+              cls: canRaw ? '' : 'muted',
               a: 'raw',
-              dim: !p.raw,
+              dim: !canRaw,
             },
+            ...(origPhoto
+              ? [{ label: 'GO TO ORIGINAL', value: fno(origPhoto), a: 'gotoOrig' }]
+              : []),
             { label: 'CROP', value: '', a: 'stock' },
             { label: 'RESIZE', value: '', a: 'stock' },
             {
@@ -1447,7 +2284,11 @@ export class PlaybackEngine {
           ];
     const viewSec: ListRow[] =
       this.OPT.groupToggle === 'qview' ? [{ label: '', sec: 'VIEW' }, gRow] : [];
-    return [...base, ...tail, ...viewSec];
+    const settingsSec: ListRow[] = [
+      { label: '', sec: 'SETTINGS' },
+      { label: 'PLAYBACK SETTINGS', value: '', a: 'menu' },
+    ];
+    return [...base, ...tail, ...viewSec, ...settingsSec];
   }
 
   private qRows(p: Photo): ListRow[] {
@@ -1460,9 +2301,16 @@ export class PlaybackEngine {
     const r = this.rejects();
     const out: ListRow[] = [];
     if (p) {
+      const derivedCount = this.photos.filter(
+        (x) => !x.erased && x.sourcePhotoNo === p.no && x.no !== p.no,
+      ).length;
       out.push({
         label: 'ERASE THIS FRAME',
-        value: p.protect ? 'PROTECTED' : `${fileKind(p)} · NO UNDO`,
+        value: p.protect
+          ? 'PROTECTED'
+          : derivedCount > 0
+            ? `${fileKind(p)} · ${derivedCount} ${derivedCount === 1 ? 'EDIT' : 'EDITS'} → JPEG`
+            : `${fileKind(p)} · NO UNDO`,
         cls: 'danger',
         a: 'all',
         noChev: true,
@@ -1519,132 +2367,181 @@ export class PlaybackEngine {
 
   /* ---------- view renderers ---------- */
 
-  private renderViewHtml(view: ViewName): string {
+  /** The model of a screen drawn by a component. */
+  private viewModel(view: ComponentView): ViewModel {
     switch (view) {
-      case 'single':
-        return this.renderSingle();
       case 'lib':
-        return this.renderLib();
-      case 'picker':
-        return this.renderPicker();
-      case 'stack':
-        return this.renderStack();
-      case 'actions':
-        return this.renderActions();
-      case 'compare':
-        return this.renderCompare();
-      case 'zoom':
-        return this.renderZoom();
-      case 'qpage':
-        return this.renderQPage();
-      case 'slotpick':
-        return this.renderSlotPick();
+        return this.libModel();
       case 'erase':
-        return this.renderErase();
+        return this.eraseModel();
       case 'purge':
-        return this.renderPurge();
+        return this.purgeModel();
+      case 'qpage':
+        return this.qPageModel();
+      case 'slotpick':
+        return this.slotPickModel();
+      case 'picker':
+        return this.pickerModel();
+      case 'compare':
+        return this.compareModel();
       case 'rejects':
-        return this.renderRejects();
+        return this.rejectsModel();
+      case 'stack':
+        return this.stackModel();
+      case 'actions':
+        return this.actionsModel();
+      case 'zoom':
+        return this.zoomModel();
+      case 'single':
+        return this.singleModel();
     }
   }
 
-  private renderSingle(): string {
+  /** What the photo's quality says: its JPEG and RAW files. */
+  private qualityOf(p: Photo): string {
+    return `${p.jpeg ? 'F' : ''}${p.jpeg && p.raw ? '+' : ''}${p.raw ? 'RAW' : ''}`;
+  }
+
+  private singleModel(): SingleModel {
     const p = this.st.photo;
-    if (!p) {
-      return '<div class="abs" style="inset:0;display:flex;align-items:center;justify-content:center;font-size:26px;color:#ccc;background:#111">NO IMAGE</div>';
-    }
-    if (this.st.disp === 2) return this.renderInfo(p);
+    if (!p) return { view: 'single', body: { kind: 'none' } };
+    if (this.st.disp === 2) return this.infoModel(p);
     const g = p.group && this.gOn(p.group) ? p.group : null;
-    let h = `<div class="photo">${sceneHtml(p, 'left:0;top:0;width:720px;height:480px')}</div>`;
-    if (p.rejected) h += '<div class="abs" style="inset:0;background:rgba(0,0,0,.35)"></div>';
-    if (this.st.disp === 1) {
-      if (p.type === 'movie' && !this.st.movie.playing) {
-        h += `<div class="abs mbtn" style="left:315px;top:195px;width:90px;height:90px;border-radius:50%;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center">${ICONS.play()}</div>`;
+    const clean = this.st.disp === 1;
+    const movie = p.type === 'movie';
+    const m = this.st.movie;
+    const strip = this.st.inGroup && !movie ? this.singleStrip(p, !clean) : null;
+    const hist = this.st.histOverlay && !movie ? this.histOverlay(p, !clean) : null;
+    let button: SinglePhotoBody['button'] = null;
+    if (clean) {
+      if (movie && !m.playing) button = { icon: ICONS.play(), alpha: 0.55 };
+    } else if (movie) {
+      button = { icon: m.playing ? ICONS.pause() : ICONS.play(), alpha: 0.58 };
+    }
+    let hud: SingleHud | null = null;
+    if (!clean) {
+      const neutral = this.OPT.recipeStyle === 'neutral';
+      let belongs: Picture['belongs'];
+      let opens = false;
+      if (this.st.inGroup) {
+        const fr = this.gFrames(this.st.inGroup);
+        belongs = {
+          text: `${this.st.inGroup.short} ${fr.indexOf(p) + 1}/${fr.length}`,
+          group: true,
+        };
+      } else if (g) {
+        belongs = { text: `${g.short} · ${this.gFrames(g).length}`, group: true };
+        opens = true;
+      } else if (!p.versionLabel) {
+        const tag = p.developedUrl ? 'DEV' : movie ? 'MOV' : null;
+        if (tag) belongs = { text: tag, group: false };
       }
-      return h + (this.st.inGroup && p.type !== 'movie' ? this.renderSingleStrip(p, false) : '');
+      hud = {
+        movie: movie
+          ? {
+              time: fmtDur(m.t),
+              dur: fmtDur(p.dur),
+              pct: (m.t / p.dur) * 100,
+              cue: m.playing ? '▼ STOP' : '▲ PLAY',
+              vol: m.vol,
+            }
+          : null,
+        picture: {
+          title: fno(p),
+          when: dateOf(p),
+          belongs,
+          version: p.versionLabel,
+          opens,
+          rating: p.rating || undefined,
+          protected: p.protect,
+          mark: p.rejected ? 'reject' : p.picked ? 'pick' : null,
+          markPop: p === this.badgePopPhoto,
+          file: movie ? '4K 30P' : this.qualityOf(p),
+          exposure: movie ? undefined : [p.ss, p.f, p.iso, p.ev],
+          look: movie
+            ? undefined
+            : {
+                recipe: p.recipe,
+                slot: !neutral && p.c ? p.c : undefined,
+                size: neutral ? '· 3:2 L' : '3:2 L',
+              },
+          tone: neutral ? 'neutral' : 'colored',
+          tall: Boolean(this.st.inGroup),
+        },
+      };
     }
-    h += `<div class="scrimT"></div><div class="scrimB"${this.st.inGroup ? ' style="height:220px"' : ''}></div>`;
-    if (p.type === 'movie') h += this.renderSingleMovie(p);
-    let chip = '';
-    if (this.st.inGroup) {
-      const fr = this.gFrames(this.st.inGroup);
-      chip = `<span class="chip" data-t="chip">${ICONS.stack()}<span>${this.st.inGroup.short} ${fr.indexOf(p) + 1}/${fr.length}</span></span>`;
-    } else if (g) {
-      chip = `<span class="chip" data-t="chip">${ICONS.stack()}<span>${g.short} · ${this.gFrames(g).length}</span></span><span class="ov-sm" style="font-size:16.5px;font-weight:500;color:#f4f4f4">▲ STEP · OK OPEN</span>`;
-    } else if (p.type === 'movie') {
-      chip = '<span class="chip">MOV</span>';
-    }
-    const neutral = this.OPT.recipeStyle === 'neutral';
-    const topSlot =
-      !neutral && p.c
-        ? `<span style="padding:1px 7px;border-radius:4px;background:#8f6ae8;font-size:18px;font-weight:700">${p.c}</span>`
-        : '';
-    const qual =
-      p.type === 'movie'
-        ? '4K 30P'
-        : `${p.jpeg ? 'F' : ''}${p.jpeg && p.raw ? '+' : ''}${p.raw ? 'RAW' : ''}`;
-    h += `<div class="abs ov" style="left:20px;top:14px;width:680px;display:flex;align-items:flex-start;justify-content:space-between">
-      <div class="hudpill" style="display:flex;flex-direction:column;gap:3px">
-        <div style="display:flex;align-items:center;gap:12px"><span style="font-size:${neutral ? 23 : 26}px;letter-spacing:1px">${fno(p)}</span>${chip}</div>
-        <div class="ov-sm" style="font-size:16.5px;font-weight:500;color:#f2f2f2;letter-spacing:.35px">${dateOf(p)}</div>
-      </div>
-      <div class="hudpill" style="display:flex;align-items:center;gap:11px">${p.rating ? this.starsHtml(p.rating) : ''}${p.protect ? ICONS.lock() : ''}${this.marksHtml(p)}${topSlot}<span class="ov-md" style="font-size:19px;font-weight:500;color:#f0f0f0">${qual}</span></div></div>`;
-    if (this.st.inGroup && p.type !== 'movie') h += this.renderSingleStrip(p, true);
-    if (p.type !== 'movie') {
-      const recHtml = neutral
-        ? `<div class="hudpill ov-md" style="display:flex;align-items:center;gap:8px;font-size:18px;font-weight:500;color:#f2f2f2"><span>${p.recipe}</span><span style="color:#e0e0e0">· 3:2 L</span></div>`
-        : `<div class="hudpill" style="display:flex;align-items:baseline;gap:16px;font-size:25px"><span class="${p.c ? 'purple' : ''}">${p.recipe}</span><span style="color:#ddd">3:2 L</span></div>`;
-      h += `<div class="abs ov" style="left:20px;bottom:14px;width:680px;display:flex;justify-content:space-between;align-items:center">
-        <div class="hudpill" style="display:flex;gap:20px;font-size:${neutral ? 23 : 25}px"><span>${p.ss}</span><span>${p.f}</span><span>${p.iso}</span><span>${p.ev}</span></div>
-        ${recHtml}</div>`;
-    }
-    return h;
+    return {
+      view: 'single',
+      body: {
+        kind: 'photo',
+        scene: sceneHtml(p, 'left:0;top:0;width:720px;height:480px'),
+        rejected: p.rejected,
+        clean,
+        button,
+        hist,
+        strip,
+        hud,
+      },
+    };
   }
 
-  private renderSingleStrip(p: Photo, label: boolean): string {
-    const g = this.st.inGroup;
-    if (!g) return '';
+  private singleStrip(p: Photo, label: boolean): SingleStrip {
+    const g = this.st.inGroup!;
     const fr = this.gFrames(g);
     const i = fr.indexOf(p);
     const key = this.keyOf(g);
-    const hdr = label
-      ? `<div class="abs strip" style="left:20px;top:314px;width:680px;display:flex;justify-content:space-between;align-items:center;font-size:16.5px;letter-spacing:.4px"><span class="stripcap">${g.label} · ${hms(fr[0].abs)}</span><span class="stripcap">${fr.filter((x) => x.picked).length} PICKED · ▼ CLOSE</span></div>`
-      : '';
-    return hdr + this.groupRoll(fr, i, key, 344, 60, 40, 66);
+    return {
+      head: label
+        ? {
+            left: `${g.label} · ${hms(fr[0].abs)}`,
+            right: `${fr.filter((x) => x.picked).length} PICKED · ▲ GRID · AF-L COMPARE · ▼/BACK EXIT`,
+          }
+        : null,
+      roll: this.groupRoll(fr, i, key, 344, 60, 40, 66),
+    };
   }
 
-  private renderSingleMovie(p: Photo): string {
-    const m = this.st.movie;
-    const pct = (m.t / p.dur) * 100;
-    return `<div class="abs mbtn" style="left:315px;top:195px;width:90px;height:90px;border-radius:50%;background:rgba(0,0,0,.58);display:flex;align-items:center;justify-content:center">${m.playing ? ICONS.pause() : ICONS.play()}</div>
-      <div class="abs ov" style="left:20px;top:416px;width:680px;display:flex;align-items:center;gap:14px;font-size:20px">
-        <span>${fmtDur(m.t)}</span><div style="position:relative;flex:1;height:6px;border-radius:3px;background:rgba(255,255,255,.35)"><div style="position:absolute;left:0;top:0;height:6px;width:${pct}%;border-radius:3px;background:#fff"></div><div style="position:absolute;left:calc(${pct}% - 8px);top:-5px;width:16px;height:16px;border-radius:50%;background:#fff"></div></div><span style="color:#eee">${fmtDur(p.dur)}</span><span style="color:#ddd;font-size:17px">VOL ${m.vol}</span></div>`;
+  private histOverlay(p: Photo, withHud: boolean): SingleHist {
+    const channels = this.OPT.histOverlayMode === 'channels';
+    return {
+      channels,
+      edge: this.st.inGroup ? { top: 64 } : { bottom: withHud ? 54 : 18 },
+      title:
+        p.film === 'ACROS'
+          ? 'LUMA HISTOGRAM'
+          : channels
+            ? 'Y / R / G / B HISTOGRAM'
+            : 'RGB HISTOGRAM',
+      body: channels ? histChannelsSvg(p, 252, 42) : histSvg(p, 252, 96),
+    };
   }
 
-  private renderInfo(p: Photo): string {
-    const page = this.st.infoPage || 0;
+  /** A frame's info pages, RECIPE, CAMERA and FILE, as the camera's info
+   * display lists them. */
+  infoPages(p: Photo): readonly { name: string; rows: readonly (readonly [string, string])[] }[] {
     const [expMode, meter] = (p.mode || 'A · MULTI').split(' · ');
     const flNum = parseInt(p.fl, 10) || 35;
     const flEq = Math.round(flNum * 1.5);
     const hasOis = /55-200|100-400/.test(p.lens);
     const isLong = p.ss.includes('"');
     const gAll = p.group ? this.gFrames(p.group) : null;
-    const pages: readonly { name: string; rows: readonly (readonly [string, string])[] }[] = [
+    const dev = p.developedSummary;
+    return [
       {
         name: 'RECIPE',
         rows: [
-          ['FILM', p.film],
-          ['GRAIN', p.c ? 'WEAK' : 'OFF'],
-          ['DR', 'DR200'],
-          ['WB', 'AUTO'],
-          ['WB SHIFT', p.c ? 'R+2 B-5' : '0'],
-          ['COLOR', p.c ? '+2' : '0'],
-          ['HIGHLIGHT', p.c ? '+1' : '0'],
-          ['SHADOW', p.c ? '+1' : '0'],
-          ['SHARP', p.c ? '+1' : '0'],
-          ['NR', p.c ? '-4' : '0'],
-          ['CHROME FX', p.c ? 'STRONG' : 'OFF'],
-          ['CLARITY', p.c ? '+1' : '0'],
+          ['FILM', dev?.FILM ?? p.film],
+          ['GRAIN', dev?.GRAIN ?? (p.c ? 'WEAK' : 'OFF')],
+          ['DR', dev?.DR ?? 'DR200'],
+          ['WB', dev?.WB ?? 'AUTO'],
+          ['WB SHIFT', dev?.['WB SHIFT'] ?? (p.c ? 'R+2 B-5' : '0')],
+          ['COLOR', dev?.COLOR ?? (p.c ? '+2' : '0')],
+          ['HIGHLIGHT', dev?.HIGHLIGHT ?? (p.c ? '+1' : '0')],
+          ['SHADOW', dev?.SHADOW ?? (p.c ? '+1' : '0')],
+          ['SHARP', dev?.SHARP ?? (p.c ? '+1' : '0')],
+          ['NR', dev?.NR ?? (p.c ? '-4' : '0')],
+          ['CHROME FX', dev?.['CHROME FX'] ?? (p.c ? 'STRONG' : 'OFF')],
+          ['CLARITY', dev?.CLARITY ?? (p.c ? '+1' : '0')],
         ],
       },
       {
@@ -1668,7 +2565,7 @@ export class PlaybackEngine {
         name: 'FILE',
         rows: [
           ['FILE', `DSCF${String(p.no).padStart(4, '0')}`],
-          ['FOLDER', '100_FUJI'],
+          ['FOLDER', `${p.folder ?? 100}_FUJI`],
           ['SIZE', '6000×4000'],
           ['ASPECT', '3:2 L'],
           ['QUALITY', `${p.jpeg ? 'F' : ''}${p.jpeg && p.raw ? '+' : ''}${p.raw ? 'RAW' : ''}`],
@@ -1685,156 +2582,131 @@ export class PlaybackEngine {
         ],
       },
     ];
+  }
+
+  private infoModel(p: Photo): SingleModel {
+    const page = this.st.infoPage || 0;
+    const pages = this.infoPages(p);
     const defaults = new Set(['0', 'OFF', 'AUTO', 'DR100', 'PROVIA', 'NO', '—', 'SINGLE']);
-    const valColor = (v: string) => (defaults.has(v) ? '#888' : '#eee');
-    const t = dateOf(p);
     const G = this.st.inGroup && p.type !== 'movie' ? this.st.inGroup : null;
     const gk = p.group && this.gOn(p.group) ? p.group : null;
     const gfr = G ? this.gFrames(G) : null;
-    const chip =
+    const stack =
       G && gfr
-        ? `<span class="chip" data-t="chip" style="font-size:17px;padding:0 8px;margin-left:14px;letter-spacing:1px">${ICONS.stack('#fff', 16)}<span>${G.short} ${gfr.indexOf(p) + 1}/${gfr.length}</span></span>`
+        ? `${G.short} ${gfr.indexOf(p) + 1}/${gfr.length}`
         : gk
-          ? `<span class="chip" data-t="chip" style="font-size:17px;padding:0 8px;margin-left:14px;letter-spacing:1px">${ICONS.stack('#fff', 16)}<span>${gk.short} · ${this.gFrames(gk).length}</span></span>`
-          : '';
+          ? `${gk.short} · ${this.gFrames(gk).length}`
+          : null;
     const tw = G ? 252 : 330;
     const th = G ? 168 : 220;
     const rx = G ? 288 : 370;
     const rw = 700 - rx;
     const hh = G ? 74 : 104;
     const showAf = this.OPT.blinkies ? Boolean(p.fp || p.person) : p.person;
-    const hiClip = this.OPT.blinkies && p.exp > 1.05;
-    let afBox = '';
+    let af: SingleInfoBody['af'] = null;
     if (showAf) {
       const [fx, fy] = this.focusPoint(p);
       const sz = G ? 32 : 40;
-      afBox = `<div class="abs" style="left:${fx * tw - sz / 2}px;top:${fy * th - sz / 2}px;width:${sz}px;height:${sz}px;border:2px solid #4cd964;box-shadow:0 0 0 1px rgba(0,0,0,.6)"></div>`;
+      af = { x: fx * tw - sz / 2, y: fy * th - sz / 2, size: sz };
     }
     const slotNow = this.liveSlotOf(p.recipe);
-    const slotTag =
-      page === 0 && slotNow
-        ? `<span style="padding:0 6px;border-radius:3px;border:1px solid #4a4a4a;color:#bbb;font-size:13.5px;letter-spacing:.5px">IN ${slotNow}</span>`
-        : '';
-    const hdrRight = `<span style="display:inline-flex;align-items:center;gap:12px">${p.protect ? ICONS.lock() : ''}${this.marksHtml(p)}<span style="font-size:18px;color:#aaa">${t}</span></span>`;
-    const subTabs = pages
-      .map(
-        (pgObj, idx) =>
-          `<span data-infopage="${idx}" style="cursor:pointer;padding:1px 7px;border-radius:3px;font-size:15px;letter-spacing:.8px;${idx === page ? 'background:#e6e6e6;color:#111;font-weight:600' : 'color:#999'}">${pgObj.name}</span>`,
-      )
-      .join('');
-    const pageMeta =
-      page === 0
-        ? `<span style="font-size:18px;color:#f0f0f0;margin-left:4px">${p.recipe}</span>${slotTag}`
-        : '';
-    return (
-      this.canvasBg() +
-      this.titleHtml(
-        `<span style="display:inline-flex;align-items:center;letter-spacing:1px">${fno(p)}${chip}</span>`,
-        hdrRight,
-      ) +
-      (G && gfr ? this.groupRoll(gfr, gfr.indexOf(p), this.keyOf(G), 232, 54, 36, 60) : '') +
-      `<div class="abs info-thumb" style="left:20px;top:58px;width:${tw}px;height:${th}px;overflow:hidden">${sceneHtml(p, 'inset:0')}${hiClip ? '<div class="blink"></div><div class="badge" style="position:absolute;left:6px;top:6px;background:rgba(195,28,36,.88);font-size:13px">HI CLIP</div>' : ''}${afBox}</div>
-    <div class="abs" style="left:${rx}px;top:58px;width:${rw}px;display:flex;flex-direction:column;gap:${G ? 6 : 10}px">
-      ${histSvg(p, rw, hh)}
-      <div style="display:flex;gap:14px;font-size:${G ? 22 : 24}px;white-space:nowrap"><span>${p.ss}</span><span>${p.f}</span><span>${p.iso}</span><span>${p.ev}</span></div>
-      <div style="display:flex;align-items:baseline;justify-content:space-between;gap:10px;font-size:17.5px;color:#bbb"><span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${p.lens} · <span style="color:#ddd">${p.fl}</span></span><span style="font-size:15px;color:#999;letter-spacing:.4px;white-space:nowrap">${p.mode}</span></div>
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:17px;color:#bbb;white-space:nowrap"><span style="overflow:hidden;text-overflow:ellipsis">3:2 L · ${p.jpeg ? 'F' : ''}${p.jpeg && p.raw ? '+' : ''}${p.raw ? 'RAW' : ''} · ${p.drive}</span><span>${p.rating ? this.starsHtml(p.rating) : ''}</span></div>
-    </div>
-    <div class="abs info-sec" style="left:20px;top:${G ? 290 : 294}px;width:680px;border-top:1px solid #2c2c2c;padding-top:8px">
-      <div style="display:flex;align-items:center;gap:8px">${subTabs}${pageMeta}<span style="margin-left:auto;font-size:15px;color:#999;letter-spacing:.5px">OK ${page + 1}/3</span></div>
-      <div class="info-grid" style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));column-gap:22px;row-gap:6px;margin-top:8px">${pages[
-        page
-      ].rows
-        .map(
-          ([k, v]) =>
-            `<div style="display:flex;justify-content:space-between;font-size:17.5px;border-bottom:1px solid #262626;padding-bottom:3px"><span style="color:#9a9a9a">${k}</span><span style="color:${valColor(v)}">${v}</span></div>`,
-        )
-        .join('')}</div>
-    </div>`
-    );
+    return {
+      view: 'single',
+      body: {
+        kind: 'info',
+        no: fno(p),
+        stack,
+        protect: p.protect,
+        mark: p.rejected ? 'reject' : p.picked ? 'pick' : null,
+        markPop: p === this.badgePopPhoto,
+        date: dateOf(p),
+        roll: G && gfr ? this.groupRoll(gfr, gfr.indexOf(p), this.keyOf(G), 232, 54, 36, 60) : null,
+        scene: sceneHtml(p, 'inset:0'),
+        thumb: { w: tw, h: th },
+        hiClip: this.OPT.blinkies && p.exp > 1.05,
+        af,
+        col: { x: rx, w: rw, gap: G ? 6 : 10, size: G ? 22 : 24 },
+        hist: histSvg(p, rw, hh),
+        ss: p.ss,
+        f: p.f,
+        iso: p.iso,
+        ev: p.ev,
+        lens: p.lens,
+        fl: p.fl,
+        mode: p.mode,
+        quality: this.qualityOf(p),
+        drive: p.drive,
+        rating: p.rating,
+        secTop: G ? 290 : 294,
+        tabs: pages.map((x) => x.name),
+        page,
+        recipe: page === 0 ? p.recipe : null,
+        slotTag: page === 0 && slotNow ? slotNow : null,
+        facts: pages[page].rows.map(([label, value]) => ({
+          term: 'fact' as const,
+          label,
+          value,
+          dim: defaults.has(value),
+        })),
+      },
+    };
   }
 
-  private renderCell(
+  private cellModel(
     it: GridItem,
-    focus: boolean,
     w: number,
     h: number,
     g: { layers: boolean; small: boolean; tiny: boolean },
-  ): string {
+  ): LibCell {
     const p = this.itemPhoto(it);
-    const info = this.S.info;
-    const softUnpicked = Boolean(it.unpicked);
-    let s = `<div style="position:relative;width:${w}px;height:${h}px">`;
-    if (it.stack && g.layers) {
-      s += `<div style="position:absolute;left:10px;top:-8px;width:${w - 20}px;height:${h}px;background:#3b3b3b"></div><div style="position:absolute;left:5px;top:-4px;width:${w - 10}px;height:${h}px;background:#5a5a5a"></div>`;
-    }
-    s += `<div style="position:absolute;inset:0;overflow:hidden">${sceneHtml(p, 'inset:0')}${(p.rejected && !it.stack) || softUnpicked ? '<div style="position:absolute;inset:0;background:rgba(0,0,0,.52)"></div>' : ''}</div>`;
-    if (it.stack && !g.layers) {
-      const t = g.tiny ? 10 : 14;
-      s += `<div style="position:absolute;right:0;top:0;border-style:solid;border-width:0 ${t}px ${t}px 0;border-color:transparent #fff transparent transparent;filter:drop-shadow(0 0 1px #000)"></div>`;
-    }
-    if (info !== 'OFF' && !g.tiny) {
-      if (it.stack) {
-        const fr = this.gFrames(it.stack);
-        const np = fr.filter((f) => f.picked).length;
-        s += `<div style="position:absolute;left:5px;bottom:5px" class="badge">${ICONS.stack('#fff', 13)}<span>${info === 'ALL' && !g.small ? `${it.stack.short} ` : ''}${fr.length}</span></div>`;
-        if (np) {
-          s +=
-            info === 'ALL' && !g.small
-              ? `<div style="position:absolute;right:5px;top:5px" class="badge" aria-label="${np} picked">${ICONS.check('#38d18f', 12)}<span>${np}</span></div>`
-              : `<div style="position:absolute;right:${g.layers ? 6 : 18}px;top:5px">${this.dotHtml('#26ba7b')}</div>`;
-        }
-      } else {
-        if (p.type === 'movie') {
-          s += `<div style="position:absolute;left:5px;bottom:5px" class="badge">${g.small ? 'MOV' : `MOV ${fmtDur(p.dur)}`}</div>`;
-        }
-        if (softUnpicked && !g.small) {
-          s += '<div style="position:absolute;left:5px;bottom:5px" class="badge">UNPICKED</div>';
-        }
-        if (g.small || info === 'MARKS') {
-          if (p.rejected) {
-            s += `<div style="position:absolute;right:5px;top:5px">${this.dotHtml('#e0444e')}</div>`;
-          } else if (p.picked) {
-            s += `<div style="position:absolute;right:5px;top:5px">${this.dotHtml('#26ba7b')}</div>`;
-          }
-        } else {
-          const m = this.marksHtml(p);
-          if (m) s += `<div style="position:absolute;right:5px;top:5px">${m}</div>`;
-          else if (softUnpicked)
-            s += '<div style="position:absolute;right:5px;top:5px"><div class="open"></div></div>';
-        }
-        if (p.rating && info === 'ALL' && !g.small) {
-          s += `<div style="position:absolute;left:5px;top:5px" class="badge">★${p.rating}</div>`;
-        }
-      }
-    } else if (g.tiny && info !== 'OFF' && !it.stack && (p.picked || p.rejected)) {
-      s += `<div style="position:absolute;right:3px;top:3px;transform:scale(.8)">${this.dotHtml(p.rejected ? '#e0444e' : '#26ba7b')}</div>`;
-    }
-    if (focus) s += '<div class="ring"></div>';
-    return `${s}</div>`;
+    return thumbCell(
+      {
+        photo: p,
+        stack: it.stack ? { short: it.stack.short, frames: this.gFrames(it.stack) } : null,
+        info: this.S.info,
+        layers: g.layers,
+        small: g.small,
+        tiny: g.tiny,
+        unpicked: it.unpicked,
+        pop: p === this.badgePopPhoto,
+      },
+      w,
+      h,
+    );
   }
 
-  private renderGrid(
+  private gridBody(
     sections: readonly SectionEntry[],
     cur: number,
     scrollKey: 0 | 1,
-    A: { w: number; h: number },
+    A: { w: number; h: number; top: number },
     g: GridMetrics,
-  ): { html: string; layout: GridLayout } {
+  ): Extract<LibBody, { kind: 'grid' }> {
     const L = this.gridLayout(sections, g);
     const { r, rows: rs } = this.gridPos(L, cur);
     const fy = rs[r] ? rs[r].y : 0;
     const old = this.st.lib.scroll[scrollKey];
-    this.st.lib.scroll[scrollKey] = this.scrollFor(fy + g.lift, g.ch, old, A.h);
-    const sc = this.st.lib.scroll[scrollKey];
-    const iw = A.w - 2 * g.pad;
     const pc = this.st.lib.pcols;
     const zoom = Boolean(pc && pc !== g.cols && !this.rollFreeze);
+    const gf = scrollKey === 0 && !zoom && !this.rollFreeze ? this.groupFlip : null;
     const fx = rs[r] ? (cur - (rs[r].idx0 ?? 0)) * (g.cw + g.gap) : 0;
     const fyy = fy + g.lift;
 
-    let from: Record<number, { x: number; y: number; s: number }> | null = null;
+    if (gf) {
+      const maxSc = Math.max(0, L.height - A.h);
+      this.st.lib.scroll[scrollKey] = Math.max(
+        0,
+        Math.min(maxSc, Math.round(fyy - gf.focusScreenY)),
+      );
+    } else {
+      this.st.lib.scroll[scrollKey] = this.scrollFor(fyy, g.ch, old, A.h);
+    }
+    const sc = this.st.lib.scroll[scrollKey];
+    const iw = A.w - 2 * g.pad;
+
+    let from: Record<number, { x: number; y: number; s: number; cls?: string }> | null = null;
     let heads: number[] | null = null;
+    let headCls = 'flip';
     if (zoom && pc) {
       const og = this.gm(A.w, pc);
       const oL = this.gridLayout(sections, og);
@@ -1856,61 +2728,120 @@ export class PlaybackEngine {
           });
         }
       }
+    } else if (gf) {
+      from = {};
+      heads = gf.heads.map((sy) => sy + sc);
+      headCls = 'flip-grp';
+      for (const row of L.rows) {
+        if (!row.items) continue;
+        const idx0 = row.idx0 ?? 0;
+        row.items.forEach((it, j) => {
+          const p = this.itemPhoto(it);
+          const exact = gf.byPhoto.get(p);
+          const fallback = it.stack
+            ? gf.byGroup.get(it.stack)
+            : p.group
+              ? gf.byGroup.get(p.group)
+              : undefined;
+          const prev = exact ?? fallback;
+          if (prev && from) {
+            const isFan = !exact && gf.expanding;
+            from[idx0 + j] = {
+              x: prev.x,
+              y: prev.y + sc,
+              s: isFan ? 0.88 : 1,
+              cls: isFan ? 'flip-fan' : 'flip-grp',
+            };
+          }
+        });
+      }
     }
 
-    const flip = (i: number, x: number, y: number): string => {
+    const flipOf = (i: number, x: number, y: number): LibFlip | null => {
       const f = from?.[i];
-      return f
-        ? ` class="flip" style="--fx:${f.x - x}px;--fy:${f.y - y}px;--fs:${f.s};`
-        : ' style="';
+      if (!f) return null;
+      const dx = f.x - x;
+      const dy = f.y - y;
+      if (f.cls === 'flip-grp' && Math.abs(dx) < 1 && Math.abs(dy) < 1) return null;
+      return { cls: f.cls ?? 'flip', fx: dx, fy: dy, fs: f.s };
     };
 
-    let out = `<div class="${this.scrolledAttr(zoom || !pc ? sc : old, sc)}position:absolute;left:${g.pad}px;top:${-sc}px;width:${iw}px">`;
+    const dy = this.scrollDy(zoom || gf || !pc ? sc : old, sc);
+    const entries: LibGridEntry[] = [];
     let hi = 0;
     for (const row of L.rows) {
       if (row.head) {
         const hy = heads && heads[hi] !== undefined ? heads[hi] - row.y : 0;
         hi++;
-        out += `<div${hy ? ` class="flip" style="--fx:0px;--fy:${hy}px;--fs:1;` : ' style="'}position:absolute;left:${g.pad ? 0 : 12}px;top:${row.y}px;width:${iw - (g.pad ? 0 : 24)}px;height:40px;display:flex;align-items:center;justify-content:space-between;font-size:17px;color:#a0a0a0;letter-spacing:.5px"><span>${row.head.head}</span><span>${row.head.right}</span></div>`;
+        entries.push({
+          head: { text: row.head.head, right: row.head.right },
+          y: row.y,
+          left: g.pad ? 0 : 12,
+          width: iw - (g.pad ? 0 : 24),
+          hy,
+          cls: Math.abs(hy) >= 1 ? headCls : '',
+        });
       } else if (row.items) {
         const idx0 = row.idx0 ?? 0;
         row.items.forEach((it, j) => {
           const i = idx0 + j;
           const x = j * (g.cw + g.gap);
           const y = row.y + g.lift;
-          out += `<div data-i="${i}"${flip(i, x, y)}position:absolute;left:${x}px;top:${y}px">${this.renderCell(it, false, g.cw, g.ch, g)}</div>`;
+          entries.push({
+            cell: this.cellModel(it, g.cw, g.ch, g),
+            i,
+            x,
+            y,
+            flip: flipOf(i, x, y),
+          });
         });
       }
     }
+    let ring: LibRing | null = null;
     if (!this.st.lib.rail && rs.length) {
-      let ring = this.ringAt(
-        `grid${scrollKey}`,
-        [scrollKey, g.cols, this.S.spacing, this.S.thumb, this.S.heads, A.w].join('|'),
-        fx,
-        fyy,
-        g.cw,
-        g.ch,
-      );
+      const ctx = [scrollKey, g.cols, this.S.spacing, this.S.thumb, this.S.heads, A.w].join('|');
+      const m = this.ringMotion(`grid${scrollKey}`, ctx, fx, fyy);
+      ring = {
+        x: fx,
+        y: fyy,
+        w: g.cw,
+        h: g.ch,
+        dx: m.dx,
+        dy: m.dy,
+        rmv: Boolean(m.dx || m.dy),
+        from: null,
+      };
       const f = from?.[cur];
       if (f) {
-        ring = ring
-          .replace('class="ring', 'class="ring flip')
-          .replace(
-            /--fx:[^;]*;--fy:[^;]*;/,
-            `transform-origin:5px 5px;--fx:${f.x - fx}px;--fy:${f.y - fyy}px;--fs:${f.s};`,
-          );
+        ring = {
+          ...ring,
+          dx: f.x - fx,
+          dy: f.y - fyy,
+          from: {
+            cls: f.cls === 'flip-grp' || f.cls === 'flip-fan' ? 'flip-grp' : 'flip',
+            fs: f.s,
+          },
+        };
       }
-      out += ring;
     }
-    return { html: `${out}</div>`, layout: L };
+    return {
+      kind: 'grid',
+      area: { top: A.top, width: A.w, height: A.h },
+      left: g.pad,
+      width: iw,
+      scroll: sc,
+      dy,
+      entries,
+      ring,
+    };
   }
 
-  private renderFilm(
+  private filmBody(
     secs: readonly SectionEntry[],
     cur: number,
-    A: { w: number; h: number },
+    A: { w: number; h: number; top: number },
     tab: number,
-  ): string {
+  ): Extract<LibBody, { kind: 'film' }> {
     const flat = secs.flatMap((s) => s.items);
     const it = flat[cur];
     const p = this.itemPhoto(it);
@@ -1933,82 +2864,113 @@ export class PlaybackEngine {
     const ph = Math.round(Math.min(labelTop - 26, (A.w - 60 - 200) / 1.5));
     const pw = Math.round(ph * 1.5);
     const sec = secs[sIdx[cur]] ?? secs[0];
-    let h = `<div style="position:absolute;left:20px;top:16px;width:${pw}px;height:${ph}px">${this.renderCell(it, false, pw, ph, { layers: Boolean(it.stack), small: false, tiny: false })}</div>`;
     const g = it.stack;
     const fr = g ? this.gFrames(g) : null;
-    h += `<div class="info" style="position:absolute;left:${pw + 40}px;top:14px;width:${A.w - pw - 60}px;display:flex;flex-direction:column;gap:8px;font-size:19px">
-      <div style="font-size:24px">${fno(p)}</div>
-      <div class="muted">${dayLabel(dayOf(p.abs))} · ${hm(p.abs)}</div>
-      ${
-        g && fr
-          ? `<div style="display:flex;align-items:center;gap:8px">${ICONS.stack('#fff', 18)}<span>${g.short} · ${fr.length}</span></div><div class="muted">${fr.filter((f) => f.picked).length} PICKED</div>`
-          : p.type === 'movie'
-            ? `<div>MOVIE · ${fmtDur(p.dur)}</div>`
-            : `<div>${p.ss} · ${p.f}</div><div>${p.iso}</div>`
-      }
-      <div class="muted" style="font-size:18px">${p.recipe}</div>
-      ${p.rating ? this.starsHtml(p.rating) : ''}</div>`;
-    h += `<div style="position:absolute;left:20px;top:${labelTop}px;width:${A.w - 40}px;display:flex;justify-content:space-between;font-size:17px;color:#a0a0a0;letter-spacing:.5px"><span>${sec.head}</span><span>${cur + 1} / ${flat.length}</span></div>`;
-    const thumbs = flat
-      .map((t, j) => {
-        const q = this.itemPhoto(t);
-        return `<div data-i="${j}" class="rth${j === cur && !this.st.lib.rail ? ' cur' : ''}" style="left:${xs[j]}px;width:${W}px;height:${H}px">${sceneHtml(q, 'inset:0')}${t.stack ? '<div style="position:absolute;left:0;top:0;right:0;height:3px;background:#fff;opacity:.85"></div>' : ''}${!t.stack && q.picked ? `<div style="position:absolute;right:3px;top:6px">${this.dotHtml('#26ba7b')}</div>` : ''}${!t.stack && q.rejected ? `<div style="position:absolute;right:3px;top:6px">${this.dotHtml('#e0444e')}</div>` : ''}</div>`;
-      })
-      .join('');
-    h += `<div class="rollbox" style="left:0;top:${stripTop - 10}px;width:${A.w}px;height:${H + 16}px">${this.rollStrip(`film${tab}`, `${tab}|${flat.length}|${this.S.grouped}`, xs, cur, A.w / 2 - W / 2, thumbs)}</div>`;
-    return h;
+    const detail =
+      g && fr
+        ? [
+            { text: `${g.short} · ${fr.length}`, icon: ICONS.stack('#fff', 18) },
+            { text: `${fr.filter((f) => f.picked).length} PICKED`, muted: true },
+          ]
+        : p.type === 'movie'
+          ? [{ text: `MOVIE · ${fmtDur(p.dur)}` }]
+          : [{ text: `${p.ss} · ${p.f}` }, { text: `${p.iso}` }];
+    const thumbs: LibThumb[] = flat.map((t, j) => {
+      const q = this.itemPhoto(t);
+      return {
+        x: xs[j],
+        scene: sceneHtml(q, 'inset:0'),
+        cur: j === cur && !this.st.lib.rail,
+        stack: Boolean(t.stack),
+        mark: !t.stack && q.picked ? 'pick' : !t.stack && q.rejected ? 'reject' : 'none',
+      };
+    });
+    const roll = this.rollMotion(
+      `film${tab}`,
+      `${tab}|${flat.length}|${this.S.grouped}`,
+      xs,
+      cur,
+      A.w / 2 - W / 2,
+    );
+    return {
+      kind: 'film',
+      area: { top: A.top, width: A.w, height: A.h },
+      pw,
+      ph,
+      cell: this.cellModel(it, pw, ph, { layers: Boolean(it.stack), small: false, tiny: false }),
+      info: {
+        left: pw + 40,
+        width: A.w - pw - 60,
+        no: fno(p),
+        when: `${dayLabel(dayOf(p.abs))} · ${hm(p.abs)}`,
+        detail,
+        recipe: p.recipe,
+        stars: p.rating ? this.starsHtml(p.rating) : '',
+      },
+      labelTop,
+      label: { head: sec.head, pos: `${cur + 1} / ${flat.length}` },
+      stripTop,
+      thumbs,
+      roll,
+    };
   }
 
-  private tabHead(tab: number): [string, string] {
+  private tabHead(tab: number): [string, LibRight] {
     const L = this.st.lib;
-    const cnt = (t: string) => `<span style="font-size:18px;color:#aaa">${t}</span>`;
     if (tab === 0) {
       const n = this.libFlat().length;
-      const gpill =
-        this.OPT.groupToggle === 'fn'
-          ? `<span data-t="grp" style="display:inline-flex;align-items:center;gap:5px;padding:1px 8px;border:1px solid ${this.S.grouped ? '#666' : '#ddd'};border-radius:4px;font-size:14px;color:${this.S.grouped ? '#ccc' : '#fff'};margin-right:10px;letter-spacing:.6px;cursor:pointer">${ICONS.stack(this.S.grouped ? '#ccc' : '#fff', 13)}${this.S.grouped ? 'STACKED' : 'FLAT'}</span>`
-          : '';
       return [
         'PLAYBACK · ALL',
-        `<span style="display:inline-flex;align-items:center">${gpill}${cnt(`${n} ITEMS · ${this.live().length} FRAMES`)}</span>`,
+        {
+          note: `${n} ITEMS · ${this.live().length} FRAMES`,
+          group: this.OPT.groupToggle === 'fn' ? { stacked: this.S.grouped } : null,
+        },
       ];
     }
-    if (tab === 1) return ['PICKS', cnt(`${this.live().filter((p) => p.picked).length} FRAMES`)];
+    if (tab === 1)
+      return ['PICKS', { note: `${this.live().filter((p) => p.picked).length} FRAMES` }];
     if (tab === 2) {
       if (this.OPT.daysView === 'sessions') {
         return [
           'SESSIONS & DAYS',
-          cnt(`${this.M.length} SESSIONS · ${this.daysWithPhotos().length} DAYS`),
+          { note: `${this.M.length} SESSIONS · ${this.daysWithPhotos().length} DAYS` },
         ];
       }
       return [
         'NOVEMBER 2026',
-        cnt(
-          `${this.OPT.layout === 'tabs' ? 'NOVEMBER 2026 · ' : ''}${this.daysWithPhotos().length} DAYS`,
-        ),
+        {
+          note: `${this.OPT.layout === 'tabs' ? 'NOVEMBER 2026 · ' : ''}${this.daysWithPhotos().length} DAYS`,
+        },
       ];
     }
     const n = this.menuItems().filter((x) => !x.sec).length;
-    return ['PLAYBACK MENU', this.pgHtml(Math.min(L.scur, n - 1) + 1, n)];
+    return ['PLAYBACK MENU', { at: Math.min(L.scur, n - 1) + 1, of: n }];
   }
 
-  private renderRail(active: number, focus: boolean): string {
-    const top = (i: number) => 12 + i * 62 + (i >= 3 ? 13 : 0);
-    const prev = this.st.lib.ptab;
-    const d = top(prev) - top(active);
-    const fl = this.hideTabs() ? ` float${this.st.lib.prail ? '' : ' slide'}` : '';
-    return `<div class="rail${focus ? ' focus' : ''}${fl}"><div class="pill${focus ? ' focus' : ''}${d ? ' mv' : ''}" style="top:${top(active)}px;--pd:${d}px"></div>${LIBRARY_TABS.map((t, i) => `${i === 3 ? '<div class="sep"></div>' : ''}<div data-tab="${i}" class="tab${i === active ? ' on' : ''}" aria-label="${t.name}" title="${t.name}">${t.svg}</div>`).join('')}</div>`;
-  }
-
-  private renderTbar(active: number, focus: boolean): string {
-    const fl = this.hideTabs() ? ` float${this.st.lib.prail ? '' : ' slide'}` : '';
-    return `<div class="tbar${focus ? ' focus' : ''}${fl}">${LIBRARY_TABS.map((t, i) => `${i === 3 ? '<div class="tsep"></div>' : ''}<div data-tab="${i}" class="ttab${i === active ? ' on' : ''}" aria-label="${t.name}" title="${t.name}">${t.svg}</div>`).join('')}<div class="tline"></div><div class="cnt">${this.tabHead(active)[1]}</div></div>`;
-  }
-
-  private renderChrome(tab: number): string {
+  private chromeModel(tab: number): LibChrome | null {
     const L = this.st.lib;
-    if (this.hideTabs() && !L.rail) return '';
-    return this.OPT.layout === 'tabs' ? this.renderTbar(tab, L.rail) : this.renderRail(tab, L.rail);
+    if (this.hideTabs() && !L.rail) return null;
+    const float = this.hideTabs();
+    const enter = float && !L.prail;
+    if (this.OPT.layout === 'tabs') {
+      return {
+        kind: 'tbar',
+        active: tab,
+        focus: L.rail,
+        float,
+        enter,
+        right: this.tabHead(tab)[1],
+      };
+    }
+    const top = (i: number) => 12 + i * 62 + (i >= 3 ? 13 : 0);
+    return {
+      kind: 'rail',
+      active: tab,
+      focus: L.rail,
+      float,
+      enter,
+      shift: top(L.ptab) - top(tab),
+    };
   }
 
   private calMove(days: readonly number[], cur: number, k: KeyCode): number {
@@ -2033,17 +2995,13 @@ export class PlaybackEngine {
     return best;
   }
 
-  private renderLib(): string {
+  private libModel(): LibModel {
     const L = this.st.lib;
     const tab = L.tab;
     const A = this.geo();
-    let h = `<div class="main" style="left:${A.x}px;width:${A.w}px"><div class="tabbody">`;
-    if (A.title) {
-      const [t, r] = this.tabHead(tab);
-      h += this.titleHtml(t, r);
-    }
-    const area = (inner: string) =>
-      `<div style="position:absolute;left:0;top:${A.top}px;width:${A.w}px;height:${A.h}px;overflow:hidden">${inner}</div>`;
+    const [t, right] = A.title ? this.tabHead(tab) : ['', { note: '' }];
+    let body: LibBody;
+    const area = (): LibArea => ({ top: A.top, width: A.w, height: A.h });
 
     if (tab === 0 || tab === 1) {
       const secs = tab === 0 ? this.libSections() : this.picksSections();
@@ -2052,73 +3010,70 @@ export class PlaybackEngine {
       else L.pcur = Math.max(0, Math.min(L.pcur, flat.length - 1));
       const cur = tab === 0 ? L.cur : L.pcur;
       if (!flat.length) {
-        h += `<div style="position:absolute;left:40px;top:${A.top + 130}px;width:${A.w - 80}px;text-align:center;font-size:22px;color:#bbb;line-height:1.4">${tab === 1 ? 'No picks yet.<br>Press AE-L on a frame to pick it.' : 'No images on the card.'}</div>`;
+        body = {
+          kind: 'empty',
+          top: A.top,
+          width: A.w,
+          lines:
+            tab === 1
+              ? ['No picks yet.', 'Press AE-L on a frame to pick it.']
+              : ['No images on the card.'],
+        };
       } else if (this.filmOn(tab)) {
-        h += area(this.renderFilm(secs, cur, A, tab));
+        body = this.filmBody(secs, cur, A, tab);
       } else {
-        h += area(this.renderGrid(secs, cur, tab, A, this.gm(A.w, L.cols)).html);
+        body = this.gridBody(secs, cur, tab, A, this.gm(A.w, L.cols));
       }
     } else if (tab === 2) {
       if (this.OPT.daysView === 'sessions') {
         const ss = this.sessionRows();
         L.dcur = Math.max(0, Math.min(L.dcur, Math.max(0, ss.length - 1)));
         let y = 0;
-        let out = '';
         let fy = 0;
         let lastDay: number | null = null;
+        const entries: Extract<LibBody, { kind: 'sessions' }>['entries'][number][] = [];
         ss.forEach((s, i) => {
           const d = dayOf(s.start);
           if (d !== lastDay) {
-            out += `<div class="sec" style="position:absolute;top:${y}px;width:${A.w}px">${d >= 27 ? `${dayLabel(d)} · NOV ${d}, 2026` : `NOV ${d}, 2026`}</div>`;
+            entries.push({
+              sec: d >= 27 ? `${dayLabel(d)} · NOV ${d}, 2026` : `NOV ${d}, 2026`,
+              y,
+            });
             y += 34;
             lastDay = d;
           }
           if (i === L.dcur) fy = y;
-          const np = s.photos.filter((f) => f.picked).length;
-          const thumbs = s.items
-            .slice(0, 3)
-            .map(
-              (it) =>
-                `<div style="position:relative;width:48px;height:32px;overflow:hidden;background:#111;flex-shrink:0">${sceneHtml(this.itemPhoto(it), 'inset:0')}</div>`,
-            )
-            .join('');
-          out += `<div data-i="${i}" class="row${this.fCls(i === L.dcur && !L.rail)}" style="position:absolute;top:${y}px;width:${A.w}px;gap:14px;padding-left:18px;height:62px">
-            <div style="display:flex;gap:4px;width:152px;flex-shrink:0">${thumbs}</div>
-            <span style="flex:1;min-width:0;font-size:22px">${hm(s.start)}${hm(s.end) !== hm(s.start) ? ` – ${hm(s.end)}` : ''}</span>
-            <span style="font-size:18px;color:#a0a0a0">${s.count} FR${np ? ` · <span style="color:#3ec7b5">${np} PICK</span>` : ''}</span>${ICONS.chev}</div>`;
+          entries.push({
+            i,
+            y,
+            focus: this.fCls(i === L.dcur && !L.rail),
+            thumbs: s.items.slice(0, 3).map((it) => sceneHtml(this.itemPhoto(it), 'inset:0')),
+            time: `${hm(s.start)}${hm(s.end) !== hm(s.start) ? ` – ${hm(s.end)}` : ''}`,
+            count: `${s.count} FR`,
+            picked: s.photos.filter((f) => f.picked).length,
+          });
           y += 62;
         });
         const old = L.scroll[2];
         L.scroll[2] = this.scrollFor(fy, 62, old, A.h);
-        h += area(
-          `<div class="${this.scrolledAttr(old, L.scroll[2])}position:absolute;left:0;top:${-L.scroll[2]}px;width:${A.w}px">${out}</div>`,
-        );
+        body = {
+          kind: 'sessions',
+          area: area(),
+          scroll: L.scroll[2],
+          dy: this.scrollDy(old, L.scroll[2]),
+          entries,
+        };
       } else {
         const days = this.daysWithPhotos();
         L.dcur = Math.max(0, Math.min(L.dcur, days.length - 1));
-        const counts: Record<number, number> = {};
-        this.live().forEach((p) => {
-          const d = dayOf(p.abs);
-          counts[d] = (counts[d] ?? 0) + 1;
-        });
-        const cw = A.w - 24;
-        const t0 = A.top + 8;
-        h += `<div style="position:absolute;left:12px;top:${t0}px;width:${cw}px;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;font-size:15px;color:#9a9a9a;text-align:center;letter-spacing:1px">${['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'].map((d) => `<div>${d}</div>`).join('')}</div>`;
-        h += `<div style="position:absolute;left:12px;top:${t0 + 24}px;width:${cw}px;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px">`;
-        const ch = Math.min(64, Math.floor((A.h - 40 - 5 * 4) / 6));
-        for (let i = 0; i < 42; i++) {
-          const d = i - 5;
-          const inM = d >= 1 && d <= 30;
-          const has = counts[d] ?? 0;
-          const rep = has
-            ? (this.live()
-                .filter((p) => dayOf(p.abs) === d)
-                .at(-1) ?? null)
-            : null;
-          const foc = Boolean(has && days[L.dcur] === d && !L.rail);
-          h += `<div${has ? ` data-day="${days.indexOf(d)}"` : ''} style="position:relative;height:${ch}px;overflow:hidden;background:${inM ? '#242424' : 'transparent'}">${rep ? sceneHtml(rep, 'inset:0') : ''}${inM ? `<div class="daynum ${has ? 'has' : 'empty'}">${d}</div>` : ''}${has ? `<div style="position:absolute;right:4px;bottom:4px" class="badge">${has}</div>` : ''}${foc ? '<div class="ring" style="left:0;top:0;right:0;bottom:0"></div>' : ''}</div>`;
-        }
-        h += '</div>';
+        const cells = monthCells(this.live(), L.rail ? null : (days[L.dcur] ?? null));
+        body = {
+          kind: 'calendar',
+          top: A.top + 8,
+          width: A.w,
+          cellH: Math.min(64, Math.floor((A.h - 40 - 5 * 4) / 6)),
+          cells,
+        };
       }
     } else {
       const items = this.menuItems();
@@ -2127,26 +3082,38 @@ export class PlaybackEngine {
       let y = 0;
       let fy = 0;
       let si = 0;
-      let out = '';
+      const sections: { title: string; rows: ViewRow[] }[] = [];
       items.forEach((it) => {
         if (it.sec) {
-          out += `<div class="sec" style="position:absolute;top:${y}px;width:${A.w}px">${it.sec}</div>`;
+          sections.push({ title: it.sec, rows: [] });
           y += 34;
           return;
         }
-        const f = si === L.scur && !L.rail;
-        if (f) fy = y;
+        if (si === L.scur && !L.rail) fy = y;
+        sections.at(-1)?.rows.push(it);
         si++;
-        out += `<div data-i="${si - 1}" class="row${this.fCls(f)}${it.dim ? ' dim' : ''}" style="position:absolute;top:${y}px;width:${A.w}px;font-size:25px"><span>${it.label}</span><span class="val"><span class="${it.cls ?? ''}">${it.value ?? ''}</span>${it.noChev ? '' : ICONS.chev}</span></div>`;
         y += 57;
       });
       const old = L.scroll[3];
       L.scroll[3] = this.scrollFor(fy, 57, old, A.h);
-      h += area(
-        `<div class="${this.scrolledAttr(old, L.scroll[3])}position:absolute;left:0;top:${-L.scroll[3]}px;width:${A.w}px">${out}</div>`,
-      );
+      body = {
+        kind: 'menu',
+        area: area(),
+        scroll: L.scroll[3],
+        dy: this.scrollDy(old, L.scroll[3]),
+        sections,
+        cur: L.rail ? -1 : L.scur,
+        slide: this.rowBarAnim,
+      };
     }
-    return `${h}</div></div>${this.renderChrome(tab)}`;
+    return {
+      view: 'lib',
+      left: A.x,
+      width: A.w,
+      title: A.title ? { t, right } : null,
+      body,
+      chrome: this.chromeModel(tab),
+    };
   }
 
   private libBg(): string {
@@ -2156,12 +3123,21 @@ export class PlaybackEngine {
     this.rollFreeze = true;
     let h = '';
     try {
-      h = this.renderLib();
+      h = this.modelHtml(this.libModel());
     } finally {
       this.scrollCarry = c;
       this.rollFreeze = fz;
     }
     return `<div class="still" style="position:absolute;inset:0">${h}</div>`;
+  }
+
+  /** A screen's markup, drawn once from its model. */
+  private modelHtml(model: ViewModel): string {
+    const el = document.createElement('div');
+    const unmount = mountView(el, model);
+    const h = el.innerHTML;
+    unmount();
+    return h;
   }
 
   private stackBg(): string {
@@ -2171,7 +3147,7 @@ export class PlaybackEngine {
     this.rollFreeze = true;
     let h = '';
     try {
-      h = this.renderStack();
+      h = this.modelHtml(this.stackModel());
     } finally {
       this.scrollCarry = c;
       this.rollFreeze = fz;
@@ -2185,7 +3161,7 @@ export class PlaybackEngine {
       this.rollFreeze = true;
       let h = '';
       try {
-        h = this.renderInfo((p ?? this.st.photo)!);
+        h = this.modelHtml(this.infoModel((p ?? this.st.photo)!));
       } finally {
         this.rollFreeze = fz;
       }
@@ -2194,143 +3170,130 @@ export class PlaybackEngine {
     return p ? sceneHtml(p, 'left:0;top:0;width:720px;height:480px') : this.canvasBg();
   }
 
-  private renderSecList(
+  /** Places a sectioned list's headings and rows, and scrolls to keep the
+   * focused row `cur` in view. */
+  private secLayout(
     items: readonly ListRow[],
     cur: number,
     scrollOld: number,
-    width: number,
-    size: number,
-  ): { sc: number; html: string } {
+  ): { scroll: number; entries: SecEntry[] } {
     let y = 0;
     let fy = 0;
     let si = 0;
-    let out = '';
-    items.forEach((it) => {
+    const entries: SecEntry[] = [];
+    for (const it of items) {
       if (it.sec) {
-        out += `<div class="sec" style="position:absolute;top:${y}px;width:${width}px">${it.sec}</div>`;
+        entries.push({ sec: it.sec, y });
         y += 34;
-        return;
+        continue;
       }
-      const f = si === cur;
-      if (f) fy = y;
-      out += `<div data-i="${si}" class="row${this.fCls(f)}${it.dim ? ' dim' : ''}" style="position:absolute;top:${y}px;width:${width}px;font-size:${size}px"><span>${it.label}</span><span class="val"><span class="${it.cls ?? ''}">${it.value ?? ''}</span>${it.noChev ? '' : ICONS.chev}</span></div>`;
+      if (si === cur) fy = y;
+      entries.push({ row: it, i: si, y });
       si++;
       y += 57;
-    });
-    const sc = this.scrollFor(fy, 57, scrollOld, 432);
-    return {
-      sc,
-      html: `<div style="position:absolute;left:0;top:48px;width:${width}px;height:432px;overflow:hidden"><div class="${this.scrolledAttr(scrollOld, sc)}position:absolute;left:0;top:${-sc}px;width:${width}px">${out}</div></div>`,
-    };
+    }
+    return { scroll: this.scrollFor(fy, 57, scrollOld, 432), entries };
   }
 
-  private renderPicker(): string {
+  private pickerModel(): PickerModel {
     const pk = this.st.pick;
-    if (!pk) return this.libBg();
-    const sp = this.settingSpec(pk.k);
-    if (!sp) return this.libBg();
+    const behind = this.libBg();
+    const sp = pk ? this.settingSpec(pk.k) : null;
+    if (!pk || !sp) return { view: 'picker', behind, drawer: null };
     const opts = sp.opts;
     pk.cur = Math.max(0, Math.min(pk.cur, opts.length - 1));
     const curVal = this.S[pk.k] as string | number;
-    const list: ListRow[] = opts.map((o) => ({
+    const rows: ViewRow[] = opts.map((o) => ({
       label: o.label,
-      value: o.v === curVal ? ICONS.check('#3ec7b5', 16) : '',
+      icon: o.v === curVal ? ICONS.check('#3ec7b5', 16) : '',
       noChev: true,
     }));
-    return `${this.libBg()}<div class="abs shade" data-t="out" style="inset:0;background:rgba(0,0,0,.42)"></div>
-      <div class="abs panel side popup" style="right:0;top:0;width:360px;height:480px;background:rgba(27,27,27,.97);border-left:1px solid #2c2c2c">
-        ${this.titleHtml(sp.title, this.pgHtml(pk.cur + 1, opts.length))}
-        <div style="position:absolute;left:0;top:48px;width:360px;height:388px;overflow:hidden">${this.rowsHtml(list, pk.cur, 24)}</div>
-        <div class="pfoot" style="position:absolute;left:0;bottom:0;width:360px;height:44px;background:#111;display:flex;align-items:center;gap:18px;padding:0 18px;box-sizing:border-box;font-size:17px;color:#ccc"><div><span class="k">OK</span>SET</div><div style="margin-left:auto"><span class="k">◀ / BACK</span>CANCEL</div></div>
-      </div>`;
+    return {
+      view: 'picker',
+      behind,
+      drawer: { title: sp.title, rows, cur: pk.cur, slide: this.rowBarAnim },
+    };
   }
 
-  private renderStack(): string {
+  private stackModel(): StackModel {
     const s = this.st.stack;
     const g = s.g;
-    if (!g) return this.canvasBg();
+    if (!g) return { view: 'stack', body: null };
     const fr = this.gFrames(g);
     s.cur = Math.min(s.cur, Math.max(0, fr.length - 1));
     const key = this.keyOf(g);
-    let h =
-      this.canvasBg() +
-      this.titleHtml(
-        `<span style="display:inline-flex;align-items:center;gap:10px">${ICONS.stack('#ddd', 22)}${g.label} · ${hm(fr[0].abs)}</span>`,
-        this.pgHtml(s.cur + 1, fr.length),
-      );
-    const r = Math.floor(s.cur / 4);
-    const y = r * 119;
     const oldS = s.scroll;
-    s.scroll = this.scrollFor(y, 107, oldS, 374);
-    h += `<div style="position:absolute;left:0;top:48px;width:720px;height:388px;overflow:hidden"><div class="${this.scrolledAttr(oldS, s.scroll)}position:absolute;left:20px;top:${14 - s.scroll}px;width:680px">`;
-    fr.forEach((f, i) => {
-      const x = (i % 4) * 173;
-      const yy = Math.floor(i / 4) * 119;
-      h += `<div data-i="${i}" style="position:absolute;left:${x}px;top:${yy}px;width:161px;height:107px"><div style="position:absolute;inset:0;overflow:hidden">${sceneHtml(f, 'inset:0')}${f.rejected ? '<div style="position:absolute;inset:0;background:rgba(0,0,0,.45)"></div>' : ''}</div>
-        <div style="position:absolute;left:6px;bottom:5px;font-size:16px;text-shadow:0 1px 2px #000,0 0 3px #000">${String(f.no).padStart(4, '0')}${f.ev !== '±0' && g.kind === 'bkt' ? ` · ${f.ev}` : ''}${g.kind === 'bkt' && f.film !== 'CLASSIC CHROME' ? ` · ${f.film}` : ''}</div>
-        ${f === key ? `<div style="position:absolute;left:6px;top:6px" class="badge">${ICONS.key()}<span>KEY</span></div>` : ''}
-        <div style="position:absolute;right:6px;top:6px">${f.rejected ? `<span class="rej">${ICONS.x()}</span>` : f.picked ? `<span class="pick">${ICONS.check()}</span>` : '<div class="open"></div>'}</div>
-        </div>`;
-    });
-    if (fr.length) {
-      h += this.ringAt('stack', g, (s.cur % 4) * 173, Math.floor(s.cur / 4) * 119, 161, 107);
-    }
-    h += '</div></div>';
-    return (
-      h +
-      this.barHtml([
-        ['OK', 'OPEN'],
-        ['AE-L', 'PICK'],
-        ['Fn', 'SET KEY'],
-        ['Q', 'GROUP'],
-        ['AF-L', 'COMPARE'],
-      ])
-    );
+    s.scroll = this.scrollFor(Math.floor(s.cur / 4) * 119, 107, oldS, 374);
+    const dy = this.scrollDy(oldS, s.scroll);
+    const frames = fr.map((f, i) => ({
+      x: (i % 4) * 173,
+      y: Math.floor(i / 4) * 119,
+      scene: sceneHtml(f, 'inset:0'),
+      rejected: f.rejected,
+      caption: `${String(f.no).padStart(4, '0')}${f.versionLabel ? ` · ${f.versionLabel}` : ''}${f.ev !== '±0' && g.kind === 'bkt' ? ` · ${f.ev}` : ''}${g.kind === 'bkt' && f.film !== 'CLASSIC CHROME' ? ` · ${f.film}` : ''}`,
+      key: f === key,
+      mark: f.rejected ? ('reject' as const) : f.picked ? ('pick' as const) : ('none' as const),
+    }));
+    const x = (s.cur % 4) * 173;
+    const y = Math.floor(s.cur / 4) * 119;
+    return {
+      view: 'stack',
+      body: {
+        label: g.label,
+        time: hm(fr[0].abs),
+        cur: s.cur,
+        count: fr.length,
+        scroll: s.scroll,
+        dy,
+        frames,
+        ring: fr.length ? { x, y, w: 161, h: 107, ...this.ringMotion('stack', g, x, y) } : null,
+      },
+    };
   }
 
-  private renderActions(): string {
+  private actionsModel(): ActionsModel {
     const a = this.st.act;
     const g = a.g;
-    if (!g) return this.canvasBg();
+    if (!g) return { view: 'actions', body: null };
     const fr = this.gFrames(g);
     const key = this.keyOf(g);
     const items = this.actionItems(g);
     const rs = items.filter((x) => !x.sec);
     a.cur = Math.max(0, Math.min(a.cur, rs.length - 1));
-    const np = fr.filter((f) => f.picked).length;
-    const nr = fr.filter((f) => f.rejected).length;
-    if (this.OPT.qStack === 'drawer') {
-      const bg =
-        a.from === 'lib'
-          ? this.libBg()
-          : a.from === 'stack'
-            ? this.stackBg()
-            : this.singleBg(this.st.inGroup ? this.st.photo : key);
-      const canFrame = Boolean(a.frame || (a.from === 'single' && this.st.inGroup));
-      const list = this.renderSecList(items, a.cur, a.scroll || 0, 440, 24);
-      a.scroll = list.sc;
-      const overText = a.from === 'single' && this.st.disp === 2;
-      const card = `<div class="abs gcard${overText ? ' popup' : ''}" style="left:16px;bottom:${a.from === 'stack' ? 54 : 18}px;width:248px;background:${overText ? '#181818' : 'rgba(18,18,18,.88)'};border:1px solid #3a3a3a;border-radius:6px;padding:12px 14px;box-sizing:border-box;display:flex;flex-direction:column;gap:6px;font-size:17px">
-        <div style="display:flex;align-items:center;gap:8px;font-size:19px">${ICONS.stack('#fff', 17)}<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${g.label}</span></div>
-        <div class="muted">${fr.length} FRAMES · ${hms(fr[0].abs)}</div>
-        <div style="display:flex;align-items:center;gap:14px;margin-top:2px">
-          <span style="display:inline-flex;align-items:center;gap:6px"><span class="pick" style="width:18px;height:18px">${ICONS.check('#fff', 11)}</span>${np} PICKED</span>
-          <span style="display:inline-flex;align-items:center;gap:6px"><span class="rej" style="width:18px;height:18px">${ICONS.x(10)}</span>${nr} REJ</span>
-        </div></div>`;
-      return `${bg}<div class="abs shade" data-t="out" style="inset:0;background:rgba(0,0,0,.42)"></div>${a.from === 'single' && this.st.disp !== 2 ? `<div class="abs ov" style="left:20px;top:14px;font-size:22px">${fno(key)}</div>` : ''}${card}
-        <div class="abs panel side${overText ? ' popup' : ''}" style="right:0;top:0;width:440px;height:480px;background:${overText ? '#1b1b1b' : 'rgba(27,27,27,.95)'};border-left:1px solid #2c2c2c">${this.titleHtml(this.qScopeHeader('group', canFrame, 'THIS GROUP'), this.pgHtml(a.cur + 1, rs.length))}${list.html}</div>`;
-    }
+    const group = {
+      label: g.label,
+      frames: fr.length,
+      time: hms(fr[0].abs),
+      picked: fr.filter((f) => f.picked).length,
+      rejected: fr.filter((f) => f.rejected).length,
+    };
+    const behind =
+      a.from === 'lib'
+        ? this.libBg()
+        : a.from === 'stack'
+          ? this.stackBg()
+          : this.singleBg(this.st.inGroup ? this.st.photo : key);
     const old = a.scroll || 0;
-    a.scroll = this.scrollFor(a.cur * 57, 57, old, 432);
-    let h = this.canvasBg() + this.titleHtml('GROUP ACTIONS', this.pgHtml(a.cur + 1, rs.length));
-    h += `<div class="abs info-side" style="left:0;top:48px;width:260px;height:432px;border-right:1px solid #2c2c2c;padding:18px 18px 0 20px;box-sizing:border-box;display:flex;flex-direction:column;gap:14px">
-      <div style="position:relative;width:222px;height:148px"><div style="position:absolute;left:8px;top:-8px;width:206px;height:148px;background:#3b3b3b"></div><div style="position:absolute;left:4px;top:-4px;width:214px;height:148px;background:#5a5a5a"></div>
-      <div style="position:absolute;inset:0;overflow:hidden">${sceneHtml(key, 'inset:0')}</div><div style="position:absolute;left:6px;top:6px" class="badge">${ICONS.key()}<span>KEY ${String(key.no).padStart(4, '0')}</span></div></div>
-      <div style="display:flex;flex-direction:column;gap:6px;font-size:19px"><div>${g.label}</div><div class="muted">${fr.length} FRAMES · ${hms(fr[0].abs)}</div>
-      <div style="display:flex;align-items:center;gap:8px;margin-top:6px"><span class="pick">${ICONS.check()}</span><span>${np} PICKED</span></div>
-      <div style="display:flex;align-items:center;gap:8px"><span class="rej">${ICONS.x()}</span><span>${nr} REJECTS</span></div></div></div>`;
-    h += `<div class="abs" style="left:260px;top:48px;width:460px;height:432px;overflow:hidden"><div class="${this.scrolledAttr(old, a.scroll)}position:absolute;left:0;top:${-a.scroll}px;width:460px">${this.rowsHtml(rs, a.cur, 24)}</div></div>`;
-    return h;
+    const list = this.secLayout(items, a.cur, old);
+    a.scroll = list.scroll;
+    const overText = a.from === 'single' && this.st.disp === 2;
+    return {
+      view: 'actions',
+      body: {
+        behind,
+        fno: a.from === 'single' && this.st.disp !== 2 ? fno(key) : null,
+        opaque: overText,
+        aboveBar: a.from === 'stack',
+        hasSwitch: Boolean(a.frame || (a.from === 'single' && this.st.inGroup)),
+        group,
+        cur: a.cur,
+        count: rs.length,
+        entries: list.entries,
+        scroll: list.scroll,
+        dy: this.scrollDy(old, list.scroll),
+        slide: this.rowBarAnim,
+      },
+    };
   }
 
   private zoomedHtml(
@@ -2347,107 +3310,141 @@ export class PlaybackEngine {
     return `<div class="zs">${sceneHtml(p, `left:${W / 2 - cx * w}px;top:${H / 2 - cy * h}px;width:${w}px;height:${h}px`)}</div>`;
   }
 
-  private renderCompare(): string {
+  private compareModel(): CompareModel {
     const c = this.st.cmp;
-    if (!c) return this.canvasBg();
+    if (!c) return { view: 'compare', body: null };
     if (!this.OPT.cmpFit && c.z < 2) c.z = 2;
     const same = c.a === c.b;
-    const pane = (p: Photo, side: 0 | 1) => {
+    const pane = (p: Photo, side: 0 | 1): ComparePane => {
       const center = side === 1 && !c.linked ? c.c2 : c.c;
-      return `<div class="cpane" data-side="${side}" style="position:relative;flex:1 1 0;overflow:hidden;background:#000">${this.zoomedHtml(p, 358, 392, c.z, center)}
-        <div class="badge" style="position:absolute;left:12px;top:12px;font-size:17px">${c.g && p === this.keyOf(c.g) ? `${ICONS.key()} ` : ''}${String(p.no).padStart(4, '0')} · ${p.ss} · ${p.iso}${p.ev !== '±0' ? ` · ${p.ev}` : ''}${same && side === 1 ? ' · SAME' : ''}</div>
-        <div style="position:absolute;right:12px;top:12px">${this.marksHtml(p) || '<div class="open"></div>'}</div>
-        ${c.active === side ? '<div style="position:absolute;inset:0;border:3px solid #fff;pointer-events:none"></div>' : ''}</div>`;
+      return {
+        scene: this.zoomedHtml(p, 358, 392, c.z, center),
+        key: Boolean(c.g && p === this.keyOf(c.g)),
+        label: `${String(p.no).padStart(4, '0')} · ${p.ss} · ${p.iso}${p.ev !== '±0' ? ` · ${p.ev}` : ''}${same && side === 1 ? ' · SAME' : ''}`,
+        mark: p.rejected ? 'reject' : p.picked ? 'pick' : 'none',
+        pop: p === this.badgePopPhoto,
+      };
     };
-    const zLbl = c.z === 1 ? 'FIT (×1)' : `×${c.z}`;
-    return (
-      `<div class="abs" style="inset:0;background:#000"></div>
-      <div class="title" style="height:44px"><div class="t">COMPARE</div><div style="display:flex;align-items:center;gap:8px;font-size:18px;color:#ccc">${ICONS.zoom}<span>${zLbl} · ${c.linked ? 'LINKED' : 'UNLINKED'}</span></div></div>
-      <div style="position:absolute;left:0;top:44px;width:720px;height:392px;display:flex;gap:4px">${pane(c.a, 0)}${pane(c.b, 1)}</div>` +
-      this.barHtml([
-        [c.z === 1 ? '◀ ▶' : '▲▼◀▶', c.z === 1 ? 'FRAME' : 'PAN'],
-        ['OK', 'SIDE'],
-        ['REAR', 'ZOOM'],
-        ['AE-L', 'PICK'],
-        ['AF-L', c.linked ? 'UNLINK' : 'LINK'],
-      ])
-    );
+    return {
+      view: 'compare',
+      body: {
+        zoom: c.z === 1 ? 'FIT (×1)' : `×${c.z}`,
+        linked: c.linked,
+        panes: [pane(c.a, 0), pane(c.b, 1)],
+        active: c.active,
+        legend: [
+          { cap: c.z === 1 ? 'left-right' : 'pad', label: c.z === 1 ? 'FRAME' : 'PAN' },
+          { cap: 'ok', label: 'SIDE' },
+          { cap: 'rear', label: 'ZOOM' },
+          { cap: 'ael', label: 'PICK' },
+          { cap: 'afl', label: c.linked ? 'UNLINK' : 'LINK' },
+        ],
+      },
+    };
   }
 
-  private renderZoom(): string {
+  private zoomModel(): ZoomModel {
     const z = this.st.zoom;
     const p = this.st.photo;
-    if (!z || !p) return this.canvasBg();
+    if (!z || !p) return { view: 'zoom', body: null };
     const cx = clampC(z.c[0], z.z);
     const cy = clampC(z.c[1], z.z);
-    return (
-      this.zoomedHtml(p, 720, 480, z.z, z.c) +
-      `<div class="scrimT" style="height:70px"></div>
-      <div class="abs ov" style="left:20px;top:14px;width:680px;display:flex;justify-content:space-between;align-items:center"><div style="display:flex;align-items:center;gap:10px;font-size:22px">${ICONS.zoom}<span>×${z.z}</span><span class="ov-md" style="color:#e6e6e6;font-size:18px">${z.z >= 8 ? '· 100 %' : ''}</span></div><div class="ov-md" style="display:flex;align-items:center;gap:10px;font-size:20px">${this.marksHtml(p)}<span>${fno(p)}</span></div></div>
-      <div class="abs" style="right:20px;bottom:60px;width:120px;height:80px;border:1.5px solid rgba(255,255,255,.85);overflow:hidden">${sceneHtml(p, 'inset:0;opacity:.75')}<div style="position:absolute;left:${(cx - 1 / (2 * z.z)) * 120}px;top:${(cy - 1 / (2 * z.z)) * 80}px;width:${120 / z.z}px;height:${80 / z.z}px;border:1.5px solid #fff;background:rgba(255,255,255,.25);box-sizing:border-box"></div></div>` +
-      this.barHtml([
-        ['REAR', 'ZOOM · FIT'],
-        ['▲▼◀▶', 'PAN'],
-        ['FRONT', 'NEXT'],
-        ['AE-L', 'PICK'],
-      ])
-    );
+    return {
+      view: 'zoom',
+      body: {
+        scene: this.zoomedHtml(p, 720, 480, z.z, z.c),
+        level: z.z,
+        full: z.z >= 8,
+        mark: p.rejected ? 'reject' : p.picked ? 'pick' : null,
+        markPop: p === this.badgePopPhoto,
+        fno: fno(p),
+        thumb: sceneHtml(p, 'inset:0;opacity:.75'),
+        box: {
+          x: (cx - 1 / (2 * z.z)) * 120,
+          y: (cy - 1 / (2 * z.z)) * 80,
+          w: 120 / z.z,
+          h: 80 / z.z,
+        },
+      },
+    };
   }
 
-  private renderQPage(): string {
+  private qPageModel(): QPageModel {
     const p = this.st.photo;
-    if (!p) return this.canvasBg();
+    if (!p) return { view: 'qpage', behind: this.canvasBg(), panel: null };
     const from = this.st.qFrom ?? 'single';
     const rs = this.qRows(p);
     this.st.q = Math.min(this.st.q, rs.length - 1);
-    const bg = from === 'lib' ? this.libBg() : from === 'stack' ? this.stackBg() : this.singleBg(p);
+    const behind =
+      from === 'lib' ? this.libBg() : from === 'stack' ? this.stackBg() : this.singleBg(p);
     const grp =
       this.OPT.qStack === 'drawer'
         ? (this.st.qGroup ?? (from !== 'lib' && this.st.inGroup ? this.st.inGroup : null))
         : null;
-    const list = this.renderSecList(this.qItems(p), this.st.q, this.st.qScroll || 0, 440, 24);
-    this.st.qScroll = list.sc;
-    const overText = from === 'single' && this.st.disp === 2;
-    return `${bg}<div class="abs shade" data-t="out" style="inset:0;background:rgba(0,0,0,.38)"></div>${from === 'single' && this.st.disp !== 2 ? `<div class="abs ov" style="left:20px;top:14px;font-size:22px">${fno(p)}</div>` : ''}
-      <div class="abs panel side${overText ? ' popup' : ''}" style="right:0;top:0;width:440px;height:480px;background:${overText ? '#1b1b1b' : 'rgba(27,27,27,.95)'};border-left:1px solid #2c2c2c">${this.titleHtml(this.qScopeHeader('frame', Boolean(grp), p.type === 'movie' ? 'THIS CLIP' : 'THIS FRAME'), this.pgHtml(this.st.q + 1, rs.length))}${list.html}</div>`;
+    const old = this.st.qScroll || 0;
+    const list = this.secLayout(this.qItems(p), this.st.q, old);
+    this.st.qScroll = list.scroll;
+    return {
+      view: 'qpage',
+      behind,
+      panel: {
+        fno: from === 'single' && this.st.disp !== 2 ? fno(p) : null,
+        opaque: from === 'single' && this.st.disp === 2,
+        hasSwitch: Boolean(grp),
+        label: p.type === 'movie' ? 'THIS CLIP' : 'THIS FRAME',
+        cur: this.st.q,
+        count: rs.length,
+        entries: list.entries,
+        scroll: list.scroll,
+        dy: this.scrollDy(old, list.scroll),
+        slide: this.rowBarAnim,
+      },
+    };
   }
 
-  private renderSlotPick(): string {
+  private slotPickModel(): SlotPickModel {
     const s = this.st.slot;
-    if (!s) return this.canvasBg();
+    if (!s) return { view: 'slotpick', behind: this.canvasBg(), panel: null };
     const from = s.back === 'actions' ? this.st.act.from : (this.st.qFrom ?? 'single');
-    const bg =
+    const behind =
       from === 'lib'
         ? this.libBg()
         : from === 'stack'
           ? this.stackBg()
           : this.singleBg(this.st.photo);
-    const list: ListRow[] = CUSTOM_SLOTS.map((k) => {
+    const rows = CUSTOM_SLOTS.map((k) => {
       const cur = this.liveSlots[k];
       const same = cur === s.recipe;
       return {
         label: k,
-        value: cur ? (same ? `<span style="color:#3ec7b5">${cur} ✓</span>` : cur) : 'EMPTY',
+        value: cur || 'EMPTY',
+        check: Boolean(cur) && same,
         cls: same ? '' : 'muted',
         noChev: true,
       };
     });
     const old = s.scroll || 0;
     s.scroll = this.scrollFor(s.cur * 57, 57, old, 388);
-    return `${bg}<div class="abs shade" data-t="out" style="inset:0;background:rgba(0,0,0,.45)"></div>
-      <div class="abs panel side popup" style="right:0;top:0;width:440px;height:480px;background:rgba(27,27,27,.97);border-left:1px solid #2c2c2c">
-        ${this.titleHtml(`SAVE "${s.recipe.toUpperCase()}"`, this.pgHtml(s.cur + 1, CUSTOM_SLOTS.length))}
-        <div style="position:absolute;left:0;top:48px;width:440px;height:388px;overflow:hidden"><div class="${this.scrolledAttr(old, s.scroll)}position:absolute;left:0;top:${-s.scroll}px;width:440px">${this.rowsHtml(list, s.cur, 22)}</div></div>
-        <div class="pfoot" style="position:absolute;left:0;bottom:0;width:440px;height:44px;background:#111;display:flex;align-items:center;gap:18px;padding:0 18px;box-sizing:border-box;font-size:17px;color:#ccc"><div><span class="k">OK</span>SAVE TO SLOT</div><div style="margin-left:auto"><span class="k">◀ / BACK</span>CANCEL</div></div>
-      </div>`;
+    return {
+      view: 'slotpick',
+      behind,
+      panel: {
+        recipe: s.recipe,
+        rows,
+        cur: s.cur,
+        scroll: s.scroll,
+        dy: this.scrollDy(old, s.scroll),
+        slide: this.rowBarAnim,
+      },
+    };
   }
 
-  private renderErase(): string {
+  private eraseModel(): EraseModel {
     const e = this.st.er;
     const p = e.p;
-    const rs = this.eraseRows(e);
-    e.cur = Math.min(e.cur, rs.length - 1);
-    const bg =
+    const rows = this.eraseRows(e);
+    e.cur = Math.min(e.cur, rows.length - 1);
+    const behind =
       e.from === 'lib'
         ? this.libBg()
         : e.from === 'stack'
@@ -2458,79 +3455,41 @@ export class PlaybackEngine {
       : e.g
         ? `${e.g.label} · ${this.gFrames(e.g).length} FRAMES`
         : '';
-    const top = Math.max(18, 228 - (48 + rs.length * 57 + 44) / 2);
-    return `${bg}<div class="abs shade" data-t="out" style="inset:0;background:rgba(0,0,0,.55)"></div>
-      <div class="abs panel popup" style="left:96px;top:${top}px;width:528px;background:#1b1b1b;border:1px solid #3a3a3a;border-radius:6px;overflow:hidden">
-        <div class="title" style="position:relative"><div class="t">ERASE</div><span style="font-size:18px;color:#a0a0a0">${info}</span></div>
-        ${this.rowsHtml(rs, e.cur, 23)}
-        <div style="height:44px;display:flex;align-items:center;gap:22px;padding:0 20px;font-size:18px;color:#ccc"><div><span class="k">OK</span>CONFIRM</div><div style="margin-left:auto"><span class="k">BACK</span>CANCEL</div></div></div>
-      <div class="abs ov ov-sm" style="left:40px;top:444px;width:640px;font-size:17px;color:#e4e4e4;text-align:center">Short ERASE marks a reject · ERASE REJECTS deletes them.</div>`;
+    return { view: 'erase', behind, info, rows, cur: e.cur, slide: this.rowBarAnim };
   }
 
-  private renderPurge(): string {
+  private purgeModel(): PurgeModel {
     const r = this.rejects();
-    const rs = this.purgeRows(r);
-    this.st.purge = Math.min(this.st.purge, rs.length - 1);
-    const top = Math.max(24, 240 - (48 + 56 + rs.length * 57 + 44) / 2);
-    return `<div class="abs shade" data-t="out" style="inset:0;background:rgba(14,14,14,.86)"></div><div class="abs panel popup" style="left:110px;top:${top}px;width:500px;background:#1b1b1b;border:1px solid #3a3a3a;border-radius:6px;overflow:hidden">
-      <div class="title"><div class="t">ERASE REJECTS</div><span style="font-size:18px;color:#a0a0a0">${mb(r)} MB</span></div>
-      <div style="display:flex;gap:6px;padding:14px 20px;flex-wrap:wrap">${r
-        .slice(0, 10)
-        .map(
-          (p) =>
-            `<div style="position:relative;width:40px;height:27px;overflow:hidden">${sceneHtml(p, 'inset:0')}</div>`,
-        )
-        .join(
-          '',
-        )}${r.length > 10 ? `<span style="font-size:18px;color:#aaa;align-self:center">+${r.length - 10}</span>` : ''}</div>
-      ${this.rowsHtml(rs, this.st.purge)}
-      <div style="padding:12px 20px;font-size:17px;color:#aaa">Protected frames are kept.</div></div>`;
+    const rows = this.purgeRows(r);
+    this.st.purge = Math.min(this.st.purge, rows.length - 1);
+    return {
+      view: 'purge',
+      size: `${mb(r)} MB`,
+      thumbs: r.slice(0, 10).map((p) => sceneHtml(p, 'inset:0')),
+      more: Math.max(0, r.length - 10),
+      rows,
+      cur: this.st.purge,
+      slide: this.rowBarAnim,
+    };
   }
 
-  private renderRejects(): string {
+  private rejectsModel(): RejectsModel {
     const s = this.st.rej;
     const rs = this.rejects();
-    if (!rs.length) {
-      return (
-        this.canvasBg() +
-        this.titleHtml('REJECTS', this.pgHtml(0, 0)) +
-        '<div class="abs" style="left:40px;top:190px;width:640px;text-align:center;font-size:22px;color:#bbb">No rejects left.<br>Press DISP/BACK to return.</div>' +
-        this.barHtml([['BACK', 'CLOSE']])
-      );
-    }
-    s.cur = Math.min(s.cur, rs.length - 1);
-    const r = Math.floor(s.cur / 4);
-    const y = r * 119;
+    s.cur = Math.max(0, Math.min(s.cur, rs.length - 1));
     const oldS = s.scroll;
-    s.scroll = this.scrollFor(y, 107, oldS, 374);
-    let h =
-      this.canvasBg() + this.titleHtml(`REJECTS · ${mb(rs)} MB`, this.pgHtml(s.cur + 1, rs.length));
-    h += `<div style="position:absolute;left:0;top:48px;width:720px;height:388px;overflow:hidden"><div class="${this.scrolledAttr(oldS, s.scroll)}position:absolute;left:20px;top:${14 - s.scroll}px;width:680px">`;
-    rs.forEach((f, i) => {
-      const x = (i % 4) * 173;
-      const yy = Math.floor(i / 4) * 119;
-      h += `<div data-i="${i}" style="position:absolute;left:${x}px;top:${yy}px;width:161px;height:107px"><div style="position:absolute;inset:0;overflow:hidden">${sceneHtml(f, 'inset:0')}<div style="position:absolute;inset:0;background:rgba(0,0,0,.35)"></div></div>
-        <div style="position:absolute;left:6px;bottom:5px;font-size:16px;text-shadow:0 1px 2px #000">${String(f.no).padStart(4, '0')}</div>
-        <div style="position:absolute;right:6px;top:6px"><span class="rej">${ICONS.x()}</span></div></div>`;
-    });
-    h += this.ringAt(
-      'rejects',
-      rs.length,
-      (s.cur % 4) * 173,
-      Math.floor(s.cur / 4) * 119,
-      161,
-      107,
-    );
-    h += '</div></div>';
-    return (
-      h +
-      this.barHtml([
-        ['OK', 'INSPECT'],
-        ['ERASE', 'UN-REJECT'],
-        ['AE-L', 'PICK'],
-        ['Q', 'ERASE ALL'],
-      ])
-    );
+    s.scroll = this.scrollFor(Math.floor(s.cur / 4) * 119, 107, oldS, 374);
+    const x = (s.cur % 4) * 173;
+    const y = Math.floor(s.cur / 4) * 119;
+    return {
+      view: 'rejects',
+      tiles: rs.map((f) => ({ no: String(f.no).padStart(4, '0'), scene: sceneHtml(f, 'inset:0') })),
+      mb: mb(rs),
+      cur: s.cur,
+      scroll: s.scroll,
+      dy: rs.length ? this.scrollDy(oldS, s.scroll) : 0,
+      ring: { x, y, ...this.ringMotion('rejects', rs.length, x, y) },
+    };
   }
 
   /* ---------- key handlers ---------- */
@@ -2609,7 +3568,17 @@ export class PlaybackEngine {
       const d = k === 'right' ? 1 : -1;
       if (this.st.inGroup) {
         const fr = this.gFrames(this.st.inGroup);
-        this.st.photo = fr[(fr.indexOf(p) + d + fr.length) % fr.length];
+        const cur = fr.indexOf(p);
+        const next = cur + d;
+        if (next < 0) {
+          this.toast('FIRST FRAME IN BURST · ▼ OR BACK TO EXIT');
+          return;
+        }
+        if (next >= fr.length) {
+          this.toast('LAST FRAME IN BURST · ▼ OR BACK TO EXIT');
+          return;
+        }
+        this.st.photo = fr[next];
       } else {
         this.st.photo = this.itemPhoto(list[(idx + d + list.length) % list.length]);
       }
@@ -2627,16 +3596,32 @@ export class PlaybackEngine {
       this.toast(sessionHead(ns));
       return;
     }
-    if (isMovie && (k === 'up' || k === 'down')) {
-      this.st.movie.vol = Math.max(0, Math.min(10, this.st.movie.vol + (k === 'up' ? 1 : -1)));
+    if (isMovie && k === 'up') {
+      this.startMovie();
+      return;
+    }
+    if (isMovie && k === 'down') {
+      this.stopMovie(true);
+      return;
+    }
+    if (isMovie && this.st.movie.playing && (k === 'rl' || k === 'rr')) {
+      this.st.movie.vol = Math.max(0, Math.min(10, this.st.movie.vol + (k === 'rr' ? 1 : -1)));
       return;
     }
     if (k === 'up') {
-      if (!this.st.inGroup && g) this.st.inGroup = g;
+      if (this.st.inGroup) {
+        this.openStack(this.st.inGroup, 'single', this.gFrames(this.st.inGroup).indexOf(p));
+      } else if (g) {
+        this.st.inGroup = g;
+      }
       return;
     }
     if (k === 'down') {
-      if (this.st.inGroup) this.st.inGroup = null;
+      if (this.st.inGroup) {
+        this.st.inGroup = null;
+      } else if (this.st.disp !== 2) {
+        this.st.histOverlay = !this.st.histOverlay;
+      }
       return;
     }
     if (k === 'ok') {
@@ -2648,20 +3633,31 @@ export class PlaybackEngine {
         this.toggleMovie();
         return;
       }
-      if (!this.st.inGroup && g) {
-        this.openStack(g, 'single', this.gFrames(g).indexOf(p));
-        return;
+      this.stopMovie();
+      this.st.view = 'qpage';
+      this.st.q = 0;
+      this.st.qScroll = 0;
+      this.st.qFrom = 'single';
+      this.st.qGroup = this.st.inGroup ?? g;
+      if (this.st.qGroup) {
+        this.tipOnce('q-scope', 'TURN FRONT DIAL TO SWITCH FRAME / GROUP');
       }
-      this.openLib(3);
-      this.st.lib.scur = 0;
       return;
     }
     if (k === 'back') {
+      if (this.st.inGroup) {
+        this.st.inGroup = null;
+        return;
+      }
       this.st.disp = ((this.st.disp + 1) % 3) as 0 | 1 | 2;
       return;
     }
     if (k === 'rl') {
       this.stopMovie();
+      if (this.st.inGroup) {
+        this.openStack(this.st.inGroup, 'single', this.gFrames(this.st.inGroup).indexOf(p));
+        return;
+      }
       this.openLib(0);
       return;
     }
@@ -2701,14 +3697,16 @@ export class PlaybackEngine {
       return;
     }
     if (k === 'q') {
-      if (!isMovie && !this.st.inGroup && g) {
-        this.openActions(g, 'single');
+      if (isMovie) {
+        this.stopMovie();
+        this.st.view = 'qpage';
+        this.st.q = 0;
+        this.st.qScroll = 0;
+        this.st.qFrom = 'single';
+        this.st.qGroup = null;
         return;
       }
-      this.stopMovie();
-      this.st.view = 'qpage';
-      this.st.q = 0;
-      this.st.qScroll = 0;
+      this.triggerEditor(p, this.st.inGroup ?? g);
       return;
     }
     if (k === 'erase') {
@@ -2872,14 +3870,7 @@ export class PlaybackEngine {
         return;
       }
       if (k === 'q') {
-        if (it.stack) this.openActions(it.stack, 'lib');
-        else {
-          this.st.photo = p;
-          this.st.view = 'qpage';
-          this.st.q = 0;
-          this.st.qScroll = 0;
-          this.st.qFrom = 'lib';
-        }
+        this.triggerEditor(p, it.stack ?? null);
         return;
       }
       if (k === 'ael') {
@@ -3098,7 +4089,7 @@ export class PlaybackEngine {
       if (k === 'rp') this.openZoom(8);
     } else if (k === 'ael') this.togglePick(f);
     else if (k === 'fn') s.g.key = f;
-    else if (k === 'q') this.openActions(s.g, 'stack', f);
+    else if (k === 'q') this.triggerEditor(f, s.g);
     else if (k === 'afl') {
       const key = this.keyOf(s.g);
       this.openCompare(s.g, key, f === key ? fr[(s.cur + 1) % fr.length] : f, 'stack');
@@ -3121,8 +4112,13 @@ export class PlaybackEngine {
       a.cur = Math.max(0, Math.min(rs.length - 1, a.cur + (k === 'down' ? 1 : -1)));
       return;
     }
-    if (k === 'back' || k === 'q') {
+    if (k === 'back') {
       this.st.view = a.from;
+      return;
+    }
+    if (k === 'q') {
+      this.st.view = a.from;
+      this.triggerEditor(this.st.inGroup ? this.st.photo : this.keyOf(g), g);
       return;
     }
     const frameTarget = a.frame ?? (a.from === 'single' && this.st.inGroup ? this.st.photo : null);
@@ -3162,12 +4158,13 @@ export class PlaybackEngine {
       });
       this.toast(on ? 'GROUP PROTECTED' : 'PROTECTION OFF');
     } else if (r.a === 'raw') {
-      const raws = fr.filter((f) => f.raw);
-      this.toast(
-        raws.length
-          ? `Hands ${raws.length} RAW files to the custom settings editor with ${this.keyOf(g).recipe}`
-          : 'No RAW files in this group',
-      );
+      this.st.view = a.from;
+      this.triggerEditor(this.st.inGroup ? this.st.photo : this.keyOf(g), g);
+    } else if (r.a === 'gotoOrig') {
+      this.jumpToOriginal(this.st.inGroup ? this.st.photo : this.keyOf(g));
+    } else if (r.a === 'menu') {
+      this.openLib(3);
+      this.st.lib.scur = 0;
     } else if (r.a === 'load') {
       const key = this.keyOf(g);
       if (!key.c) this.toast('No recipe stored with this group');
@@ -3303,8 +4300,15 @@ export class PlaybackEngine {
       this.st.q = Math.max(0, Math.min(rs.length - 1, this.st.q + (k === 'down' ? 1 : -1)));
       return;
     }
-    if (k === 'back' || k === 'q') {
+    if (k === 'back') {
       close();
+      return;
+    }
+    if (k === 'q') {
+      close();
+      const grpForQ =
+        this.st.qGroup ?? (from !== 'lib' && this.st.inGroup ? this.st.inGroup : null);
+      this.triggerEditor(p, grpForQ);
       return;
     }
     const grp =
@@ -3339,9 +4343,15 @@ export class PlaybackEngine {
       if (p.rejected) p.picked = false;
       this.badgePopPhoto = p;
     } else if (r.a === 'raw') {
-      this.toast(
-        p.raw ? `Opens the custom settings editor with ${p.recipe}` : 'This frame has no RAW file',
-      );
+      close();
+      this.triggerEditor(p, grp);
+    } else if (r.a === 'gotoOrig') {
+      close();
+      this.jumpToOriginal(p);
+    } else if (r.a === 'menu') {
+      close();
+      this.openLib(3);
+      this.st.lib.scur = 0;
     } else if (r.a === 'stock') this.toast(`Stock ${r.label} screen for ${fno(p)}`);
     else if (r.a === 'load') {
       if (!p.c) this.toast('No recipe stored with this frame');
@@ -3390,8 +4400,12 @@ export class PlaybackEngine {
         this.toast('Frame is protected');
         return;
       }
-      this.removePhoto(p);
-      this.toast('ERASED');
+      const detached = this.removePhoto(p);
+      this.toast(
+        detached > 0
+          ? `ERASED · ${detached} ${detached === 1 ? 'EDIT' : 'EDITS'} KEPT AS JPEG`
+          : 'ERASED',
+      );
       back();
     } else if (a === 'jpeg' && p) {
       if (p.protect) {
@@ -3451,6 +4465,7 @@ export class PlaybackEngine {
         r.forEach((p) => {
           p.erased = true;
         });
+        const detached = this.cleanupAfterErase(r);
         this.refresh();
         if (this.st.photo?.erased) {
           this.st.inGroup = null;
@@ -3458,7 +4473,11 @@ export class PlaybackEngine {
           const last = l.at(-1);
           this.st.photo = last ? this.itemPhoto(last) : null;
         }
-        this.toast(`${n} FRAMES ERASED · ${m} MB FREE`);
+        this.toast(
+          detached > 0
+            ? `${n} FRAMES ERASED · ${detached} ${detached === 1 ? 'EDIT' : 'EDITS'} → JPEG`
+            : `${n} FRAMES ERASED · ${m} MB FREE`,
+        );
       }
       back();
     }
@@ -3502,10 +4521,10 @@ export class PlaybackEngine {
         if (p && p.type === 'movie') {
           return {
             lr: 'Other file',
-            ud: 'Volume',
+            ud: this.st.movie.playing ? '▼ Stop' : '▲ Play',
             ok: this.st.movie.playing ? 'Pause' : 'Play',
             disp: 'Display',
-            rd: 'Library',
+            rd: this.st.movie.playing ? 'Volume' : 'Library',
             q: 'Clip actions',
             erase: 'Reject / hold',
           };
@@ -3513,14 +4532,14 @@ export class PlaybackEngine {
         const g = p?.group && this.gOn(p.group) ? p.group : null;
         if (this.st.disp === 2) {
           return {
-            lr: this.st.inGroup ? 'Group frame' : 'Next',
-            ud: this.st.inGroup ? '▼ Close strip' : g ? '▲ Group strip' : '',
+            lr: this.st.inGroup ? 'Burst frame' : 'Next',
+            ud: this.st.inGroup ? '▲ Grid / ▼ Exit' : g ? '▲ Open burst' : '',
             ok: 'Recipe / Cam / File',
-            disp: 'Photo',
-            rd: 'Library / zoom',
+            disp: this.st.inGroup ? 'Exit burst' : 'Photo',
+            rd: this.st.inGroup ? 'Grid / zoom' : 'Library / zoom',
             rp: '100%',
             fd: 'Session',
-            q: !this.st.inGroup && g ? 'Group Q' : 'Actions',
+            q: 'Edit RAW',
             fn: this.st.inGroup
               ? 'Key frame'
               : this.OPT.groupToggle === 'fn'
@@ -3534,14 +4553,22 @@ export class PlaybackEngine {
           };
         }
         return {
-          lr: this.st.inGroup ? 'Group frame' : 'Next',
-          ud: this.st.inGroup ? '▼ Close strip' : g ? '▲ Group strip' : '',
-          ok: !this.st.inGroup && g ? 'Open group' : 'Menu',
-          disp: 'Display',
-          rd: 'Library / zoom',
+          lr: this.st.inGroup ? 'Burst frame' : 'Next',
+          ud: this.st.inGroup
+            ? '▲ Grid / ▼ Exit'
+            : g
+              ? this.st.histOverlay
+                ? '▲ Burst / ▼ Hide hist'
+                : '▲ Burst / ▼ Hist'
+              : this.st.histOverlay
+                ? '▼ Hide hist'
+                : '▼ Histogram',
+          ok: !this.st.inGroup && g ? 'Group actions' : 'Actions',
+          disp: this.st.inGroup ? 'Exit burst' : 'Display',
+          rd: this.st.inGroup ? 'Grid / zoom' : 'Library / zoom',
           rp: '100%',
           fd: 'Session',
-          q: !this.st.inGroup && g ? 'Group Q' : 'Actions',
+          q: 'Edit RAW',
           fn: this.st.inGroup
             ? 'Key frame'
             : this.OPT.groupToggle === 'fn'
@@ -3573,7 +4600,7 @@ export class PlaybackEngine {
             ok: 'Open',
             disp: 'Photo',
             fd: 'Switch tab',
-            q: 'Actions',
+            q: 'Edit RAW',
             fn:
               L.tab === 0 && this.OPT.groupToggle === 'fn'
                 ? this.S.grouped
@@ -3593,7 +4620,7 @@ export class PlaybackEngine {
             disp: 'Photo',
             rd: 'Grid size',
             fd: 'Switch tab',
-            q: 'Actions',
+            q: 'Edit RAW',
             fn: this.OPT.groupToggle === 'fn' ? (this.S.grouped ? 'Flat view' : 'Grouped') : '',
             ael: 'Pick',
             afl: 'Compare',
@@ -3608,7 +4635,7 @@ export class PlaybackEngine {
             disp: 'Photo',
             rd: 'Grid size',
             fd: 'Switch tab',
-            q: 'Actions',
+            q: 'Edit RAW',
             ael: 'Unpick',
             afl: 'Compare',
             erase: 'Reject / hold',
@@ -3650,7 +4677,7 @@ export class PlaybackEngine {
           rd: 'Library / open',
           rp: '100%',
           fd: 'Other group',
-          q: 'Group Q',
+          q: 'Edit RAW',
           fn: 'Key frame',
           ael: 'Pick',
           afl: 'Compare',
@@ -3667,7 +4694,7 @@ export class PlaybackEngine {
           ok: 'Run',
           disp: 'Close',
           fd: canFrame ? 'Frame / Group' : '',
-          q: 'Close',
+          q: 'Edit RAW',
         };
       }
       case 'compare': {
@@ -3710,7 +4737,7 @@ export class PlaybackEngine {
           ok: 'Change',
           disp: 'Close',
           fd: grp ? 'Frame / Group' : '',
-          q: 'Close',
+          q: 'Edit RAW',
         };
       }
       case 'slotpick':
@@ -3773,6 +4800,7 @@ export class PlaybackEngine {
       inGroup: this.st.inGroup,
       tab: this.st.lib.tab,
       disp: this.st.disp,
+      histOverlay: this.st.histOverlay,
       infoPage: this.st.infoPage,
       z: this.st.zoom ? this.st.zoom.z : null,
       movie: this.st.movie.playing,
@@ -3819,10 +4847,17 @@ export class PlaybackEngine {
     return '';
   }
 
+  /** Removes a screen's view, unmounting its component if it has one. */
+  private retire(el: HTMLElement): void {
+    this.mounted.get(el)?.();
+    this.mounted.delete(el);
+    el.remove();
+  }
+
   private dropOld(): void {
     this.oldTimers.forEach((t) => clearTimeout(t));
     this.oldTimers = [];
-    this.olds.forEach((o) => o.remove());
+    this.olds.forEach((o) => this.retire(o));
     this.olds = [];
   }
 
@@ -3838,13 +4873,13 @@ export class PlaybackEngine {
       this.OPT.layout === 'tabs' &&
       this.st.lib.ptab !== this.st.lib.tab
     ) {
-      const ot = this.viewEl.querySelector<HTMLElement>('.tbar .ttab.on');
+      const ot = this.viewEl.querySelector<HTMLElement>('.k-tabs .k-tab[data-on]');
       if (ot) prevTab = { l: ot.offsetLeft + 12, w: Math.max(1, ot.offsetWidth - 24) };
     }
     const isOut = Boolean(anim && anim.startsWith('o-'));
     const nv = document.createElement('div');
     nv.className = `view${anim && !isOut ? ` ${anim}` : ''}`;
-    nv.innerHTML = this.renderViewHtml(this.st.view);
+    this.mounted.set(nv, mountView(nv, this.viewModel(this.st.view)));
     this.dropOld();
     if (isOut) {
       const o = this.viewEl;
@@ -3854,7 +4889,7 @@ export class PlaybackEngine {
       this.oldTimers.push(
         setTimeout(() => {
           this.olds = this.olds.filter((x) => x !== o);
-          o.remove();
+          this.retire(o);
         }, 190),
       );
     } else if (anim) {
@@ -3865,25 +4900,23 @@ export class PlaybackEngine {
       this.oldTimers.push(
         setTimeout(() => {
           this.olds = this.olds.filter((x) => x !== o);
-          o.remove();
+          this.retire(o);
         }, 220),
       );
     } else {
       screen.replaceChild(nv, this.viewEl);
+      this.retire(this.viewEl);
     }
     this.viewEl = nv;
 
-    const nt = nv.querySelector<HTMLElement>('.tbar .ttab.on');
-    const tl = nv.querySelector<HTMLElement>('.tbar .tline');
-    if (nt && tl) {
+    const nt = nv.querySelector<HTMLElement>('.k-tabs .k-tab[data-on]');
+    if (nt) {
       const l = nt.offsetLeft + 12;
       const w = Math.max(1, nt.offsetWidth - 24);
-      tl.style.left = `${l}px`;
-      tl.style.width = `${w}px`;
       if (this.st.view === 'lib' && prevTab && (prevTab.l !== l || prevTab.w !== w)) {
-        tl.style.setProperty('--td', `${prevTab.l - l}px`);
-        tl.style.setProperty('--ts', String(prevTab.w / w));
-        tl.classList.add('mv');
+        nt.style.setProperty('--k-place-shift', `${prevTab.l - l}px`);
+        nt.style.setProperty('--ts', String(prevTab.w / w));
+        nt.setAttribute('data-moved', '');
       }
     }
 
@@ -3892,6 +4925,7 @@ export class PlaybackEngine {
     this.st.lib.pcols = this.st.view === 'lib' ? this.st.lib.cols : null;
     this.rollSkip = false;
     this.rowBarAnim = false;
+    this.groupFlip = null;
     this.badgePopPhoto = null;
     this.scrollCarry = 0;
     this.emit();
@@ -3933,7 +4967,9 @@ export class PlaybackEngine {
     if (!p) return null;
     if (this.st.inGroup) {
       const fr = this.gFrames(this.st.inGroup);
-      return fr[(fr.indexOf(p) + d + fr.length) % fr.length];
+      const next = fr.indexOf(p) + d;
+      if (next < 0 || next >= fr.length) return null;
+      return fr[next];
     }
     const list = this.navList();
     const i = this.itemIndexOf(p, list);
@@ -3947,7 +4983,7 @@ export class PlaybackEngine {
     g.className = 'view ghost';
     this.rollFreeze = true;
     try {
-      g.innerHTML = this.renderSingle();
+      g.innerHTML = this.modelHtml(this.singleModel());
     } finally {
       this.st.photo = keep;
       this.rollFreeze = false;
@@ -4019,10 +5055,10 @@ export class PlaybackEngine {
       this.stopMovie();
       const prev = this.neighbor(-1);
       const next = this.neighbor(1);
-      if (prev && next) {
+      if (prev || next) {
         this.G.kind = 'swipe';
-        this.G.prev = this.ghost(prev, -720);
-        this.G.next = this.ghost(next, 720);
+        if (prev) this.G.prev = this.ghost(prev, -720);
+        if (next) this.G.next = this.ghost(next, 720);
       }
     } else if (v === 'zoom') {
       this.G.kind = 'pan';
@@ -4041,10 +5077,11 @@ export class PlaybackEngine {
         .filter((_, i) => c.linked || i === c.active)
         .map((el) => el.querySelector<HTMLElement>('.zs'))
         .filter((el): el is HTMLElement => el !== null);
-    } else if (!horiz && this.scrollRef() && this.viewEl.querySelector('.sc')) {
+    } else if (!horiz && this.scrollRef() && this.viewEl.querySelector('.sc, [data-scroll]')) {
       this.G.kind = 'scroll';
-      this.G.sc = this.viewEl.querySelector<HTMLElement>('.sc') ?? undefined;
+      this.G.sc = this.viewEl.querySelector<HTMLElement>('.sc, [data-scroll]') ?? undefined;
       this.G.sc?.classList.remove('scrolly');
+      this.G.sc?.removeAttribute('data-eased');
     } else {
       this.G.kind = 'flick';
     }
@@ -4053,43 +5090,50 @@ export class PlaybackEngine {
   private moveDrag(): void {
     if (!this.G || !this.viewEl) return;
     const { dx, dy } = this.G;
-    if (this.G.kind === 'swipe' && this.G.prev && this.G.next) {
-      const pairs: readonly (readonly [HTMLElement, number])[] = [
-        [this.viewEl, 0],
-        [this.G.prev, -720],
-        [this.G.next, 720],
-      ];
-      for (const [el, o] of pairs) el.style.transform = `translateX(${o + dx}px)`;
+    if (this.G.kind === 'swipe') {
+      const hasEdge = (dx > 0 && !this.G.prev) || (dx < 0 && !this.G.next);
+      const effDx = hasEdge ? dx * 0.25 : dx;
+      this.viewEl.style.transform = `translateX(${effDx}px)`;
+      if (this.G.prev) this.G.prev.style.transform = `translateX(${-720 + effDx}px)`;
+      if (this.G.next) this.G.next.style.transform = `translateX(${720 + effDx}px)`;
     } else if ((this.G.kind === 'pan' || this.G.kind === 'cpan') && this.G.els) {
       for (const el of this.G.els) el.style.transform = `translate(${dx}px,${dy}px)`;
     } else if (this.G.kind === 'scroll' && this.G.sc) {
-      this.G.sc.style.transform = `translateY(${dy}px)`;
+      this.G.sc.style.translate = `0 ${dy}px`;
     }
   }
 
   private endDrag(): void {
     if (!this.G || !this.viewEl) return;
     const { dx, dy } = this.G;
-    if (this.G.kind === 'swipe' && this.G.prev && this.G.next) {
+    if (this.G.kind === 'swipe') {
       const fast = Math.abs(this.G.vx) > 0.45 && Math.abs(dx) > 30;
-      const d = Math.abs(dx) > 110 || fast ? (dx < 0 ? 1 : -1) : 0;
+      let d = Math.abs(dx) > 110 || fast ? (dx < 0 ? 1 : -1) : 0;
+      if ((d < 0 && !this.G.prev) || (d > 0 && !this.G.next)) {
+        if (d !== 0 && this.st.inGroup) {
+          this.toast(
+            d < 0
+              ? 'FIRST FRAME IN BURST · ▼ OR BACK TO EXIT'
+              : 'LAST FRAME IN BURST · ▼ OR BACK TO EXIT',
+          );
+        }
+        d = 0;
+      }
       const end = d ? -d * 720 : 0;
       const prevEl = this.G.prev;
       const nextEl = this.G.next;
       const curEl = this.viewEl;
       this.busy = true;
-      const pairs: readonly (readonly [HTMLElement, number])[] = [
-        [curEl, 0],
-        [prevEl, -720],
-        [nextEl, 720],
-      ];
+      const pairs: (readonly [HTMLElement, number])[] = [[curEl, 0]];
+      if (prevEl) pairs.push([prevEl, -720]);
+      if (nextEl) pairs.push([nextEl, 720]);
       for (const [el, o] of pairs) {
         el.style.transition = EASE;
         el.style.transform = `translateX(${o + end}px)`;
       }
       setTimeout(() => {
-        prevEl.remove();
-        nextEl.remove();
+        prevEl?.remove();
+        nextEl?.remove();
         this.busy = false;
         if (d) {
           this.rollSkip = true;
@@ -4323,11 +5367,17 @@ export class PlaybackEngine {
         this.act(() => (this.st.infoPage = ip));
         return;
       }
-      if (hit('[data-t="chip"]')) {
+      if (hit('[data-part="belongs"]')) {
         const p = this.st.photo;
         const g = this.st.inGroup ?? (p?.group && this.gOn(p.group) ? p.group : null);
         if (g && p) {
-          this.act(() => this.openStack(g, 'single', this.gFrames(g).indexOf(p)));
+          if (!this.st.inGroup) {
+            this.act(() => {
+              this.st.inGroup = g;
+            });
+          } else {
+            this.act(() => this.openStack(g, 'single', this.gFrames(g).indexOf(p)));
+          }
           return;
         }
       }
@@ -4346,10 +5396,11 @@ export class PlaybackEngine {
       this.press('back');
       return;
     }
-    const qs = hit('[data-qscope]');
+    const qs = hit('[data-scope]');
     if (qs && (v === 'qpage' || v === 'actions')) {
-      const want = qs.dataset.qscope;
-      if ((v === 'qpage' && want === 'group') || (v === 'actions' && want === 'frame')) {
+      /* The scope's names are FRAME, then GROUP. */
+      const want = qs.dataset.scope;
+      if ((v === 'qpage' && want === '1') || (v === 'actions' && want === '0')) {
         this.press('fr');
       }
       return;
@@ -4357,7 +5408,7 @@ export class PlaybackEngine {
     const i = num('[data-i]', 'i');
     if (v === 'lib') {
       const L = this.st.lib;
-      const tab = num('[data-tab]', 'tab');
+      const tab = num('[data-place]', 'place');
       if (hit('[data-t="grp"]')) {
         const flat = this.libFlat();
         const it = flat[L.cur];

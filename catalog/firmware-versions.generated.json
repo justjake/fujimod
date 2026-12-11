@@ -595,6 +595,14 @@
       "download_url": "https://www.fujifilm-x.com/global/support/download/firmware/cameras/x-t5/"
     },
     {
+      "firmware_id": "xt5-432",
+      "product": "X-T5",
+      "version": "4.32",
+      "internal_version": "2.18",
+      "update_sha256": "99b8b71607b5cc94435447b704427c780669b94758e8cc8ffbc136f0ced885f9",
+      "download_url": "https://www.fujifilm-x.com/global/support/download/firmware/cameras/x-t5/"
+    },
+    {
       "firmware_id": "xt50-132",
       "product": "X-T50",
       "version": "1.32",

@@ -31,11 +31,16 @@ pub struct Inputs {
     pub camera: Option<PathBuf>,
     /// One virtual access point for the MT5931 endpoint, as JSON text.
     pub access_point: Option<String>,
+    /// A virtual phone that joins the camera's access point, as JSON text.
+    pub phone: Option<String>,
     /// Explicit 20-byte MT5931 capability fixture.
     pub capability_reply: Option<Vec<u8>>,
     /// Named camera settings of the user profile an XP5 loader start boots with.
     pub camera_settings: std::collections::BTreeMap<String, String>,
     pub flash_seeds: Vec<(u64, PathBuf)>,
+    /// The CPU execution policy an XP5 board opens with (`exact` or
+    /// `interactive`); it decides the scheduler windows and engine handover.
+    pub execution_policy: Option<String>,
 }
 
 /// A native catalog session with its processor-specific physical input handle.
@@ -44,6 +49,8 @@ pub enum Opened {
     Xp5 {
         session: Box<Session>,
         inputs: Box<fujimod_emulator_xp5_board::session::Inputs>,
+        /// Publishes the inputs of each board a power cycle rebuilds.
+        latest_inputs: Option<fujimod_emulator_xp5_board::power_cycle::LatestInputs>,
         read_limit: usize,
     },
 }

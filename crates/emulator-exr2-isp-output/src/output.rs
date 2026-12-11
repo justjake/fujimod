@@ -1,6 +1,9 @@
 //! FFF12000/FFF13000 output banks. Packed Y0,Y1,Cb,Cr, nearest-pair
 //! resampling, and completion latency are declared input laws; silicon
-//! filtering is unresolved. Each instance owns one bank.
+//! filtering is unresolved. Each instance owns one bank. A completed transfer
+//! does not block the next frame edge, acknowledged or not; only an unfinished
+//! transfer refuses an edge, and a second completion before the guest
+//! acknowledged the first is an unsupported overrun.
 use fujimod_emulator_devices::exr2::irq_routes::IrqRoutes;
 use fujimod_emulator_devices::{Cx, Device};
 use fujimod_emulator_image_processing::analysis::nearest_pairs;
@@ -219,6 +222,7 @@ impl OutputChannel {
                     completed: true,
                     route: routes[i].ok_or("RAW readback output lost its IRQ")?,
                 });
+                channels.unacknowledged[i] = true;
                 outputs.destinations[i] = None;
             }
             for route in routes.into_iter().flatten() {
@@ -257,17 +261,19 @@ impl OutputChannel {
         let bounds = dma::span(self.registers[0xc0 / 4] as u64, layout.bytes()?)?;
         let (lo, hi) = (bounds.start, bounds.end);
         let mut channels = self.wiring.channels.0.lock().unwrap();
-        if channels.transfers[self.wiring.channel].is_some()
+        // A completed transfer has written its payload and raised its IRQ; its
+        // pending acknowledgment is status, not a busy bank.
+        if channels.transfers[self.wiring.channel].is_some_and(|p| !p.completed)
             || channels
                 .transfers
                 .iter()
                 .flatten()
-                .any(|p| p.source != Source::Frame(edge.index))
+                .any(|p| !p.completed && p.source != Source::Frame(edge.index))
         {
             return Ok(());
         }
         if channels.transfers[1 - self.wiring.channel]
-            .is_some_and(|p| lo < p.span.1 && p.span.0 < hi)
+            .is_some_and(|p| !p.completed && lo < p.span.1 && p.span.0 < hi)
         {
             return Err("armed output-bank DMA destinations overlap".into());
         }
@@ -278,9 +284,17 @@ impl OutputChannel {
             height: layout.height,
             pitch: layout.stride,
         };
+        let clock = if self.single_frame {
+            self.options
+                .still_clock
+                .as_ref()
+                .unwrap_or(&self.options.clock)
+        } else {
+            &self.options.clock
+        };
         transfer.prepare_deferred(
             edge.tick,
-            self.options.clock.delay(layout.bytes()?)?,
+            clock.delay(layout.bytes()?)?,
             raster,
             layout.stride,
         )?;
@@ -342,6 +356,7 @@ impl OutputChannel {
             let mut channels = self.wiring.channels.0.lock().unwrap();
             channels.armed[self.wiring.channel] = false;
             channels.transfers[self.wiring.channel] = None;
+            channels.unacknowledged[self.wiring.channel] = false;
         }
         {
             let mut channels = self.wiring.channels.0.lock().unwrap();
@@ -368,15 +383,28 @@ impl OutputChannel {
                     for transfer in &channels.dma {
                         transfer.check_result()?;
                     }
+                    // One completion status per bank: a second completion
+                    // before the guest acknowledged the first has no modeled law.
+                    for i in 0..2 {
+                        if channels.unacknowledged[i]
+                            && channels.transfers[i].is_some_and(|p| !p.completed)
+                        {
+                            return Err(format!(
+                                "unsupported image-output completion overrun: bank {i} completed again before its previous completion was acknowledged"
+                            ));
+                        }
+                    }
                     // All participating payloads reach RAM before either IRQ.
                     for transfer in &mut channels.dma {
                         transfer.write(cx)?;
                     }
                     let mut routes = [None; 2];
-                    for (i, transfer) in channels.transfers.iter_mut().enumerate() {
-                        if let Some(p) = transfer.as_mut().filter(|p| !p.completed) {
+                    let state = &mut *channels;
+                    for i in 0..2 {
+                        if let Some(p) = state.transfers[i].as_mut().filter(|p| !p.completed) {
                             p.completed = true;
                             routes[i] = Some(p.route);
+                            state.unacknowledged[i] = true;
                         }
                     }
                     for route in routes.into_iter().flatten() {
@@ -408,6 +436,7 @@ impl Device for OutputChannel {
         serde_json::json!({"registers":self.registers.as_slice(),"seen_frame":self.seen_frame,
         "stop_due":self.stop_due,"single_frame":self.single_frame,"dma_due":channels.dma[self.wiring.channel].deadline(),
         "completed":transfer.map(|t|t.completed),"span":transfer.map(|t|t.span),
+        "unacknowledged":channels.unacknowledged[self.wiring.channel],
         "source_frame":transfer.and_then(|t| match t.source {
             Source::Frame(index) => Some(index), Source::Memory => None,
         })})
@@ -484,6 +513,7 @@ impl Device for OutputChannel {
                             }
                         }
                         channels.transfers[self.wiring.channel] = None;
+                        channels.unacknowledged[self.wiring.channel] = false;
                     }
                     0x10001 => {
                         self.stop_due = None;
@@ -494,6 +524,7 @@ impl Device for OutputChannel {
                 0xd4 => match v {
                     1 => {
                         let mut channels = self.wiring.channels.0.lock().unwrap();
+                        channels.unacknowledged[self.wiring.channel] = false;
                         if channels.transfers[self.wiring.channel].is_some_and(|p| p.completed) {
                             channels.transfers[self.wiring.channel] = None;
                         }

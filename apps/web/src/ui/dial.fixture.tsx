@@ -14,7 +14,7 @@ declare global {
 import { ControlSession, Controls } from '@fujimod/emulator-ui/ui/controls';
 import { render, createComponent } from '@solidjs/web';
 import { flush } from 'solid-js';
-import panelData from '../../devices/x70/panel.json';
+import panelData from '@fujimod/emulator-ui/panels/x70.json';
 window.requests = [];
 window.clicks = 0;
 window.clickTimbres = [];

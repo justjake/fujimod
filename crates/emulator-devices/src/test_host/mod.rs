@@ -19,6 +19,8 @@ pub struct TestHost {
     pub irqs: Vec<(usize, u32)>,
     pub levels: std::collections::BTreeMap<(usize, u32), bool>,
     pub scanouts: Vec<crate::graphics::scanout::Frame>,
+    /// The board's picture, as a runtime keeps it ([`Host::host_scene`]).
+    pub scene: Option<crate::HostSceneSlot>,
 }
 impl TestHost {
     pub fn new() -> Self {
@@ -35,12 +37,21 @@ impl Host for TestHost {
     fn now(&self) -> u64 {
         self.now
     }
+    fn host_scene(&self) -> Option<crate::HostSceneSlot> {
+        self.scene.clone()
+    }
     fn power_off(&mut self) -> Result<(), String> {
         self.effects.push("power-off");
         Ok(())
     }
     fn schedule(&mut self, _: usize, _: u64, _: u64) {}
-    fn set_irq(&mut self, _: u32, _: bool) {}
+    fn set_irq(&mut self, line: u32, high: bool) {
+        // A device drives a board line, not a core's private one; carry the
+        // level so a test can see it rise and fall. The level is not an effect:
+        // a checkpoint restoring line levels in place does not re-drive them,
+        // and `assert_exact_restore` compares effects between passes.
+        self.levels.insert((0, line), high);
+    }
     fn raise_irq(&mut self, c: usize, l: u32) -> Result<(), String> {
         self.effects.push("irq");
         self.irqs.push((c, l));

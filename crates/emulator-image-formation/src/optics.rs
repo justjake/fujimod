@@ -12,20 +12,20 @@ mod scene;
 use readout::Coordinates;
 pub(super) use readout::Projected;
 use scene::Scene;
+pub(crate) use scene::SceneCache;
+// Retained binned readout buffers share this pixel budget while the same
+// immutable frame serves several consumers.
+const READOUT_CACHE_PIXELS: usize = 16 * 1024 * 1024;
 
 pub struct Projection {
     focus: FocusHandle,
     spec: Spec,
     subject_shift: f64,
-    scene: Mutex<Option<Arc<Scene>>>,
+    scenes: Arc<SceneCache>,
     prepared: Mutex<Option<Prepared>>,
     horizontal: Mutex<horizontal::Cache>,
-    binned: Mutex<Vec<Arc<Scene>>>,
     readouts: Mutex<Vec<BinnedPrepared>>,
 }
-// A full-resolution metering grid exceeds four megapixels. Retain the binned
-// scene while that immutable frame drives statistics for several consumers.
-const CACHE_PIXELS: usize = 16 * 1024 * 1024;
 // One full-resolution readout retains both its linear RGB16 and encoded
 // RGB16 arrays. Keep this pixel-storage budget separate from preview caches.
 const FULL_READOUT_CACHE_BYTES: usize = 256 * 1024 * 1024;
@@ -73,10 +73,9 @@ impl Projection {
             focus,
             spec,
             subject_shift,
-            scene: Mutex::new(None),
+            scenes: Arc::new(SceneCache::default()),
             prepared: Mutex::new(None),
             horizontal: Mutex::new(horizontal::Cache::default()),
-            binned: Mutex::new(Vec::new()),
             readouts: Mutex::new(Vec::new()),
         })
     }
@@ -90,21 +89,8 @@ impl Projection {
         }
         Ok(value)
     }
-    /// The frame's full-resolution linear scene. The scene of the current
-    /// sensor frame is always retained, whatever its size: frames are immutable
-    /// and rarely replaced. Mosaic scenes retain cell means and build row
-    /// prefixes on demand; RGB scenes retain their small row prefixes.
-    fn full_scene(&self, frame: &Arc<Frame>) -> Result<Arc<Scene>, String> {
-        let mut cache = self
-            .scene
-            .lock()
-            .map_err(|_| "optical scene cache poisoned")?;
-        if let Some(old) = cache.as_ref().filter(|old| old.frame.same_pixels(frame)) {
-            return Ok(old.clone());
-        }
-        let scene = Arc::new(Scene::new(frame.clone())?);
-        *cache = Some(scene.clone());
-        Ok(scene)
+    pub(crate) fn scene_cache(&self) -> Arc<SceneCache> {
+        self.scenes.clone()
     }
     pub(crate) fn prepare_binned_windows(
         &self,
@@ -118,35 +104,9 @@ impl Projection {
         }
         let original = [frame.frame.width, frame.frame.height];
         let scene = if dimensions == original {
-            self.full_scene(&frame.frame)?
+            self.scenes.full_scene(&frame.frame)?
         } else {
-            // A cached binned scene needs no full-resolution scene: a sensor
-            // frame larger than the scene cache is linearized once per size.
-            let mut cache = self
-                .binned
-                .lock()
-                .map_err(|_| "binned scene cache poisoned")?;
-            cache.retain(|p| p.frame.same_pixels(&frame.frame));
-            if let Some(old) = cache.iter().find(|p| p.dimensions == dimensions) {
-                old.clone()
-            } else {
-                let binned = Arc::new(self.full_scene(&frame.frame)?.binned(dimensions));
-                let cost = dimensions[0] * dimensions[1];
-                while cache
-                    .iter()
-                    .map(|p| p.dimensions[0] * p.dimensions[1])
-                    .sum::<usize>()
-                    + cost
-                    > CACHE_PIXELS
-                    && !cache.is_empty()
-                {
-                    cache.remove(0);
-                }
-                if cost <= CACHE_PIXELS {
-                    cache.push(binned.clone());
-                }
-                binned
-            }
+            self.scenes.binned_scene(&frame.frame, dimensions)?
         };
         let shift = frame
             .focus_shift_mm
@@ -246,11 +206,12 @@ impl Projection {
         let cost = linear.len();
         while !cache.is_empty()
             && (cache.len() >= 16
-                || cache.iter().map(|p| p.linear.len()).sum::<usize>() + cost > CACHE_PIXELS)
+                || cache.iter().map(|p| p.linear.len()).sum::<usize>() + cost
+                    > READOUT_CACHE_PIXELS)
         {
             cache.remove(0);
         }
-        if cost <= CACHE_PIXELS {
+        if cost <= READOUT_CACHE_PIXELS {
             cache.push(BinnedPrepared {
                 scene,
                 grid,
@@ -335,7 +296,7 @@ impl Projection {
             return Ok(());
         }
         let dimensions = [frame.frame.width, frame.frame.height];
-        let scene = self.full_scene(&frame.frame)?;
+        let scene = self.scenes.full_scene(&frame.frame)?;
         let mut prepared = self.prepared.lock().map_err(|_| "optical cache poisoned")?;
         let coordinates = match &*prepared {
             Some(old)
@@ -658,11 +619,15 @@ fn encode_rows<'a>(
         }
     }
 }
-pub(crate) fn bin_exposure(frame: &mut ExposedFrame, dimensions: [usize; 2]) -> Result<(), String> {
+pub(crate) fn bin_exposure(
+    frame: &mut ExposedFrame,
+    dimensions: [usize; 2],
+    scenes: &SceneCache,
+) -> Result<(), String> {
     if !projects(&frame.frame) {
         return Ok(());
     }
-    let scene = Scene::new(frame.frame.clone())?.binned(dimensions);
+    let scene = scenes.binned_scene(&frame.frame, dimensions)?;
     let linear: Vec<_> = (0..dimensions[1])
         .flat_map(|y| (0..dimensions[0]).map(move |x| (x, y)))
         .map(|(x, y)| scene.linear(x, y))
@@ -822,13 +787,13 @@ mod tests {
             sparse.filtered.as_ref().unwrap().materialize(),
             dense.filtered.as_ref().unwrap().materialize()
         );
-        assert_eq!(p.binned.lock().unwrap().len(), 1);
-        let scene = p.binned.lock().unwrap()[0].clone();
+        assert_eq!(p.scenes.binned_scenes().len(), 1);
+        let scene = p.scenes.binned_scenes()[0].clone();
         let mut changed = base;
         changed.focus_shift_mm = Some(p.subject_shift + 0.07);
         p.prepare_binned_windows(&mut changed, dims, dims, &[[2, 1, 3, 2]])
             .unwrap();
-        assert!(Arc::ptr_eq(&scene, &p.binned.lock().unwrap()[0]));
+        assert!(Arc::ptr_eq(&scene, &p.scenes.binned_scenes()[0]));
     }
     #[test]
     fn binned_psf_reuses_geometry_across_response_changes_without_mutating_exposures() {
@@ -1003,7 +968,7 @@ mod tests {
         let mut first = base.clone();
         p.prepare(&mut first, p.subject_shift).unwrap();
         let first_pixels = first.filtered.as_ref().unwrap().materialize();
-        assert!(p.prepared.lock().unwrap().as_ref().unwrap().linear.len() > CACHE_PIXELS);
+        assert!(p.prepared.lock().unwrap().as_ref().unwrap().linear.len() > READOUT_CACHE_PIXELS);
         let mut second = base.clone();
         p.prepare(&mut second, p.subject_shift).unwrap();
         let second_pixels = second.filtered.as_ref().unwrap().materialize();

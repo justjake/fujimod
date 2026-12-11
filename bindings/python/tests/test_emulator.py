@@ -23,6 +23,7 @@ from fujimod.emulator.board import Session, _boot_report
 
 NATIVE_EXPORTS = frozenset({
     "prepare_configuration",
+    "compile_controls",
     "arm64_register",
     "load_input_assets",
     "NativeError",
@@ -79,7 +80,7 @@ NATIVE_EXPORTS = frozenset({
 
 
 def test_emulator_is_a_nested_native_module_with_complete_exports() -> None:
-    assert len(NATIVE_EXPORTS) == 53
+    assert len(NATIVE_EXPORTS) == 54
     importlib.import_module("fujimod")
     assert importlib.import_module("fujimod.catalog") is catalog
     assert importlib.import_module("fujimod.usb") is usb
@@ -241,6 +242,7 @@ def test_board_from_inputs_forwards_overlay_ids_and_flash_seeds(
         update="update.dat",
         boot_rom="boot.rom",
         flash_seeds=((0x4000, "seed.dat"),),
+        execution_policy="interactive",
         cpu_backend=cpu_backend,
     )
     assert calls == [
@@ -260,9 +262,11 @@ def test_board_from_inputs_forwards_overlay_ids_and_flash_seeds(
             "preferred_languages": [],
             "camera": None,
             "access_point": None,
+            "phone": None,
             "capability_reply": None,
             "camera_settings": {},
             "flash_seeds": [(0x4000, "seed.dat")],
+            "execution_policy": "interactive",
             "engine": None,
             "cpu_backend": cpu_backend,
             "manifest": None,

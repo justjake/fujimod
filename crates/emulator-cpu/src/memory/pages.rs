@@ -65,8 +65,18 @@ fn uniform(byte: u8) -> &'static Arc<Page> {
 }
 /// The byte every cell of `bytes` holds, if they are all equal.
 fn uniform_byte(bytes: &[u8]) -> Option<u8> {
-    let (&first, rest) = bytes.split_first()?;
-    rest.iter().all(|&byte| byte == first).then_some(first)
+    let &first = bytes.first()?;
+    // All cells are equal exactly when the slice equals itself shifted by
+    // one: a single vectorised memcmp instead of a byte loop.
+    (bytes[1..] == bytes[..bytes.len() - 1]).then_some(first)
+}
+/// Like [uniform_byte], but answers a shared uniform page by identity.
+fn page_uniform_byte(page: &Arc<Page>, bytes: &[u8]) -> Option<u8> {
+    let &first = bytes.first()?;
+    if bytes.len() == PAGE_BYTES && Arc::ptr_eq(page, uniform(first)) {
+        return Some(first);
+    }
+    uniform_byte(bytes)
 }
 /// A retained copy of one page: the previous version when unchanged, a
 /// shared uniform page, or a new copy.

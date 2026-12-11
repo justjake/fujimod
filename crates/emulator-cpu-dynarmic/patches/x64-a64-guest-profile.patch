@@ -1,0 +1,141 @@
+diff --git a/src/dynarmic/backend/x64/a64_emit_x64.cpp b/src/dynarmic/backend/x64/a64_emit_x64.cpp
+index d224777..4ea08e4 100644
+--- a/src/dynarmic/backend/x64/a64_emit_x64.cpp
++++ b/src/dynarmic/backend/x64/a64_emit_x64.cpp
+@@ -96,6 +96,7 @@ A64EmitX64::BlockDescriptor A64EmitX64::Emit(IR::Block& block) {
+ 
+     ASSERT(block.GetCondition() == IR::Cond::AL);
+     EmitCheckBlockEntry(ctx, block.CycleCount());
++    EmitGuestProfileEntry(ctx, block.CycleCount());
+ 
+     for (auto iter = block.begin(); iter != block.end(); ++iter) {
+         IR::Inst* inst = &*iter;
+@@ -646,6 +647,38 @@ void A64EmitX64::EmitCheckBlockEntry(const A64EmitContext& ctx, size_t cycles) {
+     code.L(fits);
+ }
+ 
++// Counts the entry and its instructions in the block's record, and keeps x0..x7
++// of the first entries of a watched address. Emitted only while the profile is
++// enabled, so a run without a profile pays nothing.
++void A64EmitX64::EmitGuestProfileEntry(const A64EmitContext& ctx, size_t cycles) {
++    A64::GuestProfile* const profile = conf.guest_profile;
++    if (profile == nullptr || !profile->enabled || ctx.IsSingleStep()) {
++        return;
++    }
++    const u64 pc = A64::LocationDescriptor{ctx.Location()}.PC();
++    A64::GuestProfileBlock* const record = profile->Block(pc);
++    code.mov(rax, reinterpret_cast<u64>(record));
++    code.add(qword[rax + offsetof(A64::GuestProfileBlock, entries)], 1);
++    code.mov(rcx, reinterpret_cast<u64>(&profile->phase));
++    code.mov(ecx, dword[rcx]);
++    code.add(qword[rax + rcx * 8 + offsetof(A64::GuestProfileBlock, instructions)], static_cast<u32>(cycles));
++    if (A64::GuestProfileWatch* const watch = profile->Watch(pc)) {
++        Xbyak::Label done;
++        code.mov(rax, reinterpret_cast<u64>(watch));
++        code.mov(rcx, qword[rax + offsetof(A64::GuestProfileWatch, entries)]);
++        code.add(qword[rax + offsetof(A64::GuestProfileWatch, entries)], 1);
++        code.cmp(rcx, static_cast<u32>(A64::GuestProfileWatch::max_samples));
++        code.jae(done);
++        code.shl(rcx, 6);
++        code.lea(rax, ptr[rax + rcx + offsetof(A64::GuestProfileWatch, registers)]);
++        for (size_t i = 0; i < 8; i++) {
++            code.mov(rdx, qword[r15 + offsetof(A64JitState, reg) + i * sizeof(u64)]);
++            code.mov(qword[rax + i * sizeof(u64)], rdx);
++        }
++        code.L(done);
++    }
++}
++
+ void A64EmitX64::EmitTerminalImpl(IR::Term::ReturnToDispatch, IR::LocationDescriptor, bool) {
+     code.ReturnFromRunCode();
+ }
+diff --git a/src/dynarmic/backend/x64/a64_emit_x64.h b/src/dynarmic/backend/x64/a64_emit_x64.h
+index a752cbd..dd12cf5 100644
+--- a/src/dynarmic/backend/x64/a64_emit_x64.h
++++ b/src/dynarmic/backend/x64/a64_emit_x64.h
+@@ -110,6 +110,7 @@ protected:
+     // Memory access helpers
+     void EmitRecordAccessPosition(A64EmitContext& ctx, IR::Inst* inst);
+     void EmitCheckBlockEntry(const A64EmitContext& ctx, size_t cycles);
++    void EmitGuestProfileEntry(const A64EmitContext& ctx, size_t cycles);
+     void EmitObserveDirectStore(A64EmitContext& ctx, Xbyak::Reg64 vaddr, size_t bitsize, const SharedLabel& end);
+     template<std::size_t bitsize>
+     void EmitExternalExclusiveReadMemory(A64EmitContext& ctx, IR::Inst* inst);
+diff --git a/src/dynarmic/interface/A64/config.h b/src/dynarmic/interface/A64/config.h
+index 2ce4dd4..9c60db6 100644
+--- a/src/dynarmic/interface/A64/config.h
++++ b/src/dynarmic/interface/A64/config.h
+@@ -8,7 +8,9 @@
+ #include <array>
+ #include <cstddef>
+ #include <cstdint>
++#include <deque>
+ #include <memory>
++#include <unordered_map>
+ #include <optional>
+ 
+ #include "dynarmic/interface/optimization_flags.h"
+@@ -149,9 +151,63 @@ struct UserCallbacks {
+     virtual std::uint64_t GetCNTPCT() = 0;
+ };
+ 
++/// Counters the translated code of one guest block updates on every entry.
++struct GuestProfileBlock {
++    std::uint64_t address = 0;
++    std::uint64_t entries = 0;
++    /// Instructions retired by entries made in each phase (0 idle, 1 key).
++    std::uint64_t instructions[2] = {0, 0};
++};
++
++/// Registers x0..x7 of the first entries of a watched address.
++struct GuestProfileWatch {
++    static constexpr std::uint64_t max_samples = 64;
++    std::uint64_t address = 0;
++    std::uint64_t entries = 0;
++    std::uint64_t registers[max_samples][8] = {};
++};
++
++/// Caller-owned profile. Translated code that is emitted while `enabled` is set
++/// counts every block entry; the caller clears the code cache when it changes
++/// `enabled` or the watched set, so no stale translation keeps a different
++/// instrumentation. Records have stable addresses.
++struct GuestProfile {
++    bool enabled = false;
++    std::uint32_t phase = 0;
++    std::deque<GuestProfileBlock> blocks;
++    std::unordered_map<std::uint64_t, GuestProfileBlock*> block_by_address;
++    std::deque<GuestProfileWatch> watches;
++    std::unordered_map<std::uint64_t, GuestProfileWatch*> watch_by_address;
++
++    GuestProfileBlock* Block(std::uint64_t address) {
++        auto& slot = block_by_address[address];
++        if (slot == nullptr) {
++            blocks.emplace_back();
++            blocks.back().address = address;
++            slot = &blocks.back();
++        }
++        return slot;
++    }
++    GuestProfileWatch* Watch(std::uint64_t address) {
++        const auto found = watch_by_address.find(address);
++        return found == watch_by_address.end() ? nullptr : found->second;
++    }
++    void AddWatch(std::uint64_t address) {
++        auto& slot = watch_by_address[address];
++        if (slot == nullptr) {
++            watches.emplace_back();
++            watches.back().address = address;
++            slot = &watches.back();
++        }
++    }
++};
++
+ struct UserConfig {
+     UserCallbacks* callbacks;
+ 
++    /// Optional profile the translated code updates at every block entry.
++    GuestProfile* guest_profile = nullptr;
++
+     size_t processor_id = 0;
+     ExclusiveMonitor* global_monitor = nullptr;
+     /// Optional arm64 halt word owned by the caller for the lifetime of the

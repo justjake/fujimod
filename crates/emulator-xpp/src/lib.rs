@@ -5,6 +5,7 @@ pub mod adc;
 pub mod blocks;
 pub mod board;
 pub mod boot;
+pub mod capture;
 #[cfg(test)]
 mod checkpoint_tests;
 pub mod clocks;
@@ -19,6 +20,7 @@ pub mod i2c;
 pub mod imaging;
 pub mod keys;
 pub mod lens;
+pub mod picture;
 pub mod power;
 pub mod resets;
 pub mod sd;

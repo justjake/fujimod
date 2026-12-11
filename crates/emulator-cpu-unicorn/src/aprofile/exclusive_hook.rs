@@ -70,6 +70,10 @@ unsafe extern "C" fn exclusive(data: *mut c_void, address: u64, size: usize, op:
             (WRITTEN, Some(physical)) => monitor.written(Some((physical, size)))?,
             _ => monitor.clear(owner),
         }
+        if op == CHECK && allowed && e.exclusive_yield.get() {
+            // The store completes with its block; the run ends at the next.
+            e.yield_pending.set(true);
+        }
         Ok(())
     });
     allowed
@@ -154,5 +158,126 @@ mod tests {
         let mut value = [0; 4];
         writer.read_memory(0x8000, &mut value).unwrap();
         assert_eq!(u32::from_le_bytes(value), 7);
+    }
+
+    #[test]
+    fn a_doubleword_store_exclusive_completes_in_a_parallel_translation() {
+        // Parallel windows translate with CF_PARALLEL. A 64-bit store-exclusive
+        // there needs the host's 64-bit compare-exchange (CONFIG_ATOMIC64);
+        // without it the store exits to EXCP_ATOMIC, which Unicorn does not
+        // step: the instruction runs again, never storing, until the limit.
+        let memory = Memory::default();
+        let backing = Backing::aligned_zeros(4096, 4096).unwrap();
+        let raw = test_support::library()
+            .open(Model::ArmV8A, 1 << 20)
+            .unwrap();
+        let cpu = Core::new(raw, memory)
+            .unwrap()
+            .with_board_exclusives(true)
+            .unwrap();
+        cpu.map_zeroed(0x1000, 4096, 7).unwrap();
+        unsafe {
+            cpu.map_physical(
+                0x4000,
+                0x4000,
+                4096,
+                3,
+                NonNull::new(backing.as_ptr()).unwrap(),
+            )
+            .unwrap();
+        }
+        let words: [u32; 2] = [
+            0xc85f_7c20, // ldxr x0, [x1]
+            0xc802_7c23, // stxr w2, x3, [x1]
+        ];
+        for (i, word) in words.iter().enumerate() {
+            cpu.write_memory(0x1000 + 4 * i as u64, &word.to_le_bytes())
+                .unwrap();
+        }
+        cpu.write_register(Register::X(1), &0x4000u64.to_le_bytes())
+            .unwrap();
+        cpu.write_register(Register::X(2), &9u64.to_le_bytes())
+            .unwrap();
+        cpu.write_register(Register::X(3), &0x0123_4567_89ab_cdefu64.to_le_bytes())
+            .unwrap();
+        cpu.execution.cpu.set_parallel_cpus(true).unwrap();
+        cpu.run(Run {
+            begin: 0x1000,
+            until: None,
+            instructions: Some(2),
+            watchdog_us: 0,
+        })
+        .unwrap();
+        assert_eq!(cpu.instruction_progress(), Some(2));
+        assert_eq!(cpu.execution.scalar(Register::X(2)).unwrap(), 0);
+        let mut value = [0; 8];
+        cpu.read_memory(0x4000, &mut value).unwrap();
+        assert_eq!(u64::from_le_bytes(value), 0x0123_4567_89ab_cdef);
+    }
+
+    #[test]
+    fn exclusive_store_yield_ends_the_run_at_the_block_after_a_successful_store() {
+        let memory = Memory::default();
+        let backing = Backing::aligned_zeros(4096, 4096).unwrap();
+        let raw = test_support::library()
+            .open(Model::ArmV8A, 1 << 20)
+            .unwrap();
+        let cpu = Core::new(raw, memory)
+            .unwrap()
+            .with_board_exclusives(true)
+            .unwrap();
+        cpu.map_zeroed(0x1000, 4096, 7).unwrap();
+        unsafe {
+            cpu.map_physical(
+                0x4000,
+                0x4000,
+                4096,
+                3,
+                NonNull::new(backing.as_ptr()).unwrap(),
+            )
+            .unwrap();
+        }
+        let words: [u32; 7] = [
+            0x8802_7c23, // stxr w2, w3, [x1]: no reservation, fails
+            0x885f_7c20, // ldxr w0, [x1]
+            0x8802_7c23, // stxr w2, w3, [x1]: succeeds
+            0x35ff_ffc2, // cbnz w2, 0x1004: not taken, ends the block
+            0xd503_201f, // nop
+            0xd503_201f, // nop
+            0xd503_201f, // nop
+        ];
+        for (i, word) in words.iter().enumerate() {
+            cpu.write_memory(0x1000 + 4 * i as u64, &word.to_le_bytes())
+                .unwrap();
+        }
+        cpu.write_register(Register::X(1), &0x4000u64.to_le_bytes())
+            .unwrap();
+        cpu.write_register(Register::X(3), &7u64.to_le_bytes())
+            .unwrap();
+        cpu.set_exclusive_store_yield(true).unwrap();
+        cpu.run(Run {
+            begin: 0x1000,
+            until: None,
+            instructions: Some(7),
+            watchdog_us: 0,
+        })
+        .unwrap();
+        assert_eq!(cpu.instruction_progress(), Some(4));
+        assert_eq!(cpu.execution.scalar(Register::X(2)).unwrap(), 0);
+        assert_eq!(cpu.execution.scalar(Register::Pc).unwrap(), 0x1010);
+        let mut value = [0; 4];
+        cpu.read_memory(0x4000, &mut value).unwrap();
+        assert_eq!(u32::from_le_bytes(value), 7);
+
+        cpu.set_exclusive_store_yield(false).unwrap();
+        cpu.run(Run {
+            begin: 0x1000,
+            until: None,
+            instructions: Some(7),
+            watchdog_us: 0,
+        })
+        .unwrap();
+        assert_eq!(cpu.instruction_progress(), Some(7));
+        assert_eq!(cpu.execution.scalar(Register::Pc).unwrap(), 0x101c);
     }
 }

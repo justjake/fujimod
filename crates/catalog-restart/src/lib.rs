@@ -595,8 +595,8 @@ pub struct PowerOff {
 
 /// A byte the alarm boot tests for a normal boot. Without the bit, the wake
 /// takes a boot that never reaches USB. The restart sets the bit before the
-/// request; the power-off publishes it and the firmware clears it after the
-/// wake.
+/// request and the firmware clears it after the wake. Where the power-off
+/// does not store the byte itself, `publish` names the stock call that does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -609,6 +609,25 @@ pub struct BootFlag {
     pub address: u64,
     /// The single bit the restart ORs into the byte before the request.
     pub mask: u8,
+    /// Stock call that stores the header holding the byte to the power
+    /// controller, where the power-off keeps the controller's copy as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub publish: Option<HeaderPublish>,
+}
+
+/// A stock function that stores a wake header, called with the header's address.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify)
+)]
+pub struct HeaderPublish {
+    /// Address of the function.
+    pub function: u64,
+    /// Address of the header, the function's argument.
+    pub header: u64,
 }
 
 /// Constant alarm values a power-off writes instead of taking a deadline.
@@ -746,6 +765,11 @@ impl FirmwareRestart {
             }
             if !flag.mask.is_power_of_two() {
                 return fail("a boot flag is a single bit");
+            }
+            if flag.publish.is_some()
+                && !matches!(m.transport, Some(RequestTransport::BorrowedQuery { .. }))
+            {
+                return fail("a boot flag header is published through a borrowed query");
             }
         }
         self.validate_optional_mechanisms()

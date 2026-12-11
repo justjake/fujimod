@@ -99,6 +99,30 @@ impl Cpu for Core {
         fn memory_regions(&self)->Result<Vec<MemoryRegion>,String>;
         fn protect(&self,address:u64,bytes:usize,permissions:u32)->Result<(),String>;
     }
+    fn start_guest_profile(&self) -> Result<(), String> {
+        self.execution.cpu.start_guest_profile()?;
+        if let Err(error) = self.begin_entry_capture() {
+            let _ = self.execution.cpu.finish_guest_profile();
+            return Err(error);
+        }
+        Ok(())
+    }
+    fn guest_profile_phase(&self, phase: GuestProfilePhase) -> Result<(), String> {
+        self.execution.cpu.guest_profile_phase(phase)
+    }
+    fn finish_guest_profile(&self) -> Result<Option<Vec<GuestBlockCount>>, String> {
+        self.end_entry_capture()?;
+        self.execution.cpu.finish_guest_profile()
+    }
+    fn watch_guest_entries(&self, addresses: &[u64]) -> Result<(), String> {
+        *self.execution.guest_watch.borrow_mut() = addresses.to_vec();
+        Ok(())
+    }
+    fn take_guest_entry_samples(&self) -> Result<Vec<GuestEntrySample>, String> {
+        Ok(std::mem::take(
+            &mut *self.execution.guest_samples.borrow_mut(),
+        ))
+    }
     fn features(&self) -> Features {
         Features {
             architectural_exits: true,
@@ -159,6 +183,14 @@ impl Cpu for Core {
             return Err("loop window requires a stopped processor".into());
         }
         e.loop_window.set(stable);
+        Ok(())
+    }
+    fn set_exclusive_store_yield(&self, on: bool) -> Result<(), String> {
+        let e = &self.execution;
+        if e.active.get() {
+            return Err("exclusive store yield requires a stopped processor".into());
+        }
+        e.exclusive_yield.set(on);
         Ok(())
     }
     fn set_guest_clock(&self, clock: Clock) -> Result<(), String> {
@@ -222,16 +254,11 @@ impl Cpu for Core {
         self.execution.send_events.replace(Some(events));
         true
     }
-    fn select_armv7a_affinity_policy(&self, policy: ExecutionPolicy) -> Result<(), String> {
+    fn select_armv7a_affinity_policy(&self, _policy: ExecutionPolicy) -> Result<(), String> {
         let e = &self.execution;
-        if e.board_mpidr.get() {
-            // Interactive runs can switch cores at an instruction exit.
-            // Preserve the existing MPIDR scheduling boundary there.
-            let native = policy == ExecutionPolicy::Exact;
-            if e.owner_mpidr.get() != native {
-                e.cpu.invalidate_code(None)?;
-                e.owner_mpidr.set(native);
-            }
+        if e.board_mpidr.get() && !e.owner_mpidr.get() {
+            e.cpu.invalidate_code(None)?;
+            e.owner_mpidr.set(true);
         }
         Ok(())
     }
@@ -432,6 +459,7 @@ impl Cpu for Core {
                 .map_or(i64::MAX as u64 / 2, |n| n as u64),
         );
         e.stopped.set(false);
+        e.yield_pending.set(false);
         e.exit.set(None);
         e.exception.set(None);
         e.restart.set(None);

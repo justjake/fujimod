@@ -288,6 +288,10 @@
       "label": "Screen",
       "text": "Screen"
     },
+    "lcd_monitor_touchscreen": {
+      "label": "Screen",
+      "text": "Screen"
+    },
     "main_command_dial": {
       "label": "Main command dial",
       "text": "Main dial"
@@ -312,6 +316,10 @@
       "label": "Sub-command dial",
       "text": "Sub-command dial"
     },
+    "sub_command_dial.press": {
+      "label": "Sub-command dial press",
+      "text": "Sub-command press"
+    },
     "sub_command_dial.increase": {
       "label": "Sub-command dial right",
       "text": "Sub-command right"
@@ -319,6 +327,18 @@
     "sub_command_dial.decrease": {
       "label": "Sub-command dial left",
       "text": "Sub-command left"
+    },
+    "fn_dial": {
+      "label": "Fn dial",
+      "text": "Fn dial"
+    },
+    "fn_dial.increase": {
+      "label": "Fn dial right",
+      "text": "Fn right"
+    },
+    "fn_dial.decrease": {
+      "label": "Fn dial left",
+      "text": "Fn left"
     },
     "lcd_monitor": {
       "label": "LCD monitor",

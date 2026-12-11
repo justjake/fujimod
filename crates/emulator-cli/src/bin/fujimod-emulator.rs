@@ -35,7 +35,10 @@ firmware_files names them.\n\
 ACTIONS is a list of timed inputs (catalog/schemas/emulator-actions.generated.schema.json), each\n\
 {\"at_ms\": MS} and one of press ({control, hold_ms}), hold ({control}), release ({control}),\n\
 set ({control, position}), gpio ({port, pin, high}), poke ({address, value}),\n\
-power_input ({register, value}), hdmi ({connected: true}), picture (a picture spec, as\n\
+power_input ({register, value}), hdmi ({connected: true}), usb ({connected: true}),\n\
+usb_enumerate ({}, XP5: a host enumerates the port and the run prints the descriptors),\n\
+adc ({channel, sample}),\n\
+picture (a picture spec, as\n\
 the description's picture), picture_ev (stops) or picture_focus (N, N% or none).\n\
 Each of CAMERA and ACTIONS is a file path, - for standard input (one of them at most), or inline\n\
 JSON (an argument starting with { or [). Relative paths inside resolve from that file's directory,\n\
@@ -47,9 +50,11 @@ Run flags: --seconds N (guest time), --wall-seconds N (host time), --instruction
 --load-snapshot FILE, --save-snapshot FILE, --save-nor FILE (XP4), --save-card FILE, --quantum N,\n\
 --mod MANIFEST...,\n\
 --patch FILE, --stub NAME@ADDR=VALUE..., --discovery, --cpu-backend unicorn|dynarmic, and for XP5\n\
---manifest FILE, --watch-pcs ADDR[,ADDR...], --watch-writes ADDR:LEN[,...], --dump ADDR:LEN[;...],\n\
---hash ADDR:LEN[;...].\n\
---gui opens the desktop window connected to the session.\n\
+--manifest FILE, --watch-pcs ADDR[,ADDR...], --watch-writes ADDR:LEN[,...] (physical),\n\
+--watch-reads ADDR:LEN[,...] (processor; one processor runs at a time),\n\
+--dump ADDR:LEN[;...], --hash ADDR:LEN[;...].\n\
+--gui opens the desktop window connected to the session; it applies --patch, timed from the\n\
+window's start.\n\
 boot prints a JSON report; it exits 0 at REC (EXR II, XP5) or at the end of the run, 2 at a stopped\n\
 frontier.\n\n\
 open adds FujiMod to the camera: its boot is stock, sd-card (FujiMod from sd_card, or the\n\
@@ -146,6 +151,7 @@ struct RunFlags {
     manifest: Option<String>,
     watch_pcs: Option<String>,
     watch_writes: Option<String>,
+    watch_reads: Option<String>,
     dump: Option<String>,
     hash: Option<String>,
     cpu_backend: Option<String>,
@@ -172,7 +178,7 @@ enum Command {
 }
 
 /// Flags that take a value; `--gui` and `--discovery` are switches.
-const VALUED: [&str; 27] = [
+const VALUED: [&str; 28] = [
     "--camera",
     "--actions",
     "--picture",
@@ -197,6 +203,7 @@ const VALUED: [&str; 27] = [
     "--manifest",
     "--watch-pcs",
     "--watch-writes",
+    "--watch-reads",
     "--dump",
     "--hash",
     "--cpu-backend",
@@ -340,6 +347,7 @@ fn parse_command(args: impl Iterator<Item = OsString>) -> Result<Option<Command>
     run.manifest = take("--manifest");
     run.watch_pcs = take("--watch-pcs");
     run.watch_writes = take("--watch-writes");
+    run.watch_reads = take("--watch-reads");
     run.dump = take("--dump");
     run.hash = take("--hash");
     run.cpu_backend = take("--cpu-backend");
@@ -402,7 +410,11 @@ struct Actions {
     pictures: Vec<(u64, SceneAction)>,
     /// `TIME_MS:REGISTER=VALUE`.
     power: Vec<String>,
+    /// `(at_ms, channel, sample)`.
+    adcs: Vec<(u64, u8, u16)>,
     hdmi_at_ms: Option<u64>,
+    usb_at_ms: Option<u64>,
+    usb_enumerate_at_ms: Option<u64>,
 }
 
 impl Actions {
@@ -437,6 +449,7 @@ impl Actions {
                 ActionInput::PowerInput(power) => built
                     .power
                     .push(format!("{at}:{}={}", power.register, power.value)),
+                ActionInput::Adc(adc) => built.adcs.push((at, adc.channel, adc.sample)),
                 ActionInput::Picture(picture) => built
                     .pictures
                     .push((at, SceneAction::Picture(picture.clone()))),
@@ -452,6 +465,19 @@ impl Actions {
                     }
                     if built.hdmi_at_ms.replace(at).is_some() {
                         return Err("an HDMI sink is connected once".into());
+                    }
+                }
+                ActionInput::Usb(cable) => {
+                    if !cable.connected {
+                        return Err("only plugging in a USB cable is modeled".into());
+                    }
+                    if built.usb_at_ms.replace(at).is_some() {
+                        return Err("a USB cable is plugged in once".into());
+                    }
+                }
+                ActionInput::UsbEnumerate(_) => {
+                    if built.usb_enumerate_at_ms.replace(at).is_some() {
+                        return Err("the USB port is enumerated once".into());
                     }
                 }
             }
@@ -474,13 +500,21 @@ impl Actions {
         timed_writes: bool,
         power: bool,
         timed_pictures: bool,
+        adc: bool,
+        positions: bool,
     ) -> Result<(), String> {
-        if !self.positions.is_empty() {
+        let is_xp5 = generation == "XP5";
+        if !positions && !self.positions.is_empty() {
             return Err(format!("set actions need an XP5 run, not {generation}"));
         }
-        if self.hdmi_at_ms.is_some() {
+        if !is_xp5 && self.hdmi_at_ms.is_some() {
             return Err(format!(
                 "hdmi actions need an XP5 HDMI transmitter, not {generation}"
+            ));
+        }
+        if !is_xp5 && (self.usb_at_ms.is_some() || self.usb_enumerate_at_ms.is_some()) {
+            return Err(format!(
+                "usb and usb_enumerate actions need an XP5 run, not {generation}"
             ));
         }
         if !power && !self.power.is_empty() {
@@ -494,6 +528,11 @@ impl Actions {
         {
             return Err(format!(
                 "timed gpio and poke actions need an XP5 run; {generation} applies them at 0 ms"
+            ));
+        }
+        if !adc && !self.adcs.is_empty() {
+            return Err(format!(
+                "adc actions need an application-profile run, not {generation}"
             ));
         }
         if !timed_pictures && self.pictures.iter().any(|picture| picture.0 != 0) {
@@ -724,21 +763,32 @@ fn resolve_boot(arguments: &Arguments) -> Result<Boot, String> {
     }
     .map_err(|error| error.to_string())?;
     let plan = emulator::plan(&library, &request).map_err(|error| error.to_string())?;
-    let read_rom = match plan.boot_rom {
-        emulator::BootRomUse::Required => true,
-        emulator::BootRomUse::Optional => plan.resolved.reference.firmware.boot_rom.is_some(),
-        emulator::BootRomUse::Unused => false,
-    };
-    let files = match &request.files {
-        emulator::FirmwareInput::Library => library.files(&plan.firmware, read_rom),
-        emulator::FirmwareInput::Files { update, boot_rom } => library.files_from(
+    let rom = emulator::rom_read(
+        plan.boot_rom,
+        plan.resolved.reference.firmware.boot_rom.is_some(),
+    );
+    let files = match (&request.files, rom) {
+        (emulator::FirmwareInput::Library, emulator::RomRead::Skip) => {
+            library.files(&plan.firmware, false)
+        }
+        (emulator::FirmwareInput::Library, emulator::RomRead::WhenAvailable) => {
+            library.files_with_available_rom(&plan.firmware)
+        }
+        (emulator::FirmwareInput::Library, emulator::RomRead::Required) => {
+            library.files(&plan.firmware, true)
+        }
+        (emulator::FirmwareInput::Files { update, boot_rom }, rom) => library.files_from(
             &plan.firmware,
             update,
-            if read_rom { boot_rom.as_deref() } else { None },
+            if rom == emulator::RomRead::Skip {
+                None
+            } else {
+                boot_rom.as_deref()
+            },
         ),
     }
     .map_err(|error| error.to_string())?;
-    if read_rom && files.boot_rom.is_none() {
+    if rom == emulator::RomRead::Required && files.boot_rom.is_none() {
         return Err(format!(
             "firmware {} starts from the boot ROM; firmware_files names no boot_rom",
             plan.firmware
@@ -822,13 +872,16 @@ fn run_exr2(mut boot_options: Boot) -> Result<Outcome, String> {
             ("manifest", run.manifest.is_some()),
             ("watch_pcs", run.watch_pcs.is_some()),
             ("watch_writes", run.watch_writes.is_some()),
+            ("watch_reads", run.watch_reads.is_some()),
             ("dump", run.dump.is_some()),
             ("hash", run.hash.is_some()),
             ("save_nor", run.save_nor.is_some()),
             ("save_card", run.save_card.is_some()),
         ],
     )?;
-    boot_options.actions.refuse("EXR II", false, false, false)?;
+    boot_options
+        .actions
+        .refuse("EXR II", false, false, false, false, false)?;
     if boot_options.cards.sd_card_2.is_some() {
         return Err("an EXR II body has one SD card slot".into());
     }
@@ -885,11 +938,18 @@ fn run_exr2(mut boot_options: Boot) -> Result<Outcome, String> {
             .into_iter()
             .collect(),
         camera,
-        access_point: None,
+        access_point: boot_options
+            .camera
+            .access_point
+            .clone()
+            .map(serde_json::Value::Object),
         capability_reply: None,
+        phone: None,
         sd_card_transfer_ticks: first.transfer_ticks,
+        lens: None,
         card_layout: first.layout.clone(),
         card_initialization_fault: first.initialization_fault.clone(),
+        data_cache_checked: Vec::new(),
     };
     let screenshot = boot_options.path(&run.screenshot);
     let limit = run.instruction_limit.unwrap_or(2_000_000_000);
@@ -1031,7 +1091,9 @@ fn run_xp5(boot_options: Boot) -> Result<Outcome, String> {
             ("save_card", run_options.save_card.is_some()),
         ],
     )?;
-    boot_options.actions.refuse("XP5", true, false, true)?;
+    boot_options
+        .actions
+        .refuse("XP5", true, false, true, false, true)?;
     if boot_options.camera.nand_image.is_some() {
         return Err("camera.nand_image does not apply to XP5 runs".into());
     }
@@ -1047,13 +1109,35 @@ fn run_xp5(boot_options: Boot) -> Result<Outcome, String> {
             .join(",")
     });
     let gui = boot_options.gui;
+    let handover_cache = std::env::current_exe()
+        .ok()
+        .filter(|_| !std::env::var("FUJIMOD_HANDOVER_CACHE").is_ok_and(|value| value.trim() == "0"))
+        .map(|executable| xp5::HandoverCache {
+            state_directory: emulator::StateDir::from_env().path().to_owned(),
+            max_bytes: std::env::var("FUJIMOD_HANDOVER_CACHE_MAX")
+                .ok()
+                .and_then(|value| value.trim().parse().ok())
+                .filter(|&bytes| bytes > 0)
+                .unwrap_or(4 << 30),
+            executable,
+            environment: std::env::vars_os()
+                .map(|(name, value)| {
+                    (
+                        name.to_string_lossy().into_owned(),
+                        value.to_string_lossy().into_owned(),
+                    )
+                })
+                .collect(),
+        });
     let run = xp5::Run {
+        handover_cache,
         configuration: boot_options.resolved.clone(),
         load_snapshot: boot_options.path(&run_options.load_snapshot),
         save_snapshot: boot_options.path(&run_options.save_snapshot),
         manifest: boot_options.path(&run_options.manifest),
         watch_pcs: run_options.watch_pcs.clone(),
         watch_writes: run_options.watch_writes.clone(),
+        watch_reads: run_options.watch_reads.clone(),
         pc_trace,
         screenshot: boot_options.path(&run_options.screenshot),
         dump: run_options.dump.clone(),
@@ -1062,6 +1146,8 @@ fn run_xp5(boot_options: Boot) -> Result<Outcome, String> {
         keys: boot_options.actions.keys(),
         gpio,
         hdmi_connect_at_ms: boot_options.actions.hdmi_at_ms,
+        usb_connect_at_ms: boot_options.actions.usb_at_ms,
+        usb_enumerate_at_ms: boot_options.actions.usb_enumerate_at_ms,
         pokes: boot_options
             .actions
             .pokes
@@ -1121,13 +1207,14 @@ fn run_application(mut options: Boot) -> Result<Outcome, String> {
             ("manifest", run.manifest.is_some()),
             ("watch_pcs", run.watch_pcs.is_some()),
             ("watch_writes", run.watch_writes.is_some()),
+            ("watch_reads", run.watch_reads.is_some()),
             ("dump", run.dump.is_some()),
             ("hash", run.hash.is_some()),
         ],
     )?;
     options
         .actions
-        .refuse("application-profile", false, true, true)?;
+        .refuse("application-profile", false, true, true, true, false)?;
     let resolved = options.resolved.clone();
     let card = Boot::card(&options.cards.first());
     if !card.present || card.write_protected {
@@ -1166,6 +1253,16 @@ fn run_application(mut options: Boot) -> Result<Outcome, String> {
         .as_deref()
         .map(boot::host::read_scene)
         .transpose()?;
+    let mut adc_events = {
+        let mut scheduled = options.actions.adcs.clone();
+        scheduled.sort_by_key(|event| event.0);
+        std::collections::VecDeque::from(
+            scheduled
+                .into_iter()
+                .map(|(at, channel, sample)| (Duration::from_millis(at), channel, sample))
+                .collect::<Vec<_>>(),
+        )
+    };
     let mut keys = boot::host::parse_keys(
         options.actions.keys().as_deref(),
         options.actions.taps().as_deref(),
@@ -1265,6 +1362,16 @@ fn run_application(mut options: Boot) -> Result<Outcome, String> {
             board.board.power_input(input.register, input.value)?;
             power_inputs.pop_front();
         }
+        let mut next_adc = None;
+        while let Some(&(delay, channel, sample)) = adc_events.front() {
+            let at = deadline(delay);
+            if at > now {
+                next_adc = Some(at);
+                break;
+            }
+            board.board.adc_input(channel, sample)?;
+            adc_events.pop_front();
+        }
         let next_patch = patches.advance(&board.board, now, start, board.ticks_per_second)?;
         if let Some(loaded) = &mut loaded_mod {
             loaded.advance(&board.board, now, &stubbed)?;
@@ -1298,6 +1405,7 @@ fn run_application(mut options: Boot) -> Result<Outcome, String> {
             .chain(next_key)
             .chain(next_power)
             .chain(next_picture)
+            .chain(next_adc)
             .min())
     })?;
     if let Some(directory) = &output {
@@ -1369,6 +1477,7 @@ fn run_window(mut options: Boot) -> Result<Outcome, String> {
         sd_card_transfer_ticks: None,
         card_layout: None,
         card_initialization_fault: None,
+        data_cache_checked: Vec::new(),
         camera_settings: if boot::startup_path(&options.resolved)? == StartupPath::Exr2 {
             BTreeMap::new()
         } else {
@@ -1376,6 +1485,12 @@ fn run_window(mut options: Boot) -> Result<Outcome, String> {
         },
         clock_seconds_2000: options.clock_seconds_2000,
         scene: options.scene.clone(),
+        access_point: options
+            .camera
+            .access_point
+            .clone()
+            .map(serde_json::Value::Object),
+        lens: None,
     };
     let selection = options.resolved.reference.clone();
     let mut camera = boot::open_request(options.resolved.clone(), request)?;
@@ -1391,13 +1506,13 @@ fn run_window(mut options: Boot) -> Result<Outcome, String> {
         .set_execution_policy(options.execution_policy(
             options.resolved.configuration.cpu_backend() == RunCpuBackend::Dynarmic,
         ))?;
+    // The run's patches, timed from the window's start.
+    let patches =
+        boot::patch::Schedule::from_path(options.path(&options.run.patch).as_deref(), &[])?;
+    let live = fujimod_emulator_gui::Live::new(camera, selection).with_patches(patches)?;
     let room = fujimod_emulator_gui::Room::loopback()?;
     let mut window = fujimod_emulator_gui::launch::connect(&room.endpoint().url)?;
-    let report = fujimod_emulator_gui::serve(
-        fujimod_emulator_gui::Live::new(camera, selection),
-        room,
-        &mut || window.open(),
-    )?;
+    let report = fujimod_emulator_gui::serve(live, room, &mut || window.open())?;
     window.wait()?;
     println!(
         "{}",
@@ -1721,15 +1836,23 @@ mod tests {
             .unwrap();
             Actions::from_list(&list.0).unwrap()
         };
-        assert!(actions(0).refuse("EXR II", false, false, false).is_ok());
+        assert!(
+            actions(0)
+                .refuse("EXR II", false, false, false, false, false)
+                .is_ok()
+        );
         let error = actions(10)
-            .refuse("EXR II", false, false, false)
+            .refuse("EXR II", false, false, false, false, false)
             .unwrap_err();
         assert!(
             error.contains("timed picture, picture_ev and picture_focus actions"),
             "{error}"
         );
-        assert!(actions(10).refuse("XP5", true, false, true).is_ok());
+        assert!(
+            actions(10)
+                .refuse("XP5", true, false, true, false, true)
+                .is_ok()
+        );
     }
 
     #[test]
@@ -1743,7 +1866,10 @@ mod tests {
             {"at_ms": 0, "gpio": {"port": 1, "pin": 2, "high": true}},
             {"at_ms": 10, "poke": {"address": 4096, "value": 7}},
             {"at_ms": 22300, "power_input": {"register": 0, "value": 33920}},
+            {"at_ms": 300, "adc": {"channel": 1, "sample": 100}},
             {"at_ms": 500, "hdmi": {"connected": true}},
+            {"at_ms": 600, "usb": {"connected": true}},
+            {"at_ms": 900, "usb_enumerate": {}},
             {"at_ms": 0, "picture": "bars"},
             {"at_ms": 4000, "picture": "card.bmp"},
             {"at_ms": 4500, "picture_ev": -1.5},
@@ -1757,7 +1883,10 @@ mod tests {
         assert_eq!(actions.gpio, [(0, 1, 2, true)]);
         assert_eq!(actions.pokes, [(10, 4096, 7)]);
         assert_eq!(actions.power, ["22300:0=33920"]);
+        assert_eq!(actions.adcs, [(300, 1, 100)]);
         assert_eq!(actions.hdmi_at_ms, Some(500));
+        assert_eq!(actions.usb_at_ms, Some(600));
+        assert_eq!(actions.usb_enumerate_at_ms, Some(900));
         assert_eq!(
             actions.pictures,
             [
@@ -1772,16 +1901,68 @@ mod tests {
         assert_eq!(edges.len(), 6);
         assert!(
             actions
-                .refuse("EXR II", false, false, false)
+                .refuse("EXR II", false, false, false, false, false)
                 .err()
                 .unwrap()
                 .contains("XP5")
+        );
+        let adc: fujimod_camera::Actions = serde_json::from_value(serde_json::json!([
+            {"at_ms": 0, "adc": {"channel": 2, "sample": 840}}
+        ]))
+        .unwrap();
+        let adc = Actions::from_list(&adc.0).unwrap();
+        assert!(
+            adc.refuse("XP5", true, false, true, false, true)
+                .err()
+                .unwrap()
+                .contains("adc")
+        );
+        assert!(
+            adc.refuse("application-profile", false, true, true, true, false)
+                .is_ok()
         );
         let misaligned: fujimod_camera::Actions = serde_json::from_value(serde_json::json!([
             {"at_ms": 0, "poke": {"address": 2, "value": 1}}
         ]))
         .unwrap();
         assert!(Actions::from_list(&misaligned.0).is_err());
+    }
+
+    /// The USB cable and the host's enumeration are XP5 actions, each given once,
+    /// and only plugging the cable in is modeled.
+    #[test]
+    fn usb_actions_are_xp5_actions_given_once() {
+        let list = |value: serde_json::Value| {
+            let list: fujimod_camera::Actions = serde_json::from_value(value).unwrap();
+            Actions::from_list(&list.0)
+        };
+        let usb = list(serde_json::json!([
+            {"at_ms": 1000, "usb": {"connected": true}},
+            {"at_ms": 1500, "usb_enumerate": {}}
+        ]))
+        .unwrap();
+        assert!(usb.refuse("XP5", true, false, true, false, true).is_ok());
+        let error = usb
+            .refuse("EXR II", false, false, false, false, false)
+            .unwrap_err();
+        assert!(error.contains("usb and usb_enumerate"), "{error}");
+        assert!(
+            usb.refuse("application-profile", false, true, true, true, false)
+                .is_err()
+        );
+        for refused in [
+            serde_json::json!([{"at_ms": 0, "usb": {"connected": false}}]),
+            serde_json::json!([
+                {"at_ms": 0, "usb": {"connected": true}},
+                {"at_ms": 10, "usb": {"connected": true}}
+            ]),
+            serde_json::json!([{"at_ms": 0, "usb_enumerate": {}}, {"at_ms": 5, "usb_enumerate": {}}]),
+        ] {
+            assert!(list(refused.clone()).is_err(), "{refused}");
+        }
+        let unknown: Result<fujimod_camera::Actions, _> =
+            serde_json::from_value(serde_json::json!([{"at_ms": 0, "usb_enumerate": {"port": 1}}]));
+        assert!(unknown.is_err());
     }
 
     #[test]

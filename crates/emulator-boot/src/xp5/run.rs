@@ -103,6 +103,8 @@ fn shared_boot_summary(
 pub struct Run {
     pub configuration: ResolvedConfiguration,
     pub load_snapshot: Option<PathBuf>,
+    /// Reuse the checkpoint at the end of the EL3 stages when configured.
+    pub handover_cache: Option<super::HandoverCache>,
     pub save_snapshot: Option<PathBuf>,
     /// The original update file.
     pub update: crate::FirmwareFile,
@@ -110,6 +112,8 @@ pub struct Run {
     pub watch_pcs: Option<String>,
     /// Physical ranges `ADDR:LEN[,ADDR:LEN...]` whose writes are logged to stderr.
     pub watch_writes: Option<String>,
+    /// Processor address ranges `ADDR:LEN[,ADDR:LEN...]` whose loads are logged to stderr.
+    pub watch_reads: Option<String>,
     pub pc_trace: Option<crate::TraceOutput>,
     pub screenshot: Option<PathBuf>,
     pub dump: Option<String>,
@@ -125,6 +129,11 @@ pub struct Run {
     pub gpio: Option<String>,
     /// Plug an HDMI sink into the body's HDMI connector this many guest milliseconds after start.
     pub hdmi_connect_at_ms: Option<u64>,
+    /// Plug a USB cable from a data host into the body's USB port this many guest milliseconds
+    /// after start.
+    pub usb_connect_at_ms: Option<u64>,
+    /// Enumerate the USB port as a host does, this many guest milliseconds after start.
+    pub usb_enumerate_at_ms: Option<u64>,
     pub pokes: Vec<String>,
     pub press: Option<String>,
     /// Timed dial and switch positions: `CONTROL=POSITION[@MS][,...]`.
@@ -171,11 +180,13 @@ impl Run {
         Self {
             configuration,
             load_snapshot: None,
+            handover_cache: None,
             save_snapshot: None,
             update: update.into(),
             manifest: None,
             watch_pcs: None,
             watch_writes: None,
+            watch_reads: None,
             pc_trace: None,
             screenshot: None,
             dump: None,
@@ -185,6 +196,8 @@ impl Run {
             keys: None,
             gpio: None,
             hdmi_connect_at_ms: None,
+            usb_connect_at_ms: None,
+            usb_enumerate_at_ms: None,
             pokes: Vec::new(),
             press: None,
             settings: None,
@@ -269,10 +282,13 @@ pub struct RunHost {
     card_write_back: Vec<super::loader_card::WriteBack>,
     timed_gpio: VecDeque<(u64, u64, (u8, u8, bool))>,
     hdmi_connect_at: Option<u64>,
+    usb_connect_at: Option<u64>,
+    usb_enumerate_at: Option<u64>,
     timed_pokes: VecDeque<(u64, u64, (u64, u32))>,
     timed_pictures: VecDeque<(u64, u64, fujimod_emulator_session::SceneChange)>,
     watch_pcs: Vec<u64>,
     watch_writes: Vec<(u64, u64)>,
+    watch_reads: Vec<(u64, u64)>,
     watch_after: Option<(u64, u64)>,
     frames: Vec<Frame>,
     latest_frame: Option<Frame>,
@@ -287,11 +303,13 @@ impl RunHost {
         let Run {
             mut configuration,
             load_snapshot,
+            handover_cache,
             save_snapshot,
             update,
             manifest,
             watch_pcs,
             watch_writes,
+            watch_reads,
             pc_trace,
             screenshot,
             dump,
@@ -301,6 +319,8 @@ impl RunHost {
             keys: key_script,
             gpio: gpio_spec,
             hdmi_connect_at_ms,
+            usb_connect_at_ms,
+            usb_enumerate_at_ms,
             pokes,
             press,
             settings,
@@ -342,6 +362,10 @@ impl RunHost {
         let watch_writes = parse_ranges(
             "--watch-writes",
             &watch_writes.unwrap_or_default().replace(',', ";"),
+        )?;
+        let watch_reads = parse_ranges(
+            "--watch-reads",
+            &watch_reads.unwrap_or_default().replace(',', ";"),
         )?;
         let dumps = parse_dumps(dump.as_deref().unwrap_or_default())?;
         let hashes = parse_ranges("--hash", hash.as_deref().unwrap_or_default())?;
@@ -404,6 +428,7 @@ impl RunHost {
             quantum: quantum_override.or_else(|| interactive_quantum(policy)),
             camera_settings,
             flash_seeds: Vec::new(),
+            handover: None,
         };
         let snapshot = load_snapshot
             .as_deref()
@@ -421,13 +446,32 @@ impl RunHost {
         {
             configuration.override_cpu_backend(snapshot.cpu_backend()?)?;
         }
+        // A start that enters at EL3 on an EL1-only engine runs those stages on Unicorn first.
+        let engines =
+            super::handover::engines(&configuration, request.mode, request.execution_policy)?
+                .filter(|_| snapshot.is_none());
+        let (camera, origin) = if let Some(engines) = engines {
+            let handed = super::handover::open(
+                &configuration,
+                request,
+                engines,
+                wall_seconds,
+                handover_cache.as_ref(),
+            )?;
+            (handed.camera, Some((handed.origin, handed.deadline)))
+        } else {
+            (
+                crate::open(configuration.clone(), crate::StartupInputs::Xp5(request))?,
+                None,
+            )
+        };
         let crate::Camera {
             mut session,
             ticks_per_second,
             quantum,
             xp5: Some(facts),
             ..
-        } = crate::open(configuration.clone(), crate::StartupInputs::Xp5(request))?
+        } = camera
         else {
             return Err("XP5 startup returned another processor generation".into());
         };
@@ -435,6 +479,7 @@ impl RunHost {
             firmware,
             state,
             inputs,
+            latest_inputs: _,
             outputs,
             card_write_back,
         } = facts;
@@ -452,6 +497,7 @@ impl RunHost {
         if watch_after_ms.is_none() {
             session.board.watch_pcs(&watch_pcs)?;
             session.board.watch_writes(&watch_writes)?;
+            session.board.watch_reads(&watch_reads)?;
         }
         let trace = pc_trace
             .as_ref()
@@ -490,7 +536,10 @@ impl RunHost {
         for (address, value) in untimed_pokes {
             poke_word(&session.board, address, value)?;
         }
-        let start = session.board.now();
+        // A handed-over run counts its guest time and budgets from power-on.
+        let start = origin
+            .as_ref()
+            .map_or_else(|| session.board.now(), |((tick, _), _)| *tick);
         let mut phase = super::phase::PhaseRecorder::open(
             &run_directory,
             wall_start,
@@ -547,14 +596,34 @@ impl RunHost {
             return Err("--hdmi-connect-at requires a board with an HDMI transmitter".into());
         }
         let hdmi_connect_at = hdmi_connect_at_ms.map(millisecond_tick);
+        if usb_enumerate_at_ms.is_some()
+            && usb_connect_at_ms.is_none_or(|at| Some(at) > usb_enumerate_at_ms)
+        {
+            return Err("usb_enumerate needs a usb cable plugged in at or before it".into());
+        }
+        let usb_connect_at = usb_connect_at_ms.map(millisecond_tick);
+        let usb_enumerate_at = usb_enumerate_at_ms.map(millisecond_tick);
         let watch_after = watch_after_ms.map(|ms| (millisecond_tick(ms), ms));
         let interrupted = Arc::new(AtomicBool::new(false));
         let signal = interrupted.clone();
         ctrlc::set_handler(move || signal.store(true, Ordering::Release))
             .map_err(|error| error.to_string())?;
-        let limits =
-            crate::host::Limits::new(&session, instruction_limit, limit, ticks_per_second)?
-                .with_wall(wall_seconds);
+        let limits = match &origin {
+            // The EL3 stages already spent part of the wall budget.
+            Some(((tick, counts), deadline)) => {
+                let mut limits = crate::host::Limits::from_boundary(
+                    *tick,
+                    counts,
+                    instruction_limit,
+                    limit,
+                    ticks_per_second,
+                )?;
+                limits.wall = *deadline;
+                limits
+            }
+            None => crate::host::Limits::new(&session, instruction_limit, limit, ticks_per_second)?
+                .with_wall(wall_seconds),
+        };
         let rec_observer = (!discovery && configuration.reference.rec_readiness.is_some())
             .then(crate::xp5_rec::Observer::default);
         eprintln!(
@@ -598,10 +667,13 @@ impl RunHost {
             card_write_back,
             timed_gpio,
             hdmi_connect_at,
+            usb_connect_at,
+            usb_enumerate_at,
             timed_pokes,
             timed_pictures,
             watch_pcs,
             watch_writes,
+            watch_reads,
             watch_after,
             frames: Vec::new(),
             latest_frame: None,
@@ -635,10 +707,13 @@ impl RunHost {
             rec_observer,
             timed_gpio,
             hdmi_connect_at,
+            usb_connect_at,
+            usb_enumerate_at,
             timed_pokes,
             timed_pictures,
             watch_pcs,
             watch_writes,
+            watch_reads,
             watch_after,
             policy,
             phase,
@@ -651,6 +726,11 @@ impl RunHost {
         if hdmi_connect_at.is_some_and(|at| now >= at) {
             inputs.hdmi_cable(session, true)?;
             *hdmi_connect_at = None;
+        }
+        if usb_connect_at.is_some_and(|at| now >= at) {
+            inputs.usb_cable(session, true)?;
+            *usb_connect_at = None;
+            eprintln!("FUJIMOD XP5 usb: cable plugged in (tick {now})");
         }
         let next_patch = patches.advance(&session.board, now, *start, *ticks_per_second)?;
         if let Some(loaded) = fujimod.as_mut() {
@@ -689,12 +769,15 @@ impl RunHost {
             *watch_after = None;
             session.board.watch_pcs(watch_pcs)?;
             session.board.watch_writes(watch_writes)?;
+            session.board.watch_reads(watch_reads)?;
             eprintln!("FUJIMOD XP5 watch-pcs armed at {after_ms} ms (tick {now})");
         }
         // Stop the slice at the next scheduled host action, so it applies at its guest time.
         let until = [
             next_patch,
             *hdmi_connect_at,
+            *usb_connect_at,
+            *usb_enumerate_at,
             timed_gpio.front().map(|item| item.0),
             timed_pokes.front().map(|item| item.0),
             timed_pictures.front().map(|item| item.0),
@@ -712,6 +795,7 @@ impl RunHost {
             println!("{line}");
         }
         print_write_notes(&session.board, *ticks_per_second);
+        print_read_notes(&session.board, *ticks_per_second);
         let window_frames = session.board.take_frames();
         if !window_frames.is_empty()
             && let Some(observer) = rec_observer
@@ -775,6 +859,47 @@ impl RunHost {
 
     pub fn board(&self) -> &Board {
         &self.session.board
+    }
+
+    /// Run the scripted host enumeration once its guest time is reached and
+    /// report what the device answered. A failure is reported, not fatal, so
+    /// the run's other outputs stay comparable.
+    pub fn enumerate_usb_when_due(&mut self) {
+        let now = self.session.board.now();
+        if !self.usb_enumerate_at.is_some_and(|at| now >= at) {
+            return;
+        }
+        self.usb_enumerate_at = None;
+        let result = (|| {
+            let ports = self.session.usb_ports();
+            let [port] = ports.as_slice() else {
+                return Err(format!("this camera has {} USB ports", ports.len()));
+            };
+            let port = port.clone();
+            let mut guest = UsbRun(self);
+            fujimod_emulator_session::usb_host::UsbHost::new(&mut guest, &port, USB_HOST_TIMEOUT)?
+                .enumerate()
+        })();
+        let at = self.session.board.now();
+        match result {
+            Ok(found) => {
+                let hex =
+                    |bytes: &[u8]| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
+                eprintln!(
+                    "FUJIMOD XP5 usb: enumerated (tick {now}..{at}) device={} manufacturer={:?} product={:?} serial_present={}",
+                    hex(&found.device),
+                    found.manufacturer,
+                    found.product,
+                    found.serial.is_some()
+                );
+                for (n, configuration) in found.configurations.iter().enumerate() {
+                    eprintln!("FUJIMOD XP5 usb: configuration[{n}]={}", hex(configuration));
+                }
+            }
+            Err(error) => {
+                eprintln!("FUJIMOD XP5 usb: enumeration failed (tick {now}..{at}): {error}")
+            }
+        }
     }
 
     pub fn board_mut(&mut self) -> &mut Board {
@@ -875,6 +1000,7 @@ impl RunHost {
             outcome.as_ref().err().map(String::as_str),
         );
         print_write_notes(&session.board, ticks_per_second);
+        print_read_notes(&session.board, ticks_per_second);
         let trace_write = pc_trace.map_or(Ok(()), |(output, trace)| output.write(trace));
         let snapshot_write = save_snapshot
             .as_ref()
@@ -977,12 +1103,41 @@ pub fn run_boot(run: Run) -> Result<Value, String> {
     let mut host = RunHost::open(run)?;
     let outcome = loop {
         match host.step() {
-            Ok(true) => drop(host.take_frames()),
+            Ok(true) => {
+                drop(host.take_frames());
+                host.enumerate_usb_when_due();
+            }
             Ok(false) => break Ok(()),
             Err(error) => break Err(error),
         }
     };
     host.finish(outcome)
+}
+
+/// Wall time the scripted USB host waits for one device step; the guest runs
+/// far slower than a camera, so this is generous.
+const USB_HOST_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// The run as the USB host's guest: waiting advances it one slice.
+struct UsbRun<'a>(&'a mut RunHost);
+
+impl fujimod_emulator_session::usb_host::UsbGuest for UsbRun<'_> {
+    fn session(&self) -> &Session {
+        &self.0.session
+    }
+
+    fn session_mut(&mut self) -> &mut Session {
+        &mut self.0.session
+    }
+
+    fn settle(&mut self) -> Result<(), String> {
+        if self.0.step()? {
+            drop(self.0.take_frames());
+            Ok(())
+        } else {
+            Err("the run ended while the USB host waited".into())
+        }
+    }
 }
 
 /// Limit the memory allocated for any one physical dump.
@@ -1003,6 +1158,17 @@ fn parse_ranges(option: &str, spec: &str) -> Result<Vec<(u64, u64)>, String> {
             Ok((address, length))
         })
         .collect()
+}
+
+/// Print the `--watch-reads` notes recorded since the last call.
+fn print_read_notes(board: &fujimod_emulator::board::Board, ticks_per_second: u64) {
+    let (notes, dropped) = board.take_read_notes();
+    for note in notes {
+        eprintln!("FUJIMOD XP5 read: {}", note.line(ticks_per_second));
+    }
+    if dropped > 0 {
+        eprintln!("FUJIMOD XP5 read: {dropped} more watched reads were not recorded (note bound)");
+    }
 }
 
 /// Print the `--watch-writes` notes recorded since the last call.
@@ -1096,6 +1262,8 @@ mod tests {
             ("FRONT_PUSH", Key::FrontPush),
             ("REAR+", Key::RearPlus),
             ("FRONT-", Key::FrontMinus),
+            ("FN_DIAL+", Key::FnDialPlus),
+            ("FN_DIAL-", Key::FnDialMinus),
         ] {
             assert_eq!(Key::parse(name), Ok(key), "{name}");
         }

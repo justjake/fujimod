@@ -1572,6 +1572,11 @@
           "const": "command_control",
           "description": "Relative command dial used to change the selected value.",
           "type": "string"
+        },
+        {
+          "const": "movie_record",
+          "description": "Button that starts and stops movie recording in the stock firmware's\ndefault assignment, whatever its face says.",
+          "type": "string"
         }
       ]
     },
@@ -2887,6 +2892,28 @@
           "required": [
             "kind",
             "row"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Direct position of a mounted lens's physical aperture ring.",
+          "properties": {
+            "kind": {
+              "const": "lens_aperture_ring",
+              "type": "string"
+            },
+            "value": {
+              "description": "F-number in tenths: 0 is A, then 14 for F1.4, 160 for F16, and so\non. The mounted lens turns it into its own stop.",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
           ],
           "type": "object"
         }
@@ -4436,7 +4463,7 @@
     "PixelFormat": {
       "description": "Implemented scanout encodings.",
       "enum": [
-        "bgra8888"
+        "abgr8888"
       ],
       "type": "string"
     },

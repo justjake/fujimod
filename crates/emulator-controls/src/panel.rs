@@ -47,6 +47,9 @@ pub enum Target {
         register: u8,
         mask: u8,
     },
+    LensApertureRing {
+        node: String,
+    },
 }
 
 impl Target {
@@ -56,6 +59,7 @@ impl Target {
             Self::GpioContacts { pins, .. } => 1 << pins.len(),
             Self::Analog { .. } => analog_levels,
             Self::Gpio { .. } | Self::SerialStatus { .. } => 2,
+            Self::LensApertureRing { .. } => u32::from(u16::MAX) + 1,
         }
     }
 
@@ -96,6 +100,10 @@ impl Target {
                 register: *register,
                 mask: u16::from(*mask),
                 value: if value != 0 { u16::from(*mask) } else { 0 },
+            }],
+            Self::LensApertureRing { node } => vec![Signal::LensApertureRing {
+                node: node.clone(),
+                value: value as u16,
             }],
             Self::Analog { node, channel } => vec![Signal::Analog {
                 node: node.clone(),
@@ -222,6 +230,10 @@ fn wire_term(
                 Mask::single(u32::from(*active_value != 0)),
             ))
         }
+        WireKind::LensApertureRing { node, value } => Ok((
+            Target::LensApertureRing { node: node.clone() },
+            Mask::single(u32::from(*value)),
+        )),
         WireKind::Adc {
             channel,
             intervals,

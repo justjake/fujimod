@@ -18,6 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub const PHYSICAL_CONTROLS_SCHEMA_URI: &str =
     "https://fujimod.com/schemas/physical-controls.schema.json";
 pub const CONTROL_IDS_SCHEMA_URI: &str = "https://fujimod.com/schemas/control-ids.schema.json";
+pub const CONTROL_LINKS_SCHEMA_URI: &str = "https://fujimod.com/schemas/control-links.schema.json";
 
 /// One explicitly located command in the firmware's debug transport vocabulary.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -239,6 +240,9 @@ pub enum ControlIcon {
 pub enum ControlRole {
     /// Relative command dial used to change the selected value.
     CommandControl,
+    /// Button that starts and stops movie recording in the stock firmware's
+    /// default assignment, whatever its face says.
+    MovieRecord,
 }
 
 /// Body surfaces used to locate a physical control in a manual.
@@ -291,6 +295,12 @@ pub enum InputBinding {
     ScannerRow {
         /// Generated scanner row identity, such as `row-69`.
         row: String,
+    },
+    /// Direct position of a mounted lens's physical aperture ring.
+    LensApertureRing {
+        /// F-number in tenths: 0 is A, then 14 for F1.4, 160 for F16, and so
+        /// on. The mounted lens turns it into its own stop.
+        value: u16,
     },
 }
 
@@ -593,6 +603,47 @@ pub struct FirmwareControlIds {
     pub undelivered_rows: Vec<LocatedScannerRecord>,
     /// Protocols outside the key scanner, keyed by physical body connection ID.
     pub interfaces: BTreeMap<String, ControlInterface>,
+}
+
+/// Hand-authored links from one firmware's located inputs to the body's
+/// controls and connections, for links its control-ID generator has not
+/// produced. The catalog loader joins each link to the generated input with
+/// the same ID: a link sets an electrical interpretation only where the
+/// generated input has none, and a claim only where it differs from the
+/// generated one, so a regeneration that produces the same fact makes the
+/// link fail to load until it is removed.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct FirmwareControlLinks {
+    /// Schema identifying the document's closed Rust type.
+    #[serde(rename = "$schema")]
+    pub schema_uri: String,
+    /// Document format version.
+    pub schema: u32,
+    /// Stable document identity.
+    pub id: String,
+    /// Firmware whose located inputs these links complete.
+    pub firmware_id: String,
+    /// One entry per linked input, in the generated file's input order.
+    pub inputs: Vec<InputLink>,
+}
+
+/// The facts linked by hand to one generated located input.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct InputLink {
+    /// Identity of the generated located input.
+    pub id: String,
+    /// The physical control or connection that owns the input.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<InputTarget>,
+    /// The body connection and predicate the input reads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub electrical: Option<ElectricalInput>,
+    /// How the link was established.
+    pub basis: String,
 }
 
 /// A located table translating scanner physical keys to UI events.
@@ -1378,6 +1429,16 @@ impl PhysicalControls {
             {
                 return Err(format!("physical control {id} repeats a body connection"));
             }
+            if control
+                .behavior
+                .as_ref()
+                .is_some_and(ControlBehavior::has_lens_aperture_ring)
+                && control.connection_ids.is_empty()
+            {
+                return Err(format!(
+                    "physical control {id} has no connection for its lens aperture ring"
+                ));
+            }
             if let Some(behavior) = &control.behavior {
                 behavior.validate()?;
             }
@@ -1441,7 +1502,66 @@ impl PhysicalControls {
 }
 
 impl ControlBehavior {
+    /// Whether any position names a mounted lens's aperture ring.
+    fn has_lens_aperture_ring(&self) -> bool {
+        match self {
+            Self::Switch { positions }
+            | Self::Lever { positions, .. }
+            | Self::Dial {
+                motion: ControlMotion::Positions { positions },
+                ..
+            }
+            | Self::Ring {
+                motion: ControlMotion::Positions { positions },
+                ..
+            } => positions.iter().any(|position| {
+                matches!(position.key, Some(InputBinding::LensApertureRing { .. }))
+            }),
+            _ => false,
+        }
+    }
+
     fn validate(&self) -> Result<(), String> {
+        let mut positions = Vec::new();
+        match self {
+            Self::Switch { positions: bound }
+            | Self::Lever {
+                positions: bound, ..
+            } => positions.extend(bound),
+            Self::Dial {
+                motion: ControlMotion::Positions { positions: bound },
+                ..
+            }
+            | Self::Ring {
+                motion: ControlMotion::Positions { positions: bound },
+                ..
+            } => positions.extend(bound),
+            _ => {}
+        }
+        let lens: Vec<u16> = positions
+            .iter()
+            .filter_map(|position| match &position.key {
+                Some(InputBinding::LensApertureRing { value }) => Some(*value),
+                _ => None,
+            })
+            .collect();
+        if !lens.is_empty() {
+            let Self::Ring {
+                motion: ControlMotion::Positions { positions: bound },
+                ..
+            } = self
+            else {
+                return Err("a mounted lens aperture ring requires ring positions".into());
+            };
+            if lens.len() != bound.len()
+                || bound.iter().any(|position| position.asserted != Some(true))
+                || lens.iter().copied().collect::<BTreeSet<_>>().len() != lens.len()
+            {
+                return Err(
+                    "lens aperture-ring positions must be asserted, direct and distinct".into(),
+                );
+            }
+        }
         match self {
             Self::Shutter { stages } => {
                 if stages.is_empty()
@@ -1986,6 +2106,9 @@ impl FirmwareControlIds {
                     ));
                 }
                 input.event
+            }
+            InputBinding::LensApertureRing { .. } => {
+                return Err("a lens aperture-ring position is not a firmware input".into());
             }
         };
         let mut matches = self.inputs.iter().filter(|input| input.event == event

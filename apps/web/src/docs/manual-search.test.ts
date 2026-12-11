@@ -5,22 +5,22 @@ const first = (query: string) => searchManual(query)[0]?.id;
 
 describe('searchManual', () => {
   it('finds settings inside pages', () => {
-    expect(first('halation')).toBe('film-effects#shooting-menu--film-effects--halation');
-    expect(first('date stamp')).toBe('film-effects#shooting-menu--film-effects--date-stamp');
+    expect(first('halation')).toBe('film-effects#shooting-menu--halation');
+    expect(first('date stamp')).toBe('film-effects#shooting-menu--date-stamp');
   });
 
   it('finds a setting by one of its choices', () => {
-    expect(first('speckle')).toBe('noise-reduction#shooting-menu--noise-reduction');
-    expect(first('luma')).toBe('noise-reduction#shooting-menu--noise-reduction');
+    expect(first('speckle')).toBe('noise-reduction#shooting-menu--high-iso-nr');
+    expect(first('luma')).toBe('noise-reduction#shooting-menu--high-iso-nr');
   });
 
   it('matches words as they are typed and tolerates a typo in longer words', () => {
-    expect(first('spec')).toBe('noise-reduction#shooting-menu--noise-reduction');
-    expect(first('halaton')).toBe('film-effects#shooting-menu--film-effects--halation');
+    expect(first('spec')).toBe('noise-reduction#shooting-menu--high-iso-nr');
+    expect(first('halaton')).toBe('film-effects#shooting-menu--halation');
   });
 
   it('matches short words whole', () => {
-    expect(first('nr')).toBe('noise-reduction#shooting-menu--noise-reduction');
+    expect(first('nr')).toBe('noise-reduction#shooting-menu--high-iso-nr');
     expect(new Set(searchManual('af').flatMap((hit) => hit.terms))).toEqual(new Set(['af']));
   });
 
@@ -30,8 +30,8 @@ describe('searchManual', () => {
 
   it('links to the section and highlights the matched words', () => {
     const [hit] = searchManual('halation');
-    expect(hit.href).toBe('/docs/manual/film-effects/#shooting-menu--film-effects--halation');
-    expect(hit.trail).toEqual(['SHOOTING MENU', 'FILM EFFECTS']);
+    expect(hit.href).toBe('/docs/manual/film-effects/#shooting-menu--halation');
+    expect(hit.trail).toEqual(['SHOOTING MENU']);
     expect(hit.terms).toContain('halation');
   });
 });

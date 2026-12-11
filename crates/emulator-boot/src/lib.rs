@@ -85,6 +85,26 @@ pub fn cpu_backend(resolved: &ResolvedConfiguration) -> RunCpuBackend {
     resolved.configuration.cpu_backend()
 }
 
+/// A camera's zstd-compressed NAND sections, one `nand-<section>.bin.zst` per
+/// section of the firmware's settings layout that the camera holds. A section
+/// the camera leaves empty has no file.
+#[derive(Clone, Debug)]
+pub enum CameraSections {
+    /// A directory of section files.
+    Directory(PathBuf),
+    /// Section files built into the program, by file name.
+    Embedded(&'static [(&'static str, &'static [u8])]),
+}
+
+impl std::fmt::Display for CameraSections {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Directory(directory) => write!(formatter, "{}", directory.display()),
+            Self::Embedded(_) => formatter.write_str("the built-in camera"),
+        }
+    }
+}
+
 /// Every binary input location is supplied by the embedding program.
 #[derive(Clone, Debug)]
 pub struct Options {
@@ -101,12 +121,18 @@ pub struct Options {
     pub clock_seconds_2000: Option<u32>,
     /// Preferred BCP 47 language tags, in caller order.
     pub preferred_languages: Vec<String>,
-    /// Directory of the camera's zstd-compressed NAND sections
-    /// (`nand-<section>.bin.zst`), for a run whose settings name a camera.
-    pub camera: Option<PathBuf>,
+    /// The camera's zstd-compressed NAND sections, for a run whose settings
+    /// name a camera.
+    pub camera: Option<CameraSections>,
     /// One virtual access point for the MT5931 endpoint, as its serialized
     /// device option. Absence leaves the endpoint without an RF peer.
     pub access_point: Option<Value>,
+    /// A virtual phone that joins the access point the camera serves, as
+    /// its serialized MT5931 option. Absence leaves no phone.
+    pub phone: Option<Value>,
+    /// The lens part folder or standalone description file of the lens on the
+    /// body's X-mount connector. Absence leaves the mount empty.
+    pub lens: Option<std::path::PathBuf>,
     /// Explicit 20-byte MT5931 capability fixture for a run that exercises
     /// stock Wi-Fi initialization. Absence refuses the capability query.
     pub capability_reply: Option<[u8; 20]>,
@@ -118,6 +144,10 @@ pub struct Options {
     /// The modeled SD host's initialization fault, as the catalog device
     /// model names it, in place of none.
     pub card_initialization_fault: Option<serde_json::Value>,
+    /// Physical `[begin, end)` RAM ranges the data-cache model follows, so a
+    /// stale or dirty line exposed through the uncached alias is refused.
+    /// Empty checks nothing. A checked run needs the Unicorn CPU backend.
+    pub data_cache_checked: Vec<(u64, u64)>,
 }
 
 /// A declared FAT card geometry for a stock SD card.
@@ -216,7 +246,6 @@ pub struct Prepared {
     resolved: Box<ResolvedConfiguration>,
     execution: factory::Graph,
     execution_value: Value,
-    plan: Plan,
     devices_value: Value,
     scene: Value,
     execution_policy: RunExecution,
@@ -488,7 +517,8 @@ fn prepared(resolved: ResolvedConfiguration) -> Result<Prepared, String> {
         readiness: Readiness {
             category_one: readiness.category_one,
             category_two: readiness.category_two,
-            input_pending: Some(readiness.input_pending),
+            // 0 names no located input-pending word, as the remote memory reader reads it.
+            input_pending: (readiness.input_pending != 0).then_some(readiness.input_pending),
             override_address: readiness.override_address,
             excluded_mask: u64::from(readiness.excluded_mask),
             operation_alert_timer: Some(readiness.operation_alert_timer),
@@ -506,7 +536,6 @@ fn prepared(resolved: ResolvedConfiguration) -> Result<Prepared, String> {
         resolved: Box::new(resolved),
         execution,
         execution_value,
-        plan,
         devices_value,
         scene,
         execution_policy,
@@ -537,9 +566,6 @@ impl Prepared {
             execution: serde_json::from_value(self.execution_value.clone())
                 .map_err(|e| e.to_string())?,
             execution_value: self.execution_value.clone(),
-            plan: Plan::parse(
-                &serde_json::to_vec(&self.devices_value).map_err(|e| e.to_string())?,
-            )?,
             devices_value: self.devices_value.clone(),
             scene: self.scene.clone(),
             execution_policy: self.execution_policy,
@@ -908,6 +934,16 @@ pub struct Camera {
 }
 
 impl Camera {
+    /// Take the handle that publishes the inputs of each board a power cycle
+    /// rebuilds, when this camera power cycles.
+    #[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
+    pub fn take_xp5_latest_inputs(
+        &mut self,
+    ) -> Option<fujimod_emulator_xp5_board::power_cycle::LatestInputs> {
+        self.xp5
+            .as_mut()
+            .and_then(|facts| facts.latest_inputs.take())
+    }
     /// Take the XP5 physical input handle when transferring a camera to a binding.
     #[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
     pub fn take_xp5_inputs(
@@ -1017,8 +1053,8 @@ pub struct Request {
     pub boot_rom: Option<FirmwareFile>,
     pub nand: Option<std::path::PathBuf>,
     pub settings: Option<std::path::PathBuf>,
-    /// Directory of the camera's NAND sections, for a run whose settings name a camera.
-    pub camera: Option<std::path::PathBuf>,
+    /// The camera's NAND sections, for a run whose settings name a camera.
+    pub camera: Option<CameraSections>,
     /// The application startup plan of an X-Processor 4 or X-Processor Pro body.
     pub application_plan: Option<std::path::PathBuf>,
     /// Cards by SD slot (1, and 2 on a body with a second slot). A slot
@@ -1033,6 +1069,9 @@ pub struct Request {
     pub card_layout: Option<CardLayout>,
     /// The modeled SD host's initialization fault, in place of none.
     pub card_initialization_fault: Option<serde_json::Value>,
+    /// Physical `[begin, end)` RAM ranges the EXR II data-cache model follows
+    /// (see [`Options::data_cache_checked`]).
+    pub data_cache_checked: Vec<(u64, u64)>,
     /// Named camera settings the firmware's settings record writes before the
     /// first instruction (XP5 user profile, XP4 journal). EXR II runs take
     /// theirs through the run's power-on settings.
@@ -1041,6 +1080,10 @@ pub struct Request {
     pub clock_seconds_2000: Option<u32>,
     /// A scene document the sensor sees, in place of the run's.
     pub scene: Option<std::path::PathBuf>,
+    /// A virtual access point attached to the run's MT5931 endpoint.
+    pub access_point: Option<Value>,
+    /// The lens part folder or description file on an EXR II body's X-mount connector.
+    pub lens: Option<std::path::PathBuf>,
 }
 
 /// Open any configuration `open` supports from a host's files.
@@ -1059,6 +1102,12 @@ pub fn open_request(
     if request.scene.is_some() && path == StartupPath::Application {
         return Err("an application-profile start takes no scene document yet".into());
     }
+    if request.access_point.is_some() && path != StartupPath::Exr2 {
+        return Err("virtual MT5931 access points require an EXR II run".into());
+    }
+    if request.lens.is_some() && path != StartupPath::Exr2 {
+        return Err("an attached X-mount lens input requires an EXR II run".into());
+    }
     // EXR II cards are formatted after the board opens; other starts build
     // their loader card from the files.
     if (request.sd_card_transfer_ticks.is_some()
@@ -1067,6 +1116,9 @@ pub fn open_request(
         && path != StartupPath::Exr2
     {
         return Err("SD card options apply only to EXR II runs".into());
+    }
+    if !request.data_cache_checked.is_empty() && path != StartupPath::Exr2 {
+        return Err("data-cache checks apply only to EXR II runs".into());
     }
     let mut cards = request.cards;
     let mut card_after_open = None;
@@ -1097,11 +1149,14 @@ pub fn open_request(
                     clock_seconds_2000: request.clock_seconds_2000,
                     preferred_languages: Vec::new(),
                     camera: request.camera,
-                    access_point: None,
+                    access_point: request.access_point,
+                    lens: request.lens,
                     capability_reply: None,
+                    phone: None,
                     sd_card_transfer_ticks: request.sd_card_transfer_ticks,
                     card_layout: request.card_layout.clone(),
                     card_initialization_fault: request.card_initialization_fault.clone(),
+                    data_cache_checked: request.data_cache_checked.clone(),
                 },
                 mode: discovery_mode(request.discovery),
             }
@@ -1118,6 +1173,7 @@ pub fn open_request(
             quantum: None,
             camera_settings: request.camera_settings,
             flash_seeds: Vec::new(),
+            handover: None,
         }),
         StartupPath::Application => {
             if let Some(slot) = cards.keys().find(|slot| !matches!(slot, 1 | 2)) {
@@ -1145,11 +1201,31 @@ pub fn open_request(
             })
         }
     };
-    let mut camera = open(resolved, inputs)?;
+    let mut camera = match inputs {
+        #[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
+        StartupInputs::Xp5(startup) => open_xp5(resolved, startup)?,
+        inputs => open(resolved, inputs)?,
+    };
     if let Some(card) = card_after_open {
         media::insert(&mut camera.session, &card)?;
     }
     Ok(camera)
+}
+
+/// Open an XP5 start. A start that enters above EL1 on a board whose A53
+/// cores run EL0 and EL1 only runs those stages on Unicorn first and hands
+/// the cores over (`xp5::handover`); any other start opens as `open` does.
+/// The EL3 stages are bounded in guest time only: an opened camera has no run
+/// budget, so it carries no wall limit and no power-on origin.
+#[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
+pub fn open_xp5(resolved: ResolvedConfiguration, startup: xp5::Startup) -> Result<Camera, String> {
+    if startup.handover.is_none()
+        && let Some(engines) =
+            xp5::handover::engines(&resolved, startup.mode, startup.execution_policy)?
+    {
+        return Ok(xp5::handover::open(&resolved, startup, engines, None, None)?.camera);
+    }
+    open(resolved, StartupInputs::Xp5(startup))
 }
 
 /// Open a supported configured board from caller-selected files.
@@ -1327,8 +1403,18 @@ fn open_exr2(
     mode: Mode,
 ) -> Result<Session, String> {
     let mut prepared = prepared(resolved)?;
-    if options.access_point.is_some() || options.capability_reply.is_some() {
-        prepared.set_mt5931(options.access_point, options.capability_reply)?;
+    if options.access_point.is_some()
+        || options.capability_reply.is_some()
+        || options.phone.is_some()
+    {
+        prepared.set_mt5931(
+            options.access_point,
+            options.capability_reply,
+            options.phone,
+        )?;
+    }
+    if let Some(lens) = options.lens {
+        prepared.set_x_mount_lens(&lens)?;
     }
     if let Some(ticks) = options.sd_card_transfer_ticks {
         prepared.set_sd_card_transfer_ticks(ticks)?;
@@ -1339,6 +1425,7 @@ fn open_exr2(
     if let Some(fault) = &options.card_initialization_fault {
         prepared.set_card_initialization_fault(fault)?;
     }
+    prepared.set_data_cache_checked(&options.data_cache_checked)?;
     let update = checked_update(options.update, &prepared.update)?;
     let boot_rom = checked_boot_rom(options.boot_rom, &prepared.boot_rom.content)?;
     let inputs = InputBytes {
@@ -1358,8 +1445,8 @@ fn open_exr2(
         preferred_languages: options.preferred_languages,
         camera: options
             .camera
-            .as_deref()
-            .map(|directory| camera_sections(&prepared, directory))
+            .as_ref()
+            .map(|camera| camera_sections(&prepared, camera))
             .transpose()?
             .unwrap_or_default(),
     };
@@ -1367,6 +1454,21 @@ fn open_exr2(
 }
 
 impl Prepared {
+    /// Make the processors' data-cache models follow `ranges` (empty: none).
+    fn set_data_cache_checked(&mut self, ranges: &[(u64, u64)]) -> Result<(), String> {
+        if ranges.is_empty() {
+            return Ok(());
+        }
+        graph::check_data_cache(&mut self.execution, ranges)?;
+        // The checked ranges are part of the definition a copy is rebuilt from.
+        self.execution_value = graph::value(
+            &self.resolved.reference,
+            &self.execution,
+            self.execution_policy.instructions_per_tick,
+        );
+        Ok(())
+    }
+
     /// Format the modeled SD card with the caller's declared FAT geometry.
     fn set_card_layout(&mut self, layout: &CardLayout) -> Result<(), String> {
         layout.validate()?;
@@ -1443,10 +1545,32 @@ impl Prepared {
         options.insert("initialization_fault".into(), fault.clone());
         Ok(())
     }
+    /// Put the lens `lens` describes on the body's X-mount connector.
+    fn set_x_mount_lens(&mut self, lens: &std::path::Path) -> Result<(), String> {
+        let lens = lens
+            .to_str()
+            .ok_or("lens description path is not UTF-8")?
+            .to_owned();
+        let nodes = self
+            .devices_value
+            .get_mut("nodes")
+            .and_then(Value::as_array_mut)
+            .ok_or("prepared devices have no node list")?;
+        let mut mounts = nodes.iter_mut().filter(|node| {
+            node.pointer("/model/kind").and_then(Value::as_str) == Some("x-mount-lens")
+        });
+        let mount = mounts.next().ok_or("body has no X-mount connector")?;
+        if mounts.next().is_some() {
+            return Err("body has more than one X-mount connector".into());
+        }
+        mount["model"]["lens"] = lens.into();
+        Ok(())
+    }
     fn set_mt5931(
         &mut self,
         access_point: Option<Value>,
         capability_reply: Option<[u8; 20]>,
+        phone: Option<Value>,
     ) -> Result<(), String> {
         let nodes = self
             .devices_value
@@ -1473,16 +1597,17 @@ impl Prepared {
         if let Some(capability_reply) = capability_reply {
             mt5931.insert("capability_reply".into(), json!(capability_reply));
         }
+        if let Some(phone) = phone {
+            mt5931.insert("phone".into(), phone);
+        }
         Ok(())
     }
 }
 
-/// The camera's compressed NAND sections in `directory`: one
-/// `nand-<section>.bin.zst` per section of the firmware's settings layout that
-/// the camera holds. A section the camera leaves empty has no file.
+/// The camera's compressed NAND sections that the firmware's settings layout names.
 fn camera_sections(
     prepared: &Prepared,
-    directory: &Path,
+    camera: &CameraSections,
 ) -> Result<BTreeMap<String, Vec<u8>>, String> {
     let layout = prepared
         .resolved
@@ -1492,18 +1617,38 @@ fn camera_sections(
         .ok_or("selected firmware has no settings layout")?;
     let mut sections = BTreeMap::new();
     for section in &layout.sections {
-        let path = directory.join(format!("nand-{}.bin.zst", section.name));
-        if path.exists() {
-            sections.insert(section.name.clone(), read(&path, CAMERA_SECTION_MAX_BYTES)?);
-        }
+        let file = format!("nand-{}.bin.zst", section.name);
+        let bytes = match camera {
+            CameraSections::Directory(directory) => {
+                let path = directory.join(&file);
+                if !path.exists() {
+                    continue;
+                }
+                read(&path, CAMERA_SECTION_MAX_BYTES)?
+            }
+            CameraSections::Embedded(files) => match files.iter().find(|(name, _)| *name == file) {
+                Some((_, bytes)) => bytes.to_vec(),
+                None => continue,
+            },
+        };
+        sections.insert(section.name.clone(), bytes);
     }
     if sections.is_empty() {
-        return Err(format!(
-            "{} holds no camera NAND sections",
-            directory.display()
-        ));
+        return Err(format!("{camera} holds no camera NAND sections"));
     }
     Ok(sections)
+}
+
+/// The wake alarm wired to the board's clock controller.
+fn clock_supply(
+    session: &Session,
+) -> Result<fujimod_emulator_devices::power_supply::SharedSupply, String> {
+    let alarm = session
+        .resources
+        .clock("clocks")?
+        .power_alarm()?
+        .ok_or("clock has no power controller")?;
+    Ok(alarm)
 }
 
 struct RestartBuilder {
@@ -1512,13 +1657,21 @@ struct RestartBuilder {
     mode: Mode,
 }
 impl fujimod_emulator_session::power_cycle::ColdBoot for RestartBuilder {
-    fn build(&mut self, tick: u64, counts: Vec<u64>, packet: [u8; 16]) -> Result<Session, String> {
-        open_prepared_epoch(
+    fn build(
+        &mut self,
+        tick: u64,
+        counts: Vec<u64>,
+        retained: Vec<u8>,
+    ) -> Result<fujimod_emulator_session::power_cycle::ColdEpoch, String> {
+        let packet = <[u8; 16]>::try_from(retained).map_err(|_| "power packet is not 16 bytes")?;
+        let session = open_prepared_epoch(
             self.prepared.duplicate()?,
             self.inputs.clone(),
             self.mode,
             Some((tick, counts, packet)),
-        )
+        )?;
+        let supply = clock_supply(&session)?;
+        Ok(fujimod_emulator_session::power_cycle::ColdEpoch { session, supply })
     }
 }
 
@@ -1550,7 +1703,7 @@ fn open_prepared_mode(
         };
         session.configure_power_cycle(
             fujimod_emulator_session::power_cycle::PowerCycle::new(
-                "clocks".into(),
+                clock_supply(&session)?,
                 media,
                 Box::new(builder),
             )
@@ -1650,7 +1803,6 @@ fn open_prepared_epoch(
             .as_ref()
             .and_then(|preset| preset.settings.clone()),
     };
-    let mut header_applied = false;
     match &declared {
         Some(declared) => {
             if nand.is_some() || settings.is_some() {
@@ -1687,7 +1839,6 @@ fn open_prepared_epoch(
                 // body without one keeps only the settings bank.
                 if prepared.mcu.is_some() {
                     settings_packet(&mut devices, prepared.mcu.as_ref(), &profile.header)?;
-                    header_applied = true;
                 }
             }
             let mut names = BTreeMap::new();
@@ -1748,15 +1899,9 @@ fn open_prepared_epoch(
     }
     let graph = prepared.execution;
     graph.validate()?;
-    let plan = if settings.is_some()
-        || header_applied
-        || clock_seconds_2000.is_some()
-        || epoch.is_some()
-    {
-        Plan::parse(&serde_json::to_vec(&devices).map_err(|e| e.to_string())?)?
-    } else {
-        prepared.plan
-    };
+    // The plan comes from the device document after every run input and
+    // `set_*` helper edited it.
+    let plan = Plan::parse(&serde_json::to_vec(&devices).map_err(|e| e.to_string())?)?;
     plan.validate_reset_outputs(
         &graph
             .processors
@@ -1817,6 +1962,7 @@ fn open_prepared_epoch(
         board,
         controls: None,
         contact_driver: None,
+        initial_positions: Default::default(),
         resources: built.resources,
         nodes: built.node_ids,
         contacts: built.contacts,

@@ -1,0 +1,23 @@
+{
+  "$schema": "https://fujimod.com/schemas/part.schema.json",
+  "schema": 1,
+  "id": "xs20-power-controller",
+  "model": {
+    "kind": "peripheral",
+    "interface": {
+      "kind": "power-controller",
+      "wake_alarm": {
+        "seconds_low": 37,
+        "seconds_high": 38,
+        "enable": 18,
+        "enable_value": 257,
+        "evidence": {
+          "kind": "inferred",
+          "firmware_ids": [
+            "xs20-330"
+          ]
+        }
+      }
+    }
+  }
+}

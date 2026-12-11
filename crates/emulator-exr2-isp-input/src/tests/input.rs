@@ -277,6 +277,42 @@ fn clearing_command_start_stops_the_transmitter_and_allows_rearm() {
     assert!(h.irqs.is_empty());
 }
 
+/// X-E2S 1.11, first internal-flash boot after the SD boot v2 automatic
+/// install (stock routine 0x123bde0, START at 0x921eb8): a second task ran
+/// the command routine while the first held the channel, so it set START with
+/// nothing armed, either before the first task armed or after its command
+/// went out with the channel still enabled.
+#[test]
+fn command_start_with_nothing_armed_sends_nothing() {
+    let mut h = TestHost::new();
+    let mut d = ImageInput::new(input_options(), input_wiring()).unwrap();
+    write(&mut d, &mut h, 0xfff10094, 1);
+    assert_eq!(d.next_deadline(0), Some(3));
+    advance(&mut d, &mut h, 3);
+    assert_eq!(read(&mut d, &mut h, 0xfff10094), 0);
+    h.ram[0x8a00..0x8a08].copy_from_slice(&[0xe7, 0x12, 0x34, 0, 0, 0, 0, 0]);
+    for (o, v) in [
+        (0x170, 0x101000),
+        (0x174, 0x8a00),
+        (0x15c, 7),
+        (0x9c, 2),
+        (0x154, 0x10001),
+        (0x94, 1),
+    ] {
+        write(&mut d, &mut h, 0xfff10000 + o, v);
+    }
+    assert_eq!(d.next_deadline(3), Some(6));
+    advance(&mut d, &mut h, 6);
+    assert_eq!(read(&mut d, &mut h, 0xfff10094), 0);
+    // The channel stays enabled after its command went out; another START
+    // finds nothing armed and completes without a transfer.
+    write(&mut d, &mut h, 0xfff10094, 1);
+    assert_eq!(d.next_deadline(6), Some(9));
+    advance(&mut d, &mut h, 9);
+    assert_eq!(read(&mut d, &mut h, 0xfff10094), 0);
+    assert!(h.irqs.is_empty());
+}
+
 #[test]
 fn packed_opcode_writes_still_refuse_nonzero_padding() {
     let mut h = TestHost::new();
@@ -444,6 +480,15 @@ fn drive_mode_sensor(
     fujimod_emulator_parts_sensor::sensor::Sensor,
     std::sync::Arc<std::sync::Mutex<fujimod_emulator_imaging::scene::SensorFrames>>,
 ) {
+    curtain_sensor(synced_modes, None)
+}
+fn curtain_sensor(
+    synced_modes: Vec<u8>,
+    curtains: Option<fujimod_emulator_parts_sensor::xtrans16::Curtains>,
+) -> (
+    fujimod_emulator_parts_sensor::sensor::Sensor,
+    std::sync::Arc<std::sync::Mutex<fujimod_emulator_imaging::scene::SensorFrames>>,
+) {
     use fujimod_emulator_imaging::exposure::{Calibration, Exposure};
     use fujimod_emulator_imaging::scene::{Frame, FramePixels, SensorFrames};
     use std::sync::{Arc, Mutex};
@@ -467,8 +512,8 @@ fn drive_mode_sensor(
     .unwrap();
     sensor
         .attach_controls(
-            Box::new(
-                fujimod_emulator_parts_sensor::xtrans16::Sensor::new(
+            Box::new({
+                let mut controls = fujimod_emulator_parts_sensor::xtrans16::Sensor::new(
                     fujimod_emulator_parts_sensor::xtrans16::Options {
                         pixel_clock_hz: 33_000_000,
                         shutter: None,
@@ -476,13 +521,17 @@ fn drive_mode_sensor(
                         mode_change_frames: 2,
                         synced_modes,
                         preview_field: None,
-                        curtains: None,
+                        curtains,
                     },
                     wire.clone(),
                     iris.clone(),
                 )
-                .unwrap(),
-            ),
+                .unwrap();
+                controls
+                    .attach_frame_clock(std::sync::Arc::new(std::sync::Mutex::new(0)), 12_000_000)
+                    .unwrap();
+                controls
+            }),
             Calibration {
                 full_scale: 4095,
                 reference_white: [256; 3],
@@ -533,6 +582,199 @@ fn sensor_frames_after_a_drive_mode_change_raise_no_edge() {
     assert_eq!(h.irqs, [(0, 39), (0, 40)]);
 }
 #[test]
+fn a_global_reset_frame_ends_without_a_phase_0_edge() {
+    // X-E2S card 64 (camera, 1/250, CL): each still's exposure frame, begun
+    // with 3373 receiver lines, ended in irq 41 with phase status 0 and no
+    // irq 39 (174.15 ms and four more, and 1775.08 ms without a release),
+    // while its start (91.33 ms), whose frame changed raster, and every
+    // live-view frame raised both. Card 63 (1/15 single): the 151.5 ms frame
+    // likewise, after an irq 39 at its start (141.41 ms).
+    use std::sync::{Arc, Mutex};
+    let (mut sensor, _) = curtain_sensor(
+        vec![0x2c],
+        Some(fujimod_emulator_parts_sensor::xtrans16::Curtains {
+            first_output: 0,
+            second_output: 1,
+            light_offset_seconds: 0.,
+        }),
+    );
+    sensor.command(&[0x81, 0, 0x2c, 0, 0, 0, 0, 0]).unwrap();
+    let mut w = input_wiring();
+    w.frame_period = Some(Arc::new(Mutex::new(10)));
+    w.sensor = Some(sensor);
+    let mut o = input_options();
+    o.sensor_period_ticks = Some(100);
+    o.clock = Some(fujimod_emulator_imaging::exr2_isp::options::input::Clock {
+        mode: fujimod_emulator_imaging::exr2_isp::options::input::ClockMode::InputEnable,
+        source: fujimod_emulator_imaging::exr2_isp::options::input::ClockSource::Sensor {},
+        secondary: true,
+        companion_secondary: true,
+        gate_start_edges: false,
+    });
+    let mut d = ImageInput::new(o, w).unwrap();
+    let mut h = TestHost::new();
+    for (o, v) in [(0x48, 1), (0x38c, 0x10003)] {
+        write(&mut d, &mut h, 0xfff10000 + o, v);
+    }
+    advance(&mut d, &mut h, 10);
+    assert_eq!(h.irqs, [(0, 39), (1, 41), (0, 40)]);
+    // Acknowledge both phases, then write sensor register 1 through the
+    // packed command transport before the next frame edge.
+    let frame = |d: &mut ImageInput, h: &mut TestHost, tick, register1: u8| {
+        h.irqs.clear();
+        write(d, h, 0xfff10388, 0);
+        write(d, h, 0xfff10388, 1);
+        h.ram[0x8a00..0x8a08].copy_from_slice(&[0x81, 1, register1, 0, 0, 0, 0, 0]);
+        for (o, v) in [
+            (0x170, 0x101000),
+            (0x174, 0x8a00),
+            (0x15c, 7),
+            (0x9c, 2),
+            (0x154, 0x10001),
+            (0x94, 1),
+        ] {
+            write(d, h, 0xfff10000 + o, v);
+        }
+        advance(d, h, tick);
+    };
+    let both = [(0, 39), (1, 41), (0, 40)];
+    let no_phase_0 = [(1, 41), (0, 40)];
+    // Global reset set during a frame: that frame still ends with both.
+    frame(&mut d, &mut h, 20, 4);
+    assert_eq!(h.irqs, both);
+    frame(&mut d, &mut h, 30, 4);
+    assert_eq!(h.irqs, no_phase_0);
+    // A raster change during the frame keeps phase 0 at its end.
+    write(&mut d, &mut h, 0xfff10058, 7);
+    frame(&mut d, &mut h, 40, 4);
+    assert_eq!(h.irqs, both);
+    frame(&mut d, &mut h, 50, 0);
+    assert_eq!(h.irqs, no_phase_0);
+    frame(&mut d, &mut h, 60, 0);
+    assert_eq!(h.irqs, both);
+    // The frame a source selection starts ends with both phases even under
+    // global reset (card 64: irq 39 0.15 ms after the exposure frame's
+    // starting irq 41); the free-running frame after it ends without phase 0.
+    let (mut sensor, _) = curtain_sensor(
+        vec![0x2c],
+        Some(fujimod_emulator_parts_sensor::xtrans16::Curtains {
+            first_output: 0,
+            second_output: 1,
+            light_offset_seconds: 0.,
+        }),
+    );
+    for word in [[0x81, 0, 0x2c, 0, 0, 0, 0, 0], [0x81, 1, 4, 0, 0, 0, 0, 0]] {
+        sensor.command(&word).unwrap();
+    }
+    let mut w = input_wiring();
+    w.frame_period = Some(Arc::new(Mutex::new(10)));
+    w.sensor = Some(sensor);
+    let mut o = input_options();
+    o.sensor_period_ticks = Some(100);
+    o.clock = Some(fujimod_emulator_imaging::exr2_isp::options::input::Clock {
+        mode: fujimod_emulator_imaging::exr2_isp::options::input::ClockMode::InputEnable,
+        source: fujimod_emulator_imaging::exr2_isp::options::input::ClockSource::Sensor {},
+        secondary: true,
+        companion_secondary: true,
+        gate_start_edges: true,
+    });
+    let mut d = ImageInput::new(o, w).unwrap();
+    let mut h = TestHost::new();
+    write(&mut d, &mut h, 0xfff10048, 1);
+    advance(&mut d, &mut h, 3);
+    write(&mut d, &mut h, 0xfff1038c, 0x10003);
+    assert_eq!(h.irqs, [(0, 39), (1, 41)]);
+    let acknowledged = |d: &mut ImageInput, h: &mut TestHost, tick| {
+        h.irqs.clear();
+        write(d, h, 0xfff10388, 0);
+        write(d, h, 0xfff10388, 1);
+        advance(d, h, tick);
+    };
+    acknowledged(&mut d, &mut h, 13);
+    assert_eq!(h.irqs, [(0, 39), (1, 41), (0, 40)]);
+    // A comparator started in the exposure frame fires at its point in the
+    // next frame while phase 0's gate stays selected (card 64: 1.58 ms after
+    // the frame's irq 41, at line 49).
+    write(&mut d, &mut h, 0xfff100c8, 0);
+    write(&mut d, &mut h, 0xfff100c4, 0x1_0003);
+    acknowledged(&mut d, &mut h, 23);
+    assert_eq!(h.irqs, [(1, 41), (0, 40)]);
+    assert_eq!(read(&mut d, &mut h, 0xfff100c4), 0x1_0003);
+    advance(&mut d, &mut h, 24);
+    assert_eq!(read(&mut d, &mut h, 0xfff100c4), 0x8000_0003);
+}
+#[test]
+fn an_exposure_frame_carrying_a_raw_ends_after_its_readout() {
+    // X-E2S kit 65 (camera, 1/15, CL): each burst RAW, latched at the end of
+    // its exposure frame, completed 0.21-0.22 ms before that frame's irq 41
+    // (raw-done 224.44 ms, irq 41 224.66 ms, and three more frames), and no
+    // irq 39 followed. Stock then deselected source 1 before source 0.
+    use std::sync::{Arc, Mutex};
+    let (mut sensor, _) = curtain_sensor(
+        vec![0x2c],
+        Some(fujimod_emulator_parts_sensor::xtrans16::Curtains {
+            first_output: 0,
+            second_output: 1,
+            light_offset_seconds: 0.,
+        }),
+    );
+    for word in [[0x81, 0, 0x2c, 0, 0, 0, 0, 0], [0x81, 1, 4, 0, 0, 0, 0, 0]] {
+        sensor.command(&word).unwrap();
+    }
+    let mut w = input_wiring();
+    w.frame_period = Some(Arc::new(Mutex::new(10)));
+    w.sensor = Some(sensor);
+    let mut o = input_options();
+    o.sensor_period_ticks = Some(100);
+    o.clock = Some(fujimod_emulator_imaging::exr2_isp::options::input::Clock {
+        mode: fujimod_emulator_imaging::exr2_isp::options::input::ClockMode::InputEnable,
+        source: fujimod_emulator_imaging::exr2_isp::options::input::ClockSource::Sensor {},
+        secondary: true,
+        companion_secondary: true,
+        gate_start_edges: true,
+    });
+    let mut d = ImageInput::new(o, w).unwrap();
+    let mut h = TestHost::new();
+    write(&mut d, &mut h, 0xfff10048, 1);
+    advance(&mut d, &mut h, 3);
+    write(&mut d, &mut h, 0xfff1038c, 0x10003);
+    let acknowledged = |d: &mut ImageInput, h: &mut TestHost, tick| {
+        h.irqs.clear();
+        write(d, h, 0xfff10388, 0);
+        write(d, h, 0xfff10388, 1);
+        advance(d, h, tick);
+    };
+    // Both curtains run inside the exposure frame.
+    for (offset, value) in [
+        (0xc8, 0),
+        (0xdc, 1 << 16),
+        (0xc4, 0x1_0003),
+        (0xd8, 0x1_0003),
+    ] {
+        write(&mut d, &mut h, 0xfff10000 + offset, value);
+    }
+    acknowledged(&mut d, &mut h, 13);
+    assert_eq!(h.irqs, [(0, 39), (1, 41), (0, 40)]);
+    for (offset, value) in [
+        (0x14, 1),
+        (0x18, 0),
+        (0x24, 2),
+        (0x28, 1),
+        (0x2c, 0),
+        (4, 1),
+        (0x354, 0x10300000),
+        (0x358, 0x8000),
+        (0x35c, 1),
+        (0x360, 16),
+    ] {
+        write(&mut d, &mut h, 0xfff10000 + offset, value);
+    }
+    acknowledged(&mut d, &mut h, 23);
+    assert!(h.irqs.is_empty());
+    advance(&mut d, &mut h, 28);
+    assert_eq!(h.irqs, [(0, 36), (1, 41), (0, 40)]);
+}
+#[test]
 fn a_gate_turning_on_starts_a_synced_sensor_frame() {
     // X-E2S card 62 (camera, 1/15): after the still-prep switch (sensor
     // register 0 = 0x2d, then 0x2c) irq 41 followed the source-1 selection
@@ -546,7 +788,8 @@ fn a_gate_turning_on_starts_a_synced_sensor_frame() {
             sensor.command(&[0x81, 0, mode, 0, 0, 0, 0, 0]).unwrap();
         }
         let mut w = input_wiring();
-        w.frame_period = Some(Arc::new(Mutex::new(10)));
+        let period = Arc::new(Mutex::new(10));
+        w.frame_period = Some(period.clone());
         w.sensor = Some(sensor);
         let edges = w.edges.clone();
         let mut o = input_options();
@@ -563,9 +806,9 @@ fn a_gate_turning_on_starts_a_synced_sensor_frame() {
         write(&mut d, &mut h, 0xfff10048, 1);
         advance(&mut d, &mut h, 3);
         write(&mut d, &mut h, 0xfff1038c, 0x10002);
-        (d, h, edges)
+        (d, h, edges, period)
     };
-    let (mut d, mut h, edges) = input(vec![0x2c]);
+    let (mut d, mut h, edges, _) = input(vec![0x2c]);
     assert_eq!(h.irqs, [(1, 41)]);
     assert_eq!(edges.lock().unwrap()[1].unwrap().tick, 3);
     write(&mut d, &mut h, 0xfff10388, 0);
@@ -573,9 +816,136 @@ fn a_gate_turning_on_starts_a_synced_sensor_frame() {
     assert_eq!(h.irqs, [(1, 41)]);
     advance(&mut d, &mut h, 13);
     assert_eq!(h.irqs, [(1, 41), (1, 41), (0, 40)]);
-    // A mode that acquires sync starts no frame when the gate turns on.
-    let (_, h, _) = input(vec![]);
+    // X-E2S card 49: opening source 0 beside the open source 1 joins its
+    // frame; the next edge stays one period after the source-1 selection.
+    let (mut d, mut h, _, _) = input(vec![0x2c]);
+    write(&mut d, &mut h, 0xfff10388, 0);
+    advance(&mut d, &mut h, 5);
+    write(&mut d, &mut h, 0xfff1038c, 0x10003);
+    advance(&mut d, &mut h, 12);
+    assert_eq!(h.irqs, [(1, 41)]);
+    advance(&mut d, &mut h, 13);
+    assert_eq!(h.irqs.iter().filter(|&&irq| irq == (1, 41)).count(), 2);
+    // X-E2S cards 49 and 63-67: comparator 1, started before the joining
+    // selection, fires at its point in the running frame, counted from that
+    // frame's start. Card 64 had it fired, at line 400 (9.85 ms),
+    // 10.12 ms after the frame's start, 8.80 ms after the selection.
+    let (mut d, mut h, _, _) = input(vec![0x2c]);
+    write(&mut d, &mut h, 0xfff10388, 0);
+    // Clock 17 is 6 ticks: tick 9 in the frame begun at tick 3.
+    write(&mut d, &mut h, 0xfff100c8, 17 << 16);
+    write(&mut d, &mut h, 0xfff100c4, 0x1_0003);
+    advance(&mut d, &mut h, 7);
+    write(&mut d, &mut h, 0xfff1038c, 0x10003);
+    advance(&mut d, &mut h, 8);
+    assert_eq!(read(&mut d, &mut h, 0xfff100c4), 0x1_0003);
+    advance(&mut d, &mut h, 9);
+    assert_eq!(read(&mut d, &mut h, 0xfff100c4), 0x8000_0003);
+    // A point the joined frame has passed fires in the next one.
+    let (mut d, mut h, _, _) = input(vec![0x2c]);
+    write(&mut d, &mut h, 0xfff10388, 0);
+    write(&mut d, &mut h, 0xfff100c8, 0);
+    write(&mut d, &mut h, 0xfff100c4, 0x1_0003);
+    advance(&mut d, &mut h, 7);
+    write(&mut d, &mut h, 0xfff1038c, 0x10003);
+    advance(&mut d, &mut h, 12);
+    assert_eq!(read(&mut d, &mut h, 0xfff100c4), 0x1_0003);
+    advance(&mut d, &mut h, 13);
+    advance(&mut d, &mut h, 14);
+    assert_eq!(read(&mut d, &mut h, 0xfff100c4), 0x8000_0003);
+    // X-E2S card 64: a selection without bit 16 (0x1) starts no frame.
+    let (mut d, mut h, _, _) = input(vec![0x2c]);
+    write(&mut d, &mut h, 0xfff10388, 0);
+    write(&mut d, &mut h, 0xfff1038c, 0);
+    h.irqs.clear();
+    write(&mut d, &mut h, 0xfff1038c, 1);
     assert!(h.irqs.is_empty());
+    // A mode that acquires sync starts no frame when the gate turns on.
+    let (_, h, _, _) = input(vec![]);
+    assert!(h.irqs.is_empty());
+    // X-E2S card 49 (1/250, CL): comparator 0 started at line 0 under the
+    // free-running frames read 0x10003 for 72 ms and fired only after the next
+    // source-1 selection; cards 49, 62 and 63's stills fire it likewise after
+    // the selection that follows the still-prep switch.
+    // X-E2S card 49: the still's raster lengthened 0.3 ms after the
+    // selection; the running frame still ended one old period after it.
+    let (mut d, mut h, _, period) = input(vec![0x2c]);
+    write(&mut d, &mut h, 0xfff10388, 0);
+    advance(&mut d, &mut h, 4);
+    *period.lock().unwrap() = 40;
+    write(&mut d, &mut h, 0xfff10388, 0);
+    advance(&mut d, &mut h, 12);
+    assert_eq!(h.irqs, [(1, 41)]);
+    advance(&mut d, &mut h, 13);
+    assert_eq!(h.irqs.iter().filter(|&&irq| irq == (1, 41)).count(), 2);
+    // X-E2S kit 65 (1/15, CL): the raster changed 1.0 ms into a free-running
+    // 25 ms frame (0x27 = 0x43 at 117.85 ms); its edge still came 25.0 ms
+    // after the previous one, and the 82.8 ms frame began there.
+    let (mut d, mut h, _, period) = input(vec![0x2c]);
+    write(&mut d, &mut h, 0xfff10388, 0);
+    advance(&mut d, &mut h, 13);
+    h.irqs.clear();
+    write(&mut d, &mut h, 0xfff10388, 0);
+    advance(&mut d, &mut h, 14);
+    *period.lock().unwrap() = 40;
+    write(&mut d, &mut h, 0xfff10388, 0);
+    let edges = |h: &TestHost| h.irqs.iter().filter(|&&irq| irq == (1, 41)).count();
+    advance(&mut d, &mut h, 22);
+    assert_eq!(edges(&h), 0);
+    advance(&mut d, &mut h, 23);
+    assert_eq!(edges(&h), 1);
+    write(&mut d, &mut h, 0xfff10388, 0);
+    advance(&mut d, &mut h, 62);
+    assert_eq!(edges(&h), 1);
+    advance(&mut d, &mut h, 63);
+    assert_eq!(edges(&h), 2);
+    let (mut d, mut h, _, _) = input(vec![0x2c]);
+    write(&mut d, &mut h, 0xfff10388, 0);
+    write(&mut d, &mut h, 0xfff100c8, 0);
+    write(&mut d, &mut h, 0xfff100c4, 0x1_0003);
+    for tick in [20, 40, 60, 80] {
+        advance(&mut d, &mut h, tick);
+    }
+    assert_eq!(read(&mut d, &mut h, 0xfff100c4), 0x1_0003);
+    write(&mut d, &mut h, 0xfff1038c, 0);
+    write(&mut d, &mut h, 0xfff1038c, 0x10002);
+    advance(&mut d, &mut h, 82);
+    assert_eq!(read(&mut d, &mut h, 0xfff100c4), 0x8000_0003);
+}
+#[test]
+fn a_selection_joining_the_first_sensor_frame_counts_from_its_start() {
+    use std::sync::{Arc, Mutex};
+    let (mut sensor, _) = drive_mode_sensor(vec![0x2c]);
+    for mode in [0xec, 0xed, 0xec, 0x2d, 0x2c] {
+        sensor.command(&[0x81, 0, mode, 0, 0, 0, 0, 0]).unwrap();
+    }
+    let mut w = input_wiring();
+    w.frame_period = Some(Arc::new(Mutex::new(10)));
+    w.sensor = Some(sensor);
+    let mut o = input_options();
+    o.sensor_period_ticks = Some(100);
+    o.clock = Some(fujimod_emulator_imaging::exr2_isp::options::input::Clock {
+        mode: fujimod_emulator_imaging::exr2_isp::options::input::ClockMode::InputEnable,
+        source: fujimod_emulator_imaging::exr2_isp::options::input::ClockSource::Sensor {},
+        secondary: true,
+        companion_secondary: true,
+        gate_start_edges: true,
+    });
+    let mut d = ImageInput::new(o, w).unwrap();
+    let mut h = TestHost::new();
+    // The sensor clock starts at tick 2. The selection 0x1 starts no frame.
+    advance(&mut d, &mut h, 2);
+    write(&mut d, &mut h, 0xfff10048, 1);
+    write(&mut d, &mut h, 0xfff1038c, 1);
+    // Clock 17 is 6 ticks: tick 8 in the frame begun at tick 2.
+    write(&mut d, &mut h, 0xfff100c8, 17 << 16);
+    write(&mut d, &mut h, 0xfff100c4, 0x1_0003);
+    advance(&mut d, &mut h, 5);
+    write(&mut d, &mut h, 0xfff1038c, 0x10003);
+    advance(&mut d, &mut h, 7);
+    assert_eq!(read(&mut d, &mut h, 0xfff100c4), 0x1_0003);
+    advance(&mut d, &mut h, 8);
+    assert_eq!(read(&mut d, &mut h, 0xfff100c4), 0x8000_0003);
 }
 #[test]
 fn register_sources_can_explicitly_follow_a_synthetic_sensor_without_input_enable() {
@@ -1236,6 +1606,7 @@ fn raw_readback_fixture() -> (
             fujimod_emulator_imaging::exr2_isp::options::output::Options {
                 stop_ticks: 2,
                 clock: fujimod_emulator_imaging::exr2_isp::dma::Clock::Fixed { ticks: 5 },
+                still_clock: None,
                 geometry: fujimod_emulator_imaging::exr2_isp::options::output::GeometryPolicy::RefuseIncomplete,
                 diagnostic_reads: false,
             },
@@ -1412,6 +1783,7 @@ fn raw_readback_only_uses_armed_output_banks_and_their_irq_routes() {
                 fujimod_emulator_imaging::exr2_isp::options::output::Options {
                     stop_ticks: 2,
                     clock: dma::Clock::Fixed { ticks: 5 },
+                    still_clock: None,
                     geometry: fujimod_emulator_imaging::exr2_isp::options::output::GeometryPolicy::RefuseIncomplete,
                     diagnostic_reads: false,
                 },
@@ -1831,7 +2203,7 @@ fn started_comparators_fire_once_at_their_frame_point_and_release_the_curtains()
     let mut w = input_wiring();
     w.frame_period = Some(Arc::new(Mutex::new(10)));
     w.sensor = Some(sensor);
-    let first = fujimod_emulator_devices::signals::Level::new(true);
+    let first = fujimod_emulator_devices::signals::Level::new(false);
     w.comparator_outputs[0] = Some(first.clone());
     let mut o = input_options();
     o.sensor_period_ticks = Some(100);
@@ -1858,18 +2230,18 @@ fn started_comparators_fire_once_at_their_frame_point_and_release_the_curtains()
     ] {
         write(&mut d, &mut h, 0xfff10000 + o, v);
     }
-    // Its output wire falls when started and rises when it fires.
+    // The output bit is the hardware's: a start leaves it, a fire toggles it.
     assert!(!first.high());
     advance(&mut d, &mut h, 10);
     advance(&mut d, &mut h, 15);
-    assert_eq!(read(&mut d, &mut h, 0xfff100c4), 0x8001_0003);
+    assert_eq!(read(&mut d, &mut h, 0xfff100c4), 0x1_0003);
     assert!(!first.high());
     // Before the first curtain only closed-shutter frame periods integrate.
     assert!(wire.lock().unwrap().seconds < 1e-6);
     advance(&mut d, &mut h, 23);
     assert_eq!(read(&mut d, &mut h, 0xfff100c4), 0x8000_0003);
     assert!(first.high());
-    assert_eq!(read(&mut d, &mut h, 0xfff100d8), 0x8001_0003);
+    assert_eq!(read(&mut d, &mut h, 0xfff100d8), 0x1_0003);
     advance(&mut d, &mut h, 35);
     assert_eq!(read(&mut d, &mut h, 0xfff100d8), 0x8000_0003);
     let light = wire.lock().unwrap().seconds;
@@ -1881,4 +2253,21 @@ fn started_comparators_fire_once_at_their_frame_point_and_release_the_curtains()
     advance(&mut d, &mut h, 60);
     assert_eq!(read(&mut d, &mut h, 0xfff100c4), 0x8000_0003);
     assert_eq!(wire.lock().unwrap().seconds, light);
+    // X70 1.10 acknowledges a phase by writing 2 over 3 in this word, also
+    // while the fired comparator's output is high.
+    write(&mut d, &mut h, 0xfff1013c, 1);
+    write(&mut d, &mut h, 0xfff100d8, 2);
+    assert_eq!(read(&mut d, &mut h, 0xfff100d8), 0x8000_0002);
+    advance(&mut d, &mut h, 62);
+    assert_eq!(read(&mut d, &mut h, 0xfff100d8), 0x8000_0003);
+    // X-E2S card 49: restarted, the comparator keeps its output high until
+    // its next fire drops it (0x80010003, then 0x3); the first curtain is
+    // released on that fall.
+    write(&mut d, &mut h, 0xfff100c4, 0x8001_0003);
+    assert_eq!(read(&mut d, &mut h, 0xfff100c4), 0x8001_0003);
+    assert!(first.high());
+    advance(&mut d, &mut h, 110);
+    advance(&mut d, &mut h, 125);
+    assert_eq!(read(&mut d, &mut h, 0xfff100c4), 0x3);
+    assert!(!first.high());
 }

@@ -21,6 +21,14 @@ impl Boot for CatalogBoot {
         if !inputs.flash_seeds.is_empty() && !matches!(resolved.inputs, Some(RunInputs::Xp5(_))) {
             return Err("flash seeds require an XP5 run configuration".into());
         }
+        let execution_policy = inputs
+            .execution_policy
+            .as_deref()
+            .map(fujimod_emulator_cpu::ExecutionPolicy::parse)
+            .transpose()?;
+        if execution_policy.is_some() && !matches!(resolved.inputs, Some(RunInputs::Xp5(_))) {
+            return Err("an opening execution policy requires an XP5 run configuration".into());
+        }
         if let Some(engine) = &inputs.engine {
             resolved.override_engine(
                 engine
@@ -54,10 +62,10 @@ impl Boot for CatalogBoot {
                 || inputs.settings.is_some()
                 || inputs.camera.is_some()
                 || inputs.access_point.is_some()
+                || inputs.phone.is_some()
                 || inputs.capability_reply.is_some()
                 || inputs.clock_seconds_2000.is_some()
                 || !inputs.preferred_languages.is_empty()
-                || !inputs.camera_settings.is_empty()
             {
                 return Err("application-profile inputs belong in the startup plan".into());
             }
@@ -72,7 +80,7 @@ impl Boot for CatalogBoot {
                 card_image: inputs.card_image,
                 card_files: card_files(inputs.card_files),
                 second_card: None,
-                camera_settings: Default::default(),
+                camera_settings: inputs.camera_settings,
             };
             let mut camera = boot::open(resolved, boot::StartupInputs::Application(startup))?;
             if let Some(path) = inputs.scene {
@@ -99,13 +107,14 @@ impl Boot for CatalogBoot {
                 || !inputs.preferred_languages.is_empty()
                 || inputs.camera.is_some()
                 || inputs.access_point.is_some()
+                || inputs.phone.is_some()
                 || inputs.capability_reply.is_some()
             {
                 return Err("EXR II startup settings do not apply to XP5".into());
             }
-            let mut camera = boot::open(
+            let mut camera = boot::open_xp5(
                 resolved,
-                boot::StartupInputs::Xp5(boot::xp5::Startup {
+                boot::xp5::Startup {
                     update: inputs.update.into(),
                     manifest: inputs.manifest,
                     boot_rom: inputs.boot_rom.map(Into::into),
@@ -130,17 +139,20 @@ impl Boot for CatalogBoot {
                     output: None,
                     mode,
                     quantum: inputs.quantum,
-                    execution_policy: Default::default(),
+                    execution_policy: execution_policy.unwrap_or_default(),
                     camera_settings: inputs.camera_settings,
                     flash_seeds: inputs.flash_seeds,
-                }),
+                    handover: None,
+                },
             )?;
             let inputs = camera.take_xp5_inputs()?;
+            let latest_inputs = camera.take_xp5_latest_inputs();
             let read_limit = camera.read_limit;
             let session = camera.session;
             return Ok(Opened::Xp5 {
                 session: Box::new(session),
                 inputs: Box::new(inputs),
+                latest_inputs,
                 read_limit,
             });
         }
@@ -173,6 +185,12 @@ impl Boot for CatalogBoot {
             .map(serde_json::from_str)
             .transpose()
             .map_err(|error| format!("virtual access point JSON: {error}"))?;
+        let phone = inputs
+            .phone
+            .as_deref()
+            .map(serde_json::from_str)
+            .transpose()
+            .map_err(|error| format!("virtual phone JSON: {error}"))?;
         let capability_reply = inputs
             .capability_reply
             .as_deref()
@@ -188,12 +206,15 @@ impl Boot for CatalogBoot {
             settings: inputs.settings,
             clock_seconds_2000: inputs.clock_seconds_2000,
             preferred_languages: inputs.preferred_languages,
-            camera: inputs.camera,
+            camera: inputs.camera.map(boot::CameraSections::Directory),
             access_point,
+            phone,
+            lens: None,
             capability_reply,
             sd_card_transfer_ticks: None,
             card_layout: None,
             card_initialization_fault: None,
+            data_cache_checked: Vec::new(),
         };
         let mut session =
             boot::open(resolved, boot::StartupInputs::Exr2 { options, mode })?.session;

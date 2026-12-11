@@ -2,7 +2,7 @@ import { render } from '@solidjs/web';
 import { flush } from 'solid-js';
 import { afterEach, expect, test } from 'vite-plus/test';
 import { byModel, phases, started, type FirmwareProgress, type TrackId } from './camera-progress';
-import { CameraTable, type Owner } from './cameras';
+import { CameraTable } from './cameras';
 let dispose: (() => void) | undefined;
 afterEach(() => {
   dispose?.();
@@ -135,12 +135,18 @@ function result(document: FirmwareProgress, id: string, value: 'stale' | 'fail')
 function table(
   columns: Parameters<typeof CameraTable>[0]['columns'],
   documents: FirmwareProgress[],
-  owners: Owner[] = [],
+  nextRelease: string[] = [],
 ) {
   const host = document.createElement('div');
   document.body.append(host);
   dispose = render(
-    () => <CameraTable columns={columns} progress={byModel(documents)} owners={owners} />,
+    () => (
+      <CameraTable
+        columns={columns}
+        progress={byModel(documents)}
+        nextRelease={new Set(nextRelease)}
+      />
+    ),
     host,
   );
   flush();
@@ -198,24 +204,16 @@ test('stale outcomes display their last passing credit without a freshness label
   expect(host.querySelector('.tip')?.textContent).not.toContain('Stale');
 });
 
-test('a released badge leaves the engineering count as recorded', () => {
+test('a body in the next release keeps the engineering count as recorded', () => {
   const camera = progress('X70', ['rec']);
-  const host = document.createElement('div');
-  document.body.append(host);
-  dispose = render(
-    () => (
-      <CameraTable
-        columns={[[{ name: 'EXR Processor II', years: '', models: ['X70'] }]]}
-        progress={byModel([camera])}
-        owners={[]}
-        released={new Set([camera.firmware_id])}
-      />
-    ),
-    host,
+  const host = table(
+    [[{ name: 'EXR Processor II', years: '', models: ['X70'] }]],
+    [camera],
+    [camera.firmware_id],
   );
-  flush();
-  expect(host.querySelector('.progress-heading')?.textContent).toContain('Released');
-  expect(host.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('1');
+  const bar = host.querySelector('[role="progressbar"]');
+  expect(bar?.getAttribute('aria-label')).toBe('X70 progress, in the next release');
+  expect(bar?.getAttribute('aria-valuenow')).toBe('1');
 });
 
 test('a model is started once any stage, stock feature or mod passes', () => {
@@ -333,7 +331,8 @@ test('a started model missing from the generation list appears under Other camer
   expect(host.querySelector('.progress-row .name')?.textContent).toBe('X-A2');
 });
 
-test('bodies a contributor owns are outlined and the camera popover names the owners', () => {
+test('bodies in the next release are outlined and the legend names the outline', () => {
+  const shipping = progress('X70', ['research']);
   const host = table(
     [
       [
@@ -344,35 +343,20 @@ test('bodies a contributor owns are outlined and the camera popover names the ow
         },
       ],
     ],
-    [progress('X70', ['research']), progress('X30', ['research'])],
-    [
-      { name: 'One', github: 'one', bodies: ['X70', 'X100V'] },
-      { name: 'Two', github: 'two', bodies: ['X70'] },
-    ],
+    [shipping, progress('X30', ['research'])],
+    [shipping.firmware_id],
   );
   const rows = [...host.querySelectorAll('.progress-row')].map((row) => [
     row.querySelector('.name')?.textContent,
-    row.classList.contains('owned'),
+    row.classList.contains('next-release'),
   ]);
   expect(rows).toEqual([
     ['X70', true],
     ['X30', false],
   ]);
-  expect([...host.querySelectorAll('.rest .owned')].map((name) => name.textContent)).toEqual([
-    'X100V',
-  ]);
   expect(host.querySelector('.rest')?.textContent).toBe('Not startedX100V · X20');
-  expect(host.querySelector('.legend .owned')?.textContent).toBe('Owned by a contributor');
-  const [owned, unowned] = [...host.querySelectorAll('.bar .progress-bar')];
-  expect(
-    [...(owned?.querySelectorAll('.owners a') ?? [])].map((link) => [
-      link.textContent,
-      link.getAttribute('href'),
-    ]),
-  ).toEqual([
-    ['@one', 'https://github.com/one'],
-    ['@two', 'https://github.com/two'],
-  ]);
-  expect(owned?.querySelector('.help')?.textContent).toBe('Have an X70? Help test it');
-  expect(unowned?.querySelector('.owners')).toBeNull();
+  expect(host.querySelector('.legend .next-release')?.textContent).toBe('Next release');
+  expect(host.querySelector('.progress-heading')?.textContent).toBe('X701.00');
+  const [bar] = [...host.querySelectorAll('.bar .progress-bar')];
+  expect(bar?.querySelector('.help')?.textContent).toBe('Have an X70? Help test it');
 });

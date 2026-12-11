@@ -46,6 +46,9 @@ pub struct Resources {
     pub displays: BTreeMap<u64, display::Config>,
     /// Extended-timer PWM words, read by the IBIS stage model behind input capture.
     pub pwm: fujimod_emulator_xp5_io::timer::PwmOutputs,
+    /// The supply rail the power latch releases and the power controller's
+    /// wake alarm restores. Without one, releasing the latch fails the run.
+    pub power: Option<fujimod_emulator_devices::xp5::power_rail::PowerRail>,
 }
 fn register_with_resources(
     bus: &mut DeviceGraph,
@@ -717,6 +720,7 @@ fn register_with_resources(
                         | "initial_registers"
                         | "initial_inputs"
                         | "pad_model"
+                        | "power_latch"
                 )
             }) {
                 return Err("unknown GPIO option".into());
@@ -770,57 +774,55 @@ fn register_with_resources(
             } else {
                 companion.ok_or("GPIO companion input routes require the companion")?
             };
-            bus.register(
+            let mut gpio = gpio::Gpio::new(
                 window.base,
-                window.size,
-                Box::new(
-                    gpio::Gpio::new(
-                        window.base,
-                        resources.pins.clone(),
-                        window.kind == "gpio-port3",
-                        window
-                            .options
-                            .get("input_irqs")
-                            .map(|v| {
-                                serde_json::from_value(
-                                    serde_json::to_value(v).map_err(|e| e.to_string())?,
-                                )
-                                .map_err(|e| format!("GPIO input routes: {e}"))
-                            })
-                            .transpose()?
-                            .unwrap_or_default(),
-                    )?
-                    .with_initial_outputs(
-                        window
-                            .options
-                            .get("initial_outputs")
-                            .map(|v| {
-                                serde_json::from_value(
-                                    serde_json::to_value(v).map_err(|e| e.to_string())?,
-                                )
-                                .map_err(|e| format!("initial GPIO outputs: {e}"))
-                            })
-                            .transpose()?
-                            .unwrap_or_default(),
-                    )?
-                    .with_initial_registers(
-                        window
-                            .options
-                            .get("initial_registers")
-                            .map(|v| {
-                                serde_json::from_value(
-                                    serde_json::to_value(v).map_err(|e| e.to_string())?,
-                                )
-                                .map_err(|e| format!("initial GPIO registers: {e}"))
-                            })
-                            .transpose()?
-                            .unwrap_or_default(),
-                    )?
-                    .with_initial_inputs(initial_inputs)?
-                    .with_core_input_irqs(companion_core, companion_input_irqs)?
-                    .with_feedback(feedback)?,
-                ),
-            )?;
+                resources.pins.clone(),
+                window.kind == "gpio-port3",
+                window
+                    .options
+                    .get("input_irqs")
+                    .map(|v| {
+                        serde_json::from_value(serde_json::to_value(v).map_err(|e| e.to_string())?)
+                            .map_err(|e| format!("GPIO input routes: {e}"))
+                    })
+                    .transpose()?
+                    .unwrap_or_default(),
+            )?
+            .with_initial_outputs(
+                window
+                    .options
+                    .get("initial_outputs")
+                    .map(|v| {
+                        serde_json::from_value(serde_json::to_value(v).map_err(|e| e.to_string())?)
+                            .map_err(|e| format!("initial GPIO outputs: {e}"))
+                    })
+                    .transpose()?
+                    .unwrap_or_default(),
+            )?
+            .with_initial_registers(
+                window
+                    .options
+                    .get("initial_registers")
+                    .map(|v| {
+                        serde_json::from_value(serde_json::to_value(v).map_err(|e| e.to_string())?)
+                            .map_err(|e| format!("initial GPIO registers: {e}"))
+                    })
+                    .transpose()?
+                    .unwrap_or_default(),
+            )?
+            .with_initial_inputs(initial_inputs)?
+            .with_core_input_irqs(companion_core, companion_input_irqs)?
+            .with_feedback(feedback)?;
+            if let Some(latch) = window.options.get("power_latch") {
+                gpio = gpio.with_power_latch(
+                    serde_json::from_value(serde_json::to_value(latch).map_err(|e| e.to_string())?)
+                        .map_err(|e| format!("GPIO power latch: {e}"))?,
+                )?;
+                if let Some(rail) = &resources.power {
+                    gpio = gpio.with_power_rail(rail.clone());
+                }
+            }
+            bus.register(window.base, window.size, Box::new(gpio))?;
         }
         "spi-controller" => {
             bus.register(
@@ -831,6 +833,7 @@ fn register_with_resources(
                     resources.pins.clone(),
                     &window.options,
                     resources.counting_dial,
+                    resources.power.as_ref(),
                 )?),
             )?;
         }

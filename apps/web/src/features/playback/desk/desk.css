@@ -1,0 +1,429 @@
+/* A phone, tablet or desktop window: where its panes go. The parts in them
+   are the camera's and the design kit's, which draw themselves. */
+
+.pb-desk {
+  position: relative;
+  flex: none;
+  overflow: hidden;
+  background: #000;
+}
+
+.pb-desk-window {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+  overflow: hidden;
+  background: #000;
+}
+
+.pb-desk-pane {
+  position: absolute;
+  overflow: hidden;
+}
+
+/* A pane drawn in screen pixels, scaled to the window's. */
+.pb-desk-scaled {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+}
+
+.pb-desk-pane.picture {
+  background: #000;
+  /* The photo's own gestures: swipe, pinch, taps. */
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.pb-desk-pane.picture .pb-screen {
+  transform-origin: 0 0;
+}
+
+.pb-desk-pane.collection {
+  box-shadow: inset -1px 0 0 #1c1c1c;
+}
+
+.pb-photo-controls {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.pb-photo-controls button {
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+/* Over a photo, a chip needs a plate whatever the theme draws. */
+.pb-photo-controls .k-chip {
+  background: var(--k-chip, rgb(0 0 0 / 0.55));
+  padding: 0 12px;
+}
+
+/* BACK sits between the screen's corner readouts. */
+.pb-photo-back {
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+/* The camera's key row has no keys to name outside CAMERA. */
+.pb-desk-pane.picture .k-legend {
+  display: none;
+}
+
+/* Arrows to the frames either side, for a pointer; touch swipes. */
+.pb-step {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  opacity: 0;
+  transition: opacity 150ms;
+}
+
+.pb-step[data-side='left'] {
+  left: 12px;
+}
+
+.pb-step[data-side='right'] {
+  right: 12px;
+}
+
+.pb-desk-pane.picture:hover .pb-step {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .pb-step {
+    display: none;
+  }
+}
+
+/* ---------- the browser's parts ---------- */
+
+.dk-col,
+.dk-frame {
+  color: var(--k-ink);
+  background: var(--k-page);
+}
+
+.dk-tile,
+.dk-bar button,
+.dk-menu button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.dk-thumbs .k-section {
+  margin: 0 -2px 6px;
+}
+
+.dk-tiles {
+  display: grid;
+  margin-bottom: 10px;
+}
+
+.dk-tile {
+  position: relative;
+  display: block;
+}
+
+.dk-tile .ring {
+  left: -4px;
+  top: -4px;
+  right: -4px;
+  bottom: -4px;
+  pointer-events: none;
+}
+
+.dk-tile .chosen {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--k-accent);
+  box-shadow:
+    0 1px 3px rgba(0, 0, 0, 0.55),
+    inset 0 0 0 2px #fff;
+}
+
+.dk-bar {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 2px 4px;
+  align-items: center;
+  padding: 6px 12px;
+  background: var(--k-section);
+  box-shadow: var(--k-plate-edge);
+}
+
+.dk-bar-count {
+  margin-right: auto;
+  font-size: 15px;
+  letter-spacing: 1px;
+  color: var(--k-section-ink);
+}
+
+.dk-bar button,
+.dk-menu button {
+  height: 32px;
+  padding: 0 10px;
+  font-size: 15px;
+  letter-spacing: 0.5px;
+  white-space: nowrap;
+  border-radius: var(--k-radius);
+}
+
+.dk-bar button:hover,
+.dk-menu button:hover,
+.dk-bar button[aria-expanded='true'] {
+  background: var(--k-focus-plate);
+}
+
+.dk-bar .dk-danger {
+  color: var(--k-danger);
+}
+
+.dk-menu {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 2px 4px;
+  padding: 4px 12px 6px;
+  background: var(--k-panel);
+  box-shadow: var(--k-panel-edge);
+}
+
+.dk-grid {
+  flex: 1;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.dk-empty {
+  padding: 40px 0;
+  letter-spacing: 1px;
+  text-align: center;
+  color: var(--k-ink-dim);
+}
+
+.dk-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--k-scrim);
+}
+
+.dk-scrim > div {
+  width: min(560px, 90%);
+}
+
+/* ---------- the upright Collection ---------- */
+
+.dk-col {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
+.dk-places {
+  position: relative;
+  flex: none;
+  height: 48px;
+}
+
+.dk-places .k-tabs {
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.dk-sort {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px;
+}
+
+.dk-col .dk-grid {
+  padding: 4px 10px 12px;
+}
+
+.dk-col-cal .dk-months {
+  height: 44px;
+  margin: 0;
+}
+
+.dk-day-head {
+  display: flex;
+  flex: none;
+  gap: 14px;
+  align-items: center;
+  height: 44px;
+  padding: 0 10px;
+}
+
+.dk-day-head .k-chip {
+  cursor: pointer;
+}
+
+.dk-col-cal [data-day] {
+  cursor: pointer;
+}
+
+/* ---------- the concepts' frame ---------- */
+
+.dk-frame {
+  position: absolute;
+  left: 0;
+  top: 0;
+  overflow: hidden;
+  transform-origin: 0 0;
+}
+
+.dk-part {
+  position: absolute;
+  overflow: hidden;
+}
+
+.dk-part > .k-title {
+  height: 100%;
+}
+
+.dk-title-note {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dk-tools {
+  display: flex;
+  flex: none;
+  gap: 14px;
+  align-items: center;
+}
+
+.dk-tools .k-scope span,
+.dk-months .k-scope span {
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.dk-side {
+  box-shadow: inset -1px 0 0 var(--k-panel-edge-color, #1e1e1e);
+}
+
+.dk-center {
+  display: flex;
+  flex-direction: column;
+}
+
+.dk-center .dk-grid {
+  padding: 14px 16px 16px;
+}
+
+.dk-inspector {
+  box-shadow: inset 1px 0 0 #1e1e1e;
+}
+
+.dk-insp {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.dk-insp-head {
+  flex: none;
+}
+
+.dk-insp-photo {
+  position: relative;
+  aspect-ratio: 3 / 2;
+  overflow: hidden;
+  background: #111;
+}
+
+.dk-insp-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 16px 0;
+}
+
+.dk-insp-no {
+  font-size: 22px;
+}
+
+.dk-insp-sub {
+  padding-top: 2px;
+  padding-bottom: 10px;
+  font-size: 13px;
+  color: var(--k-ink-muted);
+}
+
+.dk-insp-hist {
+  margin: 0 16px;
+  overflow: hidden;
+}
+
+.dk-insp-hist svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.dk-insp-exp {
+  display: flex;
+  gap: 16px;
+  padding: 8px 16px 10px;
+  font-size: 21px;
+}
+
+.dk-insp-menu {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+.dk-cal {
+  display: flex;
+  flex-direction: column;
+  padding: 16px;
+}
+
+.dk-months {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  height: 36px;
+  margin-bottom: 12px;
+}
+
+.dk-year {
+  font-size: 19px;
+  letter-spacing: 3px;
+}
+
+.dk-cal [data-day] {
+  cursor: pointer;
+}

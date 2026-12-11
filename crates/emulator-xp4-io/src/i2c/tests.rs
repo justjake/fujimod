@@ -729,3 +729,206 @@ fn touch_chip_state_survives_a_checkpoint_and_binds_to_its_profile() {
         .is_err()
     );
 }
+#[test]
+fn exact_checkpoint_restores_a_pending_read_mid_transfer() {
+    let mut m = model(peer());
+    let mut h = TestHost::default();
+    init(&mut m, &mut h);
+    // Change a declared register so the peer's mutable cell must travel too.
+    for b in [0x60, 0x10, 0x44] {
+        write(&mut m, &mut h, 16, b);
+        write(&mut m, &mut h, 4, 0x52);
+        complete(&mut m, &mut h);
+    }
+    // Readdress, point at 0x10, then readdress in the read direction.
+    write(&mut m, &mut h, 16, 0x60);
+    write(&mut m, &mut h, 4, 0x72);
+    complete(&mut m, &mut h);
+    write(&mut m, &mut h, 16, 0x10);
+    write(&mut m, &mut h, 4, 0x52);
+    complete(&mut m, &mut h);
+    write(&mut m, &mut h, 16, 0x61);
+    write(&mut m, &mut h, 4, 0x72);
+    complete(&mut m, &mut h);
+    // Arm the first data byte and checkpoint before it completes.
+    write(&mut m, &mut h, 4, 0x5a);
+    let saved = m.checkpoint().unwrap();
+    assert_eq!(saved.kind(), "byte-i2c");
+    let mut restored = model(peer());
+    restored.restore_checkpoint(&saved).unwrap();
+    assert_eq!(restored.checkpoint().unwrap(), saved);
+    assert_eq!(restored.next_deadline(h.now), m.next_deadline(h.now));
+    complete(&mut restored, &mut h);
+    assert_eq!(read(&mut restored, &mut h, 16), 0x44);
+    complete(&mut m, &mut h);
+    assert_eq!(read(&mut m, &mut h, 16), 0x44);
+}
+#[test]
+fn exact_checkpoint_preserves_the_pending_irq_resynchronization() {
+    // A fresh controller has not published its idle level yet.
+    let saved = model(Peer::Empty).checkpoint().unwrap();
+    let mut h = TestHost::default();
+    h.levels.push((17, true));
+    let mut restored = model(Peer::Empty);
+    restored.restore_checkpoint(&saved).unwrap();
+    assert!(restored.irq_dirty);
+    assert_eq!(restored.next_deadline(5), Some(5));
+    advance(&mut restored, &mut h, 5);
+    assert_eq!(h.levels.last(), Some(&(17, false)));
+    // Once synchronized, an exact restore keeps the flag clear.
+    let synced = restored.checkpoint().unwrap();
+    let mut again = model(Peer::Empty);
+    again.restore_checkpoint(&synced).unwrap();
+    assert!(!again.irq_dirty);
+    assert_eq!(again.next_deadline(5), None);
+}
+#[test]
+fn exact_checkpoint_validation_refuses_changed_bindings_and_bad_state() {
+    let mut m = model(peer());
+    let mut h = TestHost::default();
+    init(&mut m, &mut h);
+    let saved = m.checkpoint().unwrap();
+    let before = m.checkpoint().unwrap();
+
+    // Another peer, interrupt line or profile is a different device.
+    assert!(model(Peer::Empty).validate_checkpoint(&saved).is_err());
+    let wrong_irq = ByteI2c::new(BASE, 18, m.profile.clone(), peer()).unwrap();
+    assert!(wrong_irq.validate_checkpoint(&saved).is_err());
+    let mut wrong_profile = model(peer());
+    wrong_profile.profile.byte_ticks = 8;
+    assert!(wrong_profile.validate_checkpoint(&saved).is_err());
+
+    // A different kind tag is refused before its payload is decoded.
+    let wrong_kind = Checkpoint::encode("not-byte-i2c", &saved).unwrap();
+    assert!(m.validate_checkpoint(&wrong_kind).is_err());
+
+    // The version and register-level state are validated, not trusted.
+    let mut bad = CheckpointState {
+        version: 2,
+        base: m.base,
+        irq: m.irq,
+        profile: m.profile.clone(),
+        factory: m.factory.clone(),
+        irq_dirty: m.irq_dirty,
+        state: m.state.clone(),
+    };
+    assert!(
+        m.validate_checkpoint(&Checkpoint::encode(m.name(), &bad).unwrap())
+            .is_err()
+    );
+    bad.version = 1;
+    bad.state.bcr |= BER;
+    assert!(
+        m.validate_checkpoint(&Checkpoint::encode(m.name(), &bad).unwrap())
+            .is_err()
+    );
+
+    // A refused restore leaves the controller exactly as it was.
+    assert!(m.restore_checkpoint(&wrong_kind).is_err());
+    assert_eq!(m.checkpoint().unwrap(), before);
+}
+#[test]
+fn exact_checkpoint_restores_the_touch_peer_mid_report() {
+    let mut m = model(Peer::Touch(touch_profile()));
+    let mut h = TestHost::default();
+    init(&mut m, &mut h);
+    touch_write(&mut m, &mut h, 0x1c00, 2);
+    let now = h.now + 50;
+    touch(&mut m).press(now, 0x123, 0x456).unwrap();
+    advance(&mut m, &mut h, now);
+    // Open a report read: point at register 0, then a repeated start.
+    byte(&mut m, &mut h, 0xaa, 0x52);
+    byte(&mut m, &mut h, 0, 0x12);
+    byte(&mut m, &mut h, 0, 0x12);
+    byte(&mut m, &mut h, 0xab, 0x72);
+    let saved = m.checkpoint().unwrap();
+    let mut restored = model(Peer::Touch(touch_profile()));
+    restored.restore_checkpoint(&saved).unwrap();
+    assert_eq!(restored.checkpoint().unwrap(), saved);
+    assert_eq!(touch(&mut restored).register(0x1c00), Some(2));
+    assert_eq!(restored.next_deadline(h.now), m.next_deadline(h.now));
+    let mut report = Vec::new();
+    for index in 0..11 {
+        write(
+            &mut restored,
+            &mut h,
+            4,
+            if index == 10 { 0x52 } else { 0x5a },
+        );
+        complete(&mut restored, &mut h);
+        report.push(read(&mut restored, &mut h, 16) as u8);
+    }
+    assert_eq!(report, [1, 2, 1, 0x23, 0x56, 0x41, 128, 0, 0, 0, 0]);
+    // The touch profile binds the checkpoint, including its interrupt line.
+    let mut other = touch_profile();
+    other.input_ready_irq = 154;
+    assert!(
+        model(Peer::Touch(other))
+            .restore_checkpoint(&saved)
+            .is_err()
+    );
+    assert!(model(peer()).restore_checkpoint(&saved).is_err());
+}
+
+#[test]
+fn level_candidate_uses_register_semantics_not_a_write_script() {
+    let profile = LevelProfile {
+        address: 0x1d,
+        sample_counts: [-1024, 512, 1024],
+    };
+    let mut t = Transport {
+        peer: Peer::Level(profile),
+        selected: false,
+        pointer: None,
+        expect_pointer: false,
+        pointer_high: None,
+        touch: None,
+        level: Some(LevelState::new()),
+    };
+    assert!(!t.address(0x38));
+    assert!(t.address(0x3a));
+    for (r, v) in [(0x31, 0), (0x11, 0x80), (0x0e, 0), (0x17, 0)] {
+        t.check_write(r).unwrap();
+        t.write(r).unwrap();
+        t.check_write(v).unwrap();
+        t.write(v).unwrap();
+        t.stop();
+        assert!(t.address(0x3a));
+    }
+    t.check_write(1).unwrap();
+    t.write(1).unwrap();
+    t.address(0x3b);
+    assert!(t.read().is_err());
+    t.stop();
+    t.address(0x3a);
+    t.check_write(0x2a).unwrap();
+    t.write(0x2a).unwrap();
+    t.check_write(1).unwrap();
+    t.write(1).unwrap();
+    t.stop();
+    t.address(0x3a);
+    t.check_write(1).unwrap();
+    t.write(1).unwrap();
+    t.address(0x3b);
+    for expected in [0xc0, 0, 0x20, 0, 0x40, 0] {
+        assert_eq!(t.read().unwrap(), expected);
+        t.consume().unwrap();
+    }
+    t.stop();
+    t.address(0x3a);
+    assert!(t.check_write(0x0d).is_err());
+    t.check_write(0x2a).unwrap();
+    t.write(0x2a).unwrap();
+    assert!(t.check_write(0x65).is_err());
+    t.check_write(0).unwrap();
+    t.write(0).unwrap();
+    t.stop();
+    t.address(0x3a);
+    t.check_write(0x2a).unwrap();
+    t.write(0x2a).unwrap();
+    t.check_write(0x65).unwrap();
+    t.write(0x65).unwrap();
+    let saved = serde_json::to_value(&t).unwrap();
+    let restored: Transport = serde_json::from_value(saved.clone()).unwrap();
+    assert_eq!(serde_json::to_value(restored).unwrap(), saved);
+}

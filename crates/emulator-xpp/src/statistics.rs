@@ -133,6 +133,12 @@ pub struct Engine {
     period: u64,
     scene: Option<[u32; 3]>,
     picture: Option<Picture>,
+    /// The board's picture is measured against this wall radiance when no
+    /// picture is declared, through the daylight conversion when there is
+    /// one ([`Engine::with_board_picture`]).
+    board: Option<([u16; 3], Option<std::sync::Arc<crate::picture::Daylight>>)>,
+    /// The board picture last measured, by its key; derived output only.
+    board_picture: std::sync::Mutex<Option<((usize, u64), std::sync::Arc<Picture>)>>,
     exposure: Option<Exposure>,
     light: Option<SceneLight>,
     buffers: Vec<Buffer>,
@@ -148,6 +154,30 @@ struct Picture {
     reference: [f64; 3],
     histogram: [u32; 256],
 }
+impl Picture {
+    /// The zone means, centre window and histogram of `scene`.
+    fn new(scene: &ZoneScene) -> Self {
+        let zones: Vec<[f64; 3]> = (0..ZONES)
+            .map(|zone| scene.zone(zone % 16, zone / 16))
+            .collect();
+        let mut centre = [0.; 3];
+        for zy in 7..9 {
+            for zx in 7..9 {
+                let zone = zones[zy * 16 + zx];
+                for c in 0..3 {
+                    centre[c] += zone[c] / 4.;
+                }
+            }
+        }
+        Self {
+            sums: scene.sums,
+            reference: [scene.reference(0), scene.reference(1), scene.reference(2)],
+            zones,
+            centre,
+            histogram: histogram(scene),
+        }
+    }
+}
 /// One declared buffer: the output word (+0x1b8..+0x1e4), the u32 words the
 /// engine writes there each frame, and the word indices that are linear light
 /// sums.
@@ -156,22 +186,27 @@ struct Buffer {
     words: Vec<u32>,
     light: Vec<u32>,
 }
-/// The integration value another device publishes (0 = not yet set) and the
-/// value at which the declared zone sums hold: the sums scale by
-/// value / reference, as a sensor's signal scales with its integration time.
+/// The integration value another device publishes ([`UNPUBLISHED`] until the
+/// firmware wrote it) and the value at which the declared zone sums hold: the
+/// sums scale by value / reference, as a sensor's signal scales with its
+/// integration time.
 pub struct Exposure {
     pub value: std::sync::Arc<std::sync::atomic::AtomicU32>,
     pub reference: u32,
 }
 impl Exposure {
-    /// The published scale (1 while the value is 0, i.e. not yet published).
+    /// The published scale (1 while the value is not yet published). A
+    /// written 0 is the shortest integration, which X-T20 2.11 reaches on a
+    /// bright scene, not an unset value.
     pub fn factor(&self) -> f64 {
         match self.value.load(std::sync::atomic::Ordering::Relaxed) {
-            0 => 1.,
+            UNPUBLISHED => 1.,
             value => f64::from(value) / f64::from(self.reference),
         }
     }
 }
+/// The integration value before the firmware wrote both of its bytes.
+pub const UNPUBLISHED: u32 = u32::MAX;
 /// A scene-light scale published by a runtime input
 /// ([`Engine::set_scene_light`]) and shared with the devices that draw the same
 /// light, in thousandths of the factor (0 is dark, [`LIGHT_UNIT`] unchanged).
@@ -300,6 +335,8 @@ impl Engine {
             period,
             scene: None,
             picture: None,
+            board: None,
+            board_picture: std::sync::Mutex::new(None),
             exposure: None,
             light: None,
             buffers: Vec::new(),
@@ -324,26 +361,63 @@ impl Engine {
         {
             return Err("Invalid X-Processor Pro zone scene".into());
         }
-        let zones: Vec<[f64; 3]> = (0..ZONES)
-            .map(|zone| scene.zone(zone % 16, zone / 16))
-            .collect();
-        let mut centre = [0.; 3];
-        for zy in 7..9 {
-            for zx in 7..9 {
-                let zone = zones[zy * 16 + zx];
-                for c in 0..3 {
-                    centre[c] += zone[c] / 4.;
-                }
-            }
-        }
-        self.picture = Some(Picture {
-            sums: scene.sums,
-            reference: [scene.reference(0), scene.reference(1), scene.reference(2)],
-            zones,
-            centre,
-            histogram: histogram(&scene),
-        });
+        self.picture = Some(Picture::new(&scene));
         Ok(self)
+    }
+    /// Without a declared picture, the zone sums follow the board's picture
+    /// when it shows one ([`crate::picture`]), measured against the wall's
+    /// `radiance` as a declared picture is, at the brightness the board
+    /// declares for it; a `daylight` conversion turns it into the camera's
+    /// light first. Requires the measured wall sums (`with_scene`).
+    pub fn with_board_picture(
+        mut self,
+        radiance: [u16; 3],
+        daylight: Option<std::sync::Arc<crate::picture::Daylight>>,
+    ) -> Result<Self, String> {
+        if self.scene.is_none() || radiance.contains(&0) {
+            return Err("Invalid X-Processor Pro statistics board picture".into());
+        }
+        self.board = Some((radiance, daylight));
+        Ok(self)
+    }
+    /// The board's picture as the buffers read it and its luminance factor:
+    /// measured on the grid the zones and histogram sample, and kept while
+    /// the picture is unchanged.
+    fn measured_board_picture(&self, cx: &Cx<'_>) -> Option<(std::sync::Arc<Picture>, f64)> {
+        use fujimod_emulator_imaging::frame::{Scene, scene_key};
+        let (radiance, daylight) = self.board.as_ref()?;
+        let sums = self.scene?;
+        let (scene, luminance) = crate::picture::board_picture(cx)?;
+        let key = scene_key(Some(&scene));
+        let live = matches!(*scene, Scene::Live(_));
+        let mut cached = self.board_picture.lock().unwrap();
+        if let Some((_, picture)) = cached.as_ref().filter(|(at, _)| !live && *at == key) {
+            return Some((picture.clone(), luminance));
+        }
+        const SIDE: u64 = 64;
+        let mut rgb = Vec::with_capacity((SIDE * SIDE * 3) as usize);
+        fujimod_emulator_imaging::frame::render_sharp_rgb_lines(
+            &scene,
+            SIDE as usize,
+            SIDE as usize,
+            |_, row| {
+                rgb.extend_from_slice(row);
+                Ok(())
+            },
+        )
+        .ok()?;
+        if let Some(daylight) = daylight {
+            daylight.convert_row(&mut rgb);
+        }
+        let picture = std::sync::Arc::new(Picture::new(&ZoneScene {
+            width: SIDE,
+            height: SIDE,
+            rgb,
+            sums,
+            radiance: *radiance,
+        }));
+        *cached = Some((key, picture.clone()));
+        Some((picture, luminance))
     }
     /// The zone sums follow a published integration value; requires the
     /// declared sums (`with_scene`).
@@ -444,9 +518,14 @@ impl Engine {
         }
     }
     fn write_buffers(&self, cx: &mut Cx<'_>) {
-        let factor = self.scene_factor();
+        let board = match self.picture {
+            Some(_) => None,
+            None => self.measured_board_picture(cx),
+        };
+        let picture = self.picture.as_ref().or(board.as_ref().map(|(p, _)| &**p));
+        let factor = self.scene_factor() * board.as_ref().map_or(1., |(_, luminance)| *luminance);
         let scaled = |value: f64| (value * factor).round().clamp(0., f64::from(u32::MAX)) as u32;
-        let values = if let Some(picture) = &self.picture {
+        let values = if let Some(picture) = picture {
             let mut values = vec![[0u32; 3]; ZONES];
             let mut planes = Vec::with_capacity(4 * ZONES * 4);
             for plane in 0..4 {
@@ -482,7 +561,7 @@ impl Engine {
                 .enumerate()
                 .flat_map(|(index, word)| {
                     let index = index as u32;
-                    let word = match &self.picture {
+                    let word = match picture {
                         Some(picture)
                             if buffer.output == WINDOW_OUTPUT && WINDOW_CENTRE.contains(&index) =>
                         {
@@ -497,7 +576,7 @@ impl Engine {
                 .collect();
             self.write_output(cx, buffer.output, &data);
         }
-        if let (Some(picture), Some(values)) = (&self.picture, &values) {
+        if let (Some(picture), Some(values)) = (picture, &values) {
             // These follow the picture, so they replace a declared buffer at
             // the same output word.
             self.write_scene_output(cx, COARSE_OUTPUT, &coarse(values));
@@ -666,6 +745,102 @@ mod tests {
         rgb
     }
 
+    #[test]
+    fn without_a_declared_picture_the_zone_sums_follow_the_boards_picture() {
+        use fujimod_emulator_imaging::frame::{HostScene, Scene};
+        let sums = [145_000, 383_000, 34_000];
+        let radiance = [1015_u16, 764, 577];
+        let wall = [srgb(1015), srgb(764), srgb(577)];
+        let word = |h: &TestHost, address: usize| {
+            u32::from_le_bytes(h.ram[address..address + 4].try_into().unwrap())
+        };
+        // The zone sums of one frame, red then green then blue, of zones 0
+        // (top left) and 255 (bottom right).
+        let frame = |engine: &mut Engine, scene: Option<&HostScene>| {
+            let mut h = TestHost::new();
+            h.scene = scene.map(HostScene::slot);
+            write(engine, &mut h, BASE + ZONE_SUMS, 0x1000);
+            write(engine, &mut h, BASE + CONTROL, START);
+            advance(engine, &mut h, 1000);
+            [0, 255].map(|zone| [0, 1, 2].map(|c| word(&h, 0x1000 + 0x400 * c + 4 * zone)))
+        };
+        let engine = || {
+            Engine::new(BASE, 106, 1000)
+                .unwrap()
+                .with_scene(sums)
+                .with_board_picture(radiance, None)
+                .unwrap()
+        };
+        // The wall's own light at the top, black at the bottom.
+        let picture = |top: [u8; 3]| Scene::Picture {
+            width: 1,
+            height: 2,
+            rgb: [top, [0; 3]].concat(),
+        };
+        let scene = HostScene::new(Some(picture(wall)));
+        let shown = frame(&mut engine(), Some(&scene));
+        for c in 0..3 {
+            let expected = f64::from(sums[c]);
+            assert!(
+                (f64::from(shown[0][c]) - expected).abs() <= expected * 0.02,
+                "{shown:?}"
+            );
+        }
+        assert_eq!(shown[1], [0; 3]);
+        // A stop brighter doubles the sums.
+        scene.set_stops(1.).unwrap();
+        let brighter = frame(&mut engine(), Some(&scene));
+        for c in 0..3 {
+            assert!(
+                brighter[0][c].abs_diff(2 * shown[0][c]) <= 2,
+                "{brighter:?}"
+            );
+        }
+        // Without a board picture, the declared uniform sums.
+        assert_eq!(frame(&mut engine(), None), [sums; 2]);
+        // A declared picture comes first.
+        let mut declared = Engine::new(BASE, 106, 1000)
+            .unwrap()
+            .with_scene(sums)
+            .with_zone_scene(ZoneScene {
+                width: 4,
+                height: 4,
+                rgb: vec![0; 48],
+                sums,
+                radiance,
+            })
+            .unwrap()
+            .with_board_picture(radiance, None)
+            .unwrap();
+        assert_eq!(frame(&mut declared, Some(&scene)), [[0; 3]; 2]);
+        // A daylight photo is measured as the camera's light: daylight white
+        // against the wall's camera-space radiance.
+        let daylight = std::sync::Arc::new(
+            crate::picture::Daylight::new(crate::picture::tests::XT20_MATRIX, 9666).unwrap(),
+        );
+        let camera = [721, 764, 168];
+        let mut converted = Engine::new(BASE, 106, 1000)
+            .unwrap()
+            .with_scene(sums)
+            .with_board_picture(camera, Some(daylight))
+            .unwrap();
+        let white = HostScene::new(Some(picture([255; 3])));
+        let measured = frame(&mut converted, Some(&white));
+        // White's camera light is 0.436:1:0.620 at 9666 of 16383.
+        for (c, light) in [0.436, 1., 0.620].into_iter().enumerate() {
+            let expected = f64::from(sums[c]) * light * 9666. / f64::from(camera[c]);
+            assert!(
+                (f64::from(measured[0][c]) - expected).abs() <= expected * 0.03,
+                "c{c}: {measured:?} vs {expected}"
+            );
+        }
+        assert!(
+            Engine::new(BASE, 106, 1000)
+                .unwrap()
+                .with_board_picture(radiance, None)
+                .is_err()
+        );
+    }
     fn zone_scene(rgb: Vec<u8>) -> ZoneScene {
         ZoneScene {
             width: 16,
@@ -999,7 +1174,7 @@ mod tests {
     #[test]
     fn a_published_integration_value_scales_the_zone_sums() {
         use std::sync::atomic::{AtomicU32, Ordering};
-        let value = std::sync::Arc::new(AtomicU32::new(0));
+        let value = std::sync::Arc::new(AtomicU32::new(UNPUBLISHED));
         let frame = |value: &std::sync::Arc<AtomicU32>| {
             let mut stats = Engine::new(BASE, 106, 1000)
                 .unwrap()
@@ -1022,6 +1197,10 @@ mod tests {
         assert_eq!(frame(&value), [1000, 2000, 300]);
         value.store(2 * 1566, Ordering::Relaxed);
         assert_eq!(frame(&value), [2000, 4000, 600]);
+        // A written 0 is the shortest integration: no light, not the
+        // declared sums (X-T20 2.11 writes it on a bright scene).
+        value.store(0, Ordering::Relaxed);
+        assert_eq!(frame(&value), [0, 0, 0]);
         assert!(
             Engine::new(BASE, 106, 1000)
                 .unwrap()
@@ -1193,7 +1372,7 @@ mod tests {
     fn declared_light_words_of_a_buffer_follow_the_scene_light() {
         use std::sync::atomic::{AtomicU32, Ordering};
         let scene = std::sync::Arc::new(AtomicU32::new(LIGHT_UNIT));
-        let integration = std::sync::Arc::new(AtomicU32::new(0));
+        let integration = std::sync::Arc::new(AtomicU32::new(UNPUBLISHED));
         let mut stats = Engine::new(BASE, 106, 1000)
             .unwrap()
             .with_scene([1000, 2000, 300])

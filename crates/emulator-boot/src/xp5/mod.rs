@@ -7,6 +7,8 @@
 mod card_image;
 mod display_output;
 pub mod firmware;
+pub(crate) mod handover;
+mod handover_cache;
 mod loader_card;
 mod manifest;
 mod open;
@@ -15,14 +17,16 @@ mod profile;
 mod rom_start;
 mod run;
 
+pub use handover_cache::HandoverCache;
 pub use run::{Run, RunHost, run_boot};
 
-use fujimod_catalog_configuration::RunStart;
+use fujimod_catalog_configuration::{RunEngine, RunStart};
 use fujimod_catalog_resolution::ResolvedConfiguration;
 use fujimod_emulator::board::bus::Mode;
 use std::{collections::BTreeMap, path::PathBuf};
 
 /// Explicit files and settings needed to construct an XP5 session.
+#[derive(Clone)]
 pub struct Startup {
     pub update: crate::FirmwareFile,
     pub manifest: Option<PathBuf>,
@@ -40,6 +44,21 @@ pub struct Startup {
     pub camera_settings: BTreeMap<String, String>,
     /// Byte offsets and files to overlay on the installed flash at startup.
     pub flash_seeds: Vec<(u64, PathBuf)>,
+    /// This session's part in an engine handover, if any.
+    pub handover: Option<Handover>,
+}
+
+/// A session's part in a start whose EL3 stages run on Unicorn and whose
+/// EL1 operating system continues on an engine that runs guest EL0/EL1 only:
+/// the Hypervisor engine, or Dynarmic A64 in fixed scheduler windows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Handover {
+    /// Runs the boot ROM and card stages on Unicorn, with the scheduler windows
+    /// and device graph of the Hypervisor board that will receive its state.
+    Source(RunEngine),
+    /// The Hypervisor board that receives it. Its A53 reset state is an EL1
+    /// placeholder; the handed-over state replaces it before anything runs.
+    Target,
 }
 
 /// The device windows a default boot of `configuration_id` builds from the catalog, as JSON.
@@ -67,18 +86,105 @@ pub(crate) fn boot_rom_use(firmware: &str, start: RunStart) -> crate::BootRomUse
     }
 }
 
+/// A power-cycling XP5 run: the rail its latch releases, the epoch of a cold
+/// board, and the flash the guest wrote, which survives every power cycle.
+pub(crate) struct Power {
+    pub rail: fujimod_emulator_devices::xp5::power_rail::PowerRail,
+    pub epoch: Option<(u64, Vec<u64>)>,
+    pub flash: std::rc::Rc<
+        std::cell::RefCell<Option<fujimod_emulator_xp5_storage::flash_storage::Medium>>,
+    >,
+}
+
 pub(crate) struct RunFacts {
     pub firmware: firmware::Firmware,
     pub state: manifest::BootState,
     pub inputs: Option<fujimod_emulator_xp5_board::session::Inputs>,
+    /// The inputs of each board a power cycle rebuilds, when the run cycles.
+    pub latest_inputs: Option<fujimod_emulator_xp5_board::power_cycle::LatestInputs>,
     pub outputs: crate::output::Outputs,
     /// The loader start's card images, written back at the end of a run.
     pub card_write_back: Vec<loader_card::WriteBack>,
 }
 
+/// Whether the board declares what a power cycle needs: a GPIO power latch and
+/// a power controller wake alarm.
+fn declares_power_cycle(configuration: &ResolvedConfiguration) -> bool {
+    use fujimod_catalog::assembly::PeripheralPart;
+    use fujimod_catalog::reference::PartModel;
+    configuration.reference.parts.iter().any(|part| {
+        matches!(
+            &part.model,
+            PartModel::Peripheral {
+                interface: PeripheralPart::PowerController {
+                    wake_alarm: Some(_),
+                    ..
+                }
+            }
+        )
+    })
+}
+
 pub(super) fn open_startup(
     configuration: &ResolvedConfiguration,
     startup: Startup,
+) -> Result<crate::Camera, String> {
+    if startup.handover.is_some() || !declares_power_cycle(configuration) {
+        return open_epoch(configuration, startup, None);
+    }
+    let ticks_per_second = match configuration.inputs.as_ref() {
+        Some(fujimod_catalog_configuration::RunInputs::Xp5(inputs)) => inputs.ticks_per_second,
+        _ => return Err("XP5 run configuration has no XP5 inputs".into()),
+    };
+    if ticks_per_second != 1_000_000_000 {
+        return Err("the power controller wake alarm counts nanoseconds".into());
+    }
+    let rail = fujimod_emulator_devices::xp5::power_rail::PowerRail::new();
+    let flash = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let mut camera = open_epoch(
+        configuration,
+        startup.clone(),
+        Some(&Power {
+            rail: rail.clone(),
+            epoch: None,
+            flash: flash.clone(),
+        }),
+    )?;
+    let media = fujimod_emulator_session::durable::Spec {
+        cards: camera.session.contacts.keys().cloned().collect(),
+        nands: Vec::new(),
+    };
+    let configuration = configuration.clone();
+    let latest = fujimod_emulator_xp5_board::power_cycle::install(
+        &mut camera.session,
+        &rail,
+        media,
+        Box::new(move |rail, epoch| {
+            let mut cold = open_epoch(
+                &configuration,
+                startup.clone(),
+                Some(&Power {
+                    rail,
+                    epoch,
+                    flash: flash.clone(),
+                }),
+            )?;
+            let inputs = cold.take_xp5_inputs()?;
+            Ok((cold.session, inputs))
+        }),
+    )?;
+    camera
+        .xp5
+        .as_mut()
+        .ok_or("XP5 camera has no run facts")?
+        .latest_inputs = Some(latest);
+    Ok(camera)
+}
+
+fn open_epoch(
+    configuration: &ResolvedConfiguration,
+    startup: Startup,
+    power: Option<&Power>,
 ) -> Result<crate::Camera, String> {
     let Startup {
         update,
@@ -92,6 +198,7 @@ pub(super) fn open_startup(
         quantum: quantum_override,
         camera_settings,
         flash_seeds,
+        handover,
     } = startup;
     if let Some(slot) = cards.keys().find(|slot| !matches!(slot, 1 | 2)) {
         return Err(format!("XP5 bodies have SD card slots 1 and 2, not {slot}"));
@@ -144,26 +251,44 @@ pub(super) fn open_startup(
         if second_card.is_some() {
             return Err("a card in SD slot 2 needs the loader start".into());
         }
-        if !first_card.present || first_card.write_protected {
-            return Err(
-                "a ROM, SD card or setup start always has a writable card in slot 1".into(),
-            );
+        if first_card.write_protected || (start != RunStart::Setup && !first_card.present) {
+            return Err("a ROM or SD card start always has a writable card in slot 1".into());
         }
         let mut setup_handoff = false;
         let start = match (rom_path, start) {
             (None, RunStart::Setup) => {
                 setup_handoff = true;
-                loader.extend(loader_card::LoaderCard::load(
-                    loader_card::SLOT,
-                    first_card.image.as_deref(),
-                    &first_card.files,
-                )?);
-                for card in &loader {
-                    card.apply(&mut state)?;
+                if first_card.present {
+                    loader.extend(loader_card::LoaderCard::load(
+                        loader_card::SLOT,
+                        first_card.image.as_deref(),
+                        &first_card.files,
+                    )?);
+                    for card in &loader {
+                        card.apply(&mut state)?;
+                    }
                 }
                 let handoff = rom_start::SetupHandoff::for_firmware(&firmware_id)
                     .ok_or("this firmware declares no setup-stage start")??;
                 rom_start::RomStart::from_setup_handoff(handoff)?
+            }
+            (Some(rom), RunStart::Setup) => {
+                setup_handoff = true;
+                let has_slot1_card = cards.get(&1).is_some_and(|card| card.present);
+                if has_slot1_card {
+                    loader.extend(loader_card::LoaderCard::insert(
+                        loader_card::SLOT,
+                        &first_card,
+                    )?);
+                    for card in &loader {
+                        card.apply(&mut state)?;
+                    }
+                }
+                let mut rom_start =
+                    rom_start::RomStart::load(rom, false, Vec::new(), has_slot1_card)?
+                        .with_setup_windows_of(&firmware_id)?;
+                rom_start.use_loader_card = true;
+                rom_start
             }
             (Some(rom), _) => rom_start::RomStart::load(rom, true, card_files, true)?
                 .with_setup_windows_of(&firmware_id)?,
@@ -228,6 +353,8 @@ pub(super) fn open_startup(
         &loader,
         profile.as_ref(),
         &flash_seeds,
+        handover,
+        power,
     )?;
     let card_write_back = loader
         .into_iter()
@@ -250,8 +377,25 @@ pub(super) fn open_startup(
             firmware,
             state,
             inputs: Some(inputs),
+            latest_inputs: None,
             outputs,
             card_write_back,
         }),
     })
+}
+
+#[cfg(test)]
+mod power_cycle_tests {
+    use super::declares_power_cycle;
+    use fujimod_catalog_resolution::ResolvedConfiguration;
+
+    #[test]
+    fn only_a_body_that_declares_a_wake_alarm_power_cycles() {
+        assert!(declares_power_cycle(
+            &ResolvedConfiguration::bundled("xs20-330").unwrap()
+        ));
+        assert!(!declares_power_cycle(
+            &ResolvedConfiguration::bundled("xt5-431").unwrap()
+        ));
+    }
 }

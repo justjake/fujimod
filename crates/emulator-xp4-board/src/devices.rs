@@ -20,6 +20,20 @@ impl SpiLink {
     }
 }
 impl serial_link::SerialPeer for SpiLink {
+    fn timed(&self) -> Result<bool, String> {
+        Ok(self.spi()?.dma_timed())
+    }
+    fn verify(&self, progress: serial_link::TransferProgress) -> Result<(), String> {
+        self.spi()?.dma_verify(
+            progress.start,
+            progress.end,
+            fujimod_emulator_xp4_io::spi::DmaProgress {
+                width: progress.width,
+                words: progress.words,
+                completed: progress.completed,
+            },
+        )
+    }
     fn requests(&self) -> Result<u32, String> {
         Ok(self.spi()?.dma_requests())
     }
@@ -285,6 +299,8 @@ impl<T: Device> Device for Connected<T> {
 }
 
 pub struct Devices {
+    // The host and Session must observe the same physical contact handle.
+    card_contacts: BTreeMap<usize, fujimod_emulator_devices::parts::card_contacts::Contacts>,
     models: Vec<Option<Box<dyn Device>>>,
     windows: Vec<(u64, u64, usize)>,
     pins: Option<fujimod_emulator_ip::socionext::gpio::SharedPins>,
@@ -454,6 +470,7 @@ impl Devices {
         rtc: Option<fujimod_emulator_xp4_io::rtc::StagedConfig>,
         retained_registers: Vec<u8>,
         alarm: Option<fujimod_emulator_xp4_io::checksum_power_serial::AlarmConfig>,
+        rules: Option<fujimod_emulator_xp4_io::checksum_power_serial::PeerRules>,
     ) -> Result<(), String> {
         let pins = self
             .pins
@@ -472,6 +489,10 @@ impl Devices {
             retained_registers,
             alarm,
         )?;
+        let part = match rules {
+            Some(rules) => part.with_rules(rules)?,
+            None => part,
+        };
         self.pin_peers.push(self.models.len());
         self.spi_input(base, Box::new(part))
     }
@@ -571,7 +592,12 @@ impl Devices {
         Ok(())
     }
 
-    pub fn dmp(&mut self, base: u64, irq: u32) -> Result<(), String> {
+    pub fn dmp(
+        &mut self,
+        base: u64,
+        irq: u32,
+        readback: fujimod_emulator_ip_dmp::smaph::PixmapReadback,
+    ) -> Result<(), String> {
         if irq >= 512
             || self
                 .windows
@@ -580,13 +606,7 @@ impl Devices {
         {
             return Err("Invalid or overlapping XP4 DMP wiring".into());
         }
-        // The X-T3 LCD pixmap holds the renderer's RGBA8 words unchanged
-        // (memory bytes A,B,G,R): see PixmapReadback::PreservesWords.
-        let model = fujimod_emulator_ip_dmp::smaph::Renderer::new(
-            base,
-            irq,
-            fujimod_emulator_ip_dmp::smaph::PixmapReadback::PreservesWords,
-        )?;
+        let model = fujimod_emulator_ip_dmp::smaph::Renderer::new(base, irq, readback)?;
         let id = self.models.len();
         self.models.push(Some(Box::new(model)));
         self.windows.push((base, base + 0x3000, id));
@@ -674,7 +694,7 @@ impl Devices {
         let model = fujimod_emulator_xp4_io::sd::Controller::new(
             host.options,
             card,
-            contacts,
+            contacts.clone(),
             host.irq
                 .map(fujimod_emulator_devices::bus::InterruptLine::Shared),
         )?;
@@ -683,6 +703,7 @@ impl Devices {
         self.windows.push((base, base + 0x1000, id));
         // The pending command's due tick and the host's own settling clocks.
         self.deadline_inputs.insert(id, Vec::new());
+        self.card_contacts.insert(id, contacts);
         Ok(())
     }
     pub fn sd_clocks(&mut self, words: &[(u64, u64)]) -> Result<(), String> {
@@ -1344,6 +1365,12 @@ impl Devices {
         self.sensor = Some(shared_sensor);
         Ok(())
     }
+    /// Move the controllers' shared contact handles into the Session.
+    pub(crate) fn take_card_contacts(
+        &mut self,
+    ) -> BTreeMap<usize, fujimod_emulator_devices::parts::card_contacts::Contacts> {
+        std::mem::take(&mut self.card_contacts)
+    }
     /// The device models as nodes of the shared board's device graph, in
     /// model order, each with its windows. A word another model owns inside
     /// a block's range (`carved`) is cut out of that block's mappings.
@@ -1452,6 +1479,7 @@ impl Devices {
     }
     pub fn empty() -> Self {
         Self {
+            card_contacts: BTreeMap::new(),
             models: vec![],
             windows: vec![],
             pins: None,
@@ -1534,6 +1562,7 @@ impl Devices {
     pub fn xp4_lens_link(
         &mut self,
         config: fujimod_emulator_xp4_io::lens_link::Config,
+        discovery: bool,
     ) -> Result<fujimod_emulator_xp4_io::lens_link::LensLink, String> {
         let pins = self
             .pins
@@ -1541,6 +1570,7 @@ impl Devices {
             .ok_or("The XP4 lens link requires GPIO wiring")?;
         let base = config.base;
         let lens = fujimod_emulator_xp4_io::lens_link::LensLink::new(pins, config)?;
+        lens.set_discovery(discovery)?;
         self.pin_peers.push(self.models.len());
         self.spi_input(base, Box::new(lens.clone()))?;
         Ok(lens)
@@ -1622,6 +1652,7 @@ impl Devices {
         erased_ranges: Vec<storage::ErasedRange>,
         audio: Option<storage::AudioPacing>,
         linked: Vec<usize>,
+        panel: Option<fujimod_emulator_xp4_storage::dotlcd::Config>,
     ) -> Result<Self, String> {
         let routes: [u32; 16] = routes
             .try_into()
@@ -1666,7 +1697,18 @@ impl Devices {
             .with_audio(audio)?
             .with_linked(linked)?
             .with_serial_links(serial_links.clone());
+        let panel = panel
+            .map(fujimod_emulator_xp4_storage::dotlcd::DotLcd::new)
+            .transpose()?;
+        if let Some(model) = &panel {
+            dma = dma.with_panel(model.shared.clone());
+        }
         if let Some(input) = receiver_input {
+            if panel.is_some()
+                && u64::from(input.address) == fujimod_emulator_xp4_storage::dotlcd::FIFO
+            {
+                return Err("Overlapping XP4 dot-LCD DMA receiver".into());
+            }
             if input.address < 0xff000000 {
                 return Err("Discovery transmit receiver requires a peripheral destination".into());
             }
@@ -1686,6 +1728,7 @@ impl Devices {
         let pad = controller.pad_register();
         let controller = Arc::new(Mutex::new(controller));
         let mut devices = Self {
+            card_contacts: BTreeMap::new(),
             models: vec![Some(Box::new(Connected(controller))), Some(Box::new(dma))],
             pins: None,
             dials: BTreeMap::new(),
@@ -1714,6 +1757,24 @@ impl Devices {
             undeclared_pin_peers: false,
             sensor: None,
         };
+        if let Some(panel) = panel {
+            if [(0xfff30000, 0xfff300a4), (0xfff310a0, 0xfff310a4)]
+                .iter()
+                .any(|&(start, end)| {
+                    devices
+                        .windows
+                        .iter()
+                        .any(|&(lo, hi, _)| start < hi && lo < end)
+                })
+            {
+                return Err("Overlapping XP4 dot-LCD wiring".into());
+            }
+            let id = devices.models.len();
+            devices.models.push(Some(Box::new(panel)));
+            devices
+                .windows
+                .extend([(0xfff30000, 0xfff300a4, id), (0xfff310a0, 0xfff310a4, id)]);
+        }
         if let Some(pad) = pad {
             if devices
                 .windows
@@ -1778,6 +1839,19 @@ impl Devices {
             aperture.clone(),
             nor,
         )?;
+        let (channel2, channel2_port) = match storage
+            .xpro2_channel2
+            .as_ref()
+            .map(fujimod_emulator_xpp::capture::Channel2::new)
+            .transpose()?
+        {
+            Some((channel2, port)) => (Some(channel2), Some(port)),
+            None => (None, None),
+        };
+        let mut windows = windows;
+        if let Some(port) = channel2_port {
+            windows.push(port);
+        }
         let dma = fujimod_emulator_ip_arm::pl330::Pl330::new(
             storage.dma,
             storage.dma_irq_routes,
@@ -1789,7 +1863,7 @@ impl Devices {
                 bytes_per_tick: storage.dma_bytes_per_tick,
             },
         )?;
-        let ranges = [
+        let mut ranges = vec![
             (
                 storage.flash_controller,
                 storage.flash_controller + flash::REGISTERS,
@@ -1797,6 +1871,12 @@ impl Devices {
             (aperture.base(), aperture.base() + aperture.size()),
             (storage.dma, storage.dma + 0x1000),
         ];
+        if let Some(declared) = storage.xpro2_channel2.as_ref() {
+            ranges.push((
+                declared.base,
+                declared.base + fujimod_emulator_xpp::capture::Channel2::WINDOW,
+            ));
+        }
         if ranges
             .iter()
             .any(|&(a, b)| self.windows.iter().any(|&(lo, hi, _)| a < hi && lo < b))
@@ -1809,6 +1889,11 @@ impl Devices {
         self.windows.push((ranges[0].0, ranges[0].1, id));
         self.windows.push((ranges[1].0, ranges[1].1, id));
         self.windows.push((ranges[2].0, ranges[2].1, id + 1));
+        if let Some(channel2) = channel2 {
+            let channel2_id = self.models.len();
+            self.models.push(Some(Box::new(channel2)));
+            self.windows.push((ranges[3].0, ranges[3].1, channel2_id));
+        }
         Ok(())
     }
     /// One X-Processor Pro serial port with its declared peer.

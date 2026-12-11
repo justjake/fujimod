@@ -6,6 +6,7 @@ use fujimod_emulator_cpu::{Access, Cpu, Hook, HookRange, Model, Register, arm64}
 use serde::{Deserialize, Serialize};
 use std::{
     cell::{Cell, RefCell},
+    collections::{HashMap, HashSet},
     ffi::c_void,
     rc::{Rc, Weak},
 };
@@ -21,6 +22,17 @@ pub struct Stub {
     pub dynamic: bool,
     #[serde(default)]
     pub reads: Vec<(u8, ReadSize)>,
+    /// Where the substituted return value lands: X0, or D0 for a
+    /// floating-point return (the low 64 bits of V0, upper bits zeroed).
+    #[serde(default)]
+    pub return_register: ReturnRegister,
+}
+#[derive(Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq, Debug)]
+#[serde(rename_all = "lowercase")]
+pub enum ReturnRegister {
+    #[default]
+    X0,
+    D0,
 }
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(untagged)]
@@ -127,6 +139,10 @@ pub struct CheckedOptions {
     pub stubs: Vec<Stub>,
     /// Explicit initial values for x0..x30; omitted registers use zero.
     pub registers: Vec<(u8, u64)>,
+    /// Explicit initial low 64 bits of V0..V31 (the D views, for
+    /// floating-point arguments); the upper bits and omitted registers are zero.
+    #[serde(default)]
+    pub vector_registers: Vec<(u8, u64)>,
     /// Explicit expected exits for a partial-frame fragment, overriding only
     /// named callee-save expectations. Ordinary calls preserve all of them.
     #[serde(default)]
@@ -143,6 +159,9 @@ pub struct Store {
 pub struct StubHit {
     pub address: u64,
     pub arguments: Vec<u64>,
+    /// Low 64 bits of V0..V7 at the call: the D views that carry
+    /// floating-point arguments.
+    pub vector_arguments: Vec<u64>,
     pub returns: u64,
     pub writes: Vec<WriteReceipt>,
     pub reads: Vec<WriteReceipt>,
@@ -221,6 +240,16 @@ struct Guard {
     cpu: Weak<dyn Cpu>,
     pause: Rc<Cell<bool>>,
     options: CheckedOptions,
+    /// O(1) indexes over `options.stop_addresses`, `options.observe_addresses`,
+    /// and `options.stubs` for the per-instruction hook hot path.
+    stop_set: HashSet<u64>,
+    observe_set: HashSet<u64>,
+    stub_index: HashMap<u64, usize>,
+    /// Cached `SCTLR_EL1.M` bit. Initialized from the entry translation state
+    /// and updated whenever an admitted `MSR SCTLR_EL1` runs, so flat calls
+    /// avoid reading four system registers plus `PSTATE` on every instruction
+    /// and memory transfer.
+    mmu_enabled: Cell<bool>,
     /// Identity-mapped MMIO windows served by the board's interrupt
     /// controller. Transfers into these windows are admitted even though
     /// they are not declared RAM; the board serves them on the MMIO path.
@@ -363,7 +392,7 @@ fn tlbi_selects_a_valid_operand(op1: u32, crm: u32, op2: u32) -> bool {
     mask & (1 << op2) != 0
 }
 
-/// Barriers, event hints and `NOP` that need no model in this harness.
+/// Barriers, event hints, `XPACLRI` and `NOP` that need no model in this harness.
 ///
 /// A barrier only orders accesses against other observers. This harness runs
 /// one core, keeps no caches and no store buffer, and retires each store before
@@ -371,12 +400,13 @@ fn tlbi_selects_a_valid_operand(op1: u32, crm: u32, op2: u32) -> bool {
 /// `DSB` and `DMB` accept the defined shareability/load/store options. `SSBB`
 /// and `PSSBB` occupy `DSB` options 0 and 4; `ISB` accepts only option `0xf`.
 /// The supplied images use `dsb sy`, `dsb ish`, `dsb ishst`, `dmb sy` and
-/// `dmb ish`. `SEV`
-/// signals an event to other cores, and no second core here can be waiting.
-/// `NOP` names no state. Hints that would suspend the core (`WFI`, `WFE`) and
-/// hint-space words with no such justification stay refused.
+/// `dmb ish`. `SEV` signals an event to other cores, and no second core here
+/// can be waiting. `XPACLRI` (`HINT #7`, `0xd503_20ff`) executes as `NOP` on
+/// ARMv8.0-A cores without `FEAT_PAuth`. `NOP` names no state. Hints that would
+/// suspend the core (`WFI`, `WFE`) and hint-space words with no such
+/// justification stay refused.
 fn is_barrier_or_hint(word: u32) -> bool {
-    if word == 0xd503_201f || word == 0xd503_209f {
+    if word == 0xd503_201f || word == 0xd503_209f || word == 0xd503_20ff {
         return true;
     }
     // Mask only the option field: the low byte distinguishes DSB, DMB and ISB.
@@ -389,6 +419,26 @@ fn is_barrier_or_hint(word: u32) -> bool {
         return standard;
     }
     word == 0xd503_3fdf
+}
+
+/// True for an ARMv8-A memory-prefetch hint (`PRFM` immediate, literal, or
+/// register offset, and `PRFUM` unscaled immediate).
+///
+/// Architecturally, prefetch instructions are pure memory-system hints: they
+/// perform no observable load or store and never generate synchronous memory
+/// faults, even for unmapped or unaligned addresses. Without modeled caches
+/// they retire as no-ops. Unallocated `option` values in `PRFM` (register) and
+/// unallocated writeback/unprivileged forms stay refused.
+fn is_prefetch_hint(word: u32) -> bool {
+    // PRFM (unsigned immediate): 11 111 0 01 10 imm12 Rn Rt.
+    word & 0xffc0_0000 == 0xf980_0000
+        // PRFM (literal): 11 011 0 00 imm19 Rt.
+        || word & 0xff00_0000 == 0xd800_0000
+        // PRFUM (unscaled immediate): 11 111 0 00 10 0 imm9 00 Rn Rt.
+        || word & 0xffe0_0c00 == 0xf880_0000
+        // PRFM (register): 11 111 0 00 10 1 Rm option S 10 Rn Rt;
+        // only option in {010 (UXTW), 011 (LSL), 110 (SXTW), 111 (SXTX)} is allocated.
+        || (word & 0xffe0_0c00 == 0xf8a0_0800 && matches!((word >> 13) & 7, 2 | 3 | 6 | 7))
 }
 
 /// True for an architectural cache or TLB maintenance operation.
@@ -567,7 +617,7 @@ impl Guard {
     fn instruction(&self, pc: u64, size: u32) -> Result<(), String> {
         let cpu = self.cpu.upgrade().ok_or("Routine CPU disappeared")?;
         self.finish_system_read(&*cpu)?;
-        if self.options.stop_addresses.contains(&pc) {
+        if self.stop_set.contains(&pc) {
             self.observed.borrow_mut().stopped_at = Some(pc);
             return self.pause(&*cpu);
         }
@@ -587,7 +637,7 @@ impl Guard {
                 "Instruction fetch outside declared code range at {pc:#x}"
             ));
         }
-        if self.options.observe_addresses.contains(&pc) {
+        if self.observe_set.contains(&pc) {
             if self.observed.borrow().observations.len() >= self.options.observer_limit {
                 return Err("Observer limit reached before instruction".into());
             }
@@ -597,7 +647,7 @@ impl Guard {
                 .observations
                 .push(RegisterObservation { pc, registers });
         }
-        if let Some(index) = self.options.stubs.iter().position(|s| s.address == pc) {
+        if let Some(&index) = self.stub_index.get(&pc) {
             self.observed.borrow_mut().stub = Some(index);
             return self.pause(&*cpu);
         }
@@ -799,6 +849,11 @@ impl Guard {
             return self.pause(&*cpu);
         }
         if word & 0x0a00_0000 == 0x0800_0000 {
+            // Memory-prefetch hints perform no architectural load or store and
+            // never fault; without modeled caches they retire as no-ops.
+            if is_prefetch_hint(word) {
+                return Ok(());
+            }
             // Exclusives are emulated by this guard with a single-threaded
             // monitor; the CPU never executes them. Pair forms and exclusive
             // access to device windows stay refused.
@@ -884,7 +939,10 @@ impl Guard {
         let scalar_fcmpe_zero = word & 0xffbf_fc1f == 0x1e20_2018; // FCMPE S/D,#0.0; width and Rn vary.
         let scalar_fcvtzs_x_from_s = word & 0xffff_fc00 == 0x9e38_0000; // FCVTZS X,S.
         let scalar_fcvtzs_w_from_s = word & 0xffff_fc00 == 0x1e38_0000; // FCVTZS W,S.
-        let scalar_ucvtf = matches!(word & 0xffff_fc00, 0x1e23_0000 | 0x9e23_0000 | 0x7e21_d800); // UCVTF S,W; S,X; S,S; other conversion widths refuse.
+        let scalar_ucvtf = matches!(
+            word & 0xffff_fc00,
+            0x1e23_0000 | 0x9e23_0000 | 0x7e21_d800 | 0x7e61_d800
+        ); // UCVTF S,W; S,X; S,S; D,D; other conversion widths refuse.
         let scalar_scvtf = matches!(word & 0xffff_fc00, 0x1e22_0000 | 0x9e22_0000 | 0x5e21_d800); // SCVTF S,W, S,X and S,S; other conversion widths refuse.
         let scalar_ucvtf_d_from_w = word & 0xffff_fc00 == 0x1e63_0000; // UCVTF D,W.
         let scalar_scvtf_d_from_w = word & 0xffff_fc00 == 0x1e62_0000; // SCVTF D,W.
@@ -895,8 +953,28 @@ impl Guard {
         let scalar_fadd = word & 0xffa0_fc00 == 0x1e20_2800; // FADD S/D; only bit 22 varies by width.
         let scalar_fdiv = word & 0xffa0_fc00 == 0x1e20_1800; // FDIV S/D; only bit 22 varies by width.
         let scalar_fsub = word & 0xffa0_fc00 == 0x1e20_3800; // FSUB S/D; only bit 22 varies by width.
-        let scalar_fcvt_s_from_h = word & 0xffff_fc00 == 0x1ee2_4000; // FCVT S,H; other precision conversions refuse.
-        let scalar_fnmul_d = word & 0xffe0_fc00 == 0x1e60_8800; // FNMUL D,D,D.
+        let scalar_fcvt_s_from_h = word & 0xffff_fc00 == 0x1ee2_4000; // FCVT S,H.
+        let scalar_fcvt_single_double = matches!(word & 0xffff_fc00, 0x1e22_c000 | 0x1e62_4000); // FCVT D,S and S,D; other precision conversions refuse.
+        let scalar_fused_multiply = word & 0xff80_0000 == 0x1f00_0000; // FMADD, FMSUB, FNMADD, FNMSUB S/D; half and reserved widths refuse.
+        let scalar_fneg = word & 0xffbf_fc00 == 0x1e21_4000; // FNEG S/D; only bit 22 varies by width.
+        let shl_32_bit_lanes = word & 0xbfe0_fc00 == 0x0f20_5400; // SHL Vd.2S/4S,#imm; other lane sizes and shifts refuse.
+        let scalar_fnmul = word & 0xffa0_fc00 == 0x1e20_8800; // FNMUL S/D; only bit 22 varies by width.
+        let scalar_fabs = word & 0xffbf_fc00 == 0x1e20_c000; // FABS S/D; only bit 22 varies by width.
+        let scalar_frint = matches!(
+            word & 0xffbf_fc00,
+            0x1e24_4000
+                | 0x1e24_c000
+                | 0x1e25_4000
+                | 0x1e25_c000
+                | 0x1e26_4000
+                | 0x1e27_4000
+                | 0x1e27_c000
+        ); // FRINTN, FRINTP, FRINTM, FRINTZ, FRINTA, FRINTX, FRINTI S/D.
+        let scalar_fixed_point_w = matches!(
+            word & 0xffbf_8000,
+            0x1e02_8000 | 0x1e03_8000 | 0x1e18_8000 | 0x1e19_8000
+        ); // SCVTF/UCVTF S/D,W,#fbits and FCVTZS/FCVTZU W,S/D,#fbits; X forms refuse.
+        let movi_32_bit_lanes_lsl_24 = word & 0xbff8_fc00 == 0x0f00_6400; // MOVI Vd.2S/4S,#imm8,LSL #24; other immediates refuse.
         let scalar_fcvtzu_w_from_d = word & 0xffff_fc00 == 0x1e79_0000; // FCVTZU W,D.
         let scalar_movi_d = word & 0xfff8_fc00 == 0x2f00_e400; // MOVI Dd,#imm64; vector forms refuse.
         let movi_2s_zero = word & 0xffff_ffe0 == 0x0f00_0400; // MOVI Vd.2S,#0; only Rd varies.
@@ -927,7 +1005,15 @@ impl Guard {
             || scalar_fdiv
             || scalar_fsub
             || scalar_fcvt_s_from_h
-            || scalar_fnmul_d
+            || scalar_fcvt_single_double
+            || scalar_fused_multiply
+            || scalar_fneg
+            || shl_32_bit_lanes
+            || scalar_fnmul
+            || scalar_fabs
+            || scalar_frint
+            || scalar_fixed_point_w
+            || movi_32_bit_lanes_lsl_24
             || scalar_fcvtzu_w_from_d
             || scalar_movi_d
             || movi_2s_zero
@@ -941,6 +1027,9 @@ impl Guard {
     /// A backend ignores table-register writes issued while it is stepping, so
     /// the outer loop applies them between runs and before the next fetch.
     fn defer_backend_write(&self, encoding: u16, name: &str, value: u64) {
+        if name == "SCTLR_EL1" {
+            self.mmu_enabled.set(value & 1 != 0);
+        }
         if matches!(
             name,
             "TTBR0_EL1" | "TTBR1_EL1" | "TCR_EL1" | "MAIR_EL1" | "SCTLR_EL1"
@@ -972,6 +1061,9 @@ impl Guard {
     /// Resolve a guest address to the physical address this guard validates and
     /// accesses. With translation off the address is unchanged.
     fn physical(&self, cpu: &dyn Cpu, address: u64, access: Access) -> Result<u64, String> {
+        if !self.mmu_enabled.get() {
+            return Ok(address);
+        }
         let state = self.translation_state(cpu)?;
         if state.sctlr & 1 == 0 {
             return Ok(address);
@@ -1042,8 +1134,25 @@ unsafe fn store(_: Access, address: u64, size: i32, value: i64, data: *mut c_voi
         });
     }
 }
+/// General registers and the D views (low 64 bits) of V0..V31.
 fn registers(board: &Board) -> Result<std::collections::BTreeMap<String, u64>, String> {
-    cpu_registers(board.cpu(0)?)
+    let cpu = board.cpu(0)?;
+    let mut registers = cpu_registers(cpu)?;
+    for index in 0..32 {
+        registers.insert(format!("d{index}"), vector_low(cpu, index)?);
+    }
+    Ok(registers)
+}
+fn vector_low(cpu: &dyn Cpu, index: u8) -> Result<u64, String> {
+    let mut vector = [0; 16];
+    cpu.read_register(Register::V(index), &mut vector)?;
+    Ok(u64::from_le_bytes(vector[..8].try_into().unwrap()))
+}
+fn write_vector_low(cpu: &dyn Cpu, index: u8, value: u64) -> Result<(), String> {
+    let mut vector = [0; 16];
+    vector[..8].copy_from_slice(&value.to_le_bytes());
+    cpu.write_register(Register::V(index), &vector)?;
+    Ok(())
 }
 fn cpu_registers(cpu: &dyn Cpu) -> Result<std::collections::BTreeMap<String, u64>, String> {
     (0..31)
@@ -1158,6 +1267,7 @@ pub fn checked_call_with(
             .iter()
             .any(|s| s.address & 3 != 0 || !contains(&options.executable, s.address, 4))
         || options.registers.iter().any(|&(r, _)| r > 30)
+        || options.vector_registers.iter().any(|&(r, _)| r > 31)
     {
         return Err(
             "Invalid checked AArch64 stack (16-byte alignment), sentinel or guard ranges".into(),
@@ -1245,6 +1355,9 @@ pub fn checked_call_with(
     for &(r, value) in &options.registers {
         board.write_register(0, Register::X(r), value)?
     }
+    for &(r, value) in &options.vector_registers {
+        write_vector_low(board.cpu(0)?, r, value)?
+    }
     let initial = registers(board)?;
     let start = board.instruction_counts()[0];
     let tick = board.now();
@@ -1272,10 +1385,25 @@ pub fn checked_call_with(
             *value,
         )?;
     }
+    let stop_set = options.stop_addresses.iter().copied().collect();
+    let observe_set = options.observe_addresses.iter().copied().collect();
+    let mut stub_index = HashMap::with_capacity(options.stubs.len());
+    for (index, stub) in options.stubs.iter().enumerate() {
+        stub_index.entry(stub.address).or_insert(index);
+    }
+    let mmu_enabled = Cell::new(
+        system_state
+            .get(&0xc080)
+            .is_some_and(|value| value & 1 != 0),
+    );
     let mut guard = Box::new(Guard {
         cpu: Rc::downgrade(&board.cpus[0]),
         pause: board.host_pause.clone(),
         options,
+        stop_set,
+        observe_set,
+        stub_index,
+        mmu_enabled,
         system_state: RefCell::new(system_state),
         interrupt_windows: board.interrupt_windows(),
         observed: RefCell::new(Observed::default()),
@@ -1332,10 +1460,14 @@ pub fn checked_call_with(
                 let arguments = (0..8)
                     .map(|r| board.read_register(0, Register::X(r)))
                     .collect::<Result<_, _>>()?;
+                let vector_arguments = (0..8)
+                    .map(|r| vector_low(board.cpu(0)?, r))
+                    .collect::<Result<_, String>>()?;
                 let mut hit = StubHit {
                     address: stub.address,
                     returns: stub.returns,
                     arguments,
+                    vector_arguments,
                     writes: vec![],
                     reads: vec![],
                 };
@@ -1402,7 +1534,10 @@ pub fn checked_call_with(
                     }
                     hit.returns = returns;
                 }
-                board.write_register(0, Register::X(0), hit.returns)?;
+                match stub.return_register {
+                    ReturnRegister::X0 => board.write_register(0, Register::X(0), hit.returns)?,
+                    ReturnRegister::D0 => write_vector_low(board.cpu(0)?, 0, hit.returns)?,
+                }
                 guard.observed.borrow_mut().hits.push(hit);
                 board.write_register(0, Register::Pc, board.read_register(0, Register::X(30))?)?;
             }
@@ -1815,6 +1950,94 @@ mod tests {
         );
     }
     #[test]
+    fn fused_multiply_negate_and_single_double_conversion_are_admitted() {
+        let mut b = board(&[
+            0x1f41_0800, // FMADD D0,D0,D1,D2.
+            0x1e61_4000, // FNEG D0,D0.
+            0x1e62_4000, // FCVT S0,D0.
+            0xd65f_03c0,
+        ]);
+        let mut o = options();
+        o.vector_registers = vec![
+            (0, 2.0f64.to_bits()),
+            (1, 3.0f64.to_bits()),
+            (2, 1.0f64.to_bits()),
+        ];
+        let r = checked_call(&mut b, o).unwrap();
+        assert!(r.returned, "{:?}", r.failure);
+        assert_eq!(r.instructions, 4);
+        assert_eq!(r.registers["d0"], u64::from((-7.0f32).to_bits()));
+        assert_eq!(r.initial_registers["d1"], 3.0f64.to_bits());
+
+        let mut b = board(&[0x1e22_c003, 0xd65f_03c0]); // FCVT D3,S0.
+        let mut o = options();
+        o.vector_registers = vec![(0, u64::from(1.5f32.to_bits()))];
+        let r = checked_call(&mut b, o).unwrap();
+        assert!(r.returned, "{:?}", r.failure);
+        assert_eq!(r.registers["d3"], 1.5f64.to_bits());
+
+        let mut b = board(&[0x1ee2_c000, 0xd65f_03c0]); // FCVT D0,H0.
+        let r = checked_call(&mut b, options()).unwrap();
+        assert_eq!(r.instructions, 0);
+        assert!(
+            r.failure
+                .unwrap()
+                .contains("Unsupported instruction 0x1ee2c000")
+        );
+
+        let mut b = board(&[0xd65f_03c0]);
+        let mut o = options();
+        o.vector_registers = vec![(32, 0)];
+        assert!(checked_call(&mut b, o).is_err());
+    }
+    #[test]
+    fn rounding_absolute_fixed_point_and_constant_forms_compute() {
+        let mut b = board(&[
+            0x1e25_4001, // FRINTM S1,S0.
+            0x1e24_c002, // FRINTP S2,S0.
+            0x1e20_c003, // FABS S3,S0.
+            0x1e22_8804, // FNMUL S4,S0,S2.
+            0x1e18_c065, // FCVTZS W5,S3,#16.
+            0x1e03_c0a6, // UCVTF S6,W5,#16.
+            0x0f01_67e7, // MOVI V7.2S,#0x3f,LSL #24.
+            0x7e61_d92a, // UCVTF D10,D9.
+            0xd65f_03c0,
+        ]);
+        let mut o = options();
+        o.executable = vec![(0x1000, 0x1024)];
+        o.readable = vec![(0x1000, 0x1024), (0x4000, 0x4010), (0x8000, 0xa000)];
+        o.vector_registers = vec![(0, u64::from((-2.5f32).to_bits())), (9, 3)];
+        let r = checked_call(&mut b, o).unwrap();
+        assert!(r.returned, "{:?}", r.failure);
+        let single = |name: &str| r.registers[name] as u32;
+        assert_eq!(single("d1"), (-3.0f32).to_bits());
+        assert_eq!(single("d2"), (-2.0f32).to_bits());
+        assert_eq!(single("d3"), 2.5f32.to_bits());
+        assert_eq!(single("d4"), (-5.0f32).to_bits());
+        assert_eq!(r.registers["x5"], 0x28000);
+        assert_eq!(single("d6"), 2.5f32.to_bits());
+        assert_eq!(r.registers["d7"], 0x3f00_0000_3f00_0000);
+        assert_eq!(r.registers["d10"], 3.0f64.to_bits());
+    }
+    #[test]
+    fn shl_admits_32_bit_lanes_only() {
+        let mut b = board(&[0x0f29_5421, 0xd65f_03c0]); // SHL V1.2S,V1.2S,#9.
+        let mut o = options();
+        o.vector_registers = vec![(1, 0x0000_0003_0000_0005)];
+        let r = checked_call(&mut b, o).unwrap();
+        assert!(r.returned, "{:?}", r.failure);
+        assert_eq!(r.registers["d1"], (3u64 << 9) << 32 | 5 << 9);
+
+        let mut b = board(&[0x4f19_5421, 0xd65f_03c0]); // SHL V1.8H,V1.8H,#9.
+        let r = checked_call(&mut b, options()).unwrap();
+        assert_eq!(r.instructions, 0);
+        assert!(
+            r.failure
+                .unwrap()
+                .contains("Unsupported instruction 0x4f195421")
+        );
+    }
+    #[test]
     fn scalar_fsqrt_is_admitted_without_admitting_half_fadd() {
         let mut b = board(&[
             0x1e22_1000, // FMOV S0,#4.0.
@@ -2101,7 +2324,7 @@ mod tests {
 
         for word in [
             0x1ee0_3800, // FSUB H0,H0,H0.
-            0x1e20_8800, // FNMUL S0,S0,S0.
+            0x1ee0_8800, // FNMUL H0,H0,H0.
             0x9e79_0000, // FCVTZU X0,D0.
             0x6f00_e400, // MOVI V0.2D,#0.
             0x0f00_e400, // MOVI V0.8B,#0.
@@ -2183,7 +2406,6 @@ mod tests {
             0x0e20_d400, // FADD V0.2S,V0.2S,V0.2S.
             0x1ee2_c000, // FCVT D0,H0.
             0x1e23_c000, // FCVT H0,S0.
-            0x1e62_4000, // FCVT S0,D0.
         ] {
             let mut b = board(&[word, 0xd65f_03c0]);
             let r = checked_call(&mut b, options()).unwrap();
@@ -3090,5 +3312,107 @@ mod tests {
                 .unwrap()
                 .contains("eret refuses a non-AArch64 SPSR_EL3 mode")
         );
+    }
+    #[test]
+    fn prefetch_hint_admission_matches_armv8_encodings() {
+        for word in [
+            0xf980_0020, // prfm pldl1keep, [x1]
+            0xf980_2020, // prfm pldl1keep, [x1, #64]
+            0xd800_0000, // prfm pldl1keep, #0 (literal)
+            0xf89f_8020, // prfum pldl1keep, [x1, #-8]
+            0xf8a2_4820, // prfm pldl1keep, [x1, w2, uxtw] (option 2)
+            0xf8a2_7820, // prfm pldl1keep, [x1, x2, lsl #3] (option 3)
+            0xf8a2_c820, // prfm pldl1keep, [x1, w2, sxtw] (option 6)
+            0xf8a2_e820, // prfm pldl1keep, [x1, x2, sxtx] (option 7)
+        ] {
+            assert!(is_prefetch_hint(word), "{word:#010x}");
+        }
+        for word in [
+            0xf8a2_1820, // prfm register unallocated option 0
+            0xf8a2_3820, // prfm register unallocated option 1
+            0xf8a2_9820, // prfm register unallocated option 4
+            0xf8a2_b820, // prfm register unallocated option 5
+            0xf880_0420, // unallocated post-index prefetch
+            0xf880_0820, // unallocated unprivileged prefetch
+            0xf880_0c20, // unallocated pre-index prefetch
+            0xf940_0020, // ldr x0, [x1]
+            0xf900_0020, // str x0, [x1]
+            0x5800_0000, // ldr x0, #0 (literal)
+            0x9800_0000, // ldrsw x0, #0 (literal)
+        ] {
+            assert!(!is_prefetch_hint(word), "{word:#010x}");
+        }
+    }
+    #[test]
+    fn prefetch_hints_retire_without_faulting_on_unmapped_addresses() {
+        // Execute all four PRFM/PRFUM forms against an unmapped base address.
+        let mut b = board(&[
+            0xf980_0020, // prfm pldl1keep, [x1]
+            0xf89f_8020, // prfum pldl1keep, [x1, #-8]
+            0xf8a2_7820, // prfm pldl1keep, [x1, x2, lsl #3]
+            0xd800_0000, // prfm pldl1keep, #0
+            0xd65f_03c0, // ret
+        ]);
+        let mut o = options();
+        o.executable = vec![(0x1000, 0x1014)];
+        o.arguments = vec![7, 0xdead_beef_0000, 4];
+        let r = checked_call(&mut b, o).unwrap();
+        assert!(r.returned, "{:?}", r.failure);
+        assert_eq!(r.instructions, 5);
+        assert_eq!(r.return_value, Some(7));
+        assert!(r.stores.is_empty());
+    }
+    #[test]
+    fn xpaclri_retires_as_nop_without_pauth() {
+        assert!(is_barrier_or_hint(0xd503_20ff));
+        let mut b = board(&[
+            0xd503_20ff, // xpaclri (HINT #7)
+            0x9100_0400, // add x0, x0, #1
+            0xd65f_03c0, // ret
+        ]);
+        let mut o = options();
+        let return_address = o.return_address;
+        o.arguments = vec![41];
+        let r = checked_call(&mut b, o).unwrap();
+        assert!(r.returned, "{:?}", r.failure);
+        assert_eq!(r.instructions, 3);
+        assert_eq!(r.return_value, Some(42));
+        assert_eq!(r.registers["x30"], return_address);
+    }
+    #[test]
+    fn mmu_toggle_updates_cached_translation_fast_path() {
+        // Start flat, enable translation to store via DATA_VA -> DATA_PA, then
+        // disable translation and read back directly from DATA_PA.
+        let mut b = translated_board(&[
+            0xd280_0020, // movz x0, #1
+            0xd518_1000, // msr sctlr_el1, x0
+            0xd503_3fdf, // isb
+            0xd2a0_0041, // movz x1, #0x2, lsl #16 (DATA_VA)
+            0xd297_dde2, // movz x2, #0xbeef
+            0xf900_0022, // str x2, [x1]
+            0xd518_101f, // msr sctlr_el1, xzr
+            0xd503_3fdf, // isb
+            0xd28e_0003, // movz x3, #0x7000 (DATA_PA)
+            0xf940_0060, // ldr x0, [x3]
+            0xd65f_03c0, // ret
+        ]);
+        let mut o = translated_options();
+        o.system_values = vec![
+            ("SCTLR_EL1".into(), 0),
+            ("TTBR0_EL1".into(), 0x1000),
+            ("TCR_EL1".into(), 0x20),
+            ("MAIR_EL1".into(), 0x4400),
+        ];
+        o.executable = vec![(CODE, CODE + 0x40)];
+        o.readable = vec![
+            (CODE, CODE + 0x40),
+            (DATA_PA, DATA_PA + 0x10),
+            (32768, 40960),
+        ];
+        let r = checked_call(&mut b, o).unwrap();
+        assert!(r.returned, "{:?}", r.failure);
+        assert_eq!(r.return_value, Some(0xbeef));
+        assert_eq!(r.stores.len(), 1);
+        assert_eq!(r.stores[0].address, DATA_PA);
     }
 }

@@ -45,11 +45,18 @@ pub struct Output(
     Arc<AtomicU32>,
     Arc<Mutex<Option<Arc<Mutex<super::wake_alarm::WakeAlarm>>>>>,
     Arc<AtomicBool>,
+    Arc<AtomicBool>,
 );
 impl Output {
     /// SD0 host register clock gate.
     pub fn sd0_gate(&self) -> Arc<AtomicBool> {
         self.2.clone()
+    }
+    /// NAND controller clock enable (bit 0x800, set by the boot ROM's NAND
+    /// initializer and by stock stage 1; the ROM's SD0 initializer writes the
+    /// whole register and clears it).
+    pub fn nand_gate(&self) -> Arc<AtomicBool> {
+        self.3.clone()
     }
     pub fn ready(&self) -> bool {
         self.0.load(Ordering::Relaxed) & (REQUEST | READY) == REQUEST | READY
@@ -136,6 +143,10 @@ impl Clocks {
             .store(self.state.registers[OUTPUT], Ordering::Relaxed);
         self.output.2.store(
             self.state.registers[0x30 / 4] & 0x200 != 0,
+            Ordering::Relaxed,
+        );
+        self.output.3.store(
+            self.state.registers[0x30 / 4] & 0x800 != 0,
             Ordering::Relaxed,
         );
     }
@@ -377,7 +388,8 @@ mod tests {
     }
     #[test]
     fn declared_power_peer_receives_the_actual_hold_writes() {
-        use super::super::wake_alarm::{Supply, WakeAlarm};
+        use super::super::wake_alarm::WakeAlarm;
+        use crate::power_supply::Supply;
         let mut clock = clock();
         let power = Arc::new(Mutex::new(
             WakeAlarm::new(12_000_000, POWER_HOLD_RELEASE_LIMIT_TICKS).unwrap(),
@@ -394,7 +406,8 @@ mod tests {
     }
     #[test]
     fn connected_power_off_pauses_the_runtime_at_the_release_deadline() {
-        use super::super::wake_alarm::{Supply, WakeAlarm};
+        use super::super::wake_alarm::WakeAlarm;
+        use crate::power_supply::Supply;
         let mut clock = clock();
         let power = Arc::new(Mutex::new(
             WakeAlarm::new(12_000_000, POWER_HOLD_RELEASE_LIMIT_TICKS).unwrap(),

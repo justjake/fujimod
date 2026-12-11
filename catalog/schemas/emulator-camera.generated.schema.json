@@ -132,6 +132,29 @@
       ],
       "type": "object"
     },
+    "DataCacheRange": {
+      "additionalProperties": false,
+      "description": "A physical RAM range: `size` bytes from `address`.",
+      "properties": {
+        "address": {
+          "description": "First byte of the range.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "size": {
+          "description": "Length in bytes; at least one.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "address",
+        "size"
+      ],
+      "type": "object"
+    },
     "ExecutionPolicyName": {
       "description": "A CPU execution policy.",
       "oneOf": [
@@ -186,6 +209,16 @@
         "sha256"
       ],
       "type": "object"
+    },
+    "RunAudioInputProfile": {
+      "description": "External PCM supplied by the selected run, independent of guest execution.",
+      "oneOf": [
+        {
+          "const": "declared-silent-stereo-pcm48000",
+          "description": "Constant zero, 48 kHz, stereo signed 16-bit PCM.",
+          "type": "string"
+        }
+      ]
     },
     "RunFaceResultProfile": {
       "description": "Closed selection of external face detector results.",
@@ -274,12 +307,31 @@
   "additionalProperties": false,
   "description": "One camera to open.",
   "properties": {
+    "access_point": {
+      "additionalProperties": true,
+      "description": "A virtual MT5931 access point and its attached network, using the\noptions validated by the Wi-Fi model.",
+      "type": [
+        "object",
+        "null"
+      ]
+    },
     "application_plan": {
       "description": "Host path of the application startup plan an X-Processor 4 or\nX-Processor Pro firmware starts from.",
       "type": [
         "string",
         "null"
       ]
+    },
+    "audio_input_profile": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/RunAudioInputProfile"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Microphone input the guest's audio receive channel reads:\n`declared-silent-stereo-pcm48000`."
     },
     "body": {
       "description": "Catalog body identity, for example `xh2s`.",
@@ -313,6 +365,13 @@
         }
       ],
       "description": "The card in the CFexpress Type B slot, on a body that has one."
+    },
+    "data_cache_checked": {
+      "description": "Physical RAM ranges whose accesses the processors' data-cache model\nfollows, so a stale or dirty line exposed through the uncached alias of\nthat memory is refused. Omitted, nothing is checked (every load and\nstore of a checked range takes a slow path). A checked camera runs the\nUnicorn CPU backend, boots without the boot cache, and is EXR II only.",
+      "items": {
+        "$ref": "#/$defs/DataCacheRange"
+      },
+      "type": "array"
     },
     "date": {
       "description": "The camera clock at power-on, `YYYY-MM-DDTHH:MM:SS` local time.",
@@ -382,6 +441,22 @@
         "null"
       ]
     },
+    "image_work_data_ticks": {
+      "description": "Virtual ticks of one image output DMA, in place of the body's timing.",
+      "format": "uint64",
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "lens": {
+      "description": "Host path of the lens on an EXR II body's X-mount, relative to the\ndescription: a JSON lens description whose identification record and\ncatalogs are binary files beside it. Omitted, the mount is empty.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "loader_image": {
       "anyOf": [
         {
@@ -426,6 +501,15 @@
       "description": "The lens position at which the picture is in focus: `N` in lens units,\nor `N%` of the lens travel from its low end. A position outside the\ntravel cannot be reached, which is how a run asks for an autofocus\nfailure. Omitted, the picture is in focus at every lens position. It\ncan be changed while the camera runs.",
       "type": [
         "string",
+        "null"
+      ]
+    },
+    "raw_readback_ticks": {
+      "description": "Virtual ticks of one RAW readback, in place of the body's still\nreadout timing; movie readout reads a smaller frame.",
+      "format": "uint64",
+      "minimum": 0,
+      "type": [
+        "integer",
         "null"
       ]
     },

@@ -34,6 +34,10 @@ pub struct Session {
     pub board: Board,
     pub controls: Option<fujimod_emulator_devices::parts::switch_panel::SwitchPanel>,
     pub contact_driver: Option<contact_driver::Driver>,
+    /// Positions the host set before the panel was installed. A loader
+    /// start's provisional panel is replaced at REC; the caller's positions
+    /// are reapplied to the panel the running firmware loads.
+    pub initial_positions: BTreeMap<String, String>,
     pub resources: Resources,
     pub nodes: BTreeMap<String, usize>,
     pub contacts: BTreeMap<String, Contacts>,

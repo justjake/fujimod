@@ -181,34 +181,85 @@ fn sd_card_read(name: &str) -> PyResult<core::SdCardRead> {
     serde_json::from_value(serde_json::Value::String(name.into()))
         .map_err(|_| error("sd_card_read must be 'rom' or 'fast'"))
 }
-#[pyfunction(signature=(firmware_id,source,*,startup=false,sd_card_read="rom"))]
+/// `internal_flash` builds an XP5 startup that keeps the installed flash attached: the card
+/// holds the boot files alone and no unit storage image is needed
+/// (`StartupOptions::internal_flash`). `fallback_wait_seconds` continues the stock boot from the
+/// installed flash that long after a failed card load (`StartupOptions::fallback_wait_seconds`).
+#[pyfunction(signature=(firmware_id,source,*,startup=false,sd_card_read="rom",internal_flash=false,fallback_wait_seconds=None))]
 fn build<'py>(
     py: Python<'py>,
     firmware_id: &str,
     source: &[u8],
     startup: bool,
     sd_card_read: &str,
+    internal_flash: bool,
+    fallback_wait_seconds: Option<u32>,
 ) -> PyResult<Bound<'py, PyDict>> {
-    let recipe = core::Recipe::bundled(firmware_id)
-        .map_err(error)?
-        .ok_or_else(|| error("Missing SD card recipe"))?;
     let read = self::sd_card_read(sd_card_read)?;
     if startup && read != core::SdCardRead::Rom {
         return Err(error(
             "The fast SD card read applies to the recovery card build",
         ));
     }
-    let files = if startup {
+    if internal_flash && !startup {
+        return Err(error("The internal-flash build is a startup"));
+    }
+    if fallback_wait_seconds.is_some() && !internal_flash {
+        return Err(error(
+            "The load-failure fallback requires an internal-flash startup",
+        ));
+    }
+    let recipe = core::Recipe::bundled(firmware_id)
+        .map_err(error)?
+        .ok_or_else(|| error("Missing SD card recipe"))?;
+    let files = if internal_flash {
+        recipe.build_boot_files(
+            source,
+            core::StartupOptions {
+                internal_flash: true,
+                fallback_wait_seconds,
+                ..Default::default()
+            },
+        )
+    } else if startup {
         recipe.build_startup(source)
     } else {
         recipe.build_with_sd_card_read(source, read)
     }
     .map_err(error)?;
+    card_files(py, files)
+}
+fn card_files<'py>(py: Python<'py>, files: Vec<image::File>) -> PyResult<Bound<'py, PyDict>> {
     let output = PyDict::new(py);
     for file in files {
         output.set_item(file.name, PyBytes::new(py, &file.bytes))?;
     }
     Ok(output)
+}
+/// The files of the SD card that lights the green LED and does nothing else.
+#[pyfunction]
+fn green_led<'py>(
+    py: Python<'py>,
+    firmware_id: &str,
+    source: &[u8],
+) -> PyResult<Bound<'py, PyDict>> {
+    let recipe = core::Recipe::bundled(firmware_id)
+        .map_err(error)?
+        .ok_or_else(|| error("Missing SD card recipe"))?;
+    card_files(py, core::green_led::build(&recipe, source).map_err(error)?)
+}
+/// The files of the recovery SD card as the original loader lays them out,
+/// with its cold-start flag kept: the baseline other card builds are compared with.
+#[pyfunction]
+fn rescue_baseline<'py>(
+    py: Python<'py>,
+    firmware_id: &str,
+    source: &[u8],
+) -> PyResult<Bound<'py, PyDict>> {
+    let recipe = core::Recipe::bundled(firmware_id)
+        .map_err(error)?
+        .ok_or_else(|| error("Missing SD card recipe"))?;
+    card_files(py, recipe.build_rescue_baseline(source).map_err(error)?)
 }
 #[pyfunction]
 fn cold_worker(py: Python<'_>, firmware_id: &str, source: &[u8]) -> PyResult<Py<PyAny>> {
@@ -310,6 +361,8 @@ pub(crate) fn register(py: Python<'_>, parent: &Bound<'_, PyModule>) -> PyResult
     module.add_function(wrap_pyfunction!(availability, &module)?)?;
     module.add_function(wrap_pyfunction!(package, &module)?)?;
     module.add_function(wrap_pyfunction!(build, &module)?)?;
+    module.add_function(wrap_pyfunction!(green_led, &module)?)?;
+    module.add_function(wrap_pyfunction!(rescue_baseline, &module)?)?;
     parent.add_submodule(&module)?;
     py.import("sys")?
         .getattr("modules")?

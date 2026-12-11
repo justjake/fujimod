@@ -2,8 +2,15 @@ import { access, mkdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Wizard, toolPath } from '../src/dev-tools/routes.ts';
+import { componentHref } from '../src/docs/sdk-routes.ts';
 import { readSdkDocs, sdkDocsPath } from './sdk-docs.ts';
 import { manualRoutes } from '../src/docs/manual-data.ts';
+import {
+  fluidKitPagePath,
+  fluidKitPages,
+  fluidKitPlayground,
+  fluidKitRoot,
+} from '../src/docs/fluid-kit-pages.ts';
 import { isManualPath } from '../src/docs/manual-routes.ts';
 import { textPagePath, textPages } from '../src/text/routes.ts';
 import { errorPages } from '../src/error-pages/routes.ts';
@@ -25,10 +32,14 @@ export function siteRoutes(client: string) {
     ...Object.values(errorPages),
     '/docs/design/',
     '/docs/design/custom-settings-editor/',
+    '/docs/design/kit/',
     '/features/custom-settings-editor/',
     '/features/playback/',
+    fluidKitRoot,
+    fluidKitPlayground,
+    ...fluidKitPages.map((page) => fluidKitPagePath(page.slug)),
     `/${sdkDocsPath}/`,
-    ...components.map((component) => `/${sdkDocsPath}/components/${component.slug}/`),
+    ...components.map(componentHref),
   ];
 }
 /** Render through start mode's production handler, using the same entries as dev and hydration. */
@@ -46,7 +57,7 @@ export async function prerender(output = 'dist') {
       ? 'class="text-page'
       : isManualPath(route)
         ? 'class="shell manual"'
-        : route.startsWith('/docs/sdk/focal/')
+        : route.startsWith('/docs/sdk/focal/') || route.startsWith(fluidKitRoot)
           ? 'class="shell sdk-docs"'
           : tools.includes(route)
             ? 'Dev Tools'
@@ -62,6 +73,7 @@ export async function prerender(output = 'dist') {
                 '/503': 'data-status="503"',
                 '/docs/design/': 'class="shell design-index"',
                 '/docs/design/custom-settings-editor/': 'class="shell design-page"',
+                '/docs/design/kit/': 'class="shell design-page"',
                 '/features/custom-settings-editor/': 'class="feature-page"',
                 '/features/playback/': 'class="feature-page playback-page"',
               }[route];

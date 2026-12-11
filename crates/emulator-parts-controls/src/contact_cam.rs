@@ -1,7 +1,7 @@
 //! A motor-driven contact cam: a shutter charge mechanism with two position
 //! contacts. While the declared run drive is applied, the cam advances through
 //! contact positions declared along motor run time and stops at the release
-//! latch, its last position. A rising release input at the latch returns the
+//! latch, its last position. A falling release input at the latch returns the
 //! cam, after its travel time, to run time 0. Only driven pads, the release
 //! input level and guest virtual time affect the part.
 use fujimod_emulator_devices::parts::pins::{Pin, Pins};
@@ -25,15 +25,15 @@ pub struct Options {
     pub run_drive: u8,
     /// Drive codes that hold the cam still. Any other code refuses.
     pub hold_drives: Vec<u8>,
-    /// Hold drives under which a release input edge releases the latch; the
-    /// other drives keep it latched.
+    /// Hold drives under which a falling release input releases the latch;
+    /// the other drives keep it latched.
     pub release_drives: Vec<u8>,
     /// Ascending from run time 0; the last position is the release latch.
     pub positions: Vec<Position>,
     pub initial_run_ticks: u64,
     /// Run time past the latch observed without harm before the drive stops.
     pub latch_overrun_ticks: u64,
-    /// Release input edge to the return to run time 0.
+    /// Release input fall to the return to run time 0.
     pub release_ticks: u64,
 }
 pub struct Wiring {
@@ -154,8 +154,7 @@ impl ContactCam {
             self.set_run(cx, 0)?;
         }
         let drive = self.drive()?;
-        let entered = drive != self.state.drive;
-        if entered {
+        if drive != self.state.drive {
             if let Some(code) = drive
                 && code != self.options.run_drive
                 && !self.options.hold_drives.contains(&code)
@@ -167,15 +166,15 @@ impl ContactCam {
             self.state.drive = drive;
             self.state.since = now;
         }
-        // The release input is a held level: it releases the latch when it
-        // rises under a release drive, or when the drive enters one while it
-        // is held (X-E2S card 62: comparator 0 fired under drive 3 and pin 6
-        // opened 5 ms after drive 0). A cam away from its latch has nothing
-        // to release: card 62 fired it with the cam charged and pin 6 stayed
-        // closed.
+        // The release input holds the latch while high and releases it when it
+        // falls (X-E2S cards 46-49: pin 6 opened 4.8-7.3 ms after comparator
+        // 0's output fell, under drive 3 or 0; card 49's burst frame rose
+        // under drive 3, went to drive 0 30 ms later, and pin 6 stayed closed
+        // until the fall 200 ms after that). A cam away from its latch has
+        // nothing to release.
         let level = self.release_level();
-        if level
-            && (!self.state.release_level || entered)
+        if !level
+            && self.state.release_level
             && drive.is_some_and(|d| self.options.release_drives.contains(&d))
             && self.state.run >= self.latch()
         {

@@ -2,6 +2,7 @@ import { For, Show, createEffect, createSignal } from 'solid-js';
 import type { JSX } from '@solidjs/web';
 
 import { reveal } from './column';
+import { useScreen } from './kit/screen';
 import { Chevron } from './controls';
 import { ACCENT, VALUE } from './materials';
 
@@ -14,6 +15,8 @@ export interface PickerOption {
   art?: (ink: string) => JSX.Element;
   /** A screen past this choice, reached with RIGHT or a tap on its ›. */
   more?: () => void;
+  /** Dim: there is nothing for it to do now. */
+  dim?: boolean;
 }
 
 /** The choices of a picker, in whatever holds them (a sheet, or a row's
@@ -92,7 +95,9 @@ export function PickerList(props: {
             </Show>
             {option.art?.(ink(i()))}
             <Show when={!props.columns}>
-              <span class="grow">{option.label}</span>
+              <span class="grow" style={option.dim ? { opacity: 0.4 } : undefined}>
+                {option.label}
+              </span>
             </Show>
             <Show when={props.columns && props.current === i()}>
               <span
@@ -128,34 +133,44 @@ export function FlyOut(props: {
   left: number;
   rowTop: number;
   height: number;
+  /** A tap outside the panel; the screen behind it takes no touches. */
+  dismiss: () => void;
   children: JSX.Element;
-  screenHeight?: number;
 }) {
   const MARGIN = 8;
-  const screen = () => props.screenHeight ?? 480;
-  const height = () => Math.min(props.height, screen() - 2 * MARGIN);
-  const top = () => Math.max(MARGIN, Math.min(screen() - MARGIN - height(), props.rowTop));
+  const screen = useScreen();
+  const height = () => Math.min(props.height, screen().h - 2 * MARGIN);
+  const top = () => Math.max(MARGIN, Math.min(screen().h - MARGIN - height(), props.rowTop));
   /* A panel wider than the room beside the column moves left over the
      column, as the camera's option list overlaps its row. */
   const [width, setWidth] = createSignal(0);
-  const left = () => Math.max(MARGIN, Math.min(props.left, 720 - MARGIN - width()));
+  const left = () => Math.max(MARGIN, Math.min(props.left, screen().w - MARGIN - width()));
   return (
-    <div
-      ref={(panel: HTMLDivElement) => requestAnimationFrame(() => setWidth(panel.offsetWidth))}
-      class="absolute flex w-max min-w-[200px] flex-col overflow-hidden p-[1px]"
-      style={{
-        left: `${left()}px`,
-        top: `${top()}px`,
-        height: `${height()}px`,
-        'max-width': `${720 - 2 * MARGIN}px`,
-        background: 'var(--m-popup)',
-        'box-shadow': 'var(--m-popup-edge)',
-        'border-radius': '0 16px 16px 0',
-        color: '#fff',
-      }}
-    >
-      {props.children}
-    </div>
+    <>
+      <div
+        class="absolute inset-0"
+        onPointerDown={(event) => {
+          event.preventDefault();
+          props.dismiss();
+        }}
+      />
+      <div
+        ref={(panel: HTMLDivElement) => requestAnimationFrame(() => setWidth(panel.offsetWidth))}
+        class="absolute flex w-max min-w-[200px] flex-col overflow-hidden p-[1px]"
+        style={{
+          left: `${left()}px`,
+          top: `${top()}px`,
+          height: `${height()}px`,
+          'max-width': `${screen().w - 2 * MARGIN}px`,
+          background: 'var(--m-popup)',
+          'box-shadow': 'var(--m-popup-edge)',
+          'border-radius': '0 16px 16px 0',
+          color: '#fff',
+        }}
+      >
+        {props.children}
+      </div>
+    </>
   );
 }
 
@@ -165,23 +180,25 @@ export function AnchoredFlyOut(props: {
   anchor: string;
   left: number;
   height: number;
+  dismiss: () => void;
   children: JSX.Element;
 }) {
   const [top, setTop] = createSignal<number>();
+  const screenSize = useScreen();
   const measure = (probe: HTMLElement) =>
     requestAnimationFrame(() => {
       const screen = probe.closest('.fm-screen');
       const anchor = screen?.querySelector(`[data-anchor="${props.anchor}"]`);
       if (!screen || !anchor) return setTop(8);
       const box = screen.getBoundingClientRect();
-      setTop((anchor.getBoundingClientRect().top - box.top) * (720 / box.width));
+      setTop((anchor.getBoundingClientRect().top - box.top) * (screenSize().w / box.width));
     });
   return (
     <>
       <span ref={measure} class="hidden" />
       <Show when={top()}>
         {(rowTop) => (
-          <FlyOut left={props.left} rowTop={rowTop()} height={props.height}>
+          <FlyOut left={props.left} rowTop={rowTop()} height={props.height} dismiss={props.dismiss}>
             {props.children}
           </FlyOut>
         )}

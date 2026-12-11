@@ -5,17 +5,36 @@
   "base": 4292870144,
   "size": 4096,
   "kind": "imaging-controller",
+  "interrupts": [
+    {
+      "output": "irq",
+      "line": 224
+    }
+  ],
   "device": {
-    "model": "register_block",
-    "idle_bits": [],
-    "reads_back": true,
-    "basis": "DV720 neural accelerator aperture; the part record carries its identity"
+    "model": "completion",
+    "starts": [
+      {
+        "offset": 2052,
+        "mask": 1
+      }
+    ],
+    "completion": [
+      {
+        "offset": 2056,
+        "set": 1
+      }
+    ],
+    "irq_pulse": true,
+    "delay_ticks": 200000,
+    "basis": "DV720 neural accelerator job doorbell: a write of 1 to +0x804 starts a job, +0x808 becomes non-zero when it completes, and the completion interrupt is a pulse with no acknowledge word; the other words, including the per-job counters, read back as written"
   },
   "evidence": [
     {
       "kind": "located",
       "firmware_ids": [
-        "x100vi-131"
+        "x100vi-131",
+        "xm5-130"
       ]
     }
   ]

@@ -88,6 +88,18 @@
           "type": "object"
         },
         {
+          "description": "Set an ADC channel's sample, as the body's converter reads it.",
+          "properties": {
+            "adc": {
+              "$ref": "#/$defs/AdcSample"
+            }
+          },
+          "required": [
+            "adc"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Connect an HDMI sink to the body's HDMI connector.",
           "properties": {
             "hdmi": {
@@ -96,6 +108,30 @@
           },
           "required": [
             "hdmi"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Plug a USB cable from a data host into the body's USB port.",
+          "properties": {
+            "usb": {
+              "$ref": "#/$defs/UsbCable"
+            }
+          },
+          "required": [
+            "usb"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Enumerate the body's USB port as a host does once the cable is in:\nreset, device and configuration descriptors, strings.",
+          "properties": {
+            "usb_enumerate": {
+              "$ref": "#/$defs/UsbEnumerate"
+            }
+          },
+          "required": [
+            "usb_enumerate"
           ],
           "type": "object"
         },
@@ -150,6 +186,31 @@
       ],
       "type": "object",
       "unevaluatedProperties": false
+    },
+    "AdcSample": {
+      "additionalProperties": false,
+      "description": "An ADC channel and the sample it reads until the next change.",
+      "properties": {
+        "channel": {
+          "description": "The body's ADC channel.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sample": {
+          "description": "The sample the channel reads until the next change.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "channel",
+        "sample"
+      ],
+      "type": "object"
     },
     "Control": {
       "additionalProperties": false,
@@ -289,6 +350,25 @@
       "required": [
         "control"
       ],
+      "type": "object"
+    },
+    "UsbCable": {
+      "additionalProperties": false,
+      "description": "A USB cable from a data host on the body's USB port.",
+      "properties": {
+        "connected": {
+          "description": "Whether the cable is plugged in; only plugging in is modeled.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "connected"
+      ],
+      "type": "object"
+    },
+    "UsbEnumerate": {
+      "additionalProperties": false,
+      "description": "A host's enumeration of the USB port; it takes no options.",
       "type": "object"
     }
   },

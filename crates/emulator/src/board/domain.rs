@@ -509,6 +509,13 @@ impl Service {
         }
     }
 
+    pub(super) fn import_checkpoint(
+        &self,
+        encoded: &fujimod_emulator_devices::checkpoint::Checkpoint,
+    ) -> Result<Checkpoint, String> {
+        self.read_domain(|domain| domain.import_checkpoint(encoded))?
+    }
+
     pub(super) fn validate_checkpoint(&self, saved: &Checkpoint) -> Result<(), String> {
         match self {
             Self::Inline(domain) => domain.validate_checkpoint(saved),
@@ -539,6 +546,10 @@ impl Service {
 
     pub(super) fn device_costs(&self) -> Result<Vec<super::run_report::DeviceCost>, String> {
         self.read_domain(|domain| domain.bus().device_costs(Some(domain.name())))
+    }
+
+    pub(super) fn device_states(&self, kind: &str) -> Result<Vec<Value>, String> {
+        self.read_domain(|domain| domain.bus().device_states(kind))
     }
 
     pub(super) fn runtime_state(&self) -> Value {
@@ -881,6 +892,39 @@ impl Checkpoint {
     }
 }
 
+const CHECKPOINT_KIND: &str = "board-domain-v1";
+
+/// Scheduling data of a portable domain checkpoint; the device graph is its one child.
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CheckpointHeader {
+    timeline: Value,
+    deadlines: Vec<Option<u64>>,
+    generations: Vec<u64>,
+    proxy: u64,
+}
+impl Checkpoint {
+    /// Portable form. Effects the board has not yet applied are board state in flight,
+    /// so a checkpoint that still holds any is refused instead of dropping them.
+    pub(super) fn export(
+        &self,
+    ) -> Result<fujimod_emulator_devices::checkpoint::Checkpoint, String> {
+        if !self.pending.is_empty() {
+            return Err("portable snapshots cannot carry undelivered domain effects".into());
+        }
+        let header = CheckpointHeader {
+            timeline: self.timeline.clone(),
+            deadlines: self.deadlines.clone(),
+            generations: self.generations.clone(),
+            proxy: self.proxy,
+        };
+        Ok(
+            fujimod_emulator_devices::checkpoint::Checkpoint::encode(CHECKPOINT_KIND, &header)?
+                .with_children(vec![self.bus.export()?]),
+        )
+    }
+}
+
 /// One named device domain: its own bus, event queue and deadline generations.
 pub(crate) struct Domain {
     name: String,
@@ -1125,6 +1169,26 @@ impl Domain {
             pending: self.pending.clone(),
             proxy: self.proxy,
         })
+    }
+
+    pub(super) fn import_checkpoint(
+        &self,
+        encoded: &fujimod_emulator_devices::checkpoint::Checkpoint,
+    ) -> Result<Checkpoint, String> {
+        let header: CheckpointHeader = encoded.decode(CHECKPOINT_KIND)?;
+        if !encoded.blobs().is_empty() || encoded.children().len() != 1 {
+            return Err("domain snapshot has an unexpected layout".into());
+        }
+        let saved = Checkpoint {
+            bus: self.bus.import_checkpoint(&encoded.children()[0])?,
+            timeline: header.timeline,
+            deadlines: header.deadlines,
+            generations: header.generations,
+            pending: Vec::new(),
+            proxy: header.proxy,
+        };
+        self.validate_checkpoint(&saved)?;
+        Ok(saved)
     }
 
     pub(super) fn validate_checkpoint(&self, saved: &Checkpoint) -> Result<(), String> {
@@ -1672,6 +1736,39 @@ mod tests {
         assert_eq!(domain.take_external_wakes(), [source]);
         assert!(domain.owns(0x1010, 4));
         assert!(!domain.owns(0x2000, 4));
+    }
+
+    #[test]
+    fn non_due_cross_domain_cycle_does_not_requeue_external_wakes() {
+        struct Idle;
+        impl Device for Idle {
+            fn name(&self) -> &'static str {
+                "idle"
+            }
+            fn read(&mut self, _: &mut Cx<'_>, _: u64, _: u8) -> u64 {
+                0
+            }
+            fn write(&mut self, _: &mut Cx<'_>, _: u64, _: u8, _: u64) {}
+        }
+        let mut graph = DeviceGraph::new();
+        let a = graph.register(0x2000, 0x10, Box::new(Idle)).unwrap();
+        let b = graph.register(0x1000, 0x10, Box::new(Idle)).unwrap();
+        graph.assign_domain(0x1000, 0x10, "m4").unwrap();
+        graph.depend_on(b, vec![a]).unwrap();
+        graph.depend_on(a, vec![b]).unwrap();
+        let buses = Bus::from_graph(Mode::Strict, graph).unwrap();
+        let (mut shared_bus, seed, _slots) = seed("m4", buses).unwrap();
+        let mut domain = Domain::new(seed.unwrap(), 1, 0, Ratio::new(1, 1).unwrap()).unwrap();
+        // Clear initial registration wakes.
+        shared_bus.take_external_wakes();
+        domain.take_external_wakes();
+        // Touching the shared device emits one wake to the domain; waking the
+        // non-due domain dependent must not bounce an external wake back.
+        shared_bus.inputs_changed(0).unwrap();
+        assert_eq!(shared_bus.take_external_wakes(), [0]);
+        let mut side = probe_side(0);
+        domain.wake_inbound(&mut side, 0).unwrap();
+        assert!(domain.take_external_wakes().is_empty());
     }
 
     #[test]

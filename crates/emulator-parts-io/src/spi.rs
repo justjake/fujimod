@@ -53,6 +53,11 @@ pub trait Endpoint: Send {
     fn validate(&self, shift: Shift) -> Result<(), String>;
     /// Called only at the final serial edge, after controller completion status.
     fn transfer(&mut self, cx: &mut Cx<'_>, shift: Shift, at: u64) -> Result<u16, String>;
+    /// The controller closed its transfer. A part whose commands span several
+    /// frames ends its command here; single-frame parts ignore it.
+    fn end_transfer(&mut self) -> Result<(), String> {
+        Ok(())
+    }
     fn advance(&mut self, _cx: &mut Cx<'_>, _at: u64) -> Result<(), String> {
         Ok(())
     }

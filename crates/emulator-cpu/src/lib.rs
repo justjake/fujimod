@@ -11,6 +11,7 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
 pub mod a32_round;
 pub mod a64_round;
+pub mod a64_spin;
 pub mod arm;
 pub mod arm64;
 pub mod armv7a;
@@ -1033,6 +1034,12 @@ pub struct GuestBlockCount {
     pub idle_instructions: u64,
     pub key_instructions: u64,
 }
+/// General registers x0..x7 captured when a watched address was entered.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
+pub struct GuestEntrySample {
+    pub address: u64,
+    pub registers: [u64; 8],
+}
 #[derive(Clone, Copy)]
 pub enum Hook {
     Instruction {
@@ -1194,6 +1201,16 @@ pub trait Cpu {
     fn guest_profile_phase(&self, _phase: GuestProfilePhase) -> Result<(), String> {
         Ok(())
     }
+    /// Watch these function entry addresses during the next guest profile and keep
+    /// the registers of their first entries. Backends without entry observations
+    /// ignore it.
+    fn watch_guest_entries(&self, _addresses: &[u64]) -> Result<(), String> {
+        Ok(())
+    }
+    /// The registers captured at watched entries of the profile that just finished.
+    fn take_guest_entry_samples(&self) -> Result<Vec<GuestEntrySample>, String> {
+        Ok(Vec::new())
+    }
     /// Finish an active guest profile and return its per-block totals.
     fn finish_guest_profile(&self) -> Result<Option<Vec<GuestBlockCount>>, String> {
         Ok(None)
@@ -1254,6 +1271,15 @@ pub trait Cpu {
     /// backend must reenter the scheduler before running more instructions.
     /// The permission expires when the bounded run returns.
     fn set_loop_window(&self, _stable: bool) -> Result<(), String> {
+        Ok(())
+    }
+    /// The execution owner asks that a run end after a store-exclusive that
+    /// succeeds, so runnable peers take their turn before the processor
+    /// continues past a lock or flag it has just claimed. A serialized
+    /// scheduler would otherwise let the claimant run on for the rest of its
+    /// slice while peers still have to observe the state before the claim.
+    /// Backends without the option keep running to their instruction target.
+    fn set_exclusive_store_yield(&self, _on: bool) -> Result<(), String> {
         Ok(())
     }
     /// Select how a bounded run handles its instruction target. Backends that
@@ -1716,6 +1742,13 @@ pub trait Cpu {
     /// Ask a window worker to stop at its next translated block entry.
     fn stop_after_current_block(&self) -> Result<(), String> {
         Err("CPU does not support stopping after a window block".into())
+    }
+    /// Recheck M-profile exceptions after the current MMIO instruction.
+    fn recheck_mprofile_interrupts_after_access(&self) -> Result<(), String> {
+        let progress = self
+            .instruction_progress()
+            .ok_or("M-profile MMIO progress is unavailable")?;
+        self.tighten_instruction_limit(progress)
     }
     /// Explicit isolated-call interception: omit the current instruction entry.
     /// Valid only inside an instruction observer, before any guest effects.

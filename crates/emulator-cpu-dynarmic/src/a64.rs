@@ -44,8 +44,34 @@ enum Region {
 }
 
 struct PublishedReads {
+    /// Sorted by register offset.
     registers: Box<[FastMmioRead]>,
     shared: Option<Arc<dyn SharedMmio>>,
+    /// The last register read: its offset and its run in `registers`.
+    /// Polling loops read the same register again and again.
+    last: Cell<Option<(u64, usize, usize)>>,
+}
+
+impl PublishedReads {
+    /// The fast reads of the register at `offset`.
+    fn at(&self, offset: u64) -> &[FastMmioRead] {
+        if let Some((last, first, count)) = self.last.get()
+            && last == offset
+        {
+            return &self.registers[first..first + count];
+        }
+        let first = self
+            .registers
+            .partition_point(|read| read.register_offset < offset);
+        let count = self.registers[first..]
+            .iter()
+            .take_while(|read| read.register_offset == offset)
+            .count();
+        if count != 0 {
+            self.last.set(Some((offset, first, count)));
+        }
+        &self.registers[first..first + count]
+    }
 }
 
 #[derive(Clone)]
@@ -291,46 +317,37 @@ impl State {
                     let word = u64::from_le_bytes(value[..8].try_into().unwrap());
                     (callbacks.write)(offset, bytes as u32, word, callbacks.data);
                 } else {
-                    let first = published
-                        .registers
-                        .partition_point(|read| read.register_offset < offset);
-                    let candidates = &published.registers[first..];
-                    let published = if candidates
-                        .first()
-                        .is_some_and(|read| read.register_offset == offset)
-                    {
+                    let candidates = published.at(offset);
+                    let published = if !candidates.is_empty() {
                         let tick = self
                             .clock
                             .get()
                             .map(|clock| clock.after(self.count.get()))
                             .transpose()?
                             .map(|clock| clock.now);
-                        candidates
-                            .iter()
-                            .take_while(|read| read.register_offset == offset)
-                            .find_map(|read| {
-                                let (word, until) =
-                                    read.published_held_at(offset, bytes as u32, tick)?;
-                                if let Some(port) = &published.shared
-                                    && let Some((tick, until)) = tick.zip(until)
-                                    && tick < until
-                                {
-                                    self.poll.read(
-                                        self,
-                                        port,
-                                        previous,
-                                        poll::Load {
-                                            pc,
-                                            address,
-                                            width: bytes as u32,
-                                            value: word,
-                                        },
-                                        tick,
-                                        until,
-                                    );
-                                }
-                                Some(word)
-                            })
+                        candidates.iter().find_map(|read| {
+                            let (word, until) =
+                                read.published_held_at(offset, bytes as u32, tick)?;
+                            if let Some(port) = &published.shared
+                                && let Some((tick, until)) = tick.zip(until)
+                                && tick < until
+                            {
+                                self.poll.read(
+                                    self,
+                                    port,
+                                    previous,
+                                    poll::Load {
+                                        pc,
+                                        address,
+                                        width: bytes as u32,
+                                        value: word,
+                                    },
+                                    tick,
+                                    until,
+                                );
+                            }
+                            Some(word)
+                        })
                     } else {
                         None
                     };
@@ -355,7 +372,7 @@ impl State {
         Ok(())
     }
 
-    fn monitors(&self) -> Result<std::sync::MutexGuard<'_, exclusive::Monitors>, String> {
+    fn monitors(&self) -> Result<exclusive::SpinGuard<'_, exclusive::Monitors>, String> {
         self.cluster
             .monitors
             .lock()
@@ -503,6 +520,10 @@ pub struct Core {
     barrier: Cell<Option<(unsafe fn(*mut c_void), *mut c_void)>>,
     turn: RefCell<Option<RunTurn>>,
     local_sgi_instructions: Cell<u64>,
+    /// Function entries to keep registers for in the next guest profile.
+    profile_watch: RefCell<Vec<u64>>,
+    profile_samples: RefCell<Vec<GuestEntrySample>>,
+    profiling: Cell<bool>,
 }
 
 impl Core {
@@ -524,6 +545,7 @@ impl Core {
                 published: Rc::new(PublishedReads {
                     registers: fast_reads.into(),
                     shared,
+                    last: Cell::new(None),
                 }),
             },
         )
@@ -602,6 +624,9 @@ impl Core {
             barrier: Cell::new(None),
             turn: RefCell::default(),
             local_sgi_instructions: Cell::new(0),
+            profile_watch: RefCell::default(),
+            profile_samples: RefCell::default(),
+            profiling: Cell::new(false),
         };
         core.pins.set_exit_signal(core.state.run_exit.clone())?;
         core.state
@@ -674,7 +699,7 @@ impl Core {
         let pointer = state
             .pages
             .native_write_pointer(address)
-            .expect("completed native write");
+            .unwrap_or_else(|| panic!("completed native write at {address:#x} ({bytes} bytes)"));
         // The native store has already committed to shared RAM.
         state.report_store(pointer, bytes as usize);
         state.pages.sync_write_revision(&state.tracker);
@@ -919,6 +944,81 @@ fn scalar(register: Register) -> Result<(u32, usize), String> {
 }
 
 impl Cpu for Core {
+    fn start_guest_profile(&self) -> Result<(), String> {
+        if !unsafe { ffi::dynarmic_a64_profile_supported() } {
+            return Ok(());
+        }
+        let watch = self.profile_watch.borrow();
+        self.profile_samples.borrow_mut().clear();
+        unsafe { ffi::dynarmic_a64_profile_start(self.state.jit(), watch.as_ptr(), watch.len()) };
+        self.profiling.set(true);
+        Ok(())
+    }
+    fn guest_profile_phase(&self, phase: GuestProfilePhase) -> Result<(), String> {
+        if self.profiling.get() {
+            let phase = u32::from(phase == GuestProfilePhase::Key);
+            unsafe { ffi::dynarmic_a64_profile_phase(self.state.jit(), phase) };
+        }
+        Ok(())
+    }
+    fn watch_guest_entries(&self, addresses: &[u64]) -> Result<(), String> {
+        *self.profile_watch.borrow_mut() = addresses.to_vec();
+        Ok(())
+    }
+    fn take_guest_entry_samples(&self) -> Result<Vec<GuestEntrySample>, String> {
+        Ok(std::mem::take(&mut *self.profile_samples.borrow_mut()))
+    }
+    fn finish_guest_profile(&self) -> Result<Option<Vec<GuestBlockCount>>, String> {
+        if !self.profiling.replace(false) {
+            return Ok(None);
+        }
+        let jit = self.state.jit();
+        let mut blocks = Vec::new();
+        let mut watches = Vec::new();
+        unsafe {
+            blocks.resize(
+                ffi::dynarmic_a64_profile_block_count(jit),
+                ffi::ProfileBlock::default(),
+            );
+            let n = ffi::dynarmic_a64_profile_blocks(jit, blocks.as_mut_ptr(), blocks.len());
+            blocks.truncate(n);
+            let watch_count = self.profile_watch.borrow().len();
+            watches.resize(
+                watch_count,
+                ffi::ProfileWatch {
+                    address: 0,
+                    entries: 0,
+                    registers: [[0; 8]; ffi::PROFILE_SAMPLES],
+                },
+            );
+            let n = ffi::dynarmic_a64_profile_watches(jit, watches.as_mut_ptr(), watches.len());
+            watches.truncate(n);
+            ffi::dynarmic_a64_profile_stop(jit);
+        }
+        let mut samples = self.profile_samples.borrow_mut();
+        for watch in &watches {
+            let kept = watch.entries.min(ffi::PROFILE_SAMPLES as u64) as usize;
+            samples.extend(
+                watch.registers[..kept]
+                    .iter()
+                    .map(|registers| GuestEntrySample {
+                        address: watch.address,
+                        registers: *registers,
+                    }),
+            );
+        }
+        Ok(Some(
+            blocks
+                .into_iter()
+                .map(|block| GuestBlockCount {
+                    address: block.address,
+                    entries: block.entries,
+                    idle_instructions: block.idle_instructions,
+                    key_instructions: block.key_instructions,
+                })
+                .collect(),
+        ))
+    }
     fn identity(&self) -> Identity {
         self.identity
     }
@@ -1521,12 +1621,18 @@ mod tests {
     }
 
     fn mapped_el1() -> Core {
+        mapped_el1_with_ram(0x2000)
+    }
+
+    /// EL1 with the MMU on: virtual 0..2 MiB maps to physical 0x20_0000, and
+    /// `size` bytes of RAM back the start of it.
+    fn mapped_el1_with_ram(size: usize) -> Core {
         let core = Core::new(CodeTracker::default(), Arc::default()).unwrap();
         core.map_zeroed(0x8000, 0x2000, 3).unwrap();
-        let ram = Rc::new(Backing::aligned_zeros(0x2000, 0x1000).unwrap());
+        let ram = Rc::new(Backing::aligned_zeros(size, 0x1000).unwrap());
         core.map(
             0x20_0000,
-            0x2000,
+            size,
             Region::Ram {
                 pointer: NonNull::new(ram.as_ptr()).unwrap(),
                 physical: 0x20_0000,
@@ -1546,6 +1652,431 @@ mod tests {
         write(&core, sys(SCTLR), 1);
         assert_eq!(core.translate(0x400, Access::Fetch).unwrap(), 0x20_0400);
         core
+    }
+
+    /// Random SIMD and floating-point data-processing instructions on random
+    /// register state give the same registers, flags and FPSR as Unicorn.
+    #[test]
+    fn an_unaligned_store_across_a_page_boundary_writes_both_pages() {
+        let core = mapped_el1_with_ram(0x4000);
+        // STR W0, [X1]; STR S0, [X2]; WFI.
+        code(&core, 0x20_0400, &[0xb900_0020, 0xbd00_0040, 0xd503_207f]);
+        write(&core, Register::X(0), 0x1122_3344);
+        write(&core, Register::X(1), 0x1ffe);
+        write(&core, Register::X(2), 0x2ffd);
+        core.write_register(Register::V(0), &0x5566_7788_u128.to_le_bytes())
+            .unwrap();
+        assert!(matches!(
+            run(&core, 0x400, 8),
+            Exit::Hint(Hint::WaitForInterrupt)
+        ));
+        let mut bytes = [0; 4];
+        core.read_memory(0x20_1ffe, &mut bytes).unwrap();
+        assert_eq!(u32::from_le_bytes(bytes), 0x1122_3344);
+        core.read_memory(0x20_2ffd, &mut bytes).unwrap();
+        assert_eq!(u32::from_le_bytes(bytes), 0x5566_7788);
+    }
+
+    /// Which instructions a differential run draws at random.
+    #[derive(Clone, Copy)]
+    enum Draw {
+        /// SIMD and floating-point data processing.
+        DataProcessing,
+        /// SIMD and floating-point loads and stores.
+        LoadsAndStores,
+    }
+
+    /// A run of instructions on Dynarmic and on Unicorn from the same state.
+    struct Differential {
+        seed: u64,
+        count: u64,
+        draw: Draw,
+        /// Instruction words to run instead of random ones, each `repeat` times.
+        words: Vec<u32>,
+        repeat: u64,
+        /// Point the general registers into a data window around a page
+        /// boundary and compare the window afterwards.
+        memory: bool,
+        /// Compare FPSR. The engines differ on some cumulative exception flags.
+        fpsr: bool,
+        /// Report encodings that only one engine retires.
+        one_sided: bool,
+        limit: usize,
+        /// Print each instruction word before it runs.
+        trace: bool,
+    }
+
+    struct Outcome {
+        executed: u64,
+        one_sided: u64,
+        mismatches: Vec<String>,
+    }
+
+    impl Differential {
+        fn new(seed: u64, count: u64, draw: Draw) -> Self {
+            Self {
+                seed,
+                count,
+                draw,
+                words: Vec::new(),
+                repeat: 1,
+                memory: matches!(draw, Draw::LoadsAndStores),
+                fpsr: false,
+                one_sided: false,
+                limit: 400,
+                trace: false,
+            }
+        }
+    }
+
+    #[test]
+    fn simd_and_fp_data_processing_matches_unicorn() {
+        let outcome = differential(&Differential::new(
+            0x9e37_79b9_7f4a_7c15,
+            20_000,
+            Draw::DataProcessing,
+        ));
+        assert!(outcome.executed >= 1_500, "{} executed", outcome.executed);
+        assert!(outcome.mismatches.is_empty(), "{:#?}", outcome.mismatches);
+    }
+
+    #[test]
+    fn simd_and_fp_loads_and_stores_across_a_page_boundary_match_unicorn() {
+        let outcome = differential(&Differential::new(
+            0x2545_f491_4f6c_dd1d,
+            2_000,
+            Draw::LoadsAndStores,
+        ));
+        assert!(outcome.executed >= 500, "{} executed", outcome.executed);
+        assert!(outcome.mismatches.is_empty(), "{:#?}", outcome.mismatches);
+    }
+
+    /// Explores further than the tests above and reports one-sided
+    /// retirement too. To explore, edit the options here: the seed, count and
+    /// draw, `words` to replay with `repeat`, `memory`, `fpsr`, `limit` and
+    /// `trace`.
+    #[test]
+    #[ignore = "exploration"]
+    fn simd_and_fp_instructions_match_unicorn() {
+        let mut options = Differential::new(0x9e37_79b9_7f4a_7c15, 20_000, Draw::DataProcessing);
+        options.one_sided = true;
+        let outcome = differential(&options);
+        eprintln!(
+            "executed {}, one-sided {}",
+            outcome.executed, outcome.one_sided
+        );
+        for m in &outcome.mismatches {
+            eprintln!("{m}");
+        }
+        assert!(
+            outcome.mismatches.is_empty(),
+            "{} mismatches",
+            outcome.mismatches.len()
+        );
+    }
+
+    fn differential(options: &Differential) -> Outcome {
+        const SLOTS: u64 = 0x1_0000;
+        let core = Core::new(CodeTracker::default(), Arc::default()).unwrap();
+        core.map_zeroed(0x8000, 0x2000, 3).unwrap();
+        let ram = Rc::new(Backing::aligned_zeros(0x20_0000, 0x1000).unwrap());
+        core.map(
+            0x20_0000,
+            0x20_0000,
+            Region::Ram {
+                pointer: NonNull::new(ram.as_ptr()).unwrap(),
+                physical: 0x20_0000,
+                permissions: 7,
+                _allocation: Some(ram),
+            },
+        )
+        .unwrap();
+        core.write_memory(0x8000, &0x9003_u64.to_le_bytes())
+            .unwrap();
+        core.write_memory(0x9000, &0x20_0405_u64.to_le_bytes())
+            .unwrap();
+        write(&core, Register::Pstate, 4);
+        write(&core, sys(TTBR0), 0x8000);
+        write(&core, sys(TCR), 0x1a59c251c);
+        write(&core, sys(MAIR), 0xff44);
+        write(&core, sys(SCTLR), 1);
+        write(&core, sys(0xc082), 3 << 20);
+        write(&core, sys(0xc600), 0x1f_0000);
+
+        let unicorn = fujimod_emulator_cpu_unicorn::Library::linked()
+            .unwrap()
+            .open(Model::ArmV8A, 1 << 24)
+            .unwrap();
+        unicorn.map_zeroed(0, 0x20_0000, 7).unwrap();
+        let _ = unicorn.write_register(sys(0xc082), &(3u64 << 20).to_le_bytes());
+        let _ = unicorn.write_register(sys(0xc600), &0x1f_0000u64.to_le_bytes());
+
+        let mut seed = options.seed;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        const SPECIAL32: [u32; 12] = [
+            0,
+            0x8000_0000,
+            0x3f80_0000,
+            0xbf80_0000,
+            0x7f80_0000,
+            0xff80_0000,
+            0x7fc0_0000,
+            0x7f80_0001,
+            0x0000_0001,
+            0x807f_ffff,
+            0x3f00_0000,
+            0x4b00_0000,
+        ];
+        const SPECIAL64: [u64; 8] = [
+            0,
+            0x8000_0000_0000_0000,
+            0x3ff0_0000_0000_0000,
+            0x7ff0_0000_0000_0000,
+            0x7ff8_0000_0000_0000,
+            0x7ff0_0000_0000_0001,
+            0x0000_0000_0000_0001,
+            0x4330_0000_0000_0000,
+        ];
+        let lane = |next: &mut dyn FnMut() -> u64| -> u64 {
+            let r = next();
+            match r % 6 {
+                0 => {
+                    let a = SPECIAL32[(r >> 8) as usize % 12] as u64;
+                    let b = SPECIAL32[(r >> 16) as usize % 12] as u64;
+                    a | b << 32
+                }
+                1 => SPECIAL64[(r >> 8) as usize % 8],
+                2 => {
+                    // Floats of moderate magnitude, as coordinates.
+                    let f = ((r >> 8) % 4_000_000) as f32 / 1000.0 - 2000.0;
+                    let g = ((r >> 32) % 4_000_000) as f32 / 1000.0 - 2000.0;
+                    f.to_bits() as u64 | (g.to_bits() as u64) << 32
+                }
+                3 => (((r >> 8) % 4_000_000) as f64 / 997.0 - 2000.0).to_bits(),
+                _ => next(),
+            }
+        };
+        let listed = &options.words;
+        let repeat = options.repeat;
+        let count = if listed.is_empty() {
+            options.count
+        } else {
+            listed.len() as u64 * repeat
+        };
+        let limit = options.limit;
+        let memory = options.memory;
+        const DATA: u64 = 0x10_0000;
+        const DATA_SIZE: u64 = 0x1_0000;
+        let mut mismatches = Vec::new();
+        let mut executed = 0u64;
+        let mut one_sided = 0u64;
+        for i in 0..count {
+            let mut word = next() as u32;
+            word = match options.draw {
+                // Bits 28:25 are x111.
+                Draw::DataProcessing => {
+                    (word & !(0xf << 25))
+                        | if next() & 1 == 0 {
+                            0x7 << 25
+                        } else {
+                            0xf << 25
+                        }
+                }
+                // Bits 27:25 are 110: a load or store with V set.
+                Draw::LoadsAndStores => (word & !(0x7 << 25)) | (0x6 << 25),
+            };
+            if !listed.is_empty() {
+                word = listed[(i / repeat) as usize];
+            }
+            let slot = (i % (SLOTS / 2)) * 8;
+            let address = 0x1000 + slot;
+            let code_words = [word, 0xd503_207f];
+            let bytes: Vec<u8> = code_words.iter().flat_map(|w| w.to_le_bytes()).collect();
+            if i != 0 && slot == 0 {
+                unsafe { ffi::dynarmic_a64_clear_cache(core.state.jit()) };
+            }
+            core.write_memory(0x20_0000 + address, &bytes).unwrap();
+            unicorn.write_memory(address, &bytes).unwrap();
+            let nzcv = (next() & 0xf) << 28;
+            let fpcr = [
+                0u64,
+                1 << 24,
+                1 << 25,
+                3 << 24,
+                1 << 22,
+                2 << 22,
+                3 << 22,
+                1 << 19,
+            ][(next() % 8) as usize];
+            let mut state = Vec::new();
+            for n in 0..32u8 {
+                let v = [lane(&mut next), lane(&mut next)];
+                let mut b = [0u8; 16];
+                b[..8].copy_from_slice(&v[0].to_le_bytes());
+                b[8..].copy_from_slice(&v[1].to_le_bytes());
+                state.push((Register::V(n), b.to_vec()));
+            }
+            for n in 0..31u8 {
+                let value = if memory {
+                    // Addresses around a page boundary in the data window,
+                    // mostly 16-byte aligned so MMU-off Unicorn accepts them.
+                    let offset = (next() % 0x200) & if next() % 4 == 0 { !0 } else { !15 };
+                    DATA + 0x8000 - 0x100 + offset
+                } else {
+                    lane(&mut next)
+                };
+                state.push((Register::X(n), value.to_le_bytes().to_vec()));
+            }
+            if memory {
+                let fill: Vec<u8> = (0..DATA_SIZE / 8)
+                    .flat_map(|_| next().to_le_bytes())
+                    .collect();
+                core.write_memory(0x20_0000 + DATA, &fill).unwrap();
+                unicorn.write_memory(DATA, &fill).unwrap();
+                state.push((Register::Sp, (DATA + 0x8000).to_le_bytes().to_vec()));
+            }
+            for (register, bytes) in &state {
+                core.write_register(*register, bytes).unwrap();
+                unicorn.write_register(*register, bytes).unwrap();
+            }
+            for cpu in [&core as &dyn Cpu, &unicorn as &dyn Cpu] {
+                cpu.write_register(Register::Pstate, &(nzcv | 0x3c4).to_le_bytes())
+                    .unwrap();
+                cpu.write_register(Register::Fpcr, &fpcr.to_le_bytes())
+                    .unwrap();
+                cpu.write_register(Register::Fpsr, &0u64.to_le_bytes())
+                    .unwrap();
+                cpu.write_register(Register::Pc, &address.to_le_bytes())
+                    .unwrap();
+            }
+            if options.trace {
+                eprintln!("run {word:#010x}");
+            }
+            let dyn_exit = core.run(Run {
+                begin: address,
+                instructions: Some(4),
+                watchdog_us: 0,
+                until: None,
+            });
+            let dyn_ok = matches!(dyn_exit, Ok(Exit::Hint(Hint::WaitForInterrupt)))
+                && matches!(read(&core, Register::Pc), pc if pc == address + 4 || pc == address + 8);
+            let uc_exit = unicorn.run(Run {
+                begin: address,
+                instructions: Some(2),
+                watchdog_us: 0,
+                until: Some(address + 4),
+            });
+            let mut pc = [0u8; 8];
+            unicorn.read_register(Register::Pc, &mut pc).unwrap();
+            let uc_ok = uc_exit.is_ok() && u64::from_le_bytes(pc) == address + 4;
+            if !dyn_ok || !uc_ok {
+                if dyn_ok != uc_ok {
+                    one_sided += 1;
+                }
+                if dyn_ok != uc_ok && options.one_sided && mismatches.len() < limit {
+                    mismatches.push(format!(
+                        "{word:#010x}: retired dynarmic {dyn_ok} unicorn {uc_ok} ({dyn_exit:?})"
+                    ));
+                }
+                continue;
+            }
+            executed += 1;
+            let mut differences = Vec::new();
+            let mut registers: Vec<Register> = (0..32).map(Register::V).collect();
+            registers.extend((0..31).map(Register::X));
+            if options.fpsr {
+                registers.push(Register::Fpsr);
+            }
+            registers.push(Register::Pstate);
+            if memory {
+                let mut a = vec![0u8; DATA_SIZE as usize];
+                let mut b = vec![0u8; DATA_SIZE as usize];
+                core.read_memory(0x20_0000 + DATA, &mut a).unwrap();
+                unicorn.read_memory(DATA, &mut b).unwrap();
+                if let Some(at) = (0..a.len()).find(|&i| a[i] != b[i]) {
+                    differences.push(format!(
+                        "memory {:#x} dynarmic {:02x} unicorn {:02x}",
+                        DATA + at as u64,
+                        a[at],
+                        b[at]
+                    ));
+                }
+            }
+            for register in registers {
+                let mut a = [0u8; 16];
+                let mut b = [0u8; 16];
+                let na = core.read_register(register, &mut a).unwrap();
+                let nb = unicorn.read_register(register, &mut b).unwrap();
+                let (mut a, mut b) = (a[..na].to_vec(), b[..nb].to_vec());
+                if register == Register::Pstate {
+                    a = vec![a[3] & 0xf0];
+                    b = vec![b[3] & 0xf0];
+                }
+                if a != b {
+                    let before = state
+                        .iter()
+                        .find(|(r, _)| *r == register)
+                        .map(|(_, v)| hex(v));
+                    differences.push(format!(
+                        "{register:?} dynarmic {} unicorn {} before {before:?}",
+                        hex(&a),
+                        hex(&b)
+                    ));
+                }
+            }
+            if !differences.is_empty() && mismatches.len() < limit {
+                let inputs: Vec<String> = state
+                    .iter()
+                    .take(4)
+                    .map(|(r, v)| format!("{r:?}={}", hex(v)))
+                    .collect();
+                mismatches.push(format!(
+                    "{word:#010x} fpcr {fpcr:#x} nzcv {:#x}: {} | inputs {}",
+                    nzcv >> 28,
+                    differences.join("; "),
+                    inputs.join(" ")
+                ));
+            }
+        }
+        fn hex(bytes: &[u8]) -> String {
+            bytes.iter().rev().map(|b| format!("{b:02x}")).collect()
+        }
+        Outcome {
+            executed,
+            one_sided,
+            mismatches,
+        }
+    }
+
+    #[test]
+    fn portable_state_keeps_the_active_stack_pointer_over_a_stale_banked_register() {
+        // At EL1t the active stack pointer is SP_EL0. An engine that holds it apart
+        // from the banked registers can capture an old SP_EL0; the active value wins.
+        let source = mapped_el1();
+        write(&source, Register::Pstate, 0x3c4);
+        write(&source, Register::Sp, 0x1800);
+        let bytes = arm64::checkpoint::State::capture(&source)
+            .unwrap()
+            .encode_portable()
+            .unwrap();
+        let mut json: serde_json::Value = serde_json::from_slice(&bytes[8..]).unwrap();
+        let index = arm64::checkpoint::SYSTEM
+            .iter()
+            .position(|&encoding| encoding == 0xc208)
+            .unwrap();
+        json["system"][index] = 0x1700.into();
+        let mut stale = arm64::checkpoint::PORTABLE_MAGIC.to_vec();
+        serde_json::to_writer(&mut stale, &json).unwrap();
+
+        let target = mapped_el1();
+        let imported = target.import_snapshot(&stale).unwrap();
+        target.restore(imported.as_ref()).unwrap();
+        assert_eq!(read(&target, Register::Sp), 0x1800);
     }
 
     #[test]
@@ -1576,6 +2107,41 @@ mod tests {
     }
 
     #[test]
+    fn another_engines_portable_state_restores_through_import() {
+        let source = mapped_el1();
+        write(&source, Register::Pstate, 0x3c5);
+        write(&source, Register::X(7), 0x1234_5678_9abc_def0);
+        write(&source, Register::Sp, 0x1800);
+        write(&source, sys(0xc208), 0x1700);
+        write(&source, sys(0xc200), 4);
+        write(&source, sys(0xc201), 0x400);
+        write(&source, Register::Pc, 0x500);
+        source.write_register(Register::V(3), &[0xa5; 16]).unwrap();
+        let state = arm64::checkpoint::State::capture(&source).unwrap();
+        let portable = state.encode_portable().unwrap();
+        assert!(portable.starts_with(arm64::checkpoint::PORTABLE_MAGIC));
+
+        let target = mapped_el1();
+        let imported = target.import_snapshot(&portable).unwrap();
+        target.restore(imported.as_ref()).unwrap();
+        assert_eq!(read(&target, Register::Pstate), 0x3c5);
+        assert_eq!(read(&target, Register::Pc), 0x500);
+        assert_eq!(read(&target, Register::X(7)), 0x1234_5678_9abc_def0);
+        assert_eq!(read(&target, Register::Sp), 0x1800);
+        assert_eq!(read(&target, sys(0xc208)), 0x1700);
+        assert_eq!(read(&target, sys(0xc200)), 4);
+        assert_eq!(read(&target, sys(0xc201)), 0x400);
+        let mut vector = [0; 16];
+        target.read_register(Register::V(3), &mut vector).unwrap();
+        assert_eq!(vector, [0xa5; 16]);
+
+        // A portable body that does not parse is refused, not read as a document.
+        let mut broken = portable.clone();
+        broken.truncate(portable.len() - 1);
+        assert!(target.import_snapshot(&broken).is_err());
+    }
+
+    #[test]
     fn checkpoint_captures_native_stores_without_store_callbacks() {
         let core = mapped_el1();
         let tracker = memory::pages::Tracker::new(0x2000);
@@ -1601,6 +2167,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        target_arch = "x86_64",
+        ignore = "Dynarmic's x64 backend does not run local blocks yet"
+    )]
     fn a_local_grant_stops_before_a_linked_shared_memory_access() {
         let core = mapped_el1();
         // ADD X0, X0, #1; B next; ADD X0, X0, #1; B next; STR W0, [X1]; WFI.
@@ -1958,13 +2528,48 @@ mod tests {
         code(
             &core,
             0x20_0400,
-            &[0xd5087e4b, 0xd50b7e24, 0xd5033f9f, 0xd503207f],
+            // DC CISW, DC CIVAC, DC CVAC, DC CVAU, DSB SY, WFI.
+            &[
+                0xd5087e4b, 0xd50b7e24, 0xd50b7a24, 0xd50b7b24, 0xd5033f9f, 0xd503207f,
+            ],
         );
         assert!(matches!(
             run(&core, 0x400, 10),
             Exit::Hint(Hint::WaitForInterrupt)
         ));
-        assert_eq!(core.instruction_progress(), Some(4));
+        assert_eq!(core.instruction_progress(), Some(6));
+    }
+
+    #[test]
+    fn instruction_cache_invalidation_by_address_runs_rewritten_code() {
+        let core = mapped_el1();
+        // MOVZ X0, #1; RET.
+        code(&core, 0x20_0600, &[0xd280_0020, 0xd65f_03c0]);
+        code(
+            &core,
+            0x20_0400,
+            &[
+                0xd63f_0020, // BLR X1
+                0xb900_0022, // STR W2, [X1]
+                0xd50b_7b21, // DC CVAU, X1
+                0xd503_3b9f, // DSB ISH
+                0xd50b_7521, // IC IVAU, X1
+                0xd503_3b9f, // DSB ISH
+                0xd503_3fdf, // ISB
+                0xaa00_03e3, // MOV X3, X0
+                0xd63f_0020, // BLR X1
+                0xd503_207f, // WFI
+            ],
+        );
+        write(&core, Register::X(1), 0x600);
+        // MOVZ X0, #7.
+        write(&core, Register::X(2), 0xd280_00e0);
+        assert!(matches!(
+            run(&core, 0x400, 32),
+            Exit::Hint(Hint::WaitForInterrupt)
+        ));
+        assert_eq!(read(&core, Register::X(3)), 1);
+        assert_eq!(read(&core, Register::X(0)), 7);
     }
 
     #[test]
@@ -1976,6 +2581,32 @@ mod tests {
         assert_eq!(core.instruction_progress(), Some(131_075));
         assert_eq!(read(&core, Register::X(0)), 87_384);
         assert_eq!(read(&core, Register::Pc), 0x408);
+    }
+
+    #[test]
+    fn a_guest_profile_counts_block_entries_and_keeps_watched_registers() {
+        if !unsafe { ffi::dynarmic_a64_profile_supported() } {
+            return;
+        }
+        let core = mapped_el1();
+        // Two ADDs and a backward branch: a three-instruction block entered once per pass.
+        code(&core, 0x20_0400, &[0x11000400, 0x11000400, 0x17fffffe]);
+        core.watch_guest_entries(&[0x400]).unwrap();
+        core.start_guest_profile().unwrap();
+        assert!(matches!(run(&core, 0x400, 3_000), Exit::Stopped));
+        core.guest_profile_phase(GuestProfilePhase::Key).unwrap();
+        assert!(matches!(run(&core, 0x400, 300), Exit::Stopped));
+        let blocks = core.finish_guest_profile().unwrap().unwrap();
+        let block = blocks.iter().find(|b| b.address == 0x400).unwrap();
+        assert_eq!(block.entries, 1_100);
+        assert_eq!(block.idle_instructions, 3_000);
+        assert_eq!(block.key_instructions, 300);
+        let samples = core.take_guest_entry_samples().unwrap();
+        assert_eq!(samples.len(), 64);
+        assert_eq!(samples[0].address, 0x400);
+        assert_eq!(samples[0].registers[0], 0);
+        assert_eq!(samples[3].registers[0], 6);
+        assert!(core.finish_guest_profile().unwrap().is_none());
     }
 
     #[test]

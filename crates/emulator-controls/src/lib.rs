@@ -108,6 +108,9 @@ struct Checks<'a> {
     nodes: &'a Nodes<'a>,
     calibration: Option<&'a dyn Calibration>,
     location: Option<ConfigurationLocation>,
+    /// A loader panel exists before the firmware loads its configuration, so
+    /// calibrated bands contribute no checks until the REC panel replaces it.
+    provisional: bool,
     /// Calibration offsets of every admitted band on each ADC channel.
     channel_tags: BTreeMap<u8, BTreeSet<u32>>,
     /// The located predicate behind each scanner record.
@@ -170,7 +173,10 @@ impl Checks<'_> {
             }
         }
         if !tags.is_empty() && (self.calibration.is_none() || self.location.is_none()) {
-            return Err("Calibrated input has no checked loaded-calibration location".into());
+            if !self.provisional {
+                return Err("Calibrated input has no checked loaded-calibration location".into());
+            }
+            tags.clear();
         }
         for tag in tags {
             let raw = self
@@ -236,7 +242,30 @@ pub fn compile(
     calibration: Option<&dyn Calibration>,
     ticks_per_second: u64,
 ) -> Result<Controls, String> {
+    compile_with(located, definition, calibration, ticks_per_second, false)
+}
+
+/// Compile a loader start's panel before the firmware has loaded the
+/// configuration its ADC bands are checked against. Calibrated bands keep
+/// their scanner checks and omit only the loaded-bound checks; the REC panel
+/// replaces this one once the configuration exists.
+pub fn compile_provisional(
+    located: &Located,
+    definition: &Value,
+    ticks_per_second: u64,
+) -> Result<Controls, String> {
+    compile_with(located, definition, None, ticks_per_second, true)
+}
+
+fn compile_with(
+    located: &Located,
+    definition: &Value,
+    calibration: Option<&dyn Calibration>,
+    ticks_per_second: u64,
+    provisional: bool,
+) -> Result<Controls, String> {
     let nodes = Nodes::new(definition)?;
+    let poll_ticks = (ticks_per_second / 1000).max(1);
     // Rotary steps go to the encoder, never to scanner buttons.
     // Each control's rotary encoder, resolved once.
     let encoders: Vec<Result<Option<contact_driver::Interface>, String>> = located
@@ -304,6 +333,7 @@ pub fn compile(
         nodes: &nodes,
         calibration,
         location: located.calibration,
+        provisional,
         channel_tags,
         sources,
     };
@@ -339,7 +369,7 @@ pub fn compile(
                         position: state.position.clone(),
                         ready: Vec::new(),
                         expected: Vec::new(),
-                        hold_ticks: 0,
+                        hold_ticks: if provisional { poll_ticks } else { 0 },
                     })
                 }
             })
@@ -434,7 +464,6 @@ pub fn compile(
             });
         }
     }
-    let poll_ticks = (ticks_per_second / 1000).max(1);
     Ok(Controls {
         wiring: switch_panel::Spec {
             controls: plan.controls,
@@ -460,16 +489,51 @@ pub fn adc_levels(
     key: &fujimod_catalog_wiring::AnalogKey,
     calibration: Option<&dyn Calibration>,
 ) -> Result<(u16, u16), String> {
+    adc_levels_from(key, calibration, None)
+}
+
+/// [`adc_levels`] for a channel that reads `current` now. On a shifted
+/// ladder, the shift whose band or rest holds `current` is kept, so a press
+/// and its release leave the shifting control (the X-T20's AUTO lever)
+/// where it is; without one, the first shift is used.
+pub fn adc_levels_from(
+    key: &fujimod_catalog_wiring::AnalogKey,
+    calibration: Option<&dyn Calibration>,
+    current: Option<u16>,
+) -> Result<(u16, u16), String> {
     let levels = key.analog_levels;
     let mask = |interval: &AdcInterval| {
         panel::interval_mask(interval, calibration, levels).map_err(|panel::Unresolved(why)| why)
     };
+    let sample =
+        |level: u64| u16::try_from(level).map_err(|_| "ADC level exceeds 16 bits".to_owned());
+    let limit = u64::from(levels);
+    if !key.shifted.is_empty() {
+        let shifts = key
+            .shifted
+            .iter()
+            .map(|shift| Ok((mask(&shift.band)?, mask(&shift.rest)?)))
+            .collect::<Result<Vec<_>, String>>()?;
+        let (band, rest) = current
+            .and_then(|current| {
+                shifts.iter().find(|(band, rest)| {
+                    band.contains(u64::from(current)) || rest.contains(u64::from(current))
+                })
+            })
+            .unwrap_or(&shifts[0]);
+        let pressed = band
+            .level(limit, limit)
+            .ok_or("the key's ADC band is empty")?;
+        let released = rest
+            .level(current.map_or(limit, u64::from), limit)
+            .ok_or("the ladder's rest band is empty")?;
+        return Ok((sample(pressed)?, sample(released)?));
+    }
     let mut others = mask::Mask::default();
     for interval in &key.others {
         others = others.union(&mask(interval)?);
     }
     let band = mask(&key.band)?;
-    let limit = u64::from(levels);
     let pressed = band
         .difference(&others)
         .level(limit, limit)
@@ -478,8 +542,6 @@ pub fn adc_levels(
         .difference(&band.union(&others))
         .level(limit - 1, limit)
         .ok_or("every ADC level reads as an input")?;
-    let sample =
-        |level: u64| u16::try_from(level).map_err(|_| "ADC level exceeds 16 bits".to_owned());
     Ok((sample(pressed)?, sample(released)?))
 }
 
@@ -492,11 +554,30 @@ pub fn connect(
     selection: &ResolvedSelection,
     ticks_per_second: u64,
 ) -> Result<Vec<Problem>, String> {
+    connect_with(session, selection, ticks_per_second, true)
+}
+
+/// Install the catalog panel a loader start exposes before its firmware has
+/// loaded the configuration calibrated bands are checked against.
+pub fn connect_provisional(
+    session: &mut Session,
+    selection: &ResolvedSelection,
+    ticks_per_second: u64,
+) -> Result<Vec<Problem>, String> {
+    connect_with(session, selection, ticks_per_second, false)
+}
+
+fn connect_with(
+    session: &mut Session,
+    selection: &ResolvedSelection,
+    ticks_per_second: u64,
+    live: bool,
+) -> Result<Vec<Problem>, String> {
     if session.controls.is_some() {
         return Ok(Vec::new());
     }
     let located = fujimod_catalog_wiring::locate(selection)?;
-    let controls = {
+    let controls = if live {
         let calibration = located
             .calibration
             .map(|location| LiveCalibration::new(session, location))
@@ -509,6 +590,8 @@ pub fn connect(
                 .map(|calibration| calibration as &dyn Calibration),
             ticks_per_second,
         )?
+    } else {
+        compile_provisional(&located, &session.definition, ticks_per_second)?
     };
     session.configure_controls(controls.wiring)?;
     if let Err(error) = session.configure_contact_driver(controls.confirmation) {
@@ -684,6 +767,7 @@ mod tests {
             others: vec![literal(300, 399)],
             calibration: None,
             analog_levels: 1024,
+            shifted: Vec::new(),
         };
         assert_eq!(super::adc_levels(&key, None), Ok((149, 1023)));
         // A band that claims the top pushes the rest level into the longest free run.
@@ -694,6 +778,45 @@ mod tests {
         assert_eq!(super::adc_levels(&key, None), Ok((179, 649)));
         key.others = vec![literal(0, 1023)];
         assert!(super::adc_levels(&key, None).is_err());
+    }
+
+    #[test]
+    fn a_shifted_ladder_keeps_the_shift_the_channel_reads() {
+        let literal = |lower, upper| AdcInterval::Literal {
+            lower,
+            upper,
+            when: None,
+            unless: Vec::new(),
+        };
+        let shift = |band, rest| fujimod_catalog_wiring::ShiftedBand { band, rest };
+        let key = fujimod_catalog_wiring::AnalogKey {
+            channel: 4,
+            band: literal(100, 120),
+            // The shifting control's own wide bands enclose the key's bands.
+            others: vec![literal(0, 120), literal(500, 620)],
+            calibration: None,
+            analog_levels: 1024,
+            shifted: vec![
+                shift(literal(100, 120), literal(0, 50)),
+                shift(literal(600, 620), literal(500, 550)),
+            ],
+        };
+        let within = |level: u16, low: u16, high: u16| (low..=high).contains(&level);
+        // No current sample: the first shift.
+        let (down, up) = super::adc_levels_from(&key, None, None).unwrap();
+        assert!(within(down, 100, 120) && within(up, 0, 50), "{down} {up}");
+        // Resting in the second shift: press and release stay in it.
+        assert_eq!(
+            super::adc_levels_from(&key, None, Some(520))
+                .map(|(down, up)| (within(down, 600, 620), up)),
+            Ok((true, 520))
+        );
+        // Pressed in the second shift: the release returns to its rest.
+        let (down, up) = super::adc_levels_from(&key, None, Some(610)).unwrap();
+        assert!(
+            within(down, 600, 620) && within(up, 500, 550),
+            "{down} {up}"
+        );
     }
 
     #[test]
@@ -722,6 +845,7 @@ mod tests {
             others: vec![configuration(0x10, 0x12), configuration(0x18, 0x1a)],
             calibration: None,
             analog_levels: 4096,
+            shifted: Vec::new(),
         };
         let calibration: &dyn super::Calibration = &image;
         assert_eq!(super::adc_levels(&key, Some(calibration)), Ok((245, 4095)));

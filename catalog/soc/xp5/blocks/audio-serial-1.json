@@ -14,6 +14,8 @@
     {
       "kind": "located",
       "firmware_ids": [
+        "xe5-112",
+        "xs20-330",
         "xt5-431"
       ]
     }

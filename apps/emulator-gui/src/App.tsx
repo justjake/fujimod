@@ -7,11 +7,11 @@ import { LoadingAssets } from '@fujimod/emulator-ui/LoadingAssets';
 import type { EngineConfig } from '@fujimod/emulator-ui/engine/api';
 import { faultFrom } from '@fujimod/emulator-ui/engine/fault';
 import { shownError } from '@fujimod/emulator-ui/ui/shown-error';
-import { nativePanel } from './panel';
+import { mainScreen, nativePanel, otherScreens, type MainScreen, type OtherScreen } from './panel';
 import { RemoteEngine } from '@fujimod/emulator-ui/engine/remote';
 import { ViewportControls } from '@fujimod/emulator-ui/ViewportControls';
 import type { NativeCamera, NativeCatalog, NativeSessionState } from './native';
-import type { BootChoice, LauncherCamera, LaunchRequest } from './launch';
+import type { BootChoice, LauncherCamera, LauncherSetup, LaunchRequest } from './launch';
 import { desktopBridge } from './desktop';
 import '@fujimod/emulator-ui/viewport-controls.css';
 import './app.css';
@@ -20,6 +20,7 @@ export default function App() {
   const bridge = desktopBridge();
   const [state, setState] = createSignal(sessionState(), { equals: false });
   const [cameras, setCameras] = createSignal<LauncherCamera[]>([]);
+  const [setups, setSetups] = createSignal<LauncherSetup[]>([]);
   const [firmware, setFirmware] = createSignal('');
   const [boot, setBoot] = createSignal<BootChoice>('stock');
   const [sdCard, setSdCard] = createSignal('');
@@ -27,6 +28,10 @@ export default function App() {
   const [launcherError, setLauncherError] = createSignal('');
   const [pageError, setPageError] = createSignal('');
   const [busy, setBusy] = createSignal(false);
+  const [screens, setScreens] = createSignal<OtherScreen[]>([]);
+  const [viewfinderLive, setViewfinderLive] = createSignal(false);
+  let viewfinder: HTMLCanvasElement | undefined;
+  let split: MainScreen | undefined;
   const [runtime, setRuntime] = createSignal<ReturnType<typeof startSession>>();
   const [model, setModel] = createSignal('');
   const [realTime, setRealTime] = createSignal(false);
@@ -54,6 +59,25 @@ export default function App() {
     });
     void photo.open().catch((error) => session.showFault(faultFrom(error)));
     engine = photo;
+    // The X-H2 draws its rear LCD and its viewfinder through one output and
+    // switches the size: a frame at the main LCD size goes to the LCD view,
+    // any other size (the viewfinder, 1600x1200) to the viewfinder tile.
+    const receive = photo.frames.bind(photo);
+    photo.frames = (listener) =>
+      receive((frame) => {
+        if (!split || !('bitmap' in frame)) return listener(frame);
+        if (frame.width === split.width && frame.height === split.height) {
+          setViewfinderLive(false);
+          return listener(frame);
+        }
+        if (!viewfinder) return;
+        if (viewfinder.width !== frame.width || viewfinder.height !== frame.height) {
+          viewfinder.width = frame.width;
+          viewfinder.height = frame.height;
+        }
+        viewfinder.getContext('2d')?.drawImage(frame.bitmap, 0, 0);
+        setViewfinderLive(true);
+      });
     let catalog: NativeCatalog | undefined;
     let nativeState: NativeSessionState | undefined;
     let sessionInitialized = false;
@@ -98,6 +122,8 @@ export default function App() {
       const controls = metadata?.controls as PhysicalControls | undefined;
       if (!metadata || !controls) throw Error('The native camera catalog did not arrive.');
       const panel = nativePanel(metadata.body, initial.inputs, controls);
+      setScreens(otherScreens(metadata.body));
+      split = mainScreen(metadata.body);
       updateState((value) => {
         value.idle = false;
         value.panelVisible = true;
@@ -158,6 +184,19 @@ export default function App() {
     }
   }
 
+  async function openSetup(path: string | undefined) {
+    if (!bridge || !path || busy()) return;
+    setBusy(true);
+    setLauncherError('');
+    try {
+      await startCamera(await bridge.openSetup(path));
+    } catch (error) {
+      setLauncherError(shownError(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function openCamera(request: LaunchRequest) {
     if (!bridge || busy()) return;
     setBusy(true);
@@ -188,6 +227,10 @@ export default function App() {
         setCameras(rows);
         setFirmware(rows[0]?.firmware ?? '');
       })
+      .catch((error) => setLauncherError(shownError(error)));
+    void bridge
+      .launcherSetups()
+      .then(setSetups)
       .catch((error) => setLauncherError(shownError(error)));
     void bridge.connection().then(async (endpoint) => {
       if (!endpoint) return;
@@ -249,6 +292,29 @@ export default function App() {
           />
         }
       >
+        <Show when={!state().idle && screens().length}>
+          <section class="screen-strip" aria-label="Other screens">
+            <For each={screens()}>
+              {(screen) => (
+                <div
+                  class={['screen-tile', { live: !!screen.streamed && viewfinderLive() }]}
+                  style={{ 'aspect-ratio': screen.aspect }}
+                >
+                  <Show when={screen.streamed}>
+                    <canvas
+                      ref={(element) => {
+                        viewfinder = element;
+                      }}
+                      aria-label={screen.name}
+                    />
+                  </Show>
+                  <strong>{screen.name}</strong>
+                  <span>{screen.status}</span>
+                </div>
+              )}
+            </For>
+          </section>
+        </Show>
         <Show when={state().idle}>
           <section class="launcher" aria-labelledby="emulator-title">
             <Show
@@ -350,6 +416,30 @@ export default function App() {
               >
                 {busy() ? 'Opening…' : 'Open camera'}
               </button>
+              <section class="setups" aria-labelledby="setups-title">
+                <h3 id="setups-title">Setups</h3>
+                <For each={setups()}>
+                  {(setup) => (
+                    <button
+                      type="button"
+                      class="setup"
+                      disabled={busy()}
+                      title={setup.path}
+                      onClick={() => void openSetup(setup.path)}
+                    >
+                      <strong>{setup.name}</strong>
+                      <span>{setup.body}</span>
+                    </button>
+                  )}
+                </For>
+                <button
+                  type="button"
+                  disabled={busy()}
+                  onClick={() => void bridge!.chooseSetup().then((path) => openSetup(path))}
+                >
+                  Open setup…
+                </button>
+              </section>
               <Show when={launcherError()}>
                 <p class="error" role="alert">
                   {launcherError()}

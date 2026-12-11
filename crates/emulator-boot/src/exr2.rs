@@ -11,7 +11,7 @@ use fujimod_catalog::profiles::{BodyBoard, Radiometry};
 use fujimod_catalog::reference::PartModel;
 use fujimod_catalog_configuration::{Exr2RunScene, RunVirtualCard};
 use fujimod_catalog_resolution::ResolvedConfiguration;
-use fujimod_catalog_run_inputs::{RunFaceResultProfile, RunSensorFrameClock};
+use fujimod_catalog_run_inputs::{RunAudioInputProfile, RunFaceResultProfile, RunSensorFrameClock};
 use fujimod_emulator_exr2_plan::{BootEntry, Model, Plan};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -115,6 +115,33 @@ pub(super) fn assemble(
             node["model"]["options"] = contact_cam(selection, board)?;
         }
     }
+    if let Some((options, wiring)) = super::x70::usb_endpoints(selection, board)? {
+        let usb = node_named(&mut nodes, "usb", &selection.body.id)?;
+        usb["model"]["options"]["endpoints"] = options;
+        usb["model"]["endpoints"] = wiring;
+    }
+    for node in &mut nodes {
+        if node["model"]["kind"] == "hdmi-sink" {
+            super::x70::hdmi_display(&mut node["model"]["options"])?;
+        }
+    }
+    // The HDMI cable is unplugged at power-on: its contacts read inactive.
+    for connection in
+        selection.body.connections.iter().filter(|connection| {
+            connection.kind == fujimod_catalog::reference::ConnectionKind::Hdmi
+        })
+    {
+        for signal in &connection.signals {
+            if let fujimod_catalog::reference::ConnectionSignal::Gpio {
+                port,
+                pin,
+                active_level,
+            } = signal
+            {
+                set_contact_level(&mut nodes, (*port, *pin), false, *active_level)?;
+            }
+        }
+    }
     // A run that declares a virtual card replaces any clock-only node with the
     // card host. The host owns the SDHCI clock and reset windows.
     if let Some(card) = virtual_card {
@@ -150,6 +177,31 @@ pub(super) fn assemble(
     {
         declare_face_results(&mut nodes, profile);
     }
+    if let Some(ticks) = preset.and_then(|preset| preset.factory_options.image_work_data_ticks) {
+        // The run's output DMA latency replaces the body's, as on the X70.
+        for node in nodes
+            .iter_mut()
+            .filter(|node| node["model"]["kind"] == "output-channel")
+        {
+            // The declared ticks time continuous live-view frames. A still's
+            // one-shot readout keeps the body's latency, which stock waits for
+            // before it programs the still pipeline.
+            node["model"]["options"]["still_clock"] = node["model"]["options"]["clock"].clone();
+            node["model"]["options"]["clock"] = json!({"kind": "fixed", "ticks": ticks});
+        }
+    }
+    if let Some(ticks) = preset.and_then(|preset| preset.factory_options.raw_readback_ticks) {
+        if ticks == 0 {
+            return Err("RAW readback requires positive virtual transfer ticks".into());
+        }
+        node_named(&mut nodes, "image-input", &selection.body.id)?["model"]["options"]["readback_ticks"] =
+            json!(ticks);
+    }
+    if let Some(profile) =
+        preset.and_then(|preset| preset.factory_options.audio_input_profile.as_ref())
+    {
+        declare_audio_input(&mut nodes, profile, &selection.body.id)?;
+    }
     let browser = configuration.browser_camera.is_some();
     let sensor_clock = preset.and_then(|preset| preset.factory_options.sensor_frame_clock.as_ref());
     let initial_rgb = match sensor_clock {
@@ -180,8 +232,17 @@ pub(super) fn assemble(
         scene_value["files"] = json!({"virtual_card_files": {}});
     }
     if initial_rgb.is_some() {
+        // The scene's white pixel has the body's declared scene luminance
+        // (the radiometry the body was calibrated against), not daylight.
+        let white_luminance = board
+            .imaging
+            .as_ref()
+            .and_then(|imaging| imaging.capture_color.as_ref())
+            .and_then(|color| color.radiometry.as_ref())
+            .map(|radiometry| radiometry.white_luminance);
         scene_value["sensors"] = json!({SENSOR_FRAMES: {
-            "width": 1, "height": 1, "pixels": "rgb24", "asset": SENSOR_FRAMES}});
+            "width": 1, "height": 1, "pixels": "rgb24", "asset": SENSOR_FRAMES,
+            "white_luminance": white_luminance}});
     }
     Ok((plan, plan_value, scene_value, initial_rgb))
 }
@@ -373,6 +434,32 @@ fn declare_face_results(nodes: &mut [Value], profile: &RunFaceResultProfile) {
     }
 }
 
+/// A run's declared microphone input turns the body's audio transmitter into
+/// a duplex channel whose receiver delivers that input at the given rate.
+fn declare_audio_input(
+    nodes: &mut [Value],
+    profile: &RunAudioInputProfile,
+    body: &str,
+) -> Result<(), String> {
+    let model = &mut node_named(nodes, "serial-audio-transmitter", body)?["model"];
+    let transmit = model["options"].clone();
+    let sinks: Vec<bool> = model["sinks"]
+        .as_array()
+        .ok_or_else(|| format!("body {body} audio transmitter declares no sinks"))?
+        .iter()
+        .map(|sink| sink["connected"] == true)
+        .collect();
+    let (sample_rate, sample) = match profile {
+        RunAudioInputProfile::DeclaredSilentStereoPcm48000 => (48_000, 0),
+    };
+    *model = json!({"kind": "serial-audio-duplex", "routes": model["routes"], "options": {
+        "receive": {"ram_bytes": transmit["ram_bytes"],
+            "max_transfer_bytes": transmit["max_transfer_bytes"],
+            "ticks_per_second": 12_000_000, "sample_rate": sample_rate, "sample": sample},
+        "transmit": transmit, "sinks": sinks}});
+    Ok(())
+}
+
 /// The one construction node of a model kind.
 fn node_named<'a>(nodes: &'a mut [Value], kind: &str, body: &str) -> Result<&'a mut Value, String> {
     let mut matching = nodes
@@ -494,7 +581,7 @@ fn card_node(
     Ok(())
 }
 
-/// Set one card contact's reset pad level in the constructed GPIO model.
+/// Set one body contact's reset pad level in the constructed GPIO model.
 fn set_contact_level(
     nodes: &mut [Value],
     (port, pin): (u8, u8),
@@ -504,13 +591,13 @@ fn set_contact_level(
     let node = nodes
         .iter_mut()
         .find(|node| node.get("name").and_then(Value::as_str) == Some("serial_gpio"))
-        .ok_or("a card slot needs the body's serial GPIO node")?;
+        .ok_or("a body contact needs the body's serial GPIO node")?;
     let levels = node["model"]["options"]["input_levels"]
         .as_array_mut()
         .ok_or("the serial GPIO node declares no input levels")?;
     let word = levels
         .get_mut(usize::from(port))
-        .ok_or("a card contact names a port outside the GPIO input levels")?;
+        .ok_or("a body contact names a port outside the GPIO input levels")?;
     let mut value = u32::try_from(word.as_u64().unwrap_or(0))
         .map_err(|_| "the GPIO input level exceeds one port word")?;
     if asserted == active_high {

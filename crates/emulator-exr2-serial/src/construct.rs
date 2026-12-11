@@ -68,30 +68,30 @@ fn x_mount_lens(builder: Builder<'_>, model: Model) -> Result<Built, String> {
     } = builder;
     let Model::XMountLens {
         transport,
-        configuration,
-        startup_ticks,
-        busy_ticks,
-        operation_ticks,
         pins,
         gpio,
         controllers: names,
+        lens,
     } = model
     else {
         return Err("constructor called for another model kind".into());
     };
     Ok(Built::Device({
         let transport: crate::serial_dma::Options = decode(transport)?;
-        let configuration: fujimod_emulator_parts_lens::x_mount_link::Configuration =
-            decode(configuration)?;
         let pins: crate::x_mount_connector::Options = decode(pins)?;
+        let lens = lens
+            .map(|file| {
+                let spec = fujimod_emulator_parts_lens::x_mount::Spec::load(&file)?;
+                let timing = fujimod_emulator_parts_lens::x_mount::Timing::from_description(
+                    spec.timing,
+                    12_000_000,
+                )?;
+                Ok::<_, String>((spec, timing))
+            })
+            .transpose()?;
         let device = crate::x_mount_connector::XMountLens::new(
             transport,
-            configuration,
-            fujimod_emulator_parts_lens::x_mount_lens::Timing {
-                startup_ticks,
-                busy_ticks,
-                operation_ticks,
-            },
+            lens,
             pins,
             resources.pads(&gpio)?,
             controllers(built, names)?,
@@ -227,12 +227,16 @@ fn serial_dma_link(builder: Builder<'_>, model: Model) -> Result<Built, String> 
         .into_iter()
         .map(|(mappings, device)| (Some(mappings), device))
         .collect::<Vec<_>>();
-    assert_eq!(devices.len(), 3);
-    // Serial, request selector and DMA wake one another.
+    // Serial and DMA wake one another; the request selector and a shared
+    // UART wake the DMA, which comes last.
+    let dma = devices.len() - 1;
     Ok(Built::Nodes {
         devices,
         public: 0,
-        edges: vec![(2, 0), (0, 2), (2, 1)],
+        edges: (0..dma)
+            .map(|block| (dma, block))
+            .chain([(0, dma)])
+            .collect(),
     })
 }
 
@@ -328,7 +332,9 @@ fn spi_endpoint(
                 )?,
             ));
             resources.clock(&clock)?.attach_power(alarm.clone())?;
-            Box::new(crate::power_endpoint::PowerEndpoint::new(options, alarm)?)
+            Box::new(
+                fujimod_emulator_exr2_system::power_endpoint::PowerEndpoint::new(options, alarm)?,
+            )
         }
         SerialEndpoint::Panel { options } => {
             let options: fujimod_emulator_parts_io::spi::PanelOptions = decode(options)?;
@@ -343,6 +349,11 @@ fn spi_endpoint(
         SerialEndpoint::Fixed { options } => {
             let options: fujimod_emulator_parts_io::spi::FixedOptions = decode(options)?;
             Box::new(FixedInput::new(options)?)
+        }
+        SerialEndpoint::WordRegisters { options } => {
+            use fujimod_emulator_parts_word_registers::{WordRegisterOptions, WordRegisters};
+            let options: WordRegisterOptions = decode(options)?;
+            Box::new(WordRegisters::new(options)?)
         }
     })
 }

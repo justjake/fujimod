@@ -36,6 +36,10 @@ run = "python scripts/git/commit.py"
 description = "Rebase the topic branch onto its pull request's base (main without one) and push with --force-with-lease"
 run = "python scripts/git/rebase.py"
 
+[tasks.pr-screenshots]
+description = "Publish screenshots for a pull request on the pr-screenshots branch and print their Markdown"
+run = "python scripts/git/pr_screenshots.py"
+
 [tasks.hooks-install]
 description = "Install the worktree guard and LFS Git hooks"
 run = "python scripts/git/install_hooks.py"
@@ -43,6 +47,10 @@ run = "python scripts/git/install_hooks.py"
 [tasks.web-build]
 dir = "{{config_root}}/apps/web"
 run = "pnpm run build"
+
+[tasks.error-logs]
+description = "Report every recorded website and Worker error, grouped by message"
+run = "node scripts/cloudflare/error-logs.ts"
 
 [tasks.share]
 description = "Publish a local file and print its public share URL"
@@ -102,7 +110,12 @@ run = "cargo nextest run --profile ci --archive-file target/nextest/rust-tests.t
 [tasks.rust-check]
 description = "Clippy over the workspace; the desktop crate embeds the built GUI frontend"
 depends = ["emulator-gui-build"]
-run = "cargo clippy --workspace --all-targets --all-features -- -D warnings"
+run = [
+  "cargo clippy --workspace --all-targets --all-features -- -D warnings",
+  # The browser package builds the boot crate without its native startup feature,
+  # where the optional device crates are not linked. Clippy with every feature cannot see that.
+  "cargo check --package fujimod-emulator-boot --no-default-features",
+]
 
 [tasks.rust-hack]
 description = "Regenerate the workspace-hack crate after dependency changes"

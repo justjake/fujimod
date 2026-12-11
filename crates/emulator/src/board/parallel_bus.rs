@@ -14,6 +14,8 @@ use fujimod_emulator_devices::{
     graphics::scanout::Frame,
 };
 use std::collections::HashMap;
+/// Worker-device locks spin briefly before parking (parking_lot).
+type DeviceLock<T> = fujimod_emulator_cpu::exclusive::SpinMutex<T>;
 use std::ffi::c_void;
 use std::sync::{
     Arc, Mutex, OnceLock, RwLock,
@@ -29,7 +31,7 @@ pub(super) type DmaWrite = (u64, u64, Vec<u8>);
 /// while every CPU is stopped and recovers it before observing the bus.
 pub(super) struct DeviceSlot {
     pub(super) board: Model,
-    pub(super) worker: Arc<Mutex<WorkerDevice>>,
+    pub(super) worker: Arc<DeviceLock<WorkerDevice>>,
 }
 pub(super) struct WorkerDevice {
     model: Model,
@@ -41,7 +43,7 @@ impl DeviceSlot {
     pub(super) fn new(model: Box<dyn Device>, measure_accesses: bool) -> Self {
         Self {
             board: Some(model),
-            worker: Arc::new(Mutex::new(WorkerDevice {
+            worker: Arc::new(DeviceLock::new(WorkerDevice {
                 model: None,
                 touched: false,
                 access_cost: AccessCost::default(),
@@ -84,7 +86,7 @@ impl std::ops::DerefMut for DeviceSlot {
 pub(super) struct Route {
     pub(super) mapping: Mapping,
     pub(super) id: usize,
-    pub(super) target: Arc<Mutex<WorkerDevice>>,
+    pub(super) target: Arc<DeviceLock<WorkerDevice>>,
 }
 #[derive(Default)]
 pub(super) struct WindowServices {
@@ -402,13 +404,14 @@ impl SharedMmio for Port {
     ) -> Option<Result<u64, String>> {
         let address = self.base.checked_add(offset)?;
         super::mprofile::window::access(cpu, tick, address, size, value).or_else(|| {
-            self.access_native(tick, offset, size, value).map(|result| {
-                let (word, changed) = result?;
-                if changed {
-                    cpu.stop_after_current_block()?;
-                }
-                Ok(word)
-            })
+            self.access_native_at(tick, address, size, value)
+                .map(|result| {
+                    let (word, changed) = result?;
+                    if changed {
+                        cpu.stop_after_current_block()?;
+                    }
+                    Ok(word)
+                })
         })
     }
 
@@ -419,25 +422,7 @@ impl SharedMmio for Port {
         size: u32,
         value: Option<u64>,
     ) -> Option<Result<(u64, bool), String>> {
-        if self.interrupts
-            && let Some(gic) = self
-                .services
-                .current
-                .read()
-                .unwrap()
-                .as_ref()
-                .and_then(|window| window.gic.as_ref())
-            && let Some(result) = gic.mmio(
-                self.core,
-                self.base.checked_add(offset)?,
-                u8::try_from(size).ok()?,
-                value,
-            )
-        {
-            return Some(result);
-        }
-        self.access(tick, offset, size, value)
-            .map(|result| result.map(|word| (word, false)))
+        self.access_native_at(tick, self.base.checked_add(offset)?, size, value)
     }
 
     fn access(
@@ -448,13 +433,89 @@ impl SharedMmio for Port {
         value: Option<u64>,
     ) -> Option<Result<u64, String>> {
         let address = self.base.checked_add(offset)?;
-        let end = address.checked_add(u64::from(size))?;
+        let window = self.services.current.read().unwrap();
+        self.access_device(window.as_ref()?, tick, address, size, value)
+    }
+
+    fn project_read(&self, tick: u64, offset: u64, size: u32) -> Option<ProjectedDeviceRead> {
+        if size != 4 || self.interrupts {
+            return None;
+        }
+        let address = self.base.checked_add(offset)?;
+        let end = address.checked_add(4)?;
         let route = self
             .routes
             .iter()
             .find(|r| r.mapping.base <= address && end <= r.mapping.base + r.mapping.size)?;
         let window = self.services.current.read().unwrap();
         let window = window.as_ref()?;
+        let due = window.earliest[route.id].load(Ordering::Acquire);
+        if tick >= due {
+            return None;
+        }
+        let mut slot = route.target.lock().unwrap();
+        let model = slot.model.as_deref()?;
+        let value = model.read_without_advance(address, 4, tick)?;
+        let validity = model.projected_value_until(address, 4)?;
+        let before = validity
+            .before
+            .min(validity.countdown_expiry.unwrap_or(u64::MAX))
+            .min(due);
+        if before <= tick {
+            return None;
+        }
+        slot.touched = true;
+        let epoch_slot = window.device_epochs.get(route.id)?;
+        let expected = epoch_slot.load(Ordering::Acquire);
+        let gen_ptr: *const AtomicU32 = epoch_slot;
+        Some(ProjectedDeviceRead {
+            value: value & 0xffff_ffff,
+            window: Some(ProjectedDeviceWindow {
+                before,
+                countdown_expiry: validity.countdown_expiry,
+                source: route.id,
+                account: noop_projected_account,
+                generation: Some((gen_ptr, expected)),
+            }),
+        })
+    }
+}
+
+impl Port {
+    fn access_native_at(
+        &self,
+        tick: u64,
+        address: u64,
+        size: u32,
+        value: Option<u64>,
+    ) -> Option<Result<(u64, bool), String>> {
+        // The same window protects controller accesses and device routes.
+        // A broad MMIO mapping can contain both, so acquire it just once.
+        let window = self.services.current.read().unwrap();
+        let window = window.as_ref()?;
+        if self.interrupts
+            && let Some(gic) = window.gic.as_ref()
+            && let Some(result) = gic.mmio(self.core, address, u8::try_from(size).ok()?, value)
+        {
+            return Some(result);
+        }
+        self.access_device(window, tick, address, size, value)
+            .map(|result| result.map(|word| (word, false)))
+    }
+
+    fn access_device(
+        &self,
+        window: &Window,
+        tick: u64,
+        address: u64,
+        size: u32,
+        value: Option<u64>,
+    ) -> Option<Result<u64, String>> {
+        let end = address.checked_add(u64::from(size))?;
+        let route = self
+            .routes
+            .iter()
+            .find(|r| r.mapping.base <= address && end <= r.mapping.base + r.mapping.size)?;
         let mut slot = route.target.lock().unwrap();
         let WorkerDevice {
             model,
@@ -536,49 +597,6 @@ impl SharedMmio for Port {
             )));
         }
         Some(Ok(result))
-    }
-
-    fn project_read(&self, tick: u64, offset: u64, size: u32) -> Option<ProjectedDeviceRead> {
-        if size != 4 || self.interrupts {
-            return None;
-        }
-        let address = self.base.checked_add(offset)?;
-        let end = address.checked_add(4)?;
-        let route = self
-            .routes
-            .iter()
-            .find(|r| r.mapping.base <= address && end <= r.mapping.base + r.mapping.size)?;
-        let window = self.services.current.read().unwrap();
-        let window = window.as_ref()?;
-        let due = window.earliest[route.id].load(Ordering::Acquire);
-        if tick >= due {
-            return None;
-        }
-        let mut slot = route.target.lock().unwrap();
-        let model = slot.model.as_deref()?;
-        let value = model.read_without_advance(address, 4, tick)?;
-        let validity = model.projected_value_until(address, 4)?;
-        let before = validity
-            .before
-            .min(validity.countdown_expiry.unwrap_or(u64::MAX))
-            .min(due);
-        if before <= tick {
-            return None;
-        }
-        slot.touched = true;
-        let epoch_slot = window.device_epochs.get(route.id)?;
-        let expected = epoch_slot.load(Ordering::Acquire);
-        let gen_ptr: *const AtomicU32 = epoch_slot;
-        Some(ProjectedDeviceRead {
-            value: value & 0xffff_ffff,
-            window: Some(ProjectedDeviceWindow {
-                before,
-                countdown_expiry: validity.countdown_expiry,
-                source: route.id,
-                account: noop_projected_account,
-                generation: Some((gen_ptr, expected)),
-            }),
-        })
     }
 }
 

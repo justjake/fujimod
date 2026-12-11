@@ -2069,6 +2069,10 @@
             "model": {
               "const": "byte_i2c",
               "type": "string"
+            },
+            "storage_without_bus": {
+              "description": "A body that declares no bus for this channel keeps its window as\nregister storage, where reads return the last write.",
+              "type": "boolean"
             }
           },
           "required": [
@@ -2159,11 +2163,18 @@
               "format": "uint64",
               "minimum": 0,
               "type": "integer"
+            },
+            "update_offset": {
+              "description": "Offset of the vendor update port before the SDHCI bank.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
             }
           },
           "required": [
             "model",
             "register_offset",
+            "update_offset",
             "reset_channel",
             "transfer_ticks",
             "clock_ticks",
@@ -2642,6 +2653,17 @@
                 "integer",
                 "null"
               ]
+            },
+            "power_latch": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/GpioPin"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The output pin that holds the supply on; driving it low cuts the supply."
             }
           },
           "required": [
@@ -3212,11 +3234,18 @@
         },
         {
           "additionalProperties": false,
-          "description": "Input-capture channel.",
+          "description": "Input-capture bank.",
           "properties": {
             "basis": {
               "description": "Declared basis.",
               "type": "string"
+            },
+            "channels": {
+              "description": "Number of 0x20-byte channels in this bank.",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
             },
             "model": {
               "const": "input_capture",
@@ -3232,6 +3261,7 @@
           },
           "required": [
             "model",
+            "channels",
             "basis"
           ],
           "type": "object"
@@ -4010,6 +4040,13 @@
           },
           "type": "array"
         },
+        "frame_end_stop_blocks": {
+          "description": "MOVDC blocks that finish the frame in progress when the start bit is cleared (cause bit\n0 at its end, no next frame) instead of dropping it: the stop the firmware's frame count\nwaits for.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "gpio_feedback": {
           "description": "Connections between GPIO output and input pads.",
           "items": {
@@ -4758,6 +4795,20 @@
             "block_id",
             "register",
             "mask"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A contact on a mounted X-mount lens's physical aperture ring.",
+          "properties": {
+            "kind": {
+              "const": "lens_aperture_ring",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
           ],
           "type": "object"
         }
@@ -6261,6 +6312,13 @@
           "additionalProperties": false,
           "description": "nand hardware.",
           "properties": {
+            "clock_gate": {
+              "description": "Clock block whose NAND enable (FFF88030 bit 0x800) must be set for\nregister access.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "kind": {
               "const": "nand",
               "type": "string"
@@ -6926,6 +6984,43 @@
             "controllers"
           ],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "X-mount lens connector: power, reset, serial pads and the ready interrupt, with the\nlens bus's serial controller and DMA transport. The lens on it is a run input; without\none the mount is empty.",
+          "properties": {
+            "controllers": {
+              "description": "Interrupt controllers that receive the ready line, one per core.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "gpio": {
+              "description": "GPIO node of the pads.",
+              "type": "string"
+            },
+            "kind": {
+              "const": "x-mount-lens",
+              "type": "string"
+            },
+            "pins": {
+              "$ref": "#/$defs/XMountPins",
+              "description": "Connector pads and the ready interrupt line."
+            },
+            "transport": {
+              "$ref": "#/$defs/XMountTransport",
+              "description": "Lens-bus serial controller, DMA channels and request routing."
+            }
+          },
+          "required": [
+            "kind",
+            "transport",
+            "pins",
+            "gpio",
+            "controllers"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -7157,12 +7252,20 @@
           "type": "string"
         },
         "positions": {
-          "description": "`[position, f-number]` rows.",
+          "description": "`[position, f-number]` rows: a motor step position and its f-number.",
           "items": {
-            "items": {
-              "format": "double",
-              "type": "number"
-            },
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "format": "int64",
+                "type": "integer"
+              },
+              {
+                "format": "double",
+                "type": "number"
+              }
+            ],
             "type": "array"
           },
           "type": "array"
@@ -9511,6 +9614,29 @@
         }
       ]
     },
+    "GpioPin": {
+      "additionalProperties": false,
+      "description": "One GPIO pin: a port of the bank and a pin of that port.",
+      "properties": {
+        "pin": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "port": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "port",
+        "pin"
+      ],
+      "type": "object"
+    },
     "GpioPinLevel": {
       "additionalProperties": false,
       "description": "One input pad level at reset.",
@@ -11398,6 +11524,17 @@
             "null"
           ]
         },
+        "capture": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResetCapture"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Declared input-capture bank of a X-Processor Pro peripheral channel."
+        },
         "countdown_dials": {
           "anyOf": [
             {
@@ -11591,17 +11728,6 @@
           ],
           "description": "Declared processed frame input."
         },
-        "sd_card": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ResetSdCardInput"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Declared SD card in the slot at power-on."
-        },
         "sd_cards": {
           "description": "Declared SD cards in the slots of the SD hosts at power-on.",
           "items": {
@@ -11717,6 +11843,17 @@
             }
           ],
           "description": "Declared USB PHY programming-port state."
+        },
+        "xp4_dotlcd": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResetXp4DotLcd"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Declared XP4 channel-1 dot-LCD DMA transport."
         },
         "xp4_sensor_frame_timing": {
           "anyOf": [
@@ -14043,11 +14180,22 @@
     },
     "ResetByteI2cInput": {
       "additionalProperties": false,
-      "description": "A byte I2C controller present on the body, with an empty bus.",
+      "description": "A byte I2C controller present on the body, with at most one peer on its bus.",
       "properties": {
         "basis": {
           "description": "Declared basis.",
           "type": "string"
+        },
+        "register_chip": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResetRegisterChipInput"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Register-file chip answering on this bus."
         },
         "touch_chip": {
           "anyOf": [
@@ -14058,7 +14206,7 @@
               "type": "null"
             }
           ],
-          "description": "Touch chip answering on this bus; the bus has no peer when absent."
+          "description": "Touch chip answering on this bus. At most one of `touch_chip` and `register_chip` is\ndeclared; the bus has no peer when both are absent."
         }
       },
       "required": [
@@ -14090,6 +14238,54 @@
       "required": [
         "basis",
         "radiance"
+      ],
+      "type": "object"
+    },
+    "ResetCapture": {
+      "additionalProperties": false,
+      "description": "Declared input-capture bank: the page the driver polls and acknowledges,\nthe channel its peripheral program transmits to, and how long a request\nwaits for its answer.",
+      "properties": {
+        "base": {
+          "description": "Register base of the bank page.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "basis": {
+          "description": "Declared basis.",
+          "type": "string"
+        },
+        "channel": {
+          "description": "Channel whose transmit register the DMA program stores to.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "completion_ticks": {
+          "description": "Guest ticks a request waits for its answer. Declared, not measured.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "irq": {
+          "description": "Interrupt line the bank's status output drives.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "timing": {
+          "description": "Declared timing qualification.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "base",
+        "channel",
+        "irq",
+        "completion_ticks",
+        "timing",
+        "basis"
       ],
       "type": "object"
     },
@@ -14232,6 +14428,39 @@
       ],
       "type": "object"
     },
+    "ResetDaylightPicture": {
+      "additionalProperties": false,
+      "description": "Declared conversion of a display-referred sRGB photo, lit by daylight, to\nthe camera's per-site light.",
+      "properties": {
+        "basis": {
+          "description": "Declared basis.",
+          "type": "string"
+        },
+        "color_matrix": {
+          "description": "The camera's D65 color matrix, CIE XYZ to camera (R, G, B), row by\nrow, in ten-thousandths (the DNG `ColorMatrix` form).",
+          "items": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "maxItems": 9,
+          "minItems": 9,
+          "type": "array"
+        },
+        "white": {
+          "description": "Light of a white surface's green sites, on the sensor's 16383 scale:\nthe exposure a photo's white is read at.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "basis",
+        "color_matrix",
+        "white"
+      ],
+      "type": "object"
+    },
     "ResetDiagnostic": {
       "additionalProperties": false,
       "description": "Declared diagnostics facts.",
@@ -14371,6 +14600,58 @@
       },
       "required": [
         "gpio"
+      ],
+      "type": "object"
+    },
+    "ResetFixedSpiInputs": {
+      "additionalProperties": false,
+      "description": "Declared fixed-level spi input facts.",
+      "properties": {
+        "basis": {
+          "description": "Declared basis.",
+          "type": "string"
+        },
+        "level": {
+          "description": "Declared level.",
+          "type": "string"
+        },
+        "power_checksum_registers": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResetPowerChecksumRegisters"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Declared power checksum registers."
+        },
+        "power_registers": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResetPowerRegisters"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Declared power registers."
+        },
+        "stabilizer_link": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResetStabilizerLink"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Declared in-body stabilizer controller on this port."
+        }
+      },
+      "required": [
+        "basis",
+        "level"
       ],
       "type": "object"
     },
@@ -14534,6 +14815,21 @@
             "type": "integer"
           },
           "type": "array"
+        },
+        "pad_readback": {
+          "description": "External pad readback mask per bank for input-direction data reads.",
+          "items": {
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 16,
+          "minItems": 16,
+          "type": [
+            "array",
+            "null"
+          ]
         }
       },
       "required": [
@@ -15141,6 +15437,17 @@
           ],
           "description": "Per-site light of the declared wall in camera space, in the same units\nas `linear_rgb`. A caller's picture declared as camera raw light is\nrelative to it: the zone sums divide by this radiance instead of\n`linear_rgb`, and the white-balance references act as flat gains."
         },
+        "daylight": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResetDaylightPicture"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How the camera's picture, an ordinary photo lit by daylight, becomes\nthe camera's own light: the camera's color matrix and the light of a\nwhite surface. The converted picture is then relative to\n`camera_raw_radiance`, which it needs."
+        },
         "linear_rgb": {
           "description": "14-bit linear light of every pixel at the reference white balance.",
           "items": {
@@ -15668,6 +15975,17 @@
             }
           ],
           "description": "Declared rtc."
+        },
+        "rules": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResetPowerPeerRules"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Declared stock write-back rules."
         }
       },
       "required": [
@@ -15676,6 +15994,38 @@
         "disable_writes",
         "inputs",
         "retained_registers"
+      ],
+      "type": "object"
+    },
+    "ResetPowerPeerRules": {
+      "additionalProperties": false,
+      "description": "Declared stock write-backs a checksum power peer accepts. None of them\nchanges another register or supplies a power effect.",
+      "properties": {
+        "basis": {
+          "description": "Declared basis.",
+          "type": "string"
+        },
+        "echo_input_writes": {
+          "description": "Fixed inputs that accept a write of exactly their declared value.",
+          "items": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "stored_registers": {
+          "description": "Plain words outside the retained commit: a write stores, a read returns it.",
+          "items": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "basis"
       ],
       "type": "object"
     },
@@ -15755,6 +16105,52 @@
       ],
       "type": "object"
     },
+    "ResetRegisterChipInput": {
+      "additionalProperties": false,
+      "description": "A chip with one-byte register addresses: the first byte of a write selects a register,\nlater bytes write and reads return from it, and the register advances after each byte.\nOnly declared registers exist; an access to any other fails the run. At most 128\nregisters.",
+      "properties": {
+        "address": {
+          "description": "Seven-bit bus address.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "basis": {
+          "description": "Declared basis.",
+          "type": "string"
+        },
+        "registers": {
+          "description": "Register values at power-on, as register and value pairs.",
+          "items": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              }
+            ],
+            "type": "array"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "address",
+        "registers",
+        "basis"
+      ],
+      "type": "object"
+    },
     "ResetResultQuery": {
       "additionalProperties": false,
       "description": "Declared result query facts.",
@@ -15824,6 +16220,16 @@
           "minimum": 0,
           "type": "integer"
         },
+        "initial_staged_word": {
+          "description": "Initial value of each staging register; defaults to zero.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "read_high": {
           "description": "Declared read high.",
           "format": "uint64",
@@ -15835,6 +16241,19 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "retained_commit_group": {
+          "description": "Optional subset of stored words required for each retained commit.",
+          "items": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "retained_valid_mask": {
           "description": "Declared retained valid mask.",
@@ -16026,11 +16445,32 @@
         "profile": {
           "description": "Profile of the declared sensor response.",
           "type": "string"
+        },
+        "tile_phase": {
+          "description": "X-Trans site (line, sample) the read-out writes at its buffer origin.",
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            }
+          ],
+          "type": "array"
         }
       },
       "required": [
         "basis",
-        "profile"
+        "profile",
+        "tile_phase"
       ],
       "type": "object"
     },
@@ -16053,6 +16493,10 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "single_read_descriptor": {
+          "description": "Accept the sensor command block's single-read DMA descriptor.",
+          "type": "boolean"
         },
         "statistics_scene": {
           "$ref": "#/$defs/ResetStatisticsScene",
@@ -16277,56 +16721,15 @@
       "type": "object"
     },
     "ResetSpiInputs": {
-      "additionalProperties": false,
-      "description": "Declared spi inputs facts.",
-      "properties": {
-        "basis": {
-          "description": "Declared basis.",
-          "type": "string"
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ResetFixedSpiInputs"
         },
-        "level": {
-          "description": "Declared level.",
-          "type": "string"
-        },
-        "power_checksum_registers": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ResetPowerChecksumRegisters"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Declared power checksum registers."
-        },
-        "power_registers": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ResetPowerRegisters"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Declared power registers."
-        },
-        "stabilizer_link": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ResetStabilizerLink"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Declared in-body stabilizer controller on this port."
+        {
+          "$ref": "#/$defs/UnknownSpiInput"
         }
-      },
-      "required": [
-        "basis",
-        "level"
       ],
-      "type": "object"
+      "description": "A fixed/protocol SPI input or an explicitly unknown peer."
     },
     "ResetStabilizerLink": {
       "additionalProperties": false,
@@ -16539,6 +16942,15 @@
           "minItems": 3,
           "type": [
             "array",
+            "null"
+          ]
+        },
+        "ycbcr": {
+          "description": "Base of the still YCbCr unit's register block, whose chroma pair and\nluma bands the still development applies in place of the color unit's.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
             "null"
           ]
         }
@@ -16912,6 +17324,42 @@
         "name",
         "offset",
         "value"
+      ],
+      "type": "object"
+    },
+    "ResetXp4DotLcd": {
+      "additionalProperties": false,
+      "description": "Declared XP4 channel-1 dot-LCD DMA transport hypothesis.",
+      "properties": {
+        "basis": {
+          "description": "Declared basis.",
+          "type": "string"
+        },
+        "delay_ticks": {
+          "description": "Virtual ticks from DMA start to transfer completion.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "force_error": {
+          "description": "Report a transfer error instead of completing normally.",
+          "type": "boolean"
+        },
+        "never_complete": {
+          "description": "Keep DMA transfers permanently pending without completing.",
+          "type": "boolean"
+        },
+        "transfer_bytes": {
+          "description": "Number of bytes in each DMA transfer (four-byte aligned, up to 16 MiB).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "basis",
+        "transfer_bytes",
+        "delay_ticks"
       ],
       "type": "object"
     },
@@ -19884,6 +20332,24 @@
         }
       ]
     },
+    "UnknownSpiInput": {
+      "additionalProperties": false,
+      "description": "Explicit peer that must refuse unmodeled traffic, without an assumed level.",
+      "properties": {
+        "basis": {
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "unknown_peer": {
+          "const": true
+        }
+      },
+      "required": [
+        "basis",
+        "unknown_peer"
+      ],
+      "type": "object"
+    },
     "VideoEncoderBackend": {
       "description": "Explicit H.264 compression implementation, selected before construction.",
       "enum": [
@@ -19956,6 +20422,246 @@
           "type": "string"
         }
       ]
+    },
+    "XMountContact": {
+      "additionalProperties": false,
+      "description": "A level a mounted lens presents on a body pad.",
+      "properties": {
+        "high": {
+          "description": "Whether the lens holds it high.",
+          "type": "boolean"
+        },
+        "pin": {
+          "$ref": "#/$defs/ConstructionPin",
+          "description": "GPIO pad."
+        }
+      },
+      "required": [
+        "pin",
+        "high"
+      ],
+      "type": "object"
+    },
+    "XMountPad": {
+      "additionalProperties": false,
+      "description": "One connector pad and the pad function it uses.",
+      "properties": {
+        "mux": {
+          "description": "Pad function selector.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pin": {
+          "$ref": "#/$defs/ConstructionPin",
+          "description": "GPIO pad."
+        }
+      },
+      "required": [
+        "pin",
+        "mux"
+      ],
+      "type": "object"
+    },
+    "XMountPins": {
+      "additionalProperties": false,
+      "description": "X-mount connector pads.",
+      "properties": {
+        "clock": {
+          "$ref": "#/$defs/XMountPad",
+          "description": "Serial clock pad."
+        },
+        "contacts": {
+          "description": "Levels a mounted lens presents on other body pads.",
+          "items": {
+            "$ref": "#/$defs/XMountContact"
+          },
+          "type": "array"
+        },
+        "ready": {
+          "$ref": "#/$defs/XMountPad",
+          "description": "The lens ready output."
+        },
+        "ready_line": {
+          "description": "Interrupt line of the ready pad.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "receive": {
+          "$ref": "#/$defs/XMountPad",
+          "description": "Serial receive pad."
+        },
+        "reset": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/XMountPad"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The lens reset pad, when the body has one."
+        },
+        "supplies": {
+          "description": "The two lens supply enables.",
+          "items": {
+            "$ref": "#/$defs/XMountPad"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "transmit": {
+          "$ref": "#/$defs/XMountPad",
+          "description": "Serial transmit pad."
+        }
+      },
+      "required": [
+        "supplies",
+        "ready",
+        "ready_line",
+        "clock",
+        "transmit",
+        "receive"
+      ],
+      "type": "object"
+    },
+    "XMountSharedUart": {
+      "additionalProperties": false,
+      "description": "A UART transmitter that shares the lens bus's DMA channels and request selector.",
+      "properties": {
+        "base": {
+          "description": "UART register block.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "byte_ticks": {
+          "description": "Ticks of one transmitted byte; declared, not measured.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "transmit_request": {
+          "description": "UART transmit DMA request line.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "base",
+        "transmit_request",
+        "byte_ticks"
+      ],
+      "type": "object"
+    },
+    "XMountTransport": {
+      "additionalProperties": false,
+      "description": "Lens-bus serial controller and the peripheral DMA channels that carry its frames.",
+      "properties": {
+        "channels": {
+          "description": "Transmit and receive DMA channels.",
+          "items": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "dma_base": {
+          "description": "Peripheral DMA register block.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "frame_ticks": {
+          "description": "Ticks of one serial byte frame.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "irq_targets": {
+          "description": "Completion interrupts: channel, core and interrupt line.",
+          "items": {
+            "maxItems": 3,
+            "minItems": 3,
+            "prefixItems": [
+              {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            ],
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "receive_request": {
+          "description": "Serial receive DMA request line.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "routing_base": {
+          "description": "DMA request selector block, when the SoC routes requests through one.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "serial_base": {
+          "description": "Serial controller register block.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "transmit_request": {
+          "description": "Serial transmit DMA request line.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "uart": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/XMountSharedUart"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A UART transmitter served by the same DMA channels and request selector."
+        }
+      },
+      "required": [
+        "serial_base",
+        "dma_base",
+        "channels",
+        "transmit_request",
+        "receive_request",
+        "frame_ticks",
+        "irq_targets"
+      ],
+      "type": "object"
     },
     "Xp4LensMount": {
       "additionalProperties": false,

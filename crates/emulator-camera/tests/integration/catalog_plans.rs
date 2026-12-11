@@ -26,16 +26,19 @@ const NO_DEVICE_LIST: &str = "has no device list yet";
 const NO_XP5_INPUTS: &str = "declares no XP5 startup inputs yet";
 const NO_DRAM: &str = "declares no DRAM address space";
 const PLAN: &str = "starts from an application startup plan";
+const NO_START: &str = "declares no start";
 
 /// Every bundled firmware and what its plan reaches.
 const EXPECTED: &[(&str, Expected)] = &[
+    ("gfx100ii-250", Gap(NO_XP5_INPUTS)),
+    ("gfx100ii-251", Gap(NO_XP5_INPUTS)),
     ("gfx100rf-112", Gap(NO_XP5_INPUTS)),
     ("gfx100rf-114", Gap(NO_XP5_INPUTS)),
     ("gfx100s-213", Gap(PLAN)),
     ("gfx50r-311", Gap(PLAN)),
     ("x100f-212", Gap(NO_DRAM)),
     ("x100s-121", Started(Exr2)),
-    ("x100t-111", Started(Exr2)),
+    ("x100t-111", Rec(Exr2)),
     ("x100v-301", Gap(PLAN)),
     ("x100vi-131", Started(Xp5)),
     ("x20-103", Started(Exr2)),
@@ -46,6 +49,7 @@ const EXPECTED: &[(&str, Expected)] = &[
     ("xa3-222", Gap(NO_DEVICE_LIST)),
     ("xe2-411", Rec(Exr2)),
     ("xe2s-111", Rec(Exr2)),
+    ("xe3-132", Gap(NO_START)),
     ("xe4-201", Started(Application)),
     ("xe5-110", Gap(NO_DRAM)),
     ("xe5-111", Gap(NO_DRAM)),
@@ -57,12 +61,14 @@ const EXPECTED: &[(&str, Expected)] = &[
     ("xm1-120", Started(Exr2)),
     ("xm1-150", Rec(Exr2)),
     ("xm5-130", Started(Xp5)),
+    ("xpro1-382", Gap(NO_START)),
+    ("xpro2-511", Gap(PLAN)),
     ("xpro3-200", Gap(PLAN)),
     ("xq1-121", Started(Exr2)),
     ("xq2-101", Started(Exr2)),
     ("xs10-311", Started(Application)),
-    ("xs20-330", Started(Xp5)),
-    ("xt1-552", Started(Exr2)),
+    ("xs20-330", Rec(Xp5)),
+    ("xt1-552", Rec(Exr2)),
     ("xt10-131", Rec(Exr2)),
     ("xt2-441", Started(Application)),
     ("xt20-211", Started(Application)),
@@ -70,6 +76,7 @@ const EXPECTED: &[(&str, Expected)] = &[
     ("xt30-201", Started(Application)),
     ("xt4-212", Started(Application)),
     ("xt5-431", Rec(Xp5)),
+    ("xt5-432", Started(Xp5)),
 ];
 
 /// What one firmware's plan reaches, or its refusal.

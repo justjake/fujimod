@@ -1,0 +1,67 @@
+{
+  "$schema": "https://fujimod.com/schemas/body.schema.json",
+  "schema": 1,
+  "id": "gfx100ii",
+  "soc_id": "xp5",
+  "dram_bytes": 3221225472,
+  "hardware": {
+    "board": {
+      "dram_basis": "The stock bus-drain selector (0x15c7540 in firmware 2.50, 0x15c7548 in firmware 2.51) ends the first memory region at 0xc0000000 and names two further bus ports at 0x1c0000000 and 0x2c0000000, so installed capacity is larger and unmeasured.",
+      "limits": []
+    },
+    "bus_drain": [
+      {
+        "address": 3221225472,
+        "processor_ids": [
+          "core0",
+          "core1",
+          "core2",
+          "core3"
+        ],
+        "basis": "The stock firmware drains the bus with a discarded read of the end of its first memory region: selector 0x15c7540 (firmware 2.50; 0x15c7548 in 2.51) reads 0xc0000000 for addresses from 0xc0000000 to 0x1bfffffff, where GFX100RF reads 0xa8000000 and X-H2S 0x80000000."
+      },
+      {
+        "address": 7516192768,
+        "processor_ids": [
+          "core0",
+          "core1",
+          "core2",
+          "core3"
+        ],
+        "basis": "The stock firmware drains the second bus port with a discarded read at 0x1c0000000; selector 0x15c7540 (firmware 2.50; 0x15c7548 in 2.51) uses it for addresses from 0x1c0000000 to 0x2bfffffff."
+      },
+      {
+        "address": 11811160064,
+        "processor_ids": [
+          "core0",
+          "core1",
+          "core2",
+          "core3"
+        ],
+        "basis": "The stock firmware drains the third bus port with a discarded read at 0x2c0000000; selector 0x15c7540 (firmware 2.50; 0x15c7548 in 2.51) uses it for addresses from 0x2c0000000 to 0x3bfffffff."
+      }
+    ]
+  },
+  "storage_slots": [
+    {
+      "id": "cfexpress_card",
+      "label": "1",
+      "basis": "GFX100 II specifications: a CFexpress Type B slot (1) and an SD card slot (2, UHS-II)."
+    },
+    {
+      "id": "sd_card",
+      "label": "2",
+      "basis": "GFX100 II specifications: a CFexpress Type B slot (1) and an SD card slot (2, UHS-II)."
+    }
+  ],
+  "parts": [
+    "gfx100ii-serial-nor"
+  ],
+  "wiring": [
+    {
+      "source_id": "flash",
+      "target_id": "gfx100ii-serial-nor",
+      "signal": "storage"
+    }
+  ]
+}

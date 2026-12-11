@@ -9,7 +9,7 @@ import { ReleasePersonalNote } from '../ui/ReleasePersonalNote';
 import { CameraTable } from '../ui/cameras';
 import { cameraProgress } from '../ui/catalog-progress';
 import generations from '../../devices/generations.generated.json';
-import owners from '../../devices/owners.json';
+import releaseBodies from '../../devices/release-bodies.generated.json';
 import { ReleaseNotes } from '../cameras/ReleaseNotes';
 import { loadLiveReleases, releaseData, releaseDate } from '../release-data';
 import { SiteFrame } from '../ui/SiteFrame';
@@ -24,6 +24,9 @@ import { identify } from '../recovery/identify';
 import { EmulatorFeedback } from '@fujimod/emulator-ui/Feedback';
 import { ViewportControls } from '@fujimod/emulator-ui/ViewportControls';
 import '../home/site.css';
+
+/** Firmware IDs of the bodies the next release ships; the camera table outlines them. */
+const nextRelease: ReadonlySet<string> = new Set(releaseBodies);
 
 export default function Home() {
   const [state, setState] = createHomeState();
@@ -182,12 +185,7 @@ export default function Home() {
               />
             </Show>
           </EmulatorWorkspace>
-          <CameraTable
-            columns={generations}
-            progress={cameraProgress}
-            owners={owners}
-            released={new Set(state.release?.firmwares.map((firmware) => firmware.id))}
-          />
+          <CameraTable columns={generations} progress={cameraProgress} nextRelease={nextRelease} />
         </main>
         <footer id="preview-credit" hidden={!state.idle}>
           <Show when={state.previewCredit}>

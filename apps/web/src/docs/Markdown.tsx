@@ -50,8 +50,28 @@ const TYPES = new Set([
 const TOKEN =
   /\/\/[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|^[ \t]*#[^\n]*|\b(?:0x[0-9a-fA-F]+|\d+(?:\.\d+)?)\b|\b[A-Za-z_]\w*\b/gm;
 
+type TypeHref = (name: string) => string | undefined;
+
+function linkedWords(text: string, typeHref?: TypeHref): JSX.Element {
+  if (!typeHref) return text;
+  const parts: JSX.Element[] = [];
+  let start = 0;
+  for (const match of text.matchAll(/\b[A-Za-z_]\w*\b/g)) {
+    const href = typeHref(match[0]);
+    if (!href) continue;
+    parts.push(
+      text.slice(start, match.index),
+      <a class="sdk-type-link" href={href}>
+        {match[0]}
+      </a>,
+    );
+    start = match.index + match[0].length;
+  }
+  return parts.length ? [...parts, text.slice(start)] : text;
+}
+
 /** Tokenize C so documentation code can be read without an HTML pipeline. */
-export function highlightC(source: string): JSX.Element[] {
+export function highlightC(source: string, typeHref?: TypeHref): JSX.Element[] {
   const output: JSX.Element[] = [];
   let last = 0;
   for (const match of source.matchAll(TOKEN)) {
@@ -66,14 +86,26 @@ export function highlightC(source: string): JSX.Element[] {
     else if (KEYWORDS.has(token)) kind = 'tok-keyword';
     else if (TYPES.has(token)) kind = 'tok-type';
     else if (token.startsWith('FOCAL_') || /^[A-Z][A-Z0-9_]+$/.test(token)) kind = 'tok-macro';
-    output.push(kind ? <span class={kind}>{token}</span> : token);
+    const href = typeHref?.(token);
+    // A struct tag and a function can have the same spelling in C.
+    if (href && !/^\s*(?:\{|\((?!\s*\*))/.test(source.slice(index + token.length))) {
+      output.push(
+        <a class="sdk-type-link" href={href}>
+          {token}
+        </a>,
+      );
+    } else if (kind === 'tok-comment') {
+      output.push(<span class={kind}>{linkedWords(token, typeHref)}</span>);
+    } else {
+      output.push(kind ? <span class={kind}>{token}</span> : token);
+    }
     last = index + token.length;
   }
   if (last < source.length) output.push(source.slice(last));
   return output;
 }
 
-function Inline(props: { text: string; depth?: number }) {
+function Inline(props: { text: string; depth?: number; typeHref?: TypeHref }) {
   const parts = () =>
     (props.depth ?? 0) > 8
       ? [props.text]
@@ -82,17 +114,27 @@ function Inline(props: { text: string; depth?: number }) {
     <For each={parts()}>
       {(part) => {
         if (part.startsWith('`') && part.endsWith('`'))
-          return <code class="sdk-inline-code">{part.slice(1, -1)}</code>;
+          return (
+            <code class="sdk-inline-code">{linkedWords(part.slice(1, -1), props.typeHref)}</code>
+          );
         if (part.startsWith('**') && part.endsWith('**'))
           return (
             <strong>
-              <Inline text={part.slice(2, -2)} depth={(props.depth ?? 0) + 1} />
+              <Inline
+                text={part.slice(2, -2)}
+                depth={(props.depth ?? 0) + 1}
+                typeHref={props.typeHref}
+              />
             </strong>
           );
         if (part.startsWith('*') && part.endsWith('*'))
           return (
             <em>
-              <Inline text={part.slice(1, -1)} depth={(props.depth ?? 0) + 1} />
+              <Inline
+                text={part.slice(1, -1)}
+                depth={(props.depth ?? 0) + 1}
+                typeHref={props.typeHref}
+              />
             </em>
           );
         const link = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(part);
@@ -102,7 +144,7 @@ function Inline(props: { text: string; depth?: number }) {
               <Inline text={link[1]} depth={(props.depth ?? 0) + 1} />
             </a>
           );
-        return part;
+        return linkedWords(part, props.typeHref);
       }}
     </For>
   );
@@ -111,7 +153,17 @@ function Inline(props: { text: string; depth?: number }) {
 type Block =
   | { kind: 'heading' | 'paragraph'; text: string }
   | { kind: 'code'; text: string; lang: string }
-  | { kind: 'list'; ordered: boolean; items: string[] };
+  | { kind: 'list'; ordered: boolean; items: string[] }
+  | { kind: 'table'; headings: string[]; rows: string[][] };
+
+function tableCells(line = ''): string[] {
+  const row = line.trim();
+  if (!row.startsWith('|') || !row.endsWith('|')) return [];
+  return row
+    .slice(1, -1)
+    .split(/(?<!\\)\|/)
+    .map((cell) => cell.trim().replaceAll('\\|', '|'));
+}
 
 function blocks(text: string): Block[] {
   const result: Block[] = [];
@@ -124,6 +176,26 @@ function blocks(text: string): Block[] {
       const code: string[] = [];
       while (++i < lines.length && !lines[i].trim().startsWith('```')) code.push(lines[i]);
       result.push({ kind: 'code', text: code.join('\n'), lang });
+      continue;
+    }
+    const headings = tableCells(line);
+    const divider = headings.length > 1 ? tableCells(lines[i + 1]) : [];
+    if (
+      divider.length > 0 &&
+      divider.length === headings.length &&
+      divider.every((cell) => /^-{3,}$/.test(cell))
+    ) {
+      const rows: string[][] = [];
+      i++;
+      for (
+        let cells = tableCells(lines[i + 1]);
+        cells.length === headings.length;
+        cells = tableCells(lines[i + 1])
+      ) {
+        rows.push(cells);
+        i++;
+      }
+      result.push({ kind: 'table', headings, rows });
     } else if (/^#{1,6}\s/.test(line)) {
       result.push({ kind: 'heading', text: line.replace(/^#{1,6}\s+/, '') });
     } else {
@@ -142,19 +214,21 @@ function blocks(text: string): Block[] {
   return result;
 }
 
-function Code(props: { text: string; lang?: string }) {
+function Code(props: { text: string; lang?: string; typeHref?: TypeHref }) {
   return (
     <pre class="sdk-code">
       <code>
-        {props.lang === 'text' || props.lang === 'sh' ? props.text : highlightC(props.text)}
+        {props.lang === 'text' || props.lang === 'sh'
+          ? props.text
+          : highlightC(props.text, props.typeHref)}
       </code>
     </pre>
   );
 }
 
 /** The subset of Markdown the component comments use. */
-export function Markdown(props: { text: string; inline?: boolean }) {
-  if (props.inline) return <Inline text={props.text} />;
+export function Markdown(props: { text: string; inline?: boolean; typeHref?: TypeHref }) {
+  if (props.inline) return <Inline typeHref={props.typeHref} text={props.text} />;
   return (
     <div class="sdk-markdown">
       <For each={blocks(props.text)}>
@@ -163,24 +237,55 @@ export function Markdown(props: { text: string; inline?: boolean }) {
             case 'heading':
               return (
                 <h3>
-                  <Inline text={block.text} />
+                  <Inline typeHref={props.typeHref} text={block.text} />
                 </h3>
               );
             case 'paragraph':
               return (
                 <p>
-                  <Inline text={block.text} />
+                  <Inline typeHref={props.typeHref} text={block.text} />
                 </p>
               );
             case 'code':
-              return <Code text={block.text} lang={block.lang} />;
+              return <Code typeHref={props.typeHref} text={block.text} lang={block.lang} />;
+            case 'table':
+              return (
+                <table>
+                  <thead>
+                    <tr>
+                      <For each={block.headings}>
+                        {(heading) => (
+                          <th scope="col">
+                            <Inline typeHref={props.typeHref} text={heading} />
+                          </th>
+                        )}
+                      </For>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <For each={block.rows}>
+                      {(row) => (
+                        <tr>
+                          <For each={row}>
+                            {(cell) => (
+                              <td>
+                                <Inline typeHref={props.typeHref} text={cell} />
+                              </td>
+                            )}
+                          </For>
+                        </tr>
+                      )}
+                    </For>
+                  </tbody>
+                </table>
+              );
             case 'list':
               return block.ordered ? (
                 <ol>
                   <For each={block.items}>
                     {(item) => (
                       <li>
-                        <Inline text={item} />
+                        <Inline typeHref={props.typeHref} text={item} />
                       </li>
                     )}
                   </For>
@@ -190,7 +295,7 @@ export function Markdown(props: { text: string; inline?: boolean }) {
                   <For each={block.items}>
                     {(item) => (
                       <li>
-                        <Inline text={item} />
+                        <Inline typeHref={props.typeHref} text={item} />
                       </li>
                     )}
                   </For>

@@ -148,6 +148,16 @@ space its memory plan reaches) and generated files only, one per generator. It d
 or stubs. Firmware identity includes its body and version; firmware IDs are
 selectors, never file locations.
 
+The one other hand-authored file, `control-links.json`, links located
+inputs in `control-ids.generated.json` to the body's controls and
+connections where the control-ID generator has not produced the link yet.
+Each entry names a generated input by ID, sets its electrical
+interpretation, its claim or both, and states its basis. The loader joins
+the links to the generated inputs and refuses a link to an input the
+generator did not locate, an electrical interpretation the generator
+already set, or a claim the generator already makes, so a regeneration
+that produces the same facts fails until the links are removed.
+
 ## Emulation
 
 `../configurations/emulator/processors/<soc>.json` holds what the emulator
@@ -162,6 +172,34 @@ firmware without one opens from its body and firmware records alone.
 
 Mods read register addresses and firmware numbers from C headers generated
 from these records, never from hand-copied constants.
+
+## Adding a body
+
+A new camera starts as two records and grows as research establishes facts.
+The X-T20 (`bodies/xt20`, firmware `2.11`) is a worked example.
+
+1. **Start the records.** `mise run catalog-format -- new-body ID --soc SOC
+   --manual-url URL --manual-title TITLE --manual-page N` writes
+   `bodies/<id>/body.json` (the processor and one SD card slot to confirm)
+   and `bodies/<id>/controls.json` (the manual and a shutter button whose
+   wiring is unknown), in canonical form, and checks that the catalog loads
+   with them.
+2. **Controls from the manual.** Add each button, dial and switch with its
+   manual page, markings and behavior. A behavior that names the firmware's
+   key (`{"kind": "debug_key", "name": "EXE_M"}`) lets timed `--actions`
+   presses reach it once its wiring is known.
+3. **Board facts.** Fill `body.json` as the hardware is understood: the
+   connections controls drive (for example, a resistor ladder on one ADC
+   channel that carries several buttons), parts, display and storage. Each
+   fact keeps its basis.
+4. **Firmware.** `firmware/<body>/<version>/firmware.json` names the update's
+   identity and how it starts; generated files beside it come from their
+   generators, never from hand edits.
+5. **A run configuration** (`../configurations/emulator/<firmware-id>/`) holds
+   session defaults and overlays, when the firmware needs any.
+6. **A camera description** (`schemas/emulator-camera.generated.schema.json`)
+   opens the body with its firmware files, picture and snapshot from the
+   command line.
 
 ## Writing records
 

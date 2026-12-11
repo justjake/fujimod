@@ -195,12 +195,20 @@ pub fn execute_exclusive_at(
         cpu.read_virtual(address, access, &mut bytes[..size])?;
         monitors.load(owner, physical, size);
         let value = u64::from_le_bytes(bytes);
+        monitors.note_exclusive_value(owner, value);
         set(arm::CORE[rd], value & 0xffff_ffff)?;
         if size == 8 {
             set(arm::CORE[rd + 1], value >> 32)?;
         }
     } else {
-        let success = monitors.store(owner, physical, size);
+        let mut success = monitors.store(owner, physical, size);
+        if success && monitors.cas_stores() {
+            // Value-checked store-conditional (no write watches): best effort
+            // under the monitor lock; the native engines use a host CAS.
+            let mut now = [0; 8];
+            cpu.read_virtual(address, Access::Read, &mut now[..size])?;
+            success = monitors.exclusive_value(owner) == Some(u64::from_le_bytes(now));
+        }
         if success {
             let mut value = scalar(arm::CORE[rt])? & 0xffff_ffff;
             if size == 8 {
@@ -257,6 +265,22 @@ pub fn data_cache_set_way(word: u32) -> bool {
         && word & 0x0fff_0ff0 == 0x0e07_0f50
         && matches!(word & 15, 6 | 10 | 14)
         && (word >> 12) & 15 != 15
+}
+
+/// A stage 1 address translation of the current security state, MCR p15, 0,
+/// Rt, c7, c8, {0-3} (ATS1CPR, ATS1CPW, ATS1CUR, ATS1CUW): the address
+/// register, the checked access and whether PL0 permissions apply.
+pub fn stage1_address_translation(word: u32) -> Option<(u32, crate::Access, bool)> {
+    if word >> 28 == 15 || word & 0x0fff_0f9f != 0x0e07_0f18 {
+        return None;
+    }
+    let operation = (word >> 5) & 3;
+    let access = if operation & 1 == 0 {
+        crate::Access::Read
+    } else {
+        crate::Access::Write
+    };
+    Some(((word >> 12) & 15, access, operation & 2 != 0))
 }
 
 /// Instructions after which a counted backend must end its block, so pending

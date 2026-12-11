@@ -1627,6 +1627,10 @@
             "model": {
               "const": "byte_i2c",
               "type": "string"
+            },
+            "storage_without_bus": {
+              "description": "A body that declares no bus for this channel keeps its window as\nregister storage, where reads return the last write.",
+              "type": "boolean"
             }
           },
           "required": [
@@ -1717,11 +1721,18 @@
               "format": "uint64",
               "minimum": 0,
               "type": "integer"
+            },
+            "update_offset": {
+              "description": "Offset of the vendor update port before the SDHCI bank.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
             }
           },
           "required": [
             "model",
             "register_offset",
+            "update_offset",
             "reset_channel",
             "transfer_ticks",
             "clock_ticks",
@@ -2200,6 +2211,17 @@
                 "integer",
                 "null"
               ]
+            },
+            "power_latch": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/GpioPin"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The output pin that holds the supply on; driving it low cuts the supply."
             }
           },
           "required": [
@@ -2770,11 +2792,18 @@
         },
         {
           "additionalProperties": false,
-          "description": "Input-capture channel.",
+          "description": "Input-capture bank.",
           "properties": {
             "basis": {
               "description": "Declared basis.",
               "type": "string"
+            },
+            "channels": {
+              "description": "Number of 0x20-byte channels in this bank.",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
             },
             "model": {
               "const": "input_capture",
@@ -2790,6 +2819,7 @@
           },
           "required": [
             "model",
+            "channels",
             "basis"
           ],
           "type": "object"
@@ -3896,6 +3926,29 @@
           "type": "string"
         }
       ]
+    },
+    "GpioPin": {
+      "additionalProperties": false,
+      "description": "One GPIO pin: a port of the bank and a pin of that port.",
+      "properties": {
+        "pin": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "port": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "port",
+        "pin"
+      ],
+      "type": "object"
     },
     "HardwareDisplayScanout": {
       "additionalProperties": false,

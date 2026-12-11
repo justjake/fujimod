@@ -54,7 +54,7 @@ enum WireInput {
         endpoints: Vec<super::serial::Connection>,
     },
     /// The X-mount lens connector; the registered device wraps the controller.
-    XMountLens(fujimod_emulator_xp5_io::x_mount::Options),
+    XMountLens(Box<fujimod_emulator_xp5_io::x_mount::Options>),
     Dedicated {
         part: super::serial::Part,
     },
@@ -75,6 +75,7 @@ struct DmaWiring {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct InputCaptureWiring {
+    channels: u8,
     #[serde(default)]
     dma_transmit: Vec<InputCaptureTransmit>,
     /// The channel that runs the companion's position-sensor word stream.
@@ -161,9 +162,9 @@ pub fn register_all(
                         .defocus_circle_um()
                         .map(|um| f64::from(um) / SENSOR_WIDTH_UM);
                     fujimod_emulator_imaging::focus::attach_lens(
-                        move |now| motor.focus(now).0,
-                        min,
-                        max,
+                        move |now| motor.focus(now).0 as u16,
+                        min as u16,
+                        max as u16,
                         blur,
                     );
                 }
@@ -205,7 +206,7 @@ pub fn register_all(
         let device: Box<dyn fujimod_emulator_devices::Device> = match lens {
             Some((options, choice, port)) => {
                 Box::new(fujimod_emulator_xp5_io::x_mount::Connector::new(
-                    options,
+                    *options,
                     choice,
                     port,
                     pins.clone(),
@@ -218,13 +219,13 @@ pub fn register_all(
     }
     let mut captures = vec![];
     for w in windows.iter().filter(|w| w.kind == "input-capture") {
+        use fujimod_emulator_ip::socionext::input_capture::{CHANNEL_STRIDE, TRANSMIT, WINDOW};
         use fujimod_emulator_xp5_io::input_capture::InputCapture;
-        let channels = match (w.base, w.size) {
-            (0xff928000, 0x1000) => 5,
-            (0xff929000, 0x1000) => 3,
-            _ => return Err("invalid input-capture DMA window".into()),
-        };
+        if w.size != WINDOW {
+            return Err("invalid input-capture DMA window".into());
+        }
         let wiring: InputCaptureWiring = options(w)?;
+        let channels = wiring.channels;
         let capture = match wiring.sequencer {
             Some(sequencer) => {
                 let core = companion.ok_or("input-capture sequencer requires the companion")?;
@@ -235,9 +236,9 @@ pub fn register_all(
                 {
                     return Err("input-capture sequencer channel needs a DMA transmit wire".into());
                 }
-                InputCapture::with_sequencer(w.base, sequencer, core, Some(pwm.clone()))?
+                InputCapture::with_sequencer(w.base, channels, sequencer, core, Some(pwm.clone()))?
             }
-            None => InputCapture::new(w.base)?,
+            None => InputCapture::new(w.base, channels)?,
         };
         for transmit in wiring.dma_transmit {
             if transmit.channel >= channels || transmit.request >= 63 {
@@ -248,7 +249,7 @@ pub fn register_all(
                 .insert(
                     transmit.request,
                     Connection {
-                        address: w.base + u64::from(transmit.channel) * 0x20 + 4,
+                        address: w.base + u64::from(transmit.channel) * CHANNEL_STRIDE + TRANSMIT,
                         direction: Direction::Transmit,
                         port,
                     },

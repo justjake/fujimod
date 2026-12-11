@@ -91,13 +91,6 @@ def contact_board(quantum: int) -> Board:
                 label="MENU",
                 kind="button",
                 supported=True,
-                unavailable=None,
-                positions=None,
-                initial=None,
-                relative=None,
-                width=None,
-                height=None,
-                stages=None,
             )
         ],
         actuators=[
@@ -109,6 +102,7 @@ def contact_board(quantum: int) -> Board:
                         position=position,
                         ready=[dict(address=0x12001, bytes=[1], pointer=None)],
                         expected=[dict(address=0x12000, bytes=[ack], pointer=None)],
+                        hold_ticks=0,
                     )
                     for position, ack in (("released", 2), ("pressed", 1))
                 ],
@@ -116,6 +110,10 @@ def contact_board(quantum: int) -> Board:
         ],
     )
     machine.native.configure_contact_driver(json.dumps(driver))
+    assert json.loads(machine.native.contact_driver_spec()) == driver
+    assert json.loads(machine.native.control_wiring()) == controls
+    assert machine.session.contact_driver_spec() == driver
+    assert machine.session.control_wiring() == controls
     machine.native.contact_input("menu", None, False)
     machine.native.contact_input("menu", None, True)
     return machine

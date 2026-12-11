@@ -427,6 +427,9 @@
       "spi8",
       "spi9"
     ],
+    "idle_status_blocks": [
+      "input"
+    ],
     "serial_attachments": [
       {
         "part_id": "power-controller",
@@ -844,6 +847,15 @@
           }
         ]
       }
+    },
+    {
+      "id": "lens-aperture-ring",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "lens_aperture_ring"
+        }
+      ]
     }
   ],
   "parts": [

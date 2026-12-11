@@ -305,6 +305,15 @@ impl Device for SerialChannel {
                 }
             }
             3 => self.registers[3] &= !(value as u32 & 0xffff),
+            0 => {
+                // Clearing the transfer enable (bit 7) closes the transfer
+                // for the attached part.
+                let closed = self.registers[0] & 0x80 != 0 && value & 0x80 == 0;
+                self.registers[0] = value as u32;
+                if closed && let Err(e) = self.wiring.endpoint.end_transfer() {
+                    cx.fail(e);
+                }
+            }
             _ => {
                 self.registers[o] = value as u32;
                 if o == 2 && value & 0x10000000 != 0 {

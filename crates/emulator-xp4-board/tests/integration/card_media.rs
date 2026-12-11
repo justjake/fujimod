@@ -94,3 +94,104 @@ fn a_host_declared_card_absent_reports_open_contacts_and_refuses_preloads() {
     assert!(open(absent(Some(true)), vec![], vec![(0, medium)]).is_err());
     assert!(open(absent(Some(true)), vec![("A".into(), vec![1])], vec![]).is_err());
 }
+
+#[test]
+fn session_contacts_update_the_controller() {
+    let board = support::board(definition(0x800000)).unwrap();
+    let state = board.0.borrow().card_state("xp4-sd").unwrap();
+    assert!(state.present && !state.protected);
+    assert!(board.0.borrow().card_state("xp4-sd#0").is_err());
+
+    board
+        .0
+        .borrow_mut()
+        .card_contacts("xp4-sd", false, true)
+        .unwrap();
+    let state = board.0.borrow().card_state("xp4-sd").unwrap();
+    assert!(!state.present && state.protected);
+    let host = board.state("xp4-sd");
+    assert_eq!(host["host"]["card"]["present"], false);
+    assert_eq!(host["host"]["card"]["protected"], true);
+}
+
+#[test]
+fn two_hosts_keep_independent_contacts() {
+    let mut definition = definition(0x800000);
+    let hosts = definition["sd_hosts"].as_array_mut().unwrap();
+    let mut second = hosts[0].clone();
+    second["options"]["base"] = json!(0xfffc6000u64);
+    second["card_absent"] = json!(true);
+    hosts.push(second);
+    let board = support::board(definition).unwrap();
+    assert!(board.0.borrow().card_state("xp4-sd").is_err());
+    assert!(!board.0.borrow().card_state("xp4-sd#1").unwrap().present);
+    board
+        .0
+        .borrow_mut()
+        .card_contacts("xp4-sd#1", true, true)
+        .unwrap();
+    let first = board.0.borrow().card_state("xp4-sd#0").unwrap();
+    let second = board.0.borrow().card_state("xp4-sd#1").unwrap();
+    assert!(first.present && !first.protected);
+    assert!(second.present && second.protected);
+    let states = board.states("xp4-sd");
+    assert_eq!(states.len(), 2);
+    assert_eq!(states[0]["host"]["card"]["protected"], false);
+    assert_eq!(states[1]["host"]["card"]["protected"], true);
+}
+
+#[test]
+fn named_session_reads_the_selected_card_revision() {
+    let path = "NOTES.TXT";
+    let payload = b"contents of the selected card";
+    let board = open(
+        definition(0x800000),
+        vec![(path.into(), payload.to_vec())],
+        vec![],
+    )
+    .unwrap();
+    let session = board.0.borrow();
+    let revision = session.card_state("xp4-sd").unwrap().revision.unwrap();
+    assert_eq!(
+        session
+            .card_read("xp4-sd", path, Some(revision), 1024)
+            .unwrap(),
+        payload
+    );
+    assert!(
+        session
+            .card_read("xp4-sd", path, Some(revision + 1), 1024)
+            .is_err()
+    );
+    assert!(session.card_tree("xp4-sd", Some(revision)).is_ok());
+    assert!(session.card_tree("wrong", None).is_err());
+}
+
+#[test]
+fn restored_session_and_controller_keep_sharing_contacts() {
+    let source = support::board(definition(0x800000)).unwrap();
+    source
+        .0
+        .borrow_mut()
+        .card_contacts("xp4-sd", false, true)
+        .unwrap();
+    let saved = source.checkpoint().unwrap();
+
+    let restored = support::board(definition(0x800000)).unwrap();
+    assert!(restored.0.borrow().card_state("xp4-sd").unwrap().present);
+    restored.restore(&saved).unwrap();
+    let state = restored.0.borrow().card_state("xp4-sd").unwrap();
+    assert!(!state.present && state.protected);
+    assert_eq!(restored.state("xp4-sd")["host"]["card"]["present"], false);
+
+    restored
+        .0
+        .borrow_mut()
+        .card_contacts("xp4-sd", true, false)
+        .unwrap();
+    let state = restored.0.borrow().card_state("xp4-sd").unwrap();
+    assert!(state.present && !state.protected);
+    let host = restored.state("xp4-sd");
+    assert_eq!(host["host"]["card"]["present"], true);
+    assert_eq!(host["host"]["card"]["protected"], false);
+}

@@ -22,6 +22,8 @@ use image::{File, Packaging, Plan, Result, require};
 use serde::{Deserialize, Serialize};
 pub use xp4::{ColdStart, FileApi, SdCardRead, Setup, sd_card_fast_read::PackedStage};
 pub use xp5::handoff_result as xp5_handoff_result;
+pub use xp5::speed::{SpeedOptions, apply as apply_speed_options};
+pub use xp5::use_speed_loader;
 pub use xp5::{
     Board as SdBoard, CardLoader as Xp5CardLoader, CodeProof as Xp5CodeProof,
     ExtensionAlignment as Xp5ExtensionAlignment, Flash as Xp5Flash,
@@ -44,7 +46,7 @@ pub enum StartupStop {
     AfterCrcWithErrorPackets = 5,
 }
 
-/// Optional diagnostics for XP5 startup construction. Zero preserves normal entry.
+/// Optional startup construction settings.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct StartupOptions {
     pub success_hold_seconds: u32,
@@ -65,6 +67,15 @@ pub struct StartupOptions {
     /// XP5 card startup only: the prelude also sets up and scans the installed flash, as stage
     /// one does. The SD image and its CRC stay the same.
     pub prepare_installed_flash: bool,
+    /// X-Processor Pro SD startup only: use the alternate stock DDR header.
+    pub alternate_dram_header: bool,
+    /// XP5 stock-selector startup only: end the card's RAM image here (see
+    /// `xp5::StockSelector::card_end`); `None` keeps the recipe's.
+    pub card_end: Option<usize>,
+    /// XP5 stock-selector startup only: the SD clock divider the loader reads the card with
+    /// (see `xp5::StockSelector::transfer_clock_divider`); `None` keeps the recipe's. 1 is the
+    /// loader's own divider.
+    pub transfer_clock_divider: Option<u8>,
 }
 
 impl StartupOptions {
@@ -91,6 +102,13 @@ pub enum Generation {
     Xpp,
     Xp4,
     Xp5,
+}
+impl Generation {
+    /// Whether a startup card of this generation applies a RAM overlay: the EXR and EXR Pro
+    /// image is packaged whole into `ffuser.bin`, and XP5 packages its image after the overlay.
+    pub fn takes_ram_overlay(&self) -> bool {
+        matches!(self, Generation::Exr | Generation::ExrPro | Generation::Xp5)
+    }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -138,7 +156,10 @@ pub struct VersionContract {
     pub current_minor: usize,
 }
 impl VersionContract {
-    fn verify(&self, ram: &[u8]) -> Result<()> {
+    /// `cut`: the image was ended early (a stock-selector card end); a proof wholly past its end
+    /// is code the firmware loads from the installed flash, not from this image, and is not
+    /// checked here. A proof across the end is refused.
+    fn verify(&self, ram: &[u8], cut: bool) -> Result<()> {
         for proof in [
             &self.version_getter,
             &self.comparison,
@@ -146,6 +167,9 @@ impl VersionContract {
             &self.current_major_setter,
             &self.current_minor_setter,
         ] {
+            if cut && proof.address >= ram.len() {
+                continue;
+            }
             image::hash(
                 image::extent(ram, proof.address, proof.size)?,
                 &proof.sha256,
@@ -306,6 +330,10 @@ impl Recipe {
             "Stage one requires XP5",
         )?;
         require(
+            !options.alternate_dram_header,
+            "Alternate DDR header requires X-Processor Pro SD startup",
+        )?;
+        require(
             options.stop == StartupStop::Continue,
             "Diagnostic stop requires an SD image",
         )?;
@@ -421,9 +449,31 @@ impl Recipe {
     ) -> Result<Vec<File>> {
         self.startup_inputs(source, options, None, None, None)
     }
-    /// `build_startup_with_options` with `overlay` applied to the XP5 RAM image before it is
-    /// packaged, so the loader's length and CRC checks cover it. With `internal_flash` the
-    /// result is the boot files alone, as from `build_boot_files`.
+
+    /// Build XPP SD startup files for an explicitly selected type-5 device.
+    /// Validate the complete update first and restrict all startup reads to the
+    /// selected payload. The returned files do not include a camera update.
+    pub fn build_xpp_device_startup(&self, source: &[u8], selector: u8) -> Result<Vec<File>> {
+        require(
+            matches!(self.generation, Generation::Xpp),
+            "A device-selected startup requires X-Processor Pro",
+        )?;
+        require(
+            source.len() == self.source_size,
+            "Update size differs from recipe",
+        )?;
+        image::hash(source, &self.source_sha256)?;
+        let span = rom_sd::select_xpp_device(source, selector)?;
+        let inverted = fujimod_firmware::invert(&source[span]);
+        let located = rom_sd::locate(rom_sd::Processor::Xpp, &inverted)?;
+        let ram = xpp::startup_image(&inverted, &located.plan)?;
+        located
+            .packaging
+            .package_bytes(&inverted, located.plan.entry, ram)
+    }
+    /// `build_startup_with_options` with `overlay` applied to the EXR, EXR Pro or XP5 RAM image
+    /// before it is packaged, so the loader's length and CRC checks cover it. With
+    /// `internal_flash` the result is the boot files alone, as from `build_boot_files`.
     pub fn build_startup_with_overlay(
         &self,
         source: &[u8],
@@ -431,8 +481,8 @@ impl Recipe {
         overlay: &image::Overlay,
     ) -> Result<Vec<File>> {
         require(
-            matches!(self.generation, Generation::Xp5),
-            "RAM overlays require XP5",
+            self.generation.takes_ram_overlay(),
+            "RAM overlays require EXR, EXR Pro or XP5",
         )?;
         let files = self.startup_inputs(source, options, None, Some(overlay), None)?;
         if options.internal_flash {
@@ -467,6 +517,10 @@ impl Recipe {
     /// startup). The update is an independent updater input; this never returns it,
     /// and any other output name is an error rather than silently passed on.
     pub fn build_boot_files(&self, source: &[u8], options: StartupOptions) -> Result<Vec<File>> {
+        require(
+            !options.alternate_dram_header,
+            "Alternate DDR header requires X-Processor Pro SD startup",
+        )?;
         let files = self.build_startup_with_options(source, options)?;
         boot_files_only(files, &self.update_filename)
     }
@@ -530,8 +584,12 @@ impl Recipe {
         ram_patches: Option<&ram_patch::RamPatches>,
     ) -> Result<Vec<File>> {
         require(
-            overlay.is_none() || matches!(self.generation, Generation::Xp5),
-            "RAM overlays require XP5",
+            !options.alternate_dram_header || matches!(self.generation, Generation::Xpp),
+            "Alternate DDR header requires X-Processor Pro SD startup",
+        )?;
+        require(
+            overlay.is_none() || self.generation.takes_ram_overlay(),
+            "RAM overlays require EXR, EXR Pro or XP5",
         )?;
         require(
             ram_patches.is_none_or(|patches| patches.is_empty())
@@ -588,6 +646,9 @@ impl Recipe {
                     })?;
                     let mut ram = image::transform(&inverted, plan)?;
                     green_led::preserve_loader_green(self, source, &mut ram)?;
+                    if let Some(overlay) = overlay {
+                        image::overlay(&mut ram, plan, overlay)?;
+                    }
                     let mut files = exr::package(api, header, &inverted, plan, ram)?;
                     early_led::stage(self, source, &mut files[1].bytes, 0, 0, 0xffff)?;
                     files
@@ -596,8 +657,15 @@ impl Recipe {
                     let packaging = self.packaging.as_ref().ok_or_else(|| {
                         image::Error::Invalid("Missing SD header packaging".into())
                     })?;
-                    let mut ram = image::transform(&inverted, plan)?;
-                    if matches!(self.generation, Generation::Exr2) {
+                    let alternate;
+                    let packaging = if options.alternate_dram_header {
+                        alternate = rom_sd::alternate_xpp_packaging(&inverted, packaging)?;
+                        &alternate
+                    } else {
+                        packaging
+                    };
+                    let mut ram = if matches!(self.generation, Generation::Exr2) {
+                        let mut ram = image::transform(&inverted, plan)?;
                         exr2::install(plan, &mut ram)?;
                         if let Some(footer) = &self.loader_footer {
                             footer.install(&inverted, plan, &mut ram)?;
@@ -611,9 +679,10 @@ impl Recipe {
                         if let Some(defaults) = &self.configuration_defaults {
                             defaults.install(&inverted, plan, &mut ram)?;
                         }
+                        ram
                     } else {
-                        xpp::install(&inverted, plan, &mut ram)?;
-                    }
+                        xpp::startup_image(&inverted, plan)?
+                    };
                     if self.startup_lamp.is_none() {
                         early_led::image(self, source, &mut ram)?;
                     }
@@ -649,12 +718,45 @@ impl Recipe {
                         )
                     })?;
                     let mut ram = image::transform(&inverted, plan)?;
+                    let cleared = setup
+                        .stock_selector
+                        .as_ref()
+                        .filter(|_| storage.is_none() && !options.internal_flash)
+                        .map(|stock| stock.cleared.as_slice());
                     if let Some(overlay) = overlay {
+                        if let Some(cleared) = cleared {
+                            xp5::refuse_cleared_overlay(overlay, cleared)?;
+                        }
                         image::overlay(&mut ram, plan, overlay)?;
                     }
                     if let Some(patches) = ram_patches {
+                        if let Some(cleared) = cleared {
+                            xp5::refuse_cleared_patches(patches, cleared)?;
+                        }
                         patches.apply(&mut ram)?;
                     }
+                    require(
+                        options.card_end.is_none()
+                            || (!options.internal_flash
+                                && setup.stock_selector.is_some()
+                                && storage.is_none()),
+                        "A card end requires a stock-selector startup",
+                    )?;
+                    require(
+                        options.transfer_clock_divider.is_none()
+                            || (!options.internal_flash
+                                && setup.stock_selector.is_some()
+                                && storage.is_none()),
+                        "A transfer clock divider requires a stock-selector startup",
+                    )?;
+                    let mut bound = setup.clone();
+                    if let (Some(divider), Some(stock)) = (
+                        options.transfer_clock_divider,
+                        bound.stock_selector.as_mut(),
+                    ) {
+                        stock.transfer_clock_divider = Some(divider);
+                    }
+                    let setup = &bound;
                     if options.internal_flash {
                         xp5::package_internal_flash(
                             &inverted,
@@ -662,6 +764,21 @@ impl Recipe {
                             ram,
                             options.hold_units()?,
                             options.fallback_wait_seconds,
+                        )?
+                    } else if options.prepare_installed_flash
+                        && storage.is_none()
+                        && setup.card_boot.is_some()
+                    {
+                        // A recipe with card-resident setup, started with the installed flash
+                        // attached and no unit storage image: the full RAM image alone. A recipe
+                        // that also names a stock-selector startup (X100VI 1.31) keeps this
+                        // build for the option and takes the stock selector without it.
+                        xp5::package_flash_attached(
+                            &inverted,
+                            setup,
+                            ram,
+                            options.hold_units()?,
+                            options.stop,
                         )?
                     } else if setup.stock_selector.is_some() && storage.is_none() {
                         // The recipe's own startup: the preloaded selector does not boot this body.
@@ -671,6 +788,7 @@ impl Recipe {
                             ram,
                             options.hold_units()?,
                             options.stop,
+                            options.card_end,
                         )?
                     } else {
                         xp5::package_with_storage(
@@ -703,7 +821,7 @@ impl Recipe {
                 .ok_or_else(|| {
                     image::Error::Invalid("Missing RAM image for updater proof".into())
                 })?;
-            contract.verify(&ram.bytes)?;
+            contract.verify(&ram.bytes, options.card_end.is_some())?;
         }
         files.push(File::new(&self.update_filename, source.to_vec())?);
         Ok(files)

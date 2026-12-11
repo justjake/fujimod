@@ -28,6 +28,7 @@ mod coherent_cpu;
 #[cfg(test)]
 mod coherent_cpu_tests;
 mod exclusive_hook;
+mod guest_entries;
 mod translation_attributes;
 #[cfg(test)]
 mod translation_attributes_tests;
@@ -93,6 +94,11 @@ struct Execution {
     observers: RefCell<BTreeMap<usize, Observer>>,
     index: RefCell<observers::Index>,
     next: Cell<usize>,
+    /// Entry addresses the next guest profile captures registers at.
+    guest_watch: RefCell<Vec<u64>>,
+    guest_capture: RefCell<Option<guest_entries::Capture>>,
+    /// Registers captured at watched entries by the profile that finished last.
+    guest_samples: RefCell<Vec<GuestEntrySample>>,
     devices: RefCell<BTreeMap<u64, (usize, HookId)>>,
     coherence: RefCell<Option<coherent_cpu::Coherent>>,
     coherent: Cell<bool>,
@@ -101,6 +107,12 @@ struct Execution {
     // following setters).
     exclusive_exits: Cell<bool>,
     a64_monitor: Cell<Option<exclusive::Owner>>,
+    // End a run after a successful AArch64 store-exclusive
+    // (`Cpu::set_exclusive_store_yield`).
+    exclusive_yield: Cell<bool>,
+    // A store-exclusive succeeded under `exclusive_yield`: stop at the next
+    // block entry, where the entry count is settled.
+    yield_pending: Cell<bool>,
     watch_all_stores: Cell<bool>,
     watch_a64_exclusives: Cell<bool>,
     owner_mpidr: Cell<bool>,
@@ -237,12 +249,17 @@ impl Core {
             observers: RefCell::new(BTreeMap::new()),
             index: RefCell::new(observers::Index::default()),
             next: Cell::new(1),
+            guest_watch: RefCell::new(Vec::new()),
+            guest_capture: RefCell::new(None),
+            guest_samples: RefCell::new(Vec::new()),
             devices: RefCell::new(BTreeMap::new()),
             coherence: RefCell::new(None),
             coherent: Cell::new(false),
             stores: RefCell::new(vec![]),
             exclusive_exits: Cell::new(false),
             a64_monitor: Cell::new(None),
+            exclusive_yield: Cell::new(false),
+            yield_pending: Cell::new(false),
             watch_all_stores: Cell::new(watch_all_stores),
             watch_a64_exclusives: Cell::new(false),
             owner_mpidr: Cell::new(false),
@@ -992,6 +1009,10 @@ impl Execution {
             .is_some_and(|pause| pause.load(Ordering::Acquire) != 0)
         {
             self.stopped.set(true);
+            self.reset();
+            return self.cpu.stop();
+        }
+        if self.yield_pending.replace(false) {
             self.reset();
             return self.cpu.stop();
         }

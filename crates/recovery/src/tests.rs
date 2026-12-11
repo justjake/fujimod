@@ -141,6 +141,28 @@ fn header_old_words_power_policy_and_filenames_are_checked() {
     }
 }
 #[test]
+fn alternate_dram_header_requires_xpp_sd_startup() {
+    let recipe = Recipe::bundled("xt5-431").unwrap().unwrap();
+    let options = StartupOptions {
+        alternate_dram_header: true,
+        ..StartupOptions::default()
+    };
+    for error in [
+        recipe.build_startup_with_options(&[], options).unwrap_err(),
+        recipe
+            .build_stage_one_with_options(&[], options)
+            .unwrap_err(),
+        recipe.build_boot_files(&[], options).unwrap_err(),
+    ] {
+        assert!(
+            error
+                .to_string()
+                .contains("requires X-Processor Pro SD startup")
+        );
+    }
+}
+
+#[test]
 fn crc32_matches_the_transfer_polynomial() {
     assert_eq!(xp4::crc32(b"123456789"), 0xcbf43926);
     assert_eq!(xp4::crc32(b""), 0);
@@ -186,14 +208,24 @@ fn xt5_431_startup_is_the_stock_selector_startup() {
     assert_eq!(stock.transfer_clock_divider, Some(4));
     assert!(stock.ram_edits.iter().all(|e| !e.what.is_empty()));
     assert!(stock.cleared.iter().all(|c| !c.what.is_empty()));
-    // No other bundled recipe names one, except the X-H2 5.30's (its SD card start also runs
-    // the stock setup, card-handoff.toml) and the GFX100RF 1.14's (the same startup on a
-    // reset stage that decodes section 6 in a shared routine).
+    // No other bundled recipe names one, except the X-H2 5.30's and 5.33's (their SD card starts
+    // also run the stock setup, card-handoff.toml), the GFX100RF 1.14's (the same startup on a
+    // reset stage that decodes section 6 in a shared routine), the X-S20 3.30's, and the
+    // GFX100 II 2.50's (which booted a real body with this stock-selector startup), and the
+    // X100VI 1.31's (beside its card-resident setup).
     let catalog = fujimod_catalog::ReferenceCatalog::bundled().unwrap();
-    for id in catalog
-        .firmware_ids()
-        .filter(|id| !matches!(*id, "xt5-431" | "xh2-530" | "gfx100rf-114"))
-    {
+    for id in catalog.firmware_ids().filter(|id| {
+        !matches!(
+            *id,
+            "xt5-431"
+                | "xh2-530"
+                | "xh2-533"
+                | "gfx100rf-114"
+                | "xs20-330"
+                | "gfx100ii-250"
+                | "x100vi-131"
+        )
+    }) {
         if let Some(other) = Recipe::bundled(id).unwrap() {
             assert!(
                 other.xp5.is_none_or(|setup| setup.stock_selector.is_none()),
@@ -201,6 +233,81 @@ fn xt5_431_startup_is_the_stock_selector_startup() {
             );
         }
     }
+}
+
+#[test]
+fn gfx100ii_250_startup_is_the_stock_selector_startup() {
+    let recipe = Recipe::bundled("gfx100ii-250").unwrap().unwrap();
+    let setup = recipe.xp5.as_ref().unwrap();
+    assert!(setup.card_boot.is_none());
+    assert!(setup.stock_stack.is_none());
+    let stock = setup
+        .stock_selector
+        .as_ref()
+        .expect("GFX100 II 2.50 names a stock-selector startup");
+    let edits: Vec<_> = stock
+        .ram_edits
+        .iter()
+        .map(|e| (e.address, e.old, e.new))
+        .collect();
+    assert_eq!(edits, [(0x31ec, 0xf940_0400, 0xd2a4_0000)]);
+    assert!(0x31ec < setup.reset_copy_size && setup.selector == 0x124f0);
+    let plan = recipe.plan.as_ref().unwrap();
+    let region = |name: &str| {
+        let region = plan.regions.iter().find(|r| r.name == name).unwrap();
+        (region.address, region.source.decoded_size)
+    };
+    let cleared: Vec<_> = stock.cleared.iter().map(|c| (c.address, c.size)).collect();
+    assert_eq!(
+        cleared,
+        [region("controller payload cache"), region("overlays")]
+    );
+    assert_eq!(cleared[1].0 + cleared[1].1, plan.size);
+    assert_eq!(stock.transfer_clock_divider, Some(4));
+}
+
+/// The X100VI 1.31 names a stock-selector startup beside its card-resident setup. Its reset stage
+/// decodes section 6 in a shared routine (as on the GFX100RF 1.14) and the running firmware
+/// decodes section 7 itself, so both decodes go to scratch DRAM and the card's copies stay.
+#[test]
+fn x100vi_131_names_a_stock_selector_startup_beside_its_card_resident_setup() {
+    let recipe = Recipe::bundled("x100vi-131").unwrap().unwrap();
+    let setup = recipe.xp5.as_ref().unwrap();
+    assert!(setup.card_boot.is_some());
+    let stock = setup
+        .stock_selector
+        .as_ref()
+        .expect("X100VI 1.31 names a stock-selector startup");
+    let plan = recipe.plan.as_ref().unwrap();
+    let region = |name: &str| {
+        let region = plan.regions.iter().find(|r| r.name == name).unwrap();
+        (region.address, region.source.decoded_size)
+    };
+    let edits: Vec<_> = stock
+        .ram_edits
+        .iter()
+        .map(|e| (e.address, e.old, e.new))
+        .collect();
+    assert_eq!(
+        edits,
+        [
+            (0x2dbc, 0xf940_0660, 0xd2a4_0000),
+            (0x156_a834, 0xf940_0660, 0xd2a4_0000)
+        ]
+    );
+    assert!(0x2dbc < setup.reset_copy_size && setup.selector == 0x12130);
+    let (section7, _) = region("section7");
+    let (section6, section6_size) = region("section6");
+    assert!(section6 <= 0x156_a834 && 0x156_a834 < section6 + section6_size);
+    assert!(section7 > 0x156_a834);
+    let cleared: Vec<_> = stock.cleared.iter().map(|c| (c.address, c.size)).collect();
+    assert_eq!(
+        cleared,
+        [region("controller payload cache"), region("overlays")]
+    );
+    // The loader's own divider 1: the card read on an X100VI 1.32 body at it.
+    assert_eq!(stock.transfer_clock_divider, None);
+    assert!(stock.ram_edits.iter().all(|e| !e.what.is_empty()));
 }
 
 /// A recipe declares the stock stack's extent exactly when the bootstrap puts the stack inside
@@ -238,6 +345,19 @@ fn recipes_declare_a_stock_stack_exactly_when_it_lies_inside_the_copied_setup() 
         (setup.base, setup.low_length, setup.stack),
         (0xff80_0000, 0x20000, 0xff81_f600)
     );
+}
+
+#[test]
+fn xm5_has_a_bundled_startup_recipe() {
+    let recipe = Recipe::bundled("xm5-130").unwrap().unwrap();
+    assert!(recipe.missing_facts().is_empty());
+    assert!(recipe.plan.is_some());
+    assert!(recipe.updater.is_some());
+    let setup = recipe.xp5.unwrap();
+    assert_eq!(setup.card_loader, xp5::CardLoader::Xm5);
+    assert_eq!(setup.extension_alignment, xp5::ExtensionAlignment::Page4KiB);
+    assert_eq!(setup.preloaded_ram_edits.len(), 1);
+    assert!(setup.card_boot.is_none());
 }
 
 #[test]
@@ -361,5 +481,53 @@ fn boot_files_are_an_allowlist_and_never_the_update() {
         vec![file("FPUPDATE.DAT")],
     ] {
         assert!(boot_files_only(bad, "FPUPDATE.DAT").is_err());
+    }
+}
+
+#[test]
+fn updater_proofs_past_a_card_end_are_left_to_the_flash() {
+    let full: Vec<u8> = (0..0x3000u32).map(|i| (i * 7 + 3) as u8).collect();
+    let proof = |address: usize| Proof {
+        address,
+        size: 0x40,
+        sha256: fujimod_firmware::sha256(&full[address..address + 0x40]),
+    };
+    let contract = VersionContract {
+        public_version: [1, 0],
+        version_getter: proof(0x100),
+        configuration: VersionConfiguration::Reader { address: 0 },
+        getter_arguments: 0,
+        comparison: proof(0x2100),
+        comparison_inputs: Vec::new(),
+        version_producer: proof(0x200),
+        producer_stop: 0,
+        version_context_pointer: 0,
+        version_context: 0,
+        current_major_setter: proof(0x300),
+        current_minor_setter: proof(0x400),
+        target_major: 1,
+        target_minor: 5,
+        current_major: 9,
+        current_minor: 13,
+    };
+    contract.verify(&full, false).unwrap();
+    let cut = &full[..0x2000];
+    // Uncut, a proof outside the image is an error; cut, it belongs to the flash.
+    assert!(contract.verify(cut, false).is_err());
+    contract.verify(cut, true).unwrap();
+    // A proof across the end, or a changed one before it, is still refused.
+    assert!(contract.verify(&full[..0x2120], true).is_err());
+    let mut changed = cut.to_vec();
+    changed[0x210] ^= 1;
+    assert!(contract.verify(&changed, true).is_err());
+}
+
+#[test]
+fn ram_overlays_apply_to_the_whole_image_generations_only() {
+    for generation in [Generation::Exr, Generation::ExrPro, Generation::Xp5] {
+        assert!(generation.takes_ram_overlay(), "{generation:?}");
+    }
+    for generation in [Generation::Exr2, Generation::Xpp, Generation::Xp4] {
+        assert!(!generation.takes_ram_overlay(), "{generation:?}");
     }
 }

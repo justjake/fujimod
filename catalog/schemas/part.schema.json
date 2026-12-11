@@ -1481,6 +1481,17 @@
               ],
               "description": "A readout whose frame length follows the sensor's frame-length register, when\ndecoded."
             },
+            "generator_timing": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SensorGeneratorTiming"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A readout whose frame length follows the sensor command block's timing generator\n(+0x194 lines, +0x198 clocks per line), when decoded."
+            },
             "kind": {
               "const": "image-sensor",
               "type": "string"
@@ -1631,47 +1642,59 @@
           "additionalProperties": false,
           "description": "Interchangeable X-mount lens on a body's lens mount.",
           "properties": {
-            "busy_us": {
-              "description": "From then until the lens releases ready high.",
-              "format": "uint64",
-              "minimum": 0,
-              "type": "integer"
+            "electrical": {
+              "$ref": "#/$defs/XMountLensElectrical",
+              "default": {
+                "sense_unpowered": []
+              }
+            },
+            "identity": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/XMountLensIdentity"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Present for an invented lens, whose records are generated from it."
             },
             "kind": {
               "const": "x-mount-lens",
               "type": "string"
             },
-            "operation_us": {
-              "description": "Shortest ready-low pulse for a focus or aperture request.",
-              "format": "uint64",
-              "minimum": 0,
-              "type": "integer"
+            "link": {
+              "$ref": "#/$defs/XMountLensLink"
             },
-            "preset": {
-              "description": "Emulated lens preset.",
+            "motion": {
+              "$ref": "#/$defs/XMountLensMotion"
+            },
+            "name": {
+              "description": "Display name the lens reports.",
               "type": "string"
             },
-            "sense_unpowered": {
-              "description": "Lens-type pattern the sense pads read before power.",
-              "items": {
-                "type": "boolean"
-              },
-              "type": "array"
+            "optics": {
+              "$ref": "#/$defs/XMountLensOptics"
             },
-            "startup_us": {
-              "description": "From both supplies high until the lens pulls ready low.",
-              "format": "uint64",
-              "minimum": 0,
-              "type": "integer"
+            "records": {
+              "$ref": "#/$defs/XMountLensRecords"
+            },
+            "source": {
+              "$ref": "#/$defs/XMountLensSource"
+            },
+            "timing": {
+              "$ref": "#/$defs/XMountLensTiming"
             }
           },
           "required": [
             "kind",
-            "preset",
-            "sense_unpowered",
-            "startup_us",
-            "busy_us",
-            "operation_us"
+            "name",
+            "source",
+            "optics",
+            "motion",
+            "link",
+            "records",
+            "timing"
           ],
           "type": "object"
         },
@@ -1711,6 +1734,17 @@
                 }
               ],
               "description": "Transport the controller speaks, when located."
+            },
+            "wake_alarm": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PowerWakeAlarm"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Wake alarm that restores the supply, when located."
             }
           },
           "required": [
@@ -1752,6 +1786,20 @@
           "properties": {
             "kind": {
               "const": "lsm6ds-configuration-registers",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "ICM-42688 configuration-register protocol.",
+          "properties": {
+            "kind": {
+              "const": "icm42688-configuration-registers",
               "type": "string"
             }
           },
@@ -2271,6 +2319,52 @@
       ],
       "type": "object"
     },
+    "PowerWakeAlarm": {
+      "additionalProperties": false,
+      "description": "The wake alarm of a power controller: writing `enable_value` to `enable`\narms a wake after the number of seconds held in the `seconds_low` and\n`seconds_high` registers, and any other value to `enable` disarms it.",
+      "properties": {
+        "enable": {
+          "description": "Register whose write arms or disarms the alarm.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "enable_value": {
+          "description": "Value written to `enable` that arms the alarm.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "evidence": {
+          "$ref": "#/$defs/Evidence",
+          "description": "How the alarm was established."
+        },
+        "seconds_high": {
+          "description": "Register holding the high word of the delay in seconds.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "seconds_low": {
+          "description": "Register holding the low word of the delay in seconds.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "seconds_low",
+        "seconds_high",
+        "enable",
+        "enable_value",
+        "evidence"
+      ],
+      "type": "object"
+    },
     "PulseInterface": {
       "additionalProperties": false,
       "description": "A pulse interface required by an optical mechanism.",
@@ -2401,6 +2495,38 @@
       "required": [
         "readout",
         "line_ns"
+      ],
+      "type": "object"
+    },
+    "SensorGeneratorTiming": {
+      "additionalProperties": false,
+      "description": "Frame timing driven by the sensor command block's timing generator (+0x194 lines, +0x198\nclocks per line) in one decoded readout (register 0x01).",
+      "properties": {
+        "clock_hz": {
+          "description": "Sensor timing-generator clock frequency in Hz.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "readout": {
+          "description": "Value of sensor register 0x01 that selects the timed readout.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "shutter_register": {
+          "description": "Sensor register holding the low byte of the shutter line (the next register holds the high\nbyte); values 0 and 1 mark a mechanically shuttered still readout.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "readout",
+        "shutter_register",
+        "clock_hz"
       ],
       "type": "object"
     },
@@ -2816,6 +2942,314 @@
       "required": [
         "address",
         "value"
+      ],
+      "type": "object"
+    },
+    "XMountLensAxis": {
+      "additionalProperties": false,
+      "properties": {
+        "initial": {
+          "format": "int16",
+          "maximum": 32767,
+          "minimum": -32768,
+          "type": "integer"
+        },
+        "max": {
+          "format": "int16",
+          "maximum": 32767,
+          "minimum": -32768,
+          "type": "integer"
+        },
+        "min": {
+          "format": "int16",
+          "maximum": 32767,
+          "minimum": -32768,
+          "type": "integer"
+        },
+        "units_per_ms": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "min",
+        "max",
+        "initial",
+        "units_per_ms"
+      ],
+      "type": "object"
+    },
+    "XMountLensCatalog": {
+      "additionalProperties": false,
+      "properties": {
+        "attributes": {
+          "default": 0,
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "data": {
+          "type": "string"
+        },
+        "selector": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "selector",
+        "data"
+      ],
+      "type": "object"
+    },
+    "XMountLensElectrical": {
+      "additionalProperties": false,
+      "properties": {
+        "sense_unpowered": {
+          "default": [],
+          "items": {
+            "type": "boolean"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "XMountLensIdentity": {
+      "additionalProperties": false,
+      "properties": {
+        "class_code": {
+          "type": "string"
+        },
+        "model_code": {
+          "type": "string"
+        },
+        "serial": {
+          "type": "string"
+        },
+        "zoom_steps": {
+          "default": 1,
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "model_code",
+        "class_code",
+        "serial"
+      ],
+      "type": "object"
+    },
+    "XMountLensLink": {
+      "additionalProperties": false,
+      "properties": {
+        "detail_status": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "focus_ring": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "operation_families": {
+          "default": [],
+          "items": {
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "parameters": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "replies": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/XMountLensReply"
+          },
+          "type": "array"
+        },
+        "status": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "parameters",
+        "status",
+        "detail_status",
+        "focus_ring"
+      ],
+      "type": "object"
+    },
+    "XMountLensMotion": {
+      "additionalProperties": false,
+      "properties": {
+        "aperture": {
+          "$ref": "#/$defs/XMountLensAxis"
+        },
+        "focus": {
+          "$ref": "#/$defs/XMountLensAxis"
+        }
+      },
+      "required": [
+        "focus",
+        "aperture"
+      ],
+      "type": "object"
+    },
+    "XMountLensOptics": {
+      "additionalProperties": false,
+      "description": "What the lens is, optically. Ring stops come from it.",
+      "properties": {
+        "aperture_ring": {
+          "type": "boolean"
+        },
+        "closest_focus_cm": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "defocus_circle_um": {
+          "default": 0,
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "focal_mm": {
+          "description": "Focal lengths at the short and long ends, in millimetres.",
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "smallest_f": {
+          "format": "double",
+          "type": "number"
+        },
+        "stabilizer": {
+          "type": "boolean"
+        },
+        "widest_f": {
+          "description": "Widest F-number at the short and long ends.",
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        }
+      },
+      "required": [
+        "focal_mm",
+        "widest_f",
+        "smallest_f",
+        "aperture_ring",
+        "stabilizer",
+        "closest_focus_cm"
+      ],
+      "type": "object"
+    },
+    "XMountLensRecords": {
+      "additionalProperties": false,
+      "properties": {
+        "catalogs": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/XMountLensCatalog"
+          },
+          "type": "array"
+        },
+        "extended": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "identification": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "identification"
+      ],
+      "type": "object"
+    },
+    "XMountLensReply": {
+      "additionalProperties": false,
+      "properties": {
+        "family": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "payload": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "family",
+        "payload"
+      ],
+      "type": "object"
+    },
+    "XMountLensSource": {
+      "enum": [
+        "captured",
+        "invented"
+      ],
+      "type": "string"
+    },
+    "XMountLensTiming": {
+      "additionalProperties": false,
+      "properties": {
+        "busy_us": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "operation_us": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "startup_us": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "startup_us",
+        "busy_us",
+        "operation_us"
       ],
       "type": "object"
     },

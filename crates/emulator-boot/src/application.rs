@@ -4,6 +4,7 @@ use crate::{graph::ProcessorStart, xpp};
 use fujimod_catalog_configuration::{RunEngine, RunInputs};
 use fujimod_catalog_controls::facts::ConfigurationLocation;
 use fujimod_catalog_resolution::ResolvedConfiguration;
+use fujimod_catalog_wiring::DialCounter;
 use fujimod_emulator::board::bus::Mode;
 use fujimod_emulator_controls::Calibration;
 use fujimod_emulator_cpu::Register;
@@ -265,11 +266,14 @@ pub enum KeyWire {
     Analog(fujimod_catalog_wiring::AnalogKey),
     /// One step of a command dial; a press turns it, a release does nothing.
     Dial(fujimod_catalog_wiring::DialStep),
+    /// A switch position read from several GPIO contacts together; a press
+    /// sets every contact, and a release leaves the switch where it is.
+    Contacts(fujimod_catalog_wiring::ContactPattern),
 }
 
 impl KeyWire {
-    /// The direct GPIO contact, single ADC band or command-dial step the catalog
-    /// declares for a key.
+    /// The direct GPIO contact, ADC band, contact pattern or command-dial step
+    /// the catalog declares for a key.
     pub fn resolve(
         selection: &fujimod_catalog::reference::ResolvedSelection,
         name: &str,
@@ -280,9 +284,16 @@ impl KeyWire {
         if let Some(key) = fujimod_catalog_wiring::analog_key(selection, name)? {
             return Ok(Self::Analog(key));
         }
+        if let Some(pattern) = fujimod_catalog_wiring::contact_pattern(selection, name)? {
+            return Ok(Self::Contacts(pattern));
+        }
         fujimod_catalog_wiring::dial_step(selection, name)?
             .map(Self::Dial)
-            .ok_or_else(|| format!("{name} has no declared GPIO contact, ADC band or dial step"))
+            .ok_or_else(|| {
+                format!(
+                    "{name} has no declared GPIO contact, ADC band, contact pattern or dial step"
+                )
+            })
     }
 }
 
@@ -335,12 +346,34 @@ impl Board {
                 let node = session
                     .node("xp4-adc")
                     .or_else(|_| session.node("xpp-adc"))
-                    .map_err(|_| "XP4 ADC inputs are not wired")?;
+                    .or_else(|_| session.node("adc"))
+                    .map_err(|_| "application ADC inputs are not wired")?;
                 session
                     .board
                     .edit_capability::<dyn AnalogInputs, _>(node, |adc| {
                         adc.set_sample(usize::from(channel), sample)
                     })
+            }
+        }
+    }
+
+    /// The sample an ADC channel reads now.
+    fn adc_sample(&self, channel: u8) -> Option<u16> {
+        match self {
+            Self::Shared(session) => {
+                use fujimod_emulator_devices::capability::AnalogInputs;
+                let node = session
+                    .node("xp4-adc")
+                    .or_else(|_| session.node("xpp-adc"))
+                    .or_else(|_| session.node("adc"))
+                    .ok()?;
+                session
+                    .board
+                    .inspect_capability::<dyn AnalogInputs, _>(node, |adc| {
+                        Ok(adc.samples().get(usize::from(channel)).copied())
+                    })
+                    .ok()
+                    .flatten()
             }
         }
     }
@@ -367,17 +400,32 @@ impl Board {
                     .calibration
                     .map(|location| LoadedConfiguration::new(self, location))
                     .transpose()?;
-                let (down, up) = fujimod_emulator_controls::adc_levels(
+                let (down, up) = fujimod_emulator_controls::adc_levels_from(
                     key,
                     calibration.as_ref().map(|c| c as &dyn Calibration),
+                    self.adc_sample(key.channel),
                 )?;
                 self.adc_input(key.channel, if pressed { down } else { up })
             }
-            // One firmware step is one edge, as the X-T3 discovery inputs declare.
-            KeyWire::Dial(step) if pressed => {
-                self.turn_dial(step.channel, i32::from(step.direction))
-            }
+            KeyWire::Dial(step) if pressed => match &step.counter {
+                // One firmware step is one edge, as the X-T3 discovery inputs declare.
+                DialCounter::Countdown(channel) => {
+                    self.turn_dial(*channel, i32::from(step.direction))
+                }
+                // One firmware step is one full Gray cycle, as the X-T20 body's
+                // encoder limits record; edges per physical detent are unmeasured.
+                DialCounter::Encoder(name) => match self {
+                    Self::Shared(session) => session.rotate(name, i32::from(step.direction)),
+                },
+            },
             KeyWire::Dial(_) => Ok(()),
+            KeyWire::Contacts(pattern) if pressed => {
+                for &(port, pin, level) in &pattern.contacts {
+                    self.gpio_input(port, pin, level)?;
+                }
+                Ok(())
+            }
+            KeyWire::Contacts(_) => Ok(()),
         }
     }
 
@@ -545,7 +593,7 @@ pub fn open(resolved: &ResolvedConfiguration, startup: Startup) -> Result<Starte
     {
         return Err("application update differs from the catalog identity".into());
     }
-    let (document, mut flash, images, assets) = match &startup.plan {
+    let (document, mut flash, mut images, assets) = match &startup.plan {
         Some(plan) => {
             let document: PlanFile = serde_json::from_slice(&bytes(Path::new(""), plan)?)
                 .map_err(|error| format!("{}: {error}", plan.display()))?;
@@ -598,7 +646,35 @@ pub fn open(resolved: &ResolvedConfiguration, startup: Startup) -> Result<Starte
         let nor = flash
             .as_mut()
             .ok_or("camera settings need the plan's flash")?;
-        crate::journal_settings::place(resolved, nor, &startup.camera_settings)?
+        let catalog_header = resolved
+            .reference
+            .settings
+            .as_ref()
+            .and_then(|layout| layout.profile.as_ref())
+            .filter(|profile| profile.power_register.is_none())
+            .and_then(|profile| profile.loader_offset);
+        if let (None, Some(offset)) = (&startup.plan, catalog_header) {
+            let address = resolved
+                .reference
+                .application_startup
+                .as_ref()
+                .ok_or("camera settings need a catalog startup record")?
+                .loader_handoff
+                .address;
+            let (_, handoff) = images
+                .iter_mut()
+                .find(|(base, _)| *base == address)
+                .ok_or("camera settings need the loader handoff image")?;
+            crate::journal_settings::place_catalog_profile(
+                resolved,
+                nor,
+                handoff,
+                offset,
+                &startup.camera_settings,
+            )?
+        } else {
+            crate::journal_settings::place(resolved, nor, &startup.camera_settings)?
+        }
     };
     let mut files = document.card_files;
     for (name, bytes) in crate::media::read_files(&startup.card_files)? {
@@ -908,8 +984,8 @@ fn install_card_files(
         .as_array_mut()
         .into_iter()
         .flatten()
-        .find(|node| node["kind"] == "sd")
-        .ok_or("X-Processor Pro startup has no modeled SD card host")?;
+        .find(|node| node["name"] == "sd" && node["model"]["kind"] == "sd")
+        .ok_or("X-Processor Pro startup has no modeled primary SD card host")?;
     let mut entries = BTreeMap::new();
     for (index, (name, bytes)) in files.into_iter().enumerate() {
         let key = format!("startup-sd-file-{index}");
@@ -918,7 +994,7 @@ fn install_card_files(
         }
         entries.insert(name, key);
     }
-    host["files"] = json!(entries);
+    host["model"]["files"] = json!(entries);
     Ok(())
 }
 
@@ -953,6 +1029,55 @@ mod tests {
             ..Default::default()
         };
         assert!(second_slot(&mut hosts(), "xt3", &protected).is_err());
+    }
+
+    #[test]
+    fn xpp_startup_card_files_target_the_primary_host() {
+        let mut devices = json!({"nodes": [
+            {"name": "sd-2", "model": {"kind": "sd", "files": {"SECOND.BIN": "secondary"}}},
+            {"name": "sd", "model": {"kind": "sd", "files": {}}},
+        ]});
+        let mut assets = BTreeMap::from([("secondary".into(), vec![2])]);
+
+        install_card_files(
+            &mut devices,
+            &mut assets,
+            vec![("FIRST.BIN".into(), vec![1])],
+        )
+        .unwrap();
+
+        assert_eq!(
+            devices["nodes"],
+            json!([
+                {"name": "sd-2", "model": {"kind": "sd", "files": {"SECOND.BIN": "secondary"}}},
+                {"name": "sd", "model": {"kind": "sd", "files": {"FIRST.BIN": "startup-sd-file-0"}}},
+            ])
+        );
+        assert_eq!(assets["startup-sd-file-0"], vec![1]);
+        assert_eq!(assets["secondary"], vec![2]);
+    }
+
+    #[test]
+    fn xpp_startup_card_files_require_the_primary_host() {
+        for node in [
+            json!({"name": "sd-2", "model": {"kind": "sd", "files": {}}}),
+            json!({"name": "sd", "model": {"kind": "gpio"}}),
+        ] {
+            let original = json!({"nodes": [node]});
+            let mut devices = original.clone();
+            let mut assets = BTreeMap::new();
+
+            let error = install_card_files(
+                &mut devices,
+                &mut assets,
+                vec![("FIRST.BIN".into(), vec![1])],
+            )
+            .unwrap_err();
+
+            assert!(error.contains("primary SD card host"));
+            assert!(assets.is_empty());
+            assert_eq!(devices, original);
+        }
     }
 
     fn sector_of(file: &mut File, lba: u64) -> Vec<u8> {
@@ -1039,7 +1164,7 @@ mod tests {
         let error = KeyWire::resolve(&xt3, "CMD_NOWHERE").err().unwrap();
         assert_eq!(
             error,
-            "CMD_NOWHERE has no declared GPIO contact, ADC band or dial step"
+            "CMD_NOWHERE has no declared GPIO contact, ADC band, contact pattern or dial step"
         );
     }
 

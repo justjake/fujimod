@@ -648,7 +648,8 @@ impl Board {
     }
 
     #[new]
-    #[pyo3(signature = (execution, devices, scene, assets, models, *, execution_mode="strict", continue_refusals=false, engine="unicorn"))]
+    #[pyo3(signature = (execution, devices, scene, assets, models, *, execution_mode="strict", continue_refusals=false, engine="unicorn", translation_cache_size_bytes=None))]
+    #[allow(clippy::too_many_arguments)]
     fn new(
         execution: &str,
         devices: &str,
@@ -658,10 +659,18 @@ impl Board {
         execution_mode: &str,
         continue_refusals: bool,
         engine: &str,
+        translation_cache_size_bytes: Option<u32>,
     ) -> PyResult<Self> {
         let engine: RunEngine = engine
             .parse()
             .map_err(|e| PyValueError::new_err(format!("invalid engine: {e}")))?;
+        if let Some(bytes) = translation_cache_size_bytes
+            && bytes < (1 << 20)
+        {
+            return Err(PyValueError::new_err(
+                "translation_cache_size_bytes must be at least 1 MiB",
+            ));
+        }
         let mode = match execution_mode {
             "strict" => Mode::Strict,
             "discovery" => Mode::Discovery,
@@ -698,6 +707,11 @@ impl Board {
             .and_then(serde_json::Value::as_str)
             == Some("xp5")
         {
+            if translation_cache_size_bytes.is_some() {
+                return Err(PyValueError::new_err(
+                    "translation_cache_size_bytes is not supported for XP5 boards",
+                ));
+            }
             if !models.is_empty() || json::<serde_json::Value>(scene)? != serde_json::json!({}) {
                 return Err(PyValueError::new_err(
                     "XP5 requires its native devices and explicit assets",
@@ -719,6 +733,11 @@ impl Board {
             .and_then(serde_json::Value::as_str)
             == Some("xpp")
         {
+            if translation_cache_size_bytes.is_some() {
+                return Err(PyValueError::new_err(
+                    "translation_cache_size_bytes is not supported for X-Processor Pro boards",
+                ));
+            }
             if !models.is_empty() || json::<serde_json::Value>(scene)? != serde_json::json!({}) {
                 return Err(PyValueError::new_err(
                     "X-Processor Pro requires its native devices and explicit assets",
@@ -734,6 +753,10 @@ impl Board {
                 continue_refusals,
                 serde_json::json!({"execution":json::<serde_json::Value>(execution)?,"devices":json::<serde_json::Value>(devices)?}),
             );
+        }
+        let mut factory_options = factory::Options::new(engine);
+        if let Some(bytes) = translation_cache_size_bytes {
+            factory_options = factory_options.with_translation_cache_size_bytes(bytes);
         }
         if json::<serde_json::Value>(devices)?
             .get("kind")
@@ -776,11 +799,7 @@ impl Board {
                 ),
             };
             let board = graph
-                .build(
-                    factory::Options::new(engine),
-                    Bus::new(Mode::Strict),
-                    interrupts,
-                )
+                .build(factory_options, Bus::new(Mode::Strict), interrupts)
                 .map_err(error)?;
             return Ok(Self {
                 driver: None,
@@ -792,6 +811,7 @@ impl Board {
                     board,
                     controls: None,
                     contact_driver: None,
+                    initial_positions: Default::default(),
                     nodes: BTreeMap::new(),
                     contacts: BTreeMap::new(),
                     power_cycle: None,
@@ -857,9 +877,7 @@ impl Board {
         let bus = Bus::from_graph(mode, built.graph).map_err(error)?;
         let mut bus = bus.shared;
         bus.continue_refusals(continue_refusals).map_err(error)?;
-        let mut board = graph
-            .build(factory::Options::new(engine), bus, None)
-            .map_err(error)?;
+        let mut board = graph.build(factory_options, bus, None).map_err(error)?;
         for controller in built.core_interrupts {
             board
                 .configure_core_interrupts(
@@ -879,6 +897,7 @@ impl Board {
                 board,
                 controls: None,
                 contact_driver: None,
+                initial_positions: Default::default(),
                 nodes: built.node_ids,
                 contacts: built.contacts,
                 power_cycle: None,
@@ -1056,6 +1075,13 @@ impl Board {
             .configure_controls(json(spec)?)
             .map_err(error)
     }
+    /// Set named controls' positions, applying them now and keeping them for
+    /// the panel a loader start's firmware loads at REC.
+    fn set_initial_control_positions(&mut self, spec: &str) -> PyResult<()> {
+        self.session_mut()?
+            .set_initial_control_positions(json(spec)?)
+            .map_err(error)
+    }
     fn controls_connected(&self) -> PyResult<bool> {
         Ok(self.session()?.controls.is_some())
     }
@@ -1093,6 +1119,14 @@ impl Board {
     fn control_state(&self) -> PyResult<String> {
         self.board()?.track_contacts();
         serde_json::to_string(&self.session()?.control_state().map_err(error)?)
+            .map_err(|e| error(e.to_string()))
+    }
+    fn contact_driver_spec(&self) -> PyResult<String> {
+        serde_json::to_string(self.session()?.contact_driver_spec().map_err(error)?)
+            .map_err(|e| error(e.to_string()))
+    }
+    fn control_wiring(&self) -> PyResult<String> {
+        serde_json::to_string(self.session()?.control_wiring().map_err(error)?)
             .map_err(|e| error(e.to_string()))
     }
     fn configure_contact_driver(&mut self, spec: &str) -> PyResult<()> {
@@ -1573,8 +1607,11 @@ impl Board {
         )
         .map_err(|e| error(e.to_string()))
     }
-    fn start_guest_profile(&self) -> PyResult<()> {
-        self.board()?.start_guest_profile().map_err(error)
+    #[pyo3(signature = (watch=None))]
+    fn start_guest_profile(&self, watch: Option<Vec<u64>>) -> PyResult<()> {
+        self.board()?
+            .start_guest_profile_watching(&watch.unwrap_or_default())
+            .map_err(error)
     }
     fn guest_profile(&self) -> PyResult<String> {
         serde_json::to_string(&self.board()?.guest_profile()).map_err(|e| error(e.to_string()))

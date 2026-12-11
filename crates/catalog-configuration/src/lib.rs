@@ -20,8 +20,9 @@ pub const RUN_OVERLAY_SCHEMA_URI: &str =
 
 include!(concat!(env!("OUT_DIR"), "/bundled_configurations.rs"));
 
-/// A run asset's bytes by name (`configurations/emulator/assets/<name>.bin`):
-/// the statistics windows and lens registrations a scene presents.
+/// A run asset's bytes by name (`configurations/emulator/assets/<name>.bin`
+/// or `.edid`): the statistics windows and lens registrations a scene
+/// presents, and the HDMI display a cable connects.
 pub fn bundled_asset(name: &str) -> Option<&'static [u8]> {
     BUNDLED_ASSETS
         .iter()
@@ -427,6 +428,9 @@ impl RunOverlay {
                 execution.instructions_per_tick.validate()
             }
             RunOverlayChange::BrowserCamera { browser_camera } => browser_camera.validate(),
+            RunOverlayChange::DisplayTiming { frame_ticks: 0 } => {
+                Err("run display frame period must be positive".into())
+            }
             _ => Ok(()),
         }
     }
@@ -461,6 +465,8 @@ pub enum RunOverlayChange {
     Execution { execution: RunExecution },
     /// Attach a virtual card, still-capture policy and preview cadence.
     BrowserCamera { browser_camera: RunBrowserCamera },
+    /// Select the display output period in the run's virtual clock ticks.
+    DisplayTiming { frame_ticks: u64 },
 }
 
 /// Startup policy and synthetic external inputs selected together.
@@ -1078,7 +1084,7 @@ mod tests {
 
     #[test]
     fn xp5_bodies_bundle_sd_card_starts() {
-        for id in ["xe5-112", "xh2s-730"] {
+        for id in ["xe5-112", "xh2-530", "xh2-533", "xh2s-730", "xs20-330"] {
             let config = RunConfiguration::bundled(id).unwrap();
             let overlay = RunOverlay::bundled(&format!("{id}-sd-card-start")).unwrap();
             overlay.validate(&overlay.id, &config.id).unwrap();

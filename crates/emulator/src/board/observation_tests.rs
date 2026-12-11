@@ -204,13 +204,39 @@ fn instruction_points_observe_large_set_at_first_middle_and_last() {
 }
 
 #[test]
-fn instruction_points_reject_values_beyond_bound_and_odd_addresses() {
+fn instruction_points_reject_values_beyond_bound() {
     let board = a7_board();
     let too_many = (0..=observation::MAX_INSTRUCTION_POINTS)
         .map(|index| CODE + index as u64 * 4)
         .collect();
     assert!(board.instruction_points_begin(0, too_many).is_err());
-    assert!(board.instruction_points_begin(0, vec![CODE + 1]).is_err());
+}
+
+#[test]
+fn instruction_points_take_thumb_entries_in_interworking_form() {
+    let mut board = a7_board();
+    // Thumb: nop; nop; b .; nop at CODE.
+    words(&board, CODE, &[0xbf00_bf00, 0xbf00_e7fe]);
+    let mut points = board
+        .instruction_points_begin(0, vec![CODE + 1, CODE + 2])
+        .unwrap();
+    let cpsr = Register::Arm32(arm::Register::Cpsr);
+    // Bit 0 of a PC write enters Thumb state.
+    board.write_register(0, Register::Pc, CODE + 1).unwrap();
+    board.run_for_instructions(8, 1).unwrap();
+    assert_eq!(points.event(), Some(CODE + 1));
+    assert_eq!(board.read_register(0, Register::Pc).unwrap(), CODE);
+    assert_ne!(
+        board.read_register(0, cpsr).unwrap() & 0x20,
+        0,
+        "stopped in Thumb state"
+    );
+    points.resume(CODE, CODE + 1);
+    board.run_for_instructions(8, 1).unwrap();
+    assert_eq!(board.read_register(0, Register::Pc).unwrap(), CODE + 2);
+    // A point requested without bit 0 reports its even address.
+    assert_eq!(points.event(), Some(CODE + 2));
+    board.instruction_points_end(0, &mut points).unwrap();
 }
 
 #[test]
@@ -853,6 +879,59 @@ fn fresh_epoch_preserves_host_time_and_instruction_totals() {
 }
 
 #[test]
+fn a_fresh_epoch_installs_its_processor_controllers_before_it_executes() {
+    let mut graph = a7_graph();
+    graph.processors[0].model = Model::ArmV8A;
+    graph.processors[0].registers = vec![(Register::Pc, CODE), (Register::Pstate, 0x3c5)];
+    graph.processors.push(Processor {
+        cpu_backend: Default::default(),
+        model: Model::CortexM4,
+        registers: vec![],
+        released: false,
+        parked_until_sgi: false,
+        mprofile: Some(super::mprofile::Config {
+            clock_hz: 600_000_000,
+            board_ticks_per_second: 1_000_000_000,
+            vector_base: 0,
+        }),
+        rprofile: None,
+    });
+    graph.mappings.push(MemoryMap {
+        core: 1,
+        address: 0,
+        physical: OTHER,
+        size: 0x1000,
+        permissions: 7,
+    });
+    // The previous epoch's counters are nonzero; the new epoch has not executed.
+    let mut board = graph
+        .build(
+            Options::new(RunEngine::Unicorn)
+                .with_translation_cache_size_bytes(1 << 20)
+                .with_epoch(9000, vec![321, 7]),
+            Bus::new(Mode::Strict),
+            None,
+        )
+        .unwrap();
+    assert_eq!(board.instruction_counts(), [321, 7]);
+    assert!(board.epoch_is_unexecuted());
+    let config = super::mprofile::Config {
+        clock_hz: 600_000_000,
+        board_ticks_per_second: 1_000_000_000,
+        vector_base: 0,
+    };
+    // Installed once by the build; a second install is refused for that
+    // reason, not because the old epoch executed.
+    let error = board.configure_mprofile(1, config, vec![]).unwrap_err();
+    assert!(error.contains("already installed"), "{error}");
+    words(&board, CODE, &[0xd503201f, 0x1400_0000]); // nop; b .
+    run(&mut board, 4);
+    assert!(!board.epoch_is_unexecuted());
+    let error = board.configure_mprofile(1, config, vec![]).unwrap_err();
+    assert!(error.contains("after execution"), "{error}");
+}
+
+#[test]
 fn supply_off_deadline_stops_execution_and_only_power_time_can_advance() {
     struct SupplyOff {
         due: Option<u64>,
@@ -923,10 +1002,8 @@ fn supply_off_deadline_stops_execution_and_only_power_time_can_advance() {
 
 #[test]
 fn connected_clock_removes_power_at_the_guest_hold_deadline() {
-    use fujimod_emulator_devices::exr2::{
-        clock,
-        wake_alarm::{Supply, WakeAlarm},
-    };
+    use fujimod_emulator_devices::exr2::{clock, wake_alarm::WakeAlarm};
+    use fujimod_emulator_devices::power_supply::Supply;
     use std::sync::{Arc, Mutex};
     let power = Arc::new(Mutex::new(
         WakeAlarm::new(12_000_000, clock::POWER_HOLD_RELEASE_LIMIT_TICKS).unwrap(),

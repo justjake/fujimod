@@ -2,6 +2,7 @@ import { For, Show, createSignal, onSettled } from 'solid-js';
 import type { JSX } from '@solidjs/web';
 
 import { ACCENT, FINE, GLASS, NOTE } from './materials';
+import './design.css';
 
 /** The camera's screen, in its own pixels. */
 export const SCREEN = { width: 720, height: 480 } as const;
@@ -52,9 +53,10 @@ export function loadCalibration() {
   setPxPerInchValue(estimatePxPerInch());
 }
 
-/** A camera screen at its own size, scaled down to fit a narrow page; with
- * ACTUAL SIZE on, at the camera screen's physical size. */
-export function Fit(props: { children: JSX.Element }) {
+/** A camera screen at its own size, scaled down to fit a narrow page, or up
+ * to fill its box with `grow`; with ACTUAL SIZE on, at the camera screen's
+ * physical size. */
+export function Fit(props: { grow?: boolean; children: JSX.Element }) {
   const actualWidth = () => SCREEN_INCHES * pxPerInch();
   // tan(atan2(a, b)) gives a unitless a / b even without CSS typed division.
   const transform = `scale(tan(atan2(100cqw, ${SCREEN.width}px)))`;
@@ -64,7 +66,7 @@ export function Fit(props: { children: JSX.Element }) {
       style={{
         'container-type': 'inline-size',
         width: actualSize() ? `${actualWidth()}px` : '100%',
-        'max-width': actualSize() ? undefined : `${SCREEN.width}px`,
+        'max-width': actualSize() || props.grow ? undefined : `${SCREEN.width}px`,
         'aspect-ratio': `${SCREEN.width} / ${SCREEN.height}`,
         'margin-left': actualSize() ? `calc(50% - ${actualWidth() / 2}px)` : undefined,
       }}
@@ -93,38 +95,103 @@ export type CameraKey =
   | 'fn'
   | 'play';
 
-/** The camera's keys on screen, under a prototype, for touch. */
-export function CameraKeys(props: { send: (key: CameraKey) => void }) {
-  const button = (key: CameraKey, label: string) => (
-    <button
-      type="button"
-      class="flex h-[52px] min-w-[52px] items-center justify-center rounded-[14px] bg-[#2c2c2e] px-[10px] text-[17px] font-semibold text-white active:bg-[#48484a]"
-      aria-label={key}
-      onClick={() => props.send(key)}
-    >
-      {label}
-    </button>
-  );
+/** The four-way pad's keys, which every prototype answers. */
+export type PadKey = 'up' | 'down' | 'left' | 'right' | 'ok';
+
+/** One key beside the pad: its label, the key a tap sends and, for a key
+ * with a held meaning, the key a hold sends. */
+export interface KeyButton<K extends string> {
+  label: string;
+  key: K;
+  hold?: K;
+}
+
+/** The keys beside the pad for the design prototypes. */
+export const PROTOTYPE_KEYS: readonly KeyButton<CameraKey>[] = [
+  { label: 'DIAL −', key: 'dial-' },
+  { label: 'DIAL +', key: 'dial+' },
+  { label: 'Q', key: 'q' },
+  { label: 'Fn', key: 'fn' },
+  { label: 'PLAY ▶', key: 'play' },
+  { label: 'BACK', key: 'back' },
+];
+
+const HOLD_MS = 600;
+
+/* Keys are pressed, not read: a press never selects their text, opens the
+   press-and-hold callout, or waits to see if a second tap zooms the page. */
+const PRESSED_NOT_READ: JSX.CSSProperties = {
+  '-webkit-user-select': 'none',
+  'user-select': 'none',
+  '-webkit-touch-callout': 'none',
+  'touch-action': 'manipulation',
+};
+
+/** The camera's keys on screen, under a prototype, for touch: the pad, and
+ * the keys beside it. A key with a held meaning sends it after a hold. */
+export function CameraKeys<K extends string>(props: {
+  /** Receives the pad's keys too, so K includes them. */
+  send: (key: PadKey extends K ? K : never) => void;
+  keys: readonly KeyButton<NoInfer<K>>[];
+  columns?: number;
+}) {
+  const send = (key: K) => props.send(key as PadKey extends K ? K : never);
+  const button = (entry: KeyButton<K>) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let held = false;
+    return (
+      <button
+        type="button"
+        class="flex h-[52px] min-w-[52px] items-center justify-center rounded-[14px] bg-[#2c2c2e] px-[10px] text-[17px] font-semibold whitespace-nowrap text-white active:bg-[#48484a] max-sm:h-[46px] max-sm:min-w-[44px] max-sm:overflow-hidden max-sm:rounded-[12px] max-sm:px-[2px] max-sm:text-center max-sm:text-[14px] max-sm:leading-[1.05] max-sm:whitespace-normal"
+        style={PRESSED_NOT_READ}
+        aria-label={entry.label}
+        onContextMenu={(event) => event.preventDefault()}
+        onPointerDown={() => {
+          held = false;
+          const hold = entry.hold;
+          if (!hold) return;
+          timer = setTimeout(() => {
+            held = true;
+            send(hold);
+          }, HOLD_MS);
+        }}
+        onPointerUp={() => clearTimeout(timer)}
+        onPointerCancel={() => clearTimeout(timer)}
+        onPointerLeave={() => clearTimeout(timer)}
+        onClick={() => {
+          if (!held) send(entry.key);
+        }}
+      >
+        {entry.label}
+      </button>
+    );
+  };
+  const pad = [
+    null,
+    { label: '▲', key: 'up' },
+    null,
+    { label: '◀', key: 'left' },
+    { label: 'OK', key: 'ok' },
+    { label: '▶', key: 'right' },
+    null,
+    { label: '▼', key: 'down' },
+    null,
+  ] satisfies (KeyButton<PadKey> | null)[] as (KeyButton<K> | null)[];
   return (
-    <div class="mt-[12px] flex max-w-[720px] flex-wrap items-center justify-between gap-[14px]">
-      <div class="grid grid-cols-3 gap-[6px]">
-        <span />
-        {button('up', '▲')}
-        <span />
-        {button('left', '◀')}
-        {button('ok', 'OK')}
-        {button('right', '▶')}
-        <span />
-        {button('down', '▼')}
-        <span />
+    /* As on the camera's back: the pad on the right, under the thumb, and
+       the other keys beside it, so one hand reaches every key. */
+    <div
+      class="mt-[12px] flex max-w-[720px] items-center justify-between gap-[14px] max-sm:gap-[8px]"
+      style={PRESSED_NOT_READ}
+    >
+      <div
+        class="grid min-w-0 flex-1 gap-[6px] max-sm:gap-[5px] sm:flex-none"
+        style={{ 'grid-template-columns': `repeat(${props.columns ?? 2}, minmax(0, 1fr))` }}
+      >
+        <For each={props.keys}>{(entry) => button(entry)}</For>
       </div>
-      <div class="grid grid-cols-2 gap-[6px]">
-        {button('dial-', 'DIAL −')}
-        {button('dial+', 'DIAL +')}
-        {button('q', 'Q')}
-        {button('fn', 'Fn')}
-        {button('play', 'PLAY ▶')}
-        {button('back', 'BACK')}
+      <div class="grid flex-none grid-cols-3 gap-[6px] max-sm:gap-[5px]">
+        <For each={pad}>{(entry) => (entry ? button(entry) : <span />)}</For>
       </div>
     </div>
   );

@@ -2282,6 +2282,8 @@ pub enum ConnectionSignal {
         register: u8,
         mask: u8,
     },
+    /// A contact on a mounted X-mount lens's physical aperture ring.
+    LensApertureRing,
 }
 
 /// Named control signals carried by SoC blocks.
@@ -2514,6 +2516,7 @@ impl Part {
                     registers,
                     transport,
                     port_detection,
+                    wake_alarm,
                 } => {
                     let mut taken = [false; 128];
                     for row in registers {
@@ -2546,6 +2549,20 @@ impl Part {
                             self.id
                         ));
                     }
+                    if let Some(alarm) = wake_alarm {
+                        if [alarm.seconds_low, alarm.seconds_high, alarm.enable]
+                            .iter()
+                            .any(|register| *register >= 128)
+                            || alarm.seconds_low == alarm.seconds_high
+                            || [alarm.seconds_low, alarm.seconds_high].contains(&alarm.enable)
+                        {
+                            return Err(format!(
+                                "power controller {} has an invalid wake alarm",
+                                self.id
+                            ));
+                        }
+                        alarm.evidence.validate()?;
+                    }
                     if let Some(crate::assembly::PowerControllerTransport::ChecksumPowerSpi {
                         register_mask,
                         write_mask,
@@ -2575,10 +2592,46 @@ impl Part {
                     }
                     sampling.evidence.validate()?;
                 }
+                crate::assembly::PeripheralPart::XMountLens { lens } => {
+                    use crate::assembly::XMountLensSource;
+                    let optics = &lens.optics;
+                    let records = &lens.records;
+                    let invented = lens.source == XMountLensSource::Invented;
+                    if lens.name.trim().is_empty()
+                        || lens.timing.startup_us == 0
+                        || lens.timing.busy_us == 0
+                        || lens.timing.operation_us == 0
+                        || !optics.focal_mm.iter().all(|f| f.is_finite() && *f > 0.0)
+                        || !optics.widest_f.iter().all(|f| f.is_finite() && *f >= 1.0)
+                        || !optics.smallest_f.is_finite()
+                        || optics.smallest_f < optics.widest_f[0].max(optics.widest_f[1])
+                        || optics.closest_focus_cm == 0
+                        || records.identification.is_empty()
+                        || invented != lens.identity.is_some()
+                        || records.catalogs.iter().enumerate().any(|(index, catalog)| {
+                            catalog.selector > 15
+                                || catalog.attributes > 31
+                                || catalog.data.is_empty()
+                                || records.catalogs[..index]
+                                    .iter()
+                                    .any(|other| other.selector == catalog.selector)
+                        })
+                        || lens.link.replies.iter().enumerate().any(|(index, reply)| {
+                            reply.family == 0
+                                || reply.family > 0x1ff
+                                || lens.link.replies[..index]
+                                    .iter()
+                                    .any(|other| other.family == reply.family)
+                        })
+                    {
+                        return Err(format!("X-mount lens part {} is invalid", self.id));
+                    }
+                }
                 crate::assembly::PeripheralPart::ImageSensor {
                     read_gate,
                     standby_gate,
                     fast_readout,
+                    generator_timing,
                     basis,
                 } if read_gate
                     .iter()
@@ -2586,6 +2639,9 @@ impl Part {
                     .any(|gate| gate.mask == 0)
                     || fast_readout
                         .is_some_and(|readout| readout.readout == 0 || readout.line_ns == 0)
+                    || generator_timing
+                        .is_some_and(|timing| timing.readout == 0 || timing.clock_hz == 0)
+                    || (fast_readout.is_some() && generator_timing.is_some())
                     || basis.trim().is_empty() =>
                 {
                     return Err(format!("image sensor part {} is invalid", self.id));
@@ -3486,8 +3542,12 @@ pub struct ReferenceCatalog {
     firmwares: BTreeMap<String, Firmware>,
     /// Hand-authored physical controls, keyed by body identity.
     physical_controls: BTreeMap<String, serde_json::Value>,
-    /// Generated located inputs, keyed by firmware identity.
+    /// Generated located inputs, keyed by firmware identity, with their
+    /// hand-authored links applied.
     control_ids: BTreeMap<String, serde_json::Value>,
+    /// Hand-authored links to located inputs, keyed by firmware identity,
+    /// until they are applied.
+    control_links: BTreeMap<String, serde_json::Value>,
     first_start: BTreeMap<String, crate::first_start::FirstStartMenu>,
     ui_scene_names: BTreeMap<String, crate::ui_scene_names::UiSceneNames>,
     rec_readiness: BTreeMap<String, crate::rec_readiness::RecReadiness>,
@@ -3552,6 +3612,7 @@ impl ReferenceCatalog {
             }
             catalog.insert_document(ReferenceKind::of_firmware_file(&path)?, &bytes, &path)?;
         }
+        catalog.apply_control_links()?;
         catalog.validate_references()?;
         Ok(catalog)
     }
@@ -3562,18 +3623,17 @@ impl ReferenceCatalog {
             firmware_versions: crate::firmware_versions::FirmwareVersions::bundled()?.releases,
             ..Self::default()
         };
-        #[cfg(target_os = "emscripten")]
+        #[cfg(target_arch = "wasm32")]
         let mut packed = {
             let bytes = include_bytes!(concat!(env!("OUT_DIR"), "/bundled_catalog.zst"));
-            ruzstd::decoding::StreamingDecoder::new(bytes.as_slice())
-                .map_err(|error| format!("cannot open bundled catalog: {error}"))?
+            zrip::FrameDecoder::new(bytes.as_slice())
         };
-        #[cfg(target_os = "emscripten")]
+        #[cfg(target_arch = "wasm32")]
         let mut document = Vec::new();
         let mut soc_documents: Vec<(PathBuf, Soc)> = Vec::new();
         let mut block_rows: BTreeMap<String, Vec<SocBlock>> = BTreeMap::new();
         for &(kind, path, source) in BUNDLED_CATALOG {
-            #[cfg(target_os = "emscripten")]
+            #[cfg(target_arch = "wasm32")]
             let bytes = {
                 use std::io::Read;
                 document.resize(source, 0);
@@ -3582,7 +3642,7 @@ impl ReferenceCatalog {
                 })?;
                 document.as_slice()
             };
-            #[cfg(not(target_os = "emscripten"))]
+            #[cfg(not(target_arch = "wasm32"))]
             let bytes = source.as_bytes();
             match kind {
                 ReferenceKind::Ip => {
@@ -3626,6 +3686,7 @@ impl ReferenceCatalog {
                 "soc/{soc_id}/blocks: block file outside its processor"
             ));
         }
+        catalog.apply_control_links()?;
         catalog.validate_references()?;
         Ok(catalog)
     }
@@ -4040,11 +4101,26 @@ impl ReferenceCatalog {
                 let firmware_id = document_string(&value, "firmware_id", path)?;
                 insert_unique(&mut self.control_ids, firmware_id, value, path)
             }
+            ReferenceKind::ControlLinks => {
+                let value: serde_json::Value = decode(bytes, path)?;
+                let firmware_id = document_string(&value, "firmware_id", path)?;
+                insert_unique(&mut self.control_links, firmware_id, value, path)
+            }
             ReferenceKind::Soc | ReferenceKind::Part => Err(format!(
                 "{} is not a body or firmware document",
                 path.display()
             )),
         }
+    }
+
+    /// Join each hand-authored input link to its generated located input. A
+    /// link fills an electrical interpretation the generator left unset and
+    /// corrects a claim; it never repeats a generated fact.
+    fn apply_control_links(&mut self) -> Result<(), String> {
+        for (firmware_id, links) in std::mem::take(&mut self.control_links) {
+            apply_control_links(&mut self.control_ids, &firmware_id, &links)?;
+        }
+        Ok(())
     }
 
     fn validate_controls(&self) -> Result<(), String> {
@@ -4828,7 +4904,9 @@ impl ReferenceCatalog {
                             }
                             (block_id, Some(SocBlockKind::SerialController))
                         }
-                        ConnectionSignal::Gpio { .. } | ConnectionSignal::Adc { .. } => continue,
+                        ConnectionSignal::Gpio { .. }
+                        | ConnectionSignal::Adc { .. }
+                        | ConnectionSignal::LensApertureRing => continue,
                     };
                     let block = soc
                         .blocks
@@ -4915,6 +4993,72 @@ fn document_string(value: &serde_json::Value, field: &str, path: &Path) -> Resul
         .and_then(serde_json::Value::as_str)
         .map(str::to_owned)
         .ok_or_else(|| format!("{}: missing string field {field}", path.display()))
+}
+
+/// Apply one firmware's `control-links.json` to its generated control IDs.
+fn apply_control_links(
+    control_ids: &mut BTreeMap<String, serde_json::Value>,
+    firmware_id: &str,
+    links: &serde_json::Value,
+) -> Result<(), String> {
+    use serde_json::Value;
+    let document = links.get("id").and_then(Value::as_str).unwrap_or("unknown");
+    let inputs = control_ids
+        .get_mut(firmware_id)
+        .and_then(|ids| ids.get_mut("inputs"))
+        .and_then(Value::as_array_mut)
+        .ok_or_else(|| {
+            format!("control links {document} refer to firmware {firmware_id}, which has no generated control IDs")
+        })?;
+    let links = links
+        .get("inputs")
+        .and_then(Value::as_array)
+        .ok_or_else(|| format!("control links {document} have no inputs"))?;
+    let mut linked = BTreeSet::new();
+    for link in links {
+        let id = link
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| format!("control links {document} have an input without an id"))?;
+        if !linked.insert(id) {
+            return Err(format!("control links {document} link input {id} twice"));
+        }
+        let input = inputs
+            .iter_mut()
+            .find(|input| input.get("id").and_then(Value::as_str) == Some(id))
+            .and_then(Value::as_object_mut)
+            .ok_or_else(|| {
+                format!("control links {document} name input {id}, which the generated control IDs do not locate")
+            })?;
+        let mut changed = false;
+        if let Some(electrical) = link.get("electrical") {
+            if input
+                .get("electrical")
+                .is_some_and(|value| !value.is_null())
+            {
+                return Err(format!(
+                    "control links {document} set input {id}'s electrical interpretation, which the generated control IDs already set"
+                ));
+            }
+            input.insert("electrical".into(), electrical.clone());
+            changed = true;
+        }
+        if let Some(target) = link.get("target") {
+            if input.get("target") == Some(target) {
+                return Err(format!(
+                    "control links {document} claim input {id} as the generated control IDs already do"
+                ));
+            }
+            input.insert("target".into(), target.clone());
+            changed = true;
+        }
+        if !changed {
+            return Err(format!(
+                "control links {document} link nothing to input {id}"
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn contains_input_binding(value: &serde_json::Value) -> bool {
@@ -5120,6 +5264,7 @@ enum ReferenceKind {
     Firmware,
     PhysicalControls,
     ControlIds,
+    ControlLinks,
     FirstStart,
     UiSceneNames,
     RecReadiness,
@@ -5165,6 +5310,7 @@ impl ReferenceKind {
         match path.file_name().and_then(|name| name.to_str()) {
             Some("firmware.json") => Ok(Self::Firmware),
             Some("control-ids.generated.json") => Ok(Self::ControlIds),
+            Some("control-links.json") => Ok(Self::ControlLinks),
             Some("first-start.generated.json") => Ok(Self::FirstStart),
             Some("ui-scene-names.generated.json") => Ok(Self::UiSceneNames),
             Some("rec-readiness.generated.json") => Ok(Self::RecReadiness),

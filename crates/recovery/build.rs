@@ -12,7 +12,8 @@ fn main() {
 
     // The XP5 SD loaders are prebuilt binary assets; their layouts become constants. The default
     // build is the card-resident loader; the internal-flash build serves a startup that keeps
-    // the installed flash attached. The compact build fits the X-E5 extension.
+    // the installed flash attached. The compact builds fit the X-E5 and
+    // X-M5 extensions; the X-M5 one also reads a sparse image through its segment table.
     loader(
         &root,
         &out,
@@ -20,12 +21,28 @@ fn main() {
         "xp5_sd_loader.rs",
         &[],
     );
+    // X-H2 boot-speed build: the default build plus the speed options (speed.h), selected
+    // only by `fujimod-sd-card ... --speed-loader`; off unless a post-processor sets them.
+    loader(
+        &root,
+        &out,
+        "sd-boot-v1-xp5-speed-loader",
+        "xp5_speed_loader.rs",
+        &["setup_sd_speed"],
+    );
     loader(
         &root,
         &out,
         "sd-boot-v1-xp5-xe5-loader",
         "xp5_xe5_loader.rs",
         &[],
+    );
+    loader(
+        &root,
+        &out,
+        "sd-boot-v1-xp5-xm5-loader",
+        "xp5_xm5_loader.rs",
+        &["setup_sd_segments"],
     );
     loader(
         &root,
@@ -80,7 +97,17 @@ pub const PRELUDE_STACK_MAX: usize = {};
         .unwrap_or(image_bytes as usize);
     let board_span = board_end - board;
     let has_board_init = symbols.contains_key("setup_sd_board_initialize");
-    let board_layout = if board_span >= BOARD_FULL_BYTES {
+    // A loader built with a smaller operation table declares its capacity.
+    let declared = layout
+        .get("board_operations")
+        .map(|value| value.as_u64().expect("XP5 SD board operation count") as usize);
+    let board_layout = if let Some(operations) = declared {
+        assert!(
+            operations == 32 && board_span >= BOARD_HEADER_BYTES + operations * 24,
+            "Unsupported XP5 SD board table of {operations} operations in {stem}"
+        );
+        "With32Operations"
+    } else if board_span >= BOARD_FULL_BYTES {
         "WithOperations"
     } else if !has_board_init && board_span == BOARD_HEADER_BYTES {
         "HostOnly"

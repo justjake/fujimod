@@ -14,6 +14,10 @@ export type FocalPreview = {
   width: number;
   height: number;
   page: string;
+  /** Backdrop images the preview page loads; absent from SDK docs built before backdrops. */
+  assets?: readonly string[];
+  actions?: readonly string[];
+  photo?: boolean;
 };
 export type FocalComponent = {
   title: string;
@@ -25,6 +29,7 @@ export type FocalComponent = {
 };
 export interface FocalSdkDocs {
   schema: 1;
+  sharedAssets?: readonly string[];
   components: readonly FocalComponent[];
 }
 

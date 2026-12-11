@@ -33,6 +33,7 @@ pub struct Nodes {
     /// The rear and front command dials' encoder nodes, for quadrature dials.
     pub rear_dial: Option<String>,
     pub front_dial: Option<String>,
+    pub fn_dial: Option<String>,
 }
 
 /// Catalog identities and labels of the body's controls.
@@ -47,6 +48,7 @@ pub struct Names {
     pub eye_sensor: Option<((String, String), (String, u8))>,
     pub rear_dial: Option<(String, String)>,
     pub front_dial: Option<(String, String)>,
+    pub fn_dial: Option<(String, String)>,
 }
 
 /// What a running session reads to start the panel.
@@ -356,18 +358,41 @@ pub fn compile(
     for key in &options.gpio_keys {
         let (id, label) = named(&names.keys, key.key)?;
         controls.push(button(id, label));
+        // Keys that also close this pad (coupled contacts): the pad is active while any of the
+        // circuit's keys is held.
+        let mut ids = vec![id.clone()];
+        for &(source, _) in options
+            .coupled_contacts
+            .iter()
+            .filter(|(_, contact)| *contact == key.key)
+        {
+            ids.push(named(&names.keys, source)?.0.clone());
+        }
+        let cases = (0u32..1 << ids.len())
+            .map(|held| Case {
+                positions: (0..ids.len())
+                    .map(|i| {
+                        if held & (1 << i) != 0 {
+                            PRESSED
+                        } else {
+                            RELEASED
+                        }
+                        .into()
+                    })
+                    .collect(),
+                signals: vec![gpio(
+                    key.pin,
+                    if held != 0 {
+                        key.active_high
+                    } else {
+                        !key.active_high
+                    },
+                )],
+            })
+            .collect();
         circuits.push(Circuit {
-            controls: vec![id.clone()],
-            cases: vec![
-                Case {
-                    positions: vec![RELEASED.into()],
-                    signals: vec![gpio(key.pin, !key.active_high)],
-                },
-                Case {
-                    positions: vec![PRESSED.into()],
-                    signals: vec![gpio(key.pin, key.active_high)],
-                },
-            ],
+            controls: ids,
+            cases,
         });
     }
     if let Some(((id, label), [half, full])) = &names.shutter {
@@ -527,6 +552,9 @@ pub fn compile(
             dial.edges_per_step,
         )?;
     }
+    if let Some(dial) = &options.fn_dial {
+        rotary(&names.fn_dial, nodes.fn_dial.as_ref(), dial.edges_per_step)?;
+    }
     Ok(Panel {
         wiring: Spec { controls, circuits },
         confirmation: contact_driver::Spec {
@@ -597,6 +625,10 @@ pub fn connect(
             .front_dial
             .is_some()
             .then(|| crate::boot::FRONT_DIAL_NODE.to_owned()),
+        fn_dial: options
+            .fn_dial
+            .is_some()
+            .then(|| crate::boot::FN_DIAL_NODE.to_owned()),
     };
     let samples = session.adc_samples(&adc)?;
     let spi = session.node(&nodes.power.0)?;
@@ -649,6 +681,7 @@ mod tests {
             power: ("spi".into(), 2),
             rear_dial: None,
             front_dial: Some("front-dial".into()),
+            fn_dial: None,
         };
         compile(
             &options,
@@ -689,6 +722,7 @@ mod tests {
             power: ("spi".into(), 0),
             rear_dial: Some("rear-dial".into()),
             front_dial: Some("front-dial".into()),
+            fn_dial: None,
         };
         compile(
             &options,
@@ -857,6 +891,7 @@ mod tests {
             power: ("spi".into(), 0),
             rear_dial: None,
             front_dial: None,
+            fn_dial: None,
         };
         let panel = compile(
             &options,
@@ -950,8 +985,9 @@ mod tests {
             adc: "adc".into(),
             gpio: "gpio".into(),
             power: ("spi".into(), 0),
-            rear_dial: None,
-            front_dial: None,
+            rear_dial: Some("rear-dial".into()),
+            front_dial: Some("front-dial".into()),
+            fn_dial: None,
         };
         let panel = compile(
             &options,
@@ -1000,8 +1036,41 @@ mod tests {
         let full = half.transition("shutter_button", "full").unwrap();
         let signals = full.signals().unwrap();
         assert!(signals.contains(&pad(0, false)) && signals.contains(&pad(1, false)));
-        // Both command dials share the power controller's register 0x41; the
-        // front dial's detents arrive as multiples of FRONT_EDGES.
+        // The focus lever: every tilt presents its ADC 14 band AND closes the common contact on
+        // GPIO 15.6 (the firmware reports a direction only with both); the push closes the
+        // contact with ADC 14 at rest; releasing everything opens it again.
+        let lever = |high| Signal::Gpio {
+            node: "gpio".into(),
+            pin: Pin { port: 15, pin: 6 },
+            high,
+        };
+        assert!(switches.signals().unwrap().contains(&lever(true)));
+        for (id, value) in [
+            ("focus_stick.up", 1568),
+            ("focus_stick.right", 2074),
+            ("focus_stick.left", 2823),
+            ("focus_stick.down", 3380),
+        ] {
+            let tilted = switches.transition(id, "pressed").unwrap();
+            let signals = tilted.signals().unwrap();
+            assert!(signals.contains(&analog(14, value)), "{id}");
+            assert!(
+                signals.contains(&lever(false)),
+                "{id} leaves the lever contact open"
+            );
+            let released = tilted.transition(id, "released").unwrap();
+            let signals = released.signals().unwrap();
+            assert!(
+                signals.contains(&analog(14, 4095)) && signals.contains(&lever(true)),
+                "{id}"
+            );
+        }
+        let push = switches.transition("focus_stick", "pressed").unwrap();
+        let signals = push.signals().unwrap();
+        assert!(signals.contains(&lever(false)) && signals.contains(&analog(14, 4095)));
+        // The command dials are the body's own encoders (rear GPIO 9.12/9.13,
+        // front ADC 1/2), not the power controller: its register 0x41 holds the
+        // vertical grip's dials, read only while 0x0e bit 12 reports the grip.
         let dials: Vec<_> = panel
             .confirmation
             .interfaces
@@ -1018,14 +1087,79 @@ mod tests {
         assert_eq!(
             dials,
             [
-                ("rear_command_dial", "spi", 1),
-                (
-                    "front_command_dial",
-                    "spi",
-                    crate::board::serial::FRONT_EDGES
-                )
+                ("rear_command_dial", "rear-dial", 4),
+                ("front_command_dial", "front-dial", -1),
             ]
         );
+    }
+
+    /// The X-S20's hand-arranged panel binds only inputs its session offers, so the desktop
+    /// window shows it instead of the default layout.
+    #[test]
+    fn xs20_body_panel_binds_session_inputs() {
+        let resolved = ResolvedConfiguration::bundled("xs20-330").unwrap();
+        let options = crate::ladder_controls::ladders(&resolved).unwrap().unwrap();
+        let names = crate::ladder_controls::panel_names(&resolved).unwrap();
+        let mut adc = vec![4095u16; 15];
+        for dial in &options.dials {
+            adc[dial.channel as usize] = dial.positions[0].sample;
+        }
+        let nodes = Nodes {
+            adc: "adc".into(),
+            gpio: "gpio".into(),
+            power: ("spi".into(), 2),
+            rear_dial: Some("rear-dial".into()),
+            front_dial: Some("front-dial".into()),
+            fn_dial: Some("fn-dial".into()),
+        };
+        let panel = compile(
+            &options,
+            &names,
+            &nodes,
+            &Idle {
+                adc: &adc,
+                register: &|_| Ok(0),
+            },
+            1_000_000_000,
+        )
+        .unwrap();
+        let offered: std::collections::BTreeSet<_> = panel
+            .confirmation
+            .catalog
+            .iter()
+            .map(|input| input.id.as_str())
+            .collect();
+        let layout: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../packages/emulator-ui/src/panels/xs20.json"
+        ))
+        .unwrap();
+        fn bound(node: &serde_json::Value, ids: &mut Vec<String>) {
+            if node["kind"] == "control"
+                && let Some(id) = node["id"].as_str()
+            {
+                ids.push(id.to_owned());
+            }
+            if let Some(bindings) = node["bindings"].as_object() {
+                ids.extend(
+                    bindings
+                        .values()
+                        .filter_map(|id| id.as_str().map(str::to_owned)),
+                );
+            }
+            for child in node["children"].as_array().into_iter().flatten() {
+                bound(child, ids);
+            }
+        }
+        let mut ids = Vec::new();
+        for node in layout["layout"].as_array().unwrap() {
+            bound(node, &mut ids);
+        }
+        assert_eq!(ids.len(), 22);
+        let missing: Vec<_> = ids
+            .iter()
+            .filter(|id| !offered.contains(id.as_str()))
+            .collect();
+        assert!(missing.is_empty(), "{missing:?}");
     }
 
     #[test]
@@ -1039,6 +1173,7 @@ mod tests {
             power: ("spi".into(), 0),
             rear_dial: Some("rear-dial".into()),
             front_dial: Some("front-dial".into()),
+            fn_dial: None,
         };
         let panel = compile(
             &options,
@@ -1090,6 +1225,88 @@ mod tests {
             [
                 ("rear_command_dial", "rear-dial"),
                 ("front_command_dial", "front-dial")
+            ]
+        );
+    }
+
+    #[test]
+    fn xe5_controls_compile_to_one_panel() {
+        let resolved = ResolvedConfiguration::bundled("xe5-112").unwrap();
+        let options = crate::ladder_controls::ladders(&resolved).unwrap().unwrap();
+        let names = crate::ladder_controls::panel_names(&resolved).unwrap();
+        let nodes = Nodes {
+            adc: "adc".into(),
+            gpio: "gpio".into(),
+            power: ("spi".into(), 0),
+            rear_dial: None,
+            front_dial: Some("front-dial".into()),
+            fn_dial: None,
+        };
+        let panel = compile(
+            &options,
+            &names,
+            &nodes,
+            &Idle {
+                adc: &[4095; 15],
+                register: &|_| Ok(0),
+            },
+            1_000_000_000,
+        )
+        .unwrap();
+        let switches = SwitchPanel::new(panel.wiring.clone()).unwrap();
+        let menu = switches.transition("menu_ok_button", "pressed").unwrap();
+        assert!(menu.signals().unwrap().contains(&analog(2, 2213)));
+        let both = menu.transition("disp_back_button", "pressed").unwrap();
+        assert!(both.signals().unwrap().contains(&analog(2, 1990)));
+        let stick = switches.transition("focus_stick", "pressed").unwrap();
+        assert!(stick.signals().unwrap().contains(&analog(2, 850)));
+        let bt = switches.transition("bluetooth_button", "pressed").unwrap();
+        assert!(bt.signals().unwrap().contains(&analog(8, 2584)));
+        let grip = switches
+            .transition("control_lever.toward_grip", "pressed")
+            .unwrap();
+        assert!(grip.signals().unwrap().contains(&analog(11, 2696)));
+        let lens = switches
+            .transition("control_lever.toward_lens", "pressed")
+            .unwrap();
+        assert!(lens.signals().unwrap().contains(&analog(11, 2102)));
+        let film = switches
+            .transition("film_simulation_dial", "CLASSIC CHROME")
+            .unwrap();
+        assert!(film.signals().unwrap().contains(&analog(3, 2043)));
+        let ev = switches
+            .transition("exposure_compensation_dial", "+1")
+            .unwrap();
+        assert!(ev.signals().unwrap().contains(&analog(7, 609)));
+        let focus = switches.transition("focus_mode_selector", "S").unwrap();
+        assert!(focus.signals().unwrap().contains(&analog(9, 2842)));
+        let ss = switches.transition("shutter_speed_dial", "125").unwrap();
+        assert!(ss.signals().unwrap().contains(&analog(13, 2179)));
+        assert_eq!(switches.positions()["power_switch"], "ON");
+        let full = switches.transition("shutter_button", "full").unwrap();
+        assert!(full.signals().unwrap().contains(&Signal::Gpio {
+            node: "gpio".into(),
+            pin: Pin { port: 0, pin: 1 },
+            high: false,
+        }));
+        let dials: Vec<_> = panel
+            .confirmation
+            .interfaces
+            .iter()
+            .map(|interface| match interface {
+                Interface::Rotary {
+                    id,
+                    node,
+                    edges_per_step,
+                } => (id.as_str(), node.as_str(), *edges_per_step),
+                _ => panic!("only command dials are interfaces"),
+            })
+            .collect();
+        assert_eq!(
+            dials,
+            [
+                ("rear_command_dial", "spi", 1),
+                ("front_command_dial", "front-dial", 1)
             ]
         );
     }

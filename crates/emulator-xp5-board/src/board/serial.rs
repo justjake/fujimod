@@ -1,4 +1,5 @@
 //! Checked board wiring for serial controllers and their attached parts.
+use fujimod_emulator_devices::xp5::power_rail::PowerRail;
 use fujimod_emulator_devices::{checkpoint::Checkpoint, xp5::pins::SharedPins};
 use fujimod_emulator_parts_io::{
     power_controller::PowerController,
@@ -21,6 +22,16 @@ pub(super) struct Connection {
     select: Select,
     part: Part,
 }
+/// The power controller's wake alarm: writing `enable_value` to `enable` arms
+/// a wake after the number of seconds held in `low`/`high`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct WakeAlarm {
+    low: u8,
+    high: u8,
+    enable: u8,
+    enable_value: u16,
+}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct PowerControllerProgrammer {
@@ -39,6 +50,10 @@ pub(super) enum Part {
         registers: std::collections::BTreeMap<String, u16>,
         #[serde(default)]
         programmer: Option<PowerControllerProgrammer>,
+        /// The controller keeps its registers and wakes the supply on the
+        /// board's power rail.
+        #[serde(default)]
+        wake_alarm: Option<WakeAlarm>,
     },
     SerialCalibrationRegisters {
         miso_high: bool,
@@ -55,6 +70,11 @@ pub(super) enum Part {
         temperature: i16,
         #[serde(default)]
         motion: Option<fujimod_emulator_parts_io::lsm6ds::Motion>,
+    },
+    Icm42688ConfigurationRegisters {
+        temperature: i16,
+        #[serde(default)]
+        motion: Option<fujimod_emulator_parts_io::icm42688::Motion>,
     },
     FramedCommandPeer {
         initial_frame: u32,
@@ -308,6 +328,7 @@ pub fn build(
     pins: SharedPins,
     options: &toml::Table,
     counting_dial: Option<(u8, bool)>,
+    rail: Option<&PowerRail>,
 ) -> Result<Spi, String> {
     let wiring: Wiring = toml::Value::Table(options.clone())
         .try_into()
@@ -316,7 +337,7 @@ pub fn build(
         base,
         pins.clone(),
         wiring.source_hz,
-        attachments(wiring.endpoints, counting_dial, Some(pins))?,
+        attachments(wiring.endpoints, counting_dial, Some(pins), rail)?,
     )
 }
 /// Parse `XT5_POWER_REGISTERS="REGISTER=VALUE,..."` (numbers decimal or `0x` hexadecimal):
@@ -353,6 +374,7 @@ fn endpoint(
     part: Part,
     counting_dial: Option<(u8, bool)>,
     pins: Option<SharedPins>,
+    rail: Option<&PowerRail>,
 ) -> Result<Box<dyn Endpoint>, String> {
     Ok(match part {
         Part::PowerController {
@@ -360,6 +382,7 @@ fn endpoint(
             rtc_valid,
             registers,
             programmer,
+            wake_alarm,
         } => {
             let mut part = PowerController::new();
             part.configure_rtc(rtc_seconds, rtc_valid);
@@ -384,6 +407,12 @@ fn endpoint(
             if let Ok(spec) = std::env::var("XT5_POWER_REGISTERS") {
                 for (address, value) in parse_power_registers(&spec)? {
                     part.set_register(address, value);
+                }
+            }
+            if let Some(alarm) = wake_alarm {
+                part.configure_alarm(alarm.low, alarm.high, alarm.enable, alarm.enable_value);
+                if let Some(rail) = rail {
+                    part.attach_rail(rail.clone())?;
                 }
             }
             let normal: Box<dyn Endpoint> = match counting_dial {
@@ -440,6 +469,13 @@ fn endpoint(
             temperature,
             motion,
         )),
+        Part::Icm42688ConfigurationRegisters {
+            temperature,
+            motion,
+        } => Box::new(fujimod_emulator_parts_io::icm42688::Registers::new(
+            temperature,
+            motion,
+        )),
         Part::FramedCommandPeer { initial_frame } => Box::new(
             fujimod_emulator_parts_io::framed_command_peer::Peer::new(initial_frame)?,
         ),
@@ -454,13 +490,14 @@ fn attachments(
     connections: Vec<Connection>,
     counting_dial: Option<(u8, bool)>,
     pins: Option<SharedPins>,
+    rail: Option<&PowerRail>,
 ) -> Result<Vec<Attachment>, String> {
     connections
         .into_iter()
         .map(|connection| {
             Ok(Attachment::new(
                 connection.select,
-                endpoint(connection.part, counting_dial, pins.clone())?,
+                endpoint(connection.part, counting_dial, pins.clone(), rail)?,
             ))
         })
         .collect()
@@ -469,7 +506,7 @@ pub(super) fn dedicated_wire(
     part: Part,
 ) -> Result<Box<dyn fujimod_emulator_parts_io::serial::Wire>, String> {
     Ok(Box::new(fujimod_emulator_parts_io::serial::Dedicated(
-        endpoint(part, None, None)?,
+        endpoint(part, None, None, None)?,
     )))
 }
 pub(super) fn gpio_wire(
@@ -478,7 +515,7 @@ pub(super) fn gpio_wire(
 ) -> Result<Box<dyn fujimod_emulator_parts_io::serial::Wire>, String> {
     Ok(Box::new(fujimod_emulator_xp5_io::spi::GpioWire::new(
         pins.clone(),
-        attachments(connections, None, Some(pins))?,
+        attachments(connections, None, Some(pins), None)?,
     )?))
 }
 
@@ -537,8 +574,10 @@ mod tests {
                 rtc_seconds: 0,
                 rtc_valid: true,
                 programmer: None,
+                wake_alarm: None,
             },
             Some((0x36, false)),
+            None,
             None,
         )
         .unwrap();
@@ -560,7 +599,7 @@ mod tests {
             "{ kind = 'serial-command-registers', bits = 8, mode = 0, read_flag = 1, miso_high = false }",
         )
         .unwrap();
-        let mut part = endpoint(burst.part, None, None).unwrap();
+        let mut part = endpoint(burst.part, None, None, None).unwrap();
         for word in [0x0a, 0x11, 0x22] {
             let frame = Frame {
                 bits: 8,
@@ -586,6 +625,41 @@ mod tests {
         );
     }
     #[test]
+    fn a_declared_wake_alarm_arms_the_rail_from_the_enable_write() {
+        let rail = PowerRail::new();
+        let part: Part = toml::from_str(
+            "kind = 'power-controller'\nrtc_seconds = 0\nrtc_valid = true\n\
+             wake_alarm = { low = 0x25, high = 0x26, enable = 0x12, enable_value = 257 }",
+        )
+        .unwrap();
+        let mut ep = endpoint(part, None, None, Some(&rail)).unwrap();
+        let mut write = |register: u8, value: u16, now: u64| {
+            let [hi, lo] = value.to_be_bytes();
+            let command = register | 0x80;
+            for byte in [command, hi, lo, !command.wrapping_add(hi).wrapping_add(lo)] {
+                ep.transfer(
+                    Frame {
+                        bits: 8,
+                        mode: 3,
+                        word: byte.into(),
+                    },
+                    now,
+                );
+            }
+        };
+        write(0x25, 2, 10);
+        write(0x12, 256, 20);
+        assert_eq!(rail.supply().lock().unwrap().next_deadline(), None);
+        write(0x12, 257, 30);
+        assert_eq!(
+            rail.supply().lock().unwrap().next_deadline(),
+            Some(30 + 2_000_000_000)
+        );
+        // The retained bank holds what the guest wrote.
+        let kept = rail.supply().lock().unwrap().retained().unwrap();
+        assert_eq!(u16::from_le_bytes([kept[0x25 * 2], kept[0x25 * 2 + 1]]), 2);
+    }
+    #[test]
     fn declared_registers_override_reset_values() {
         let power_controller = |registers: &str| {
             endpoint(
@@ -594,7 +668,9 @@ mod tests {
                     rtc_valid: false,
                     registers: toml::from_str(registers).unwrap(),
                     programmer: None,
+                    wake_alarm: None,
                 },
+                None,
                 None,
                 None,
             )
@@ -629,9 +705,11 @@ mod tests {
                         },
                         flash_bytes: 0x1_0000,
                     }),
+                    wake_alarm: None,
                 },
                 Some((0x36, false)),
                 Some(pins.clone()),
+                None,
             )
             .unwrap()
         };

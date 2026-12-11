@@ -3,6 +3,7 @@ use fujimod_emulator_devices::bus::{FastReadWord, InterruptLine};
 use fujimod_emulator_devices::checkpoint::Checkpoint;
 use fujimod_emulator_devices::parts::gpio::{Feedback, InputIrq};
 use fujimod_emulator_devices::xp5::pins::{Pins, SharedPins};
+use fujimod_emulator_devices::xp5::power_rail::PowerRail;
 use fujimod_emulator_devices::{Cx, Device};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -26,6 +27,16 @@ pub struct InitialRegister {
     pub port: usize,
     pub register: usize,
     pub value: u32,
+}
+
+/// The output pin that holds the supply on. Driving it from high to low cuts
+/// the supply: with a power rail attached the board powers off and the session
+/// may power cycle it; without one the run fails naming the pin.
+#[derive(Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PowerLatch {
+    pub port: usize,
+    pub pin: usize,
 }
 
 /// One external pad level at the boot handoff, for a pin whose level the board
@@ -53,6 +64,8 @@ pub struct Gpio {
     next_rise_due: Arc<AtomicU64>,
     /// Latching wires whose pad has risen and now stays high.
     held: Vec<bool>,
+    power_latch: Option<PowerLatch>,
+    power_rail: Option<PowerRail>,
 }
 #[derive(Serialize)]
 struct SavedRef<'a> {
@@ -99,7 +112,24 @@ impl Gpio {
             rising: Vec::new(),
             next_rise_due: Arc::new(AtomicU64::new(u64::MAX)),
             held: Vec::new(),
+            power_latch: None,
+            power_rail: None,
         })
+    }
+    /// Declare the pin that holds the supply on; releasing it fails the run
+    /// with "supply off". Construction performs no pin transition.
+    pub fn with_power_latch(mut self, latch: PowerLatch) -> Result<Self, String> {
+        if latch.port >= 20 || latch.pin >= 16 {
+            return Err("invalid GPIO power latch pin".into());
+        }
+        self.power_latch = Some(latch);
+        Ok(self)
+    }
+    /// Connect the supply rail the latch pin releases. Without one, releasing
+    /// the latch fails the run.
+    pub fn with_power_rail(mut self, rail: PowerRail) -> Self {
+        self.power_rail = Some(rail);
+        self
     }
     fn publish_next_rise(&self) {
         let next = self
@@ -455,6 +485,23 @@ impl Device for Gpio {
             if r == 0 {
                 let risen = !old & pins.ports[p].registers[0];
                 let fallen = old & !pins.ports[p].registers[0];
+                if let Some(latch) = self.power_latch
+                    && latch.port == p
+                    && fallen & (1 << latch.pin) != 0
+                {
+                    match &self.power_rail {
+                        Some(rail) => {
+                            if let Err(error) = rail.release(cx.now()).and_then(|()| cx.power_off())
+                            {
+                                cx.fail(error);
+                            }
+                        }
+                        None => cx.fail(format!(
+                            "supply off: power latch port {} pin {} released",
+                            latch.port, latch.pin
+                        )),
+                    }
+                }
                 let now = cx.now();
                 let port = &mut pins.ports[p];
                 for (pin, ((edges, low_since), last_low)) in port
@@ -780,6 +827,47 @@ mod tests {
 mod wiring_tests {
     use super::*;
     use fujimod_emulator_devices::test_host::recording::RecordingHost;
+    #[test]
+    fn releasing_the_latch_with_a_rail_powers_the_board_off_without_failing() {
+        use fujimod_emulator_devices::power_supply::Supply;
+        use fujimod_emulator_devices::test_host::TestHost;
+        let rail = PowerRail::new();
+        let mut gpio = Gpio::new(0xff907000, Pins::shared(), false, Vec::new())
+            .unwrap()
+            .with_power_latch(PowerLatch { port: 9, pin: 4 })
+            .unwrap()
+            .with_power_rail(rail.clone());
+        let mut host = TestHost::new();
+        host.now = 777;
+        let mut cx = host.cx();
+        let port9 = 0xff907000 + 9 * 0x40;
+        gpio.write(&mut cx, port9, 4, (1 << 20) | (1 << 4)); // hold
+        assert_eq!(rail.supply().lock().unwrap().supply(), Supply::On);
+        gpio.write(&mut cx, port9, 4, 1 << 20); // release
+        assert!(cx.refusal().is_none());
+        assert_eq!(rail.supply().lock().unwrap().supply(), Supply::Off);
+        drop(cx);
+        assert_eq!(host.effects, ["power-off"]);
+    }
+    #[test]
+    fn releasing_the_power_latch_pin_is_a_supply_off_failure() {
+        let pins = Pins::shared();
+        let mut gpio = Gpio::new(0xff907000, pins, false, Vec::new())
+            .unwrap()
+            .with_power_latch(PowerLatch { port: 9, pin: 4 })
+            .unwrap();
+        let mut host = RecordingHost::default();
+        let mut cx = Cx::new(&mut host, 0, 0, 0);
+        let port9 = 0xff907000 + 9 * 0x40;
+        gpio.write(&mut cx, port9, 4, (1 << 20) | (1 << 4)); // hold
+        gpio.write(&mut cx, port9, 4, (1 << 21) | (1 << 5)); // other pin
+        assert!(cx.refusal().is_none());
+        gpio.write(&mut cx, port9, 4, 1 << 20); // release
+        assert!(
+            cx.refusal()
+                .is_some_and(|f| f.contains("supply off") && f.contains("port 9 pin 4"))
+        );
+    }
     #[test]
     fn masked_drive_fields_use_declared_feedback_and_count_output_edges() {
         let pins = Pins::shared();

@@ -4,11 +4,17 @@ import { DesignFrame } from '../../../design/looks';
 import { States } from '../../../design/screen';
 import { SiteFrame } from '../../../ui/SiteFrame';
 import { CustomSettingsApp } from './app';
-import { SPLIT, createEditedLeicaFilm, createInitialState, type UnifiedState } from './model';
-import { UnifiedEditor } from './unified-editor';
+import {
+  SPLIT,
+  createEditedLeicaFilm,
+  createInitialState,
+  type UnifiedState,
+} from '../../../features/playback/editor/model';
+import { UnifiedEditor } from '../../../features/playback/editor/unified-editor';
 
 const ALL_OPEN = {
   raw: false,
+  crop: false,
   recipe: false,
   film: false,
   light: false,

@@ -29,12 +29,16 @@ const MAX_CARD_FILE_BYTES: u64 = 512 << 20;
 
 /// AArch64 reset state of a core in the ROM: EL3h, D/A/I/F masked.
 pub(crate) const ROM_PSTATE: u64 = 0x3cd;
+/// Reset state of a Hypervisor core that waits for a Unicorn session's state:
+/// EL1h, D/A/I/F masked. The handover replaces it before the board runs.
+pub(crate) const HANDOVER_PLACEHOLDER_PSTATE: u64 = 0x3c5;
 
-/// `0xff90e000` bits 2:1 both zero select the SD file path.
-/// Bit 0 then picks direct (1) or page-cache (0) serial flash. How the body's dial chord maps to
-/// these straps is not measured; the chord is modeled as the SD selection.
+/// `0xff90e000` bits 2:1 both zero select the SD file path (`rom_boot_source_select`,
+/// `0xfff02bf0`). Otherwise bit 0 picks direct serial NOR (0 -> mode 1) or page-cache serial NAND
+/// (1 -> mode 2). How the body's dial chord maps to these straps is not measured; the chord is
+/// modeled as the SD selection.
 pub(crate) const STRAPS_SD: u32 = 0;
-pub(crate) const STRAPS_DIRECT_FLASH: u32 = 1;
+pub(crate) const STRAPS_DIRECT_FLASH: u32 = 2;
 
 /// What boot/rom-start.toml adds to the default boot manifest.
 #[derive(Deserialize)]
@@ -132,6 +136,33 @@ pub(crate) struct Handoff {
     /// Options this firmware's ROM and SD card starts set on windows the boot manifest declares.
     #[serde(default)]
     pub window_options: Vec<WindowOptions>,
+    /// Where the boot ROM sends the cores it parks once they take an SGI. Declared, the hand-off
+    /// stands in for that park: cores other than 0 start in a park routine at the ROM base
+    /// ([`secondary_park`]) instead of staying held, and branch here on the SGI that wakes them.
+    /// Omitted, they stay held (the X-T5 and X-H2 hand-offs, whose reset stage wakes no parked
+    /// core).
+    #[serde(default)]
+    pub secondary_wake_entry: Option<u64>,
+}
+
+/// The park routine a card hand-off with `secondary_wake_entry` runs on cores 1 to 3 in place of
+/// the uncaptured boot ROM's: `wfi`, then branch to `entry`. Written at [`ROM_BASE`]; the literal
+/// is 8-byte aligned because the MMU is off. Not the ROM's code: only its documented effect (the
+/// cores it parks branch to physical 0 on the loader's SGI 0, crates/recovery/src/xp5.rs). The
+/// SGI is left pending, not acknowledged: the X100VI reset stage's secondary entry waits for a
+/// wake of its own after the boot core clears its hold flag, and the boot core can send that SGI
+/// before a secondary reaches its wait. An acknowledge here lost that wake in an X100VI 1.31 run
+/// (cores 1 to 3 asleep in the reset stage's `wfi`, SGI 0 enabled, nothing pending).
+pub(crate) fn secondary_park(entry: u64) -> Vec<u8> {
+    let words: [u32; 4] = [
+        0xd503_207f, // wfi
+        0x5800_0060, // ldr x0, <entry>
+        0xd61f_0000, // br x0
+        0xd503_201f, // nop
+    ];
+    let mut bytes: Vec<u8> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
+    bytes.extend_from_slice(&entry.to_le_bytes());
+    bytes
 }
 
 impl Handoff {
@@ -143,9 +174,27 @@ impl Handoff {
                 ))
                 .map_err(|error| format!("card-handoff.toml: {error}")),
             ),
+            "xt5-432" => Some(
+                toml::from_str(include_str!(
+                    "../../../../catalog/firmware/xt5/4.32/xp5-boot/card-handoff.toml"
+                ))
+                .map_err(|error| format!("card-handoff.toml: {error}")),
+            ),
             "xh2-530" => Some(
                 toml::from_str(include_str!(
                     "../../../../catalog/firmware/xh2/5.30/xp5-boot/card-handoff.toml"
+                ))
+                .map_err(|error| format!("card-handoff.toml: {error}")),
+            ),
+            "x100vi-131" => Some(
+                toml::from_str(include_str!(
+                    "../../../../catalog/firmware/x100vi/1.31/xp5-boot/card-handoff.toml"
+                ))
+                .map_err(|error| format!("card-handoff.toml: {error}")),
+            ),
+            "xh2-533" => Some(
+                toml::from_str(include_str!(
+                    "../../../../catalog/firmware/xh2/5.33/xp5-boot/card-handoff.toml"
                 ))
                 .map_err(|error| format!("card-handoff.toml: {error}")),
             ),
@@ -179,6 +228,9 @@ pub(crate) struct RomStart {
     /// The firmware's own window options for these starts (`card-handoff.toml`
     /// `[[window_options]]`), applied after the shared fragment's.
     pub setup_window_options: Vec<WindowOptions>,
+    /// True when slot 1 is populated through `loader_card` (internal-flash ROM setup start),
+    /// so `rom_boot_state` must not overwrite slot 1's files or presence.
+    pub use_loader_card: bool,
 }
 
 impl RomStart {
@@ -293,6 +345,7 @@ impl RomStart {
             setup_windows: Vec::new(),
             reset_registers: None,
             setup_window_options: Vec::new(),
+            use_loader_card: false,
         })
     }
 
@@ -381,9 +434,83 @@ mod tests {
             .collect();
         extents.sort_unstable();
         assert!(extents.windows(2).all(|pair| pair[0].1 <= pair[1].0));
-        assert!(Handoff::for_firmware("x100vi-131").is_none());
         let x_e5 = Handoff::for_firmware("xe5-112").unwrap().unwrap();
+        assert_eq!(x_e5.power_controller_registers["0"], 0x8202);
         assert_eq!(x_e5.power_controller_registers["10"], 2);
+    }
+
+    #[test]
+    fn the_x100vi_card_handoff_parks_the_secondary_cores_for_the_loader_wake() {
+        let handoff = Handoff::for_firmware("x100vi-131").unwrap().unwrap();
+        assert_eq!(
+            (
+                handoff.pc,
+                handoff.sp,
+                handoff.slot,
+                handoff.stage_max_bytes
+            ),
+            (0xff80_0000, 0xff83_c000, 0xff9b_0000, 0x3c000)
+        );
+        assert_eq!(handoff.secondary_wake_entry, Some(0));
+        // The X-T5 and X-H2 hand-offs keep their parked cores held.
+        for firmware in ["xt5-431", "xh2-530"] {
+            let other = Handoff::for_firmware(firmware).unwrap().unwrap();
+            assert_eq!(other.secondary_wake_entry, None);
+        }
+        let park = secondary_park(0x1234_5678_9abc_def0);
+        assert_eq!(park.len(), 24);
+        assert_eq!(&park[..4], &0xd503_207fu32.to_le_bytes()); // wfi
+        assert_eq!(&park[16..], &0x1234_5678_9abc_def0u64.to_le_bytes());
+    }
+
+    #[test]
+    fn x_t5_rom_overlays_start_in_the_declared_mask_rom() {
+        for firmware in ["xt5-431", "xt5-432"] {
+            let config = fujimod_catalog_resolution::ResolvedConfiguration::with_overlays(
+                firmware,
+                &[format!("{firmware}-rom-start")],
+            )
+            .unwrap();
+            assert_eq!(config.start, fujimod_catalog_configuration::RunStart::Rom);
+            assert_eq!(
+                super::super::boot_rom_use(firmware, config.start),
+                crate::BootRomUse::Required
+            );
+            let identity = config.reference.firmware.boot_rom.as_ref().unwrap();
+            assert_eq!(identity.address, ROM_BASE);
+            assert_eq!(identity.content.size, ROM_SIZE as u64);
+            assert_eq!(identity.content.sha256, ROM_SHA256);
+            assert!(Handoff::for_firmware(firmware).unwrap().is_ok());
+        }
+    }
+
+    #[test]
+    fn the_xh2_533_card_handoff_is_5_30_s_with_the_controller_status_byte() {
+        let h530 = Handoff::for_firmware("xh2-530").unwrap().unwrap();
+        let h533 = Handoff::for_firmware("xh2-533").unwrap().unwrap();
+        // Same stage entry, stack, slot and power-controller setup as 5.30.
+        assert_eq!((h533.pc, h533.sp, h533.slot), (h530.pc, h530.sp, h530.slot));
+        assert_eq!(
+            h533.power_controller_registers,
+            h530.power_controller_registers
+        );
+        assert_eq!(h533.device.len(), h530.device.len());
+    }
+
+    #[test]
+    fn x_h2_533_setup_overlay_selects_internal_flash() {
+        let config = fujimod_catalog_resolution::ResolvedConfiguration::with_overlays(
+            "xh2-533",
+            &["xh2-533-setup-start".into()],
+        )
+        .unwrap();
+        assert_eq!(config.start, fujimod_catalog_configuration::RunStart::Setup);
+        let identity = config.reference.firmware.boot_rom.as_ref().unwrap();
+        assert_eq!(identity.address, ROM_BASE);
+        assert_eq!(identity.content.size, ROM_SIZE as u64);
+        assert_eq!(identity.content.sha256, ROM_SHA256);
+        let rom = start(false, vec![]).unwrap();
+        assert_eq!(rom.source_straps, 2);
     }
 
     #[test]

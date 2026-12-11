@@ -30,11 +30,18 @@ nothing for a public repository.
 The `main` rulesets require `CI required` from GitHub Actions and one approving
 review from a code owner (`.github/CODEOWNERS`); a push does not dismiss an
 approval. With auto-merge on, a pull request lands by rebase once both hold.
+PR CI result and the 15-minute [PR approved sweep](.github/workflows/pr-approved-sweep.yml)
+land a ready pull request once its head commit passes CI and an admin has
+approved it, at that commit or an earlier one, unless a later commit changes
+`.github/` or an admin's latest review requests changes.
 Rebase is the only merge method and merged branches are deleted, so GitHub
 retargets pull requests stacked on one to `main`. An admin cannot approve their
 own pull request, so PR CI's **Merge** job lands an admin's pull request with
 auto-merge on once its tested commit passes, using the `PR_CI_MERGE_TOKEN`
 secret of the `pr-ci-merge` environment, which only `main` may deploy to.
+A trusted author's pull request with auto-merge on lands the same way unless
+it changes `.github/`. The repository variable `PR_CI_TRUSTED_AUTHORS` lists
+trusted authors' GitHub logins, separated by spaces or commas.
 Admins may bypass both rules when merging by hand.
 
 Three workflows keep a pull request's code away from write access:
@@ -46,7 +53,9 @@ Three workflows keep a pull request's code away from write access:
   contributor's run.
 - [PR CI requests](.github/workflows/pr-ci-requests.yml) runs `main`'s copy on
   `pull_request_target` without checking out any code: it posts the pending
-  status and removes the `ci:run` label.
+  status and removes the `ci:run` label. GitHub blocks `pull_request_target` in
+  public repositories unless an Actions policy allows it, so the repository's
+  Actions policy allows the event for this workflow file alone.
 - [PR CI result](.github/workflows/pr-ci-result.yml) runs `main`'s copy when PR
   CI finishes, without checking out any code: it posts `CI required` for the
   tested commit and runs the Merge job.

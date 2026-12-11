@@ -2,6 +2,7 @@
 //! register effects.
 //! This is an emulated register file, not an identified external PMIC.
 use fujimod_emulator_devices::checkpoint::Checkpoint;
+use fujimod_emulator_devices::xp5::power_rail::PowerRail;
 use serde::{Deserialize, Serialize};
 
 impl super::serial::Endpoint for PowerController {
@@ -27,6 +28,11 @@ impl super::serial::Endpoint for PowerController {
             return Err("power-controller input bits outside the register or mask".into());
         }
         let old = self.register(register);
+        let n = register as usize;
+        if self.inputs.len() != 128 {
+            self.inputs.resize(128, 0);
+        }
+        self.inputs[n] |= mask;
         self.set_register(register, (old & !mask) | value);
         Ok(())
     }
@@ -41,14 +47,20 @@ impl super::serial::Endpoint for PowerController {
     }
     fn validate_checkpoint(&self, saved: &Checkpoint) -> Result<(), String> {
         let state: Self = saved.decode(self.name())?;
-        if state.registers.len() != 128 || state.position >= 4 {
+        if state.registers.len() != 128
+            || state.position >= 4
+            || !matches!(state.inputs.len(), 0 | 128)
+        {
             return Err("invalid power controller checkpoint".into());
         }
         Ok(())
     }
     fn restore_checkpoint(&mut self, saved: &Checkpoint) -> Result<(), String> {
         self.validate_checkpoint(saved)?;
+        let rail = self.rail.take();
         *self = saved.decode(self.name())?;
+        self.rail = rail;
+        self.publish();
         Ok(())
     }
     fn save(&self) -> serde_json::Value {
@@ -56,10 +68,16 @@ impl super::serial::Endpoint for PowerController {
     }
     fn restore(&mut self, value: &serde_json::Value) -> Result<(), String> {
         let decoded: Self = serde_json::from_value(value.clone()).map_err(|e| e.to_string())?;
-        if decoded.registers.len() != 128 || decoded.position >= 4 {
+        if decoded.registers.len() != 128
+            || decoded.position >= 4
+            || !matches!(decoded.inputs.len(), 0 | 128)
+        {
             return Err("invalid power controller checkpoint".into());
         }
+        let rail = self.rail.take();
         *self = decoded;
+        self.rail = rail;
+        self.publish();
         Ok(())
     }
 }
@@ -68,6 +86,15 @@ impl super::serial::Endpoint for PowerController {
 struct Rtc {
     seconds: u32,
     anchor_ns: u64,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct Alarm {
+    low: u8,
+    high: u8,
+    enable: u8,
+    enable_value: u16,
+    due_ns: Option<u64>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -81,6 +108,17 @@ pub struct PowerController {
     rtc: Option<Rtc>,
     #[serde(default)]
     now_ns: u64,
+    #[serde(default)]
+    alarm: Option<Alarm>,
+    /// Bits of each register driven from outside (cable, switches). Driver
+    /// writes leave them alone: a status bit reports the outside world, and a
+    /// write that cleared it would hide a cable present before the write.
+    #[serde(default)]
+    inputs: Vec<u16>,
+    /// The supply rail this controller keeps its registers for and arms its
+    /// wake alarm on. Wiring, not state: a checkpoint does not carry it.
+    #[serde(skip)]
+    rail: Option<PowerRail>,
 }
 impl Default for PowerController {
     fn default() -> Self {
@@ -102,6 +140,30 @@ impl PowerController {
             bad_checksums: 0,
             rtc: None,
             now_ns: 0,
+            alarm: None,
+            inputs: vec![0; 128],
+            rail: None,
+        }
+    }
+    /// Wire this controller to the supply rail: its register bank is what the
+    /// rail retains while the supply is off, and its armed wake alarm is the
+    /// rail's wake deadline. A cold-built rail loads the registers the previous
+    /// supply cycle retained.
+    pub fn attach_rail(&mut self, rail: PowerRail) -> Result<(), String> {
+        if let Some(words) = rail.take_restored() {
+            if words.len() != self.registers.len() {
+                return Err("retained power-controller registers differ in size".into());
+            }
+            self.registers = words;
+        }
+        self.rail = Some(rail);
+        self.publish();
+        Ok(())
+    }
+    fn publish(&self) {
+        if let Some(rail) = &self.rail {
+            rail.publish_registers(&self.registers);
+            rail.set_alarm_due(self.alarm_due_ns());
         }
     }
     pub fn reset_transfer(&mut self) {
@@ -133,6 +195,24 @@ impl PowerController {
             self.registers[0x23] = seconds as u16;
             self.registers[0x24] = (seconds >> 16) as u16;
         }
+        self.publish();
+    }
+    /// Declare the wake alarm: writing `enable_value` to `enable` arms it for the
+    /// number of seconds held in the `low`/`high` registers from that write, and
+    /// any other value to `enable` disarms it.
+    pub fn configure_alarm(&mut self, low: u8, high: u8, enable: u8, enable_value: u16) {
+        self.alarm = Some(Alarm {
+            low,
+            high,
+            enable,
+            enable_value,
+            due_ns: None,
+        });
+        self.publish();
+    }
+    /// The virtual time at which the armed wake alarm fires.
+    pub fn alarm_due_ns(&self) -> Option<u64> {
+        self.alarm.as_ref().and_then(|alarm| alarm.due_ns)
     }
     pub fn register(&self, address: u8) -> u16 {
         self.registers[(address & 0x7f) as usize]
@@ -140,6 +220,20 @@ impl PowerController {
     pub fn set_register(&mut self, address: u8, value: u16) {
         let address = (address & 0x7f) as usize;
         self.registers[address] = value;
+        if let Some(alarm) = &self.alarm
+            && address == alarm.enable as usize
+        {
+            let seconds = u64::from(self.registers[alarm.low as usize])
+                | u64::from(self.registers[alarm.high as usize]) << 16;
+            let driven = value & !self.inputs.get(address).copied().unwrap_or(0);
+            let due = (driven == alarm.enable_value).then(|| {
+                self.now_ns
+                    .saturating_add(seconds.saturating_mul(1_000_000_000))
+            });
+            if let Some(alarm) = &mut self.alarm {
+                alarm.due_ns = due;
+            }
+        }
         if address == 0x27 && value & 0x200 != 0 {
             let seconds = self.registers[0x1d] as u32 | ((self.registers[0x1e] as u32) << 16);
             self.rtc = Some(Rtc {
@@ -148,6 +242,7 @@ impl PowerController {
             });
             self.latch_rtc();
         }
+        self.publish();
     }
     pub fn exchange(&mut self, byte: u8) -> u8 {
         let n = self.position;
@@ -182,10 +277,14 @@ impl PowerController {
                             ^ 1
                     }
                 } else if write {
-                    self.set_register(
-                        command,
-                        u16::from_be_bytes([self.request[1], self.request[2]]),
-                    );
+                    let held = self
+                        .inputs
+                        .get((command & 0x7f) as usize)
+                        .copied()
+                        .unwrap_or(0);
+                    let value = u16::from_be_bytes([self.request[1], self.request[2]]);
+                    let old = self.register(command);
+                    self.set_register(command, (value & !held) | (old & held));
                     expected
                 } else {
                     !command
@@ -326,6 +425,34 @@ mod tests {
         assert!(m.set_input_bits(0x80, 0x30, 0x10).is_err());
     }
     #[test]
+    fn driver_write_keeps_external_input_bits() {
+        use crate::serial::Endpoint;
+        fn write(m: &mut PowerController, r: u8, value: u16) {
+            let [hi, lo] = value.to_be_bytes();
+            let command = 0x80 | r;
+            for byte in [
+                command,
+                hi,
+                lo,
+                !(command.wrapping_add(hi).wrapping_add(lo)),
+            ] {
+                m.exchange(byte);
+            }
+        }
+        let mut m = PowerController::new();
+        // Cable present before the driver initialises the supply register.
+        m.set_input_bits(0x12, 0x30, 0x10).unwrap();
+        write(&mut m, 0x12, 0x0100);
+        assert_eq!(m.register(0x12), 0x0110);
+        write(&mut m, 0x12, 0x0330);
+        assert_eq!(m.register(0x12), 0x0310);
+        m.set_input_bits(0x12, 0x30, 0).unwrap();
+        assert_eq!(m.register(0x12), 0x0300);
+        // Registers without inputs stay fully writable.
+        write(&mut m, 0x11, 0xffff);
+        assert_eq!(m.register(0x11), 0xffff);
+    }
+    #[test]
     fn byte_order_checksum_and_rejected_write() {
         let mut m = PowerController::new();
         let reply: Vec<_> = [3, 0, 0, !3].map(|b| m.exchange(b)).into();
@@ -371,6 +498,105 @@ mod tests {
         assert_eq!(read(&mut restored, 0x24), 0x5678);
         write(&mut restored, 0x27, 3); // retained sleep packet, no RTC commit
         assert_eq!(read(&mut restored, 0x23), 0x1236);
+    }
+    #[test]
+    fn an_external_input_bit_in_the_enable_register_does_not_stop_the_alarm_arming() {
+        use crate::serial::Endpoint;
+        fn write(m: &mut PowerController, r: u8, value: u16) {
+            let [hi, lo] = value.to_be_bytes();
+            let command = 0x80 | r;
+            for byte in [
+                command,
+                hi,
+                lo,
+                !(command.wrapping_add(hi).wrapping_add(lo)),
+            ] {
+                m.exchange(byte);
+            }
+        }
+        let mut m = PowerController::new();
+        m.configure_alarm(0x25, 0x26, 0x12, 0x101);
+        m.set_register(0x25, 1);
+        m.set_register(0x26, 0);
+        m.set_input_bits(0x12, 0x30, 0x10).unwrap();
+        write(&mut m, 0x12, 0x0101);
+        assert_eq!(m.register(0x12), 0x0111);
+        assert_eq!(m.alarm_due_ns(), Some(1_000_000_000));
+        m.set_input_bits(0x12, 0x30, 0).unwrap();
+        assert_eq!(m.alarm_due_ns(), Some(1_000_000_000));
+    }
+
+    #[test]
+    fn the_wake_alarm_arms_from_the_enable_write_and_disarms_on_any_other_value() {
+        let mut m = PowerController::new();
+        m.configure_alarm(0x25, 0x26, 0x12, 0x101);
+        m.advance(3_000_000_000);
+        m.set_register(0x25, 1);
+        m.set_register(0x26, 0);
+        assert_eq!(m.alarm_due_ns(), None);
+        m.set_register(0x12, 0x101);
+        assert_eq!(m.alarm_due_ns(), Some(4_000_000_000));
+        m.advance(10_000_000_000);
+        m.set_register(0x25, 2);
+        assert_eq!(m.alarm_due_ns(), Some(4_000_000_000));
+        m.set_register(0x12, 0x100);
+        assert_eq!(m.alarm_due_ns(), None);
+        m.set_register(0x12, 0x101);
+        assert_eq!(m.alarm_due_ns(), Some(12_000_000_000));
+    }
+
+    #[test]
+    fn a_rail_follows_the_registers_and_the_armed_alarm_and_reloads_them_cold() {
+        use fujimod_emulator_devices::power_supply::Supply;
+        let rail = PowerRail::new();
+        let mut m = PowerController::new();
+        m.configure_alarm(0x25, 0x26, 0x12, 257);
+        m.attach_rail(rail.clone()).unwrap();
+        m.advance(2_000);
+        m.set_register(0x25, 3);
+        m.set_register(0x30, 0xbeef);
+        assert_eq!(rail.supply().lock().unwrap().next_deadline(), None);
+        m.set_register(0x12, 257);
+        let due = 2_000 + 3_000_000_000;
+        assert_eq!(rail.supply().lock().unwrap().next_deadline(), Some(due));
+        m.set_register(0x12, 0);
+        assert_eq!(rail.supply().lock().unwrap().next_deadline(), None);
+        m.set_register(0x12, 257);
+        rail.release(5_000).unwrap();
+        let supply = rail.supply();
+        supply.lock().unwrap().advance(due - 1).unwrap();
+        assert_eq!(supply.lock().unwrap().supply(), Supply::Off);
+        supply.lock().unwrap().advance(due).unwrap();
+        assert_eq!(supply.lock().unwrap().supply(), Supply::Wake);
+        let kept = supply.lock().unwrap().retained().unwrap();
+        // A fresh controller on a cold rail starts from the retained bank.
+        let cold = PowerRail::cold(&kept).unwrap();
+        let mut fresh = PowerController::new();
+        fresh.attach_rail(cold.clone()).unwrap();
+        assert_eq!(fresh.register(0x30), 0xbeef);
+        assert_eq!(fresh.register(0x25), 3);
+        assert_eq!(fresh.register(0x12), 257);
+        assert_eq!(cold.supply().lock().unwrap().retained().unwrap(), kept);
+        assert_eq!(cold.supply().lock().unwrap().supply(), Supply::On);
+    }
+    #[test]
+    fn a_checkpoint_restore_keeps_the_rail_wiring() {
+        use crate::serial::Endpoint;
+        let rail = PowerRail::new();
+        let mut m = PowerController::new();
+        m.attach_rail(rail.clone()).unwrap();
+        let saved = m.checkpoint().unwrap();
+        m.set_register(0x30, 7);
+        m.restore_checkpoint(&saved).unwrap();
+        m.set_register(0x31, 9);
+        let kept = rail.supply().lock().unwrap().retained().unwrap();
+        let words: Vec<u16> = kept
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| u16::from_le_bytes(*pair))
+            .collect();
+        assert_eq!((words[0x30], words[0x31]), (0, 9));
     }
     #[test]
     fn rtc_uses_only_elapsed_guest_time_after_restore() {

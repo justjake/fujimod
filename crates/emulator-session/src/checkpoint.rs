@@ -14,6 +14,7 @@ pub struct Snapshot {
     resources: ResourceSnapshot,
     controls: Option<SwitchPanel>,
     contact_driver: Option<super::contact_driver::Driver>,
+    initial_positions: std::collections::BTreeMap<String, String>,
 }
 impl Snapshot {
     pub fn execution_policy(&self) -> fujimod_emulator_cpu::ExecutionPolicy {
@@ -54,6 +55,7 @@ impl Session {
                 resources,
                 controls: self.controls.clone(),
                 contact_driver: self.contact_driver.clone(),
+                initial_positions: self.initial_positions.clone(),
             })
         })();
         span.guest(start, progress(&self.board));
@@ -68,6 +70,7 @@ impl Session {
             self.resources.restore_checkpoint(&saved.resources)?;
             self.controls = saved.controls.clone();
             self.contact_driver = saved.contact_driver.clone();
+            self.initial_positions = saved.initial_positions.clone();
             self.recording_frames.borrow_mut().clear();
             if let Some(cycle) = &mut self.power_cycle {
                 cycle.clear_retained();

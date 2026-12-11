@@ -45,6 +45,22 @@ pub struct Spec {
     pub cpus: Vec<board::armv7a::Config>,
     pub gic: Gic,
     pub nodes: Vec<Node>,
+    /// The board's picture is a daylight photo the models read as the
+    /// camera's light ([`crate::picture`]).
+    #[serde(default)]
+    pub picture_daylight: Option<PictureDaylight>,
+}
+/// A daylight photo's conversion to the camera's light, and the wall
+/// radiance in camera space the zone statistics measure it against.
+#[derive(Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PictureDaylight {
+    /// CIE XYZ to camera (R, G, B), row by row, in ten-thousandths.
+    pub color_matrix: [i32; 9],
+    /// Light of a white surface's green sites on the sensor's 16383 scale.
+    pub white: u16,
+    /// The declared wall's light per site in camera space.
+    pub radiance: [u16; 3],
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -61,9 +77,7 @@ pub struct Nor {
     #[serde(default)]
     pub array: Option<flash::Array>,
 }
-/// A serial port's peer: none, an idle receive line (nothing attached), a
-/// register file (the X-T20 sub-CPU) or a byte-frame device with 16-bit
-/// registers (the battery gauge).
+/// The serial port's wired peers or idle receive line.
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Peer {
@@ -75,6 +89,9 @@ pub enum Peer {
         registers: Vec<(u8, u8)>,
         #[serde(default)]
         clock: Option<serial::Clock>,
+        /// Byte-frame registers when a battery gauge shares the controller.
+        #[serde(default)]
+        frames: Option<Vec<(u8, u16)>>,
     },
     Frames {
         registers: Vec<(u8, u16)>,
@@ -155,6 +172,10 @@ pub enum BlockWork {
         /// are the still development's, the color unit's the rest.
         #[serde(default)]
         tone: Option<u64>,
+        /// Base of the still YCbCr unit's register block: its chroma pair and
+        /// luma bands are the still development's, in place of the color unit's.
+        #[serde(default)]
+        ycbcr: Option<u64>,
         /// Reference (R, G, B) gains at which the declared scene renders neutral.
         #[serde(default)]
         white_balance: Option<[u32; 3]>,
@@ -230,6 +251,11 @@ pub enum Model {
     Timer {
         base: u64,
         routes: Vec<(usize, usize)>,
+    },
+    /// A disabled capture bank with no active transmit or capture engine.
+    InputCapture {
+        base: u64,
+        channels: u8,
     },
     SerialConfiguration {
         base: u64,
@@ -347,6 +373,9 @@ pub enum Model {
         set_bits: Vec<(u64, u32)>,
         clear_bits: Vec<(u64, u32)>,
         scanout: Option<(usize, u64)>,
+        /// Page bases inside the window that the display timing banks own.
+        #[serde(default)]
+        holes: Vec<u64>,
     },
     DisplayFrames {
         irqs: Vec<u32>,
@@ -366,6 +395,10 @@ pub enum Model {
         /// Profile of the declared sensor frame the readout writes.
         #[serde(default)]
         sensor_frame: Option<String>,
+        /// X-Trans site (line, sample) the sensor frame has at the readout
+        /// buffer origin; required with a sensor frame.
+        #[serde(default)]
+        tile_phase: Option<(u8, u8)>,
         /// Caller-owned host RGB image the sensor frame writes instead of
         /// the virtual scene.
         #[serde(default)]
@@ -435,6 +468,10 @@ pub enum Model {
         bytes_per_tick: u64,
         transfer_ticks: u64,
         nor: Vec<Nor>,
+        /// The body's declared input-capture bank, whose transmit port joins
+        /// this PL330's destinations. Absent keeps the bank page unmapped.
+        #[serde(default)]
+        capture: Option<crate::capture::Options>,
     },
 }
 pub struct Built {
@@ -470,6 +507,7 @@ impl Built {
             board: self.board,
             controls: None,
             contact_driver: None,
+            initial_positions: Default::default(),
             resources,
             nodes: self.nodes,
             contacts: self.contacts,
@@ -478,6 +516,32 @@ impl Built {
             recording_frames: Default::default(),
         })
     }
+}
+
+/// The display output window less the 4 KiB pages another node owns.
+fn output_windows(base: u64, size: u64, mut holes: Vec<u64>) -> Result<Vec<Mapping>, String> {
+    holes.sort_unstable();
+    let mut windows = Vec::new();
+    let mut at = base;
+    for hole in holes {
+        if hole & 0xfff != 0 || hole < at || hole + 0x1000 > base + size {
+            return Err("Invalid display output hole".into());
+        }
+        if hole > at {
+            windows.push(Mapping {
+                base: at,
+                size: hole - at,
+            });
+        }
+        at = hole + 0x1000;
+    }
+    if at < base + size {
+        windows.push(Mapping {
+            base: at,
+            size: base + size - at,
+        });
+    }
+    Ok(windows)
 }
 /// Drive a named application GPIO bank through its modeled external pins.
 pub fn gpio_input(
@@ -693,8 +757,8 @@ pub fn build(
         .iter()
         .any(|n| matches!(&n.model, Model::RegisterBlock { base, .. } if *base == AUDIO_SOURCE.0))
         .then(blocks::Published::default);
-    // The color unit and the still tone unit a development engine reads,
-    // published by their blocks.
+    // The color unit, the still tone unit and the still YCbCr unit a
+    // development engine reads, published by their blocks.
     let color = spec.nodes.iter().find_map(|n| match &n.model {
         Model::RegisterBlock {
             work:
@@ -702,6 +766,7 @@ pub fn build(
                     color: Some(base),
                     white_balance,
                     tone,
+                    ycbcr,
                     ..
                 }),
             ..
@@ -710,6 +775,8 @@ pub fn build(
             blocks::Published::default(),
             *white_balance,
             *tone,
+            blocks::Published::default(),
+            *ycbcr,
             blocks::Published::default(),
         )),
         _ => None,
@@ -724,6 +791,14 @@ pub fn build(
         } => image.film.as_ref().map(|film| film.linear_rgb),
         _ => None,
     });
+    let daylight = spec
+        .picture_daylight
+        .map(|d| crate::picture::Daylight::new(d.color_matrix, d.white).map(std::sync::Arc::new))
+        .transpose()?;
+    // Without a declared picture, the zone sums follow the board's picture,
+    // measured against the wall's camera-space radiance for a daylight photo
+    // and against the film's light otherwise.
+    let board_radiance = spec.picture_daylight.map(|d| d.radiance).or(film_radiance);
     let mut zone_source = None;
     for node in &spec.nodes {
         if let Model::ImagingControl {
@@ -736,7 +811,8 @@ pub fn build(
         }
     }
     // The imaging chip's integration value, shared with the statistics engine.
-    let integration_value = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let integration_value =
+        std::sync::Arc::new(std::sync::atomic::AtomicU32::new(statistics::UNPUBLISHED));
     let integration_declared = spec.nodes.iter().any(|n| {
         matches!(
             n.model,
@@ -783,6 +859,7 @@ pub fn build(
     });
     let mut color_published = false;
     let mut tone_published = false;
+    let mut ycbcr_published = false;
     for node in spec.nodes {
         if nodes.contains_key(&node.name) {
             return Err("Repeated X-Processor Pro node".into());
@@ -947,6 +1024,10 @@ pub fn build(
                     scheduled: None,
                 }),
             )?,
+            Model::InputCapture { base, channels } => {
+                use fujimod_emulator_ip::socionext::input_capture::{Bank, WINDOW};
+                devices.register(base, WINDOW, Box::new(Bank::new(base, channels)?))?
+            }
             Model::SerialConfiguration { base } => devices.register(
                 base,
                 serial::REGISTERS,
@@ -960,6 +1041,7 @@ pub fn build(
                     Peer::Registers {
                         registers,
                         clock: c,
+                        frames,
                     } => {
                         clock = c;
                         let mut values = vec![0; serial::PEER_REGISTERS];
@@ -969,7 +1051,13 @@ pub fn build(
                                 .ok_or("X-Processor Pro serial peer register out of range")? =
                                 value;
                         }
-                        serial::Peer::Registers(values)
+                        match frames {
+                            Some(frames) => serial::Peer::RegistersAndFrames {
+                                registers: values,
+                                frames: frames.into_iter().collect(),
+                            },
+                            None => serial::Peer::Registers(values),
+                        }
                     }
                     Peer::Frames { registers } => {
                         serial::Peer::Frames(registers.into_iter().collect())
@@ -1069,18 +1157,25 @@ pub fn build(
                     }
                     if let (
                         blocks::Work::Develop { .. },
-                        Some((_, words, reference, tone, tone_words)),
+                        Some((_, words, reference, tone, tone_words, ycbcr, ycbcr_words)),
                     ) = (law, &color)
                     {
                         let reference = reference
                             .ok_or("a still color unit needs a reference white balance")?;
                         model = model.with_color(words.clone(), reference)?;
+                        if let Some(daylight) = &daylight {
+                            model = model.with_picture_daylight(daylight.clone())?;
+                        }
                         if tone.is_some() {
                             model = model.with_tone(tone_words.clone())?;
                         }
+                        if ycbcr.is_some() {
+                            model = model.with_ycbcr(ycbcr_words.clone())?;
+                        }
                     }
                 }
-                if let Some((unit, words, _, tone, tone_words)) = color.as_ref() {
+                if let Some((unit, words, _, tone, tone_words, ycbcr, ycbcr_words)) = color.as_ref()
+                {
                     if *unit == base {
                         model = model.with_published(words.clone());
                         color_published = true;
@@ -1088,6 +1183,10 @@ pub fn build(
                     if *tone == Some(base) {
                         model = model.with_published(tone_words.clone());
                         tone_published = true;
+                    }
+                    if *ycbcr == Some(base) {
+                        model = model.with_published(ycbcr_words.clone());
+                        ycbcr_published = true;
                     }
                 }
                 if let Some(image) = live_view_image {
@@ -1114,6 +1213,9 @@ pub fn build(
                                 model = model.with_film_scene_light(statistics::SceneLight {
                                     value: scene_light.clone(),
                                 })?;
+                                if let Some(daylight) = &daylight {
+                                    model = model.with_picture_daylight(daylight.clone())?;
+                                }
                                 match film.picture {
                                     Some(picture) => model.with_film_picture(
                                         picture.width,
@@ -1183,6 +1285,8 @@ pub fn build(
                             sums: scene,
                             radiance: *radiance,
                         })?;
+                    } else if let Some(radiance) = board_radiance {
+                        model = model.with_board_picture(radiance, daylight.clone())?;
                     }
                     model = model.with_scene_light(statistics::SceneLight {
                         value: scene_light.clone(),
@@ -1332,6 +1436,7 @@ pub fn build(
                 set_bits,
                 clear_bits,
                 scanout,
+                holes,
             } => {
                 let output = display::Output::new(
                     base,
@@ -1344,7 +1449,7 @@ pub fn build(
                     Some(ticks) => output.with_handshake(ticks)?,
                     None => output,
                 };
-                devices.register(base, size, Box::new(output))?
+                devices.register_windows(output_windows(base, size, holes)?, Box::new(output))?
             }
             Model::DisplayFrames {
                 irqs,
@@ -1390,6 +1495,7 @@ pub fn build(
                 hole,
                 readout,
                 sensor_frame,
+                tile_phase,
                 sensor_image,
                 write_log,
                 integration,
@@ -1418,7 +1524,12 @@ pub fn build(
                             control = control.with_readout(r)?;
                         }
                         if let Some(profile) = sensor_frame {
-                            control = control.with_sensor_frame(&profile)?;
+                            let tile_phase =
+                                tile_phase.ok_or("A sensor frame needs its X-Trans tile phase")?;
+                            control = control.with_sensor_frame(&profile, tile_phase)?;
+                            if let Some(daylight) = &daylight {
+                                control = control.with_picture_daylight(daylight.clone())?;
+                            }
                             if let Some(port) = &readout_port {
                                 control = control.with_readout_port(port.clone());
                             }
@@ -1520,13 +1631,16 @@ pub fn build(
                     None,
                 )),
             )?,
+            // An X-T20 2.11's OSD planes hold the renderer's RGBA8 words
+            // unchanged (memory bytes A,B,G,R, straight alpha; camera read
+            // 2026-12-03). The packed 16-bit formats keep their rotation.
             Model::Renderer { base, irq } => devices.register(
                 base,
                 0x3000,
                 Box::new(fujimod_emulator_ip_dmp::smaph::Renderer::new(
                     base,
                     irq,
-                    fujimod_emulator_ip_dmp::smaph::PixmapReadback::RotatesChannels,
+                    fujimod_emulator_ip_dmp::smaph::PixmapReadback::PreservesRgba8Words,
                 )?),
             )?,
             Model::Shutter {
@@ -1563,6 +1677,7 @@ pub fn build(
                 bytes_per_tick,
                 transfer_ticks,
                 nor,
+                capture,
             } => {
                 let bytes = assets
                     .get(&asset)
@@ -1621,6 +1736,17 @@ pub fn build(
                         .iter()
                         .map(|link| Arc::new(link.clone()) as Arc<dyn pl330::Source>),
                 );
+                let capture_node = if let Some(declared) = &capture {
+                    let (bank, port) = crate::capture::Channel2::new(declared)?;
+                    sources.push(port);
+                    Some(devices.register(
+                        declared.base,
+                        crate::capture::Channel2::WINDOW,
+                        Box::new(bank),
+                    )?)
+                } else {
+                    None
+                };
                 let engine = pl330::Pl330::new(
                     dma,
                     irq_routes,
@@ -1630,7 +1756,10 @@ pub fn build(
                         bytes_per_tick,
                     },
                 )?;
-                devices.register(dma, 0x1000, Box::new(engine))?;
+                let dma_node = devices.register(dma, 0x1000, Box::new(engine))?;
+                if let Some(capture_node) = capture_node {
+                    devices.depend_on(capture_node, vec![dma_node])?;
+                }
                 id
             }
         };
@@ -1641,6 +1770,9 @@ pub fn build(
     }
     if color.as_ref().is_some_and(|c| c.3.is_some()) && !tone_published {
         return Err("the still tone unit must be a register block".into());
+    }
+    if color.as_ref().is_some_and(|c| c.5.is_some()) && !ycbcr_published {
+        return Err("the still YCbCr unit must be a register block".into());
     }
     let interrupts = InterruptMap {
         gic: Box::new(gicv2::Gic::new(cores, spec.gic.lines)),
@@ -1760,6 +1892,82 @@ mod tests {
         built.board.read_physical(0x4000, &mut bytes).unwrap();
         assert_eq!(bytes[..4], 0x1122_3344_u32.to_le_bytes());
         assert_eq!(bytes[4..], [0; 12]);
+    }
+
+    #[test]
+    fn the_scheduler_completes_channel_two_after_pl330_dma() {
+        const DMA: u32 = 0xfff1_8000;
+        const CHANNEL_TWO_IRQ: usize = 90;
+        let spec = serde_json::from_value(json!({
+            "kind": "xpp",
+            "cpus": [{"mpidr": 0x80000000_u32, "configuration_base": 0xffff0000_u32,
+                      "cycles_per_tick": 64}],
+            "gic": {"distributor": 0xffff1000_u64, "cpu_interface": 0xffff2000_u64, "lines": 512},
+            "nodes": [{"name": "flash", "model": {
+                "kind": "flash", "controller": 0xfff14000_u64, "aperture": 0xf0000000_u64,
+                "size": 0x1000, "asset": "flash", "irq": 35, "dma": DMA,
+                "irq_routes": [207], "setup_ticks": 1, "bytes_per_tick": 1,
+                "transfer_ticks": 1, "nor": [],
+                "capture": {"base": 0xfff2f000_u64, "channel": 2,
+                            "irq": CHANNEL_TWO_IRQ, "completion_ticks": 145}
+            }}]
+        }))
+        .unwrap();
+        let assets = BTreeMap::from([("flash".to_string(), vec![0xff; 0x1000])]);
+        let mut built = build(
+            graph_at(0x200),
+            spec,
+            &assets,
+            Mode::Strict,
+            RunEngine::Unicorn,
+        )
+        .unwrap();
+        // Write the PL330 request and DMAGO registers, then spin without accessing Channel 2.
+        // Each store loads the two literals and branches over them.
+        let stores = [
+            (DMA + 0x20, 2),
+            (DMA + 0xd0c, 0x100),
+            (DMA + 0xd08, 0xa2_0000),
+            (DMA + 0xd04, 0),
+        ];
+        let stub: Vec<_> = stores
+            .into_iter()
+            .flat_map(|(address, value)| {
+                [
+                    0xe59f_0008,
+                    0xe59f_1008,
+                    0xe580_1000,
+                    0xea00_0001,
+                    address,
+                    value,
+                ]
+            })
+            .chain([0xeaff_fffe])
+            .flat_map(u32::to_le_bytes)
+            .collect();
+        let program = crate::capture::tests::program(2);
+        built.board.write_physical(0x100, &program).unwrap();
+        built.board.write_physical(0x200, &stub).unwrap();
+        built
+            .board
+            .write_physical(0x1000, &[1, 2, 3, 4, 5, 6, 7, 8])
+            .unwrap();
+
+        built.board.run_until(100, 1).unwrap();
+        assert_eq!(
+            built.board.gic_state().unwrap()["pending"][0][CHANNEL_TWO_IRQ],
+            json!(false)
+        );
+
+        built.board.run_until(350, 1).unwrap();
+        assert_eq!(
+            built.board.gic_state().unwrap()["pending"][0][CHANNEL_TWO_IRQ],
+            json!(true),
+            "capture completion must raise IRQ without a guest access to Channel 2"
+        );
+        let state = built.board.device_states("xpro2-channel-2").unwrap();
+        let channel_two_status = (2 * 0x20 + 0xc).to_string();
+        assert_eq!(state[0]["registers"][channel_two_status], json!(1));
     }
 
     #[test]
@@ -2054,5 +2262,16 @@ mod tests {
             scheduled: None,
         };
         assert!(miswired.restore_checkpoint(&saved).is_err());
+    }
+
+    #[test]
+    fn display_output_windows_leave_timing_pages_to_their_owner() {
+        let base = 0xfff6_4000;
+        let windows = output_windows(base, 0x3000, vec![0xfff6_5000]).unwrap();
+        let spans: Vec<_> = windows.iter().map(|w| (w.base, w.size)).collect();
+        assert_eq!(spans, [(base, 0x1000), (0xfff6_6000, 0x1000)]);
+        assert_eq!(output_windows(base, 0x3000, vec![]).unwrap().len(), 1);
+        assert!(output_windows(base, 0x3000, vec![0xfff6_5800]).is_err());
+        assert!(output_windows(base, 0x3000, vec![0xfff6_7000]).is_err());
     }
 }

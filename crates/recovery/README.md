@@ -117,6 +117,14 @@ the stock NOR reader and its locks/controller initialization. Program and erase
 paths retain their stock code. This design recovers executable modifications;
 it depends on the installed demand resources matching the selected firmware.
 
+The X-Processor Pro `sd-boot-v1-startup` command uses the recipe's initial
+DDR header by default. Use
+`fujimod-sd-card sd-boot-v1-startup FIRMWARE DAT NEW_DIRECTORY --dram-header alternate`
+to explicitly select the alternate header from an update with a checked
+dual-header copy helper. The packager validates both headers and checks the
+initial header against the recipe before selecting the alternate for
+`ffsys.bin`. This option changes only offline construction of that file.
+
 No runtime ROM file I/O, custom SD/FAT implementation, appended update namespace,
 or second source mirror is installed. The stock boot ROM loads the resident
 image before entry. Both families use rooted section tables and checked source
@@ -202,6 +210,20 @@ optional runtime binding initializes the card and serves checked descriptor
 reads from that namespace; it uses the card’s retained training data and
 does not initialize the serial NOR controller.
 
+A recipe that carries a card-resident setup (X100VI 1.31) also builds a full-image startup on the
+default card loader, with the installed flash attached and no unit storage image:
+`sd-boot-v1-startup FIRMWARE DAT NEW_DIRECTORY --prepare-installed-flash` (and the diagnostic checks
+with the same option) writes `marble_init.bin`, `ffboot.bin` and the unchanged update, which the
+camera never reads at startup and which belongs in no card directory. The prelude sets up and scans
+the installed flash as stage one does, and the card-resident setup tables, namespace and unit cache
+are not used. The image keeps the preloaded selector and takes the recipe's `internal_flash_ram_edits`
+(each old word checked, covered by the CRC the loader checks); `--ram-patches` adds checked changes
+on top. This loader holds and gates no core while it reads; after the CRC matches it wakes the parked
+cores 1 to 3 with Group 0 SGI 0, the cores whose interrupt frames the card-resident setup names and
+which must be three redistributors one `0x20000` stride apart. The same file set is built without the
+unit storage image by `sd-boot-v1-ram-startup`, whose loader instead holds and gates the cores and
+can continue from the installed flash after a failed load.
+
 A recipe whose body does not boot the preloaded reset stage names a **stock-selector startup**
 (`xp5.stock_selector`, `xp5::StockSelector`), and `sd-boot-v1-startup` and `Recipe::build_startup`
 then build that one (X-T5 4.31). The installed flash stays attached and the image keeps the
@@ -230,7 +252,33 @@ image that booted an X-T5 body from an SD card (SHA-256 `4aa12ffc...85cb7aa1`). 
 was hand-made: it ran no board operations, read at divider 4, set up the flash at entry and woke no
 core. An earlier build of this startup, which ran the recipe's board operations and read at
 divider 1, left an X-T5 body black with the same image; which of the two it was is not separated.
-The `marble_init.bin` this builder writes has run in the emulator only.
+The `marble_init.bin` this builder writes has run in the emulator only. On a GFX100 II 2.50 body,
+`sd-boot-v1-startup gfx100ii-250` builds the same stock-selector startup (one edit at `0x31ec`,
+divider 4, controller payload cache and overlays cleared; unpatched `marble_init.bin`
+`c9f917e6...4271541b`, `ffboot.bin` `4c067665...37699df1`), and cards built from this recipe
+(including with `--ram-patches`) started the camera from its SD card slot (slot 2) while leaving
+internal flash stock.
+
+The X100VI 1.31 recipe names a stock-selector startup beside its card-resident setup. `sd-boot-v1-startup
+x100vi-131` builds it without a unit storage image; with `--prepare-installed-flash` it builds the
+flash-attached startup as before, and `sd-boot-v1-sd-card-startup` keeps the card-resident setup. Its
+reset stage decodes section 6 in a shared routine as on the GFX100RF 1.14 (edit at `0x2dbc`), and
+the running firmware decodes section 7 itself on core 1 about 0.5 s after the hand-off (`0x156a7b8`,
+edit at `0x156a834`): both go to scratch DRAM so the card's copies, and any `--ram-overlay` edit in
+them, stay. The controller payload cache and the overlays are cleared; the reset stage has no
+erased tail. The loader keeps its own divider 1. The same startup, built from an image of the
+X100VI 1.32 the same way (the reset stage and both edited words are the same bytes), started an
+X100VI 1.32 body from its SD card with the speed build below: about 3 s from power-on to live view
+with `lz4,sdma` (about 50 s for the raw 110 MB image through the internal-flash startup), and a
+`--ram-overlay` mod in section 6 ran.
+
+`--speed-loader` swaps in the speed build of the default card loader (X-H2 SD boot speed). Its
+options stay off unless `--speed-options` names them: `lz4` packs `ffboot.bin` as one LZ4 block per
+stretch between the request's zero runs (`FCZ1` header: magic, segment count, block sizes) and the
+loader unpacks it from scratch DRAM at `0x30000000` and checks the request's CRC-32 over the
+unpacked image; `hs` switches the card to high speed with CMD6 (the emulator does not model CMD6);
+`sdma` (only with `lz4`) reads by SDMA after a PIO self-test. `xp5::speed` documents the block and
+the format; the packer is a greedy LZ4 encoder without dependencies.
 
 The packager places its loader above the stock stack, and the stock stack has to lie above the
 setup that the boot header copies to SRAM: a stack inside the copy is refused. A recipe whose
@@ -292,6 +340,15 @@ them (the stock reset stage wakes them itself), publishes `a64_boot_ready = 2` a
 stock bootstrap, whose gate releases to RAM 0. After an aperture-path restore, what FFBOOT wrote
 above `restore_bytes` stays in DDR unverified; the stock reset stage reloads it.
 
+On an X100VI 1.31 body (#1115), cards this command builds from the X100VI 1.31 update started
+the camera from the SD card. Without the fallback (`marble_init.bin` `30583ff2...50253ed6`,
+`ffboot.bin` `9f6da662...06f86139`) the rear lamp stayed green for about 50 s, then the camera
+came up as it does from its flash. The same card with `ffboot.bin` renamed stayed green with a
+dark screen for more than two minutes, so that body does not restart a halted load, and the
+50 s start ran the card's image. With `--fallback-wait-seconds 10` (`marble_init.bin`
+`18953c40...01b2dcc5`, the same `ffboot.bin`) the green phase lasted 47 s. The fallback itself,
+a failed load restored from the installed flash, has run in the emulator only.
+
 What halts: a bad request or binding (`-100`, `-104`) or frames that are not the cores'
 redistributors (`-105`) halt before anything is held or gated, with the DDR untrained; an
 unexpected exception level or MMU state (`-101`, `-102`) halts with the cores held and no gate;
@@ -299,14 +356,21 @@ every other failure without an armed fallback halts with the cores held and the 
 restore that does not verify (`-106`) halts with the gate still in place. The loader records the status of the fallback and
 the CRCs it measured in the last words of its binding.
 
-`sd-boot-v1-startup` and `sd-boot-v1-ram-startup` accept `--ram-overlay FILE` (XP5), a JSON
-description of bytes to add to the RAM image before it is packaged, so the loader's length and
+`sd-boot-v1-startup` accepts `--ram-overlay FILE` for EXR, EXR Pro and XP5. The XP5-only
+`sd-boot-v1-ram-startup` also accepts it. The JSON overlay describes bytes to add to the RAM
+image before it is packaged, so the loader's length and
 CRC checks cover them (`Recipe::build_startup_with_overlay` and `image::Overlay` are the library
 forms). It lists `regions` (`name`, `address`, `size`, `file`, `sha256`; each file is a basename in
 the description's directory) and `edits` (`address`, `old`, `new`, `what`). A region must lie in
 zero bytes outside every initialized section and every BSS extent of the RAM plan, since the stock
 startup may clear BSS after the image is loaded. An edit must replace the expected word of
 initialized bytes outside the regions. Nothing is written unless every check passes.
+On X100VI 1.31 the zero gap `0xdbd748..0xfa1000` of the RAM plan qualifies, and in a 60 s
+emulator start from the card only the loader writes it (CPU stores; DMA is not watched). A card
+with one region at `0xe20000` and one edit, the `BL` at `0x154e010`, started an X100VI 1.31 body
+(`ffboot.bin` `11a2572f...6b1ef04e`, `marble_init.bin` `838fd85b...ed198e04`): the added code
+turned the rear lamp orange once the screen was drawn and kept running through stills, menus and
+playback (#1115).
 
 `sd-boot-v1-startup` also accepts `--ram-patches FILE` (XP5, not together with `--ram-overlay`;
 `Recipe::build_startup_with_ram_patches` and `ram_patch::RamPatches` are the library forms). It
@@ -365,6 +429,17 @@ transfer sizes, and CRC32.
 `cargo run -p fujimod-recovery --example locate_rom_sd -- exr UPDATE.DAT`
 emits freshly located startup plans and header facts from the supplied update.
 Use `exrpro` or `xpp` for the other processor families.
+For a type-5 X-Processor Pro update with more than one device payload, pass
+`--device-selector N` after the update path. The locator reports the selected
+payload's offset and size in the original DAT. The startup plan and header
+source offsets are relative to that payload.
+
+`fujimod-sd-card sd-boot-v1-startup FIRMWARE UPDATE.DAT NEW_DIRECTORY --device-selector N`
+builds SD startup files from a selected type-5 XPP payload. The command
+checks the full official update against the catalog, then constructs the SD
+startup from that payload alone. It writes only `ffsys.bin` and
+`ffboot.bin`. Payload selection does not establish on-camera or updater
+compatibility.
 
 ## Green LED card
 
@@ -398,6 +473,9 @@ the CPU sleeps. A wake returns directly to WFE; there is no NOP busy wait.
 
 The offline CLI builds the same LED card with
 `cargo run -p fujimod-recovery -- green-led FIRMWARE DAT NEW_DIRECTORY`.
+On an X100VI 1.31 body, the card it builds from the X100VI 1.31 update (`marble_init.bin`
+`eda28ffb...fb5844b0`) lit the rear lamp steady green with the screen dark when the camera was
+switched on with its SD-start hold (#1115).
 
 ## Startup indication
 

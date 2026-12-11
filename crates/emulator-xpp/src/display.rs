@@ -48,9 +48,10 @@
 //! Format 0x333 is packed 4:2:2 `Y0 Y1 Cb Cr` with rows of two bytes per
 //! pixel, as in the camera's live-view buffers. The conversion to RGB
 //! (BT.601, limited range) is the shared raster law, not a measured one.
-//! Frames keep the byte order of the OSD buffers (blue, green, red, alpha:
-//! the camera's red battery icon reads blue as RGBA), so video pixels are
-//! stored in that order too.
+//! OSD buffers hold alpha, blue, green, red bytes with straight alpha, as an
+//! X-T20 2.11 stores them in REC (camera read, 2026-12-03); frames are red,
+//! green, blue, alpha like every other scanout, so the composer reorders the
+//! OSD pixels.
 //!
 //! A declared handshake clock makes +0 a bit-16 status: a falling request
 //! sets status after that delay; a set request clears it. Other words retain
@@ -158,11 +159,11 @@ impl Device for FrameClock {
     }
 }
 
-use fujimod_framebuffer_xpp::LAYER_BUFFER;
+use fujimod_framebuffer_xpp::ROW_SKIP;
 #[cfg(test)]
 use fujimod_framebuffer_xpp::{
-    CONTROL, LAYER_ENABLE, LAYER_ORIGIN, LAYER_SIZE, OSD_ENABLE, OUTPUT_SIZE, PACKED_422,
-    VIDEO_BUFFER, VIDEO_ENABLE, VIDEO_FORMAT, VIDEO_SIZE,
+    CONTROL, GROUP_MODE, LAYER_BUFFER, LAYER_ORIGIN, LAYER_SIZE, OSD_ENABLE, OUTPUT_SIZE,
+    PACKED_422, VIDEO_BUFFER, VIDEO_ENABLE, VIDEO_FORMAT, VIDEO_SIZE, WINDOW_ENABLE,
 };
 
 /// Host output index and capture period of a scanned-out display output.
@@ -293,7 +294,7 @@ impl Output {
         {
             return Err("Invalid display output window".into());
         }
-        if scanout.is_some_and(|s| s.period == 0 || size <= LAYER_BUFFER + 12) {
+        if scanout.is_some_and(|s| s.period == 0 || size <= ROW_SKIP + 12) {
             return Err("Invalid display output scanout".into());
         }
         Ok(Self {
@@ -739,9 +740,11 @@ mod tests {
             ram: vec![0; 0x100],
             ..Screen::default()
         };
-        // Two 2 x 1 layers: opaque red then half-covering premultiplied white.
-        host.ram[0x40..0x48].copy_from_slice(&[255, 0, 0, 255, 0, 0, 0, 0]);
-        host.ram[0x80..0x88].copy_from_slice(&[128, 128, 128, 128, 0, 0, 0, 0]);
+        // Window 0, 1 x 1 opaque red, over window 1, 2 x 1 half-covering
+        // white (stored alpha, blue, green, red). The map is zero, so window
+        // 0 is on top and hides window 1 under its pixel.
+        host.ram[0x40..0x44].copy_from_slice(&[255, 0, 0, 255]);
+        host.ram[0x80..0x88].copy_from_slice(&[128, 255, 255, 255, 128, 255, 255, 255]);
         let write = |out: &mut Output, host: &mut Screen, offset: u64, value: u32| {
             out.write(
                 &mut Cx::new(host, 0, 0, 0),
@@ -758,9 +761,10 @@ mod tests {
         );
         write(&mut out, &mut host, CONTROL, OSD_ENABLE);
         write(&mut out, &mut host, OUTPUT_SIZE, 0x1_0000);
-        write(&mut out, &mut host, LAYER_ENABLE, 3);
-        for (layer, buffer) in [(0, 0x40), (4, 0x80)] {
-            write(&mut out, &mut host, LAYER_SIZE + layer, 0x1_0000);
+        write(&mut out, &mut host, GROUP_MODE, 1);
+        write(&mut out, &mut host, WINDOW_ENABLE, 0x11);
+        for (layer, size, buffer) in [(0, 0, 0x40), (4, 0x1_0000, 0x80)] {
+            write(&mut out, &mut host, LAYER_SIZE + layer, size);
             write(&mut out, &mut host, LAYER_BUFFER + layer, buffer);
         }
         host.now = 25;
@@ -768,7 +772,7 @@ mod tests {
         assert_eq!(out.next_deadline(25), Some(30));
         let frame = host.frames.last().unwrap();
         assert_eq!((frame.width, frame.height, frame.sequence), (2, 1, 1));
-        assert_eq!(frame.rgba.as_ref(), &[255, 128, 128, 255, 0, 0, 0, 255]);
+        assert_eq!(frame.rgba.as_ref(), &[255, 0, 0, 255, 128, 128, 128, 255]);
         let saved = out.save();
         host.now = 30;
         out.advance(&mut Cx::new(&mut host, 0, 0, 0));
@@ -776,12 +780,13 @@ mod tests {
         assert_eq!(host.frames[1], host.frames[0]);
         assert!(Arc::ptr_eq(&host.frames[1].rgba, &host.frames[0].rgba));
 
-        host.ram[0x40..0x44].copy_from_slice(&[0, 0, 255, 255]);
+        // The bottom window turns opaque blue.
+        host.ram[0x84..0x88].copy_from_slice(&[255, 255, 0, 0]);
         host.now = 40;
         out.advance(&mut Cx::new(&mut host, 0, 0, 0));
         let frame = host.frames.last().unwrap();
         assert_eq!((host.frames.len(), frame.sequence), (3, 2));
-        assert_eq!(frame.rgba.as_ref(), &[128, 128, 255, 255, 0, 0, 0, 255]);
+        assert_eq!(frame.rgba.as_ref(), &[255, 0, 0, 255, 0, 0, 255, 255]);
 
         out.restore(&saved).unwrap();
         host.now = 30;
@@ -805,11 +810,10 @@ mod tests {
             ram: vec![0; 0x100],
             ..Screen::default()
         };
-        // A red 2 x 1 video pixel pair, stored blue first like the OSD, under
-        // one 2 x 1 OSD layer that is clear over pixel 0 and half white over
-        // pixel 1.
+        // A red 2 x 1 video pixel pair under one 2 x 1 OSD layer that is
+        // clear over pixel 0 and half white over pixel 1.
         host.ram[0x20..0x24].copy_from_slice(&[81, 81, 90, 240]);
-        host.ram[0x80..0x88].copy_from_slice(&[0, 0, 0, 0, 128, 128, 128, 128]);
+        host.ram[0x80..0x88].copy_from_slice(&[0, 0, 0, 0, 128, 255, 255, 255]);
         let write = |out: &mut Output, host: &mut Screen, offset: u64, value: u32| {
             out.write(
                 &mut Cx::new(host, 0, 0, 0),
@@ -831,15 +835,16 @@ mod tests {
         out.advance(&mut Cx::new(&mut host, 0, 0, 0));
         assert_eq!(
             host.frames.last().unwrap().rgba.as_ref(),
-            &[0, 0, 255, 255, 0, 0, 255, 255]
+            &[255, 0, 0, 255, 255, 0, 0, 255]
         );
-        write(&mut out, &mut host, LAYER_ENABLE, 1);
+        write(&mut out, &mut host, GROUP_MODE, 1);
+        write(&mut out, &mut host, WINDOW_ENABLE, 1);
         write(&mut out, &mut host, LAYER_SIZE, 0x1_0000);
         write(&mut out, &mut host, LAYER_BUFFER, 0x80);
         host.now = 20;
         out.advance(&mut Cx::new(&mut host, 0, 0, 0));
         let frame = host.frames.last().unwrap();
-        assert_eq!(frame.rgba.as_ref(), &[0, 0, 255, 255, 128, 128, 255, 255]);
+        assert_eq!(frame.rgba.as_ref(), &[255, 0, 0, 255, 255, 128, 128, 255]);
         assert_eq!(frame.sequence, 2);
         let cached_pixels = out.last.as_ref().unwrap().rgba.as_ptr();
         host.ram.copy_within(0x80..0x88, 0x90);
@@ -848,7 +853,7 @@ mod tests {
         out.advance(&mut Cx::new(&mut host, 0, 0, 0));
         let frame = host.frames.last().unwrap();
         assert_eq!(frame.sequence, 2);
-        assert_eq!(frame.rgba.as_ref(), &[0, 0, 255, 255, 128, 128, 255, 255]);
+        assert_eq!(frame.rgba.as_ref(), &[255, 0, 0, 255, 255, 128, 128, 255]);
         assert_eq!(host.source.as_deref(), Some("0x90"));
         assert_eq!(out.last.as_ref().unwrap().rgba.as_ptr(), cached_pixels);
         // With the OSD group disabled (+0x000 bit 2 clear) the video layer
@@ -858,7 +863,7 @@ mod tests {
         host.now = 40;
         out.advance(&mut Cx::new(&mut host, 0, 0, 0));
         let frame = host.frames.last().unwrap();
-        assert_eq!(frame.rgba.as_ref(), &[0, 0, 255, 255, 0, 0, 255, 255]);
+        assert_eq!(frame.rgba.as_ref(), &[255, 0, 0, 255, 255, 0, 0, 255]);
         // Only the packed 4:2:2 format is modeled.
         write(&mut out, &mut host, CONTROL, VIDEO_ENABLE | OSD_ENABLE);
         write(&mut out, &mut host, VIDEO_FORMAT, 0x222);
@@ -880,7 +885,7 @@ mod tests {
             ram: vec![0; 0x100],
             ..Screen::default()
         };
-        // One 2 x 1 opaque red OSD layer.
+        // One 2 x 1 OSD layer, its first pixel opaque red (alpha, blue, green, red).
         host.ram[0x40..0x48].copy_from_slice(&[255, 0, 0, 255, 0, 0, 0, 0]);
         let write = |out: &mut Output, host: &mut Screen, offset: u64, value: u32| {
             out.write(
@@ -897,7 +902,8 @@ mod tests {
             (VIDEO_FORMAT, PACKED_422),
             (VIDEO_SIZE, 0),
             (VIDEO_BUFFER, 0),
-            (LAYER_ENABLE, 1),
+            (GROUP_MODE, 1),
+            (WINDOW_ENABLE, 1),
             (LAYER_SIZE, 0x1_0000),
             (LAYER_BUFFER, 0x40),
         ] {
@@ -928,10 +934,10 @@ mod tests {
             ram: vec![0; 0x100],
             ..Screen::default()
         };
-        // A 3 x 2 OSD layer: opaque red, transparent, then pixels outside 2 x 1.
-        host.ram[0x40..0x4c].copy_from_slice(&[255, 0, 0, 255, 0, 0, 0, 0, 9, 9, 9, 255]);
+        // A 3 x 2 OSD layer: opaque green, transparent, then pixels outside 2 x 1.
+        host.ram[0x40..0x4c].copy_from_slice(&[255, 0, 255, 0, 0, 0, 0, 0, 255, 9, 9, 9]);
         host.ram[0x4c..0x58].fill(9);
-        // A 4 x 2 packed 4:2:2 video plane, every pair the same blue.
+        // A 4 x 2 packed 4:2:2 video plane, every pair the same red.
         for row in host.ram[0x80..0x90].as_chunks_mut::<4>().0 {
             row.copy_from_slice(&[81, 81, 90, 240]);
         }
@@ -949,7 +955,8 @@ mod tests {
             (VIDEO_FORMAT, PACKED_422),
             (VIDEO_SIZE, 0x3_0001),
             (VIDEO_BUFFER, 0x80),
-            (LAYER_ENABLE, 1),
+            (GROUP_MODE, 1),
+            (WINDOW_ENABLE, 1),
             (LAYER_SIZE, 0x2_0001),
             (LAYER_BUFFER, 0x40),
         ] {
@@ -961,7 +968,7 @@ mod tests {
         assert!(!cx.is_unmodeled());
         let frame = host.frames.last().unwrap();
         assert_eq!((frame.width, frame.height), (2, 1));
-        assert_eq!(frame.rgba.as_ref(), &[255, 0, 0, 255, 0, 0, 255, 255]);
+        assert_eq!(frame.rgba.as_ref(), &[0, 255, 0, 255, 255, 0, 0, 255]);
     }
 
     #[test]
@@ -980,8 +987,10 @@ mod tests {
             ram: vec![0; 0x100],
             ..Screen::default()
         };
+        // A red video pair, and an OSD layer still holding two opaque blue
+        // pixels (alpha, blue, green, red).
         host.ram[0x20..0x24].copy_from_slice(&[81, 81, 90, 240]);
-        host.ram[0x80..0x88].copy_from_slice(&[255, 0, 0, 255, 255, 0, 0, 255]);
+        host.ram[0x80..0x88].copy_from_slice(&[255, 255, 0, 0, 255, 255, 0, 0]);
         let write = |out: &mut Output, host: &mut Screen, offset: u64, value: u32| {
             out.write(
                 &mut Cx::new(host, 0, 0, 0),
@@ -996,7 +1005,8 @@ mod tests {
             (VIDEO_FORMAT, PACKED_422),
             (VIDEO_SIZE, 0x1_0000),
             (VIDEO_BUFFER, 0x20),
-            (LAYER_ENABLE, 1),
+            (GROUP_MODE, 1),
+            (WINDOW_ENABLE, 1),
             (LAYER_SIZE, 0x1_0000),
             (LAYER_BUFFER, 0x80),
         ] {
@@ -1005,14 +1015,14 @@ mod tests {
         host.now = 10;
         out.advance(&mut Cx::new(&mut host, 0, 0, 0));
         let frame = host.frames.last().unwrap();
-        assert_eq!(frame.rgba.as_ref(), &[0, 0, 255, 255, 0, 0, 255, 255]);
+        assert_eq!(frame.rgba.as_ref(), &[255, 0, 0, 255, 255, 0, 0, 255]);
         // The same words with the OSD group on composite the stale layer.
         write(&mut out, &mut host, CONTROL, 0x1010105 & 0xf);
         host.now = 20;
         out.advance(&mut Cx::new(&mut host, 0, 0, 0));
         assert_eq!(
             host.frames.last().unwrap().rgba.as_ref(),
-            &[255, 0, 0, 255, 255, 0, 0, 255]
+            &[0, 0, 255, 255, 0, 0, 255, 255]
         );
         // The firmware update page: OSD group on, video plane off and not
         // programmed; the layer composes over black.
@@ -1025,7 +1035,7 @@ mod tests {
         assert!(!cx.is_unmodeled());
         assert_eq!(
             host.frames.last().unwrap().rgba.as_ref(),
-            &[255, 0, 0, 255, 255, 0, 0, 255]
+            &[0, 0, 255, 255, 0, 0, 255, 255]
         );
     }
 

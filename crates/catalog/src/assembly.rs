@@ -51,6 +51,11 @@ pub struct BodyHardware {
     /// clear: an inferred stand-in the recording task waits for.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub idle_status_blocks: Vec<String>,
+    /// MOVDC blocks that finish the frame in progress when the start bit is cleared (cause bit
+    /// 0 at its end, no next frame) instead of dropping it: the stop the firmware's frame count
+    /// waits for.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub frame_end_stop_blocks: Vec<String>,
     /// Serial blocks whose companion interrupt line is unknown and never
     /// observed (no pending-register read); a raised interrupt reaches no input.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -451,8 +456,215 @@ impl BodyHardware {
     }
 }
 
-/// Reusable endpoint protocols with no processor addresses or startup state.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(deny_unknown_fields))]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct XMountLensDescription {
+    /// Display name the lens reports.
+    pub name: String,
+    pub source: XMountLensSource,
+    pub optics: XMountLensOptics,
+    pub motion: XMountLensMotion,
+    pub link: XMountLensLink,
+    pub records: XMountLensRecords,
+    #[serde(default)]
+    pub electrical: XMountLensElectrical,
+    pub timing: XMountLensTiming,
+    /// Present for an invented lens, whose records are generated from it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity: Option<XMountLensIdentity>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub enum XMountLensSource {
+    Captured,
+    Invented,
+}
+
+/// What the lens is, optically. Ring stops come from it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(deny_unknown_fields))]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct XMountLensOptics {
+    /// Focal lengths at the short and long ends, in millimetres.
+    pub focal_mm: [f64; 2],
+    /// Widest F-number at the short and long ends.
+    pub widest_f: [f64; 2],
+    pub smallest_f: f64,
+    pub aperture_ring: bool,
+    pub stabilizer: bool,
+    pub closest_focus_cm: u16,
+    #[serde(default)]
+    pub defocus_circle_um: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(deny_unknown_fields))]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct XMountLensAxis {
+    pub min: i16,
+    pub max: i16,
+    pub initial: i16,
+    pub units_per_ms: u16,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(deny_unknown_fields))]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct XMountLensMotion {
+    pub focus: XMountLensAxis,
+    pub aperture: XMountLensAxis,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(deny_unknown_fields))]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct XMountLensReply {
+    pub family: u16,
+    pub payload: u16,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(deny_unknown_fields))]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct XMountLensLink {
+    pub parameters: u16,
+    pub status: u16,
+    pub detail_status: u16,
+    pub focus_ring: u16,
+    #[serde(default)]
+    pub replies: Vec<XMountLensReply>,
+    #[serde(default)]
+    pub operation_families: Vec<u16>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(deny_unknown_fields))]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct XMountLensCatalog {
+    pub selector: u8,
+    #[serde(default)]
+    pub attributes: u8,
+    pub data: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(deny_unknown_fields))]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct XMountLensRecords {
+    pub identification: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extended: Option<String>,
+    #[serde(default)]
+    pub catalogs: Vec<XMountLensCatalog>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(deny_unknown_fields))]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct XMountLensElectrical {
+    #[serde(default)]
+    pub sense_unpowered: Vec<bool>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(deny_unknown_fields))]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct XMountLensTiming {
+    pub startup_us: u64,
+    pub busy_us: u64,
+    pub operation_us: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(deny_unknown_fields))]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct XMountLensIdentity {
+    pub model_code: String,
+    pub class_code: String,
+    pub serial: String,
+    #[serde(default = "one")]
+    pub zoom_steps: u8,
+}
+fn one() -> u8 {
+    1
+}
+
+/// Reusable endpoint protocols with no processor addresses or startup state.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[cfg_attr(feature = "schema", schemars(deny_unknown_fields))]
@@ -486,6 +698,10 @@ pub enum PeripheralPart {
         /// decoded.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         fast_readout: Option<SensorFastReadout>,
+        /// A readout whose frame length follows the sensor command block's timing generator
+        /// (+0x194 lines, +0x198 clocks per line), when decoded.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        generator_timing: Option<SensorGeneratorTiming>,
         /// How these facts were established.
         basis: String,
     },
@@ -515,16 +731,10 @@ pub enum PeripheralPart {
     HdmiConnector,
     /// Interchangeable X-mount lens on a body's lens mount.
     XMountLens {
-        /// Emulated lens preset.
-        preset: String,
-        /// Lens-type pattern the sense pads read before power.
-        sense_unpowered: Vec<bool>,
-        /// From both supplies high until the lens pulls ready low.
-        startup_us: u64,
-        /// From then until the lens releases ready high.
-        busy_us: u64,
-        /// Shortest ready-low pulse for a focus or aperture request.
-        operation_us: u64,
+        /// The lens description and its record files, boxed: it is much
+        /// larger than the other peripheral variants.
+        #[serde(flatten)]
+        lens: Box<XMountLensDescription>,
     },
     /// Power-controller register protocol.
     PowerController {
@@ -537,6 +747,9 @@ pub enum PeripheralPart {
         /// USB port detection this controller answers, when located.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         port_detection: Option<PowerPortDetection>,
+        /// Wake alarm that restores the supply, when located.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        wake_alarm: Option<PowerWakeAlarm>,
     },
     /// Serial calibration-register protocol.
     SerialCalibrationRegisters,
@@ -544,6 +757,8 @@ pub enum PeripheralPart {
     BisConfigurationRegisters,
     /// LSM6DS configuration-register protocol.
     Lsm6dsConfigurationRegisters,
+    /// ICM-42688 configuration-register protocol.
+    Icm42688ConfigurationRegisters,
     /// Serial register file addressed by a command word, of unknown function.
     SerialCommandRegisters {
         /// Word width, 8 or 16 bits.
@@ -663,6 +878,27 @@ pub struct SensorFastReadout {
     pub line_ns: u64,
 }
 
+/// Frame timing driven by the sensor command block's timing generator (+0x194 lines, +0x198
+/// clocks per line) in one decoded readout (register 0x01).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(deny_unknown_fields))]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct SensorGeneratorTiming {
+    /// Value of sensor register 0x01 that selects the timed readout.
+    pub readout: u8,
+    /// Sensor register holding the low byte of the shutter line (the next register holds the high
+    /// byte); values 0 and 1 mark a mechanically shuttered still readout.
+    pub shutter_register: u16,
+    /// Sensor timing-generator clock frequency in Hz.
+    pub clock_hz: u64,
+}
+
 /// One register range a power controller answers.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -747,6 +983,31 @@ pub enum PowerControllerTransport {
         /// Sum the four request bytes reach modulo 256.
         request_sum: u8,
     },
+}
+
+/// The wake alarm of a power controller: writing `enable_value` to `enable`
+/// arms a wake after the number of seconds held in the `seconds_low` and
+/// `seconds_high` registers, and any other value to `enable` disarms it.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(deny_unknown_fields))]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct PowerWakeAlarm {
+    /// Register holding the low word of the delay in seconds.
+    pub seconds_low: u8,
+    /// Register holding the high word of the delay in seconds.
+    pub seconds_high: u8,
+    /// Register whose write arms or disarms the alarm.
+    pub enable: u8,
+    /// Value written to `enable` that arms the alarm.
+    pub enable_value: u16,
+    /// How the alarm was established.
+    pub evidence: Evidence,
 }
 
 /// USB port detection a power controller answers.

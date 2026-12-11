@@ -451,6 +451,14 @@ pub trait Device: Send + std::any::Any {
     ) -> Option<&mut (dyn crate::capability::SerialStatus + 'static)> {
         None
     }
+    fn lens_aperture_ring(&self) -> Option<&(dyn crate::capability::LensApertureRing + 'static)> {
+        None
+    }
+    fn lens_aperture_ring_mut(
+        &mut self,
+    ) -> Option<&mut (dyn crate::capability::LensApertureRing + 'static)> {
+        None
+    }
     fn serial_backup_power(&self) -> Option<&(dyn crate::capability::SerialBackupPower + 'static)> {
         None
     }

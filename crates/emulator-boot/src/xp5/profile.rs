@@ -10,7 +10,10 @@
 //!   reads on later loads;
 //! - each sealed journal record is seeded into the flash storage at its erase block
 //!   (64 KiB on serial NOR, 256 KiB on serial NAND), where the stock journal reader
-//!   finds it.
+//!   finds it;
+//! - a requested configuration setting (`debug=on`) seeds the saved configuration
+//!   copy into the flash storage at the layout's offsets, where the stock
+//!   configuration initializer reads it and keeps it for its valid signature.
 //!
 //! No firmware bytes are stored: the records start from the update's own
 //! defaults and the catalog only names addresses, sizes and hashes.
@@ -30,7 +33,8 @@ const NOR_UNIT: u64 = 0x1_0000;
 const NAND_UNIT: u64 = nand_storage::PAGE as u64 * nand_storage::PAGES_PER_BLOCK as u64;
 
 /// A profile ready for the board: the requested settings (part of the run's
-/// identity) and the sealed records as `(flash offset, bytes)`.
+/// identity) and the sealed records and saved configuration ranges as
+/// `(flash offset, bytes)`.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Placed {
     pub requested: BTreeMap<String, String>,
@@ -96,6 +100,7 @@ pub(crate) fn place(
         .records
         .into_iter()
         .map(|record| (u64::from(record.block) * unit, record.bytes))
+        .chain(built.saved_configuration)
         .collect();
     Ok(Placed {
         requested: requested.clone(),

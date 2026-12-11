@@ -1,0 +1,61 @@
+# Firmware entry after the mask ROM loads the SD card startup stage.
+pc = 0xff800000
+sp = 0xff83c000
+slot = 0xff9b0000
+stage_max_bytes = 0x3c000
+
+[power_controller_registers]
+"0" = 0x8202
+"10" = 0x0002
+
+# DDR PHY register space (0xfb000000, 0xfb400000) is RAM in the boot manifest; the stage's first
+# fault was a write at 0xfb04017a (PC 0xff80dfc8).
+
+# Memory-controller status the stock setup polls (0xfaf07780 non-zero, low byte of 0xfaf07784 a
+# result code) after writing 0xfaf07680. Scripted answers, as the X-T5's.
+
+[[device]]
+base = 0xfaf07000
+size = 0x1000
+kind = "bringup-stub"
+# Bring-up value only. After polling +0x780, the 5.33 stage (ff800c38) reads a result byte at
+# 0xfaf07784: 0x13 or 0xff continues (ff800cf8..ff800d00); 0x01 or 0x05 reruns the memory training
+# with w4 = 1 and continues with that result (ff800d04..ff800d34); anything else takes the -0xff
+# path (ff800d9c). The real controller's byte is NOT measured. 0x13 takes the direct path; with it
+# the emulator runs the 5.33 stage into the application. Unscripted, the stub reads 0 here.
+[device.options]
+registers = [{ offset = 0x780, mode = "constant", value = 1 }, { offset = 0x784, mode = "constant", value = 0x13 }]
+
+[[device]]
+base = 0xfaf17000
+size = 0x1000
+kind = "bringup-stub"
+[device.options]
+registers = [{ offset = 0x780, mode = "constant", value = 1 }]
+
+[[device]]
+base = 0xfaf27000
+size = 0x1000
+kind = "bringup-stub"
+[device.options]
+registers = [{ offset = 0x780, mode = "constant", value = 1 }]
+
+[[device]]
+base = 0xfaf37000
+size = 0x1000
+kind = "bringup-stub"
+[device.options]
+registers = [{ offset = 0x780, mode = "constant", value = 1 }]
+
+# The stage's store-only memory-controller words (0xfae60000..0xfae84000 training tables,
+# 0xfaf09000/0xfaf19000/0xfaf29000/0xfaf39000 channel tables, +0xa0 of each 0xfae00000 + 0x200 * n
+# configuration bank) land in processor blocks the catalog builds for every XP5 boot
+# (ddr-training-tables, dram-channel-n-table, configuration-band), as for the X-T5 since d61bdd5f8.
+# Declaring them here again makes the device graph refuse the overlap.
+
+# GPIO pad model of a start that runs the stock setup: the setup programs each port's +4 word
+# (output enables) and +8 word, which the default "legacy" model misreads. "data-latch" (+4 output
+# enable, +0 output data) is the X-T5, X100VI and X-H2S model. Set for ROM and SD card starts only.
+[[window_options]]
+base = 0xff907000
+set = { pad_model = "data-latch" }

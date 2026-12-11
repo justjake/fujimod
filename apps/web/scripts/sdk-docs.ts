@@ -2,6 +2,14 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync } from 
 import { dirname, resolve } from 'node:path';
 import type { Plugin } from 'vite';
 import type { FocalSdkDocs } from '../src/docs/sdk-data.ts';
+import { focalGroups } from '../src/docs/focal-groups.ts';
+import { componentHref, focalRoot, fluidKitRoot, isFluidKit } from '../src/docs/sdk-routes.ts';
+import {
+  fluidKitPages,
+  fluidKitPagePath,
+  fluidKitPlayground,
+} from '../src/docs/fluid-kit-pages.ts';
+import type { SdkLibrary } from '../src/docs/sdk-directory.ts';
 import { staticFiles } from './local-review-files.ts';
 
 export const sdkDocsPath = 'docs/sdk/focal';
@@ -16,11 +24,24 @@ const previewAssets = [
   'focal-runtime.js',
   'web_glyphs.js',
 ];
+const backdropAssets = new Set([
+  'preview-initial.webp',
+  'preview-aurora.webp',
+  'preview-aurora-dark.webp',
+]);
 
 export function parseSdkDocs(json: string): FocalSdkDocs {
   const docs = JSON.parse(json) as FocalSdkDocs | null;
   if (docs?.schema !== 1 || !Array.isArray(docs.components))
     throw Error('FocalUI SDK docs have an unknown schema.');
+  if (
+    docs.sharedAssets !== undefined &&
+    (!Array.isArray(docs.sharedAssets) ||
+      docs.sharedAssets.length !== 2 ||
+      !docs.sharedAssets.includes('inter-latin-standard-normal.woff2') ||
+      !docs.sharedAssets.includes('inter-LICENSE.txt'))
+  )
+    throw Error('Invalid shared SDK font assets.');
   const components = new Set<string>();
   for (const component of docs.components) {
     if (
@@ -38,7 +59,15 @@ export function parseSdkDocs(json: string): FocalSdkDocs {
         typeof preview?.slug !== 'string' ||
         !slug.test(preview.slug) ||
         previews.has(preview.slug) ||
-        preview.page !== `/${sdkDocsPath}/${component.slug}/${preview.slug}/preview.html`
+        preview.page !== `/${sdkDocsPath}/${component.slug}/${preview.slug}/preview.html` ||
+        (preview.assets !== undefined &&
+          (!Array.isArray(preview.assets) ||
+            preview.assets.length !== 3 ||
+            preview.assets.some(
+              (asset: unknown) => typeof asset !== 'string' || !backdropAssets.has(asset),
+            ) ||
+            new Set(preview.assets).size !== preview.assets.length)) ||
+        (preview.photo !== undefined && typeof preview.photo !== 'boolean')
       )
         throw Error(`Invalid FocalUI SDK preview: ${component.slug}`);
       previews.add(preview.slug);
@@ -50,10 +79,12 @@ export function parseSdkDocs(json: string): FocalSdkDocs {
 export function sdkDocsFiles(docs: FocalSdkDocs): string[] {
   return [
     sdkDocsManifest,
+    ...(docs.sharedAssets ?? []),
     ...docs.components.flatMap((component) =>
-      component.previews.flatMap((preview) =>
-        previewAssets.map((name) => `${component.slug}/${preview.slug}/${name}`),
-      ),
+      component.previews.flatMap((preview) => {
+        const names = [...previewAssets, ...(preview.assets ?? [])];
+        return names.map((name) => `${component.slug}/${preview.slug}/${name}`);
+      }),
     ),
   ];
 }
@@ -77,11 +108,55 @@ export function siteSdkDocs(configured: string | undefined): Plugin {
         directory = realpathSync(source);
         files = new Set(sdkDocsFiles(docs));
       }
-      return { define: { __FUJIMOD_FOCAL_COMPONENTS__: JSON.stringify(docs?.components ?? []) } };
+      const components = docs?.components ?? [];
+      const link = (entry: (typeof components)[number]) => ({
+        title: entry.title,
+        href: componentHref(entry),
+      });
+      const api = components.filter(isFluidKit).map(link);
+      const directoryEntries: SdkLibrary[] = [
+        {
+          library: { id: 'sdk-focal', title: 'FocalUI', href: focalRoot },
+          description:
+            'Declarative multi-touch UI framework inspired by SwiftUI and rendered on the GPU.',
+          chapters: focalGroups(components.filter((entry) => !isFluidKit(entry))).map((group) => ({
+            title: group.title,
+            pages: group.components.map(link),
+          })),
+        },
+        {
+          library: { id: 'sdk-fluid-kit', title: 'Fluid Kit', href: fluidKitRoot },
+          description: 'Glass, gesture, and motion components built on FocalUI.',
+          chapters: [
+            { title: 'Examples', pages: [{ title: 'Playground', href: fluidKitPlayground }] },
+            {
+              title: 'Guides',
+              pages: fluidKitPages.map((page) => ({
+                title: page.title,
+                href: fluidKitPagePath(page.slug),
+              })),
+            },
+            ...(api.length ? [{ title: 'C API', pages: api }] : []),
+          ],
+        },
+      ];
+      return {
+        define: {
+          __FUJIMOD_FOCAL_COMPONENTS__: JSON.stringify(components),
+          __FUJIMOD_SDK_DIRECTORY__: JSON.stringify(directoryEntries),
+        },
+      };
     },
     configureServer(server) {
       if (!directory) return;
       const source = directory;
+      // The manifest supplies both the compiled component catalog and the asset routes.
+      const manifest = resolve(source, sdkDocsManifest);
+      server.watcher.add(manifest);
+      server.watcher.on('all', (event, path) => {
+        if ((event === 'change' || event === 'add') && resolve(path) === manifest)
+          void server.restart();
+      });
       const allowed = new Set([...files].map((name) => resolve(source, name)));
       server.middlewares.use(staticFiles(source, `/${sdkDocsPath}/`, (path) => allowed.has(path)));
     },

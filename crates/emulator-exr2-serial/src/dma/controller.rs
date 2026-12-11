@@ -131,6 +131,24 @@ impl Controller {
 }
 
 impl Device for Controller {
+    fn lens_aperture_ring(
+        &self,
+    ) -> Option<&(dyn fujimod_emulator_devices::capability::LensApertureRing + 'static)> {
+        self.modes
+            .iter()
+            .find_map(|mode| mode.device.lens_aperture_ring())
+    }
+
+    fn lens_aperture_ring_mut(
+        &mut self,
+    ) -> Option<&mut (dyn fujimod_emulator_devices::capability::LensApertureRing + 'static)> {
+        let index = self
+            .modes
+            .iter()
+            .position(|mode| mode.device.lens_aperture_ring().is_some())?;
+        self.modes[index].device.lens_aperture_ring_mut()
+    }
+
     fn fast_reads(
         &self,
         window_base: u64,

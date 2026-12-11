@@ -495,7 +495,7 @@ fn a32_code_rewritten_in_place_runs_the_new_code(base: u64) {
 }
 
 #[test]
-fn graph_mpidr_policy_preserves_interactive_exits_after_exact_runs() {
+fn graph_mpidr_policy_uses_native_reads_in_exact_and_interactive_runs() {
     let raw = crate::test_support::library()
         .open(Model::CortexA7, 1 << 20)
         .unwrap();
@@ -514,12 +514,8 @@ fn graph_mpidr_policy_preserves_interactive_exits_after_exact_runs() {
 
     cpu.select_armv7a_affinity_policy(ExecutionPolicy::Interactive)
         .unwrap();
-    assert!(matches!(run(&cpu, 0x1000, 1), Exit::BeforeInstruction(word) if word == mpidr));
-    assert_eq!(cpu.instruction_progress(), Some(0));
-
-    cpu.select_armv7a_affinity_policy(ExecutionPolicy::Exact)
-        .unwrap();
     assert!(matches!(run(&cpu, 0x1000, 1), Exit::Stopped));
+    assert_eq!(value(&cpu, arm::CORE[0]), 0x8000_0001);
     assert_eq!(cpu.instruction_progress(), Some(1));
 }
 
@@ -599,4 +595,46 @@ fn a32_thumb_code_runs_one_counted_instruction_per_block() {
         }
         assert_eq!(value(&cpu, arm::CORE[3]), if budget == 6 { 5 } else { 0 });
     }
+}
+#[test]
+fn guest_profile_is_forwarded_to_the_block_counter() {
+    let cpu = cpu();
+    // Four ADDs and a backward branch to the start: one block entered each iteration.
+    code(
+        &cpu,
+        &[0x91000400, 0x91000400, 0x91000400, 0x91000400, 0x17fffffc],
+    );
+    cpu.start_guest_profile().unwrap();
+    assert!(cpu.start_guest_profile().is_err());
+    run(&cpu, 0x1000, 15);
+    cpu.guest_profile_phase(GuestProfilePhase::Key).unwrap();
+    run(&cpu, 0x1000, 15);
+    let blocks = cpu.finish_guest_profile().unwrap().unwrap();
+    let entry = blocks
+        .iter()
+        .find(|block| block.address == 0x1000)
+        .expect("the loop block is profiled through the wrapper");
+    assert!(entry.idle_instructions > 0 && entry.key_instructions > 0);
+    assert!(cpu.finish_guest_profile().unwrap().is_none());
+}
+#[test]
+fn watched_entries_keep_the_registers_of_the_first_entries() {
+    let cpu = cpu();
+    // x0 += 1 four times, then a backward branch to the entry: the entry is reached each iteration.
+    code(
+        &cpu,
+        &[0x91000400, 0x91000400, 0x91000400, 0x91000400, 0x17fffffc],
+    );
+    cpu.write_register(Register::X(0), &5u64.to_le_bytes())
+        .unwrap();
+    cpu.watch_guest_entries(&[0x1000]).unwrap();
+    cpu.start_guest_profile().unwrap();
+    run(&cpu, 0x1000, 100);
+    cpu.finish_guest_profile().unwrap().unwrap();
+    let samples = cpu.take_guest_entry_samples().unwrap();
+    assert_eq!(samples.len(), 20, "100 instructions are 20 entries");
+    assert!(samples.iter().all(|sample| sample.address == 0x1000));
+    assert_eq!(samples[0].registers[0], 5);
+    assert_eq!(samples[1].registers[0], 9, "four ADDs per iteration");
+    assert!(cpu.take_guest_entry_samples().unwrap().is_empty());
 }

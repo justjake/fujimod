@@ -13,6 +13,18 @@ pub use handoff_result::HandoffRange;
 mod template {
     include!(concat!(env!("OUT_DIR"), "/xp5_sd_loader.rs"));
 }
+/// The default card build with the boot-speed options (X-H2 SD boot speed). Its options
+/// stay off in what this crate writes; `fujimod-sd-card --speed-loader` only swaps the loader.
+#[allow(dead_code)]
+mod speed_template {
+    include!(concat!(env!("OUT_DIR"), "/xp5_speed_loader.rs"));
+}
+pub mod speed;
+static SPEED_LOADER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Use the speed build in place of the default card loader for the startups that take it.
+pub fn use_speed_loader(on: bool) {
+    SPEED_LOADER.store(on, std::sync::atomic::Ordering::Relaxed);
+}
 /// The card-resident setup hooks of this build are never installed, so their offsets go unused.
 #[allow(dead_code)]
 mod flash_template {
@@ -23,6 +35,12 @@ mod flash_template {
 #[allow(dead_code)]
 mod xe5_template {
     include!(concat!(env!("OUT_DIR"), "/xp5_xe5_loader.rs"));
+}
+
+// The layout also lists entry points that only card-resident setup uses.
+#[allow(dead_code)]
+mod xm5_template {
+    include!(concat!(env!("OUT_DIR"), "/xp5_xm5_loader.rs"));
 }
 
 struct DiagnosticTables {
@@ -49,7 +67,8 @@ struct Loader {
     sd_board: usize,
     board_layout: BoardLayout,
     diagnostics: Option<DiagnosticTables>,
-    sd_secondary_release: usize,
+    /// Offset of the secondary-core release list, for a build that has one.
+    sd_secondary_release: Option<usize>,
     boot_ready: usize,
     boot_zero_gate: usize,
     externals: &'static [(usize, u32, &'static str)],
@@ -89,7 +108,7 @@ const CARD: Loader = Loader {
         host_variants: template::SETUP_SD_HOST_VARIANTS,
         handoff_ranges: template::SETUP_SD_HANDOFF_RANGES,
     }),
-    sd_secondary_release: template::SETUP_SD_SECONDARY_RELEASE,
+    sd_secondary_release: Some(template::SETUP_SD_SECONDARY_RELEASE),
     boot_ready: template::A64_BOOT_READY,
     boot_zero_gate: template::A64_BOOT_ZERO_GATE,
     externals: template::EXTERNALS,
@@ -110,10 +129,56 @@ const XE5: Loader = Loader {
     sd_board: xe5_template::SETUP_SD_BOARD,
     board_layout: xe5_template::BOARD_LAYOUT,
     diagnostics: None,
-    sd_secondary_release: xe5_template::SETUP_SD_SECONDARY_RELEASE,
+    sd_secondary_release: Some(xe5_template::SETUP_SD_SECONDARY_RELEASE),
     boot_ready: xe5_template::A64_BOOT_READY,
     boot_zero_gate: xe5_template::A64_BOOT_ZERO_GATE,
     externals: xe5_template::EXTERNALS,
+    internal_flash_binding: None,
+};
+const XM5: Loader = Loader {
+    image: xm5_template::IMAGE,
+    prelude_stack_max: xm5_template::PRELUDE_STACK_MAX,
+    setup_entry: xm5_template::XP5_SETUP_ENTRY,
+    setup_configuration: xm5_template::XP5_SETUP_CONFIGURATION,
+    setup_return_branch: xm5_template::XP5_SETUP_RETURN_BRANCH,
+    setup_stack: xm5_template::XP5_SETUP_STACK,
+    setup_stack_top: xm5_template::XP5_SETUP_STACK_TOP,
+    sd_initialize: xm5_template::SETUP_SD_INITIALIZE,
+    sd_request: xm5_template::SETUP_SD_REQUEST,
+    request_abi: xm5_template::REQUEST_ABI,
+    sd_progress: xm5_template::SETUP_SD_PROGRESS,
+    sd_board: xm5_template::SETUP_SD_BOARD,
+    board_layout: xm5_template::BOARD_LAYOUT,
+    diagnostics: None,
+    sd_secondary_release: None,
+    boot_ready: xm5_template::A64_BOOT_READY,
+    boot_zero_gate: xm5_template::A64_BOOT_ZERO_GATE,
+    externals: xm5_template::EXTERNALS,
+    internal_flash_binding: None,
+};
+const CARD_SPEED: Loader = Loader {
+    image: speed_template::IMAGE,
+    prelude_stack_max: speed_template::PRELUDE_STACK_MAX,
+    setup_entry: speed_template::XP5_SETUP_ENTRY,
+    setup_configuration: speed_template::XP5_SETUP_CONFIGURATION,
+    setup_return_branch: speed_template::XP5_SETUP_RETURN_BRANCH,
+    setup_stack: speed_template::XP5_SETUP_STACK,
+    setup_stack_top: speed_template::XP5_SETUP_STACK_TOP,
+    sd_initialize: speed_template::SETUP_SD_INITIALIZE,
+    sd_request: speed_template::SETUP_SD_REQUEST,
+    request_abi: speed_template::REQUEST_ABI,
+    sd_progress: speed_template::SETUP_SD_PROGRESS,
+    sd_board: speed_template::SETUP_SD_BOARD,
+    board_layout: speed_template::BOARD_LAYOUT,
+    diagnostics: Some(DiagnosticTables {
+        host_prelude: speed_template::SETUP_SD_HOST_PRELUDE,
+        host_variants: speed_template::SETUP_SD_HOST_VARIANTS,
+        handoff_ranges: speed_template::SETUP_SD_HANDOFF_RANGES,
+    }),
+    sd_secondary_release: Some(speed_template::SETUP_SD_SECONDARY_RELEASE),
+    boot_ready: speed_template::A64_BOOT_READY,
+    boot_zero_gate: speed_template::A64_BOOT_ZERO_GATE,
+    externals: speed_template::EXTERNALS,
     internal_flash_binding: None,
 };
 const INTERNAL_FLASH: Loader = Loader {
@@ -135,7 +200,7 @@ const INTERNAL_FLASH: Loader = Loader {
         host_variants: flash_template::SETUP_SD_HOST_VARIANTS,
         handoff_ranges: flash_template::SETUP_SD_HANDOFF_RANGES,
     }),
-    sd_secondary_release: flash_template::SETUP_SD_SECONDARY_RELEASE,
+    sd_secondary_release: Some(flash_template::SETUP_SD_SECONDARY_RELEASE),
     boot_ready: flash_template::A64_BOOT_READY,
     boot_zero_gate: flash_template::A64_BOOT_ZERO_GATE,
     externals: flash_template::EXTERNALS,
@@ -249,6 +314,12 @@ pub struct StockSelector {
     /// Extents of the RAM image after the reset stage that the card carries as zeros: data the
     /// running firmware loads from the installed flash itself.
     pub cleared: Vec<Cleared>,
+    /// Where the card's RAM image ends: a 4 KiB multiple past the reset stage and every edit.
+    /// The stock selector keeps only the sections below it from the card and the running
+    /// firmware loads the ones above from the installed flash, so the loader need not read them
+    /// (GFX100RF 1.14: section 7 from 0x2be3000).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card_end: Option<usize>,
 }
 /// The stock stack's extent, for a body whose boot header copies past it.
 ///
@@ -292,6 +363,7 @@ pub enum CardLoader {
     #[default]
     Standard,
     Xe5,
+    Xm5,
 }
 
 impl CardLoader {
@@ -361,19 +433,29 @@ pub struct Setup {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum BoardLayout {
     HostOnly,
+    With32Operations,
     WithOperations,
 }
 
 const BOARD_HEADER_BYTES: usize = 16;
 const BOARD_OPERATIONS: usize = 48;
 const BOARD_OPERATION_BYTES: usize = 24;
-const BOARD_FULL_BYTES: usize = BOARD_HEADER_BYTES + BOARD_OPERATIONS * BOARD_OPERATION_BYTES;
 
 impl BoardLayout {
     const fn bytes(self) -> usize {
         match self {
             Self::HostOnly => BOARD_HEADER_BYTES,
-            Self::WithOperations => BOARD_FULL_BYTES,
+            Self::With32Operations | Self::WithOperations => {
+                BOARD_HEADER_BYTES + self.operations() * BOARD_OPERATION_BYTES
+            }
+        }
+    }
+
+    const fn operations(self) -> usize {
+        match self {
+            Self::HostOnly => 0,
+            Self::With32Operations => 32,
+            Self::WithOperations => BOARD_OPERATIONS,
         }
     }
 
@@ -382,9 +464,9 @@ impl BoardLayout {
             board.timeout_setting <= 14 && mmio(board.host),
             "Invalid XP5 SD binding",
         )?;
-        if self == Self::WithOperations {
+        if self != Self::HostOnly {
             require(
-                board.operations.len() <= BOARD_OPERATIONS,
+                board.operations.len() <= self.operations(),
                 "Invalid XP5 SD binding",
             )?;
             for op in &board.operations {
@@ -399,7 +481,7 @@ impl BoardLayout {
         put(program, at + 8, u32::from(board.timeout_setting))?;
         match self {
             Self::HostOnly => put(program, at + 12, 0),
-            Self::WithOperations => {
+            Self::With32Operations | Self::WithOperations => {
                 put(program, at + 12, board.operations.len() as u32)?;
                 for (n, op) in board.operations.iter().enumerate() {
                     let slot = at + BOARD_HEADER_BYTES + n * BOARD_OPERATION_BYTES;
@@ -416,9 +498,7 @@ impl BoardLayout {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum RequestAbi {
-    /// No bundled loader uses it since the X-E5 moved to ABI 3; the packager
-    /// still binds it for a loader built with the sequential reader.
-    #[allow(dead_code)]
+    /// The X-M5 loader reads sequentially.
     Sequential = 1,
     ZeroRuns = 3,
 }
@@ -785,6 +865,63 @@ pub(crate) fn package_internal_flash(
     )
 }
 
+/// The full-image startup of a recipe that also carries a card-resident setup (X100VI 1.31), on
+/// the default card loader: the installed flash stays attached and live, the prelude sets up and
+/// scans it as stage one does, and the card supplies the RAM image only. The card-resident setup
+/// tables, namespace and unit cache are not used, so no unit storage image is involved. The image
+/// keeps the preloaded selector; the recipe's `internal_flash_ram_edits` (the reset-stage words a
+/// preloaded start needs on this body, each checked against the image) are applied before the
+/// length and CRC are taken. Like the other preloaded startups on the default loader, it holds and
+/// gates no core while it reads: once the CRC has matched it wakes the parked cores 1 to 3 with
+/// Group 0 SGI 0, the cores whose interrupt frames the card-resident setup names. `stop` is the
+/// card startup's diagnostic stop.
+pub(crate) fn package_flash_attached(
+    inverted: &[u8],
+    setup: &Setup,
+    ram: Vec<u8>,
+    success_hold_units: u64,
+    stop: StartupStop,
+) -> Result<Vec<File>> {
+    let mut setup = setup.clone();
+    let frames = setup
+        .card_boot
+        .take()
+        .map(|card| card.secondary_sgi)
+        .ok_or_else(|| {
+            image::Error::Invalid(
+                "The flash-attached startup needs the parked cores' interrupt frames, which                  the recipe's card-resident setup names"
+                    .into(),
+            )
+        })?;
+    // A stock-selector startup the recipe also names (X100VI 1.31) is a different build.
+    setup.stock_selector = None;
+    require(
+        valid_secondary_sgi(&frames)
+            && setup.secondary_release.is_empty()
+            && setup.preloaded_ram_edits.is_empty()
+            && setup.card_loader == CardLoader::Standard,
+        "The flash-attached startup needs the standard loader, three redistributor frames and          no other preloaded edits or release",
+    )?;
+    // The redistributors of cores 1 to 3, in order: their Aff0 is the core number.
+    setup.secondary_release = vec![1, 2, 3];
+    setup.preloaded_ram_edits = std::mem::take(&mut setup.internal_flash_ram_edits);
+    setup.banks = Banks {
+        copies: Vec::new(),
+        edits: Vec::new(),
+    };
+    package_inner(
+        inverted,
+        &setup,
+        Some(ram),
+        success_hold_units,
+        stop,
+        true,
+        None,
+        None,
+        None,
+    )
+}
+
 /// The recipe's stock-selector startup (`Setup::stock_selector`): the card loader, with the
 /// prelude's installed-flash setup and scan as in stage one and without the card start's setup
 /// tables in SRAM, and a RAM image changed after the reset-copy comparison. The preloaded
@@ -797,15 +934,18 @@ pub(crate) fn package_stock_selector(
     ram: Vec<u8>,
     success_hold_units: u64,
     stop: StartupStop,
+    card_end: Option<usize>,
 ) -> Result<Vec<File>> {
     let mut setup = setup.clone();
-    let stock = setup.stock_selector.take().ok_or_else(|| {
+    let mut stock = setup.stock_selector.take().ok_or_else(|| {
         image::Error::Invalid("The recipe names no stock-selector startup".into())
     })?;
-    require(
-        setup.card_boot.is_none(),
-        "A stock-selector startup excludes a card-resident setup",
-    )?;
+    if card_end.is_some() {
+        stock.card_end = card_end;
+    }
+    // The card-resident setup belongs to the startups with a unit storage image (X100VI 1.31
+    // names both); this startup runs the stock setup and never installs it.
+    setup.card_boot = None;
     setup.internal_flash_ram_edits = Vec::new();
     setup.banks = Banks {
         copies: Vec::new(),
@@ -836,6 +976,70 @@ struct InternalFlash {
     secondary_sgi: [u64; 3],
     /// Word edits of the RAM image, checked against it after the reset-copy comparison.
     ram_edits: Vec<image::Edit>,
+}
+
+/// Refuse an overlay region or edit inside a cleared extent of a stock-selector startup. The
+/// startup zeroes those extents after the overlay is applied and the running firmware loads them
+/// from the installed flash, so a mod byte there would never run.
+pub(crate) fn refuse_cleared_overlay(overlay: &image::Overlay, cleared: &[Cleared]) -> Result<()> {
+    let spans = overlay
+        .regions
+        .iter()
+        .map(|region| {
+            (
+                region.address,
+                region.bytes.len(),
+                format!("{}: RAM overlay", region.name),
+            )
+        })
+        .chain(
+            overlay
+                .edits
+                .iter()
+                .map(|edit| (edit.address, 4, format!("{}: RAM overlay", edit.what))),
+        );
+    refuse_cleared(spans, cleared)
+}
+
+/// RAM patches are applied before the stock-selector startup zeroes its cleared extents, so a
+/// patch inside one would be lost.
+pub(crate) fn refuse_cleared_patches(
+    patches: &crate::ram_patch::RamPatches,
+    cleared: &[Cleared],
+) -> Result<()> {
+    let spans = patches
+        .words
+        .iter()
+        .map(|edit| (edit.address as usize, 4, "RAM word edit".to_owned()))
+        .chain(patches.payloads.iter().map(|payload| {
+            (
+                payload.address as usize,
+                payload.bytes.len(),
+                "RAM payload".to_owned(),
+            )
+        }));
+    refuse_cleared(spans, cleared)
+}
+
+fn refuse_cleared(
+    spans: impl Iterator<Item = (usize, usize, String)>,
+    cleared: &[Cleared],
+) -> Result<()> {
+    for (address, size, what) in spans {
+        let end = address.saturating_add(size);
+        if let Some(extent) = cleared.iter().find(|extent| {
+            address < end
+                && extent.size > 0
+                && address < extent.address.saturating_add(extent.size)
+                && extent.address < end
+        }) {
+            return Err(image::Error::Invalid(format!(
+                "{what} at {address:#x} lies in an extent the stock-selector startup clears: {}",
+                extent.what
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// Zero the cleared extents of a stock-selector image. Each is whole words after the reset
@@ -1133,6 +1337,11 @@ fn package_inner(
     )?;
     let prefix = setup.verify(inverted)?;
     let loader = match (setup.card_loader, internal_flash.is_some()) {
+        (CardLoader::Standard, false)
+            if SPEED_LOADER.load(std::sync::atomic::Ordering::Relaxed) =>
+        {
+            &CARD_SPEED
+        }
         (CardLoader::Standard, false) => &CARD,
         (CardLoader::Standard, true) => &INTERNAL_FLASH,
         (CardLoader::Xe5, false) => {
@@ -1141,6 +1350,18 @@ fn package_inner(
                 "The X-E5 loader does not support card-resident setup or a stock-selector startup",
             )?;
             &XE5
+        }
+        (CardLoader::Xm5, false) => {
+            require(
+                setup.card_boot.is_none() && stock_selector.is_none(),
+                "The X-M5 loader does not support card-resident setup or a stock-selector startup",
+            )?;
+            &XM5
+        }
+        (CardLoader::Xm5, true) => {
+            return Err(image::Error::Invalid(
+                "The X-M5 loader does not support the internal-flash startup binding".into(),
+            ));
         }
         (CardLoader::Xe5, true) => {
             return Err(image::Error::Invalid(
@@ -1376,6 +1597,17 @@ fn package_inner(
             edit_ram(&mut ram, &stock.ram_edits, setup.selector)?;
             // Checked above: the stock word is 1 and the plan's image carries 0.
             put64(&mut ram, setup.selector, 1)?;
+            if let Some(end) = stock.card_end {
+                require(
+                    end.is_multiple_of(0x1000)
+                        && end >= setup.reset_copy_size
+                        && end > setup.selector + 8
+                        && end <= ram.len()
+                        && stock.ram_edits.iter().all(|e| e.address + 4 <= end),
+                    "Stock-selector card end differs",
+                )?;
+                ram.truncate(end);
+            }
         }
         require(
             word(&prefix, setup.bootstrap_offset + 36)?
@@ -1411,7 +1643,6 @@ fn package_inner(
                 "The XP5 loader has no diagnostic tables",
             )?;
         }
-        let release = loader.sd_secondary_release;
         require(
             setup.secondary_release.is_empty()
                 || (setup.card_boot.is_none()
@@ -1422,15 +1653,22 @@ fn package_inner(
                         .all(|core| (1..=3).contains(core))),
             "Invalid XP5 secondary release",
         )?;
-        require(
-            extent(&program, release, 8)?.iter().all(|v| *v == 0),
-            "XP5 secondary release template changed",
-        )?;
-        let targets = setup
-            .secondary_release
-            .iter()
-            .fold(0u64, |mask, core| mask | 1 << core);
-        put64(&mut program, release, targets)?;
+        if let Some(release) = loader.sd_secondary_release {
+            require(
+                extent(&program, release, 8)?.iter().all(|v| *v == 0),
+                "XP5 secondary release template changed",
+            )?;
+            let targets = setup
+                .secondary_release
+                .iter()
+                .fold(0u64, |mask, core| mask | 1 << core);
+            put64(&mut program, release, targets)?;
+        } else {
+            require(
+                setup.secondary_release.is_empty(),
+                "The XP5 loader has no secondary release list",
+            )?;
+        }
         let request = loader.sd_request;
         loader.request_abi.bind(
             &mut program,
@@ -1521,6 +1759,65 @@ fn package_inner(
 mod tests {
     use super::*;
     use card_boot::Payload;
+    #[test]
+    fn xm5_loader_fits_and_binds_its_request() {
+        let (data, mut setup, ram) = fixture();
+        setup.card_loader = CardLoader::Xm5;
+        setup.extension_alignment = ExtensionAlignment::Page4KiB;
+        let window = extension_window(
+            setup.base,
+            setup.base + 0x2c000,
+            setup.base + 0x30d00,
+            setup.extension_alignment,
+        );
+        assert!(XM5.image.len() as u64 + 0x800 <= window.end - window.start);
+        let build = |setup: &Setup| {
+            package(
+                &data,
+                setup,
+                Some(ram.clone()),
+                0,
+                StartupStop::Continue,
+                false,
+            )
+        };
+        let files = build(&setup).unwrap();
+        let stage = &files[0].bytes;
+        let at = 0x9000 + XM5.sd_request;
+        let expected = [
+            1u64,
+            ram.len() as u64,
+            crate::xp4::crc32(&ram).into(),
+            100,
+            100000,
+        ]
+        .map(u64::to_le_bytes);
+        assert_eq!(&stage[at..at + 40], expected.as_flattened());
+        // An empty segment table (ABI 1) reads the whole image.
+        let segments = 0x9000 + xm5_template::SETUP_SD_SEGMENTS;
+        assert_eq!(stage[segments..segments + 8], 1u64.to_le_bytes());
+        assert!(stage[segments + 8..segments + 792].iter().all(|v| *v == 0));
+
+        setup.secondary_release = vec![1];
+        assert!(build(&setup).is_err());
+        setup.secondary_release.clear();
+        setup.board.operations = vec![
+            Operation {
+                address: 0,
+                mask: 0,
+                value: 0,
+                kind: 2,
+            };
+            32
+        ];
+        assert!(build(&setup).is_ok());
+        setup
+            .board
+            .operations
+            .push(setup.board.operations[0].clone());
+        assert!(build(&setup).is_err());
+    }
+
     #[test]
     fn xe5_loader_fits_and_binds_its_request() {
         let (data, mut setup, ram) = fixture();
@@ -1620,8 +1917,8 @@ mod tests {
         );
 
         // Full board layout binds operations and checks all 1,168 bytes.
-        let mut full = vec![0u8; BOARD_FULL_BYTES + 8];
-        full[BOARD_FULL_BYTES..].fill(0xcd);
+        let mut full = vec![0u8; BoardLayout::WithOperations.bytes() + 8];
+        full[BoardLayout::WithOperations.bytes()..].fill(0xcd);
         BoardLayout::WithOperations
             .bind(&mut full, 0, &board)
             .unwrap();
@@ -1631,10 +1928,10 @@ mod tests {
             0xff906000
         );
         assert_eq!(word(&full, 28).unwrap(), 1);
-        assert_eq!(&full[BOARD_FULL_BYTES..], &[0xcd; 8]);
+        assert_eq!(&full[BoardLayout::WithOperations.bytes()..], &[0xcd; 8]);
 
-        let mut dirty_full = vec![0u8; BOARD_FULL_BYTES];
-        dirty_full[BOARD_FULL_BYTES - 1] = 1;
+        let mut dirty_full = vec![0u8; BoardLayout::WithOperations.bytes()];
+        dirty_full[BoardLayout::WithOperations.bytes() - 1] = 1;
         assert!(
             BoardLayout::WithOperations
                 .bind(&mut dirty_full, 0, &board)
@@ -1664,10 +1961,12 @@ mod tests {
         );
         let expected_count = match XE5.board_layout {
             BoardLayout::HostOnly => 0,
-            BoardLayout::WithOperations => setup.board.operations.len() as u32,
+            BoardLayout::With32Operations | BoardLayout::WithOperations => {
+                setup.board.operations.len() as u32
+            }
         };
         assert_eq!(word(stage, board_at + 12).unwrap(), expected_count);
-        let release_at = 0x9000 + XE5.sd_secondary_release;
+        let release_at = 0x9000 + XE5.sd_secondary_release.unwrap();
         assert_eq!(word(stage, release_at).unwrap(), 0xe);
         assert_eq!(word(stage, release_at + 4).unwrap(), 0);
 
@@ -2086,6 +2385,168 @@ mod tests {
         assert_eq!(flag(&bare[0].bytes, template::XP5_SETUP_CONFIGURATION), 0);
     }
 
+    #[test]
+    fn the_flash_attached_startup_is_the_default_loader_with_the_recipes_edits_and_a_core_release()
+    {
+        let (data, s, ram) = fixture();
+        let mut setup = with_frames(s.clone());
+        setup.internal_flash_ram_edits = vec![image::Edit {
+            address: 0x100,
+            old: 0xffff_ffff,
+            new: 0x1400_0068,
+            what: "branch to the retained-metadata path".into(),
+        }];
+        let files =
+            package_flash_attached(&data, &setup, ram.clone(), 0, StartupStop::Continue).unwrap();
+        assert_eq!(
+            files.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(),
+            ["marble_init.bin", "ffboot.bin"]
+        );
+        // The recipe's edit is in the image and in the CRC the loader checks; nothing else is.
+        let mut expected = ram.clone();
+        put(&mut expected, 0x100, 0x1400_0068).unwrap();
+        assert_eq!(files[1].bytes, expected);
+        let marble = &files[0].bytes;
+        let request = 0xc000 + template::SETUP_SD_REQUEST;
+        assert_eq!(
+            word(marble, request + 16).unwrap(),
+            crate::xp4::crc32(&expected)
+        );
+        // The default loader: its image first, the installed flash prepared, the parked cores 1 to
+        // 3 released after the CRC, and no internal-flash binding, setup tables or unit cache.
+        assert_eq!(&marble[0xc000..0xc000 + 64], &template::IMAGE[..64]);
+        let word64 = |at: usize| u64::from_le_bytes(marble[at..at + 8].try_into().unwrap());
+        assert_eq!(word64(0xc000 + template::XP5_SETUP_CONFIGURATION + 200), 1);
+        assert_eq!(word64(0xc000 + template::SETUP_SD_SECONDARY_RELEASE), 0xe);
+        assert!(marble.len() < 0x20000);
+        // It needs the card-resident setup's frames, and nothing else that releases or edits.
+        assert!(package_flash_attached(&data, &s, ram.clone(), 0, StartupStop::Continue).is_err());
+        let mut released = setup.clone();
+        released.secondary_release = vec![1];
+        assert!(
+            package_flash_attached(&data, &released, ram.clone(), 0, StartupStop::Continue)
+                .is_err()
+        );
+        let mut preloaded = setup.clone();
+        preloaded.preloaded_ram_edits = setup.internal_flash_ram_edits.clone();
+        assert!(
+            package_flash_attached(&data, &preloaded, ram.clone(), 0, StartupStop::Continue)
+                .is_err()
+        );
+        let mut skewed = setup.clone();
+        skewed.card_boot.as_mut().unwrap().secondary_sgi[1] += 0x20000;
+        assert!(
+            package_flash_attached(&data, &skewed, ram.clone(), 0, StartupStop::Continue).is_err()
+        );
+        // An edit that does not match the image is refused and writes nothing.
+        let mut wrong = setup.clone();
+        wrong.internal_flash_ram_edits[0].old = 1;
+        assert!(
+            package_flash_attached(&data, &wrong, ram.clone(), 0, StartupStop::Continue).is_err()
+        );
+        // The diagnostic stops work on it.
+        let stopped = package_flash_attached(&data, &setup, ram, 0, StartupStop::AfterCrc).unwrap();
+        assert_ne!(stopped[0].bytes, files[0].bytes);
+        assert_eq!(stopped[1].bytes, files[1].bytes);
+    }
+
+    #[test]
+    fn the_flash_attached_startup_carries_checked_ram_patches_in_its_crc() {
+        use crate::ram_patch::{RamPatches, WordEdit};
+        // The fixture's image is the reset stage alone; a section's bytes follow it here.
+        let (data, s, mut stock) = fixture();
+        stock.extend(std::iter::repeat_n(0x5a, 0x12000));
+        let mut setup = with_frames(s);
+        setup.internal_flash_ram_edits = vec![image::Edit {
+            address: 0x100,
+            old: 0xffff_ffff,
+            new: 0x1400_0068,
+            what: "branch to the retained-metadata path".into(),
+        }];
+        // Two word edits past the reset stage, each naming the word the image holds there.
+        let old = |at: usize| word(&stock, at).unwrap();
+        let patches = RamPatches {
+            words: vec![
+                WordEdit {
+                    address: 0x1200,
+                    old: old(0x1200),
+                    new: 0x9400_0040,
+                },
+                WordEdit {
+                    address: 0x1300,
+                    old: old(0x1300),
+                    new: 0xd503_3f9f,
+                },
+            ],
+            payloads: vec![],
+        };
+        assert!(patches.words.iter().all(|edit| edit.old != edit.new));
+        let build = |patches: &RamPatches| {
+            let mut ram = stock.clone();
+            patches.apply(&mut ram)?;
+            package_flash_attached(&data, &setup, ram, 0, StartupStop::Continue)
+        };
+        let files = build(&patches).unwrap();
+        // The image is the stock image with the recipe's edit and the two patched words, and the
+        // length and CRC the loader checks are that image's.
+        let mut expected = stock.clone();
+        put(&mut expected, 0x100, 0x1400_0068).unwrap();
+        put(&mut expected, 0x1200, 0x9400_0040).unwrap();
+        put(&mut expected, 0x1300, 0xd503_3f9f).unwrap();
+        assert_eq!(files[1].bytes, expected);
+        let marble = &files[0].bytes;
+        let request = 0xc000 + template::SETUP_SD_REQUEST;
+        assert_eq!(word(marble, request + 8).unwrap() as usize, expected.len());
+        assert_eq!(
+            word(marble, request + 16).unwrap(),
+            crate::xp4::crc32(&expected)
+        );
+        // Against the unpatched startup, the loader file differs in the CRC word alone.
+        let plain =
+            package_flash_attached(&data, &setup, stock.clone(), 0, StartupStop::Continue).unwrap();
+        let differing: Vec<usize> = (0..marble.len())
+            .filter(|&at| marble[at] != plain[0].bytes[at])
+            .map(|at| at & !3)
+            .collect();
+        assert!(!differing.is_empty() && differing.iter().all(|&at| at == request + 16));
+        // Building again gives the same bytes.
+        let again = build(&patches).unwrap();
+        assert_eq!(again.len(), files.len());
+        for (a, b) in again.iter().zip(&files) {
+            assert_eq!((&a.name, &a.bytes), (&b.name, &b.bytes));
+        }
+        // An edit whose old word is not the image's is refused, and the image stays as it was.
+        for at in 0..patches.words.len() {
+            let mut wrong = patches.clone();
+            wrong.words[at].old ^= 1;
+            let mut ram = stock.clone();
+            assert!(wrong.apply(&mut ram).is_err());
+            assert_eq!(ram, stock);
+            assert!(build(&wrong).is_err());
+        }
+        // A patch inside the reset stage is refused: that copy is compared with the installed
+        // flash, and only the recipe's own edits may differ there.
+        let reset = RamPatches {
+            words: vec![WordEdit {
+                address: 0x200,
+                old: old(0x200),
+                new: 0xd503_201f,
+            }],
+            payloads: vec![],
+        };
+        assert!(build(&reset).is_err());
+        // A patch over the word a recipe edit expects makes that edit's own check refuse.
+        let clash = RamPatches {
+            words: vec![WordEdit {
+                address: 0x100,
+                old: 0xffff_ffff,
+                new: 0,
+            }],
+            payloads: vec![],
+        };
+        assert!(build(&clash).is_err());
+    }
+
     /// A recipe that names a stock-selector startup, and a RAM image with data after the reset
     /// stage (the fixture's image is the reset stage alone).
     fn stock_selector_fixture() -> (Vec<u8>, Setup, Vec<u8>) {
@@ -2093,6 +2554,7 @@ mod tests {
         ram.extend(std::iter::repeat_n(0x5a, 0x2000));
         setup.stock_selector = Some(StockSelector {
             transfer_clock_divider: None,
+            card_end: None,
             ram_edits: vec![image::Edit {
                 address: 0x100,
                 old: 0xffff_ffff,
@@ -2109,10 +2571,99 @@ mod tests {
     }
 
     #[test]
+    fn stock_selector_card_end_cuts_the_image_and_binds_the_shorter_read() {
+        let (data, setup, ram) = stock_selector_fixture();
+        let whole =
+            package_stock_selector(&data, &setup, ram.clone(), 0, StartupStop::Continue, None)
+                .unwrap();
+        let end = (ram.len() - 0x1000) & !0xfff;
+        assert!(end >= setup.reset_copy_size && end > 0x104);
+        let cut = package_stock_selector(
+            &data,
+            &setup,
+            ram.clone(),
+            0,
+            StartupStop::Continue,
+            Some(end),
+        )
+        .unwrap();
+        // The same image up to the end and nothing after it; the request's length and CRC
+        // follow the shorter file (package_inner refuses a request that differs from its file).
+        assert_eq!(cut[1].bytes.len(), end);
+        assert_eq!(cut[1].bytes[..], whole[1].bytes[..end]);
+        assert_ne!(cut[0].bytes, whole[0].bytes);
+        // Not a 4 KiB multiple, past the image, or below an edit: refused.
+        for bad in [
+            end + 4,
+            ram.len() + 0x1000,
+            0x1000.min(setup.reset_copy_size.saturating_sub(0x1000)),
+        ] {
+            assert!(
+                package_stock_selector(
+                    &data,
+                    &setup,
+                    ram.clone(),
+                    0,
+                    StartupStop::Continue,
+                    Some(bad)
+                )
+                .is_err(),
+                "{bad:#x}"
+            );
+        }
+    }
+
+    #[test]
+    fn stock_selector_startup_refuses_an_overlay_in_a_cleared_extent() {
+        let (_, setup, _) = stock_selector_fixture();
+        let cleared = &setup.stock_selector.as_ref().unwrap().cleared;
+        let region = |address| image::Overlay {
+            regions: vec![image::OverlayRegion {
+                name: "mod".into(),
+                address,
+                bytes: vec![1; 0x10],
+            }],
+            edits: vec![],
+        };
+        // The region ends where the extent starts, then starts where it ends.
+        refuse_cleared_overlay(&region(0x1ff0), cleared).unwrap();
+        refuse_cleared_overlay(&region(0x2800), cleared).unwrap();
+        let error = refuse_cleared_overlay(&region(0x1ff8), cleared).unwrap_err();
+        assert!(error.to_string().contains("mod: RAM overlay at 0x1ff8"));
+        let hook = image::Overlay {
+            regions: vec![],
+            edits: vec![image::Edit {
+                address: 0x27fc,
+                old: 0,
+                new: 1,
+                what: "hook".into(),
+            }],
+        };
+        let error = refuse_cleared_overlay(&hook, cleared).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("loaded from the installed flash")
+        );
+        let patches = |address| crate::ram_patch::RamPatches {
+            words: vec![crate::ram_patch::WordEdit {
+                address,
+                old: 0,
+                new: 1,
+            }],
+            payloads: vec![],
+        };
+        refuse_cleared_patches(&patches(0x1ffc), cleared).unwrap();
+        let error = refuse_cleared_patches(&patches(0x2000), cleared).unwrap_err();
+        assert!(error.to_string().contains("RAM word edit at 0x2000"));
+    }
+
+    #[test]
     fn stock_selector_startup_keeps_the_updates_selector_and_the_installed_flash() {
         let (data, setup, ram) = stock_selector_fixture();
         let files =
-            package_stock_selector(&data, &setup, ram.clone(), 0, StartupStop::Continue).unwrap();
+            package_stock_selector(&data, &setup, ram.clone(), 0, StartupStop::Continue, None)
+                .unwrap();
         assert_eq!(
             files.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(),
             ["marble_init.bin", "ffboot.bin"]
@@ -2193,14 +2744,16 @@ mod tests {
     fn stock_selector_startup_binds_the_recipes_transfer_clock_divider() {
         let (data, mut setup, ram) = stock_selector_fixture();
         let own =
-            package_stock_selector(&data, &setup, ram.clone(), 0, StartupStop::Continue).unwrap();
+            package_stock_selector(&data, &setup, ram.clone(), 0, StartupStop::Continue, None)
+                .unwrap();
         setup
             .stock_selector
             .as_mut()
             .unwrap()
             .transfer_clock_divider = Some(4);
         let bound =
-            package_stock_selector(&data, &setup, ram.clone(), 0, StartupStop::Continue).unwrap();
+            package_stock_selector(&data, &setup, ram.clone(), 0, StartupStop::Continue, None)
+                .unwrap();
         assert_eq!(own[1].bytes, bound[1].bytes);
         let (own, bound) = (&own[0].bytes, &bound[0].bytes);
         let differing: Vec<usize> = (0..own.len())
@@ -2214,6 +2767,16 @@ mod tests {
         // mov w1, #0x101 becomes mov w1, #0x401.
         assert_eq!(word(own, differing[0]).unwrap(), 0x52802021);
         assert_eq!(word(bound, differing[0]).unwrap(), 0x52808021);
+        // Divider 1 named outright is the loader's own divider: the same files.
+        setup
+            .stock_selector
+            .as_mut()
+            .unwrap()
+            .transfer_clock_divider = Some(1);
+        let named =
+            package_stock_selector(&data, &setup, ram.clone(), 0, StartupStop::Continue, None)
+                .unwrap();
+        assert_eq!(named[0].bytes, *own);
         for divider in [0, 3, 0xff] {
             setup
                 .stock_selector
@@ -2221,7 +2784,7 @@ mod tests {
                 .unwrap()
                 .transfer_clock_divider = Some(divider);
             assert!(
-                package_stock_selector(&data, &setup, ram.clone(), 0, StartupStop::Continue)
+                package_stock_selector(&data, &setup, ram.clone(), 0, StartupStop::Continue, None)
                     .is_err(),
                 "{divider}"
             );
@@ -2239,7 +2802,7 @@ mod tests {
         let with = |change: &dyn Fn(&mut StockSelector)| {
             let mut setup = setup.clone();
             change(setup.stock_selector.as_mut().unwrap());
-            package_stock_selector(&data, &setup, ram.clone(), 0, StartupStop::Continue)
+            package_stock_selector(&data, &setup, ram.clone(), 0, StartupStop::Continue, None)
         };
         assert!(with(&|_| {}).is_ok());
         // An edit whose old word differs, or one of the selector.
@@ -2259,21 +2822,28 @@ mod tests {
             .is_err()
         );
         assert!(with(&|s| s.ram_edits[0].address = 0x2400).is_err());
-        // A recipe without the startup, or with a card-resident setup as well.
+        // A recipe without the startup is refused; a card-resident setup beside it (X100VI 1.31)
+        // is not installed, so the startup is the same.
         let mut plain = setup.clone();
         plain.stock_selector = None;
         assert!(
-            package_stock_selector(&data, &plain, ram.clone(), 0, StartupStop::Continue).is_err()
+            package_stock_selector(&data, &plain, ram.clone(), 0, StartupStop::Continue, None)
+                .is_err()
         );
-        assert!(
-            package_stock_selector(
-                &data,
-                &with_frames(setup.clone()),
-                ram.clone(),
-                0,
-                StartupStop::Continue
-            )
-            .is_err()
+        let bytes = |files: Vec<File>| files.into_iter().map(|f| f.bytes).collect::<Vec<_>>();
+        assert_eq!(
+            bytes(
+                package_stock_selector(
+                    &data,
+                    &with_frames(setup.clone()),
+                    ram.clone(),
+                    0,
+                    StartupStop::Continue,
+                    None
+                )
+                .unwrap()
+            ),
+            bytes(with(&|_| {}).unwrap())
         );
         // Nothing of it reaches the other startups of the same recipe.
         let card = package(
@@ -2427,6 +2997,24 @@ mod tests {
         let mut stage_one = recipe.clone();
         stage_one.generation = crate::Generation::Xp4;
         assert!(stage_one.build_boot_files(&update, options).is_err());
+        // The same recipe's startup on the default loader: without a unit storage image it is
+        // refused until the installed flash is declared in use; then the card holds the image only.
+        assert!(
+            recipe
+                .build_startup_with_options(&update, StartupOptions::default())
+                .is_err()
+        );
+        let attached = StartupOptions {
+            prepare_installed_flash: true,
+            ..StartupOptions::default()
+        };
+        let boot = recipe.build_boot_files(&update, attached).unwrap();
+        assert_eq!(names(&boot), ["marble_init.bin", "ffboot.bin"]);
+        assert!(
+            recipe
+                .build_startup_with_storage(&update, &[0; 8], attached)
+                .is_err()
+        );
     }
 
     /// Every word of the internal-flash loader the packager may touch: the words of every build
@@ -2446,10 +3034,10 @@ mod tests {
         let mut ranges = vec![
             loader.setup_configuration..loader.setup_configuration + 216,
             loader.sd_board..loader.sd_board + loader.board_layout.bytes(),
-            loader.sd_secondary_release..loader.sd_secondary_release + 8,
             loader.sd_request..loader.sd_request + loader.request_abi.bytes(),
             loader.setup_return_branch..loader.setup_return_branch + 4,
         ];
+        ranges.extend(loader.sd_secondary_release.map(|at| at..at + 8));
         if let Some(tables) = &loader.diagnostics {
             ranges.extend([
                 tables.host_prelude..tables.host_prelude + 8 + 16 * 24,
@@ -3147,7 +3735,8 @@ mod tests {
         setup.secondary_release = vec![1, 2, 3];
         let release = |raw: &[u8], at: usize| word(raw, 0xc000 + at).unwrap();
         let stock =
-            package_stock_selector(&data, &setup, ram.clone(), 0, StartupStop::Continue).unwrap();
+            package_stock_selector(&data, &setup, ram.clone(), 0, StartupStop::Continue, None)
+                .unwrap();
         assert_eq!(
             release(&stock[0].bytes, template::SETUP_SD_SECONDARY_RELEASE),
             0
@@ -3170,7 +3759,8 @@ mod tests {
     fn the_stock_selector_startup_takes_the_diagnostic_stop() {
         let (data, setup, ram) = stock_selector_fixture();
         let stopped =
-            package_stock_selector(&data, &setup, ram.clone(), 0, StartupStop::AfterCrc).unwrap();
+            package_stock_selector(&data, &setup, ram.clone(), 0, StartupStop::AfterCrc, None)
+                .unwrap();
         let raw = &stopped[0].bytes;
         let stop = 0xc000 + template::XP5_SETUP_CONFIGURATION + 208;
         assert_eq!(word(raw, stop).unwrap(), 1);
@@ -3178,7 +3768,8 @@ mod tests {
             word(raw, 0xc000 + template::SETUP_SD_REQUEST + 40).unwrap(),
             2
         );
-        let plain = package_stock_selector(&data, &setup, ram, 0, StartupStop::Continue).unwrap();
+        let plain =
+            package_stock_selector(&data, &setup, ram, 0, StartupStop::Continue, None).unwrap();
         assert_eq!(word(&plain[0].bytes, stop).unwrap(), 0);
     }
     #[test]

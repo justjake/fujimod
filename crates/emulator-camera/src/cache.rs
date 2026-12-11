@@ -315,6 +315,13 @@ fn identity(request: &Request, plan: &Plan) -> Result<String, OpenError> {
         part(name.as_bytes());
         part(value.as_bytes());
     }
+    if let Some(access_point) = &request.access_point {
+        part(b"access-point");
+        let bytes = serde_json::to_vec(access_point).map_err(|failure| {
+            OpenError::at(Stage::BootRom, format!("virtual access point: {failure}"))
+        })?;
+        part(&bytes);
+    }
     part(request.policy.name().as_bytes());
     part(execution_name(resolved).as_bytes());
     match &request.face_result_profile {
@@ -326,6 +333,21 @@ fn identity(request: &Request, plan: &Plan) -> Result<String, OpenError> {
             part(&bytes);
         }
         None => part(b"passive-face-bank"),
+    }
+    if let Some(profile) = &request.audio_input_profile {
+        part(b"audio-input-profile");
+        let bytes = serde_json::to_vec(profile).map_err(|failure| {
+            OpenError::at(Stage::BootRom, format!("audio input profile: {failure}"))
+        })?;
+        part(&bytes);
+    }
+    if let Some(ticks) = request.raw_readback_ticks {
+        part(b"raw-readback-ticks");
+        part(&ticks.to_le_bytes());
+    }
+    if let Some(ticks) = request.image_work_data_ticks {
+        part(b"image-work-data-ticks");
+        part(&ticks.to_le_bytes());
     }
     match &request.start {
         Start::Rom => part(b"stock"),
@@ -355,6 +377,13 @@ fn identity(request: &Request, plan: &Plan) -> Result<String, OpenError> {
     if let Some(seconds) = request.clock_seconds_2000 {
         part(b"clock");
         part(&seconds.to_le_bytes());
+    }
+    if let Some(lens) = &request.lens {
+        let lens = fujimod_emulator_parts_lens::x_mount::Spec::load(lens)
+            .and_then(|lens| serde_json::to_vec(&lens).map_err(|error| error.to_string()))
+            .map_err(|failure| OpenError::at(Stage::BootRom, format!("lens: {failure}")))?;
+        part(b"lens");
+        part(&Sha256::digest(lens));
     }
     if let Some(scene) = &request.scene {
         part(b"scene");
@@ -463,6 +492,19 @@ fn identity(request: &Request, plan: &Plan) -> Result<String, OpenError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_checked_run_never_selects_dynarmic_for_the_exact_policy() {
+        let library = Library::without_directory().unwrap();
+        let mut request = Request::new("x70", crate::FirmwareChoice::Named("x70-110".into()));
+        let backend = |request: &Request| {
+            fujimod_emulator_boot::cpu_backend(&crate::plan(&library, request).unwrap().resolved)
+        };
+        // Exact runs prefer Dynarmic where the host has it; the check needs
+        // the Unicorn data-cache model.
+        request.data_cache_checked = vec![(0x39_0000, 0x60_0000)];
+        assert_eq!(backend(&request), RunCpuBackend::Unicorn);
+    }
 
     #[test]
     fn boot_cache_slots_distinguish_cpu_backends() {

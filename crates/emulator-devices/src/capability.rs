@@ -91,6 +91,18 @@ impl Capability for dyn RotaryInput {
 pub trait SerialStatus {
     fn status_value(&self, route: usize, register: u8) -> Result<u16, String>;
     fn status_input(&mut self, route: usize, register: u8, value: u16) -> Result<(), String>;
+    /// Drive only the `mask` bits of a status register, so the endpoint knows
+    /// which bits the outside world owns.
+    fn status_input_bits(
+        &mut self,
+        route: usize,
+        register: u8,
+        mask: u16,
+        value: u16,
+    ) -> Result<(), String> {
+        let old = self.status_value(route, register)?;
+        self.status_input(route, register, (old & !mask) | value)
+    }
 }
 impl Capability for dyn SerialStatus {
     fn of(device: &dyn Device) -> Option<&Self> {
@@ -98,6 +110,24 @@ impl Capability for dyn SerialStatus {
     }
     fn of_mut(device: &mut dyn Device) -> Option<&mut Self> {
         device.serial_status_mut()
+    }
+}
+
+/// A mounted lens's physical aperture ring. A read returns the ring's stop:
+/// `0` is A and each third stop above the widest aperture adds one. A write
+/// takes the F-number in tenths (`0` is A) and the lens turns it into its
+/// stop, refusing one it does not have.
+pub trait LensApertureRing {
+    fn aperture_ring(&self) -> Result<u16, String>;
+    /// Move the ring without moving the iris motor.
+    fn set_aperture_ring(&mut self, f_tenths: u16) -> Result<(), String>;
+}
+impl Capability for dyn LensApertureRing {
+    fn of(device: &dyn Device) -> Option<&Self> {
+        device.lens_aperture_ring()
+    }
+    fn of_mut(device: &mut dyn Device) -> Option<&mut Self> {
+        device.lens_aperture_ring_mut()
     }
 }
 

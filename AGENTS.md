@@ -55,5 +55,10 @@ one machine, and rebase onto the pull request's base often with
 commit with `mise run commit -- -m "Describe the change" PATHS...`
 (`scripts/git/commit.py`) rather than staging by hand.
 
+A pull request that changes anything visible includes screenshots of the
+changed screens in its description. Publish them with
+`mise run pr-screenshots -- --pr NUMBER IMAGE...` and paste the Markdown it
+prints; update them when the visible change does.
+
 GitHub Actions workflows run only on `workflow_dispatch`, started by a person.
 Do not add `push`, `pull_request`, `schedule` or other automatic triggers.

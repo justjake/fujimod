@@ -18,6 +18,8 @@ use std::collections::BTreeMap;
 const CHANNELS: usize = 8;
 const TX: u32 = 0x03200168;
 const RX: u32 = 0x02100160;
+/// Byte transmit to a UART data register (the loader's power-controller upload).
+const UART_TX: u32 = 0x00222428;
 
 /// Electrical sense of a channel's completion output.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -56,7 +58,7 @@ struct Channel {
 impl Channel {
     fn direction(&self) -> Result<Direction, String> {
         match self.registers[11] & !7 {
-            TX => Ok(Direction::Transmit),
+            TX | UART_TX => Ok(Direction::Transmit),
             RX => Ok(Direction::Receive),
             _ => Err("EXR II DMA peripheral mode is unmodeled".into()),
         }

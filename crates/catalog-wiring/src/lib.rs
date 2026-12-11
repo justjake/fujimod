@@ -11,9 +11,11 @@
 use std::collections::BTreeMap;
 
 use fujimod_catalog::reference::{ConnectionSignal, ResolvedSelection};
+use fujimod_catalog_construction::ConstructionModel;
 use fujimod_catalog_controls::{
-    AdcEncoderCalibration, AdcInterval, ControlBehavior, ControlMotion, ElectricalInput,
-    FirmwareControlIds, InputBinding, InputTarget, LocatedInput, PhysicalControl, PhysicalControls,
+    AdcCondition, AdcEncoderCalibration, AdcInterval, ControlBehavior, ControlMotion,
+    ElectricalInput, FirmwareControlIds, InputBinding, InputTarget, LocatedInput, PhysicalControl,
+    PhysicalControls,
     facts::{ConfigurationLocation, ControlInterface, DecodedTouch},
 };
 use serde::Serialize;
@@ -111,6 +113,12 @@ pub enum WireKind {
         register: u8,
         mask: u8,
         active_value: u32,
+    },
+    LensApertureRing {
+        /// Session node carrying the mounted lens.
+        node: String,
+        /// Ring position: 0 is A, then one per third stop from the widest aperture.
+        value: u16,
     },
     GpioQuadrature {
         connection_id: String,
@@ -276,7 +284,18 @@ struct Resolver<'a> {
 fn binding_name(binding: &InputBinding) -> Option<&str> {
     match binding {
         InputBinding::DebugKey { name } | InputBinding::NativeInput { name } => Some(name),
-        InputBinding::ScannerRow { .. } => None,
+        InputBinding::ScannerRow { row } => Some(row),
+        InputBinding::LensApertureRing { .. } => None,
+    }
+}
+
+/// The panel key a binding names.
+fn binding_key(binding: &InputBinding) -> String {
+    match binding {
+        InputBinding::LensApertureRing { value } => format!("lens-aperture-ring-{value}"),
+        binding => binding_name(binding)
+            .expect("firmware bindings have names")
+            .to_owned(),
     }
 }
 
@@ -408,10 +427,9 @@ fn declarations(
     // A scanner-row identity names a generated scanner row, not a firmware
     // key this resolution can locate; such positions are left out.
     positions.retain(|position| {
-        position
-            .key
-            .as_ref()
-            .is_none_or(|key| binding_name(key).is_some())
+        position.key.as_ref().is_none_or(|key| {
+            binding_name(key).is_some() || matches!(key, InputBinding::LensApertureRing { .. })
+        })
     });
     (actions, positions)
 }
@@ -437,10 +455,21 @@ impl Resolver<'_> {
         }
         let (actions, positions) = declarations(id, control.behavior.as_ref());
         let mut located: Vec<(String, &LocatedInput)> = Vec::new();
+        let mut direct: BTreeMap<String, Wire> = BTreeMap::new();
         let mut bind = |control_id: &str, binding: &Option<InputBinding>| -> Result<(), String> {
             let binding = binding
                 .as_ref()
                 .ok_or("Physical action has no located firmware binding")?;
+            if let InputBinding::LensApertureRing { value } = binding {
+                let key = binding_key(binding);
+                if direct
+                    .insert(key.clone(), self.lens_ring_wire(control, *value)?)
+                    .is_none()
+                {
+                    return Ok(());
+                }
+                return Err(format!("Lens aperture-ring position {key} is repeated"));
+            }
             let name =
                 binding_name(binding).ok_or("Physical action has no located firmware binding")?;
             if !located.iter().any(|(known, _)| known == name) {
@@ -476,13 +505,16 @@ impl Resolver<'_> {
             }
         }
         row.keys = located.into_iter().map(|(name, _)| name).collect();
+        for (key, wire) in direct {
+            row.input.insert(key.clone(), vec![wire]);
+            row.keys.push(key);
+        }
         row.actions = actions
             .into_iter()
             .map(|(action, group)| {
                 let keys = group
                     .iter()
-                    .filter_map(|(_, binding)| binding.as_ref().and_then(binding_name))
-                    .map(str::to_owned)
+                    .filter_map(|(_, binding)| binding.as_ref().map(binding_key))
                     .collect();
                 (action, keys)
             })
@@ -491,13 +523,7 @@ impl Resolver<'_> {
             .iter()
             .map(|position| LocatedPosition {
                 position: position.id.clone(),
-                keys: position
-                    .key
-                    .as_ref()
-                    .and_then(binding_name)
-                    .map(str::to_owned)
-                    .into_iter()
-                    .collect(),
+                keys: position.key.as_ref().map(binding_key).into_iter().collect(),
                 active: position.asserted,
             })
             .collect();
@@ -507,6 +533,80 @@ impl Resolver<'_> {
             }
         }
         Ok(row)
+    }
+
+    /// The direct aperture-ring signal a lens-ring position names.
+    fn lens_ring_wire(&self, control: &PhysicalControl, value: u16) -> Result<Wire, String> {
+        let mut connection = None;
+        for id in &control.connection_ids {
+            let signals = self.connection(id)?;
+            if signals
+                .iter()
+                .any(|signal| matches!(signal, ConnectionSignal::LensApertureRing))
+                && connection.replace(id).is_some()
+            {
+                return Err(format!(
+                    "Physical control {} has several lens ring connections",
+                    control.name
+                ));
+            }
+        }
+        connection.ok_or_else(|| {
+            format!(
+                "Physical control {} has no lens aperture-ring connection",
+                control.name
+            )
+        })?;
+        Ok(Wire {
+            kind: WireKind::LensApertureRing {
+                node: self.lens_node()?,
+                value,
+            },
+            scanner_record: None,
+        })
+    }
+
+    /// The one construction node carrying a mounted lens.
+    fn lens_node(&self) -> Result<String, String> {
+        let hardware = self.selection.body.hardware.as_ref();
+        let nodes = hardware
+            .and_then(|hardware| hardware.board.as_ref())
+            .and_then(|board| board.construction.as_ref())
+            .map(|construction| construction.nodes.as_slice())
+            .unwrap_or_default();
+        let mut lenses = nodes
+            .iter()
+            .filter(|node| matches!(&node.model, ConstructionModel::XMountLens { .. }))
+            .map(|node| node.name.clone());
+        match (lenses.next(), lenses.next()) {
+            (Some(node), None) => return Ok(node),
+            (Some(_), Some(_)) => return Err("Body has several X-mount lens nodes".into()),
+            (None, _) => {}
+        }
+        let hardware = hardware.ok_or("Body has no hardware for its lens")?;
+        // XP4 nodes are named by their device model, and its SPI controller
+        // for the lens mount is the one named after the mount's SoC block.
+        if let Some(mount) = &hardware.xp4_lens_mount {
+            return Ok(format!("xp4-{}", mount.controller_id));
+        }
+        // XP5 nodes are named by the base address of their block, and the
+        // lens connector wraps the mount's serial controller.
+        if let Some(mount) = &hardware.lens_mount {
+            let block = self
+                .selection
+                .soc
+                .blocks
+                .iter()
+                .find(|block| block.id == mount.controller_id)
+                .ok_or_else(|| {
+                    format!(
+                        "Body lens mount names unknown SoC block {}",
+                        mount.controller_id
+                    )
+                })?;
+            return Ok(format!("{:#x}", block.base));
+        }
+        Err("Body has no unique X-mount lens node".into())
     }
 
     /// The one located input a binding names for a control, preferring
@@ -530,8 +630,23 @@ impl Resolver<'_> {
                     .map(|key| key.event),
                 name,
             ),
-            InputBinding::ScannerRow { .. } => {
-                return Err("Physical action has no located firmware binding".into());
+            // An unnamed row is found by its identity, claimed by this control.
+            InputBinding::ScannerRow { row } => {
+                let mut rows = self.ids.inputs.iter().filter(|input| {
+                    input.id == *row
+                        && input.scanner.is_some()
+                        && matches!(&input.target, InputTarget::Control { control_id: owner } if owner == control_id)
+                });
+                return match (rows.next(), rows.next()) {
+                    (Some(input), None) => Ok(input),
+                    (None, _) => Err(format!(
+                        "Firmware scanner row {row} is not claimed by {control_id}"
+                    )),
+                    _ => Err(format!("Firmware scanner row {row} is repeated")),
+                };
+            }
+            InputBinding::LensApertureRing { .. } => {
+                return Err("A lens aperture-ring position has no firmware input".into());
             }
         };
         let event = event.ok_or_else(|| format!("Firmware has no input named {name}"))?;
@@ -978,6 +1093,74 @@ pub fn digital_key(
     }))
 }
 
+/// The GPIO contact levels a switch position's key name holds: one level
+/// per contact of one body connection, which the firmware reads together.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ContactPattern {
+    /// `(port, pin, level)` of each contact.
+    pub contacts: Vec<(u8, u8, bool)>,
+}
+
+/// The contact levels a debug key name stands for, when its firmware input
+/// is a conjunction of the GPIO contacts of one connection, such as a focus
+/// mode selector.
+pub fn contact_pattern(
+    selection: &ResolvedSelection,
+    name: &str,
+) -> Result<Option<ContactPattern>, String> {
+    let ids = selection
+        .control_ids
+        .as_ref()
+        .map(|ids| decode::<FirmwareControlIds>(ids, "firmware control IDs"))
+        .transpose()?;
+    let found = ids.iter().flat_map(|ids| &ids.inputs).find_map(|input| {
+        let named = input
+            .debug_key
+            .as_ref()
+            .is_some_and(|key| key.eq_ignore_ascii_case(name))
+            && matches!(input.target, InputTarget::Control { .. });
+        match &input.electrical {
+            Some(ElectricalInput::GpioContacts {
+                connection_id,
+                expected_levels,
+                ..
+            }) if named => Some((connection_id.clone(), expected_levels.clone())),
+            _ => None,
+        }
+    });
+    let Some((connection_id, levels)) = found else {
+        return Ok(None);
+    };
+    let connection = selection
+        .body
+        .connections
+        .iter()
+        .find(|wire| wire.id == connection_id)
+        .ok_or_else(|| format!("{name} reads undeclared connection {connection_id}"))?;
+    let pins: Vec<(u8, u8)> = connection
+        .signals
+        .iter()
+        .filter_map(|signal| match signal {
+            ConnectionSignal::Gpio { port, pin, .. } => Some((*port, *pin)),
+            _ => None,
+        })
+        .collect();
+    if pins.len() != levels.len() {
+        return Err(format!(
+            "{name} expects {} contact levels on {connection_id}, which has {} GPIO contacts",
+            levels.len(),
+            pins.len()
+        ));
+    }
+    Ok(Some(ContactPattern {
+        contacts: pins
+            .into_iter()
+            .zip(levels)
+            .map(|((port, pin), level)| (port, pin, level))
+            .collect(),
+    }))
+}
+
 /// A key read from one ADC channel as a band of samples, with the bands of
 /// every other input on that channel.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -992,10 +1175,76 @@ pub struct AnalogKey {
     pub calibration: Option<ConfigurationLocation>,
     /// Number of distinct values the body's ADC reports.
     pub analog_levels: u32,
+    /// For a key on a ladder another control shifts, such as the X-T20's
+    /// AUTO lever on ADC channel 4: the key's band under each shift, with the
+    /// band the ladder rests in under that shift. `band` is the first. Empty
+    /// on an ordinary ladder.
+    pub shifted: Vec<ShiftedBand>,
+}
+
+/// A key's band under one shift of its ladder, and the ladder's rest band then.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ShiftedBand {
+    pub band: AdcInterval,
+    pub rest: AdcInterval,
+}
+
+/// The bounds of an interval, without its conditions.
+fn bounds(interval: &AdcInterval) -> (bool, u32, u32) {
+    match interval {
+        AdcInterval::Literal { lower, upper, .. } => (false, u32::from(*lower), u32::from(*upper)),
+        AdcInterval::ConfigurationU16 { lower, upper, .. } => (true, *lower, *upper),
+    }
+}
+
+/// A shifted key's bands. The firmware reads such a key as one band per
+/// shift, each counted only while no other key of the ladder is pressed, and
+/// holds it while the sample stays out of the exclusions of one
+/// self-active interval: the ladder's rest bands, in shift order, and the
+/// key's own bands. Rests pair with bands in that order.
+fn shifted_bands(intervals: &[AdcInterval]) -> Option<Vec<ShiftedBand>> {
+    let bands: Vec<&AdcInterval> = intervals
+        .iter()
+        .filter(|interval| {
+            matches!(
+                interval.condition(),
+                Some(AdcCondition::RowsInactive { .. })
+            ) && interval.exclusions().is_empty()
+        })
+        .collect();
+    let holds: Vec<&AdcInterval> = intervals
+        .iter()
+        .filter(|interval| matches!(interval.condition(), Some(AdcCondition::SelfActive)))
+        .collect();
+    let [hold] = holds.as_slice() else {
+        return None;
+    };
+    if bands.is_empty() || bands.len() + 1 != intervals.len() {
+        return None;
+    }
+    let own: Vec<_> = bands.iter().map(|band| bounds(band)).collect();
+    let rests: Vec<&AdcInterval> = hold
+        .exclusions()
+        .iter()
+        .filter(|excluded| !own.contains(&bounds(excluded)))
+        .collect();
+    if rests.len() != bands.len() {
+        return None;
+    }
+    Some(
+        bands
+            .into_iter()
+            .zip(rests)
+            .map(|(band, rest)| ShiftedBand {
+                band: band.clone(),
+                rest: rest.clone(),
+            })
+            .collect(),
+    )
 }
 
 /// The ADC band a key name reads, when the key is one unconditional band on
-/// one channel.
+/// one channel, or one band per shift of a shifted ladder.
 pub fn analog_key(selection: &ResolvedSelection, name: &str) -> Result<Option<AnalogKey>, String> {
     let located = locate(selection)?;
     let kinds = |control: &LocatedControl| {
@@ -1023,12 +1272,15 @@ pub fn analog_key(selection: &ResolvedSelection, name: &str) -> Result<Option<An
     else {
         return Ok(None);
     };
-    let [band] = intervals.as_slice() else {
-        return Ok(None);
+    let (band, shifted) = match intervals.as_slice() {
+        [band] if band.condition().is_none() && band.exclusions().is_empty() => {
+            (band.clone(), Vec::new())
+        }
+        _ => match shifted_bands(intervals) {
+            Some(shifted) => (shifted[0].band.clone(), shifted),
+            None => return Ok(None),
+        },
     };
-    if band.condition().is_some() || !band.exclusions().is_empty() {
-        return Ok(None);
-    }
     let others = located
         .controls
         .iter()
@@ -1041,26 +1293,38 @@ pub fn analog_key(selection: &ResolvedSelection, name: &str) -> Result<Option<An
         .collect();
     Ok(Some(AnalogKey {
         channel: *channel,
-        band: band.clone(),
+        band,
         others,
         calibration: located.calibration,
         analog_levels: located.analog_levels,
+        shifted,
     }))
 }
 
-/// One step of a command dial whose count input is a countdown-timer channel.
+/// One step of a command dial.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct DialStep {
     /// The physical control id, which also names the dial on the board.
     pub control: String,
-    /// The countdown-timer channel the dial's quadrature phases drive.
-    pub channel: u8,
+    /// What counts the dial's quadrature phases.
+    pub counter: DialCounter,
     /// 1 for the dial's increase step, -1 for its decrease step.
     pub direction: i8,
 }
 
+/// What counts a command dial's quadrature phases.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub enum DialCounter {
+    /// A countdown-timer channel the phases drive.
+    Countdown(u8),
+    /// The firmware polls the two GPIO pads of this body connection, and the
+    /// board names the dial's encoder after it.
+    Encoder(String),
+}
+
 /// The dial step a debug key name stands for, when the key is the increase or
-/// decrease step of a stepped dial wired to one countdown-timer channel.
+/// decrease step of a stepped dial wired to one countdown-timer channel or,
+/// failing that, to one connection of exactly two GPIO pads.
 pub fn dial_step(selection: &ResolvedSelection, name: &str) -> Result<Option<DialStep>, String> {
     let Some(physical) = selection.physical_controls.as_ref() else {
         return Ok(None);
@@ -1085,7 +1349,7 @@ pub fn dial_step(selection: &ResolvedSelection, name: &str) -> Result<Option<Dia
         } else {
             continue;
         };
-        let mut channels = control
+        let wires: Vec<_> = control
             .connection_ids
             .iter()
             .filter_map(|connection| {
@@ -1095,24 +1359,49 @@ pub fn dial_step(selection: &ResolvedSelection, name: &str) -> Result<Option<Dia
                     .iter()
                     .find(|wire| &wire.id == connection)
             })
+            .collect();
+        let mut channels = wires
+            .iter()
             .flat_map(|wire| &wire.signals)
             .filter_map(|signal| match signal {
                 ConnectionSignal::CountdownTimer { channel, .. } => Some(*channel),
                 _ => None,
             });
-        return match (channels.next(), channels.next()) {
-            (Some(channel), None) => Ok(Some(DialStep {
-                control: id.clone(),
-                channel,
-                direction,
-            })),
-            (None, _) => Err(format!(
-                "{name} steps {id}, whose body connections declare no countdown-timer channel"
-            )),
-            _ => Err(format!(
-                "{name} steps {id}, which drives several countdown-timer channels"
-            )),
+        let counter = match (channels.next(), channels.next()) {
+            (Some(channel), None) => DialCounter::Countdown(channel),
+            (Some(_), Some(_)) => {
+                return Err(format!(
+                    "{name} steps {id}, which drives several countdown-timer channels"
+                ));
+            }
+            (None, _) => {
+                let mut encoders = wires.iter().filter(|wire| {
+                    wire.signals.len() == 2
+                        && wire
+                            .signals
+                            .iter()
+                            .all(|signal| matches!(signal, ConnectionSignal::Gpio { .. }))
+                });
+                match (encoders.next(), encoders.next()) {
+                    (Some(wire), None) => DialCounter::Encoder(wire.id.clone()),
+                    (None, _) => {
+                        return Err(format!(
+                            "{name} steps {id}, whose body connections declare no countdown-timer channel or two-pad encoder"
+                        ));
+                    }
+                    _ => {
+                        return Err(format!(
+                            "{name} steps {id}, which is wired to several two-pad encoders"
+                        ));
+                    }
+                }
+            }
         };
+        return Ok(Some(DialStep {
+            control: id.clone(),
+            counter,
+            direction,
+        }));
     }
     Ok(None)
 }
@@ -1120,6 +1409,61 @@ pub fn dial_step(selection: &ResolvedSelection, name: &str) -> Result<Option<Dia
 #[cfg(test)]
 mod tests {
     use fujimod_catalog::reference::ReferenceCatalog;
+
+    #[test]
+    fn every_x_mount_body_resolves_its_aperture_ring_to_the_lens_node() {
+        let catalog = ReferenceCatalog::bundled().unwrap();
+        for (firmware, node) in [
+            ("xe2-411", "lens"),
+            ("xe2s-111", "lens"),
+            ("xt3-511", "xp4-spi0"),
+            ("xt4-212", "xp4-spi0"),
+            ("xt5-431", "0xff910000"),
+            ("xh2s-730", "0xff910000"),
+            ("xm5-130", "0xff910000"),
+            ("xs20-330", "0xff910000"),
+            ("xe5-112", "0xff910000"),
+        ] {
+            let selection = catalog.resolve_firmware(firmware).unwrap();
+            let located = super::locate(&selection).unwrap();
+            let ring = located
+                .controls
+                .iter()
+                .find(|control| control.id == "aperture_ring")
+                .unwrap();
+            assert_eq!(ring.kind, "ring", "{firmware}");
+            assert_eq!(ring.unavailable, None, "{firmware}");
+            assert_eq!(ring.positions.len(), 29, "{firmware}");
+            assert_eq!(ring.positions[0].position, "A", "{firmware}");
+            assert_eq!(ring.positions[1].position, "1", "{firmware}");
+            assert_eq!(ring.positions[19].position, "8", "{firmware}");
+            assert_eq!(ring.positions[28].position, "22", "{firmware}");
+            let mut values: Vec<u16> = ring
+                .input
+                .values()
+                .flatten()
+                .map(|wire| match &wire.kind {
+                    super::WireKind::LensApertureRing {
+                        node: actual,
+                        value,
+                    } => {
+                        assert_eq!(actual, node, "{firmware}");
+                        *value
+                    }
+                    other => panic!("{firmware}: {other:?}"),
+                })
+                .collect();
+            values.sort_unstable();
+            assert_eq!(
+                values,
+                [
+                    0, 10, 11, 12, 14, 16, 18, 20, 22, 25, 28, 32, 36, 40, 45, 50, 56, 64, 71, 80,
+                    90, 100, 110, 130, 140, 160, 180, 200, 220,
+                ],
+                "{firmware}"
+            );
+        }
+    }
 
     #[test]
     fn xt3_command_dial_steps_resolve_to_their_countdown_channels() {
@@ -1131,7 +1475,7 @@ mod tests {
         let expect = |control: &str, channel, direction| {
             Some(super::DialStep {
                 control: control.into(),
-                channel,
+                counter: super::DialCounter::Countdown(channel),
                 direction,
             })
         };
@@ -1159,10 +1503,137 @@ mod tests {
         let error = super::dial_step(&selection, "CMD_RIGHT").unwrap_err();
         assert_eq!(
             error,
-            "CMD_RIGHT steps rear_command_dial, whose body connections declare no countdown-timer channel"
+            "CMD_RIGHT steps rear_command_dial, whose body connections declare no countdown-timer channel or two-pad encoder"
         );
         // The other dial still resolves.
         assert!(super::dial_step(&selection, "CMD2_R").unwrap().is_some());
+    }
+
+    #[test]
+    fn xt20_command_dial_steps_resolve_to_their_gpio_encoders() {
+        let selection = ReferenceCatalog::bundled()
+            .unwrap()
+            .resolve_firmware("xt20-211")
+            .unwrap();
+        let step = |name| super::dial_step(&selection, name).unwrap();
+        let expect = |control: &str, encoder: &str, direction| {
+            Some(super::DialStep {
+                control: control.into(),
+                counter: super::DialCounter::Encoder(encoder.into()),
+                direction,
+            })
+        };
+        // CMD keys step the rear dial and CMD2 keys the front, as on the X-T3.
+        assert_eq!(
+            step("CMD_RIGHT"),
+            expect("rear_command_dial", "controls-encoder-rear", 1)
+        );
+        assert_eq!(
+            step("CMD_LEFT"),
+            expect("rear_command_dial", "controls-encoder-rear", -1)
+        );
+        // The front dial's push contact shares an ADC connection with other keys.
+        assert_eq!(
+            step("CMD2_R"),
+            expect("front_command_dial", "controls-encoder-front", 1)
+        );
+        assert_eq!(
+            step("CMD2_L"),
+            expect("front_command_dial", "controls-encoder-front", -1)
+        );
+    }
+
+    #[test]
+    fn xt20_channel_4_keys_resolve_one_band_and_rest_per_auto_lever_position() {
+        use fujimod_catalog_controls::AdcInterval;
+        let selection = ReferenceCatalog::bundled()
+            .unwrap()
+            .resolve_firmware("xt20-211")
+            .unwrap();
+        let band = |lower, upper| AdcInterval::ConfigurationU16 {
+            lower,
+            upper,
+            when: None,
+            unless: Vec::new(),
+        };
+        // Rests: the lever's manual and AUTO bands with no key pressed.
+        for (name, manual, auto) in [
+            ("FUNCTION", (14202, 14200), (14222, 14220)),
+            ("CMD2_PUSH", (14190, 14188), (14210, 14208)),
+        ] {
+            let key = super::analog_key(&selection, name).unwrap().unwrap();
+            assert_eq!(key.channel, 4, "{name}");
+            let pairs: Vec<_> = key
+                .shifted
+                .iter()
+                .map(|shift| (super::bounds(&shift.band), super::bounds(&shift.rest)))
+                .collect();
+            assert_eq!(
+                pairs,
+                [
+                    (
+                        super::bounds(&band(manual.0, manual.1)),
+                        super::bounds(&band(14186, 14184))
+                    ),
+                    (
+                        super::bounds(&band(auto.0, auto.1)),
+                        super::bounds(&band(14206, 14204))
+                    ),
+                ],
+                "{name}"
+            );
+        }
+        for name in ["AE-LOCK", "AF-LOCK"] {
+            let key = super::analog_key(&selection, name).unwrap().unwrap();
+            assert_eq!(key.shifted.len(), 2, "{name}");
+        }
+        // Keys of an ordinary ladder have no shifts.
+        let up = super::analog_key(&selection, "UP").unwrap().unwrap();
+        assert!(up.shifted.is_empty());
+    }
+
+    #[test]
+    fn xt20_focus_mode_positions_are_contact_patterns_on_bank_10() {
+        let selection = ReferenceCatalog::bundled()
+            .unwrap()
+            .resolve_firmware("xt20-211")
+            .unwrap();
+        let pattern = |name| {
+            super::contact_pattern(&selection, name)
+                .unwrap()
+                .unwrap()
+                .contacts
+        };
+        assert_eq!(pattern("MF_AF_A"), [(10, 9, true), (10, 10, false)]);
+        assert_eq!(pattern("MF_AF_C"), [(10, 9, true), (10, 10, true)]);
+        assert_eq!(pattern("MF_AF_M"), [(10, 9, false), (10, 10, true)]);
+        assert_eq!(super::contact_pattern(&selection, "UP").unwrap(), None);
+    }
+
+    #[test]
+    fn xt20_playback_delete_view_and_shutter_keys_are_gpio_contacts() {
+        let selection = ReferenceCatalog::bundled()
+            .unwrap()
+            .resolve_firmware("xt20-211")
+            .unwrap();
+        let contact = |name| super::digital_key(&selection, name).unwrap().unwrap();
+        for (name, port, pin) in [
+            ("K_PLAY", 11, 5),
+            ("DELETE", 0, 14),
+            ("VIEW", 0, 15),
+            ("S1", 0, 0),
+            ("S2", 0, 1),
+        ] {
+            assert_eq!(
+                contact(name),
+                super::DigitalKey {
+                    port,
+                    pin,
+                    active: false
+                },
+                "{name}"
+            );
+        }
     }
 
     #[test]
@@ -1398,5 +1869,28 @@ mod tests {
         assert_eq!(menu.analog_levels, 1024);
         assert!(menu.calibration.is_some());
         assert_eq!(super::analog_key(&selection, "NOT_A_KEY").unwrap(), None);
+    }
+
+    #[test]
+    fn xt20_ladder_keys_resolve_to_configuration_bands_on_adc_channel_3() {
+        use fujimod_catalog_controls::{AdcInterval, facts::ConfigurationLocation};
+        let selection = ReferenceCatalog::bundled()
+            .unwrap()
+            .resolve_firmware("xt20-211")
+            .unwrap();
+        for name in ["UP", "DOWN", "LEFT", "RIGHT", "EXE_M", "K_Q", "DISP_B"] {
+            let key = super::analog_key(&selection, name).unwrap().unwrap();
+            assert_eq!(key.channel, 3, "{name}");
+            assert!(
+                matches!(key.band, AdcInterval::ConfigurationU16 { .. }),
+                "{name}"
+            );
+            assert_eq!(key.analog_levels, 1024, "{name}");
+            assert_eq!(
+                key.calibration,
+                Some(ConfigurationLocation::Pointer { address: 0xffb164 }),
+                "{name}"
+            );
+        }
     }
 }

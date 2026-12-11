@@ -12,7 +12,7 @@ from fujimod import scenes
 def test_default_scene_repairs_missing_and_stale_output(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = Path(scenes.__file__).resolve().parents[4]
+    root = Path(__file__).resolve().parents[3]
     script = tmp_path / "scripts/assets/default-scene.ts"
     script.parent.mkdir(parents=True)
     shutil.copyfile(root / "scripts/assets/default-scene.ts", script)

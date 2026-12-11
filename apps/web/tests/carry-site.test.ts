@@ -49,6 +49,22 @@ test('site asset manifests name only staged paths with sizes and hashes', () => 
   assert.throws(() => validateSiteAssets({ schema: 1, files: [{ ...file, sha256: 'x' }] }), /hash/);
 });
 
+test('SDK docs built before preview backdrops still carry forward', () => {
+  const docs = (assets?: unknown) =>
+    JSON.stringify({
+      schema: 1,
+      components: [
+        {
+          slug: 'group',
+          declarations: [],
+          previews: [{ slug: 'rows', page: '/docs/sdk/focal/group/rows/preview.html', assets }],
+        },
+      ],
+    });
+  assert.ok(sdkDocsFiles(parseSdkDocs(docs())).every((name) => !name.endsWith('.webp')));
+  assert.throws(() => parseSdkDocs(docs(['preview-initial.webp'])), /Invalid FocalUI SDK preview/);
+});
+
 test('carrying a deployed site verifies every asset and the runtime Camera API', async () => {
   const declarations = await readFile(
     new URL('../../../bindings/javascript/emulator/camera.generated.ts', import.meta.url),
@@ -90,7 +106,13 @@ test('carrying a deployed site verifies every asset and the runtime Camera API',
       {
         slug: 'group',
         declarations: [],
-        previews: [{ slug: 'rows', page: '/docs/sdk/focal/group/rows/preview.html' }],
+        previews: [
+          {
+            slug: 'rows',
+            page: '/docs/sdk/focal/group/rows/preview.html',
+            assets: ['preview-initial.webp', 'preview-aurora.webp', 'preview-aurora-dark.webp'],
+          },
+        ],
       },
     ],
   });
@@ -121,13 +143,13 @@ test('carrying a deployed site verifies every asset and the runtime Camera API',
       carrySite(incompleteSdk.origin, destination),
       /differ from the SDK manifest/,
     );
-    assert.deepEqual(await carrySite(deployed.origin, destination), { emulators: 1, files: 14 });
+    assert.deepEqual(await carrySite(deployed.origin, destination), { emulators: 1, files: 17 });
     for (const [path, data] of Object.entries({ ...files, ...sdkFiles }))
       assert.equal(await readFile(join(destination, path), 'utf8'), data);
     const manifest = JSON.parse(await readFile(join(destination, 'site-assets.json'), 'utf8')) as {
       files: { path: string }[];
     };
-    assert.equal(manifest.files.length, 14);
+    assert.equal(manifest.files.length, 17);
     assert.deepEqual(await carrySite(beforeSdk.origin, destination), { emulators: 1, files: 7 });
     await assert.rejects(readFile(join(destination, sdkDocsPath, 'manifest.json')), /ENOENT/);
   } finally {

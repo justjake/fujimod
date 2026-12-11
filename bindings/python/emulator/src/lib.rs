@@ -25,6 +25,45 @@ fn prepare_configuration(configuration_id: &str, overlays: Vec<String>) -> PyRes
         .map_err(error)
 }
 
+/// Compile a session's physical-control panel and input confirmation from a
+/// resolved selection and its device definition, without constructing a CPU.
+#[cfg(not(target_os = "emscripten"))]
+#[pyfunction]
+#[pyo3(signature = (selection, definition, calibration=None, ticks_per_second=12_000_000))]
+fn compile_controls(
+    selection: &str,
+    definition: &str,
+    calibration: Option<&[u8]>,
+    ticks_per_second: u64,
+) -> PyResult<String> {
+    if ticks_per_second == 0 {
+        return Err(pyo3::exceptions::PyValueError::new_err(
+            "controls require a positive tick frequency",
+        ));
+    }
+    let selection: fujimod_catalog::reference::ResolvedSelection = serde_json::from_str(selection)
+        .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
+    let definition: serde_json::Value = serde_json::from_str(definition)
+        .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
+    let located = fujimod_catalog_wiring::locate(&selection).map_err(error)?;
+    let calibration = calibration.map(<[u8]>::to_vec);
+    let controls = fujimod_emulator_controls::compile(
+        &located,
+        &definition,
+        calibration
+            .as_ref()
+            .map(|bytes| bytes as &dyn fujimod_emulator_controls::Calibration),
+        ticks_per_second,
+    )
+    .map_err(error)?;
+    serde_json::to_string(&serde_json::json!({
+        "wiring": controls.wiring,
+        "confirmation": controls.confirmation,
+        "problems": controls.problems,
+    }))
+    .map_err(|e| error(e.to_string()))
+}
+
 /// Load explicitly located, identity-checked inputs before constructing a board.
 #[pyfunction]
 fn load_input_assets<'py>(
@@ -66,6 +105,9 @@ fn load_input_assets<'py>(
     gil_used = true
 )]
 mod binding {
+    #[cfg(not(target_os = "emscripten"))]
+    #[pymodule_export]
+    use super::compile_controls;
     #[pymodule_export]
     use super::{arm64_register, load_input_assets, prepare_configuration};
     #[pymodule_export]

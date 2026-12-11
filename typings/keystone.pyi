@@ -1,0 +1,6 @@
+KS_ARCH_ARM: int
+KS_MODE_ARM: int
+
+class Ks:
+    def __init__(self, arch: int, mode: int) -> None: ...
+    def asm(self, string: str | bytes, addr: int = 0) -> tuple[list[int], int]: ...

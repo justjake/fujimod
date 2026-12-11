@@ -445,6 +445,10 @@ pub enum BlockDevice {
     ByteI2c {
         /// Virtual ticks per address, data byte or STOP.
         byte_ticks: u64,
+        /// A body that declares no bus for this channel keeps its window as
+        /// register storage, where reads return the last write.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        storage_without_bus: bool,
         /// Declared basis.
         basis: String,
     },
@@ -463,6 +467,8 @@ pub enum BlockDevice {
     XppSd {
         /// Offset of the SDHCI bank inside the window.
         register_offset: u64,
+        /// Offset of the vendor update port before the SDHCI bank.
+        update_offset: u64,
         /// SD channel of the reset-gate line.
         reset_channel: u64,
         /// Ticks for one transfer.
@@ -610,7 +616,9 @@ pub enum BlockDevice {
         /// Pad model: how an input pad reads while its data latch is set.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pad_model: Option<GpioPadModel>,
-
+        /// The output pin that holds the supply on; driving it low cuts the supply.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        power_latch: Option<GpioPin>,
         /// Declared basis.
         basis: String,
     },
@@ -772,8 +780,10 @@ pub enum BlockDevice {
         /// Declared basis.
         basis: String,
     },
-    /// Input-capture channel.
+    /// Input-capture bank.
     InputCapture {
+        /// Number of 0x20-byte channels in this bank.
+        channels: u8,
         /// DMA request lines wired to capture channels' transmit registers.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         transmit_requests: Vec<CaptureTransmit>,
@@ -1255,6 +1265,20 @@ pub struct CaptureTransmit {
 pub enum GpioPadModel {
     /// The pad reads its data latch while the latch is set.
     DataLatch,
+}
+
+/// One GPIO pin: a port of the bank and a pin of that port.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+#[serde(deny_unknown_fields)]
+pub struct GpioPin {
+    pub port: u8,
+    pub pin: u8,
 }
 
 /// Picture-plane pixel packing declared by a display controller.

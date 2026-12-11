@@ -159,7 +159,8 @@ pub struct RegisterSwitch {
 #[serde(deny_unknown_fields)]
 pub struct CountingDial {
     pub register: u8,
-    /// The front dial counts in bits 7..4 of the same register (X-H2). Its
+    /// The front dial counts in bits 7..4 of the same register (the layout of
+    /// the X-H2 vertical grip's register 0x41; no body wires it). Its
     /// turns reach the controller as multiples of 64 edges; a rear turn of 64
     /// or more detents in one command would read as front and is refused.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -171,8 +172,20 @@ pub struct CountingDial {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum QuadratureOutputs {
-    Gpio { pins: [Pin; 2] },
-    Adc { channels: [u8; 2] },
+    Gpio {
+        pins: [Pin; 2],
+    },
+    Adc {
+        channels: [u8; 2],
+    },
+    /// One ADC channel read as an analog wheel: each detent moves its level by
+    /// `detent` counts inside `low..high`, wrapping at the ends.
+    Wheel {
+        channel: u8,
+        low: u16,
+        high: u16,
+        detent: u16,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -218,9 +231,13 @@ pub struct Options {
     pub rear_dial: Option<CommandDial>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub front_dial: Option<QuadratureDial>,
+    /// The Fn (function) dial, on bodies that have one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fn_dial: Option<QuadratureDial>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub gpio_keys: Vec<GpioKey>,
-    /// Holding the first key also closes the second key's contact on another wire.
+    /// Holding the first key also closes the second key's contact on another wire: a rung on
+    /// another ladder, or a GPIO key's pad.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub coupled_contacts: Vec<(Key, Key)>,
 }
@@ -412,7 +429,14 @@ impl Options {
                     .find(|ladder| ladder.rungs.iter().any(|rung| rung.key == key))
                     .map(|ladder| ladder.wire)
             };
-            if !matches!((wire(key), wire(contact)), (Some(a), Some(b)) if a != b)
+            // The contact is a rung on another ladder wire, or a GPIO key's pad.
+            let contact_on_gpio = self.gpio_keys.iter().any(|gpio| gpio.key == contact);
+            let distinct = match (wire(key), wire(contact)) {
+                (Some(a), Some(b)) => a != b && !contact_on_gpio,
+                (Some(_), None) => contact_on_gpio,
+                _ => false,
+            };
+            if !distinct
                 || !links.insert((key, contact))
                 || self
                     .coupled_contacts
@@ -527,6 +551,7 @@ impl Options {
                 _ => None,
             },
             self.front_dial.as_ref(),
+            self.fn_dial.as_ref(),
         ];
         channels.extend(
             self.ladders
@@ -550,6 +575,23 @@ impl Options {
                                 "quadrature ADC channel is invalid or already driven".into()
                             );
                         }
+                    }
+                }
+                QuadratureOutputs::Wheel {
+                    channel,
+                    low,
+                    high,
+                    detent,
+                } => {
+                    if channel >= ADC_CHANNELS || !channels.insert(channel) {
+                        return Err("wheel ADC channel is invalid or already driven".into());
+                    }
+                    if detent == 0
+                        || low >= high
+                        || (high - low) % detent != 0
+                        || (high - low) / detent < 2
+                    {
+                        return Err("wheel needs a span of at least two whole detents".into());
                     }
                 }
             }

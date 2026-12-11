@@ -11,6 +11,13 @@
     "size": 109365284,
     "sha256": "790d6deecf26766188b0e506e40645e6b816addfeba39a52334349405421724e"
   },
+  "boot_rom": {
+    "content": {
+      "size": 65536,
+      "sha256": "41d68e8cf37b5fb6ba14238fe678eb106cf7c471075ec8e71e8d838afab859eb"
+    },
+    "address": 4293918720
+  },
   "layouts": {
     "profiles": {
       "xt5-431": {
