@@ -18,6 +18,11 @@ pub trait ColdBoot {
         instructions: Vec<u64>,
         retained: Vec<u8>,
     ) -> Result<ColdEpoch, String>;
+
+    /// Prepare the initial program after the new epoch receives its retained media.
+    fn after_media_restored(&mut self, _session: &mut Session) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 pub struct PowerCycle {
@@ -182,6 +187,7 @@ impl Session {
             for (name, high) in inputs {
                 next.logic_input(&name, high)?;
             }
+            cycle.builder.after_media_restored(&mut next)?;
             cycle.retained = None;
             cycle.supply = next_supply;
             *self = next;

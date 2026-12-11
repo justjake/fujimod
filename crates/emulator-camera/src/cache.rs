@@ -15,8 +15,8 @@
 //! freshly built session and the session still reports REC. Anything else
 //! boots the camera and replaces the entry.
 use crate::{
-    CardContents, CardFile, Flash, Library, OpenError, Opened, Plan, Request, Stage, Start,
-    StateDir,
+    CardContents, CardFile, FirmwareInput, Flash, Library, OpenError, Opened, Plan, Request, Stage,
+    Start, StateDir,
 };
 use fujimod_catalog_configuration::{RunCpuBackend, RunEngine};
 use fujimod_catalog_resolution::ResolvedConfiguration;
@@ -30,7 +30,7 @@ use std::{
 };
 
 /// Bumped when a builder change makes saved boots unusable.
-const FORMAT: u32 = 2;
+const FORMAT: u32 = 3;
 
 /// Compression level for saved boots.
 const COMPRESSION: i32 = 3;
@@ -75,7 +75,12 @@ pub(crate) struct Key {
 }
 
 impl Key {
-    pub(crate) fn new(state: &StateDir, request: &Request, plan: &Plan) -> Result<Self, OpenError> {
+    pub(crate) fn new(
+        library: &Library,
+        state: &StateDir,
+        request: &Request,
+        plan: &Plan,
+    ) -> Result<Self, OpenError> {
         let resolved = &plan.resolved;
         let start = match &request.start {
             Start::Rom => "stock".to_owned(),
@@ -84,7 +89,19 @@ impl Key {
         };
         let policy = request.policy.name();
         let engine = execution_name(resolved);
-        let slot = format!("{start}-{policy}-{engine}");
+        let mut slot = format!("{start}-{policy}-{engine}");
+        if plan.boot_rom == boot::BootRomUse::Optional {
+            let uses_rom = match &request.files {
+                FirmwareInput::Library => resolved
+                    .reference
+                    .firmware
+                    .boot_rom
+                    .as_ref()
+                    .is_some_and(|rom| library.holds_boot_rom(&rom.content)),
+                FirmwareInput::Files { boot_rom, .. } => boot_rom.is_some(),
+            };
+            slot.push_str(if uses_rom { "-rom" } else { "-handoff" });
+        }
         let key = identity(request, plan)?;
         let file = format!("{}{slot}-{key}.snapshot.zst", prefix());
         Ok(Self {
@@ -514,7 +531,7 @@ mod tests {
         let mut key = |backend| {
             request.cpu_backend = Some(backend);
             let plan = crate::plan(&library, &request).unwrap();
-            Key::new(&state, &request, &plan).unwrap()
+            Key::new(&library, &state, &request, &plan).unwrap()
         };
         let unicorn = key(RunCpuBackend::Unicorn);
         let dynarmic = key(RunCpuBackend::Dynarmic);
@@ -533,7 +550,10 @@ mod tests {
             request.cpu_backend = backend;
             let plan = crate::plan(&library, &request).unwrap();
             let selected = fujimod_emulator_boot::cpu_backend(&plan.resolved);
-            (Key::new(&state, &request, &plan).unwrap(), selected)
+            (
+                Key::new(&library, &state, &request, &plan).unwrap(),
+                selected,
+            )
         };
         let (default, backend) = key(None);
         let (unicorn, explicit) = key(Some(RunCpuBackend::Unicorn));

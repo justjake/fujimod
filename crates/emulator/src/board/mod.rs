@@ -49,6 +49,8 @@ pub mod read_watch;
 mod restart_tests;
 pub mod run_report;
 mod schedule;
+mod startup;
+pub use startup::StartupDeviceWrite;
 #[cfg(test)]
 mod schedule_tests;
 #[cfg(test)]

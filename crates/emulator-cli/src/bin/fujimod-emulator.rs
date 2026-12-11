@@ -978,11 +978,7 @@ fn run_exr2(mut boot_options: Boot) -> Result<Outcome, String> {
         .map_err(|error| error.to_string())?;
     let options = Options {
         update: boot_options.files.update.clone(),
-        boot_rom: boot_options
-            .files
-            .boot_rom
-            .clone()
-            .ok_or("this camera needs its boot ROM")?,
+        boot_rom: boot_options.files.boot_rom.clone(),
         nand: boot_options.camera_path(&boot_options.camera.nand_image),
         settings: None,
         clock_seconds_2000: boot_options.clock_seconds_2000,

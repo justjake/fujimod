@@ -416,7 +416,7 @@ impl Library {
     }
 
     /// Whether any record holds a boot ROM with this content identity.
-    fn holds_boot_rom(&self, content: &ContentIdentity) -> bool {
+    pub(crate) fn holds_boot_rom(&self, content: &ContentIdentity) -> bool {
         self.boot_rom_record(&content.sha256).is_some()
     }
 

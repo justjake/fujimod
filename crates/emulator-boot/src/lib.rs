@@ -21,6 +21,7 @@ pub mod patch;
 mod png_writer;
 use fujimod_emulator_board_graph as graph;
 mod exr2;
+mod exr2_rom_handoff;
 #[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
 mod rec_observation;
 mod x70;
@@ -109,7 +110,7 @@ impl std::fmt::Display for CameraSections {
 #[derive(Clone, Debug)]
 pub struct Options {
     pub update: FirmwareFile,
-    pub boot_rom: FirmwareFile,
+    pub boot_rom: Option<FirmwareFile>,
     /// Committed NAND image, or a main-area image: exactly the geometry's main bytes,
     /// optionally followed by a managed-spare trailer (`FJNANDS1`, a big-endian count,
     /// then big-endian page row and 16-byte tag entries) for the spare areas it declares.
@@ -816,7 +817,7 @@ pub struct InputBytes {
     /// Complete update container, verified against the prepared update identity.
     pub update: Vec<u8>,
     /// Boot ROM image, verified against the prepared boot-ROM identity.
-    pub boot_rom: Vec<u8>,
+    pub boot_rom: Option<Vec<u8>>,
     /// Committed NAND image, or a main-area image: exactly the geometry's main bytes,
     /// optionally followed by a managed-spare trailer (`FJNANDS1`, a big-endian count,
     /// then big-endian page row and 16-byte tag entries) for the spare areas it declares.
@@ -1037,10 +1038,20 @@ pub enum BootRomUse {
 #[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
 pub fn boot_rom_use(resolved: &ResolvedConfiguration) -> Result<BootRomUse, String> {
     Ok(match startup_path(resolved)? {
-        StartupPath::Exr2 => BootRomUse::Required,
+        StartupPath::Exr2 => exr2_rom_use(resolved)?,
         StartupPath::Application => BootRomUse::Unused,
         StartupPath::Xp5 => xp5::boot_rom_use(&resolved.configuration.firmware_id, resolved.start),
     })
+}
+
+fn exr2_rom_use(resolved: &ResolvedConfiguration) -> Result<BootRomUse, String> {
+    if resolved.start == RunStart::Rom
+        && let Some(rom) = &resolved.reference.firmware.boot_rom
+        && exr2_rom_handoff::Handoff::bundled()?.rom_sha256 == rom.content.sha256
+    {
+        return Ok(BootRomUse::Optional);
+    }
+    Ok(BootRomUse::Required)
 }
 
 /// The files a host has for a camera. [`open_request`] uses the ones the
@@ -1143,7 +1154,7 @@ pub fn open_request(
             StartupInputs::Exr2 {
                 options: Options {
                     update: request.update,
-                    boot_rom: request.boot_rom.ok_or("this camera needs its boot ROM")?,
+                    boot_rom: request.boot_rom,
                     nand: request.nand,
                     settings: request.settings,
                     clock_seconds_2000: request.clock_seconds_2000,
@@ -1427,7 +1438,10 @@ fn open_exr2(
     }
     prepared.set_data_cache_checked(&options.data_cache_checked)?;
     let update = checked_update(options.update, &prepared.update)?;
-    let boot_rom = checked_boot_rom(options.boot_rom, &prepared.boot_rom.content)?;
+    let boot_rom = options
+        .boot_rom
+        .map(|rom| checked_boot_rom(rom, &prepared.boot_rom.content))
+        .transpose()?;
     let inputs = InputBytes {
         update,
         boot_rom,
@@ -1673,6 +1687,13 @@ impl fujimod_emulator_session::power_cycle::ColdBoot for RestartBuilder {
         let supply = clock_supply(&session)?;
         Ok(fujimod_emulator_session::power_cycle::ColdEpoch { session, supply })
     }
+
+    fn after_media_restored(&mut self, session: &mut Session) -> Result<(), String> {
+        if self.inputs.boot_rom.is_none() {
+            exr2_rom_handoff::Handoff::bundled()?.apply(session)?;
+        }
+        Ok(())
+    }
 }
 
 /// Construct an unexecuted strict board from a prepared run and byte inputs.
@@ -1734,11 +1755,15 @@ fn open_prepared_epoch(
         .update
         .check(&inputs.update)
         .map_err(|error| format!("update: {error}"))?;
-    prepared
-        .boot_rom
-        .content
-        .check(&inputs.boot_rom)
-        .map_err(|error| format!("boot ROM: {error}"))?;
+    if let Some(rom) = &inputs.boot_rom {
+        prepared
+            .boot_rom
+            .content
+            .check(rom)
+            .map_err(|error| format!("boot ROM: {error}"))?;
+    } else if exr2_rom_use(&prepared.resolved)? == BootRomUse::Required {
+        return Err("this camera needs its boot ROM".into());
+    }
     if inputs
         .nand
         .as_ref()
@@ -1750,6 +1775,7 @@ fn open_prepared_epoch(
     session_definition["mode"] = json!(mode.name());
     session_definition["inputs"]["nand_selected"] = json!(inputs.nand.is_some());
     session_definition["inputs"]["settings_selected"] = json!(inputs.settings.is_some());
+    session_definition["inputs"]["boot_rom_selected"] = json!(inputs.boot_rom.is_some());
     let InputBytes {
         update,
         boot_rom,
@@ -1939,6 +1965,7 @@ fn open_prepared_epoch(
     {
         options = options.with_ram_fill(byte);
     }
+    let cold_restart = epoch.is_some();
     if let Some((tick, counts, _)) = epoch {
         options = options.with_epoch(tick, counts);
     }
@@ -1951,13 +1978,15 @@ fn open_prepared_epoch(
             Box::new(controller.inputs),
         )?;
     }
-    board.write_physical(prepared.boot_rom.address, &boot_rom)?;
+    if let Some(rom) = &boot_rom {
+        board.write_physical(prepared.boot_rom.address, rom)?;
+    }
     for reset in prepared.reset_coprocessors {
         let cpu = board.cpu(reset.core)?;
         let old = cpu.coprocessor(reset.register, None)?;
         cpu.coprocessor(reset.register, Some(old | reset.set_bits))?;
     }
-    Ok(Session {
+    let mut session = Session {
         definition: session_definition,
         board,
         controls: None,
@@ -1969,7 +1998,19 @@ fn open_prepared_epoch(
         power_cycle: None,
         window_action: None,
         recording_frames: Default::default(),
-    })
+    };
+    if boot_rom.is_none() && !cold_restart {
+        exr2_rom_handoff::Handoff::bundled()?.apply(&mut session)?;
+    }
+    Ok(session)
+}
+
+/// Refresh the staged image after an unexecuted internal-flash start changes NAND media.
+pub fn reload_exr2_internal_flash_stage(session: &mut Session) -> Result<(), String> {
+    if session.definition["inputs"]["boot_rom_selected"] == false {
+        exr2_rom_handoff::load_stage_one(session)?;
+    }
+    Ok(())
 }
 
 /// A stopped, passive boot observation. `rec` also identifies the first-start
