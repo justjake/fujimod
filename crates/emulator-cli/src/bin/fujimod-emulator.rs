@@ -1,5 +1,8 @@
 //! Native boot command: a camera description and a list of timed inputs, for every processor
 //! generation.
+#[path = "firmware_fetch/mod.rs"]
+mod firmware_fetch;
+
 use boot::host::Memory;
 use fujimod_camera::{self as camera, CameraDescription, Library, StateDir};
 use fujimod_catalog_configuration::RunCpuBackend;
@@ -19,7 +22,10 @@ use std::{
 const HELP: &str = "Usage: fujimod-emulator boot --camera CAMERA [--actions ACTIONS] [--seconds N] [--wall-seconds N]\n\
   [--output DIR] [--screenshot PNG] [--gui] [run flags]\n\
   fujimod-emulator open --camera CAMERA [--cpu-backend unicorn|dynarmic] [--picture SPEC]\n\
-  [--picture-ev STOPS] [--picture-focus N|N%] [--gui]\n\n\
+  [--picture-ev STOPS] [--picture-focus N|N%] [--gui]\n\
+  fujimod-emulator firmware fetch --library DIR ID...\n\n\
+firmware fetch downloads catalog-verified update files into DIR. IDs are firmware identities\n\
+such as x70-110. The download contains only the public update, without a boot ROM.\n\n\
 CAMERA is the camera description the MCP server's camera_open and Python's Board.open_camera take\n\
 (catalog/schemas/emulator-camera.generated.schema.json): body (required, a catalog body such as\n\
 xh2s), firmware (a version such as 7.30, a firmware id, or none; the body's newest when omitted),\n\
@@ -177,6 +183,7 @@ struct Arguments {
 enum Command {
     Boot(Arguments),
     Open(Arguments),
+    FirmwareFetch(firmware_fetch::Arguments),
 }
 
 /// Flags that take a value; `--gui` and `--discovery` are switches.
@@ -217,6 +224,7 @@ fn parse_command(args: impl Iterator<Item = OsString>) -> Result<Option<Command>
         Some("--help" | "-h") => return Ok(None),
         Some("boot") => "boot",
         Some("open") => "open",
+        Some("firmware") => return firmware_fetch::parse(args),
         _ => return Err(HELP.into()),
     };
     if args.peek().is_some_and(|a| a == "--help" || a == "-h") {
@@ -1658,6 +1666,10 @@ fn run() -> Result<Outcome, String> {
         }
         Some(Command::Open(arguments)) => run_open(arguments),
         Some(Command::Boot(arguments)) => run_boot(&arguments),
+        Some(Command::FirmwareFetch(arguments)) => {
+            firmware_fetch::run(arguments)?;
+            Ok(Outcome { success: true })
+        }
     }
 }
 
@@ -1698,7 +1710,7 @@ mod tests {
     fn arguments(command: Option<Command>) -> Arguments {
         match command {
             Some(Command::Boot(arguments) | Command::Open(arguments)) => arguments,
-            None => panic!("no command"),
+            _ => panic!("expected a camera command"),
         }
     }
 
