@@ -1589,7 +1589,11 @@ impl SdHost {
             // Bit 12 (Host Version 4 Enable, the X-T5 slot driver writes 0x1100)
             // and bits 4-5 (driver strength select, 0x30 after CMD6) are stored
             // with no effect: they select nothing on the modeled lanes.
-            || offset == 0x3e && value & !0x1130 != 0 && value & !0x1137 != 0
+            // Bit 14 (Asynchronous Interrupt Enable) lets an SDIO card raise
+            // its interrupt while the clock is stopped; X-T3 5.11 sets it on
+            // its third host (0x108a484). A memory card has no card interrupt,
+            // so it is stored with no effect.
+            || offset == 0x3e && value & !0x5130 != 0 && value & !0x5137 != 0
             || offset == 0x3e && value & 7 != 0 && value & 7 != 7
             || offset == 0x100 && value & !7 != 0
             || offset == 0x104 && value != 0
@@ -2060,10 +2064,11 @@ mod tests {
         assert_eq!(read(&mut m, &mut h, 0x2c, 4), 0);
     }
     #[test]
-    fn version_4_enable_and_driver_strength_are_stored_and_other_uhs_bits_refused() {
+    fn version_4_enable_driver_strength_and_async_interrupt_are_stored_and_other_uhs_bits_refused()
+    {
         let mut m = host(Protocol::Sdhc);
         let mut h = Ram::new(0x10000);
-        for value in [0x1100, 0x1130, 0x30] {
+        for value in [0x1100, 0x1130, 0x30, 0x4000, 0x4030] {
             write(&mut m, &mut h, 0x3e, 2, value);
             assert_eq!(read(&mut m, &mut h, 0x3e, 2), value);
         }

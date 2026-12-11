@@ -95,7 +95,6 @@ pub(crate) fn build(
         sensor_single_read_descriptor,
         imaging_still_scene,
         movdc,
-        movdc_packed10,
         sd_clocks,
         sd_hosts,
         register_banks,
@@ -572,9 +571,7 @@ pub(crate) fn build(
     if !movdc.is_empty() {
         devices
             .get_or_insert_with(devices::Devices::empty)
-            .movdc(movdc, movdc_packed10)?;
-    } else if movdc_packed10 {
-        return Err("movdc_packed10 needs a declared MOVDC output".to_owned());
+            .movdc(movdc)?;
     }
     if let Some((base, irq)) = dmp {
         use fujimod_emulator_ip_dmp::smaph::PixmapReadback;
@@ -720,7 +717,7 @@ pub(crate) fn build(
     }
     if !sd_clocks.is_empty() {
         if sd_clocks.iter().any(|(address, ticks)| {
-            ![0xfffc402c, 0xfffc622c, 0xfffc802c, 0xfffca22c].contains(address)
+            ![0xfffc402c, 0xfffc622c, 0xfffc802c, 0xfffca22c, 0xfffcc02c].contains(address)
                 || !(1..=54000000).contains(ticks)
         }) {
             return Err("Invalid XP4 SD host clock wiring".to_owned());

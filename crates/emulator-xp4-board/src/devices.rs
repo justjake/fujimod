@@ -1124,11 +1124,7 @@ impl Devices {
         self.deadline_inputs.insert(id, Vec::new());
         Ok(())
     }
-    pub fn movdc(
-        &mut self,
-        outputs: Vec<(u64, u32, u64, u64, u8)>,
-        packed10: bool,
-    ) -> Result<(), String> {
+    pub fn movdc(&mut self, outputs: Vec<(u64, u32, u64, u64, u8)>) -> Result<(), String> {
         for (base, irq, reset, period, luma) in outputs {
             if self
                 .windows
@@ -1139,9 +1135,6 @@ impl Devices {
             }
             let mut model =
                 fujimod_emulator_xp4_display::movdc::Movdc::new(base, irq, reset, period, luma)?;
-            if packed10 {
-                model = model.accept_packed10();
-            }
             // The output processes the imaging sensor's frames: in a readout whose frame
             // length is decoded it completes each just after the sensor frame ends.
             if let Some(sensor) = &self.sensor {

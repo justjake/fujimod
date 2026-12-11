@@ -1,0 +1,32 @@
+{
+  "$schema": "https://fujimod.com/schemas/control-links.schema.json",
+  "schema": 1,
+  "id": "xt3-511-control-links",
+  "firmware_id": "xt3-511",
+  "inputs": [
+    {
+      "id": "row-16",
+      "electrical": {
+        "kind": "gpio_contacts",
+        "connection_id": "xt3-rear-dial-press",
+        "expected_levels": [
+          false
+        ],
+        "callback": 17586428
+      },
+      "basis": "A kind_5 scanner row whose callback (0x10c58fc) reads GPIO 0.13; the press reads low, as on the body's other dial and Fn contacts. The locator could not resolve every condition the callback tests, so the row is linked as a one-contact conjunction evaluated by that callback. Located in firmware; the contact itself has not been read on a camera."
+    },
+    {
+      "id": "row-102",
+      "electrical": {
+        "kind": "gpio_contacts",
+        "connection_id": "xt3-front-dial-press",
+        "expected_levels": [
+          false
+        ],
+        "callback": 17586372
+      },
+      "basis": "A kind_5 scanner row whose callback (0x10c58c4) reads GPIO 2.2; the press reads low, as on the body's other dial and Fn contacts. The locator could not resolve every condition the callback tests, so the row is linked as a one-contact conjunction evaluated by that callback. Located in firmware only; the front dial press on GPIO 2.2 is unconfirmed on a camera."
+    }
+  ]
+}

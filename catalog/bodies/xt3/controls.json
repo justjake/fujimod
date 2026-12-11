@@ -699,24 +699,60 @@
           "label": "−3"
         },
         {
+          "id": "-8/3"
+        },
+        {
+          "id": "-7/3"
+        },
+        {
           "id": "−2",
           "label": "−2"
+        },
+        {
+          "id": "-5/3"
+        },
+        {
+          "id": "-4/3"
         },
         {
           "id": "−1",
           "label": "−1"
         },
         {
+          "id": "-2/3"
+        },
+        {
+          "id": "-1/3"
+        },
+        {
           "id": "0",
           "label": "0"
+        },
+        {
+          "id": "1/3"
+        },
+        {
+          "id": "2/3"
         },
         {
           "id": "+1",
           "label": "+1"
         },
         {
+          "id": "4/3"
+        },
+        {
+          "id": "5/3"
+        },
+        {
           "id": "+2",
           "label": "+2"
+        },
+        {
+          "id": "7/3"
+        },
+        {
+          "id": "8/3"
         },
         {
           "id": "+3",
@@ -743,10 +779,42 @@
               "asserted": true
             },
             {
+              "id": "-8/3",
+              "key": {
+                "kind": "debug_key",
+                "name": "E-D-2.7"
+              },
+              "asserted": true
+            },
+            {
+              "id": "-7/3",
+              "key": {
+                "kind": "debug_key",
+                "name": "E-D-2.3"
+              },
+              "asserted": true
+            },
+            {
               "id": "−2",
               "key": {
                 "kind": "debug_key",
                 "name": "E-D-2.0"
+              },
+              "asserted": true
+            },
+            {
+              "id": "-5/3",
+              "key": {
+                "kind": "scanner_row",
+                "row": "row-86"
+              },
+              "asserted": true
+            },
+            {
+              "id": "-4/3",
+              "key": {
+                "kind": "scanner_row",
+                "row": "row-87"
               },
               "asserted": true
             },
@@ -759,10 +827,42 @@
               "asserted": true
             },
             {
+              "id": "-2/3",
+              "key": {
+                "kind": "debug_key",
+                "name": "E-D-0.7"
+              },
+              "asserted": true
+            },
+            {
+              "id": "-1/3",
+              "key": {
+                "kind": "debug_key",
+                "name": "E-D-0.3"
+              },
+              "asserted": true
+            },
+            {
               "id": "0",
               "key": {
                 "kind": "debug_key",
                 "name": "E-D=0"
+              },
+              "asserted": true
+            },
+            {
+              "id": "1/3",
+              "key": {
+                "kind": "debug_key",
+                "name": "E-D+0.3"
+              },
+              "asserted": true
+            },
+            {
+              "id": "2/3",
+              "key": {
+                "kind": "debug_key",
+                "name": "E-D+0.7"
               },
               "asserted": true
             },
@@ -775,10 +875,42 @@
               "asserted": true
             },
             {
+              "id": "4/3",
+              "key": {
+                "kind": "scanner_row",
+                "row": "row-95"
+              },
+              "asserted": true
+            },
+            {
+              "id": "5/3",
+              "key": {
+                "kind": "scanner_row",
+                "row": "row-96"
+              },
+              "asserted": true
+            },
+            {
               "id": "+2",
               "key": {
                 "kind": "debug_key",
                 "name": "E-D+2.0"
+              },
+              "asserted": true
+            },
+            {
+              "id": "7/3",
+              "key": {
+                "kind": "debug_key",
+                "name": "E-D+2.3"
+              },
+              "asserted": true
+            },
+            {
+              "id": "8/3",
+              "key": {
+                "kind": "debug_key",
+                "name": "E-D+2.7"
               },
               "asserted": true
             },
@@ -832,9 +964,16 @@
         "xt3-fn2-button"
       ],
       "assignable": true,
-      "pushable": false,
+      "pushable": true,
       "default_function": "Drive settings.",
-      "mechanical": false
+      "mechanical": false,
+      "behavior": {
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "FUNCTION2"
+        }
+      }
     },
     "focus_mode_selector": {
       "name": "Focus mode selector",
@@ -1224,8 +1363,295 @@
       "short_name": "ISO",
       "assignable": false,
       "pushable": false,
+      "positions": [
+        {
+          "id": "A",
+          "label": "A"
+        },
+        {
+          "id": "160",
+          "label": "160"
+        },
+        {
+          "id": "200",
+          "label": "200"
+        },
+        {
+          "id": "250",
+          "label": "250"
+        },
+        {
+          "id": "320",
+          "label": "320"
+        },
+        {
+          "id": "400",
+          "label": "400"
+        },
+        {
+          "id": "500",
+          "label": "500"
+        },
+        {
+          "id": "640",
+          "label": "640"
+        },
+        {
+          "id": "800",
+          "label": "800"
+        },
+        {
+          "id": "1000",
+          "label": "1000"
+        },
+        {
+          "id": "1250",
+          "label": "1250"
+        },
+        {
+          "id": "1600",
+          "label": "1600"
+        },
+        {
+          "id": "2000",
+          "label": "2000"
+        },
+        {
+          "id": "2500",
+          "label": "2500"
+        },
+        {
+          "id": "3200",
+          "label": "3200"
+        },
+        {
+          "id": "4000",
+          "label": "4000"
+        },
+        {
+          "id": "5000",
+          "label": "5000"
+        },
+        {
+          "id": "6400",
+          "label": "6400"
+        },
+        {
+          "id": "8000",
+          "label": "8000"
+        },
+        {
+          "id": "10000",
+          "label": "10000"
+        },
+        {
+          "id": "12800",
+          "label": "12800"
+        },
+        {
+          "id": "H",
+          "label": "H"
+        },
+        {
+          "id": "L",
+          "label": "L"
+        }
+      ],
       "default_function": "Set sensitivity automatically at A, manually from 160 to 12800, or use the assigned sensitivity at H or L.",
-      "mechanical": false
+      "mechanical": false,
+      "behavior": {
+        "kind": "dial",
+        "motion": {
+          "kind": "positions",
+          "positions": [
+            {
+              "id": "A",
+              "key": {
+                "kind": "debug_key",
+                "name": "ISO_A"
+              },
+              "asserted": true
+            },
+            {
+              "id": "160",
+              "key": {
+                "kind": "scanner_row",
+                "row": "row-80"
+              },
+              "asserted": true
+            },
+            {
+              "id": "200",
+              "key": {
+                "kind": "debug_key",
+                "name": "I200"
+              },
+              "asserted": true
+            },
+            {
+              "id": "250",
+              "key": {
+                "kind": "debug_key",
+                "name": "I200_1_3"
+              },
+              "asserted": true
+            },
+            {
+              "id": "320",
+              "key": {
+                "kind": "debug_key",
+                "name": "I200_2_3"
+              },
+              "asserted": true
+            },
+            {
+              "id": "400",
+              "key": {
+                "kind": "debug_key",
+                "name": "I400"
+              },
+              "asserted": true
+            },
+            {
+              "id": "500",
+              "key": {
+                "kind": "debug_key",
+                "name": "I400_1_3"
+              },
+              "asserted": true
+            },
+            {
+              "id": "640",
+              "key": {
+                "kind": "debug_key",
+                "name": "I400_2_3"
+              },
+              "asserted": true
+            },
+            {
+              "id": "800",
+              "key": {
+                "kind": "debug_key",
+                "name": "I800"
+              },
+              "asserted": true
+            },
+            {
+              "id": "1000",
+              "key": {
+                "kind": "debug_key",
+                "name": "I800_1_3"
+              },
+              "asserted": true
+            },
+            {
+              "id": "1250",
+              "key": {
+                "kind": "debug_key",
+                "name": "I800_2_3"
+              },
+              "asserted": true
+            },
+            {
+              "id": "1600",
+              "key": {
+                "kind": "debug_key",
+                "name": "I1600"
+              },
+              "asserted": true
+            },
+            {
+              "id": "2000",
+              "key": {
+                "kind": "debug_key",
+                "name": "I1600_1_3"
+              },
+              "asserted": true
+            },
+            {
+              "id": "2500",
+              "key": {
+                "kind": "debug_key",
+                "name": "I1600_2_3"
+              },
+              "asserted": true
+            },
+            {
+              "id": "3200",
+              "key": {
+                "kind": "debug_key",
+                "name": "I3200"
+              },
+              "asserted": true
+            },
+            {
+              "id": "4000",
+              "key": {
+                "kind": "debug_key",
+                "name": "I3200_1_3"
+              },
+              "asserted": true
+            },
+            {
+              "id": "5000",
+              "key": {
+                "kind": "debug_key",
+                "name": "I3200_2_3"
+              },
+              "asserted": true
+            },
+            {
+              "id": "6400",
+              "key": {
+                "kind": "debug_key",
+                "name": "I6400"
+              },
+              "asserted": true
+            },
+            {
+              "id": "8000",
+              "key": {
+                "kind": "debug_key",
+                "name": "I6400_1_3"
+              },
+              "asserted": true
+            },
+            {
+              "id": "10000",
+              "key": {
+                "kind": "debug_key",
+                "name": "I6400_2_3"
+              },
+              "asserted": true
+            },
+            {
+              "id": "12800",
+              "key": {
+                "kind": "debug_key",
+                "name": "I12800"
+              },
+              "asserted": true
+            },
+            {
+              "id": "H",
+              "key": {
+                "kind": "debug_key",
+                "name": "ISO_H1"
+              },
+              "asserted": true
+            },
+            {
+              "id": "L",
+              "key": {
+                "kind": "debug_key",
+                "name": "ISO_L"
+              },
+              "asserted": true
+            }
+          ]
+        },
+        "endless": false
+      }
     },
     "sensitivity_dial_lock_release": {
       "name": "Dial lock release",
@@ -1553,56 +1979,56 @@
           "band_low": 0,
           "band_high": 0,
           "sample": 0,
-          "basis": "Measured on an X-T3 running 5.11 in REC by holding this control alone and reading the ADC word (research/xt3-511/controls.md). No accepted band was located in firmware, so the rung holds exactly the reading the camera produced."
+          "basis": "Measured on an X-T3 running 5.11 in REC by holding this control alone and reading the ADC word. No accepted band was located in firmware, so the rung holds exactly the reading the camera produced."
         },
         {
           "control_id": "selector.down",
           "band_low": 258,
           "band_high": 258,
           "sample": 258,
-          "basis": "Measured on an X-T3 running 5.11 in REC by holding this control alone and reading the ADC word (research/xt3-511/controls.md). No accepted band was located in firmware, so the rung holds exactly the reading the camera produced."
+          "basis": "Measured on an X-T3 running 5.11 in REC by holding this control alone and reading the ADC word. No accepted band was located in firmware, so the rung holds exactly the reading the camera produced."
         },
         {
           "control_id": "selector.left",
           "band_low": 486,
           "band_high": 486,
           "sample": 486,
-          "basis": "Measured on an X-T3 running 5.11 in REC by holding this control alone and reading the ADC word (research/xt3-511/controls.md). No accepted band was located in firmware, so the rung holds exactly the reading the camera produced."
+          "basis": "Measured on an X-T3 running 5.11 in REC by holding this control alone and reading the ADC word. No accepted band was located in firmware, so the rung holds exactly the reading the camera produced."
         },
         {
           "control_id": "selector.right",
           "band_low": 901,
           "band_high": 901,
           "sample": 901,
-          "basis": "Measured on an X-T3 running 5.11 in REC by holding this control alone and reading the ADC word (research/xt3-511/controls.md). No accepted band was located in firmware, so the rung holds exactly the reading the camera produced."
+          "basis": "Measured on an X-T3 running 5.11 in REC by holding this control alone and reading the ADC word. No accepted band was located in firmware, so the rung holds exactly the reading the camera produced."
         },
         {
           "control_id": "menu_ok_button",
           "band_low": 1071,
           "band_high": 1540,
           "sample": 1236,
-          "basis": "Measured 1236 on the camera while MENU/OK was held. The band 1071..1540 comes from the button’s calibration row read through the config pointer (research/xt3-511/controls.md)."
+          "basis": "Measured 1236 on the camera while MENU/OK was held. The band 1071..1540 comes from the button’s calibration row read through the config pointer."
         },
         {
           "control_id": "quick_menu_button",
           "band_low": 1800,
           "band_high": 2000,
           "sample": 1852,
-          "basis": "Measured 1852 on the camera while Q was held; the firmware opened the Quick Menu for readings in 1800..2000 (research/xt3-511/controls.md)."
+          "basis": "Measured 1852 on the camera while Q was held; the firmware opened the Quick Menu for readings in 1800..2000."
         },
         {
           "control_id": "disp_back_button",
           "band_low": 2249,
           "band_high": 2249,
           "sample": 2249,
-          "basis": "Measured on an X-T3 running 5.11 in REC by holding this control alone and reading the ADC word (research/xt3-511/controls.md). No accepted band was located in firmware, so the rung holds exactly the reading the camera produced."
+          "basis": "Measured on an X-T3 running 5.11 in REC by holding this control alone and reading the ADC word. No accepted band was located in firmware, so the rung holds exactly the reading the camera produced."
         },
         {
           "control_id": "focus_stick",
           "band_low": 2893,
           "band_high": 2893,
           "sample": 2893,
-          "basis": "Measured on an X-T3 running 5.11 in REC by holding this control alone and reading the ADC word (research/xt3-511/controls.md). No accepted band was located in firmware, so the rung holds exactly the reading the camera produced."
+          "basis": "Measured on an X-T3 running 5.11 in REC by holding this control alone and reading the ADC word. No accepted band was located in firmware, so the rung holds exactly the reading the camera produced."
         }
       ]
     },
@@ -1620,28 +2046,28 @@
           "band_low": 1566,
           "band_high": 1566,
           "sample": 1566,
-          "basis": "Measured on an X-T3 running 5.11 in REC by holding this control alone and reading the ADC word (research/xt3-511/controls.md). No accepted band was located in firmware, so the rung holds exactly the reading the camera produced."
+          "basis": "Measured on an X-T3 running 5.11 in REC by holding this control alone and reading the ADC word. No accepted band was located in firmware, so the rung holds exactly the reading the camera produced."
         },
         {
           "control_id": "focus_stick.right",
           "band_low": 2044,
           "band_high": 2044,
           "sample": 2044,
-          "basis": "Measured on an X-T3 running 5.11 in REC by holding this control alone and reading the ADC word (research/xt3-511/controls.md). No accepted band was located in firmware, so the rung holds exactly the reading the camera produced."
+          "basis": "Measured on an X-T3 running 5.11 in REC by holding this control alone and reading the ADC word. No accepted band was located in firmware, so the rung holds exactly the reading the camera produced."
         },
         {
           "control_id": "focus_stick.left",
           "band_low": 2818,
           "band_high": 2818,
           "sample": 2818,
-          "basis": "Measured on an X-T3 running 5.11 in REC by holding this control alone and reading the ADC word (research/xt3-511/controls.md). No accepted band was located in firmware, so the rung holds exactly the reading the camera produced."
+          "basis": "Measured on an X-T3 running 5.11 in REC by holding this control alone and reading the ADC word. No accepted band was located in firmware, so the rung holds exactly the reading the camera produced."
         },
         {
           "control_id": "focus_stick.down",
           "band_low": 3257,
           "band_high": 3257,
           "sample": 3257,
-          "basis": "Measured on an X-T3 running 5.11 in REC by holding this control alone and reading the ADC word (research/xt3-511/controls.md). No accepted band was located in firmware, so the rung holds exactly the reading the camera produced."
+          "basis": "Measured on an X-T3 running 5.11 in REC by holding this control alone and reading the ADC word. No accepted band was located in firmware, so the rung holds exactly the reading the camera produced."
         }
       ]
     },
@@ -1659,21 +2085,21 @@
           "band_low": 2232,
           "band_high": 2232,
           "sample": 2232,
-          "basis": "Measured on an X-T3 running 5.11 in REC by holding this control alone and reading the ADC word (research/xt3-511/controls.md). No accepted band was located in firmware, so the rung holds exactly the reading the camera produced."
+          "basis": "Measured on an X-T3 running 5.11 in REC by holding this control alone and reading the ADC word. No accepted band was located in firmware, so the rung holds exactly the reading the camera produced."
         },
         {
           "control_id": "ae_lock_button",
           "band_low": 2811,
           "band_high": 2811,
           "sample": 2811,
-          "basis": "Measured on an X-T3 running 5.11 in REC by holding this control alone and reading the ADC word (research/xt3-511/controls.md). No accepted band was located in firmware, so the rung holds exactly the reading the camera produced."
+          "basis": "Measured on an X-T3 running 5.11 in REC by holding this control alone and reading the ADC word. No accepted band was located in firmware, so the rung holds exactly the reading the camera produced."
         },
         {
           "control_id": "af_lock_button",
           "band_low": 3376,
           "band_high": 3376,
           "sample": 3376,
-          "basis": "Measured on an X-T3 running 5.11 in REC by holding this control alone and reading the ADC word (research/xt3-511/controls.md). No accepted band was located in firmware, so the rung holds exactly the reading the camera produced."
+          "basis": "Measured on an X-T3 running 5.11 in REC by holding this control alone and reading the ADC word. No accepted band was located in firmware, so the rung holds exactly the reading the camera produced."
         }
       ]
     }

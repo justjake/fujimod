@@ -1737,25 +1737,34 @@ mod tests {
         }
     }
 
-    /// Both X-T3 SD hosts are built, each with its own status interrupt; the
-    /// second slot is empty at power-on until a run puts its slot 2 card in.
+    /// Every X-T3 SD host is built. The slot hosts each have their own status
+    /// interrupt, and the second slot is empty at power-on until a run puts its
+    /// slot 2 card in. The third host, which stock programs for wireless
+    /// communication, has no located interrupt and nothing in its slot.
     #[test]
-    fn xt3_builds_both_sd_hosts_with_the_second_slot_empty() {
+    fn xt3_builds_every_sd_host_with_only_the_first_slot_filled() {
         let catalog = xt3();
         let fields = catalog.body_fields().unwrap();
-        let hosts: Vec<(u64, u64, bool)> = fields["sd_hosts"]
+        let hosts: Vec<(u64, Option<u64>, bool)> = fields["sd_hosts"]
             .as_array()
             .unwrap()
             .iter()
             .map(|host| {
                 (
                     host["options"]["base"].as_u64().unwrap(),
-                    host["irq"].as_u64().unwrap(),
+                    host["irq"].as_u64(),
                     host["card_absent"].as_bool().unwrap(),
                 )
             })
             .collect();
-        assert_eq!(hosts, [(0xfffc_4000, 230, false), (0xfffc_8000, 237, true)]);
+        assert_eq!(
+            hosts,
+            [
+                (0xfffc_4000, Some(230), false),
+                (0xfffc_8000, Some(237), true),
+                (0xfffc_c000, None, true)
+            ]
+        );
         let storage = catalog.register_storage().unwrap();
         for (base, ..) in hosts {
             assert!(

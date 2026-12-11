@@ -1808,7 +1808,8 @@
       "event": 49,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "connection",
+        "connection_id": "xt3-lens-detect"
       },
       "scanner": {
         "index": 0,
@@ -1820,7 +1821,14 @@
           "upper": 0
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "xt3-lens-detect",
+        "expected_level": false,
+        "scanner": {
+          "kind": "direct"
+        }
+      }
     },
     {
       "id": "row-1",
@@ -2752,7 +2760,14 @@
           "upper": 0
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "xt3-fn1-button",
+        "expected_level": false,
+        "scanner": {
+          "kind": "direct"
+        }
+      }
     },
     {
       "id": "row-39",
@@ -3158,7 +3173,8 @@
       "event": 20503,
       "debug_key": "ISO_A",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "sensitivity_dial"
       },
       "scanner": {
         "index": 59,
@@ -3177,7 +3193,8 @@
       "event": 20525,
       "debug_key": "ISO_H1",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "sensitivity_dial"
       },
       "scanner": {
         "index": 60,
@@ -3196,7 +3213,8 @@
       "event": 20524,
       "debug_key": "I12800",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "sensitivity_dial"
       },
       "scanner": {
         "index": 61,
@@ -3215,7 +3233,8 @@
       "event": 20523,
       "debug_key": "I6400_2_3",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "sensitivity_dial"
       },
       "scanner": {
         "index": 62,
@@ -3234,7 +3253,8 @@
       "event": 20522,
       "debug_key": "I6400_1_3",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "sensitivity_dial"
       },
       "scanner": {
         "index": 63,
@@ -3253,7 +3273,8 @@
       "event": 20521,
       "debug_key": "I6400",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "sensitivity_dial"
       },
       "scanner": {
         "index": 64,
@@ -3272,7 +3293,8 @@
       "event": 20520,
       "debug_key": "I3200_2_3",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "sensitivity_dial"
       },
       "scanner": {
         "index": 65,
@@ -3291,7 +3313,8 @@
       "event": 20519,
       "debug_key": "I3200_1_3",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "sensitivity_dial"
       },
       "scanner": {
         "index": 66,
@@ -3310,7 +3333,8 @@
       "event": 20518,
       "debug_key": "I3200",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "sensitivity_dial"
       },
       "scanner": {
         "index": 67,
@@ -3329,7 +3353,8 @@
       "event": 20517,
       "debug_key": "I1600_2_3",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "sensitivity_dial"
       },
       "scanner": {
         "index": 68,
@@ -3348,7 +3373,8 @@
       "event": 20516,
       "debug_key": "I1600_1_3",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "sensitivity_dial"
       },
       "scanner": {
         "index": 69,
@@ -3367,7 +3393,8 @@
       "event": 20515,
       "debug_key": "I1600",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "sensitivity_dial"
       },
       "scanner": {
         "index": 70,
@@ -3386,7 +3413,8 @@
       "event": 20514,
       "debug_key": "I800_2_3",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "sensitivity_dial"
       },
       "scanner": {
         "index": 71,
@@ -3405,7 +3433,8 @@
       "event": 20513,
       "debug_key": "I800_1_3",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "sensitivity_dial"
       },
       "scanner": {
         "index": 72,
@@ -3424,7 +3453,8 @@
       "event": 20512,
       "debug_key": "I800",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "sensitivity_dial"
       },
       "scanner": {
         "index": 73,
@@ -3443,7 +3473,8 @@
       "event": 20511,
       "debug_key": "I400_2_3",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "sensitivity_dial"
       },
       "scanner": {
         "index": 74,
@@ -3462,7 +3493,8 @@
       "event": 20510,
       "debug_key": "I400_1_3",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "sensitivity_dial"
       },
       "scanner": {
         "index": 75,
@@ -3481,7 +3513,8 @@
       "event": 20509,
       "debug_key": "I400",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "sensitivity_dial"
       },
       "scanner": {
         "index": 76,
@@ -3500,7 +3533,8 @@
       "event": 20508,
       "debug_key": "I200_2_3",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "sensitivity_dial"
       },
       "scanner": {
         "index": 77,
@@ -3519,7 +3553,8 @@
       "event": 20507,
       "debug_key": "I200_1_3",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "sensitivity_dial"
       },
       "scanner": {
         "index": 78,
@@ -3538,7 +3573,8 @@
       "event": 20506,
       "debug_key": "I200",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "sensitivity_dial"
       },
       "scanner": {
         "index": 79,
@@ -3557,7 +3593,8 @@
       "event": 20505,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "sensitivity_dial"
       },
       "scanner": {
         "index": 80,
@@ -3576,7 +3613,8 @@
       "event": 20504,
       "debug_key": "ISO_L",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "sensitivity_dial"
       },
       "scanner": {
         "index": 81,
@@ -3615,7 +3653,8 @@
       "event": 12350,
       "debug_key": "E-D-2.7",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "exposure_compensation_dial"
       },
       "scanner": {
         "index": 83,
@@ -3634,7 +3673,8 @@
       "event": 12349,
       "debug_key": "E-D-2.3",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "exposure_compensation_dial"
       },
       "scanner": {
         "index": 84,
@@ -3673,7 +3713,8 @@
       "event": 12347,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "exposure_compensation_dial"
       },
       "scanner": {
         "index": 86,
@@ -3692,7 +3733,8 @@
       "event": 12346,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "exposure_compensation_dial"
       },
       "scanner": {
         "index": 87,
@@ -3731,7 +3773,8 @@
       "event": 12344,
       "debug_key": "E-D-0.7",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "exposure_compensation_dial"
       },
       "scanner": {
         "index": 89,
@@ -3750,7 +3793,8 @@
       "event": 12343,
       "debug_key": "E-D-0.3",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "exposure_compensation_dial"
       },
       "scanner": {
         "index": 90,
@@ -3789,7 +3833,8 @@
       "event": 12341,
       "debug_key": "E-D+0.3",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "exposure_compensation_dial"
       },
       "scanner": {
         "index": 92,
@@ -3808,7 +3853,8 @@
       "event": 12340,
       "debug_key": "E-D+0.7",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "exposure_compensation_dial"
       },
       "scanner": {
         "index": 93,
@@ -3847,7 +3893,8 @@
       "event": 12338,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "exposure_compensation_dial"
       },
       "scanner": {
         "index": 95,
@@ -3866,7 +3913,8 @@
       "event": 12337,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "exposure_compensation_dial"
       },
       "scanner": {
         "index": 96,
@@ -3905,7 +3953,8 @@
       "event": 12335,
       "debug_key": "E-D+2.3",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "exposure_compensation_dial"
       },
       "scanner": {
         "index": 98,
@@ -3924,7 +3973,8 @@
       "event": 12334,
       "debug_key": "E-D+2.7",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "exposure_compensation_dial"
       },
       "scanner": {
         "index": 99,
@@ -3983,7 +4033,8 @@
       "event": 8222,
       "debug_key": "CMD2_PUSH",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "front_command_dial"
       },
       "scanner": {
         "index": 102,
@@ -4002,7 +4053,8 @@
       "event": 8244,
       "debug_key": "FUNCTION2",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "fn2_button"
       },
       "scanner": {
         "index": 103,
@@ -4014,7 +4066,14 @@
           "upper": 0
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "xt3-fn2-button",
+        "expected_level": false,
+        "scanner": {
+          "kind": "direct"
+        }
+      }
     },
     {
       "id": "row-104",
@@ -4686,17 +4745,6 @@
       "id": "debug-62",
       "event": 62,
       "debug_key": "CMD2_R",
-      "target": {
-        "kind": "control",
-        "control_id": "front_command_dial"
-      },
-      "scanner": null,
-      "electrical": null
-    },
-    {
-      "id": "debug-8222",
-      "event": 8222,
-      "debug_key": "CMD2_PUSH",
       "target": {
         "kind": "control",
         "control_id": "front_command_dial"
