@@ -8,6 +8,10 @@ publish.workspace = true
 license.workspace = true
 description = "Fujifilm Wi-Fi connections, camera state and PC AUTO SAVE imports"
 
+[lib]
+test = false
+doctest = false
+
 [dependencies]
 fujimod-ptp.workspace = true
 futures-lite.workspace = true

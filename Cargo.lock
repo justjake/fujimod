@@ -3710,6 +3710,7 @@ dependencies = [
  "fujimod-emulator-devices",
  "fujimod-emulator-gui",
  "fujimod-emulator-session",
+ "fujimod-fuji-wireless",
  "fujimod-mcp-core",
  "fujimod-recording",
  "fujimod-remote",
