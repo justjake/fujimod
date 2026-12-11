@@ -17,9 +17,15 @@ impl<T: Transport> Session<T> {
     /// Opens session 1. OpenSession itself carries transaction id 0. A
     /// session left open by an interrupted run is reused.
     pub async fn open(transport: T) -> Result<Self> {
+        Self::open_at(transport, 0).await
+    }
+
+    /// Opens session 1 with OpenSession carrying transaction id `first`;
+    /// Fujifilm's Wi-Fi connection starts at 1.
+    pub async fn open_at(transport: T, first: u32) -> Result<Self> {
         let mut session = Self {
             transport,
-            transaction: 0,
+            transaction: first,
         };
         match session.call(OPEN_SESSION, &[1], None).await {
             Ok(_)

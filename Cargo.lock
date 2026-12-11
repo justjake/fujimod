@@ -3629,6 +3629,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "fujimod-fuji-wireless"
+version = "0.1.0"
+dependencies = [
+ "fujimod-ptp",
+ "futures-lite",
+ "futures-timer",
+]
+
+[[package]]
 name = "fujimod-javascript"
 version = "0.1.0"
 dependencies = [

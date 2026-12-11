@@ -87,6 +87,54 @@ impl DeviceInfo {
     }
 }
 
+/// An ObjectInfo dataset (PIMA 15740 5.5.2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObjectInfo {
+    pub storage: u32,
+    pub format: u16,
+    pub size: u32,
+    pub width: u32,
+    pub height: u32,
+    pub parent: u32,
+    pub filename: String,
+    pub capture_date: String,
+    pub modification_date: String,
+}
+impl ObjectInfo {
+    pub fn parse(data: &[u8]) -> Result<Self> {
+        let mut r = Reader::new(data);
+        let storage = r.u32()?;
+        let format = r.u16()?;
+        r.u16()?; // ProtectionStatus
+        let size = r.u32()?;
+        r.u16()?; // ThumbFormat
+        r.u32()?; // ThumbCompressedSize
+        r.u32()?; // ThumbPixWidth
+        r.u32()?; // ThumbPixHeight
+        let width = r.u32()?;
+        let height = r.u32()?;
+        r.u32()?; // ImageBitDepth
+        let parent = r.u32()?;
+        r.u16()?; // AssociationType
+        r.u32()?; // AssociationDesc
+        r.u32()?; // SequenceNumber
+        let filename = r.string()?;
+        let capture_date = r.string()?;
+        let modification_date = r.string()?;
+        Ok(Self {
+            storage,
+            format,
+            size,
+            width,
+            height,
+            parent,
+            filename,
+            capture_date,
+            modification_date,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -101,5 +149,30 @@ mod tests {
         let mut empty = Vec::new();
         write_string(&mut empty, "");
         assert_eq!(empty, [0]);
+    }
+
+    #[test]
+    fn object_info_reads_size_dimensions_and_names() {
+        let mut data = Vec::new();
+        data.extend_from_slice(&0x0001_0001u32.to_le_bytes());
+        data.extend_from_slice(&0x3801u16.to_le_bytes());
+        data.extend_from_slice(&0u16.to_le_bytes());
+        data.extend_from_slice(&10_586_497u32.to_le_bytes());
+        data.extend_from_slice(&0x3808u16.to_le_bytes());
+        for value in [0u32, 160, 120, 4896, 3264, 24, 0] {
+            data.extend_from_slice(&value.to_le_bytes());
+        }
+        data.extend_from_slice(&0u16.to_le_bytes());
+        data.extend_from_slice(&0u32.to_le_bytes());
+        data.extend_from_slice(&0u32.to_le_bytes());
+        for text in ["DSCF0001.JPG", "20261211T120000", "", ""] {
+            write_string(&mut data, text);
+        }
+        let info = ObjectInfo::parse(&data).unwrap();
+        assert_eq!(info.format, 0x3801);
+        assert_eq!(info.size, 10_586_497);
+        assert_eq!((info.width, info.height), (4896, 3264));
+        assert_eq!(info.filename, "DSCF0001.JPG");
+        assert_eq!(info.capture_date, "20261211T120000");
     }
 }
