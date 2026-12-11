@@ -340,7 +340,7 @@ impl Session {
             prepared,
             fujimod_emulator_boot::InputBytes {
                 update,
-                boot_rom,
+                boot_rom: Some(boot_rom),
                 nand,
                 settings,
                 clock_seconds_2000: request.clock_seconds2000,

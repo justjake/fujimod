@@ -2,6 +2,7 @@
 
 mod catalog_plans;
 mod exr2_stock_rec;
+mod exr2_rom_handoff;
 mod support;
 mod x70_image;
 mod x70_options;

@@ -26,7 +26,6 @@ xp5-startup = [
   "dep:fujimod-firmware",
   "dep:ctrlc",
   "dep:regex",
-  "dep:toml",
   "dep:zstd",
 ]
 
@@ -54,6 +53,7 @@ fujimod-settings.workspace = true
 fujimod-recording.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
+toml = "1.1"
 sha2.workspace = true
 zrip = { version = "0.8.32", default-features = false, features = ["std", "simd"] }
 tsify.workspace = true
@@ -76,7 +76,6 @@ fujimod-framebuffer = { workspace = true, optional = true }
 fujimod-firmware = { workspace = true, optional = true }
 ctrlc = { version = "3", optional = true }
 regex = { version = "1", optional = true }
-toml = { version = "1.1", optional = true }
 zstd = { version = "0.13", optional = true }
 
 [dev-dependencies]
