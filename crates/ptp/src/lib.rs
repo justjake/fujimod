@@ -7,7 +7,7 @@ mod stream;
 mod usb;
 
 pub use container::{Container, ContainerKind};
-pub use dataset::{DeviceInfo, Reader, write_string};
+pub use dataset::{DeviceInfo, ObjectInfo, Reader, write_string};
 pub use session::{Reply, Session};
 pub use stream::StreamTransport;
 pub use usb::{UsbPipe, UsbTransport};
@@ -28,6 +28,7 @@ pub const GET_DEVICE_INFO: u16 = 0x1001;
 pub const OPEN_SESSION: u16 = 0x1002;
 pub const CLOSE_SESSION: u16 = 0x1003;
 pub const GET_OBJECT_HANDLES: u16 = 0x1007;
+pub const GET_OBJECT_INFO: u16 = 0x1008;
 pub const GET_OBJECT: u16 = 0x1009;
 pub const DELETE_OBJECT: u16 = 0x100b;
 pub const GET_DEVICE_PROP_VALUE: u16 = 0x1015;

@@ -1,0 +1,40 @@
+//! Fujifilm's Wi-Fi protocols over byte streams the caller opens.
+
+mod autosave;
+mod connection;
+mod state;
+
+pub use autosave::{begin_import, download, object_handles, object_info};
+pub use connection::{Camera, Client, Connection, PTP_PORT, connect};
+pub use state::{
+    AUTOSAVE_VERSION, CAMERA_STATE, CLIENT_STATE, CORRECT_FILE_SIZE, CameraState, EVENTS, events,
+};
+
+use std::fmt;
+
+#[derive(Debug)]
+pub enum Error {
+    Ptp(fujimod_ptp::Error),
+    /// The camera refused the connection, with its reason code.
+    Refused(u32),
+    Protocol(String),
+    /// The camera did not reach the expected state in time.
+    Timeout(String),
+}
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Ptp(e) => write!(f, "{e}"),
+            Self::Refused(code) => write!(f, "the camera refused the connection ({code:#x})"),
+            Self::Protocol(e) => write!(f, "Fujifilm Wi-Fi protocol error: {e}"),
+            Self::Timeout(e) => write!(f, "timed out: {e}"),
+        }
+    }
+}
+impl std::error::Error for Error {}
+impl From<fujimod_ptp::Error> for Error {
+    fn from(error: fujimod_ptp::Error) -> Self {
+        Self::Ptp(error)
+    }
+}
+pub type Result<T> = std::result::Result<T, Error>;
