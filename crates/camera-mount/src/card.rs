@@ -2,7 +2,7 @@
 use fujimod_camera_mount::{
     CameraFs, Device, IO_BYTES, Node, files, read_only::ReadOnly, usb::UsbDevice,
 };
-use fujimod_usb::{connection::DiscoverySource, ff80::commands::memory::DebugMemoryLimits};
+use fujimod_usb::ff80::commands::memory::DebugMemoryLimits;
 use sha2::{Digest, Sha256};
 use std::{
     num::NonZeroU32,
@@ -280,17 +280,7 @@ fn main() {
     };
     let page = NonZeroU32::new(256).expect("constant");
     let started = Instant::now();
-    let discovery = DiscoverySource::from_proxy_config(
-        std::env::var("FUJIMOD_USB_PROXY_URL").ok(),
-        std::env::var("FUJIMOD_USB_PROXY_TOKEN").ok(),
-        Some(
-            std::env::var("FUJIMOD_USB_PROXY_REASON")
-                .unwrap_or_else(|_| std::env::args().collect::<Vec<_>>().join(" ")),
-        ),
-    )
-    .unwrap_or_else(|e| fail(e));
     let (usb, regions) = UsbDevice::connect(
-        discovery,
         firmware,
         device,
         DebugMemoryLimits {

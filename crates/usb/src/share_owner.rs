@@ -1,9 +1,6 @@
 //! Native owner of a persistent share link: one local camera, served to the
 //! link's controllers with the browser owner's protocol (SHARING.md).
-use crate::{
-    connection::DiscoverySource,
-    owner::{DeviceOwner, DeviceOwners, Exporter},
-};
+use crate::owner::{DeviceOwner, DeviceOwners, Exporter};
 use fujimod_usb_proxy::{
     Completion, Message, Operation,
     pipeline::Pipeline,
@@ -120,19 +117,16 @@ fn log(line: impl AsRef<str>) {
     println!("{}", line.as_ref());
 }
 
-/// Wait for a local camera or select a proxy camera, then serve it in `ticket`'s room.
-/// Signaling loss rejoins and camera loss keeps the room. A proxy's `ready`
-/// file can supply new endpoint credentials after the camera reconnects.
+/// Wait for the selected local camera, then serve it on `ticket`'s room until
+/// the process is stopped. Signaling loss rejoins; camera loss keeps the room.
 pub async fn serve(
     ticket: OwnerTicket,
     selector: Option<String>,
-    discovery: DiscoverySource,
-    ready: Option<std::path::PathBuf>,
     hooks: OwnerHooks,
 ) -> crate::Result<()> {
     let link = Ticket::from_url(&ticket.link)?.ok_or_else(|| error("invalid share link"))?;
-    if matches!(discovery, DiscoverySource::Proxy { .. }) {
-        let source = Source::proxy(&discovery, selector.as_deref(), ready).await?;
+    let selector = selector.or_else(|| std::env::var("FUJIMOD_USB_DEVICE").ok());
+    if let Some(source) = Source::configured_proxy(selector.as_deref()).await? {
         return serve_room(
             ticket,
             Arc::new(Shared {

@@ -16,15 +16,15 @@ its own connection.
 
 ## Native tools
 
-The complete browser URL is the connection setting for native commands such as
-`fujimod-raw-convert`, `fujimod-mount` and `fujimod-card`.
+The complete browser URL is also the connection setting for any native FujiMod
+Rust or Python tool using normal discovery:
 
 ```sh
 export FUJIMOD_USB_PROXY_URL='https://your-site/dev-tools/#?remotecontrol=...'
 # Run the intended FujiMod command normally. No separate token is required.
 ```
 
-Rust, Python, JavaScript and Pyodide discovery accept the same URL through
+Explicit Rust/Python/JavaScript/Pyodide discovery accepts the same URL:
 `discover_proxy(link, "", filter)` / `usb.discoverProxy(link, "", filter)`.
 The ordinary Connection and Session APIs execute their existing codecs and
 tracing through the selected transport. No firmware command is implemented by

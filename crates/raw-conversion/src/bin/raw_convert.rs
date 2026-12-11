@@ -2,9 +2,7 @@
 //! (crates/raw-conversion/README.md).
 use fujimod_ptp::{Session, UsbTransport};
 use fujimod_raw_conversion::{card, chart_slot, run};
-use fujimod_usb::connection::{
-    self, BulkPipe, Connection, DeviceFilter, DiscoverySource, TransferOptions,
-};
+use fujimod_usb::connection::{self, BulkPipe, Connection, DeviceFilter, TransferOptions};
 use std::{collections::BTreeMap, num::NonZeroU32, path::PathBuf, time::Duration};
 
 const USAGE: &str = "usage:
@@ -99,16 +97,8 @@ async fn main_async(args: Vec<String>) -> Result<(), String> {
 }
 
 async fn open() -> Result<Session<UsbTransport<BulkPipe>>, String> {
-    let discovery = DiscoverySource::from_proxy_config(
-        std::env::var("FUJIMOD_USB_PROXY_URL").ok(),
-        std::env::var("FUJIMOD_USB_PROXY_TOKEN").ok(),
-        Some(
-            std::env::var("FUJIMOD_USB_PROXY_REASON")
-                .unwrap_or_else(|_| std::env::args().collect::<Vec<_>>().join(" ")),
-        ),
-    )
-    .map_err(|e| e.to_string())?;
-    let devices = connection::discover(&discovery, DeviceFilter::Fujifilm)
+    // FUJIMOD_USB_PROXY_URL selects a shared camera; otherwise local USB.
+    let devices = connection::discover(DeviceFilter::Fujifilm)
         .await
         .map_err(|e| e.to_string())?;
     let [device] = devices.as_slice() else {

@@ -36,11 +36,11 @@ nusb = { workspace = true, features = ["smol"] }
 
 [[bin]]
 name = "fujimod-usb-agent"
-path = "src/bin/agent.rs"
+path = "src/agent.rs"
 
 [[bin]]
 name = "fujimod-card"
-path = "src/bin/card.rs"
+path = "src/card.rs"
 
 
 [target.'cfg(target_os = "macos")'.dependencies]

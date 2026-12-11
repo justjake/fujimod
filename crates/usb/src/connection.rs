@@ -92,74 +92,38 @@ impl Device {
 fn matches_filter(d: &Device, filter: DeviceFilter) -> bool {
     d.vendor_id() == 0x04cb && (filter == DeviceFilter::Fujifilm || d.product_id() == 0xff80)
 }
-/// Selects where to enumerate devices.
-pub enum DiscoverySource {
-    Local,
-    Proxy {
-        url: String,
-        token: String,
-        reason: Option<String>,
-    },
-}
-
-impl DiscoverySource {
-    /// Resolve optional proxy settings. A share link carries its own token.
-    pub fn from_proxy_config(
-        url: Option<String>,
-        token: Option<String>,
-        reason: Option<String>,
-    ) -> Result<Self> {
-        let Some(url) = url else {
-            return Ok(Self::Local);
-        };
+pub async fn discover(filter: DeviceFilter) -> Result<Vec<Device>> {
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Ok(url) = std::env::var("FUJIMOD_USB_PROXY_URL") {
         let token = if fujimod_webrtc::share::Ticket::from_url(&url)?.is_some() {
             String::new()
         } else {
-            token.ok_or_else(|| fujimod_usb_proxy::Error("A USB proxy token is required".into()))?
+            std::env::var("FUJIMOD_USB_PROXY_TOKEN").map_err(|_| {
+                fujimod_usb_proxy::Error("FUJIMOD_USB_PROXY_TOKEN is required".into())
+            })?
         };
-        Ok(Self::Proxy { url, token, reason })
+        // A persistent share whose owner is away is a camera that is not
+        // connected yet, not a failure; tools wait as for an unplugged camera.
+        return match discover_proxy(&url, &token, filter).await {
+            Err(error) if error.to_string().contains("Camera share offline") => Ok(Vec::new()),
+            result => result,
+        };
     }
+    Ok(nusb::list_devices()
+        .await?
+        .map(Device::Local)
+        .filter(|d| matches_filter(d, filter))
+        .collect())
 }
-
-pub async fn discover(source: &DiscoverySource, filter: DeviceFilter) -> Result<Vec<Device>> {
-    match source {
-        DiscoverySource::Local => Ok(nusb::list_devices()
-            .await?
-            .map(Device::Local)
-            .filter(|d| matches_filter(d, filter))
-            .collect()),
-        DiscoverySource::Proxy { url, token, reason } => {
-            match discover_proxy_devices(url, token, reason.as_deref(), filter).await {
-                // An offline persistent share is equivalent to an unplugged camera.
-                Err(Error::Proxy(error)) if error.0.contains("Camera share offline") => {
-                    Ok(Vec::new())
-                }
-                result => result,
-            }
-        }
-    }
-}
-
 /// Explicit remote discovery works in Rust, native Python and browser Wasm.
-/// Reports proxy errors, including an offline share.
+/// Failure never falls back to a local camera.
 pub async fn discover_proxy(url: &str, token: &str, filter: DeviceFilter) -> Result<Vec<Device>> {
-    discover_proxy_devices(url, token, None, filter).await
-}
-
-async fn discover_proxy_devices(
-    url: &str,
-    token: &str,
-    reason: Option<&str>,
-    filter: DeviceFilter,
-) -> Result<Vec<Device>> {
-    Ok(
-        fujimod_usb_proxy::Client::discover_with_reason(url, token, reason)
-            .await?
-            .into_iter()
-            .map(Device::Proxy)
-            .filter(|d| matches_filter(d, filter))
-            .collect(),
-    )
+    Ok(fujimod_usb_proxy::Client::discover(url, token)
+        .await?
+        .into_iter()
+        .map(Device::Proxy)
+        .filter(|d| matches_filter(d, filter))
+        .collect())
 }
 
 /// Descriptor inspection only; does not claim or configure an interface.
@@ -864,40 +828,6 @@ impl Io for Backend {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn proxy_config_selects_local_or_requires_relay_credentials() {
-        assert!(matches!(
-            DiscoverySource::from_proxy_config(None, Some("token".into()), None).unwrap(),
-            DiscoverySource::Local
-        ));
-        let url = "ws://127.0.0.1/usb-proxy/ws";
-        assert!(matches!(
-            DiscoverySource::from_proxy_config(Some(url.into()), None, None),
-            Err(Error::Proxy(_))
-        ));
-        assert!(matches!(
-            DiscoverySource::from_proxy_config(Some(url.into()), Some("token".into()), None)
-                .unwrap(),
-            DiscoverySource::Proxy { url: endpoint, token, reason: None }
-                if endpoint == url && token == "token"
-        ));
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    #[test]
-    fn proxy_config_accepts_a_share_link_without_a_separate_token() {
-        let owner = fujimod_webrtc::share::OwnerTicket::create(
-            "ws://127.0.0.1/usb-proxy/signal",
-            "https://example.test",
-        )
-        .unwrap();
-        assert!(matches!(
-            DiscoverySource::from_proxy_config(Some(owner.link), None, None).unwrap(),
-            DiscoverySource::Proxy { token, .. } if token.is_empty()
-        ));
-    }
-
     #[test]
     fn endpoint_selection_never_silently_chooses_first_pair() {
         assert_eq!(bulk_pair([0x82, 0x03]).unwrap(), (0x82, 3));

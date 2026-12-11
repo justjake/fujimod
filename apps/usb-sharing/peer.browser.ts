@@ -114,34 +114,20 @@ try {
     { repo, base, signal: address.href, relay: Boolean(relay) },
   );
   const setup = String.raw`
-import os
 from fujimod import usb
-devices=await usb.discover_proxy(os.environ["FUJIMOD_USB_PROXY_URL"], "", usb.DeviceFilter.Diagnostic)
+from fujimod.usb import blocking
+devices=blocking.discover(usb.DeviceFilter.Diagnostic)
 assert len(devices)==1
-choices=await usb.interfaces(devices[0])
+choices=blocking.interfaces(devices[0])
 limits=usb.FirmwareLimits(memory_read=256,memory_write=256,configuration=256,console=4096)
 `;
   async function native(source: string) {
     const env: NodeJS.ProcessEnv = { ...process.env, FUJIMOD_USB_PROXY_URL: link };
     delete env.FUJIMOD_USB_PROXY_TOKEN;
-    const script = (setup + source)
-      .split('\n')
-      .map((line) => '    ' + line)
-      .join('\n');
-    const child = spawn(
-      process.env.PYTHON || 'python3',
-      [
-        '-c',
-        `import asyncio
-async def main():
-${script}
-asyncio.run(main())`,
-      ],
-      {
-        env,
-        stdio: ['ignore', 'pipe', 'pipe'],
-      },
-    );
+    const child = spawn(process.env.PYTHON || 'python3', ['-c', setup + source], {
+      env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
     let out = '',
       error = '';
     child.stdout.on('data', (data) => {
@@ -160,14 +146,14 @@ asyncio.run(main())`,
     return out;
   }
   await native(String.raw`
-session=await usb.Session.open(devices[0],choices[0],limits,timeout_ms=20000)
-assert await session.device_info(usb.InfoSelector.Product)=='SYNTHETIC'
+session=blocking.Session.open(devices[0],choices[0],limits,timeout_ms=20000)
+assert session.device_info(usb.InfoSelector.Product)=='SYNTHETIC'
 print('identified',flush=True)
 payload=bytes(range(256))*8192
-await session.write_data(payload)
+session.write_data(payload)
 print('uploaded',flush=True)
-assert await session.read_data(0,len(payload))==payload
-await session.close()
+assert session.read_data(0,len(payload))==payload
+session.close()
 `);
   await page.evaluate(
     async ({ repo, link, relay }) => {
@@ -203,7 +189,7 @@ await session.close()
     { repo, link, relay: Boolean(relay) },
   );
   await native(String.raw`
-try: await usb.Session.open(devices[0],choices[0],limits)
+try: blocking.Session.open(devices[0],choices[0],limits)
 except usb.UsbError as error: assert 'in use' in str(error),str(error)
 else: raise AssertionError('Second controller acquired the device')
 `);
