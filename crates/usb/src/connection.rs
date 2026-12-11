@@ -539,6 +539,24 @@ impl BulkPipe {
     }
 }
 
+impl fujimod_ptp::UsbPipe for BulkPipe {
+    async fn write(&mut self, bytes: &[u8]) -> std::result::Result<(), String> {
+        BulkPipe::write(self, bytes)
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    async fn read(&mut self, maximum: usize) -> std::result::Result<Vec<u8>, String> {
+        BulkPipe::read(self, maximum)
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    fn packet_size(&self) -> usize {
+        BulkPipe::packet_size(self)
+    }
+}
+
 pub(crate) fn bulk_pair<A: std::borrow::Borrow<u8>>(
     addresses: impl IntoIterator<Item = A>,
 ) -> Result<(u8, u8)> {

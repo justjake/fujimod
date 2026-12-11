@@ -16,5 +16,6 @@ platforms = [
 
 # The desktop app's Tauri stack only builds on native hosts. Unifying it into
 # the hack would put GTK, WebView and their helpers in every Wasm build.
+# Keep PTP usable without the workspace hack's network stack.
 [traversal-excludes]
-workspace-members = ["fujimod-emulator-gui-app"]
+workspace-members = ["fujimod-emulator-gui-app", "fujimod-ptp"]

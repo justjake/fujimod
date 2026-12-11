@@ -17,6 +17,7 @@ path = "src/bin/raw_convert.rs"
 test = false
 
 [dependencies]
+fujimod-ptp.workspace = true
 fujimod-usb = { path = "../usb" }
 futures-lite.workspace = true
 futures-timer.workspace = true

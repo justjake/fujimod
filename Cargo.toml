@@ -15,6 +15,7 @@ members = [
   "crates/runtime-install",
   "crates/usb-proxy",
   "crates/webrtc",
+  "crates/ptp",
   "crates/raw-conversion",
   "crates/multishot",
   "crates/sync-protocol",
@@ -282,6 +283,7 @@ smoltcp = { version = "0.12", default-features = false, features = [
   "proto-dns",
   "socket-udp",
 ] }
+fujimod-ptp = { path = "crates/ptp", version = "0.1.0" }
 fujimod-usb = { path = "crates/usb", version = "0.1.0" }
 fujimod-usb-app80 = { path = "crates/usb-app80", version = "0.1.0" }
 fujimod-usb-app80-types = { path = "crates/usb-app80-types", version = "0.1.0" }

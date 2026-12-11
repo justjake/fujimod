@@ -4,7 +4,6 @@ pub mod card;
 pub mod chart_slot;
 pub mod jpeg;
 pub mod profile;
-pub mod ptp;
 pub mod run;
 
 #[cfg(test)]

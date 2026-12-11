@@ -3744,6 +3744,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "fujimod-ptp"
+version = "0.1.0"
+
+[[package]]
 name = "fujimod-python-app80"
 version = "0.1.0"
 dependencies = [
@@ -3979,6 +3983,7 @@ dependencies = [
 name = "fujimod-raw-conversion"
 version = "0.1.0"
 dependencies = [
+ "fujimod-ptp",
  "fujimod-usb",
  "fujimod-workspace-hack",
  "futures-lite",
@@ -4088,6 +4093,7 @@ dependencies = [
  "async-net",
  "async-tungstenite",
  "fujimod-catalog-card",
+ "fujimod-ptp",
  "fujimod-usb-proxy",
  "fujimod-webrtc",
  "fujimod-workspace-hack",
