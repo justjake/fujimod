@@ -66,6 +66,7 @@ export function EmulatorWorkspace(props: {
         <ViewerOverlays viewer={props.runtime?.viewer} />
         <PowerOff
           visible={props.state.poweredOn === false && !props.state.loading && !props.state.fault}
+          switchWake={!!props.runtime?.panel.read().modeledPowerOn}
           turnOn={() => void props.runtime?.turnOn()}
         />
         <div class="ghost" aria-hidden="true" />

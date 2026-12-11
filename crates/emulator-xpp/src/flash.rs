@@ -10,6 +10,7 @@
 //! contents, erased (0xff) past the supplied image.
 use fujimod_emulator_devices::parts::micron_nor;
 use fujimod_emulator_devices::{Cx, Device, Record, Value as Field};
+use fujimod_emulator_devices::{capability::FlashStore, checkpoint::Checkpoint};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -321,7 +322,7 @@ impl Aperture {
             || !page_ok
             || (contents.unreported && contents.page.is_none())
             || contents.overlay.iter().any(|(&index, bytes)| {
-                (index + 1) * GRANULE > self.size || bytes.len() as u64 != GRANULE
+                index >= self.size / GRANULE || bytes.len() as u64 != GRANULE
             })
         {
             return Err("Invalid X-Processor Pro flash contents".into());
@@ -532,6 +533,12 @@ impl Device for FlashController {
     fn name(&self) -> &'static str {
         "xpp-flash"
     }
+    fn flash_store(&self) -> Option<&(dyn FlashStore + 'static)> {
+        Some(self)
+    }
+    fn flash_store_mut(&mut self) -> Option<&mut (dyn FlashStore + 'static)> {
+        Some(self)
+    }
     fn read(&mut self, cx: &mut Cx<'_>, address: u64, size: u8) -> u64 {
         self.advance(cx);
         if self.aperture.contains(address, size as usize) {
@@ -712,6 +719,60 @@ impl Device for FlashController {
     }
     fn fingerprint(&self) -> Result<Value, String> {
         Ok(self.checkpoint()?.state())
+    }
+}
+
+const COMMITTED_NOR: &str = "xpp-nor-committed";
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CommittedNor {
+    base: Value,
+    size: u64,
+    overlay: BTreeMap<u64, Vec<u8>>,
+}
+
+impl FlashController {
+    fn committed_contents(&self, saved: &Checkpoint) -> Result<Contents, String> {
+        let saved: CommittedNor = saved.decode(COMMITTED_NOR)?;
+        if saved.size != self.aperture.size
+            || saved.base != fujimod_emulator_devices::state::bytes(&self.aperture.image)
+        {
+            return Err("Committed X-Processor Pro NOR backing differs".into());
+        }
+        let contents = Contents {
+            overlay: saved.overlay,
+            ..Contents::default()
+        };
+        self.aperture.check_contents(&contents)?;
+        Ok(contents)
+    }
+}
+
+impl FlashStore for FlashController {
+    fn committed(&self) -> Result<Checkpoint, String> {
+        let contents = self
+            .aperture
+            .contents
+            .lock()
+            .map_err(|_| "X-Processor Pro NOR lock poisoned")?;
+        Checkpoint::encode(
+            COMMITTED_NOR,
+            &CommittedNor {
+                base: fujimod_emulator_devices::state::bytes(&self.aperture.image),
+                size: self.aperture.size,
+                overlay: contents.overlay.clone(),
+            },
+        )
+    }
+
+    fn validate_committed(&self, saved: &Checkpoint) -> Result<(), String> {
+        self.committed_contents(saved).map(|_| ())
+    }
+
+    fn retain_committed(&mut self, saved: &Checkpoint) -> Result<(), String> {
+        self.aperture
+            .restore_contents(self.committed_contents(saved)?)
     }
 }
 

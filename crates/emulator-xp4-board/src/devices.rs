@@ -1,6 +1,10 @@
 //! Common Device/Host adapter owned by the Unicorn application CPU profile.
 //! Devices receive physical RAM, guest time and IRQ lines, never CPU state.
-use fujimod_emulator_devices::{Cx, Device, checkpoint::Checkpoint};
+use fujimod_emulator_devices::{
+    Cx, Device,
+    capability::{FlashStore, SerialStatus},
+    checkpoint::Checkpoint,
+};
 use fujimod_emulator_ip::usb::dwc3::{self, Dwc3};
 use fujimod_emulator_xp4_io::adc::Adc;
 use fujimod_emulator_xp4_io::spi::Spi;
@@ -22,6 +26,9 @@ impl SpiLink {
 impl serial_link::SerialPeer for SpiLink {
     fn timed(&self) -> Result<bool, String> {
         Ok(self.spi()?.dma_timed())
+    }
+    fn supply_is_off(&self) -> Result<bool, String> {
+        Ok(self.spi()?.supply_is_off())
     }
     fn verify(&self, progress: serial_link::TransferProgress) -> Result<(), String> {
         self.spi()?.dma_verify(
@@ -57,6 +64,70 @@ impl serial_link::SerialPeer for SpiLink {
 }
 
 pub(crate) struct Connected<T>(pub(crate) Arc<Mutex<T>>);
+
+impl<T: Device> SerialStatus for Connected<T> {
+    fn status_value(&self, route: usize, register: u8) -> Result<u16, String> {
+        self.0
+            .lock()
+            .map_err(|_| "XP4 serial lock poisoned")?
+            .serial_status()
+            .ok_or("XP4 device has no serial status input")?
+            .status_value(route, register)
+    }
+
+    fn status_input_bits(
+        &mut self,
+        route: usize,
+        register: u8,
+        mask: u16,
+        value: u16,
+    ) -> Result<(), String> {
+        self.0
+            .lock()
+            .map_err(|_| "XP4 serial lock poisoned")?
+            .serial_status_mut()
+            .ok_or("XP4 device has no serial status input")?
+            .status_input_bits(route, register, mask, value)
+    }
+
+    fn status_input(&mut self, route: usize, register: u8, value: u16) -> Result<(), String> {
+        self.0
+            .lock()
+            .map_err(|_| "XP4 serial lock poisoned")?
+            .serial_status_mut()
+            .ok_or("XP4 device has no serial status input")?
+            .status_input(route, register, value)
+    }
+}
+
+impl<T: Device> FlashStore for Connected<T> {
+    fn committed(&self) -> Result<Checkpoint, String> {
+        self.0
+            .lock()
+            .map_err(|_| "XP4 flash lock poisoned")?
+            .flash_store()
+            .ok_or("XP4 device has no flash store")?
+            .committed()
+    }
+
+    fn validate_committed(&self, saved: &Checkpoint) -> Result<(), String> {
+        self.0
+            .lock()
+            .map_err(|_| "XP4 flash lock poisoned")?
+            .flash_store()
+            .ok_or("XP4 device has no flash store")?
+            .validate_committed(saved)
+    }
+
+    fn retain_committed(&mut self, saved: &Checkpoint) -> Result<(), String> {
+        self.0
+            .lock()
+            .map_err(|_| "XP4 flash lock poisoned")?
+            .flash_store_mut()
+            .ok_or("XP4 device has no flash store")?
+            .retain_committed(saved)
+    }
+}
 /// The shared model's execute-in-place epoch, read through its lock.
 impl<T: Device> fujimod_emulator_devices::capability::ExecuteInPlace for Connected<T> {
     fn epoch(&self) -> u64 {
@@ -174,6 +245,22 @@ impl<T: Device> fujimod_emulator_devices::capability::UsbPort for Connected<T> {
 impl<T: Device> Device for Connected<T> {
     fn name(&self) -> &'static str {
         self.0.lock().unwrap().name()
+    }
+    fn flash_store(&self) -> Option<&(dyn FlashStore + 'static)> {
+        self.0.lock().ok()?.flash_store()?;
+        Some(self)
+    }
+    fn flash_store_mut(&mut self) -> Option<&mut (dyn FlashStore + 'static)> {
+        self.0.lock().ok()?.flash_store_mut()?;
+        Some(self)
+    }
+    fn serial_status(&self) -> Option<&(dyn SerialStatus + 'static)> {
+        self.0.lock().ok()?.serial_status()?;
+        Some(self)
+    }
+    fn serial_status_mut(&mut self) -> Option<&mut (dyn SerialStatus + 'static)> {
+        self.0.lock().ok()?.serial_status_mut()?;
+        Some(self)
     }
     fn analog_inputs(
         &self,
@@ -471,6 +558,7 @@ impl Devices {
         retained_registers: Vec<u8>,
         alarm: Option<fujimod_emulator_xp4_io::checksum_power_serial::AlarmConfig>,
         rules: Option<fujimod_emulator_xp4_io::checksum_power_serial::PeerRules>,
+        input_masks: BTreeMap<u8, u16>,
     ) -> Result<(), String> {
         let pins = self
             .pins
@@ -488,7 +576,8 @@ impl Devices {
             rtc,
             retained_registers,
             alarm,
-        )?;
+        )?
+        .with_input_masks(input_masks)?;
         let part = match rules {
             Some(rules) => part.with_rules(rules)?,
             None => part,
@@ -1166,6 +1255,7 @@ impl Devices {
         ibuf: Option<(u64, u32, u64, u64, u64, String)>,
         statistics_in_memory: bool,
         frame_start_pulse: Option<u32>,
+        unit_irq: Option<u32>,
         frame_timing: Option<fujimod_emulator_sensor_input::sensor::GeneratorTiming>,
         still_scene: Option<crate::definition::ImagingStillScene>,
         single_read_descriptor: bool,
@@ -1186,6 +1276,7 @@ impl Devices {
                 .chain(&timing_irqs)
                 .chain(raw_dma)
                 .chain(&frame_start_pulse)
+                .chain(&unit_irq)
                 .any(|i| !(32..512).contains(i))
         {
             return Err("Invalid XP4 imaging map".into());
@@ -1242,6 +1333,9 @@ impl Devices {
         let shared_sensor = sensor.clone();
         let mut command = sensor::Command::new(command_base, sensor.clone(), command_ticks)?
             .with_retained_words_and_channels();
+        if let Some(line) = unit_irq {
+            command = command.with_unit_irq(line);
+        }
         if single_read_descriptor {
             command = command.with_single_read_descriptor();
         }
@@ -1348,13 +1442,14 @@ impl Devices {
                 extra.push((sram, bank_size * 2, Box::new(statistics)));
             }
         }
-        // The command window runs to 0x400: after the command words (..0x240), X-T3 5.11 drives the
+        // After the command words (..0x240), X-T3 5.11 drives the
         // trigger channels 0x280, 0x2c0, 0x300 and 0x340 (setters 0x104d5e0..0x104d8xx: FUN_01dcd514
         // configures a channel, writing 0x40100 to +0x288; FUN_01dcd818 starts and stops it through
-        // +0x284 bit 0; FUN_01dcd9d4 reads it back). The sensor command model owns those channels.
+        // +0x284 bit 0; FUN_01dcd9d4 reads it back). The sensor command model owns those channels
+        // and the unit's stop acknowledgement at +0x400, polled during X-S10 3.11 shutdown.
         let extra_count = extra.len();
         for (base, size, model) in [
-            (command_base, 0x400, Box::new(command) as Box<dyn Device>),
+            (command_base, 0x430, Box::new(command) as Box<dyn Device>),
             (receiver_base, 0x254, Box::new(receiver) as Box<dyn Device>),
         ]
         .into_iter()
@@ -2548,6 +2643,7 @@ mod imaging_admission_tests {
                         None,
                         None,
                         None,
+                        None,
                         false,
                     )
                     .is_err()
@@ -2563,6 +2659,7 @@ mod imaging_admission_tests {
                     (Some((0x59, 4)), Some((0, 1))),
                     None,
                     false,
+                    None,
                     None,
                     None,
                     None,
@@ -2587,6 +2684,7 @@ mod imaging_admission_tests {
                         Some(line),
                         None,
                         None,
+                        None,
                         false,
                     )
                     .is_err(),
@@ -2609,6 +2707,7 @@ mod imaging_admission_tests {
                 None,
                 false,
                 pulse,
+                None,
                 None,
                 None,
                 false,
@@ -2661,6 +2760,7 @@ mod imaging_admission_tests {
                 None,
                 false,
                 Some(101),
+                None,
                 timing,
                 None,
                 false,

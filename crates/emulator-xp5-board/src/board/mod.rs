@@ -44,6 +44,9 @@ pub struct Resources {
     /// Verified and decoded image backing, shared by aperture, controller and DMA.
     pub storage: Option<flash_storage::Medium>,
     pub displays: BTreeMap<u64, display::Config>,
+    pub serial_hold: Option<(u64, fujimod_emulator_devices::power_supply::SerialHold)>,
+    pub alarm_controller: Option<u64>,
+    pub power_resource: Option<String>,
     /// Extended-timer PWM words, read by the IBIS stage model behind input capture.
     pub pwm: fujimod_emulator_xp5_io::timer::PwmOutputs,
     /// The supply rail the power latch releases and the power controller's
@@ -833,7 +836,19 @@ fn register_with_resources(
                     resources.pins.clone(),
                     &window.options,
                     resources.counting_dial,
-                    resources.power.as_ref(),
+                    resources.power.as_ref().filter(|_| {
+                        resources.power_resource.is_none()
+                            || resources.alarm_controller == Some(window.base)
+                            || resources
+                                .serial_hold
+                                .as_ref()
+                                .is_some_and(|(base, _)| *base == window.base)
+                    }),
+                    resources
+                        .serial_hold
+                        .as_ref()
+                        .filter(|(base, _)| *base == window.base)
+                        .map(|(_, hold)| hold),
                 )?),
             )?;
         }
@@ -850,6 +865,20 @@ pub fn register_all(
     resources: &mut Resources,
     unknown: &mut dyn FnMut(&DeviceWindow) -> Result<(), String>,
 ) -> Result<(), String> {
+    for controller in resources
+        .alarm_controller
+        .into_iter()
+        .chain(resources.serial_hold.as_ref().map(|(base, _)| *base))
+    {
+        if !windows
+            .iter()
+            .any(|window| window.base == controller && window.kind == "spi-controller")
+        {
+            return Err(format!(
+                "power rail has no SPI controller at {controller:#x}"
+            ));
+        }
+    }
     imaging::register_all(bus, windows, &resources.pins)?;
     let mut aperture = false;
     for w in windows.iter().filter(|w| w.kind == "flash-storage") {

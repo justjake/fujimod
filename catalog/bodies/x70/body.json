@@ -1525,6 +1525,16 @@
     "channel": 0,
     "select_connection_id": "power-controller-select"
   },
+  "power_supply": {
+    "resource": "clocks",
+    "switch": {
+      "control": "power_switch",
+      "on": "ON"
+    },
+    "logic_inputs": [
+      "usb_cable"
+    ]
+  },
   "card_slot": {
     "part_id": "sd-card",
     "connection_id": "sd-card",
@@ -1536,6 +1546,16 @@
     {
       "id": "sd_card",
       "basis": "X70 specifications: one SD card slot (UHS-I)."
+    }
+  ],
+  "durable_media": [
+    {
+      "kind": "card",
+      "resource": "sd"
+    },
+    {
+      "kind": "nand",
+      "resource": "nand"
     }
   ],
   "control_bus_chips": [

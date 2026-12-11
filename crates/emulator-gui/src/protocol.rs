@@ -49,6 +49,8 @@ pub(crate) enum Event {
         positions: std::collections::BTreeMap<String, String>,
         #[serde(rename = "poweredOn")]
         powered_on: bool,
+        #[serde(rename = "poweredOff")]
+        powered_off: bool,
     },
 }
 
@@ -114,6 +116,7 @@ mod tests {
                 inputs: Vec::new(),
                 positions: Default::default(),
                 powered_on: true,
+                powered_off: false,
             }
             .json()
             .unwrap(),
@@ -121,5 +124,6 @@ mod tests {
         .unwrap();
         assert_eq!(state["type"], "state");
         assert_eq!(state["poweredOn"], true);
+        assert_eq!(state["poweredOff"], false);
     }
 }

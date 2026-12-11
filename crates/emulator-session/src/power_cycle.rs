@@ -1,15 +1,15 @@
-//! Session-owned cold reconstruction after a modeled supply-off alarm.
+//! Session-owned cold reconstruction after loss of the modeled supply.
 use crate::{Session, durable};
 use fujimod_emulator_devices::power_supply::{SharedSupply, Supply};
 
-/// A reconstructed board and the supply of its power controller.
+/// A reconstructed session and the fresh supply wired to it.
 pub struct ColdEpoch {
     pub session: Session,
     pub supply: SharedSupply,
 }
 
 /// Rebuild the same checked board with fresh processors and devices. The
-/// retained bytes belong to the external power controller and the epoch
+/// supplied state belongs to the external power controller and the epoch
 /// counters belong to the host timeline, not to the fresh processors.
 pub trait ColdBoot {
     fn build(
@@ -32,6 +32,7 @@ pub struct PowerCycle {
     builder: Box<dyn ColdBoot>,
     retained: Option<durable::Media>,
     ram: Vec<(u64, usize)>,
+    switch: Option<(String, String)>,
 }
 impl PowerCycle {
     pub fn new(supply: SharedSupply, media: durable::Spec, builder: Box<dyn ColdBoot>) -> Self {
@@ -42,6 +43,7 @@ impl PowerCycle {
             builder,
             retained: None,
             ram: Vec::new(),
+            switch: None,
         }
     }
     /// Retain declared physical RAM ranges across reconstructed epochs.
@@ -58,11 +60,58 @@ impl PowerCycle {
     pub fn supply(&self) -> &SharedSupply {
         &self.supply
     }
+
+    /// Name the panel control and the position that closes the power switch.
+    pub fn with_switch(mut self, control: String, on: String) -> Self {
+        self.switch = Some((control, on));
+        self
+    }
+    pub(crate) fn handles_switch(&self, id: &str) -> bool {
+        self.switch_on_position(id).is_some()
+    }
+    pub(crate) fn switch_on_position(&self, id: &str) -> Option<&str> {
+        self.switch
+            .as_ref()
+            .and_then(|(control, on)| (control == id).then_some(on.as_str()))
+    }
     pub(crate) fn clear_retained(&mut self) {
         self.retained = None;
     }
 }
 impl Session {
+    /// Whether a device has removed the camera's supply.
+    pub fn powered_off(&self) -> bool {
+        self.board.is_powered_off()
+    }
+
+    /// Whether the modeled supply's physical switch is in its open position.
+    pub fn power_switch_is_open(&self) -> bool {
+        let Some((id, on)) = self
+            .power_cycle
+            .as_ref()
+            .and_then(|cycle| cycle.switch.as_ref())
+        else {
+            return false;
+        };
+        self.controls
+            .as_ref()
+            .and_then(|panel| panel.positions().get(id))
+            .is_some_and(|position| position != on)
+    }
+
+    pub(crate) fn forward_power_switch(&self, id: &str, position: &str) -> Result<bool, String> {
+        if let Some(cycle) = &self.power_cycle
+            && let Some((control, on)) = &cycle.switch
+            && control == id
+        {
+            let power = cycle.supply.clone();
+            let mut power = power.lock().map_err(|_| "power supply poisoned")?;
+            power.switch(self.board.now(), position == on)?;
+            return Ok(self.board.is_powered_off() && power.supply() == Supply::Wake);
+        }
+        Ok(false)
+    }
+
     /// Install the board-specific cold constructor before the first instruction.
     pub fn configure_power_cycle(&mut self, cycle: PowerCycle) -> Result<(), String> {
         if self.power_cycle.is_some() || !self.board.epoch_is_unexecuted() {
@@ -72,14 +121,14 @@ impl Session {
             self.resources.logic_level(name)?;
             self.resources.wire_users(name)?;
         }
-        if cycle
-            .supply
+        let power = cycle.supply.clone();
+        if power
             .lock()
             .map_err(|_| "power supply poisoned")?
             .retained()
             .is_none()
         {
-            return Err("power controller has no retained state".into());
+            return Err("power supply has no retained state".into());
         }
         self.power_cycle = Some(cycle);
         Ok(())
@@ -104,15 +153,22 @@ impl Session {
             if supply != Supply::Off && supply != Supply::Wake {
                 return Err("board and power supply state disagree".into());
             }
-            let target = if supply == Supply::Wake {
-                self.board.now()
-            } else {
-                match (due, until) {
-                    (Some(a), Some(b)) => a.min(b),
-                    (Some(a), None) => a,
-                    (None, Some(b)) => b,
-                    (None, None) => return Ok(false),
-                }
+            let scheduled = cycle.switch.as_ref().and_then(|(control, on)| {
+                self.contact_driver
+                    .as_ref()?
+                    .scheduled_power_on(control, on)
+                    .map(|at| at.max(self.board.now()))
+            });
+            let Some(target) = [
+                (supply == Supply::Wake).then(|| self.board.now()),
+                due,
+                until,
+                scheduled,
+            ]
+            .into_iter()
+            .flatten()
+            .min() else {
+                return Ok(false);
             };
             if target < self.board.now() {
                 return Err("wake boundary moved backward".into());
@@ -121,12 +177,26 @@ impl Session {
             let retained = {
                 let mut state = power.lock().map_err(|_| "power supply poisoned")?;
                 state.advance(target)?;
+                if scheduled == Some(target)
+                    && let Some((control, on)) = &cycle.switch
+                {
+                    let panel = self
+                        .controls
+                        .as_ref()
+                        .ok_or("power switch panel is absent")?;
+                    let next_panel = panel.transition(control, on)?;
+                    state.switch(target, true)?;
+                    self.controls = Some(next_panel);
+                    if let Some(driver) = &mut self.contact_driver {
+                        driver.complete_power_on(control, on);
+                    }
+                }
                 if state.supply() != Supply::Wake {
                     return Ok(false);
                 }
                 state
                     .retained()
-                    .ok_or("power controller state is unavailable")?
+                    .ok_or("power supply state is unavailable")?
             };
             let counts = self.board.instruction_counts();
             let inputs = cycle
@@ -150,6 +220,8 @@ impl Session {
                         .into(),
                 );
             }
+            next.board
+                .set_execution_policy(self.board.execution_policy())?;
             {
                 let next_power = next_supply.lock().map_err(|_| "power supply poisoned")?;
                 if next_power.supply() != Supply::On
@@ -188,6 +260,25 @@ impl Session {
                 next.logic_input(&name, high)?;
             }
             cycle.builder.after_media_restored(&mut next)?;
+            if let Some(panel) = &self.controls {
+                let mut positions = self.initial_positions.clone();
+                if let Some(driver) = &self.contact_driver {
+                    positions.extend(driver.persistent_positions(self));
+                }
+                if let Some((control, _)) = &cycle.switch
+                    && let Some(position) = panel.positions().get(control)
+                {
+                    positions.insert(control.clone(), position.clone());
+                }
+                next.set_initial_control_positions(positions)?;
+                if next.controls.is_none() {
+                    next.configure_controls(panel.spec().clone())?;
+                }
+                if let Some(driver) = &self.contact_driver {
+                    driver.reinstall(&mut next)?;
+                }
+            }
+            next.synchronize_window()?;
             cycle.retained = None;
             cycle.supply = next_supply;
             *self = next;

@@ -1,6 +1,7 @@
 //! Restore physical flash/controller state into the already connected graph.
 //! Immutable flash bytes, geometry and interrupt routes belong to the factory.
 use super::*;
+use fujimod_emulator_devices::capability::FlashStore;
 use fujimod_emulator_devices::checkpoint::Checkpoint;
 use serde::{Deserialize, Serialize};
 
@@ -51,6 +52,15 @@ fn extent(address: u64, size: usize) -> bool {
         .is_some_and(|end| end <= FLASH_SIZE)
 }
 impl Nor {
+    fn accepts_overlay_page(&self, page: usize, len: usize) -> bool {
+        let page_bytes = self.geometry.page_bytes;
+        page < FLASH_SIZE as usize / page_bytes
+            && len == page_bytes
+            && self
+                .check_mutation(FLASH + (page * page_bytes) as u64, len)
+                .is_ok()
+    }
+
     // Coverage combines completed operations, so adjacent authorized ranges may
     // form one span even though no single write may cross their boundary.
     fn coverage_is_admitted(&self, start: usize, end: usize) -> bool {
@@ -134,13 +144,10 @@ impl Nor {
             || state.page_bytes != g.page_bytes
             || state.erase_ticks != g.erase_ticks
             || state.page_ticks != g.page_ticks
-            || state.overlay.iter().any(|(page, bytes)| {
-                *page >= FLASH_SIZE as usize / g.page_bytes
-                    || self
-                        .check_mutation(FLASH + (*page * g.page_bytes) as u64, bytes.len())
-                        .is_err()
-                    || bytes.len() != g.page_bytes
-            })
+            || state
+                .overlay
+                .iter()
+                .any(|(&page, bytes)| !self.accepts_overlay_page(page, bytes.len()))
             || state.pending.is_some() && state.write_enable
         {
             return Err("Invalid XP4 NOR checkpoint or changed physical input".into());
@@ -223,6 +230,78 @@ impl Nor {
         Ok(())
     }
 }
+
+const COMMITTED_NOR: &str = "xp4-nor-committed";
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CommittedNor {
+    base: Value,
+    jedec: u32,
+    page_bytes: usize,
+    pages: Vec<usize>,
+}
+
+impl CommittedNor {
+    fn check(data: &Checkpoint, nor: &Nor) -> Result<Self, String> {
+        let saved: Self = data.decode(COMMITTED_NOR)?;
+        if saved.base != fujimod_emulator_devices::state::bytes(nor.bytes.as_slice())
+            || saved.jedec != nor.jedec
+            || saved.page_bytes != nor.geometry.page_bytes
+            || saved.pages.len() != data.blobs().len()
+            || saved.pages.windows(2).any(|pair| pair[0] >= pair[1])
+            || saved
+                .pages
+                .iter()
+                .zip(data.blobs())
+                .any(|(&page, bytes)| !nor.accepts_overlay_page(page, bytes.len()))
+        {
+            return Err("Invalid committed XP4 NOR pages or different backing".into());
+        }
+        Ok(saved)
+    }
+}
+
+impl FlashStore for SerialFlashController {
+    fn committed(&self) -> Result<Checkpoint, String> {
+        let port = self.port.lock().map_err(|_| "XP4 NOR lock poisoned")?;
+        let nor = &port.nor;
+        let (pages, blobs) = nor
+            .overlay
+            .iter()
+            .map(|(&page, bytes)| (page, Arc::from(bytes.as_slice())))
+            .unzip();
+        let state = CommittedNor {
+            base: fujimod_emulator_devices::state::bytes(nor.bytes.as_slice()),
+            jedec: nor.jedec,
+            page_bytes: nor.geometry.page_bytes,
+            pages,
+        };
+        Ok(Checkpoint::encode(COMMITTED_NOR, &state)?.with_blobs(blobs))
+    }
+
+    fn validate_committed(&self, data: &Checkpoint) -> Result<(), String> {
+        let port = self.port.lock().map_err(|_| "XP4 NOR lock poisoned")?;
+        CommittedNor::check(data, &port.nor).map(|_| ())
+    }
+
+    fn retain_committed(&mut self, data: &Checkpoint) -> Result<(), String> {
+        let mut port = self.port.lock().map_err(|_| "XP4 NOR lock poisoned")?;
+        let nor = &mut port.nor;
+        let saved = CommittedNor::check(data, nor)?;
+        nor.overlay = saved
+            .pages
+            .into_iter()
+            .zip(data.blobs().iter().map(|bytes| bytes.to_vec()))
+            .collect();
+        if let Some(view) = &nor.executable {
+            nor.sync_executable(FLASH + view.offset() as u64, view.len());
+        }
+        nor.epoch.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FlashState {

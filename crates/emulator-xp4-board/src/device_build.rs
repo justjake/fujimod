@@ -87,10 +87,12 @@ pub(crate) fn build(
         stabilizer_link,
         xp4_lens_link,
         checksum_power_spi,
+        checksum_power_inputs,
         checksum_power_alarm,
         checksum_power_rules,
         imaging,
         imaging_frame_start_pulse,
+        imaging_unit_irq,
         imaging_frame_timing,
         sensor_single_read_descriptor,
         imaging_still_scene,
@@ -537,6 +539,9 @@ pub(crate) fn build(
     if imaging_frame_start_pulse.is_some() && imaging.is_none() {
         return Err("An imaging frame start pulse requires the imaging wiring".into());
     }
+    if imaging_unit_irq.is_some() && imaging.is_none() {
+        return Err("An imaging unit completion interrupt requires the imaging wiring".into());
+    }
     if imaging_frame_timing.is_some() && imaging.is_none() {
         return Err("Imaging frame timing requires the imaging wiring".into());
     }
@@ -564,6 +569,7 @@ pub(crate) fn build(
                 ibuf,
                 statistics_in_memory,
                 imaging_frame_start_pulse,
+                imaging_unit_irq,
                 frame_timing,
                 imaging_still_scene,
                 sensor_single_read_descriptor,
@@ -654,8 +660,10 @@ pub(crate) fn build(
     if checksum_power_alarm.is_some() && checksum_power_spi.is_none() {
         return Err("A power alarm requires the checksum power SPI peer".into());
     }
-    if checksum_power_rules.is_some() && checksum_power_spi.is_none() {
-        return Err("Power peer rules require the checksum power SPI peer".into());
+    if (checksum_power_rules.is_some() || !checksum_power_inputs.is_empty())
+        && checksum_power_spi.is_none()
+    {
+        return Err("Power peer rules and inputs require the checksum power SPI peer".into());
     }
     if let Some((base, idle, port, pin, high, inputs, disable_writes, rtc, retained_registers)) =
         checksum_power_spi
@@ -674,6 +682,7 @@ pub(crate) fn build(
                 retained_registers,
                 checksum_power_alarm,
                 checksum_power_rules,
+                checksum_power_inputs,
             )?;
     }
     if let Some(config) = stabilizer_link {

@@ -497,6 +497,12 @@ pub trait Device: Send + std::any::Any {
     fn nand_store_mut(&mut self) -> Option<&mut (dyn crate::capability::NandStore + 'static)> {
         None
     }
+    fn flash_store(&self) -> Option<&(dyn crate::capability::FlashStore + 'static)> {
+        None
+    }
+    fn flash_store_mut(&mut self) -> Option<&mut (dyn crate::capability::FlashStore + 'static)> {
+        None
+    }
     fn card_slot(&self) -> Option<&(dyn crate::capability::CardSlot + 'static)> {
         None
     }

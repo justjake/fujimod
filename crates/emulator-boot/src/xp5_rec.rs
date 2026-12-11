@@ -69,6 +69,7 @@ fn report(
     let menu_active = read(&session.board, readiness.menu_active)?;
     Ok(RecReport {
         status: status.into(),
+        powered_off: session.powered_off(),
         instructions: session.board.instruction_counts().iter().sum(),
         virtual_ticks: session.board.now(),
         ui_mode: read(&session.board, readiness.ui_mode)?,

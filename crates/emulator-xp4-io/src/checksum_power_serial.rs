@@ -2,14 +2,16 @@
 //! Fixed inputs, inert disables, stored registers, a wake alarm and an RTC law
 //! are declared.
 use crate::{
-    rtc::{StagedClock, StagedConfig},
+    rtc::{BackedClock, StagedClock, StagedConfig},
     spi::Input,
 };
 use fujimod_emulator_devices::checkpoint::Checkpoint;
+use fujimod_emulator_devices::power_supply::{PowerSupply, SerialHold, Supply, SwitchSupply};
 use fujimod_emulator_ip::socionext::gpio::SharedPins;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Mutex};
 
 /// A declared wake alarm. Writing 1 to `enable` arms it with the countdown last
 /// written to the stored register `seconds`; writing 0 disarms it. The peer keeps
@@ -44,6 +46,8 @@ struct State {
     active_high: bool,
     idle: bool,
     inputs: BTreeMap<u8, u16>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    moved: BTreeMap<u8, u16>,
     disable_writes: BTreeSet<(u8, u16)>,
     rtc: Option<StagedClock>,
     retained_registers: BTreeSet<u8>,
@@ -63,6 +67,8 @@ struct State {
     phase: u8,
     frame: [u8; 4],
     response: u16,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    powered_off: bool,
 }
 
 fn is_default_rules(rules: &PeerRules) -> bool {
@@ -72,6 +78,17 @@ fn is_default_rules(rules: &PeerRules) -> bool {
 pub struct ChecksumPowerSerial {
     pins: SharedPins,
     state: State,
+    input_masks: BTreeMap<u8, u16>,
+    supply: Option<(SerialHold, Arc<Mutex<SwitchSupply>>)>,
+}
+
+const BACKED_POWER: &str = "xp4-checksum-power-retained";
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BackedPower {
+    words: Vec<u16>,
+    clock: Option<BackedClock>,
 }
 
 impl ChecksumPowerSerial {
@@ -149,6 +166,7 @@ impl ChecksumPowerSerial {
                 active_high,
                 idle,
                 inputs,
+                moved: BTreeMap::new(),
                 disable_writes: disables,
                 rtc,
                 retained_registers: retained,
@@ -162,8 +180,23 @@ impl ChecksumPowerSerial {
                 phase: 0,
                 frame: [0; 4],
                 response: 0,
+                powered_off: false,
             },
+            input_masks: BTreeMap::new(),
+            supply: None,
         })
+    }
+
+    pub fn with_input_masks(mut self, masks: BTreeMap<u8, u16>) -> Result<Self, String> {
+        if masks.iter().any(|(register, mask)| {
+            *mask == 0
+                || !self.state.inputs.contains_key(register)
+                || self.state.retained_registers.contains(register)
+        }) {
+            return Err("Checksum power SPI contact does not name a fixed input".into());
+        }
+        self.input_masks = masks;
+        Ok(self)
     }
 }
 
@@ -217,6 +250,11 @@ impl ChecksumPowerSerial {
             || state.active_high != s.active_high
             || state.idle != s.idle
             || state.inputs != s.inputs
+            || state.moved.iter().any(|(&register, &value)| {
+                self.input_masks
+                    .get(&register)
+                    .is_none_or(|&mask| (value ^ s.inputs[&register]) & !mask != 0)
+            })
             || state.disable_writes != s.disable_writes
             || state.retained_registers != s.retained_registers
             || state
@@ -237,6 +275,7 @@ impl ChecksumPowerSerial {
                 .any(|r| !s.rules.stored_registers.contains(r))
             || (state.armed_seconds.is_some() && state.alarm.is_none())
             || state.phase > 3
+            || state.powered_off && self.supply.is_none()
         {
             return Err("Invalid checksum power SPI checkpoint or physical input".into());
         }
@@ -247,9 +286,41 @@ impl ChecksumPowerSerial {
         }
         Ok(())
     }
+
+    fn sync_supply(&self) -> Result<(), String> {
+        if let Some((wiring, supply)) = &self.supply {
+            let backed = BackedPower {
+                words: wiring
+                    .retained_registers
+                    .iter()
+                    .map(|register| {
+                        self.state
+                            .stored
+                            .get(register)
+                            .or_else(|| self.state.inputs.get(register))
+                            .copied()
+                            .unwrap_or_default()
+                    })
+                    .collect(),
+                clock: self.state.rtc.as_ref().map(StagedClock::backed),
+            };
+            let retained = Checkpoint::encode(BACKED_POWER, &backed)?.to_bytes()?;
+            let state = if self.state.powered_off {
+                Supply::Off
+            } else {
+                Supply::On
+            };
+            supply.lock().unwrap().restore(state, retained);
+        }
+        Ok(())
+    }
 }
 
 impl Input for ChecksumPowerSerial {
+    fn timed_dma(&self) -> bool {
+        self.supply.is_some()
+    }
+
     fn exchange(&mut self, bits: u32, tx: u16, tick: u64) -> Result<u16, String> {
         let s = &mut self.state;
         let (level, edge) = self.pins.lock().unwrap().output(s.port, s.pin);
@@ -284,9 +355,12 @@ impl Input for ChecksumPowerSerial {
                             .or_else(|| s.inputs.get(&register))
                             .unwrap_or(&0)
                     } else {
-                        *s.inputs.get(&register).ok_or_else(|| {
-                            format!("Unsupported checksum power SPI read register{register}")
-                        })?
+                        *s.moved
+                            .get(&register)
+                            .or_else(|| s.inputs.get(&register))
+                            .ok_or_else(|| {
+                                format!("Unsupported checksum power SPI read register{register}")
+                            })?
                     }
                 } else {
                     0
@@ -385,12 +459,93 @@ impl Input for ChecksumPowerSerial {
                 }
             }
         };
+        let mut backing_changed = false;
+        if s.phase == 3 && header & 128 != 0 {
+            let value = u16::from_be_bytes([s.frame[1], s.frame[2]]);
+            if let Some((wiring, _)) = &self.supply {
+                backing_changed = wiring.retained_registers.contains(&register)
+                    || s.rtc
+                        .as_ref()
+                        .is_some_and(|rtc| register == rtc.config.control);
+                if (register, value) == (wiring.register, wiring.off_value) {
+                    s.powered_off = true;
+                    backing_changed = true;
+                }
+            }
+        }
         s.phase = (s.phase + 1) % 4;
+        if backing_changed {
+            self.sync_supply()?;
+        }
         Ok(reply)
     }
 
     fn checkpoint(&self) -> Result<Checkpoint, String> {
         Checkpoint::encode("xp4-spi-checksum-power", &self.state)
+    }
+
+    fn set_input(&mut self, register: u8, value: u16) -> Result<bool, String> {
+        let Some(&mask) = self.input_masks.get(&register) else {
+            return Ok(false);
+        };
+        if (self.state.inputs[&register] ^ value) & !mask != 0 {
+            return Err("Checksum power SPI input changes bits outside its contact mask".into());
+        }
+        self.state.moved.insert(register, value);
+        Ok(true)
+    }
+
+    fn input_word(&self, register: u8) -> Option<u16> {
+        self.input_masks.get(&register)?;
+        self.state
+            .moved
+            .get(&register)
+            .or_else(|| self.state.inputs.get(&register))
+            .copied()
+    }
+
+    /// The X-S10 3.11 sends `92 00 97 d6` on SPI1 DATA (`0xfff33008`)
+    /// after shutdown writes when the register 0 power-switch contact opens.
+    /// Register 0x12 receives 0x0097, releasing the modeled external supply.
+    fn connect_supply(
+        &mut self,
+        wiring: SerialHold,
+        retained: Option<&[u8]>,
+    ) -> Result<Arc<Mutex<SwitchSupply>>, String> {
+        let words = &wiring.retained_registers;
+        if self.supply.is_some()
+            || wiring.register > 127
+            || words.iter().collect::<BTreeSet<_>>().len() != words.len()
+            || words
+                .iter()
+                .any(|word| !self.state.retained_registers.contains(word))
+        {
+            return Err("Invalid checksum power SPI supply or retained words".into());
+        }
+        if let Some(bytes) = retained {
+            let backed: BackedPower = Checkpoint::from_bytes(bytes)?.decode(BACKED_POWER)?;
+            if backed.words.len() != words.len() {
+                return Err("Checksum power SPI backed register count differs".into());
+            }
+            match (&mut self.state.rtc, backed.clock) {
+                (Some(clock), Some(backed)) => clock.restore_backed(backed)?,
+                (None, None) => {}
+                _ => return Err("Checksum power SPI backed clock selection differs".into()),
+            }
+            for (&register, word) in words.iter().zip(backed.words) {
+                self.state.stored.insert(register, word);
+            }
+        }
+        let supply = Arc::new(Mutex::new(SwitchSupply::default()));
+        self.supply = Some((wiring, supply.clone()));
+        self.sync_supply()?;
+        Ok(supply)
+    }
+
+    fn supply_is_off(&self) -> bool {
+        self.supply
+            .as_ref()
+            .is_some_and(|(_, supply)| supply.lock().unwrap().supply() == Supply::Off)
     }
     fn validate_checkpoint(&self, data: &Checkpoint) -> Result<(), String> {
         self.validate_state(&data.decode("xp4-spi-checksum-power")?)
@@ -399,7 +554,7 @@ impl Input for ChecksumPowerSerial {
         let state: State = data.decode("xp4-spi-checksum-power")?;
         self.validate_state(&state)?;
         self.state = state;
-        Ok(())
+        self.sync_supply()
     }
 
     fn save(&self) -> Value {
@@ -410,7 +565,7 @@ impl Input for ChecksumPowerSerial {
         let state: State = serde_json::from_value(value.clone()).map_err(|e| e.to_string())?;
         self.validate_state(&state)?;
         self.state = state;
-        Ok(())
+        self.sync_supply()
     }
 }
 
@@ -472,6 +627,39 @@ mod tests {
     }
     fn frame(peer: &mut ChecksumPowerSerial, bytes: [u16; 4]) -> Result<Vec<u16>, String> {
         bytes.into_iter().map(|b| peer.exchange(8, b, 0)).collect()
+    }
+
+    #[test]
+    fn checksum_supply_releases_only_on_an_accepted_complete_write() {
+        let (peer, mut gpio) = selected();
+        let mut peer = peer
+            .with_rules(PeerRules {
+                stored_registers: vec![20],
+                ..PeerRules::default()
+            })
+            .unwrap();
+        let supply = peer
+            .connect_supply(
+                SerialHold {
+                    register: 20,
+                    off_value: 0x97,
+                    retained_registers: Vec::new(),
+                },
+                None,
+            )
+            .unwrap();
+        let mut bad = packet(0x80 | 20, 0x97);
+        bad[3] ^= 1;
+        assert!(frame(&mut peer, bad).is_err());
+        assert_eq!(supply.lock().unwrap().supply(), Supply::On);
+        select(&mut gpio, false);
+        select(&mut gpio, true);
+        frame(&mut peer, packet(0x80 | 20, 0x98)).unwrap();
+        assert_eq!(supply.lock().unwrap().supply(), Supply::On);
+        frame(&mut peer, packet(0x80 | 20, 0x97)).unwrap();
+        assert_eq!(supply.lock().unwrap().supply(), Supply::Off);
+        supply.lock().unwrap().switch(1, true).unwrap();
+        assert_eq!(supply.lock().unwrap().supply(), Supply::Wake);
     }
 
     #[test]

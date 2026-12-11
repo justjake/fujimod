@@ -2934,6 +2934,16 @@
       "basis": "X100S specifications: one SD card slot."
     }
   ],
+  "durable_media": [
+    {
+      "kind": "card",
+      "resource": "sd"
+    },
+    {
+      "kind": "nand",
+      "resource": "nand"
+    }
+  ],
   "control_bus_chips": [
     {
       "id": "device-0",

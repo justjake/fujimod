@@ -332,6 +332,7 @@ fn spi_endpoint(
                 )?,
             ));
             resources.clock(&clock)?.attach_power(alarm.clone())?;
+            resources.register_power_supply(clock, alarm.clone())?;
             Box::new(
                 fujimod_emulator_exr2_system::power_endpoint::PowerEndpoint::new(options, alarm)?,
             )

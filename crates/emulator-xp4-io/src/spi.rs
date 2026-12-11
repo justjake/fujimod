@@ -47,6 +47,24 @@ pub trait Input: Send {
     fn set_input(&mut self, _register: u8, _value: u16) -> Result<bool, String> {
         Ok(false)
     }
+    /// The current externally driven word, when the peer exposes one.
+    fn input_word(&self, _register: u8) -> Option<u16> {
+        None
+    }
+    /// Bind the external supply to the serial part's shutdown write.
+    fn connect_supply(
+        &mut self,
+        _wiring: fujimod_emulator_devices::power_supply::SerialHold,
+        _retained: Option<&[u8]>,
+    ) -> Result<
+        std::sync::Arc<std::sync::Mutex<fujimod_emulator_devices::power_supply::SwitchSupply>>,
+        String,
+    > {
+        Err("XP4 SPI peer has no declared power supply".into())
+    }
+    fn supply_is_off(&self) -> bool {
+        false
+    }
     /// A part whose external input moves a mounted lens's aperture ring.
     fn lens_aperture_ring(
         &self,
@@ -152,6 +170,29 @@ pub struct Spi {
     timed_progress: Option<DmaProgress>,
 }
 impl Spi {
+    pub fn device_name(base: u64) -> &'static str {
+        match base {
+            0xfff32000 => "xp4-spi0",
+            0xfff33000 => "xp4-spi1",
+            0xfff34000 => "xp4-spi2",
+            0xfff35000 => "xp4-spi3",
+            0xfff36000 => "xp4-spi4",
+            0xfff37000 => "xp4-spi5",
+            0xfff38000 => "xp4-spi6",
+            _ => "xp4-spi",
+        }
+    }
+    pub fn connect_supply(
+        &mut self,
+        wiring: fujimod_emulator_devices::power_supply::SerialHold,
+        retained: Option<&[u8]>,
+    ) -> Result<
+        std::sync::Arc<std::sync::Mutex<fujimod_emulator_devices::power_supply::SwitchSupply>>,
+        String,
+    > {
+        self.input.connect_supply(wiring, retained)
+    }
+
     /// Forward `Input::set_input` to the part behind this controller.
     pub fn set_input(&mut self, register: u8, value: u16) -> Result<bool, String> {
         self.input.set_input(register, value)
@@ -252,6 +293,9 @@ impl Spi {
     }
     pub fn dma_timed(&self) -> bool {
         self.input.timed_dma()
+    }
+    pub fn supply_is_off(&self) -> bool {
+        self.input.supply_is_off()
     }
     /// Check that the DMA and controller still describe the same word.
     pub fn dma_verify(&self, start: u64, end: u64, progress: DmaProgress) -> Result<(), String> {
@@ -586,20 +630,21 @@ impl Spi {
 }
 
 impl Device for Spi {
+    fn serial_status(
+        &self,
+    ) -> Option<&(dyn fujimod_emulator_devices::capability::SerialStatus + 'static)> {
+        Some(self)
+    }
+    fn serial_status_mut(
+        &mut self,
+    ) -> Option<&mut (dyn fujimod_emulator_devices::capability::SerialStatus + 'static)> {
+        Some(self)
+    }
     fn future_deadline_is_stable(&self) -> bool {
         true
     }
     fn name(&self) -> &'static str {
-        match self.base {
-            0xfff32000 => "xp4-spi0",
-            0xfff33000 => "xp4-spi1",
-            0xfff34000 => "xp4-spi2",
-            0xfff35000 => "xp4-spi3",
-            0xfff36000 => "xp4-spi4",
-            0xfff37000 => "xp4-spi5",
-            0xfff38000 => "xp4-spi6",
-            _ => "xp4-spi",
-        }
+        Self::device_name(self.base)
     }
     fn lens_aperture_ring(
         &self,
@@ -703,6 +748,12 @@ impl Device for Spi {
         };
         self.rx.push_back(rx);
         self.causes |= 1;
+        if self.input.supply_is_off()
+            && let Err(error) = cx.power_off()
+        {
+            cx.fail(error);
+            return;
+        }
         cx.record(Record::new(
             "XP4 SPI word complete",
             [
@@ -754,6 +805,25 @@ impl Device for Spi {
         self.validate(&state)?;
         self.input.restore(&state.input)?;
         self.apply(state)
+    }
+}
+
+impl fujimod_emulator_devices::capability::SerialStatus for Spi {
+    fn status_value(&self, route: usize, register: u8) -> Result<u16, String> {
+        if route != 0 {
+            return Err("XP4 SPI has no second status route".into());
+        }
+        self.input
+            .input_word(register)
+            .ok_or_else(|| format!("XP4 SPI has no movable status word {register}"))
+    }
+
+    fn status_input(&mut self, route: usize, register: u8, value: u16) -> Result<(), String> {
+        self.status_value(route, register)?;
+        if !self.set_input(register, value)? {
+            return Err("XP4 SPI status word cannot be changed".into());
+        }
+        Ok(())
     }
 }
 

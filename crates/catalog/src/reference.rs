@@ -1490,6 +1490,9 @@ pub struct Body {
     /// Optional power-controller endpoint and its body-specific wiring.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub power_control: Option<PowerControlAssembly>,
+    /// The power supply and external inputs used for cold reconstruction.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub power_supply: Option<PowerSupplyBinding>,
     /// Optional removable-card slot and its body-specific contacts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub card_slot: Option<CardSlotAssembly>,
@@ -1497,6 +1500,9 @@ pub struct Body {
     /// numbers them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub storage_slots: Vec<StorageSlot>,
+    /// Storage resources and physical RAM ranges that survive loss of power.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub durable_media: Vec<DurableMedium>,
     /// Physical control-bus devices installed in this body.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub control_bus_chips: Vec<ControlBusChip>,
@@ -1571,6 +1577,67 @@ impl Body {
                     self.id
                 ));
             }
+        }
+        let mut durable_resources = Vec::new();
+        let mut retained_ram = Vec::new();
+        for medium in &self.durable_media {
+            match medium {
+                DurableMedium::Card { resource }
+                | DurableMedium::Nand { resource }
+                | DurableMedium::Flash { resource } => {
+                    durable_resources.push(resource.as_str());
+                }
+                DurableMedium::Ram { base, bytes } => {
+                    let end = base
+                        .checked_add(*bytes)
+                        .filter(|end| end > base)
+                        .ok_or("invalid retained RAM range")?;
+                    retained_ram.push((*base, end));
+                }
+            }
+        }
+        unique_ids(durable_resources, "durable resource")?;
+        if let Some(supply) = &self.power_supply {
+            validate_id(&supply.resource)?;
+            if let Some(gpio) = &supply.gpio_hold {
+                validate_id(gpio)?;
+                if supply.hold_clock.is_some() || supply.serial_hold.is_some() {
+                    return Err(format!("body {} has multiple supply hold sources", self.id));
+                }
+            }
+            if let Some(controller) = &supply.alarm_controller {
+                validate_id(controller)?;
+            }
+            if let Some(clock) = &supply.hold_clock {
+                validate_id(clock)?;
+            }
+            if let Some(serial) = &supply.serial_hold {
+                validate_id(&serial.controller)?;
+                let registers = &serial.retained_registers;
+                let distinct = registers.iter().collect::<BTreeSet<_>>();
+                if supply.hold_clock.is_some()
+                    || serial.register >= 0x80
+                    || registers.iter().any(|&register| register >= 0x80)
+                    || distinct.len() != registers.len()
+                {
+                    return Err(format!(
+                        "body {} has an invalid serial supply hold",
+                        self.id
+                    ));
+                }
+            }
+            unique_ids(
+                supply.logic_inputs.iter().map(String::as_str),
+                "retained logic input",
+            )?;
+            if let Some(switch) = &supply.switch {
+                validate_id(&switch.control)?;
+                validate_id(&switch.on)?;
+            }
+        }
+        retained_ram.sort_unstable();
+        if retained_ram.windows(2).any(|pair| pair[0].1 > pair[1].0) {
+            return Err(format!("body {} has overlapping retained RAM", self.id));
         }
         unique_ids(self.parts.iter().map(String::as_str), "body part")?;
         unique_ids(
@@ -1688,6 +1755,88 @@ pub struct BodyRamRegion {
     pub bytes: u64,
     /// Memory type exposed by the body.
     pub kind: MemoryKind,
+}
+
+/// A constructed supply and the external inputs that cross a cold boot.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct PowerSupplyBinding {
+    pub resource: String,
+    /// Connect a switch-wake supply to this EXR II clock's supply-hold output.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hold_clock: Option<String>,
+    /// SoC GPIO block whose declared latch releases this XP5 rail.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gpio_hold: Option<String>,
+    /// SoC serial controller carrying the XP5 wake-alarm part.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alarm_controller: Option<String>,
+    /// Connect the supply to a write on the body's checksum serial controller.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub serial_hold: Option<SerialSupplyHold>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub switch: Option<PowerSwitchBinding>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub logic_inputs: Vec<String>,
+}
+
+/// Checksum power-controller registers that act on the external supply.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct SerialSupplyHold {
+    /// SoC block carrying the power-controller endpoint.
+    pub controller: String,
+    pub register: u8,
+    pub off_value: u16,
+    /// Register words kept by the external power-controller part.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub retained_registers: Vec<u8>,
+}
+
+/// The physical control and position connected to the supply's wake input.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct PowerSwitchBinding {
+    pub control: String,
+    pub on: String,
+}
+
+/// A storage resource or RAM range that survives loss of power.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub enum DurableMedium {
+    /// External card slot. A run may omit its controller.
+    Card { resource: String },
+    /// Internal NAND.
+    Nand { resource: String },
+    /// Internal flash storage exposed through a flash aperture or controller.
+    Flash { resource: String },
+    /// Retained physical RAM range, including any bytes outside CPU mappings.
+    Ram { base: u64, bytes: u64 },
 }
 
 /// NAND geometry installed in a camera body or storage part.
@@ -2289,7 +2438,7 @@ pub enum ConnectionSignal {
     SerialStatus {
         block_id: String,
         register: u8,
-        mask: u8,
+        mask: u16,
     },
     /// A contact on a mounted X-mount lens's physical aperture ring.
     LensApertureRing,
@@ -5811,8 +5960,10 @@ mod layout_tests {
             display: None,
             microcontroller: None,
             power_control: None,
+            power_supply: None,
             card_slot: None,
             storage_slots: Vec::new(),
+            durable_media: Vec::new(),
             control_bus_chips: vec![],
             connections: vec![],
             parts: vec![],

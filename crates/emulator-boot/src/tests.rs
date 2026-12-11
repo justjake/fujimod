@@ -24,6 +24,17 @@ fn xp4_camera_requests_use_application_startup() {
 }
 
 #[test]
+#[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
+fn xp5_power_cycle_rom_is_optional_for_loader_startup() {
+    let mut resolved = ResolvedConfiguration::bundled("xt5-432").unwrap();
+    assert_eq!(resolved.start, RunStart::Loader);
+    assert_eq!(boot_rom_use(&resolved).unwrap(), BootRomUse::Optional);
+
+    resolved.start = RunStart::Rom;
+    assert_eq!(boot_rom_use(&resolved).unwrap(), BootRomUse::Required);
+}
+
+#[test]
 fn clock_override_updates_the_device_clock_and_requires_one_rtc() {
     let mut plan = json!({"nodes":[{"endpoint":{"clock":{
         "initial_seconds": 0, "maximum_seconds": u32::MAX,

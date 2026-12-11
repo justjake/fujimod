@@ -488,10 +488,8 @@ impl Built {
         definition: Value,
     ) -> Result<fujimod_emulator_session::Session, String> {
         use fujimod_emulator_exr2_resources::{Resources, Wire};
-        let mut resources = Resources {
-            encoders: self.encoders,
-            ..Default::default()
-        };
+        let mut resources = Resources::default();
+        resources.encoders = self.encoders;
         for (name, level, node) in self.inputs {
             if resources
                 .wires
@@ -725,6 +723,17 @@ pub fn build(
     assets: &BTreeMap<String, Vec<u8>>,
     mode: Mode,
     engine: RunEngine,
+) -> Result<Built, String> {
+    build_at_epoch(graph, spec, assets, mode, engine, None)
+}
+
+pub fn build_at_epoch(
+    graph: factory::Graph,
+    spec: Spec,
+    assets: &BTreeMap<String, Vec<u8>>,
+    mode: Mode,
+    engine: RunEngine,
+    epoch: Option<(u64, Vec<u64>)>,
 ) -> Result<Built, String> {
     let cores = graph.processors.len();
     if spec.cpus.len() != cores
@@ -1782,8 +1791,12 @@ pub fn build(
             cpu_interface: spec.gic.cpu_interface,
         },
     };
+    let mut options = factory::Options::new(engine);
+    if let Some((tick, instructions)) = epoch {
+        options = options.with_epoch(tick, instructions);
+    }
     let mut board = graph.build(
-        factory::Options::new(engine),
+        options,
         Bus::from_graph(mode, devices)?.shared,
         Some(interrupts),
     )?;
@@ -1838,6 +1851,34 @@ mod tests {
             Mode::Strict,
             RunEngine::Unicorn,
         )
+    }
+
+    #[test]
+    fn an_attached_power_hold_stops_the_shared_board() {
+        use fujimod_emulator_devices::{
+            Device,
+            power_supply::{PowerSupply, Supply},
+        };
+        let mut built = build_nodes(json!([
+            {"name": "power", "model": {"kind": "power", "base": 0xfff10000_u64}}
+        ]))
+        .unwrap();
+        let node = built.nodes["power"];
+        let supply = built
+            .board
+            .edit_device::<power::Control, _>(node, |part| part.connect_supply())
+            .unwrap();
+        assert_eq!(supply.lock().unwrap().supply(), Supply::On);
+        built
+            .board
+            .device_input::<power::Control, _>(node, |part, cx| {
+                part.write(cx, 0xfff10004, 4, 0);
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(supply.lock().unwrap().supply(), Supply::Off);
+        assert!(built.board.is_powered_off());
+        assert_eq!(built.board.instruction_counts(), [0]);
     }
 
     #[test]

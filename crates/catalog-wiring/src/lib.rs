@@ -111,7 +111,7 @@ pub enum WireKind {
         /// Base address of the serial controller block.
         base: u64,
         register: u8,
-        mask: u8,
+        mask: u16,
         active_value: u32,
     },
     LensApertureRing {

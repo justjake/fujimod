@@ -441,3 +441,42 @@ test('supply loss disables controls without changing the physical power-switch p
   expect(session.disabled('shutter_button')).toBe(true);
   expect(session.disabled('power_switch')).toBe(false);
 });
+
+test('a catalog power switch sends positions and waits for the modeled supply state', () => {
+  const id = 'main_switch';
+  const { host, engine, session } = mount(
+    [
+      {
+        id,
+        label: 'Power',
+        kind: 'switch',
+        supported: true,
+        initial: 'RUN',
+        power_on_position: 'RUN',
+        positions: [
+          { id: 'STOP', label: 'Off' },
+          { id: 'RUN', label: 'On' },
+        ],
+      },
+    ],
+    {
+      schema: 1,
+      body: 'fixture',
+      combos: [],
+      layout: [{ kind: 'control', id, variant: 'segment' }],
+    },
+  );
+  const stop = host.querySelector<HTMLButtonElement>('[data-value="STOP"]')!;
+  const run = host.querySelector<HTMLButtonElement>('[data-value="RUN"]')!;
+  stop.click();
+  expect(engine.setPosition).toHaveBeenLastCalledWith(id, 'STOP');
+  expect(session.powered).toBe(true);
+
+  session.setPowered(false);
+  flush();
+  expect(run.disabled).toBe(false);
+  run.click();
+  expect(engine.setPosition).toHaveBeenLastCalledWith(id, 'RUN');
+  expect(session.powered).toBe(false);
+  expect(engine.power).not.toHaveBeenCalled();
+});

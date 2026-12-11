@@ -2735,6 +2735,16 @@
           },
           "type": "array"
         },
+        "input_masks": {
+          "additionalProperties": {
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "description": "Bits driven by external contacts of the peer.",
+          "type": "object"
+        },
         "inputs": {
           "additionalProperties": {
             "format": "uint64",
