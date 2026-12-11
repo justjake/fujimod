@@ -2,7 +2,7 @@
 //! result in `manifest.jsonl`, one line per finished job, so an interrupted
 //! run resumes where it stopped.
 use crate::profile::{Field, Profile, Settings};
-use crate::ptp::{self, DeviceInfo, Pipe, Session};
+use fujimod_ptp::{self as ptp, DeviceInfo, Session, Transport};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -215,7 +215,7 @@ pub fn describe(
     Ok(lines)
 }
 
-pub async fn identify<P: Pipe>(session: &mut Session<P>) -> Result<Camera, String> {
+pub async fn identify<T: Transport>(session: &mut Session<T>) -> Result<Camera, String> {
     let info = DeviceInfo::parse(&call(session, ptp::GET_DEVICE_INFO, &[], None).await?.data)
         .map_err(|e| e.to_string())?;
     let camera = Camera {
@@ -236,8 +236,8 @@ pub async fn identify<P: Pipe>(session: &mut Session<P>) -> Result<Camera, Strin
 }
 
 /// Converts every job not yet in the manifest.
-pub async fn execute<P: Pipe>(
-    session: &mut Session<P>,
+pub async fn execute<T: Transport>(
+    session: &mut Session<T>,
     file: &JobFile,
     options: &Options,
     mut log: impl FnMut(&str),
@@ -448,8 +448,8 @@ fn names(fields: &[&Field]) -> String {
         .join(", ")
 }
 
-async fn call<P: Pipe>(
-    s: &mut Session<P>,
+async fn call<T: Transport>(
+    s: &mut Session<T>,
     code: u16,
     params: &[u32],
     send: Option<&[u8]>,
@@ -458,7 +458,7 @@ async fn call<P: Pipe>(
 }
 
 /// Sends a RAF the way libfuji's `fuji_send_raf` does: vendor ObjectInfo, then the bytes.
-async fn upload<P: Pipe>(session: &mut Session<P>, raf: &[u8]) -> Result<(), String> {
+async fn upload<T: Transport>(session: &mut Session<T>, raf: &[u8]) -> Result<(), String> {
     let size = u32::try_from(raf.len()).map_err(|_| "RAF over 4 GiB")?;
     let mut info = Vec::new();
     info.extend_from_slice(&0u32.to_le_bytes()); // StorageID
@@ -478,7 +478,7 @@ async fn upload<P: Pipe>(session: &mut Session<P>, raf: &[u8]) -> Result<(), Str
     Ok(())
 }
 
-async fn get_profile<P: Pipe>(session: &mut Session<P>) -> Result<Profile, String> {
+async fn get_profile<T: Transport>(session: &mut Session<T>) -> Result<Profile, String> {
     Ok(Profile(
         call(
             session,
@@ -491,7 +491,7 @@ async fn get_profile<P: Pipe>(session: &mut Session<P>) -> Result<Profile, Strin
     ))
 }
 
-async fn handles<P: Pipe>(session: &mut Session<P>) -> Result<Vec<u32>, String> {
+async fn handles<T: Transport>(session: &mut Session<T>) -> Result<Vec<u32>, String> {
     let data = call(session, ptp::GET_OBJECT_HANDLES, &[0xffff_ffff, 0, 0], None)
         .await?
         .data;
@@ -503,8 +503,8 @@ async fn handles<P: Pipe>(session: &mut Session<P>) -> Result<Vec<u32>, String> 
 /// Starts the conversion, waits for a new object, downloads and deletes it.
 /// Objects that were already present are left alone. The inner error is a
 /// conversion the camera refused or never finished; the run goes on without it.
-async fn convert<P: Pipe>(
-    session: &mut Session<P>,
+async fn convert<T: Transport>(
+    session: &mut Session<T>,
     timeout: Duration,
 ) -> Result<Result<Vec<u8>, String>, String> {
     let before: BTreeSet<u32> = handles(session).await?.into_iter().collect();
@@ -545,8 +545,8 @@ async fn convert<P: Pipe>(
 
 /// After a timeout, waits one more timeout for the image the camera may still
 /// produce and deletes it, so the next job cannot take it for its own.
-async fn discard_late<P: Pipe>(
-    session: &mut Session<P>,
+async fn discard_late<T: Transport>(
+    session: &mut Session<T>,
     before: &BTreeSet<u32>,
     timeout: Duration,
 ) -> Result<String, String> {
@@ -601,6 +601,7 @@ pub fn hex(bytes: &[u8]) -> String {
 mod tests {
     use super::*;
     use crate::fake_camera::FakeCamera;
+    use fujimod_ptp::UsbTransport;
     use futures_lite::future::block_on;
 
     const JOBS: &str = r#"{
@@ -644,12 +645,9 @@ mod tests {
     }
     fn run(s: &Setup, camera: FakeCamera) -> (Result<(), String>, FakeCamera) {
         block_on(async {
-            let mut session = Session::open(camera).await.unwrap();
+            let mut session = Session::open(UsbTransport::new(camera)).await.unwrap();
             let result = execute(&mut session, &s.file, &s.options, |_| {}).await;
-            (
-                result,
-                session.close().await.unwrap_or_else(|_| panic!("close")),
-            )
+            (result, session.close().await.unwrap().into_inner())
         })
     }
     fn manifest_lines(s: &Setup) -> usize {
@@ -703,7 +701,7 @@ mod tests {
         let mut camera = FakeCamera::new(512);
         camera.fail_conversion = Some(2);
         let result = block_on(async {
-            let mut session = Session::open(camera).await.unwrap();
+            let mut session = Session::open(UsbTransport::new(camera)).await.unwrap();
             execute(&mut session, &s.file, &s.options, |_| {}).await
         });
         assert!(result.unwrap_err().contains("disconnected"));
@@ -728,7 +726,7 @@ mod tests {
         let mut camera = FakeCamera::new(512);
         camera.fail_conversion = Some(2);
         let result = block_on(async {
-            let mut session = Session::open(camera).await.unwrap();
+            let mut session = Session::open(UsbTransport::new(camera)).await.unwrap();
             execute(&mut session, &s.file, &s.options, |_| {}).await
         });
         assert!(result.is_err());

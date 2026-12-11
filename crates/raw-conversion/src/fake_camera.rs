@@ -2,8 +2,8 @@
 //! it parses containers, keeps USB short- and zero-length-packet framing, and
 //! converts by writing a JPEG whose MakerNote carries the profile's film word.
 use crate::profile::{Field, Profile};
-use crate::ptp::Pipe;
 use crate::run::{RAW_CONVERSION_PROFILE, SEND_OBJECT, SEND_OBJECT_INFO, START_RAW_CONVERSION};
+use fujimod_ptp::{self as ptp, UsbPipe};
 use std::collections::{BTreeMap, VecDeque};
 
 pub struct FakeCamera {
@@ -164,11 +164,11 @@ impl FakeCamera {
                 info.extend_from_slice(&0u32.to_le_bytes());
                 info.extend_from_slice(&0u32.to_le_bytes());
                 for s in ["FUJIFILM", &self.model, &self.firmware] {
-                    crate::ptp::write_string(&mut info, s);
+                    ptp::write_string(&mut info, s);
                 }
                 self.respond(code, id, Some(info));
             }
-            0x1002 if self.session_open => self.fail(crate::ptp::SESSION_ALREADY_OPEN, id),
+            0x1002 if self.session_open => self.fail(ptp::SESSION_ALREADY_OPEN, id),
             0x1002 => {
                 self.session_open = true;
                 self.respond(code, id, None)
@@ -203,10 +203,10 @@ impl FakeCamera {
                     let mut info = vec![0u8; 8];
                     info.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
                     info.extend_from_slice(&[0; 2 + 4 * 7 + 2 + 8]);
-                    crate::ptp::write_string(&mut info, name);
-                    crate::ptp::write_string(&mut info, captured);
-                    crate::ptp::write_string(&mut info, captured);
-                    crate::ptp::write_string(&mut info, "");
+                    ptp::write_string(&mut info, name);
+                    ptp::write_string(&mut info, captured);
+                    ptp::write_string(&mut info, captured);
+                    ptp::write_string(&mut info, "");
                     self.respond(code, id, Some(info));
                 }
                 _ => self.fail(0x2009, id),
@@ -367,7 +367,7 @@ fn slot_defaults(slot: usize) -> BTreeMap<u16, Vec<u8>> {
     }
     values.insert(0xd19c, 5500u32.to_le_bytes().to_vec());
     let mut name = Vec::new();
-    crate::ptp::write_string(&mut name, if slot == 4 { "MY ACROS" } else { "" });
+    ptp::write_string(&mut name, if slot == 4 { "MY ACROS" } else { "" });
     values.insert(0xd18d, name);
     values
 }
@@ -381,7 +381,7 @@ fn container(kind: u16, code: u16, id: u32, payload: &[u8]) -> Vec<u8> {
     out
 }
 
-impl Pipe for FakeCamera {
+impl UsbPipe for FakeCamera {
     async fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
         if self.expect_zlp {
             assert!(bytes.is_empty(), "expected a zero-length packet");
