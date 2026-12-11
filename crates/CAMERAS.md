@@ -137,6 +137,33 @@ named by `FUJIMOD_STATE_DIR`, or `/tmp/fujimod` when unset:
 Everything in it can be made again: a release SD card downloads again and an
 autostart installs again.
 
+## EXR II start without a boot ROM
+
+An EXR II camera starting from internal flash runs its 16 KiB boot ROM only
+until it jumps to stage 1, and the firmware never reads the ROM again on the
+way to REC. The emulator starts there instead, as XP5 starts at its loader
+hand-off. Running the ROM stays available to a caller that passes one.
+
+The hand-off is catalog data in `catalog/soc/exr2/rom-handoff.toml`:
+
+- **Device setup:** the ROM's register writes to the clock, reset, DRAM
+  controller and DRAM PHY blocks (and the other non-flash blocks it touches),
+  in order. Before the first instruction, the board applies them through the
+  device graph exactly as the ROM's stores would arrive. The ROM's flash
+  controller writes are not listed: they only read stage 1.
+- **Stage 1:** the bytes the ROM read from flash good blocks 2 and 3, taken
+  from the firmware's internal flash image and placed at address 0.
+- **CPU:** core 0 at address 0 in supervisor mode (`CPSR 0x1d3`), `SP
+  0xfff00f00` and the other registers the ROM leaves; core 1 not released.
+
+`boot_rom_use` reports `Optional` for an EXR II start from internal flash: the
+ROM runs when one is given and the hand-off is used otherwise. An SD boot start
+stays `Required`, because the SD card's stage 1 calls routines in the ROM.
+
+A test opens X70 1.10 both ways when a ROM is available and requires the same
+device writes after the hand-off and the same REC state. The X70 and X100T
+integration tests run without a ROM.
+
 ## Boot cache
 
 Each boot that reaches REC is saved as a portable checkpoint keyed by the
