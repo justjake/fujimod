@@ -424,6 +424,7 @@ impl Device for Connector {
                 "serving": lens.serving(),
                 "ready_high": lens.ready_high(),
                 "identification_reads": lens.identification_reads(),
+                "aperture_ring": lens.aperture_ring(),
             })
         });
         json!({"connector": self.saved(), "lens": lens, "transport": self.transport.save()})
