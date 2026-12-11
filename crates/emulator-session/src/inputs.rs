@@ -14,8 +14,8 @@ pub struct Panel {
     pub confirmation: super::contact_driver::Spec,
 }
 use fujimod_emulator_devices::capability::{
-    AnalogInputs, GpioInputs, GravityInput, LensApertureRing, ProximityInput, SerialStatus,
-    TouchPanel,
+    AnalogInputs, GpioInputs, GravityInput, LensApertureRing, LensMount, ProximityInput,
+    SerialStatus, TouchPanel,
 };
 
 /// Host-visible controls and their current positions.
@@ -31,6 +31,31 @@ pub struct ControlState {
 }
 
 impl Session {
+    /// The one node whose device is a lens mount.
+    fn lens_mount_node(&self) -> Result<usize, String> {
+        let mut mounts = self.nodes.values().copied().filter(|&node| {
+            self.board
+                .inspect_capability::<dyn LensMount, _>(node, |_| Ok(()))
+                .is_ok()
+        });
+        let node = mounts.next().ok_or("this body has no lens mount")?;
+        if mounts.next().is_some() {
+            return Err("this body has more than one lens mount".into());
+        }
+        Ok(node)
+    }
+    /// Take the lens off the body's mount, as a photographer does with the body on.
+    pub fn detach_lens(&mut self) -> Result<(), String> {
+        let node = self.lens_mount_node()?;
+        self.board
+            .edit_capability::<dyn LensMount, _>(node, |mount| mount.detach_lens())
+    }
+    /// Fit the lens a catalog lens part document describes on the empty mount.
+    pub fn attach_lens(&mut self, part: &serde_json::Value) -> Result<(), String> {
+        let node = self.lens_mount_node()?;
+        self.board
+            .edit_capability::<dyn LensMount, _>(node, |mount| mount.attach_lens(part))
+    }
     pub fn adc_samples(&self, node: &str) -> Result<Vec<u16>, String> {
         self.board
             .inspect_capability::<dyn AnalogInputs, _>(self.node(node)?, |adc| {

@@ -1082,6 +1082,12 @@ impl Board {
             .set_initial_control_positions(json(spec)?)
             .map_err(error)
     }
+    fn detach_lens(&mut self) -> PyResult<()> {
+        self.session_mut()?.detach_lens().map_err(error)
+    }
+    fn attach_lens(&mut self, part: &str) -> PyResult<()> {
+        self.session_mut()?.attach_lens(&json(part)?).map_err(error)
+    }
     fn controls_connected(&self) -> PyResult<bool> {
         Ok(self.session()?.controls.is_some())
     }

@@ -131,6 +131,23 @@ impl Capability for dyn LensApertureRing {
     }
 }
 
+/// A lens mount whose lens is removed and fitted while the body runs, as a
+/// photographer changes lenses.
+pub trait LensMount {
+    /// Remove the mounted lens: the mount reads empty until a lens is fitted.
+    fn detach_lens(&mut self) -> Result<(), String>;
+    /// Fit the lens a catalog lens part document describes.
+    fn attach_lens(&mut self, part: &serde_json::Value) -> Result<(), String>;
+}
+impl Capability for dyn LensMount {
+    fn of(device: &dyn Device) -> Option<&Self> {
+        device.lens_mount()
+    }
+    fn of_mut(device: &mut dyn Device) -> Option<&mut Self> {
+        device.lens_mount_mut()
+    }
+}
+
 /// Backup power supplied to an endpoint on a serial controller.
 pub trait SerialBackupPower {
     fn backup_power_lost(&mut self, route: usize, at: u64) -> Result<(), String>;

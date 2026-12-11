@@ -1178,6 +1178,14 @@ pub struct SocBlockInterrupt {
         tsify(type = "string | null")
     )]
     pub core: Option<String>,
+    /// Pad level that asserts a pin output's line; absent when the line follows the active
+    /// level of the body signal wired to the pad.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "emscripten")),
+        tsify(type = "boolean | null")
+    )]
+    pub asserted_level: Option<bool>,
 }
 
 /// Hardware block categories represented in the catalog.

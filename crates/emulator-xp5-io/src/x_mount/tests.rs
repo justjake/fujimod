@@ -271,3 +271,40 @@ fn the_manifest_description_table_deserializes() {
         .unwrap();
     assert_eq!(lens.name(), "XF16-80mmF4 R OIS WR");
 }
+
+#[test]
+fn a_lens_is_removed_and_another_fitted_while_the_body_runs() {
+    use fujimod_emulator_devices::capability::LensMount;
+    let pins = Pins::shared();
+    let mut device = connector(pins.clone(), "xf18-55");
+    let mut host = RecordingHost::default();
+    latch(&pins, 15, 9, true);
+    latch(&pins, 15, 10, true);
+    advance(&mut device, &mut host, 1000);
+    assert!(device.lens().unwrap().powered());
+    assert!(device.attach_lens(&serde_json::Value::Null).is_err());
+
+    device.detach_lens().unwrap();
+    assert_eq!(device.next_deadline(2000), Some(2000));
+    advance(&mut device, &mut host, 2000);
+    assert!(level(&pins, 0, 11), "an empty mount reads detect high");
+    assert!(!device.lens().unwrap().powered());
+    advance(&mut device, &mut host, 30 * MS);
+    assert!(!device.lens().unwrap().powered(), "a removed lens takes no supply");
+    assert!(device.detach_lens().is_err());
+
+    let part: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../catalog/parts/xf50mmf1.0-r-wr-lens/part.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    device.attach_lens(&part).unwrap();
+    advance(&mut device, &mut host, 31 * MS);
+    assert!(!level(&pins, 0, 11), "a fitted lens pulls detect low");
+    assert!(device.lens().unwrap().powered(), "the supplies power the fitted lens");
+    assert_eq!(device.lens().unwrap().name(), "XF50mmF1.0 R WR");
+    assert_eq!(device.lens().unwrap().aperture_ring_stops().first(), Some(&10));
+}
