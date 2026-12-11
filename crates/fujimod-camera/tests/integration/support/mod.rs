@@ -41,11 +41,15 @@ use fujimod_recovery::Recipe;
 pub const FIRMWARE: &str = "x70-110";
 
 pub fn library() -> Option<Library> {
+    library_for(FIRMWARE)
+}
+
+pub fn library_for(id: &str) -> Option<Library> {
     let library = Library::from_env().unwrap_or_else(|error| panic!("firmware library: {error}"));
     library
         .firmwares()
         .iter()
-        .any(|firmware| firmware.id == FIRMWARE)
+        .any(|firmware| firmware.id == id)
         .then_some(library)
 }
 
