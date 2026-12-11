@@ -957,6 +957,21 @@ impl Camera {
             .and_then(|facts| facts.inputs.take())
             .ok_or("camera has no XP5 physical input handle".into())
     }
+
+    /// Plug or unplug a USB cable from a data host through the input the
+    /// board wires for it: an XP5 board's supply and data lines, or the
+    /// `usb_cable` logic level of the other boards. A board that wires no
+    /// cable refuses.
+    pub fn usb_cable(&mut self, connected: bool) -> Result<(), String> {
+        #[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
+        if let Some(inputs) = self.xp5.as_ref().and_then(|facts| facts.inputs.as_ref()) {
+            return inputs.usb_cable(&mut self.session, connected);
+        }
+        if self.session.resources.logic_level("usb_cable").is_err() {
+            return Err("this board wires no USB cable input".into());
+        }
+        self.session.logic_input("usb_cable", connected)
+    }
 }
 
 fn graph_read_limit(session: &Session) -> Result<usize, String> {
