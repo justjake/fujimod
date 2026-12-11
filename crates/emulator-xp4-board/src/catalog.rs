@@ -1964,21 +1964,14 @@ mod tests {
     #[test]
     fn gfx100s_reset_inputs_compile_into_valid_xp4_definition() {
         let resolved = ResolvedConfiguration::bundled("gfx100s-213-cpu-entry").unwrap();
-        let catalog = Catalog::new(&resolved).unwrap();
-        let mut definition = catalog.processor_fields().unwrap();
-        definition.extend(catalog.body_fields().unwrap());
-        definition.remove("boot_sram");
-        definition.insert("discovery".into(), json!(false));
-        if let Some(scene) = definition
-            .get_mut("imaging")
-            .and_then(|imaging| imaging.pointer_mut("/3/5"))
-            && !scene.is_string()
-            && !scene.is_null()
-        {
-            *scene = json!(scene.to_string());
-        }
+        let cores = resolved.reference.soc.processors.len();
+        let registers = vec![vec![(fujimod_emulator_cpu::Register::Pc, 0x40000)]; cores];
+        // The production compiler owns the definition-only fields (`boot_sram`
+        // -> `memory_regions`, `discovery`, the imaging scene text) and the
+        // caller-side registers. Parse its unmodified output.
+        let compiled = definition(&resolved, registers, &[]).expect("definition compiles");
         let parsed: crate::Definition =
-            serde_json::from_value(Value::Object(definition)).expect("definition parses");
+            serde_json::from_value(compiled).expect("definition parses");
         assert_eq!(parsed.ram_size, 2_147_483_648);
         assert!(parsed.sensor_single_read_descriptor);
         assert_eq!(parsed.gpio_pad_readback.unwrap()[10], 272);
