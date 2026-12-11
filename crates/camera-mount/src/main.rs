@@ -103,16 +103,7 @@ async fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
         fujimod_camera_mount::bridge::prepare()?;
         fujimod_camera_mount::fskit::prepare_bridge_resource()?;
     }
-    let discovery = fujimod_usb::connection::DiscoverySource::from_proxy_config(
-        std::env::var("FUJIMOD_USB_PROXY_URL").ok(),
-        std::env::var("FUJIMOD_USB_PROXY_TOKEN").ok(),
-        Some(
-            std::env::var("FUJIMOD_USB_PROXY_REASON")
-                .unwrap_or_else(|_| std::env::args().collect::<Vec<_>>().join(" ")),
-        ),
-    )?;
     let (mut device, regions) = UsbDevice::connect(
-        discovery,
         options.firmware,
         options.device,
         options.limits,

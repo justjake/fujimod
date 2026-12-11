@@ -168,10 +168,9 @@ pub fn discover(
     let filter = DeviceFilter::parse(filter)?;
     Ok({
         wasm_bindgen_futures::future_to_promise(async move {
-            let items =
-                usb::connection::discover(&usb::connection::DiscoverySource::Local, filter.into())
-                    .await
-                    .map_err(error)?;
+            let items = usb::connection::discover(filter.into())
+                .await
+                .map_err(error)?;
             let out = Array::new();
             for inner in items {
                 let inner = match inner {

@@ -7,7 +7,7 @@
 //! FUJIMOD_USB_DEVICE (bus-port hex) or FUJIMOD_USB_PROXY_URL.
 use fujimod_catalog::ReferenceCatalog;
 use fujimod_usb::{
-    connection::{self, Connection, DeviceFilter, DiscoverySource, TransferOptions},
+    connection::{self, Connection, DeviceFilter, TransferOptions},
     ff80::{SessionState, commands::memory::DebugMemoryLimits},
     trace::{Action, Trace},
 };
@@ -188,18 +188,10 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     let device_key = std::env::var("FUJIMOD_USB_DEVICE").ok();
-    let discovery = DiscoverySource::from_proxy_config(
-        std::env::var("FUJIMOD_USB_PROXY_URL").ok(),
-        std::env::var("FUJIMOD_USB_PROXY_TOKEN").ok(),
-        Some(
-            std::env::var("FUJIMOD_USB_PROXY_REASON")
-                .unwrap_or_else(|_| std::env::args().collect::<Vec<_>>().join(" ")),
-        ),
-    )?;
-    if device_key.is_none() && matches!(discovery, DiscoverySource::Local) {
+    if device_key.is_none() && std::env::var("FUJIMOD_USB_PROXY_URL").is_err() {
         return Err("Select FUJIMOD_USB_DEVICE or FUJIMOD_USB_PROXY_URL".into());
     }
-    let devices: Vec<_> = connection::discover(&discovery, DeviceFilter::Diagnostic)
+    let devices: Vec<_> = connection::discover(DeviceFilter::Diagnostic)
         .await?
         .into_iter()
         .filter(|d| {

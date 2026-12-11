@@ -24,14 +24,8 @@ fn main() {
     let progress: fujimod_webrtc::Progress = std::sync::Arc::new(move |step: &str| {
         println!("{:6.2}s  {step}", started.elapsed().as_secs_f64());
     });
-    let reason = std::env::var("FUJIMOD_USB_PROXY_REASON")
-        .unwrap_or_else(|_| std::env::args().collect::<Vec<_>>().join(" "));
     match futures_lite::future::block_on(fujimod_usb_proxy::Client::connect_with_policy(
-        &url,
-        "",
-        progress,
-        policy,
-        Some(&reason),
+        &url, "", progress, policy,
     )) {
         Ok(_) => println!("BRIDGE READY: WebRTC and proxy handshake work; no USB request sent"),
         Err(error) => {

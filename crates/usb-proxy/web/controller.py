@@ -14,8 +14,8 @@ def limits() -> usb.FirmwareLimits:
     )
 
 
-async def check_discovery(url: str, token: str) -> None:
-    devices = await usb.discover_proxy(url, token, usb.DeviceFilter.Diagnostic)
+async def check_discovery() -> None:
+    devices = await usb.discover(usb.DeviceFilter.Diagnostic)
     assert len(devices) == 1
     choices = await usb.interfaces(devices[0])
     trace = usb.tracing.Trace(128, 8192)
@@ -57,8 +57,8 @@ async def check_async(url: str, token: str) -> bool:
     return True
 
 
-async def check_timeout(url: str, token: str) -> None:
-    device = (await usb.discover_proxy(url, token, usb.DeviceFilter.Diagnostic))[0]
+async def check_timeout() -> None:
+    device = (await usb.discover(usb.DeviceFilter.Diagnostic))[0]
     session = await usb.Session.open(
         device, (await usb.interfaces(device))[0], limits(), timeout_ms=100
     )
@@ -79,13 +79,15 @@ async def check_timeout(url: str, token: str) -> None:
 
 
 if __name__ == "__main__":
-    controller = {"discovery": check_discovery, "timeout": check_timeout}.get(
-        sys.argv[1], check_async
-    )
-    asyncio.run(
-        controller(
-            os.environ["FUJIMOD_USB_PROXY_URL"],
-            os.environ["FUJIMOD_USB_PROXY_TOKEN"],
+    if sys.argv[1] == "discovery":
+        asyncio.run(check_discovery())
+    elif sys.argv[1] == "timeout":
+        asyncio.run(check_timeout())
+    else:
+        asyncio.run(
+            check_async(
+                os.environ["FUJIMOD_USB_PROXY_URL"],
+                os.environ["FUJIMOD_USB_PROXY_TOKEN"],
+            )
         )
-    )
     print(json.dumps({"passed": True, "controller": sys.argv[1]}))

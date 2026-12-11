@@ -79,18 +79,18 @@ choices = await usb.interfaces(devices[0])
 # Select the intended device/interface, then use usb.Session.open as usual.
 ```
 
-JavaScript offers `usb.discoverProxy(url, token, filter)`. The returned
+Native Python also offers `await fujimod.usb.discover_proxy(url, token,
+filter)`. JavaScript offers `usb.discoverProxy(url, token, filter)`; the returned
 Device works with the existing Session API. Pyodide must initialize the FujiMod
 JavaScript bridge as documented in `bindings/python/README.md`.
 
-The `fujimod-raw-convert`, `fujimod-mount`, `fujimod-card` and
-`fujimod-share-owner serve` commands accept
+Existing native Rust/Python FujiMod callers can select the remote bus through
 `FUJIMOD_USB_PROXY_URL=ws://127.0.0.1:5202/usb-proxy/ws` and
-`FUJIMOD_USB_PROXY_TOKEN`. The share owner sees the command line by default.
-`FUJIMOD_USB_PROXY_REASON` overrides that label. Library callers pass
-connection settings directly. A remote device's bus ID is its exporter/device
-route. Address 0 and an empty port chain indicate that physical host topology
-is unavailable.
+`FUJIMOD_USB_PROXY_TOKEN`. Both variables are read at discovery. A configured
+proxy never silently falls back to a local camera. Explicit `discover_proxy`
+works on every target without environment variables. A remote device's bus ID
+is its exporter/device route; address 0 and an empty port chain indicate that
+physical host topology is unavailable.
 
 ## Low-level controllers
 

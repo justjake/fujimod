@@ -182,9 +182,8 @@ try {
     return out;
   }
   const setup = String.raw`
-import os
 from fujimod import usb
-devices=await usb.discover_proxy(os.environ["FUJIMOD_USB_PROXY_URL"], "", usb.DeviceFilter.Diagnostic)
+devices=await usb.discover(usb.DeviceFilter.Diagnostic)
 assert len(devices)==1
 choices=await usb.interfaces(devices[0])
 limits=usb.FirmwareLimits(memory_read=256,memory_write=256,configuration=256,console=4096)

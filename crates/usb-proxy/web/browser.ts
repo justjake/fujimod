@@ -181,7 +181,7 @@ try {
       py.globals.set('relay_url', ws);
       py.globals.set('relay_token', token);
       // The shared contract's native-only imports and main do not apply here.
-      const source = contract.split('if __name__ == "__main__":', 1)[0];
+      const source = contract.split("if __name__ == '__main__':")[0];
       return await py.runPythonAsync(
         "import sys;sys.path.insert(0,'/proxy-python')\n" +
           source +
