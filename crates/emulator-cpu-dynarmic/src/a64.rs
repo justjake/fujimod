@@ -1736,12 +1736,6 @@ mod tests {
 
     #[test]
     fn simd_and_fp_data_processing_matches_unicorn() {
-        if cfg!(target_arch = "aarch64") {
-            eprintln!(
-                "skipped: Dynarmic's Arm64 emitter lacks FP16 negate used by this differential test"
-            );
-            return;
-        }
         let outcome = differential(&Differential::new(
             0x9e37_79b9_7f4a_7c15,
             20_000,
