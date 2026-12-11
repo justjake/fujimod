@@ -1370,13 +1370,18 @@ fn xp4_flash<L: Lookup>(index: &L, firmware: &str, image_origin: u64) -> Result<
 
 const GFX100S_ENABLED: u64 = 0x0181_b200;
 const GFX100S_STATE: u64 = 0x0187_0cd0;
+const GFX100S_INDEXED: u64 = 0x0129_de30;
+const GFX100S_TRANSLATOR: u64 = 0x011d_eb58;
 const GFX100S_READER: u64 = 0x011d_e708;
 const GFX100S_TRANSFER: u64 = 0x011d_e194;
 const GFX100S_CACHE_DISPATCH: u64 = 0x011d_f544;
 const GFX100S_COPY: u64 = 0x011d_d828;
 const GFX100S_DESTINATION_CACHE: u64 = 0x011d_f864;
+const GFX100S_INITIALIZER: u64 = 0x011d_eba4;
 const GFX100S_BYTE_READER: u64 = 0x0129_db90;
 const GFX100S_BYTE_READ: u64 = 0x011d_ea0c;
+/// The packet reader's prologue and the first five fields it loads from the
+/// caller's request. A fingerprint, not the routine.
 const GFX100S_READER_PREFIX: [u32; 8] = [
     0xe92d_4ff0,
     0xe28d_b020,
@@ -1387,66 +1392,8 @@ const GFX100S_READER_PREFIX: [u32; 8] = [
     0xe5d0_700c,
     0xe5d0_a00d,
 ];
-/// The indexed block reader at `0x0129de30`, word for word. It admits block
-/// indices through `0x17e`, bounds the request at `0x20000` bytes, translates
-/// each flash offset through `0x011deb58`, and calls the packet reader.
-const GFX100S_INDEXED_WORDS: [u32; 55] = [
-    0xe92d_4ff0,
-    0xe28d_b020,
-    0xe24d_d01c,
-    0xe1a0_7003,
-    0xe30b_3200,
-    0xe340_3181,
-    0xe5d3_3000,
-    0xe353_0001,
-    0x1a00_0024,
-    0xe1a0_8001,
-    0xe1a0_5002,
-    0xe300_317e,
-    0xe150_0003,
-    0x8a00_0022,
-    0xe1a0_0880,
-    0xebfd_0339,
-    0xe1a0_6000,
-    0xe1a0_8888,
-    0xe358_0802,
-    0x3a00_001f,
-    0xe3a0_4802,
-    0xe1a0_a004,
-    0xe3a0_9000,
-    0xe50b_5034,
-    0xe50b_6030,
-    0xe50b_a02c,
-    0xe3a0_3001,
-    0xe54b_3028,
-    0xe54b_9027,
-    0xe24b_0034,
-    0xebfd_0216,
-    0xe250_3000,
-    0xe50b_3038,
-    0x1a00_0008,
-    0xe285_5802,
-    0xe286_6802,
-    0xe357_0000,
-    0x0a00_0001,
-    0xe1a0_0004,
-    0xe12f_ff37,
-    0xe284_4802,
-    0xe158_0004,
-    0x2aff_ffeb,
-    0xe51b_0038,
-    0xe24b_d020,
-    0xe8bd_8ff0,
-    0xe3e0_30fe,
-    0xe50b_3038,
-    0xeaff_fff9,
-    0xe3e0_301d,
-    0xe50b_3038,
-    0xeaff_fff6,
-    0xe3a0_3000,
-    0xe50b_3038,
-    0xeaff_fff3,
-];
+/// The indexed block reader's prologue, the only fingerprint of its bytes.
+const GFX100S_INDEXED_PREFIX: [u32; 4] = [0xe92d_4ff0, 0xe28d_b020, 0xe24d_d01c, 0xe1a0_7003];
 
 fn mapped_words<L: Lookup>(
     locator: &Locator<'_, L>,
@@ -1465,11 +1412,24 @@ fn mapped_words<L: Lookup>(
         .collect())
 }
 
-fn verify_gfx100s_indexed_reader(words: &[u32]) -> Result<()> {
-    if words != GFX100S_INDEXED_WORDS
+/// The GFX100S indexed block reader admits block indices through `0x17e`,
+/// bounds each request at `0x20000` bytes, translates the flash offset through
+/// `GFX100S_TRANSLATOR` and calls the packet reader. Only its prologue is a
+/// fingerprint; the enabled flag, both bounds and both call targets are decoded
+/// from the words at their sites.
+fn verify_gfx100s_indexed_reader(words: &[u32], address: u64) -> Result<()> {
+    if words.len() != 55
+        || words[..4] != GFX100S_INDEXED_PREFIX
         || arm_mov_pair_for(words[4], words[5], 3)? != GFX100S_ENABLED
         || words[6] != 0xe5d3_3000
         || words[7] != 0xe353_0001
+        || words[11] != 0xe300_317e
+        || words[12] != 0xe150_0003
+        || words[18] != 0xe358_0802
+        || words[20] != 0xe3a0_4802
+        || arm_branch_target(address + 15 * 4, words[15])? != GFX100S_TRANSLATOR
+        || arm_branch_target(address + 30 * 4, words[30])? != GFX100S_READER
+        || words[43..46] != [0xe51b_0038, 0xe24b_d020, 0xe8bd_8ff0]
     {
         return Err("GFX100S indexed flash reader changed".into());
     }
@@ -1495,98 +1455,39 @@ fn verify_gfx100s_packet_reader(words: &[u32], reader_address: u64) -> Result<()
     Ok(())
 }
 
-/// The GFX100S 2.13 part identification stores one of three mapped descriptor
-/// records at driver state `+0x58`, chosen by the part it finds, and the mode
-/// setter stores the read-mode byte at `+0x5c`. Each entry is the five words
-/// from a store's first address-construction word through the store itself;
-/// the whole sequence is pinned, so a changed register, descriptor or store
-/// refuses the match.
-const GFX100S_PART_STORES: [(u64, [u32; 5]); 7] = [
-    (
-        0x011d_fdbc,
-        [
-            0xe300_3d28,
-            0xe340_3187,
-            0xe301_2fe4,
-            0xe340_2181,
-            0xe583_2000,
-        ],
-    ),
-    (
-        0x011d_fe3c,
-        [
-            0xe300_3d28,
-            0xe340_3187,
-            0xe301_2e40,
-            0xe340_2181,
-            0xe583_2000,
-        ],
-    ),
-    (
-        0x011d_ff94,
-        [
-            0xe300_3d28,
-            0xe340_3187,
-            0xe302_2188,
-            0xe340_2181,
-            0xe583_2000,
-        ],
-    ),
-    (
-        0x011e_001c,
-        [
-            0xe300_3d28,
-            0xe340_3187,
-            0xe301_2fe4,
-            0xe340_2181,
-            0xe583_2000,
-        ],
-    ),
-    (
-        0x011e_03c4,
-        [
-            0xe300_3d28,
-            0xe340_3187,
-            0xe301_2e40,
-            0xe340_2181,
-            0xe583_2000,
-        ],
-    ),
-    (
-        0x011e_03f0,
-        [
-            0xe300_3d28,
-            0xe340_3187,
-            0xe302_2188,
-            0xe340_2181,
-            0xe583_2000,
-        ],
-    ),
-    (
-        0x011e_041c,
-        [
-            0xe300_3d28,
-            0xe340_3187,
-            0xe301_2fe4,
-            0xe340_2181,
-            0xe583_2000,
-        ],
-    ),
+/// The store sites that select the active NOR part descriptor at driver state
+/// `+0x58`, each with the mapped descriptor it stores. The store is decoded
+/// where it is read: `movw/movt r3` to `GFX100S_STATE + 0x58`, `movw/movt r2`
+/// to the descriptor, then `str r2, [r3]`.
+const GFX100S_PART_STORES: [(u64, u64); 7] = [
+    (0x011d_fdbc, 0x0181_1fe4),
+    (0x011d_fe3c, 0x0181_1e40),
+    (0x011d_ff94, 0x0181_2188),
+    (0x011e_001c, 0x0181_1fe4),
+    (0x011e_03c4, 0x0181_1e40),
+    (0x011e_03f0, 0x0181_2188),
+    (0x011e_041c, 0x0181_1fe4),
 ];
-/// The mode setter at `0x011e0504`: prologue, then movw/movt r3 to `+0x5c`
-/// and `strb r0, [r3]`.
-const GFX100S_MODE_WORDS: [u32; 5] = [
-    0xe52d_b004,
-    0xe28d_b000,
-    0xe300_3d2c,
-    0xe340_3187,
-    0xe5c3_0000,
-];
+/// The mode setter at `0x011e0504`.
 const GFX100S_MODE_SETTER: u64 = 0x011e_0504;
 
-fn verify_gfx100s_identification(stores: &[(u64, [u32; 5])], mode: &[u32; 5]) -> Result<()> {
-    if stores != GFX100S_PART_STORES || mode != &GFX100S_MODE_WORDS {
-        return Err("GFX100S flash part identification changed".into());
+/// Decode a part identification store: `pair_is` builds driver state `+0x58`
+/// into `r3`, `str r2, [r3]` stores the descriptor that `r2` was built with.
+fn gfx100s_part_store(words: &[u32]) -> Result<u64> {
+    if words.len() != 5 || !pair_is(&words[..2], 3, GFX100S_STATE + 0x58) || words[4] != 0xe583_2000
+    {
+        return Err("GFX100S flash part identification store changed".into());
+    }
+    arm_mov_pair_for(words[2], words[3], 2)
+}
+
+/// Decode the read-mode setter: `movw/movt r3` to `+0x5c`, then `strb r0, [r3]`.
+fn gfx100s_mode_store(words: &[u32]) -> Result<()> {
+    if words.len() != 5
+        || !pair_is(&words[2..4], 3, GFX100S_STATE + 0x5c)
+        || words[4] != 0xe5c3_0000
+    {
+        return Err("GFX100S flash read-mode setter changed".into());
     }
     Ok(())
 }
@@ -1594,18 +1495,14 @@ fn verify_gfx100s_identification(stores: &[(u64, [u32; 5])], mode: &[u32; 5]) ->
 /// Locate GFX100S 2.13's mapped XP4 flash readers. The top level is the
 /// indexed block reader, and the packet reader raises the aperture bound to
 /// `0xf8000000`; the donor packet branch's high-level routine and stock-query
-/// part descriptor are not this firmware's. Every address, span and role is
-/// pinned to the mapped update bytes.
+/// part descriptor are not this firmware's. Every address and span is pinned,
+/// and every role is decoded from the mapped update bytes.
 fn gfx100s_flash<L: Lookup>(index: &L, firmware: &str, image_origin: u64) -> Result<Value> {
-    const INDEXED: u64 = 0x0129_de30;
     const INDEXED_BYTES: u64 = 0xdc;
-    const TRANSLATOR: u64 = 0x011d_eb58;
     const TRANSLATOR_BYTES: u64 = 24;
     const READER_BYTES: u64 = 0x304;
-    const TRANSFER: u64 = 0x011d_e194;
     const TRANSFER_BYTES: u64 = 0x144;
     const COPY_BYTES: u64 = 0x90;
-    const INITIALIZER: u64 = 0x011d_eba4;
     const INITIALIZER_BYTES: u64 = 0x138;
     const CACHE_DISPATCH_BYTES: u64 = 0x58;
     const DESTINATION_CACHE_BYTES: u64 = 0x28;
@@ -1620,24 +1517,24 @@ fn gfx100s_flash<L: Lookup>(index: &L, firmware: &str, image_origin: u64) -> Res
         firmware,
         unit: "main".into(),
     };
-    let indexed = locator.routine(INDEXED)?;
-    let translator = locator.routine(TRANSLATOR)?;
+    let indexed = locator.routine(GFX100S_INDEXED)?;
+    let translator = locator.routine(GFX100S_TRANSLATOR)?;
     let reader = locator.routine(GFX100S_READER)?;
-    let transfer = locator.routine(TRANSFER)?;
+    let transfer = locator.routine(GFX100S_TRANSFER)?;
     let copy = locator.routine(GFX100S_COPY)?;
-    let initializer = locator.routine(INITIALIZER)?;
+    let initializer = locator.routine(GFX100S_INITIALIZER)?;
     let cache_dispatch = locator.routine(GFX100S_CACHE_DISPATCH)?;
     let destination_cache = locator.routine(GFX100S_DESTINATION_CACHE)?;
     let byte_reader = locator.routine(GFX100S_BYTE_READER)?;
     let byte_read = locator.routine(GFX100S_BYTE_READ)?;
     let exact_span =
         |routine: &Routine, start: u64, size: u64| routine.header.ranges == [(start, start + size)];
-    if !exact_span(&indexed, INDEXED, INDEXED_BYTES)
-        || !exact_span(&translator, TRANSLATOR, TRANSLATOR_BYTES)
+    if !exact_span(&indexed, GFX100S_INDEXED, INDEXED_BYTES)
+        || !exact_span(&translator, GFX100S_TRANSLATOR, TRANSLATOR_BYTES)
         || !exact_span(&reader, GFX100S_READER, READER_BYTES)
-        || !exact_span(&transfer, TRANSFER, TRANSFER_BYTES)
+        || !exact_span(&transfer, GFX100S_TRANSFER, TRANSFER_BYTES)
         || !exact_span(&copy, GFX100S_COPY, COPY_BYTES)
-        || !exact_span(&initializer, INITIALIZER, INITIALIZER_BYTES)
+        || !exact_span(&initializer, GFX100S_INITIALIZER, INITIALIZER_BYTES)
         || !exact_span(
             &cache_dispatch,
             GFX100S_CACHE_DISPATCH,
@@ -1654,17 +1551,13 @@ fn gfx100s_flash<L: Lookup>(index: &L, firmware: &str, image_origin: u64) -> Res
     {
         return Err("GFX100S flash routine boundaries changed".into());
     }
-    verify_gfx100s_indexed_reader(&mapped_words(&locator, INDEXED, 55)?)?;
-    if mapped_words(&locator, TRANSLATOR, 6)?
-        != [
-            0xe52d_b004,
-            0xe28d_b000,
-            0xe280_020f,
-            0xe28b_d000,
-            0xe49d_b004,
-            0xe12f_ff1e,
-        ]
-    {
+    verify_gfx100s_indexed_reader(
+        &mapped_words(&locator, GFX100S_INDEXED, 55)?,
+        GFX100S_INDEXED,
+    )?;
+    // The aperture translation only raises the offset into the flash window and
+    // returns: it builds the address and nothing else.
+    if translator.code.len() != 6 || !translator.has("add", "r0, r0, #0xf0000000") {
         return Err("GFX100S flash aperture translation changed".into());
     }
     verify_gfx100s_packet_reader(
@@ -1673,7 +1566,8 @@ fn gfx100s_flash<L: Lookup>(index: &L, firmware: &str, image_origin: u64) -> Res
     )?;
     let byte_reader_words = mapped_words(&locator, GFX100S_BYTE_READER, 17)?;
     if byte_reader_words[..4] != [0xe30f_3fff, 0xe340_32fd, 0xe150_0003, 0x8a00_000a]
-        || arm_branch_target(GFX100S_BYTE_READER + 0x20, byte_reader_words[8])? != TRANSLATOR
+        || arm_branch_target(GFX100S_BYTE_READER + 0x20, byte_reader_words[8])?
+            != GFX100S_TRANSLATOR
         || arm_branch_target(GFX100S_BYTE_READER + 0x34, byte_reader_words[13])?
             != GFX100S_BYTE_READ
     {
@@ -1692,7 +1586,7 @@ fn gfx100s_flash<L: Lookup>(index: &L, firmware: &str, image_origin: u64) -> Res
     {
         return Err("GFX100S flash scratch copy changed".into());
     }
-    let initializer_words = mapped_words(&locator, INITIALIZER, 78)?;
+    let initializer_words = mapped_words(&locator, GFX100S_INITIALIZER, 78)?;
     if !pair_is(&initializer_words[26..28], 4, GFX100S_STATE)
         || initializer_words[39] != 0xe584_0014
         || initializer_words[44] != 0xe584_3038
@@ -1715,7 +1609,7 @@ fn gfx100s_flash<L: Lookup>(index: &L, firmware: &str, image_origin: u64) -> Res
             .ok_or("missing GFX100S flash state reference")?;
         match (function.function.key.address, reference.kind.as_str()) {
             (GFX100S_READER, "READ") => reader_checks_state = true,
-            (INITIALIZER, "WRITE") => initializer_sets_state = true,
+            (GFX100S_INITIALIZER, "WRITE") => initializer_sets_state = true,
             _ => {}
         }
     }
@@ -1727,27 +1621,23 @@ fn gfx100s_flash<L: Lookup>(index: &L, firmware: &str, image_origin: u64) -> Res
 
     // The `xp4-stock-query` transport needs the driver's staging scratch, the
     // active part descriptor and the read-mode byte. The reader already copies
-    // through state `+0x38`/`+0x14`; two identification routines store one of
-    // three mapped descriptor records at `+0x58`, and one setter stores the
-    // mode at `+0x5c`. Every store and the setter is pinned above.
+    // through state `+0x38`/`+0x14`; identification routines store one of three
+    // mapped descriptor records at `+0x58`, and one setter stores the mode at
+    // `+0x5c`. Each pinned site is decoded: its state address, descriptor and
+    // store shape must still be the roles the transport publishes.
     let facts = xp4_stock_query_facts(
         &locator,
         &mapped_words(&locator, GFX100S_READER, 193)?,
         GFX100S_READER,
-        INITIALIZER,
+        GFX100S_INITIALIZER,
         GFX100S_STATE,
     )?;
-    let stores = GFX100S_PART_STORES
-        .iter()
-        .map(|&(address, _)| {
-            let mut words = [0u32; 5];
-            words.copy_from_slice(&mapped_words(&locator, address, 5)?);
-            Ok((address, words))
-        })
-        .collect::<Result<Vec<_>>>()?;
-    let mut mode = [0u32; 5];
-    mode.copy_from_slice(&mapped_words(&locator, GFX100S_MODE_SETTER, 5)?);
-    verify_gfx100s_identification(&stores, &mode)?;
+    for &(site, descriptor) in &GFX100S_PART_STORES {
+        if gfx100s_part_store(&mapped_words(&locator, site, 5)?)? != descriptor {
+            return Err("GFX100S flash part identification changed".into());
+        }
+    }
+    gfx100s_mode_store(&mapped_words(&locator, GFX100S_MODE_SETTER, 5)?)?;
     if facts.part
         != json!({
             "address":GFX100S_STATE+0x58,
@@ -2393,26 +2283,51 @@ mod tests {
     }
 
     #[test]
-    fn gfx100s_indexed_reader_is_pinned() {
-        assert!(verify_gfx100s_indexed_reader(&GFX100S_INDEXED_WORDS).is_ok());
+    fn gfx100s_indexed_reader_rejects_changed_bounds_and_calls() {
+        // Self-authored instruction fields at a synthetic address; only the
+        // checked words are populated. This tests the decoder, not discovery.
+        let branch = |site: u64, target: u64| {
+            0xeb000000 | (((target as i64 - site as i64 - 8) / 4) as u32 & 0xffffff)
+        };
+        let mut words = vec![0; 55];
+        words[..4].copy_from_slice(&GFX100S_INDEXED_PREFIX);
+        words[4] = 0xe30b_3200; // movw r3, #0xb200
+        words[5] = 0xe340_3181; // movt r3, #0x181
+        words[6] = 0xe5d3_3000; // ldrb r3, [r3]
+        words[7] = 0xe353_0001; // cmp r3, #1
+        words[11] = 0xe300_317e; // movw r3, #0x17e
+        words[12] = 0xe150_0003; // cmp r0, r3
+        words[18] = 0xe358_0802; // cmp r8, #0x20000
+        words[20] = 0xe3a0_4802; // mov r4, #0x20000
+        words[15] = branch(0x1000 + 15 * 4, GFX100S_TRANSLATOR);
+        words[30] = branch(0x1000 + 30 * 4, GFX100S_READER);
+        words[43..46].copy_from_slice(&[0xe51b_0038, 0xe24b_d020, 0xe8bd_8ff0]);
+        let verify = |words: &[u32], address: u64| verify_gfx100s_indexed_reader(words, address);
+        assert!(verify(&words, 0x1000).is_ok());
         for (offset, value) in [
-            (0, 0xe92d4ff1),
-            (4, 0xe30b3201),
-            (5, 0xe3403182),
-            (7, 0xe3530002),
-            (15, 0xea000000),
-            (30, 0xebfd0217),
+            (0, 0xe92d_4ff1),
+            (4, 0xe30b_3201),
+            (5, 0xe340_3182),
+            (6, 0xe5d3_3001),
+            (7, 0xe353_0002),
+            (11, 0xe300_317f),
+            (12, 0xe150_0004),
+            (18, 0xe358_0804),
+            (20, 0xe3a0_4804),
+            (15, branch(0x1000 + 15 * 4, GFX100S_COPY)),
+            (30, branch(0x1000 + 30 * 4, GFX100S_TRANSFER)),
+            (43, 0xe51b_0039),
+            (45, 0xe8bd_8ff1),
         ] {
-            let mut words = GFX100S_INDEXED_WORDS;
-            words[offset] = value;
+            let mut changed = words.clone();
+            changed[offset] = value;
             assert!(
-                verify_gfx100s_indexed_reader(&words).is_err(),
+                verify(&changed, 0x1000).is_err(),
                 "accepted changed indexed word {offset}"
             );
         }
-        let mut shorter = GFX100S_INDEXED_WORDS.to_vec();
-        shorter.pop();
-        assert!(verify_gfx100s_indexed_reader(&shorter).is_err());
+        assert!(verify(&words[..54], 0x1000).is_err());
+        assert!(verify(&words, 0x1004).is_err());
     }
 
     #[test]
@@ -2461,41 +2376,61 @@ mod tests {
     }
 
     #[test]
-    fn gfx100s_identification_stores_are_pinned() {
-        let stores = GFX100S_PART_STORES.to_vec();
-        let mode = GFX100S_MODE_WORDS;
-        assert!(verify_gfx100s_identification(&stores, &mode).is_ok());
-        // The pinned stores encode exactly the three mapped descriptor records
-        // the driver can select, all through `str r2, [r3]`.
+    fn gfx100s_part_and_mode_stores_are_decoded() {
+        // Self-authored movw/movt words. This tests the decoders, not discovery.
+        let pair = |register: u32, value: u64| {
+            [
+                0xe300_0000
+                    | (((value as u32 >> 12) & 0xf) << 16)
+                    | (register << 12)
+                    | (value as u32 & 0xfff),
+                0xe340_0000
+                    | (((value as u32 >> 28) & 0xf) << 16)
+                    | (register << 12)
+                    | ((value as u32 >> 16) & 0xfff),
+            ]
+        };
+        let mut store = [0u32; 5];
+        store[..2].copy_from_slice(&pair(3, GFX100S_STATE + 0x58));
+        store[2..4].copy_from_slice(&pair(2, 0x0181_1e40));
+        store[4] = 0xe583_2000; // str r2, [r3]
+        assert_eq!(gfx100s_part_store(&store).unwrap(), 0x0181_1e40);
+        let mut other_word = store;
+        other_word[..2].copy_from_slice(&pair(3, GFX100S_STATE + 0x5c));
+        assert!(gfx100s_part_store(&other_word).is_err());
+        let mut other_register = store;
+        other_register[2..4].copy_from_slice(&pair(4, 0x0181_1e40));
+        assert!(gfx100s_part_store(&other_register).is_err());
+        let mut byte_store = store;
+        byte_store[4] = 0xe5c3_2000; // strb r2, [r3]
+        assert!(gfx100s_part_store(&byte_store).is_err());
+        assert!(gfx100s_part_store(&store[..4]).is_err());
+
+        let mut mode = [0u32; 5];
+        mode[..2].copy_from_slice(&[0xe52d_b004, 0xe28d_b000]);
+        mode[2..4].copy_from_slice(&pair(3, GFX100S_STATE + 0x5c));
+        mode[4] = 0xe5c3_0000; // strb r0, [r3]
+        assert!(gfx100s_mode_store(&mode).is_ok());
+        let mut part_word = mode;
+        part_word[2..4].copy_from_slice(&pair(3, GFX100S_STATE + 0x58));
+        assert!(gfx100s_mode_store(&part_word).is_err());
+        let mut word_store = mode;
+        word_store[4] = 0xe583_0000; // str r0, [r3]
+        assert!(gfx100s_mode_store(&word_store).is_err());
+        assert!(gfx100s_mode_store(&mode[..4]).is_err());
+
+        // The pinned sites can publish exactly the three mapped descriptor
+        // records, and every site is word-aligned.
         let descriptors: BTreeSet<u64> = GFX100S_PART_STORES
             .iter()
-            .map(|(_, words)| arm_mov_pair_for(words[2], words[3], 2).unwrap())
+            .map(|&(_, descriptor)| descriptor)
             .collect();
         assert_eq!(
             descriptors,
             BTreeSet::from([0x0181_1e40, 0x0181_1fe4, 0x0181_2188])
         );
-        for (n, &(address, words)) in GFX100S_PART_STORES.iter().enumerate() {
-            assert_eq!(address % 4, 0);
-            assert_eq!(words[4], 0xe583_2000);
-            for word in 0..5 {
-                let mut changed = stores.clone();
-                changed[n].1[word] ^= 1;
-                assert!(
-                    verify_gfx100s_identification(&changed, &mode).is_err(),
-                    "accepted changed store {n} word {word}"
-                );
-            }
-        }
-        for word in 0..5 {
-            let mut changed = mode;
-            changed[word] ^= 1;
-            assert!(
-                verify_gfx100s_identification(&stores, &changed).is_err(),
-                "accepted changed mode word {word}"
-            );
-        }
-        assert!(verify_gfx100s_identification(&stores[..6], &mode).is_err());
+        assert!(GFX100S_PART_STORES.iter().all(|&(site, _)| site % 4 == 0));
+        assert_eq!(GFX100S_MODE_SETTER % 4, 0);
     }
 
     #[test]
