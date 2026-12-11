@@ -959,6 +959,34 @@ pub fn enter_svc(cpu: &dyn super::Cpu, return_pc: u64, immediate: u16) -> Result
     )
 }
 
+/// HCR_EL2 bits that can route an undefined or trapped instruction at EL0 or
+/// EL1 to EL2: TWI..TDZ (15..=28, which includes TGE) and TRVM.
+const HCR_UNDEFINED_ROUTING: u64 = 0x5fff_8000;
+
+/// Deliver an unallocated or permanently undefined encoding (UDF) to the guest
+/// kernel: EC 0x00, and the preferred return address is the instruction itself.
+pub fn enter_undefined(cpu: &dyn super::Cpu, pc: u64) -> Result<(), String> {
+    use super::{Register, arm::SystemRegister};
+    let read = |r| {
+        let mut b = [0; 8];
+        cpu.read_register(r, &mut b)?;
+        Ok::<u64, String>(u64::from_le_bytes(b))
+    };
+    let sys = |r| Register::Arm64System(SystemRegister::from_encoding(r));
+    let pstate = read(Register::Pstate)?;
+    if !matches!(pstate & 31, 0 | 4 | 5) || pc & 3 != 0 {
+        return Err("an undefined instruction needs an aligned AArch64 EL0 or EL1 context".into());
+    }
+    let hcr = read(sys(0xe088))?;
+    if hcr & HCR_UNDEFINED_ROUTING != 0 {
+        return Err(format!(
+            "AArch64 undefined instruction routing to EL2 is unsupported (HCR_EL2 {hcr:#x})"
+        ));
+    }
+    // ESR_EL1.EC = 0x00, IL = 1. FAR_EL1 is unaffected.
+    enter_el1_sync(cpu, pstate, read(sys(0xc080))?, pc, 1 << 25, None)
+}
+
 /// Contiguous A64 LD1/ST1 multiple-structure accesses, for fault recovery
 /// only. Post-indexing changes the base after the transfer succeeds. Other
 /// structure opcodes and single-lane transfers are outside this decoder.
