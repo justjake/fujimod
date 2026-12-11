@@ -24,8 +24,8 @@ const HELP: &str = "Usage: fujimod-emulator boot --camera CAMERA [--actions ACTI
   fujimod-emulator open --camera CAMERA [--cpu-backend unicorn|dynarmic] [--picture SPEC]\n\
   [--picture-ev STOPS] [--picture-focus N|N%] [--gui]\n\
   fujimod-emulator firmware fetch --library DIR ID...\n\n\
-firmware fetch downloads catalog-verified updates and available public boot ROMs into DIR.\n\
-IDs are firmware identities such as x70-110.\n\n\
+firmware fetch downloads catalog-verified update files into DIR. IDs are firmware identities\n\
+such as x70-110. The download contains only the public update, without a boot ROM.\n\n\
 CAMERA is the camera description the MCP server's camera_open and Python's Board.open_camera take\n\
 (catalog/schemas/emulator-camera.generated.schema.json): body (required, a catalog body such as\n\
 xh2s), firmware (a version such as 7.30, a firmware id, or none; the body's newest when omitted),\n\

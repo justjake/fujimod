@@ -8,7 +8,7 @@
 //! the boot ROM, runs until stage 3 writes the marker, then reads the record
 //! stage 2 wrote and the card's own release state. REC is not involved.
 use crate::support;
-use support::{MARKER_ADDRESS, STAGE3_MARKER, built_card, library_for, release_folder, state};
+use support::{MARKER_ADDRESS, STAGE3_MARKER, built_card, library, release_folder, state};
 
 use fujimod_camera::{BootCache, Opened, Preset, Request, Stage, open};
 use fujimod_emulator_session::Session;
@@ -102,8 +102,8 @@ fn decode_record(data: &[u8; RECORD_BYTES]) -> (u32, u32, u32, u32, u32, Vec<u8>
 }
 
 fn check_boot(firmware: &str) {
-    let Some(library) = library_for(firmware) else {
-        eprintln!("skipped: the firmware library lacks {firmware} or its boot ROM");
+    let Some(library) = library() else {
+        eprintln!("skipped: set FUJIMOD_FIRMWARE_LIBRARY to a firmware library");
         return;
     };
     let mut opened = open(
