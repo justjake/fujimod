@@ -109,7 +109,12 @@ pub fn register_all(
             frame_start_pulse: Some(165),
         }),
         gates,
-    );
+    )
+    // INTID 168: the interrupt of timer unit 0x27 (logical 0x81 in the descriptor table at
+    // 0x190a360), which X-S20 3.30 registers (0x303f778, callback 0x303f758) before it sets the
+    // sensor unit run word +0x404 on the REC exit. Its raise condition is INFERRED, see
+    // `Sensor::with_unit_done_interrupt`.
+    .with_unit_done_interrupt(168);
     // Frame timing of the decoded sensor readout (sensor::FrameTiming or sensor::GeneratorTiming).
     let sensor = match sensor_window {
         Some(w) => {
