@@ -1,0 +1,68 @@
+{
+  "payload": {
+    "kind": "xpp-command",
+    "schema": 1,
+    "firmware_id": "xh1-215",
+    "firmware_sha256": "98187635e5b3e8356fbd9ad91d2d9b45863f2b451d8ce04f3a418d06e99646d0",
+    "address": 7340032,
+    "capacity": 65536,
+    "sha256": "3446f1ee5d25f14d4caccc7cd5eae7f969329b4be25fe285eb11e6ca94b33e4b",
+    "entry": 7340032,
+    "request": 7340096,
+    "result": 7340112,
+    "buffer_capacity": 524288,
+    "stock_reader": 13102920,
+    "stock_reader_symbol": "flash_read_wait",
+    "mutable": [
+      {
+        "address": 7340096,
+        "size": 16
+      },
+      {
+        "address": 7340112,
+        "size": 24
+      }
+    ],
+    "transport": {
+      "address": 18072924,
+      "original": 0,
+      "checks": [
+        {
+          "address": 12902592,
+          "size": 300,
+          "sha256": "e28790efaca5503138dde3b643fd7bc15dc9d746b560d9163c5466d4a2ab0f12"
+        }
+      ]
+    },
+    "checks": [
+      {
+        "address": 13101944,
+        "size": 976,
+        "sha256": "99083d2cc4e7ae7df42b7ac6873e44f0537d22c377edc82f042ea89bc7695360"
+      },
+      {
+        "address": 13102920,
+        "size": 52,
+        "sha256": "7bed84cdf68e0bf645cacad59e225a20ff11f78c720332de636df0145932d5f9"
+      },
+      {
+        "address": 13099964,
+        "size": 300,
+        "sha256": "54c9a1605b44d7756f72e1f40f6983dfe476ada9b5b72e81ff3aa87e6c405ce3"
+      },
+      {
+        "address": 13106248,
+        "size": 484,
+        "sha256": "7400f3603f6be8b7abf019e87c150b5c3c19c2240574ae8c1af5addbf82f5cd2"
+      }
+    ],
+    "control_sha256": "94538232186be70c6c4573f577179647e14b94f5ae20ac0e2ffc37bdb7af3df7",
+    "update_size": 54406972,
+    "uncached_alias": 1073741824,
+    "cache_churn": {
+      "address": 13041664,
+      "size": 131072
+    }
+  },
+  "image": "flash-reader.bin"
+}
