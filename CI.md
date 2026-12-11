@@ -87,6 +87,25 @@ Rerunning a published commit checks the existing release. GitHub Actions
 artifacts used to transfer files between jobs expire after three days.
 The public release assets remain addressable by their commit.
 
+## Firmware for emulator tests
+
+Emulator integration tests read firmware from a library named by
+`FUJIMOD_FIRMWARE_LIBRARY` and return early without one. CI runs them with a
+library holding X70 1.10 and X100T 1.11.
+
+- `configurations/firmware-downloads.json` maps each firmware id to a public
+  download link for its update file. The web app and the fetch command both
+  read it; the catalog record's update size and SHA-256 check what arrives.
+- `fujimod-emulator firmware fetch --library DIR ID...` downloads each update,
+  checks it against the catalog and writes it with its source record
+  (`firmware/<model>/<version>/firmware.json`). A firmware already present and
+  matching is left alone. `mise run firmware-fetch` fetches CI's set.
+- The library holds no boot ROM: a boot ROM is read from a camera, never
+  downloaded. Tests open these firmwares without one.
+- The Rust test build job restores the library from a cache keyed on the
+  catalog records of CI's firmwares, fetches on a miss and saves it. Each test
+  shard restores it and sets `FUJIMOD_FIRMWARE_LIBRARY`.
+
 ## Planned structure
 
 This is the agreed design for what comes next; each part replaces the
