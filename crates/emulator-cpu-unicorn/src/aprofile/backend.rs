@@ -548,6 +548,12 @@ impl Cpu for Core {
                 e.stores.borrow_mut().clear();
             }
             if let Some(exception) = e.exception.take() {
+                if !e.a32 && exception == arm::Exception::UndefinedInstruction {
+                    let pc = e.scalar(Register::Pc)?;
+                    arm64::enter_undefined(&*e.cpu, pc)?;
+                    e.count_entry(|n| n.undefined += 1);
+                    return Ok(Exit::Stopped);
+                }
                 if !e.a32 && a64_call(exception) {
                     // Unicorn reports the next PC and no syndrome. Recover the
                     // immediate from the trapping instruction before changing EL.
