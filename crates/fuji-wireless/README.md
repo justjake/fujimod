@@ -21,17 +21,20 @@ last call: a 16-bit count, then a 16-bit code and 32-bit value for each.
 
 ## PC AUTO SAVE
 
-The camera joins the network, broadcasts `DISCOVER` and imports into the
-registered PC. Once it opens the PTP connection to the PC's client, the
-camera's state is 3. The client sets its own state to 3, echoes
+The camera joins the network and broadcasts `DISCOVER`; the registered PC
+answers on the camera's port 51540 and connects to its PTP port. Once the
+camera offers the import, its state is 3. The client sets its own state to 3, echoes
 `0xDF23` (the PC AUTO SAVE protocol version) and enables exact file sizes
 (`0xD227` = 1), then lists, describes and downloads the objects the camera
 offers.
 
 ## Tests
 
-Unit tests run the protocol against scripted camera bytes. The integration
-test opens an emulated X100T 1.11 from its update file alone, with the
-emulator's virtual PC on the access point. The virtual PC answers the
-camera's discovery and registration, and its loopback bridge carries the
-library's connection to the camera's port 55740.
+Unit tests run the protocol against scripted camera bytes. The camera MCP
+crate's `pc_auto_save` test opens an emulated X70 1.10 from its update file
+alone, with the emulator's virtual PC on the access point and a photo on the
+SD card. It registers the PC through the camera's menus, starts PC AUTO SAVE
+and imports the photo with this library through the virtual PC's loopback
+bridge to the camera's port 55740.
+
+`examples/import.rs` runs the same import against any camera address.

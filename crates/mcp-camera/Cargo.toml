@@ -35,6 +35,9 @@ serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 fujimod-workspace-hack.workspace = true
 
+[dev-dependencies]
+fujimod-fuji-wireless = { path = "../fuji-wireless" }
+
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 rmcp.workspace = true
 tokio = { workspace = true, features = ["sync"] }

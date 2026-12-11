@@ -639,6 +639,9 @@ impl Camera {
 }
 
 #[cfg(test)]
+mod pc_auto_save;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use fujimod_camera::{ExecutionPolicy, Preset};
