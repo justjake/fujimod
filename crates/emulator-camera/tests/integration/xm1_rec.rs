@@ -2,10 +2,9 @@
 //!
 //! Set `FUJIMOD_FIRMWARE_LIBRARY` to a firmware library. Without it,
 //! the test returns without opening a camera.
+use crate::support::{library_for, rom_library};
 use fujimod_emulator_boot as boot;
-use fujimod_emulator_camera::{
-    ExecutionPolicy, FirmwareChoice, Library, Request, Stage, open_unbooted,
-};
+use fujimod_emulator_camera::{ExecutionPolicy, FirmwareChoice, Request, Stage, open_unbooted};
 
 const FIRMWARE: &str = "xm1-150";
 /// The catalog declares REC as this UI mode for X-M1.
@@ -14,15 +13,6 @@ const REC_MODE: u32 = 3;
 const REC_SYSTEM_MODE: u32 = 1;
 /// The EXR II boot ROM's first instruction is `b 0x80000008`.
 const ROM_HEAD: [u8; 4] = [0x08, 0x00, 0x00, 0xea];
-
-fn library() -> Option<Library> {
-    let library = Library::from_env().unwrap_or_else(|error| panic!("firmware library: {error}"));
-    library
-        .firmwares()
-        .iter()
-        .any(|firmware| firmware.id == FIRMWARE)
-        .then_some(library)
-}
 
 fn request() -> Request {
     Request {
@@ -34,8 +24,7 @@ fn request() -> Request {
 
 #[test]
 fn stock_starts_at_the_boot_rom() {
-    let Some(library) = library() else {
-        eprintln!("skipped: set FUJIMOD_FIRMWARE_LIBRARY to a firmware library");
+    let Some(library) = rom_library(FIRMWARE) else {
         return;
     };
     let opened = open_unbooted(&library, request()).unwrap_or_else(|error| panic!("open: {error}"));
@@ -78,8 +67,8 @@ fn stock_starts_at_the_boot_rom() {
 
 #[test]
 fn stock_reaches_rec_mode() {
-    let Some(library) = library() else {
-        eprintln!("skipped: set FUJIMOD_FIRMWARE_LIBRARY to a firmware library");
+    let Some(library) = library_for(FIRMWARE) else {
+        eprintln!("skipped: firmware library has no {FIRMWARE} update");
         return;
     };
     let mut opened =

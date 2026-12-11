@@ -5,7 +5,7 @@
 //! test returns without opening a camera. The SD card is the published release
 //! card, downloaded once into the state directory.
 use crate::support;
-use support::{FIRMWARE, library, request, state};
+use support::{FIRMWARE, request, rom_library, state};
 
 use fujimod_camera::{BootCache, Opened, Preset, Stage, open};
 use std::collections::BTreeMap;
@@ -22,8 +22,7 @@ fn positions(opened: &Opened) -> BTreeMap<String, String> {
 
 #[test]
 fn a_held_sd_card_boot_stops_before_the_first_instruction() {
-    let Some(library) = library() else {
-        eprintln!("skipped: set FUJIMOD_FIRMWARE_LIBRARY");
+    let Some(library) = rom_library(FIRMWARE) else {
         return;
     };
     let mut opened = open(

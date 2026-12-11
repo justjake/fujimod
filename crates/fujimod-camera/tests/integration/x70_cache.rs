@@ -5,9 +5,9 @@
 //! test returns without opening a camera. The SD card is the published release
 //! card, downloaded once into the state directory.
 use crate::support;
-use support::{FIRMWARE, library, request, state};
+use support::{FIRMWARE, library, request, rom_library, state};
 
-use fujimod_camera::{BootCache, Error, Library, Opened, Preset, Request, Stage, StateDir, open};
+use fujimod_camera::{BootCache, Library, Preset, Request, Stage, StateDir, open};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -39,14 +39,17 @@ fn stamp(path: &Path) -> (u64, SystemTime) {
     (metadata.len(), metadata.modified().unwrap())
 }
 
-fn open_at(library: &Library, state: &StateDir, request: Request) -> Result<Opened, Error> {
-    open(library, state, request)
+fn open_rec(library: &Library, state: &StateDir, request: Request) -> bool {
+    let opened = open(library, state, request).expect("open the X70 at REC");
+    assert_eq!(opened.stage, Stage::Rec);
+    let report = fujimod_emulator_boot::status(opened.session()).unwrap();
+    assert_eq!(report.status, "rec");
+    opened.cached
 }
 
 #[test]
 fn the_x70_sd_card_boot_is_saved_and_restored() {
-    let Some(library) = library() else {
-        eprintln!("skipped: set FUJIMOD_FIRMWARE_LIBRARY");
+    let Some(library) = rom_library(FIRMWARE) else {
         return;
     };
     let state = state();
@@ -55,34 +58,28 @@ fn the_x70_sd_card_boot_is_saved_and_restored() {
     let boot = || request(FIRMWARE, Preset::SdCard, None, BootCache::Reuse, true);
 
     let started = Instant::now();
-    let first = open_at(&library, &state, boot()).unwrap();
+    let first_cached = open_rec(&library, &state, boot());
     let booted = started.elapsed();
-    assert_eq!(first.stage, Stage::Rec);
-    assert!(!first.cached, "the first open boots");
+    assert!(!first_cached, "the first open boots");
     let entries = saved(&directory, "held-sd-interactive");
     assert_eq!(entries.len(), 1, "one saved boot: {entries:?}");
     let saved_boot = entries[0].clone();
 
     let started = Instant::now();
-    let second = open_at(&library, &state, boot()).unwrap();
+    let second_cached = open_rec(&library, &state, boot());
     let restored = started.elapsed();
-    assert_eq!(second.stage, Stage::Rec);
-    assert!(second.cached, "the second open restores the saved boot");
-    let report = fujimod_emulator_boot::status(second.session()).unwrap();
-    assert_eq!(report.status, "rec");
+    assert!(second_cached, "the second open restores the saved boot");
     // A restore marks the save as the most recently used one.
     let before = stamp(&saved_boot);
 
     let started = Instant::now();
-    let third = open_at(
+    let third_cached = open_rec(
         &library,
         &state,
         request(FIRMWARE, Preset::SdCard, None, BootCache::Bypass, true),
-    )
-    .unwrap();
+    );
     let bypassed = started.elapsed();
-    assert_eq!(third.stage, Stage::Rec);
-    assert!(!third.cached, "a bypass boots");
+    assert!(!third_cached, "a bypass boots");
     assert_eq!(
         saved(&directory, "held-sd-interactive"),
         entries,
@@ -113,7 +110,7 @@ fn a_changed_card_saves_its_own_x70_boot() {
     let one = vec![("CACHE.TXT".to_owned(), b"one".to_vec())];
     let two = vec![("CACHE.TXT".to_owned(), b"two".to_vec())];
 
-    let first = open_at(
+    let first_cached = open_rec(
         &library,
         &state,
         request(
@@ -123,12 +120,11 @@ fn a_changed_card_saves_its_own_x70_boot() {
             BootCache::Reuse,
             true,
         ),
-    )
-    .unwrap();
-    assert!(!first.cached);
+    );
+    assert!(!first_cached);
     assert_eq!(saved(&directory, slot).len(), 1);
 
-    let reused = open_at(
+    let reused = open_rec(
         &library,
         &state,
         request(
@@ -138,11 +134,10 @@ fn a_changed_card_saves_its_own_x70_boot() {
             BootCache::Reuse,
             true,
         ),
-    )
-    .unwrap();
-    assert!(reused.cached, "the same card restores");
+    );
+    assert!(reused, "the same card restores");
 
-    let changed = open_at(
+    let changed_cached = open_rec(
         &library,
         &state,
         request(
@@ -152,9 +147,8 @@ fn a_changed_card_saves_its_own_x70_boot() {
             BootCache::Reuse,
             true,
         ),
-    )
-    .unwrap();
-    assert!(!changed.cached, "a changed card boots");
+    );
+    assert!(!changed_cached, "a changed card boots");
     assert_eq!(
         saved(&directory, slot).len(),
         1,
@@ -162,7 +156,7 @@ fn a_changed_card_saves_its_own_x70_boot() {
         saved(&directory, slot)
     );
 
-    let reused = open_at(
+    let reused = open_rec(
         &library,
         &state,
         request(
@@ -172,7 +166,6 @@ fn a_changed_card_saves_its_own_x70_boot() {
             BootCache::Reuse,
             true,
         ),
-    )
-    .unwrap();
-    assert!(reused.cached, "the changed card's boot was saved");
+    );
+    assert!(reused, "the changed card's boot was saved");
 }

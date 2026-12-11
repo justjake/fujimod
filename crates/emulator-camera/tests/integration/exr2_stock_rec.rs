@@ -1,12 +1,11 @@
-//! Open the installed EXR II bodies' stock firmware from its ROM boot.
+//! Open the installed EXR II bodies' stock firmware from internal flash.
 //!
 //! Set `FUJIMOD_FIRMWARE_LIBRARY` to a firmware library. Without it
 //! each test returns without opening a camera.
-use crate::support;
-use support::{library, state};
+use crate::support::state;
 
 use fujimod_emulator_camera::{
-    ExecutionPolicy, FirmwareChoice, Request, Stage, open, open_unbooted,
+    ExecutionPolicy, FirmwareChoice, Library, Request, Stage, open, open_unbooted,
 };
 
 /// The four EXR II bodies whose runtime profiles declare X70's hardware.
@@ -31,12 +30,13 @@ fn request((body, firmware): (&str, &str)) -> Request {
 /// The stock firmware runs on the body's declared EXR II hardware into REC.
 #[test]
 fn stock_opens_boot_the_declared_hardware_to_rec_mode() {
-    let Some(library) = library() else {
-        eprintln!("skipped: set FUJIMOD_FIRMWARE_LIBRARY");
-        return;
-    };
+    let library = Library::from_env().expect("firmware library");
     for selection in BODIES {
         let firmware = selection.1;
+        if library.source_record_path(firmware).is_none() {
+            eprintln!("skipped: firmware library has no {firmware} update");
+            continue;
+        }
         let mut opened = open_unbooted(&library, request(selection))
             .unwrap_or_else(|error| panic!("{firmware}: {error}"));
         opened
@@ -87,12 +87,13 @@ fn stock_opens_boot_the_declared_hardware_to_rec_mode() {
 /// The camera API's stock open reaches REC on every sibling body.
 #[test]
 fn stock_open_through_the_camera_api_reaches_rec() {
-    let Some(library) = library() else {
-        eprintln!("skipped: set FUJIMOD_FIRMWARE_LIBRARY");
-        return;
-    };
+    let library = Library::from_env().expect("firmware library");
     for selection in BODIES {
         let firmware = selection.1;
+        if library.source_record_path(firmware).is_none() {
+            eprintln!("skipped: firmware library has no {firmware} update");
+            continue;
+        }
         let opened = open(&library, &state(), request(selection))
             .unwrap_or_else(|error| panic!("{firmware}: {error}"));
         assert_eq!(opened.stage, Stage::Rec, "{firmware} stopped short of REC");

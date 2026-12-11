@@ -29,6 +29,7 @@ use std::{
     collections::BTreeMap,
     fmt, fs,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 /// Largest instruction budget an open run may execute.
@@ -446,7 +447,7 @@ pub struct Opened {
     /// Every file the request put on the first SD card.
     pub card_files: Vec<(String, Vec<u8>)>,
     /// The catalog resolution the camera was built from.
-    pub resolved: ResolvedConfiguration,
+    pub resolved: Arc<ResolvedConfiguration>,
     /// Whether the camera was restored from the boot cache instead of booted.
     pub cached: bool,
     /// The controls the start holds from power-on.
@@ -564,7 +565,7 @@ impl Opened {
 /// The controls a start holds from power-on, and what releasing them needs.
 #[derive(Clone)]
 pub struct BootHolds {
-    resolved: ResolvedConfiguration,
+    resolved: Arc<ResolvedConfiguration>,
     holds: Vec<fujimod_catalog_controls::BootHold>,
     ticks_per_second: u64,
 }
@@ -1085,8 +1086,9 @@ pub(crate) fn construct(
             Stage::BootRom,
         )?;
     }
+    let resolved = Arc::new(resolved);
     let holds = BootHolds {
-        resolved: resolved.clone(),
+        resolved: Arc::clone(&resolved),
         holds: boot_holds(&request.start, &resolved)?,
         ticks_per_second: camera.ticks_per_second,
     };

@@ -5,7 +5,7 @@
 //! test returns without opening a camera. The SD card is the published release
 //! card, downloaded once into the state directory.
 use crate::support;
-use support::{FIRMWARE, library, request, state};
+use support::{FIRMWARE, library, request, rom_library, state};
 
 use fujimod_camera::{BootCache, Library, Opened, Preset, Stage, StateDir, open};
 use fujimod_emulator_boot as boot;
@@ -37,14 +37,20 @@ fn open_and_press(library: &Library, state: &StateDir, name: &str, preset: Prese
 }
 
 #[test]
-fn stock_and_sd_card_open_to_rec_and_press_menu_ok() {
+fn stock_opens_to_rec_and_presses_menu_ok() {
     let Some(library) = library() else {
         eprintln!("skipped: set FUJIMOD_FIRMWARE_LIBRARY");
         return;
     };
-    let state = state();
-    open_and_press(&library, &state, "stock", Preset::Stock);
-    let opened = open_and_press(&library, &state, "SD card", Preset::SdCard);
+    open_and_press(&library, &state(), "stock", Preset::Stock);
+}
+
+#[test]
+fn sd_card_opens_to_rec_and_presses_menu_ok() {
+    let Some(library) = rom_library(FIRMWARE) else {
+        return;
+    };
+    let opened = open_and_press(&library, &state(), "SD card", Preset::SdCard);
     let mut stage3 = [0u8; 4];
     opened
         .session()
