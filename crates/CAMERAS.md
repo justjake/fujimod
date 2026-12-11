@@ -149,12 +149,14 @@ The hand-off is catalog data in `catalog/soc/exr2/rom-handoff.toml`:
 - **Device setup:** the ROM's register writes to the clock, reset, DRAM
   controller and DRAM PHY blocks (and the other non-flash blocks it touches),
   in order. Before the first instruction, the board applies them through the
-  device graph exactly as the ROM's stores would arrive. The ROM's flash
-  controller writes are not listed: they only read stage 1.
+  device graph exactly as the ROM's stores would arrive. The X100T uses a
+  different DRAM PHY value at one write. The hand-off retains the NAND
+  controller configuration that stage 1 saves and restores.
 - **Stage 1:** the bytes the ROM read from flash good blocks 2 and 3, taken
   from the firmware's internal flash image and placed at address 0.
 - **CPU:** core 0 at address 0 in supervisor mode (`CPSR 0x1d3`), `SP
   0xfff00f00` and the other registers the ROM leaves; core 1 not released.
+  Virtual time and the current processor turn continue from the ROM boundary.
 
 `boot_rom_use` reports `Optional` for an EXR II start from internal flash: the
 ROM runs when one is given and the hand-off is used otherwise. An SD boot start

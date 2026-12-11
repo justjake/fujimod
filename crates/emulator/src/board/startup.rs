@@ -9,6 +9,26 @@ pub struct StartupDeviceWrite {
 }
 
 impl Board {
+    /// Begin execution within an already-started round-robin turn.
+    pub fn initialize_processor_turn(
+        &mut self,
+        core: usize,
+        previous_entries: usize,
+        quantum: usize,
+    ) -> Result<(), String> {
+        self.cpu(core)?;
+        if !self.epoch_is_unexecuted() || quantum == 0 {
+            return Err(
+                "initial processor turn needs an unexecuted board and nonzero quantum".into(),
+            );
+        }
+        self.quantum.set(Some(quantum));
+        self.next_core.set(core);
+        self.slice_left
+            .set((quantum - previous_entries % quantum) % quantum);
+        Ok(())
+    }
+
     /// Apply initial bus traffic and its scheduled effects before any processor runs.
     pub fn initialize_device_bus(
         &mut self,
