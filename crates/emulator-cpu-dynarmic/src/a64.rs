@@ -1530,7 +1530,19 @@ impl Cpu for Core {
                 key: 1,
             });
         }
-        Err("unsupported or duplicate Dynarmic A64 hook".into())
+        let kind = match hook {
+            Hook::Instruction { range, .. } => format!("instruction {range:?}"),
+            Hook::Block { range, .. } => format!("block {range:?}"),
+            Hook::Exception { .. } => "exception".into(),
+            Hook::Synchronization { .. } => "synchronization (duplicate)".into(),
+            Hook::CompletedStore { range, .. } => format!("completed store {range:?}"),
+            Hook::Memory {
+                read, write, range, ..
+            } => format!("memory read {read} write {write} {range:?}"),
+            Hook::HostWrite { range, .. } => format!("host write {range:?}"),
+            Hook::Fault { .. } => "fault".into(),
+        };
+        Err(format!("unsupported or duplicate Dynarmic A64 hook: {kind}"))
     }
     fn remove_hook(&self, hook: HookId) -> Result<(), String> {
         if hook.owner == self.identity && hook.key == 1 && self.barrier.take().is_some() {
