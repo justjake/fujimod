@@ -99,9 +99,12 @@ library holding X70 1.10 and X100T 1.11.
 - `fujimod-emulator firmware fetch --library DIR ID...` downloads each update,
   checks it against the catalog and writes it with its source record
   (`firmware/<model>/<version>/firmware.json`). A firmware already present and
-  matching is left alone. `mise run firmware-fetch` fetches CI's set.
+  matching is left alone. `mise run firmware-fetch` fetches CI's set into
+  `target/ci-firmware`.
 - The library holds no boot ROM: a boot ROM is read from a camera, never
-  downloaded. Tests open these firmwares without one.
+  downloaded. The public-update tests verify both updates and build their
+  EXR II SD-boot inputs. Tests that start an EXR II camera need an owner-supplied
+  ROM and skip with the CI library.
 - The Rust test build job restores the library from a cache keyed on the
   catalog records of CI's firmwares, fetches on a miss and saves it. Each test
   shard restores it and sets `FUJIMOD_FIRMWARE_LIBRARY`.
