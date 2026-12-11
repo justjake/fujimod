@@ -333,9 +333,6 @@ impl Library {
             .firmware_ids()
             .filter_map(|id| {
                 let firmware = self.catalog.firmware(id)?;
-                let request =
-                    crate::Request::new(&firmware.body_id, FirmwareChoice::Named(id.into()));
-                let plan = crate::plan(self, &request).ok()?;
                 let update = firmware.update.as_ref()?;
                 let record = self.records.get(id)?;
                 let source = record.source.as_ref()?;
@@ -346,6 +343,9 @@ impl Library {
                 if !self.source_present(record, source) {
                     return None;
                 }
+                let request =
+                    crate::Request::new(&firmware.body_id, FirmwareChoice::Named(id.into()));
+                let plan = crate::plan(self, &request).ok()?;
                 if plan.boot_rom == fujimod_emulator_boot::BootRomUse::Required {
                     let rom = firmware.boot_rom.as_ref()?;
                     let rom_record = self.boot_rom_record(&rom.content.sha256)?;

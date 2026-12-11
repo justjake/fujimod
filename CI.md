@@ -106,6 +106,9 @@ boot ROM.
 - The Rust test build job restores the library from a cache keyed on the
   catalog records of CI's firmwares, fetches on a miss and saves it. Each test
   shard restores it and sets `FUJIMOD_FIRMWARE_LIBRARY`.
+- The Rust test tasks give test threads 8 MiB of stack space for catalog
+  deserialization during camera boot. Use `RUST_MIN_STACK=8388608` when running
+  the unoptimized integration tests directly.
 
 ## Planned structure
 

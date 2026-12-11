@@ -3,7 +3,7 @@
 //! Set `FUJIMOD_FIRMWARE_LIBRARY` to a firmware library. Without it the
 //! test returns without opening a camera.
 use crate::support;
-use support::{built_card, library, state};
+use support::{built_card, library_for, state};
 
 use fujimod_camera::{BootCache, Preset, Stage, open};
 use fujimod_emulator_boot as boot;
@@ -15,8 +15,8 @@ const REC_MODE: u32 = 3;
 
 #[test]
 fn the_card_boot_holds_the_catalog_sd_controls() {
-    let Some(library) = library() else {
-        eprintln!("skipped: set FUJIMOD_FIRMWARE_LIBRARY");
+    let Some(library) = library_for(FIRMWARE) else {
+        eprintln!("skipped: the firmware library lacks {FIRMWARE} or its boot ROM");
         return;
     };
     let card = CardSource::Files(built_card(&library, FIRMWARE));
@@ -53,8 +53,8 @@ fn the_card_boot_holds_the_catalog_sd_controls() {
 
 #[test]
 fn the_card_boots_the_installed_firmware() {
-    let Some(library) = library() else {
-        eprintln!("skipped: set FUJIMOD_FIRMWARE_LIBRARY");
+    let Some(library) = library_for(FIRMWARE) else {
+        eprintln!("skipped: the firmware library lacks {FIRMWARE} or its boot ROM");
         return;
     };
     let card = CardSource::Files(built_card(&library, FIRMWARE));

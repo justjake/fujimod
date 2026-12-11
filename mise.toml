@@ -78,6 +78,8 @@ run = "pnpm run preview -- --mode local-preview --port 5190 --strictPort"
 
 [tasks.rust-test]
 run = ["cargo nextest run --workspace --all-features --locked", "mise run rust-doc-test"]
+# Boot integration tests deserialize the EXR II board catalog on test threads.
+env = { RUST_MIN_STACK = "8388608" }
 
 [tasks.rust-doc-test]
 run = "cargo test --doc --workspace --exclude fujimod-emulator-gui-app --all-features --locked"
@@ -110,6 +112,7 @@ run = "cargo nextest run --cargo-profile ci --profile ci -p fujimod-emulator-gui
 [tasks.rust-test-shard]
 description = "CI: run one shard (N/COUNT) of the archived Rust tests"
 run = "cargo nextest run --profile ci --archive-file target/nextest/rust-tests.tar.zst --workspace-remap . --extract-to . --extract-overwrite --partition hash:{{arg(name='shard')}}"
+env = { RUST_MIN_STACK = "8388608" }
 
 [tasks.rust-check]
 description = "Clippy over the workspace; the desktop crate embeds the built GUI frontend"
