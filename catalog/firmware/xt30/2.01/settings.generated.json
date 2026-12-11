@@ -1226,21 +1226,21 @@
         ]
       }
     },
-    "setup": {
-      "store": "header",
-      "offset": 12,
-      "values": {
-        "done": [
-          30
-        ]
-      }
-    },
     "auto_power_off": {
       "store": "main",
       "offset": 711,
       "values": {
         "off": [
           5
+        ]
+      }
+    },
+    "setup": {
+      "store": "header",
+      "offset": 12,
+      "values": {
+        "done": [
+          30
         ]
       }
     }
