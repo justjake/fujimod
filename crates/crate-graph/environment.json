@@ -1,12 +1,5 @@
 {
   "remaining": {
-    "crates/camera-mount/src/agent.rs": {
-      "FUJIMOD_USB_PROXY_TOKEN": 1
-    },
-    "crates/camera-mount/src/card.rs": {
-      "FUJIMOD_MOUNT_TRACE": 1,
-      "FUJIMOD_USB_DEVICE": 1
-    },
     "crates/camera-mount/src/service.rs": {
       "FUJIMOD_MOUNT_TRACE": 1
     },
@@ -197,25 +190,8 @@
       "FUJIMOD_WATCH_HASH": 1,
       "XT5_WATCH_ALL": 1
     },
-    "crates/usb-proxy/src/client.rs": {
-      "FUJIMOD_USB_PROXY_REASON": 1
-    },
     "crates/usb-proxy/src/protocol.rs": {
       "UPDATE_VECTORS": 1
-    },
-    "crates/usb-proxy/src/relay.rs": {
-      "FUJIMOD_USB_PROXY_BINDINGS": 1
-    },
-    "crates/usb/src/connection.rs": {
-      "FUJIMOD_USB_PROXY_TOKEN": 1,
-      "FUJIMOD_USB_PROXY_URL": 1
-    },
-    "crates/usb/src/share_owner.rs": {
-      "FUJIMOD_USB_DEVICE": 1
-    },
-    "crates/usb/src/share_owner/source.rs": {
-      "FUJIMOD_USB_AGENT_READY": 1,
-      "FUJIMOD_USB_PROXY_URL": 1
     },
     "crates/webrtc/src/native.rs": {
       "FUJIMOD_TURN_LIVE_CREDENTIAL": 1,

@@ -7,7 +7,10 @@
 fn main() {}
 
 #[cfg(not(target_arch = "wasm32"))]
-use fujimod_usb::share_owner::{OwnerHooks, serve};
+use fujimod_usb::{
+    connection::DiscoverySource,
+    share_owner::{OwnerHooks, serve},
+};
 #[cfg(not(target_arch = "wasm32"))]
 use fujimod_webrtc::{CandidatePolicy, HostRoom, Pacing, share::OwnerTicket};
 
@@ -62,7 +65,7 @@ async fn run(args: Vec<String>) -> Result<(), String> {
         }
         "serve" => {
             let (path, rest) = rest.split_first().ok_or(USAGE)?;
-            let mut device = None;
+            let mut device = std::env::var("FUJIMOD_USB_DEVICE").ok();
             let mut hooks = OwnerHooks::default();
             let mut items = rest.iter();
             while let Some(item) = items.next() {
@@ -79,7 +82,17 @@ async fn run(args: Vec<String>) -> Result<(), String> {
                 }
             }
             let ticket = OwnerTicket::read(path).map_err(|e| e.to_string())?;
-            serve(ticket, device, hooks)
+            let discovery = DiscoverySource::from_proxy_config(
+                std::env::var("FUJIMOD_USB_PROXY_URL").ok(),
+                std::env::var("FUJIMOD_USB_PROXY_TOKEN").ok(),
+                Some(
+                    std::env::var("FUJIMOD_USB_PROXY_REASON")
+                        .unwrap_or_else(|_| std::env::args().collect::<Vec<_>>().join(" ")),
+                ),
+            )
+            .map_err(|e| e.to_string())?;
+            let ready = std::env::var_os("FUJIMOD_USB_AGENT_READY").map(Into::into);
+            serve(ticket, device, discovery, ready, hooks)
                 .await
                 .map_err(|e| e.to_string())
         }

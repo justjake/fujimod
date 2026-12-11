@@ -167,10 +167,13 @@ impl Drop for Lease {
 }
 #[pyfunction]
 async fn discover(filter: DeviceFilter) -> PyResult<Vec<Device>> {
-    detached(usb::connection::discover(filter.into()))
-        .await
-        .map(|items| items.into_iter().map(|inner| Device { inner }).collect())
-        .map_err(error)
+    detached(usb::connection::discover(
+        &usb::connection::DiscoverySource::Local,
+        filter.into(),
+    ))
+    .await
+    .map(|items| items.into_iter().map(|inner| Device { inner }).collect())
+    .map_err(error)
 }
 #[pyfunction]
 async fn discover_proxy(url: String, token: String, filter: DeviceFilter) -> PyResult<Vec<Device>> {

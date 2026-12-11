@@ -76,19 +76,6 @@ async fn deadline<T>(
     .await
 }
 
-/// The connect reason shown to the device owner: FUJIMOD_USB_PROXY_REASON, or
-/// this process's command line.
-fn default_reason() -> Option<String> {
-    #[cfg(target_arch = "wasm32")]
-    return None;
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let text = std::env::var("FUJIMOD_USB_PROXY_REASON")
-            .unwrap_or_else(|_| std::env::args().collect::<Vec<_>>().join(" "));
-        (!text.is_empty()).then(|| bounded_reason(&text))
-    }
-}
-
 /// Time beyond an operation's own USB deadline allowed for the network and
 /// the exporter's turnaround before its completion is declared unknown.
 /// Generous for poor Wi-Fi: a lost connection is reported when the channel
@@ -140,10 +127,29 @@ impl Client {
     pub async fn connect(url: &str, token: &str) -> Result<Self> {
         Self::connect_with_progress(url, token, std::sync::Arc::new(|_: &str| {})).await
     }
+    /// Connect with a caller-supplied reason shown to the device owner.
+    pub async fn connect_with_reason(url: &str, token: &str, reason: Option<&str>) -> Result<Self> {
+        Self::connect_with_policy(
+            url,
+            token,
+            std::sync::Arc::new(|_: &str| {}),
+            fujimod_webrtc::CandidatePolicy::Any,
+            reason,
+        )
+        .await
+    }
+
     /// Connect, reporting each step. A failure names the last step reached, so
     /// signaling, WebRTC and the proxy handshake can be told apart.
     pub async fn connect_with_progress(url: &str, token: &str, progress: Progress) -> Result<Self> {
-        Self::connect_with_policy(url, token, progress, fujimod_webrtc::CandidatePolicy::Any).await
+        Self::connect_with_policy(
+            url,
+            token,
+            progress,
+            fujimod_webrtc::CandidatePolicy::Any,
+            None,
+        )
+        .await
     }
     /// Connect with the given candidate policy. `RelayOnly` requires a TURN relay and
     /// is native only; browsers reject it.
@@ -152,6 +158,7 @@ impl Client {
         token: &str,
         progress: Progress,
         policy: fujimod_webrtc::CandidatePolicy,
+        reason: Option<&str>,
     ) -> Result<Self> {
         let reached = std::sync::Arc::new(std::sync::Mutex::new(String::from("started")));
         let report: Progress = {
@@ -161,7 +168,7 @@ impl Client {
                 progress(step);
             })
         };
-        Self::connect_reporting(url, token, report, policy)
+        Self::connect_reporting(url, token, report, policy, reason)
             .await
             .map_err(|e| {
                 err(format!(
@@ -176,6 +183,7 @@ impl Client {
         token: &str,
         progress: Progress,
         policy: fujimod_webrtc::CandidatePolicy,
+        reason: Option<&str>,
     ) -> Result<Self> {
         let ticket = fujimod_webrtc::share::Ticket::from_url(url)?;
         let token = ticket.as_ref().map(|t| t.key.as_str()).unwrap_or(token);
@@ -209,7 +217,7 @@ impl Client {
                         version: VERSION,
                         role: "controller".into(),
                         token: token.into(),
-                        reason: default_reason(),
+                        reason: reason.filter(|text| !text.is_empty()).map(bounded_reason),
                     },
                 )
                 .await?;
@@ -478,7 +486,15 @@ impl Client {
     }
     /// Discovery owns only descriptors. Opening uses a fresh controller socket.
     pub async fn discover(url: &str, token: &str) -> Result<Vec<RemoteDevice>> {
-        let mut client = Self::connect(url, token).await?;
+        Self::discover_with_reason(url, token, None).await
+    }
+
+    pub async fn discover_with_reason(
+        url: &str,
+        token: &str,
+        reason: Option<&str>,
+    ) -> Result<Vec<RemoteDevice>> {
+        let mut client = Self::connect_with_reason(url, token, reason).await?;
         Ok(client
             .devices()
             .await?
@@ -487,6 +503,7 @@ impl Client {
                 descriptor,
                 url: url.into(),
                 token: token.into(),
+                reason: reason.map(str::to_owned),
             })
             .collect())
     }
@@ -514,6 +531,7 @@ pub struct RemoteDevice {
     pub descriptor: Device,
     url: String,
     token: String,
+    reason: Option<String>,
 }
 impl std::fmt::Debug for RemoteDevice {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -524,6 +542,11 @@ impl std::fmt::Debug for RemoteDevice {
 }
 impl RemoteDevice {
     pub async fn connect(&self) -> Result<Client> {
-        Client::connect(&self.url, &self.token).await
+        self.connect_via(&self.url, &self.token).await
+    }
+
+    /// Connect the selected device through a replacement proxy endpoint.
+    pub async fn connect_via(&self, url: &str, token: &str) -> Result<Client> {
+        Client::connect_with_reason(url, token, self.reason.as_deref()).await
     }
 }

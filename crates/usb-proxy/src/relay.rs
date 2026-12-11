@@ -4,7 +4,7 @@
 //! times and discards operations (see PIPELINE.md).
 use crate::{Error, Result, protocol::*};
 use axum::{
-    Router,
+    Extension, Router,
     extract::{
         Path, State, WebSocketUpgrade,
         ws::{Message as Ws, WebSocket},
@@ -16,6 +16,7 @@ use axum::{
 use futures_util::{SinkExt, StreamExt};
 use std::{
     collections::HashMap,
+    path::PathBuf,
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
@@ -57,7 +58,7 @@ fn equal(a: &str, b: &str) -> bool {
 }
 /// Mount on loopback behind HTTPS/WSS (for example Tailscale Serve). The token
 /// is required for both roles and is never placed in a URL query or server log.
-pub fn router(token: String, origins: Vec<String>) -> Result<Router> {
+pub fn router(token: String, origins: Vec<String>, bindings: PathBuf) -> Result<Router> {
     if token.len() < 32 {
         return Err(Error("relay token must have at least 32 characters".into()));
     }
@@ -84,14 +85,20 @@ pub fn router(token: String, origins: Vec<String>) -> Result<Router> {
                 )
             }),
         )
-        .route("/usb-proxy/bindings/{*path}", get(binding_asset))
+        .route(
+            "/usb-proxy/bindings/{*path}",
+            get(binding_asset).layer(Extension(bindings)),
+        )
         .route("/usb-proxy/ws", get(upgrade))
         .with_state(relay)
         .merge(fujimod_webrtc::signaling::router()))
 }
 // Generated bindings are served beside the relay bundle. Keeping them as build
 // artifacts avoids a dependency cycle between the Wasm SDK and this crate.
-async fn binding_asset(Path(path): Path<String>) -> axum::response::Response {
+async fn binding_asset(
+    Extension(root): Extension<PathBuf>,
+    Path(path): Path<String>,
+) -> axum::response::Response {
     let allowed = matches!(
         path.as_str(),
         "dist/index.js" | "pkg/fujimod.js" | "pkg/service-values.js" | "pkg/fujimod_bg.wasm"
@@ -104,11 +111,6 @@ async fn binding_asset(Path(path): Path<String>) -> axum::response::Response {
     {
         return StatusCode::NOT_FOUND.into_response();
     }
-    let root = std::env::var_os("FUJIMOD_USB_PROXY_BINDINGS")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| {
-            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../bindings/javascript")
-        });
     match std::fs::read(root.join(&path)) {
         Ok(bytes) => (
             [(
@@ -437,9 +439,12 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("ws://{}/usb-proxy/ws", listener.local_addr().unwrap());
         let server = tokio::spawn(async move {
-            axum::serve(listener, router(TOKEN.into(), vec![]).unwrap())
-                .await
-                .unwrap();
+            axum::serve(
+                listener,
+                router(TOKEN.into(), vec![], PathBuf::new()).unwrap(),
+            )
+            .await
+            .unwrap();
         });
         (url, server)
     }
