@@ -1,7 +1,7 @@
-//! The X-Processor 5 supply rail: the latch pin releases it, the power
-//! controller's wake alarm restores it, and the controller's register bank is
-//! what survives while it is off. Times are board ticks, which on this
-//! processor are nanoseconds.
+//! The X-Processor 5 supply rail. A GPIO latch or an accepted serial hold
+//! write can release it. The power controller's alarm or a wired switch wakes
+//! it. Backed controller registers survive while it is off. Times are board
+//! ticks, which on this processor are nanoseconds.
 use crate::power_supply::{PowerSupply, SharedSupply, Supply};
 use std::sync::{Arc, Mutex};
 
@@ -12,6 +12,9 @@ struct State {
     /// Registers a cold-built controller loads when it attaches.
     restored: Option<Vec<u16>>,
     now: u64,
+    switch_wake: bool,
+    retained_registers: Option<Vec<u8>>,
+    serial_release: bool,
 }
 
 #[derive(Clone)]
@@ -45,7 +48,26 @@ impl PowerSupply for State {
         Ok(())
     }
     fn retained(&self) -> Option<Vec<u8>> {
-        (!self.registers.is_empty()).then(|| encode(&self.registers))
+        if self.registers.is_empty() {
+            return None;
+        }
+        Some(match &self.retained_registers {
+            Some(indices) => indices
+                .iter()
+                .flat_map(|&index| self.registers[index as usize].to_le_bytes())
+                .collect(),
+            None => encode(&self.registers),
+        })
+    }
+    fn switch(&mut self, at: u64, on: bool) -> Result<(), String> {
+        if !self.switch_wake {
+            return Err("power switch is not connected to the rail".into());
+        }
+        if self.supply == Supply::Off && on {
+            self.advance(at)?;
+            self.supply = Supply::Wake;
+        }
+        Ok(())
     }
 }
 
@@ -58,12 +80,15 @@ impl PowerRail {
             registers: Vec::new(),
             restored: None,
             now: 0,
+            switch_wake: false,
+            retained_registers: None,
+            serial_release: false,
         })))
     }
     /// A rail for a cold-built board: the controller loads `retained`, the
     /// bytes the previous epoch's rail reported.
     pub fn cold(retained: &[u8]) -> Result<Self, String> {
-        if retained.is_empty() || !retained.len().is_multiple_of(2) {
+        if !retained.len().is_multiple_of(2) {
             return Err("retained power-controller registers are not whole words".into());
         }
         let words: Vec<u16> = retained
@@ -76,6 +101,33 @@ impl PowerRail {
         rail.0.lock().unwrap().restored = Some(words);
         Ok(rail)
     }
+    /// Connect the external wake switch declared by the board.
+    pub fn enable_switch_wake(&self) {
+        self.0.lock().unwrap().switch_wake = true;
+    }
+
+    /// Select the controller words backed on this rail. With no selection its
+    /// whole register bank remains backed.
+    pub fn retain_registers(&self, registers: Vec<u8>) {
+        self.0.lock().unwrap().retained_registers = Some(registers);
+    }
+
+    /// Signal a checksum-accepted serial release to the controller finishing
+    /// the transfer. Only that controller can cut the board supply.
+    pub fn request_serial_release(&self) {
+        self.0.lock().unwrap().serial_release = true;
+    }
+
+    pub fn finish_serial_transfer(&self, at: u64) -> Result<bool, String> {
+        let mut state = self.0.lock().map_err(|_| "power rail poisoned")?;
+        if !std::mem::take(&mut state.serial_release) {
+            return Ok(false);
+        }
+        state.advance(at)?;
+        state.supply = Supply::Off;
+        Ok(true)
+    }
+
     /// The session's view of this rail.
     pub fn supply(&self) -> SharedSupply {
         self.0.clone()

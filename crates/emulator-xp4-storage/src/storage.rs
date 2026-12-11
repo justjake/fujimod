@@ -1152,6 +1152,16 @@ impl fujimod_emulator_devices::capability::ExecuteInPlace for SerialFlashControl
     }
 }
 impl Device for SerialFlashController {
+    fn flash_store(
+        &self,
+    ) -> Option<&(dyn fujimod_emulator_devices::capability::FlashStore + 'static)> {
+        Some(self)
+    }
+    fn flash_store_mut(
+        &mut self,
+    ) -> Option<&mut (dyn fujimod_emulator_devices::capability::FlashStore + 'static)> {
+        Some(self)
+    }
     fn future_deadline_is_stable(&self) -> bool {
         // Pending program data is ready immediately. NOR operations retain their ticks.
         true
@@ -1797,6 +1807,10 @@ impl DmaController {
                 width,
             )?;
             let received = Self::shift_spi_word(cx, peer.as_ref(), register, x.bits, &tx, tick)?;
+            if peer.supply_is_off()? {
+                cx.power_off()?;
+                return Ok(());
+            }
             cx.ram_write(
                 u64::from(self.channels[x.receive].regs[0x18 / 4]) + offset,
                 &received[..width],
@@ -3765,6 +3779,61 @@ mod tests {
             target.lock().unwrap().nor.read(FLASH, 256).unwrap(),
             vec![255; 256]
         );
+    }
+
+    #[test]
+    fn cold_nor_retains_completed_bytes_without_the_pending_page_program() {
+        use fujimod_emulator_devices::capability::FlashStore;
+        let geometry = Geometry {
+            erase_bytes: 256,
+            page_bytes: 16,
+            erase_ticks: 20,
+            page_ticks: 7,
+        };
+        let source = port(vec![255; 256], 0x123456, geometry).unwrap();
+        let mut flash = SerialFlashController::new(source.clone(), 37);
+        let mut host = TestHost {
+            now: 7,
+            ram: Vec::new(),
+            irqs: Vec::new(),
+            events: Vec::new(),
+            records: Vec::new(),
+        };
+        source.lock().unwrap().nor.write_enable = true;
+        source
+            .lock()
+            .unwrap()
+            .nor
+            .begin(
+                0,
+                Mutation::Program {
+                    address: FLASH,
+                    bytes: vec![0x28],
+                },
+            )
+            .unwrap();
+        flash.advance(&mut Cx::new(&mut host, 0, 0, 0));
+        source.lock().unwrap().nor.write_enable = true;
+        source
+            .lock()
+            .unwrap()
+            .nor
+            .begin(
+                7,
+                Mutation::Program {
+                    address: FLASH + 1,
+                    bytes: vec![0x12],
+                },
+            )
+            .unwrap();
+        let saved = flash.committed().unwrap();
+
+        let target = port(vec![255; 256], 0x123456, geometry).unwrap();
+        let mut cold = SerialFlashController::new(target.clone(), 37);
+        cold.retain_committed(&saved).unwrap();
+        assert_eq!(cold.nor_medium().unwrap()[..2], [0x28, 0xff]);
+        assert_eq!(cold.next_deadline(7), None);
+        assert!(!target.lock().unwrap().nor.write_enable);
     }
     fn transfer(pc: u64) -> (Value, Value, Vec<u8>, Vec<(u32, bool)>, Vec<Record>) {
         let mut image = vec![0xff; 0x120];

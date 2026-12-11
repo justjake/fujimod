@@ -136,6 +136,9 @@ impl Run for Live {
             return Ok(Vec::new());
         }
         self.read_at = std::time::Instant::now();
+        if self.camera.session.powered_off() {
+            return Ok(Vec::new());
+        }
         // The wiring is located once the firmware has loaded its configuration.
         if self.camera.session.controls.is_none() {
             let _ = fujimod_emulator_controls::connect(
@@ -150,6 +153,7 @@ impl Run for Live {
         Ok(serde_json::json!({
             "guest_ticks": self.camera.session.board.now(),
             "instructions": self.camera.session.board.instruction_counts(),
+            "powered_off": self.camera.session.powered_off(),
         }))
     }
 }

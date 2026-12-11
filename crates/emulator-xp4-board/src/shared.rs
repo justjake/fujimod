@@ -56,6 +56,34 @@ pub fn build(
 /// Build a session with caller-owned SPI peers. A peer's base must not also
 /// be declared by the definition. The ordinary SPI and DMA paths own it.
 pub fn build_with_spi_inputs(
+    graph: factory::Graph,
+    definition: Definition,
+    storage_image: Option<Vec<u8>>,
+    card_files: Vec<(String, Vec<u8>)>,
+    card_media: Vec<(usize, fujimod_emulator_devices::parts::sd_card::Card)>,
+    mode: Mode,
+    engine: RunEngine,
+    record: serde_json::Value,
+    device_space: DeviceSpace,
+    spi_inputs: OwnedSpiInputs,
+) -> Result<(fujimod_emulator_session::Session, Inputs), String> {
+    build_at_epoch(
+        graph,
+        definition,
+        storage_image,
+        card_files,
+        card_media,
+        mode,
+        engine,
+        record,
+        device_space,
+        spi_inputs,
+        None,
+    )
+}
+
+/// Recreate the same application board at an existing session timeline boundary.
+pub fn build_at_epoch(
     mut graph: factory::Graph,
     mut definition: Definition,
     storage_image: Option<Vec<u8>>,
@@ -66,6 +94,7 @@ pub fn build_with_spi_inputs(
     record: serde_json::Value,
     device_space: DeviceSpace,
     spi_inputs: OwnedSpiInputs,
+    epoch: Option<(u64, Vec<u64>)>,
 ) -> Result<(fujimod_emulator_session::Session, Inputs), String> {
     let cores = graph.processors.len();
     if cores != definition.cores || !(1..=4).contains(&cores) {
@@ -442,6 +471,9 @@ pub fn build_with_spi_inputs(
         },
     };
     let mut factory_options = factory::Options::new(engine).with_coherent_ranges(coherence);
+    if let Some((tick, instructions)) = epoch {
+        factory_options = factory_options.with_epoch(tick, instructions);
+    }
     if let Some(ticks) = parallel_windows
         && graph.supports_parallel_windows()
     {
@@ -843,6 +875,30 @@ fn serial_flash(session: &fujimod_emulator_session::Session) -> Result<usize, St
     session
         .node("xp4-serial-flash")
         .map_err(|_| "Board has no XP4 NOR".to_string())
+}
+
+pub fn spi_node_name(base: u64) -> &'static str {
+    fujimod_emulator_xp4_io::spi::Spi::device_name(base)
+}
+
+/// Attach the body-declared supply to the serial controller's peer before execution.
+pub fn attach_power_supply(
+    session: &mut fujimod_emulator_session::Session,
+    name: String,
+    controller: u64,
+    wiring: fujimod_emulator_devices::power_supply::SerialHold,
+    retained: Option<&[u8]>,
+) -> Result<(), String> {
+    let node = session.node(spi_node_name(controller))?;
+    let supply = session
+        .board
+        .edit_device::<Connected<fujimod_emulator_xp4_io::spi::Spi>, _>(node, |spi| {
+            spi.0
+                .lock()
+                .map_err(|_| "XP4 SPI lock poisoned")?
+                .connect_supply(wiring, retained)
+        })?;
+    session.resources.register_power_supply(name, supply)
 }
 
 /// Completed NOR contents, without controller or processor state.

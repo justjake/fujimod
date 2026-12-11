@@ -1043,6 +1043,9 @@ pub struct PowerChecksumRegisters {
     pub disable_writes: Vec<DisableWrites>,
     /// Declared inputs.
     pub inputs: BTreeMap<String, u64>,
+    /// Bits driven by external contacts of the peer.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub input_masks: BTreeMap<String, u16>,
     /// Declared retained registers.
     pub retained_registers: Vec<u64>,
     /// Declared rtc.

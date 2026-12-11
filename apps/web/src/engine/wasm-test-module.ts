@@ -25,6 +25,7 @@ export function testCameraModule(shared = false) {
     positions: { power: 'on' },
     inputQueue: null,
     poweredOn: true,
+    poweredOff: false,
     card: {
       supported: true,
       present: true,
@@ -91,7 +92,13 @@ export function testCameraModule(shared = false) {
       calls.push({ action: 'input', options: { key, pressed, at }, bytes: [] });
     }
     status() {
-      return { ticks, instructions: ticks * 2n, failed, supplyOn, ...disposable };
+      return {
+        ticks,
+        instructions: ticks * 2n,
+        failed,
+        supplyOn,
+        ...disposable,
+      };
     }
     frame(output: number) {
       if (!frameEnabled) return undefined;
@@ -221,6 +228,7 @@ export function testCameraModule(shared = false) {
       record('boot_to_rec', { limit });
       return {
         status: 'rec',
+        powered_off: !supplyOn,
         instructions: 0,
         virtual_ticks: 0,
         ui_mode: 0,

@@ -1394,7 +1394,9 @@ impl Board {
         if let Some(domain) = &state.domain {
             devices.extend(domain.device_costs()?);
         }
-        Ok(state.run_timing.report(devices, state.instructions.len()))
+        Ok(state
+            .run_timing
+            .report(devices, state.instructions.len(), state.power_off))
     }
     /// Whether a connected device has removed the board supply.
     pub fn is_powered_off(&self) -> bool {

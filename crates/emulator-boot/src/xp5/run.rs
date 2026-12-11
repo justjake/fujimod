@@ -294,6 +294,7 @@ pub struct RunHost {
     policy: ExecutionPolicy,
     session: Session,
     inputs: fujimod_emulator_xp5_board::session::Inputs,
+    latest_inputs: Option<fujimod_emulator_xp5_board::power_cycle::LatestInputs>,
     outputs: crate::output::Outputs,
     ticks_per_second: u64,
     quantum: usize,
@@ -517,7 +518,7 @@ impl RunHost {
             firmware,
             state,
             inputs,
-            latest_inputs: _,
+            latest_inputs,
             outputs,
             card_write_back,
         } = facts;
@@ -676,10 +677,11 @@ impl RunHost {
         Ok(Self {
             configuration,
             configuration_id,
-            firmware: firmware.id,
+            firmware: firmware.id.clone(),
             policy,
             session,
             inputs,
+            latest_inputs,
             outputs,
             ticks_per_second,
             quantum,
@@ -732,6 +734,7 @@ impl RunHost {
             configuration,
             session,
             inputs,
+            latest_inputs,
             outputs,
             patches,
             fujimod,
@@ -833,6 +836,13 @@ impl RunHost {
         .flatten()
         .fold(now.saturating_add(*slice), u64::min);
         let result = limits.step(session, *quantum, None, Some(until));
+        if let Some(next) = latest_inputs
+            .as_ref()
+            .and_then(|latest| latest.borrow_mut().take())
+        {
+            *inputs = next;
+            *latest_frame = None;
+        }
         for line in session.board.take_console() {
             println!("{line}");
         }

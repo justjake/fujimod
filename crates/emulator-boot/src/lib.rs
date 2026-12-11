@@ -32,7 +32,7 @@ pub mod xp5_rec;
 pub mod xpp;
 
 pub use firmware_file::FirmwareFile;
-use fujimod_catalog::reference::PartModel;
+use fujimod_catalog::reference::{DurableMedium, PartModel, PowerSupplyBinding};
 use fujimod_catalog_assets::Content;
 use fujimod_catalog_configuration::{
     Exr2RunInputs, RunCpuBackend, RunExecution, RunInputs, RunPurpose, RunScene, RunStart,
@@ -45,7 +45,10 @@ use fujimod_emulator::board::{
 use fujimod_emulator_cpu::arm::Coprocessor;
 use fujimod_emulator_exr2_plan::{MemoryChoices, Plan, RefuseAdapters};
 use fujimod_emulator_preparation as preparation;
-use fujimod_emulator_session::Session;
+use fujimod_emulator_session::{
+    Session, durable,
+    power_cycle::{ColdBoot, ColdEpoch, PowerCycle},
+};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
@@ -1022,24 +1025,36 @@ pub fn startup_path(resolved: &ResolvedConfiguration) -> Result<StartupPath, Str
     }
 }
 
-/// Whether a startup reads the firmware's boot ROM.
+/// Whether a camera needs the firmware's boot ROM.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BootRomUse {
-    /// The start runs the boot ROM.
+    /// The startup requires the boot ROM.
     Required,
-    /// The start runs the boot ROM when one is given, and a catalog hand-off
-    /// otherwise.
+    /// An available boot ROM replaces a catalog hand-off or enables a later
+    /// cold boot.
     Optional,
     /// The start does not run the boot ROM and refuses one.
     Unused,
 }
 
-/// Whether a configuration's start reads the boot ROM.
+/// Whether a configuration needs the boot ROM for startup or cold boot.
 #[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
 pub fn boot_rom_use(resolved: &ResolvedConfiguration) -> Result<BootRomUse, String> {
     Ok(match startup_path(resolved)? {
         StartupPath::Exr2 => exr2_rom_use(resolved)?,
         StartupPath::Application => BootRomUse::Unused,
+        StartupPath::Xp5
+            if resolved.start == RunStart::Loader
+                && resolved
+                    .reference
+                    .body
+                    .power_supply
+                    .as_ref()
+                    .is_some_and(|binding| binding.serial_hold.is_some())
+                && !resolved.reference.body.durable_media.is_empty() =>
+        {
+            BootRomUse::Optional
+        }
         StartupPath::Xp5 => xp5::boot_rom_use(&resolved.configuration.firmware_id, resolved.start),
     })
 }
@@ -1698,39 +1713,35 @@ fn camera_sections(
     Ok(sections)
 }
 
-/// The wake alarm wired to the board's clock controller.
-fn clock_supply(
-    session: &Session,
-) -> Result<fujimod_emulator_devices::power_supply::SharedSupply, String> {
-    let alarm = session
-        .resources
-        .clock("clocks")?
-        .power_alarm()?
-        .ok_or("clock has no power controller")?;
-    Ok(alarm)
-}
-
 struct RestartBuilder {
     prepared: Prepared,
     inputs: InputBytes,
     mode: Mode,
 }
-impl fujimod_emulator_session::power_cycle::ColdBoot for RestartBuilder {
+impl ColdBoot for RestartBuilder {
     fn build(
         &mut self,
         tick: u64,
         counts: Vec<u64>,
         retained: Vec<u8>,
-    ) -> Result<fujimod_emulator_session::power_cycle::ColdEpoch, String> {
-        let packet = <[u8; 16]>::try_from(retained).map_err(|_| "power packet is not 16 bytes")?;
+    ) -> Result<ColdEpoch, String> {
+        let name = &self
+            .prepared
+            .resolved
+            .reference
+            .body
+            .power_supply
+            .as_ref()
+            .ok_or("EXR II supply is not declared")?
+            .resource;
         let session = open_prepared_epoch(
             self.prepared.duplicate()?,
             self.inputs.clone(),
             self.mode,
-            Some((tick, counts, packet)),
+            Some((tick, counts, retained)),
         )?;
-        let supply = clock_supply(&session)?;
-        Ok(fujimod_emulator_session::power_cycle::ColdEpoch { session, supply })
+        let supply = session.resources.power_supply(name)?;
+        Ok(ColdEpoch { session, supply })
     }
 
     fn after_media_restored(&mut self, session: &mut Session) -> Result<(), String> {
@@ -1739,6 +1750,42 @@ impl fujimod_emulator_session::power_cycle::ColdBoot for RestartBuilder {
         }
         Ok(())
     }
+}
+
+fn catalog_power_cycle(
+    session: &Session,
+    supply: PowerSupplyBinding,
+    declared: &[DurableMedium],
+    builder: Box<dyn ColdBoot>,
+) -> Result<PowerCycle, String> {
+    let mut spec = durable::Spec::default();
+    let mut ram = Vec::new();
+    for medium in declared {
+        match medium {
+            DurableMedium::Card { resource } => {
+                if session.contacts.contains_key(resource) {
+                    spec.cards.push(resource.clone());
+                }
+            }
+            DurableMedium::Nand { resource } => spec.nands.push(resource.clone()),
+            DurableMedium::Flash { resource } => spec.flash.push(resource.clone()),
+            DurableMedium::Ram { base, bytes } => {
+                let bytes = usize::try_from(*bytes).map_err(|_| "retained RAM is too large")?;
+                ram.push((*base, bytes));
+            }
+        }
+    }
+    let mut cycle = PowerCycle::new(
+        session.resources.power_supply(&supply.resource)?,
+        spec,
+        builder,
+    )
+    .with_retained_ram(ram)
+    .with_logic_inputs(supply.logic_inputs);
+    if let Some(switch) = supply.switch {
+        cycle = cycle.with_switch(switch.control, switch.on);
+    }
+    Ok(cycle)
 }
 
 /// Construct an unexecuted strict board from a prepared run and byte inputs.
@@ -1752,30 +1799,23 @@ fn open_prepared_mode(
     inputs: InputBytes,
     mode: Mode,
 ) -> Result<Session, String> {
-    let cycle = if prepared.resolved.reference.firmware.id == "x70-110" {
-        Some(RestartBuilder {
-            prepared: prepared.duplicate()?,
-            inputs: inputs.clone(),
-            mode,
-        })
-    } else {
-        None
+    let body = &prepared.resolved.reference.body;
+    let Some(supply) = body
+        .power_supply
+        .clone()
+        .filter(|_| !body.durable_media.is_empty())
+    else {
+        return open_prepared_epoch(prepared, inputs, mode, None);
+    };
+    let media = body.durable_media.clone();
+    let builder = RestartBuilder {
+        prepared: prepared.duplicate()?,
+        inputs: inputs.clone(),
+        mode,
     };
     let mut session = open_prepared_epoch(prepared, inputs, mode, None)?;
-    if let Some(builder) = cycle {
-        let media = fujimod_emulator_session::durable::Spec {
-            cards: session.contacts.keys().cloned().collect(),
-            nands: vec!["nand".into()],
-        };
-        session.configure_power_cycle(
-            fujimod_emulator_session::power_cycle::PowerCycle::new(
-                clock_supply(&session)?,
-                media,
-                Box::new(builder),
-            )
-            .with_logic_inputs(vec!["usb_cable".into()]),
-        )?;
-    }
+    let cycle = catalog_power_cycle(&session, supply, &media, Box::new(builder))?;
+    session.configure_power_cycle(cycle)?;
     Ok(session)
 }
 
@@ -1787,7 +1827,7 @@ fn open_prepared_epoch(
     prepared: Prepared,
     inputs: InputBytes,
     mode: Mode,
-    epoch: Option<(u64, Vec<u64>, [u8; 16])>,
+    epoch: Option<(u64, Vec<u64>, Vec<u8>)>,
 ) -> Result<Session, String> {
     // A browser allocates Wasm pages as they are first written: filling all of
     // DRAM makes every page resident, past a phone tab's memory. Browser boots
@@ -1965,7 +2005,9 @@ fn open_prepared_epoch(
             assets.insert("nand_image".into(), bytes);
         }
     }
-    if let Some((_, _, packet)) = &epoch {
+    if let Some((_, _, packet)) = &epoch
+        && !packet.is_empty()
+    {
         settings_packet(&mut devices, prepared.mcu.as_ref(), packet)?;
     }
     let graph = prepared.execution;
@@ -1998,16 +2040,29 @@ fn open_prepared_epoch(
     let resources = serde_json::from_value::<preparation::Spec>(scene.clone())
         .map_err(|e| e.to_string())?
         .build(&assets)?;
-    let built = plan.build(
+    let mut built = plan.build(
         resources,
         epoch.as_ref().map_or(0, |e| e.0),
         &mut RefuseAdapters,
     )?;
+    if let Some(supply) = &prepared.resolved.reference.body.power_supply
+        && let Some(clock) = &supply.hold_clock
+    {
+        use fujimod_emulator_devices::power_supply::SwitchSupply;
+        use std::sync::{Arc, Mutex};
+
+        let power = Arc::new(Mutex::new(SwitchSupply::default()));
+        built
+            .resources
+            .clock(clock)?
+            .attach_switch_supply(power.clone())?;
+        built
+            .resources
+            .register_power_supply(supply.resource.clone(), power)?;
+    }
     let bus = Bus::from_graph(mode, built.graph)?.shared;
     let mut options = factory::Options::new(prepared.execution_policy.engine);
-    if epoch.is_none()
-        && let Some(byte) = ram_fill
-    {
+    if let Some(byte) = ram_fill {
         options = options.with_ram_fill(byte);
     }
     let cold_restart = epoch.is_some();
@@ -2064,6 +2119,7 @@ pub fn reload_exr2_internal_flash_stage(session: &mut Session) -> Result<(), Str
 #[tsify(hashmap_as_object, missing_as_null)]
 pub struct RecReport {
     pub status: String,
+    pub powered_off: bool,
     pub instructions: u64,
     pub virtual_ticks: u64,
     pub ui_mode: u32,
@@ -2109,14 +2165,19 @@ fn observe(session: &Session, spec: &Prepared, presses: usize) -> Result<RecRepo
             .transpose()?
             .unwrap_or(0)
             != 0;
-    let scanout_instance = presented_instances(&session.scanout_state(&o.scanout)?)
-        .into_iter()
-        .next();
+    let scanout_instance = if session.powered_off() {
+        None
+    } else {
+        presented_instances(&session.scanout_state(&o.scanout)?)
+            .into_iter()
+            .next()
+    };
     if scanout_instance.is_some() {
         session.board.note_first_frame();
     }
     Ok(RecReport {
         status: "running".into(),
+        powered_off: session.powered_off(),
         instructions: session.board.instruction_counts().iter().sum(),
         virtual_ticks: session.board.now(),
         ui_mode: word(session, o.ui_mode)?,
@@ -2439,8 +2500,18 @@ fn to_rec_inner(
             .into();
             return Ok(report);
         }
-        let presented = report.scanout_instance.is_some();
-        if report.ui_mode == spec.observation.rec_mode
+        let actions_pending = session
+            .contact_driver
+            .as_ref()
+            .is_some_and(|contacts| contacts.busy());
+        if report.powered_off && !actions_pending && limits.tick.is_none() {
+            report.status = "powered-off".into();
+            return Ok(report);
+        }
+        let presented = !report.powered_off && report.scanout_instance.is_some();
+        if !actions_pending
+            && !session.power_switch_is_open()
+            && report.ui_mode == spec.observation.rec_mode
             && matches!(report.system_mode, 1 | 3)
             && report.menu_active == 0
             && report.pending_mode == 0
@@ -2555,7 +2626,9 @@ pub fn status(session: &Session) -> Result<RecReport, String> {
     let spec = session_prepared(session)?;
     let mut report = observe(session, &spec, 0)?;
     let presented = report.scanout_instance.is_some();
-    report.status = if report.ui_mode == spec.observation.rec_mode
+    report.status = if report.powered_off {
+        "powered-off"
+    } else if report.ui_mode == spec.observation.rec_mode
         && matches!(report.system_mode, 1 | 3)
         && report.menu_active == 0
         && report.pending_mode == 0

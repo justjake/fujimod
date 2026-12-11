@@ -547,12 +547,8 @@ impl Actions {
         power: bool,
         timed_pictures: bool,
         adc: bool,
-        positions: bool,
     ) -> Result<(), String> {
         let is_xp5 = generation == "XP5";
-        if !positions && !self.positions.is_empty() {
-            return Err(format!("set actions need an XP5 run, not {generation}"));
-        }
         if !is_xp5 && self.hdmi_at_ms.is_some() {
             return Err(format!(
                 "hdmi actions need an XP5 HDMI transmitter, not {generation}"
@@ -936,7 +932,7 @@ fn run_exr2(mut boot_options: Boot) -> Result<Outcome, String> {
     )?;
     boot_options
         .actions
-        .refuse("EXR II", false, false, false, false, false)?;
+        .refuse("EXR II", false, false, false, false)?;
     if boot_options.cards.sd_card_2.is_some() {
         return Err("an EXR II body has one SD card slot".into());
     }
@@ -1014,6 +1010,7 @@ fn run_exr2(mut boot_options: Boot) -> Result<Outcome, String> {
         .iter()
         .map(|specification| boot::host::parse_stub(specification))
         .collect::<Result<Vec<_>, _>>()?;
+    let selection = resolved.reference.clone();
     let mut session = boot::open(resolved, boot::StartupInputs::Exr2 { options, mode })?.session;
     for change in &boot_options.scene_start {
         session.change_scene(change)?;
@@ -1035,6 +1032,12 @@ fn run_exr2(mut boot_options: Boot) -> Result<Outcome, String> {
             .write_physical(*address, &word.to_le_bytes())?;
     }
     session.board.set_execution_policy(execution_policy)?;
+    boot::host::schedule_positions(
+        &mut session,
+        &selection,
+        boot::EXR2_TICKS_PER_SECOND,
+        &boot_options.actions.positions,
+    )?;
     let trace = pc_trace
         .as_ref()
         .map(|output| output.begin(&session))
@@ -1129,7 +1132,7 @@ fn run_exr2(mut boot_options: Boot) -> Result<Outcome, String> {
             .map_err(|e| format!("{}: {e}", path.display()))?;
     }
     Ok(Outcome {
-        success: matches!(report.status.as_str(), "rec" | "time-limit"),
+        success: matches!(report.status.as_str(), "rec" | "time-limit" | "powered-off"),
     })
 }
 
@@ -1144,7 +1147,7 @@ fn run_xp5(boot_options: Boot) -> Result<Outcome, String> {
     )?;
     boot_options
         .actions
-        .refuse("XP5", true, false, true, false, true)?;
+        .refuse("XP5", true, false, true, false)?;
     if boot_options.camera.nand_image.is_some() {
         return Err("camera.nand_image does not apply to XP5 runs".into());
     }
@@ -1284,7 +1287,7 @@ fn run_application(mut options: Boot) -> Result<Outcome, String> {
     )?;
     options
         .actions
-        .refuse("application-profile", false, true, true, true, false)?;
+        .refuse("application-profile", false, true, true, true)?;
     let resolved = options.resolved.clone();
     let card = Boot::card(&options.cards.first());
     if !card.present || card.write_protected {
@@ -1373,6 +1376,12 @@ fn run_application(mut options: Boot) -> Result<Outcome, String> {
         snapshot.restore(session)?;
     }
     session.board.set_execution_policy(policy)?;
+    boot::host::schedule_positions(
+        session,
+        &resolved.reference,
+        started.ticks_per_second,
+        &options.actions.positions,
+    )?;
     session.board.install_discovery_callee_stubs(&stubs)?;
     let trace = trace_output
         .as_ref()
@@ -1447,11 +1456,13 @@ fn run_application(mut options: Boot) -> Result<Outcome, String> {
             loaded.advance(&board.board, now, &stubbed)?;
         }
         if next_status.is_some_and(|at| at <= now) {
+            let boot::application::Board::Shared(session) = &board.board;
             eprintln!(
                 "FUJIMOD status {}",
                 serde_json::json!({
                     "engine": board.engine,
                     "cpu_backend": cpu_backend,
+                    "powered_off": session.powered_off(),
                     "instructions": counts,
                     "now": now
                 })
@@ -1912,21 +1923,17 @@ mod tests {
         };
         assert!(
             actions(0)
-                .refuse("EXR II", false, false, false, false, false)
+                .refuse("EXR II", false, false, false, false)
                 .is_ok()
         );
         let error = actions(10)
-            .refuse("EXR II", false, false, false, false, false)
+            .refuse("EXR II", false, false, false, false)
             .unwrap_err();
         assert!(
             error.contains("timed picture, picture_ev and picture_focus actions"),
             "{error}"
         );
-        assert!(
-            actions(10)
-                .refuse("XP5", true, false, true, false, true)
-                .is_ok()
-        );
+        assert!(actions(10).refuse("XP5", true, false, true, false).is_ok());
     }
 
     #[test]
@@ -1975,7 +1982,7 @@ mod tests {
         assert_eq!(edges.len(), 6);
         assert!(
             actions
-                .refuse("EXR II", false, false, false, false, false)
+                .refuse("EXR II", false, false, false, false)
                 .err()
                 .unwrap()
                 .contains("XP5")
@@ -1986,13 +1993,13 @@ mod tests {
         .unwrap();
         let adc = Actions::from_list(&adc.0).unwrap();
         assert!(
-            adc.refuse("XP5", true, false, true, false, true)
+            adc.refuse("XP5", true, false, true, false)
                 .err()
                 .unwrap()
                 .contains("adc")
         );
         assert!(
-            adc.refuse("application-profile", false, true, true, true, false)
+            adc.refuse("application-profile", false, true, true, true)
                 .is_ok()
         );
         let misaligned: fujimod_camera::Actions = serde_json::from_value(serde_json::json!([
@@ -2015,13 +2022,13 @@ mod tests {
             {"at_ms": 1500, "usb_enumerate": {}}
         ]))
         .unwrap();
-        assert!(usb.refuse("XP5", true, false, true, false, true).is_ok());
+        assert!(usb.refuse("XP5", true, false, true, false).is_ok());
         let error = usb
-            .refuse("EXR II", false, false, false, false, false)
+            .refuse("EXR II", false, false, false, false)
             .unwrap_err();
         assert!(error.contains("usb, usb_enumerate"), "{error}");
         assert!(
-            usb.refuse("application-profile", false, true, true, true, false)
+            usb.refuse("application-profile", false, true, true, true)
                 .is_err()
         );
         for refused in [
@@ -2068,15 +2075,13 @@ mod tests {
                 (0xffff_ff00, 0x100, None)
             ]
         );
-        assert!(ff80.refuse("XP5", true, false, true, false, true).is_ok());
+        assert!(ff80.refuse("XP5", true, false, true, false).is_ok());
         let error = ff80
-            .refuse("EXR II", false, false, false, false, false)
+            .refuse("EXR II", false, false, false, false)
             .unwrap_err();
         assert!(error.contains("ff80"), "{error}");
         let alone = list(serde_json::json!([{"at_ms": 0, "ff80_identify": {}}])).unwrap();
-        let error = alone
-            .refuse("XP5", true, false, true, false, true)
-            .unwrap_err();
+        let error = alone.refuse("XP5", true, false, true, false).unwrap_err();
         assert!(error.contains("usb_enumerate"), "{error}");
         for refused in [
             serde_json::json!([{"at_ms": 0, "ff80_identify": {}}, {"at_ms": 0, "ff80_identify": {}}]),

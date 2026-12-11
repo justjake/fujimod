@@ -57,6 +57,19 @@ pub struct Changes {
     written_spare: BTreeMap<u32, Vec<u8>>,
 }
 impl Nand {
+    /// Main-area pages changed by input overlays or by committed guest writes.
+    pub fn changed_main_pages(&self) -> impl Iterator<Item = u32> + '_ {
+        let page_bytes = self.options.page_bytes as u64;
+        self.overlays
+            .iter()
+            .flat_map(move |overlay| {
+                let first = overlay.offset / page_bytes;
+                let last = (overlay.offset + overlay.bytes.len() as u64 - 1) / page_bytes;
+                (first as u32)..=(last as u32)
+            })
+            .chain(self.pages.keys().copied())
+    }
+
     pub fn state(&self) -> serde_json::Value {
         let pages = |data: &BTreeMap<u32, Vec<u8>>| {
             data.iter()

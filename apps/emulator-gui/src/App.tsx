@@ -147,14 +147,8 @@ export default function App() {
             } satisfies EngineConfig,
           }),
         );
-        session.panel.synchronize(initial.positions);
-        session.panel.setPowered(initial.poweredOn);
         session.panel.resume();
-        updateState((value) => {
-          value.live = 'LIVE';
-          value.message = 'Camera ready';
-          value.loading = false;
-        });
+        session.panel.synchronize(nativeState?.positions ?? initial.positions);
         stopState();
         stopCatalog();
       } catch (error) {

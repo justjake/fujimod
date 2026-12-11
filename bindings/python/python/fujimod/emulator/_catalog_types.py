@@ -1124,6 +1124,7 @@ Body = TypedDict(
         "control_bus_chips": NotRequired["list[ControlBusChip]"],
         "display": NotRequired["DisplayAssembly | None"],
         "dram_bytes": NotRequired["int | None"],
+        "durable_media": NotRequired["list[DurableMedium]"],
         "hardware": NotRequired["BodyHardware | None"],
         "id": Required["str"],
         "lens": NotRequired["LensAssembly | None"],
@@ -1132,6 +1133,7 @@ Body = TypedDict(
         "parts": NotRequired["list[str]"],
         "power_control": NotRequired["PowerControlAssembly | None"],
         "power_on_ram_fill": NotRequired["PowerOnFill | None"],
+        "power_supply": NotRequired["PowerSupplyBinding | None"],
         "ram_regions": NotRequired["list[BodyRamRegion]"],
         "schema": Required["int"],
         "sensor": NotRequired["SensorAssembly | None"],
@@ -2791,6 +2793,35 @@ class DmaMapping(TypedDict, total=False):
     permissions: Required[int]
     physical: Required[int]
     size: Required[RegionSize]
+
+
+type DurableMedium = (
+    DurableMediumVariant0
+    | DurableMediumVariant1
+    | DurableMediumVariant2
+    | DurableMediumVariant3
+)
+
+
+class DurableMediumVariant0(TypedDict, total=False):
+    kind: Required[Literal["card"]]
+    resource: Required[str]
+
+
+class DurableMediumVariant1(TypedDict, total=False):
+    kind: Required[Literal["nand"]]
+    resource: Required[str]
+
+
+class DurableMediumVariant2(TypedDict, total=False):
+    kind: Required[Literal["flash"]]
+    resource: Required[str]
+
+
+class DurableMediumVariant3(TypedDict, total=False):
+    base: Required[int]
+    bytes: Required[int]
+    kind: Required[Literal["ram"]]
 
 
 class EarlyBootConstants(TypedDict, total=False):
@@ -5450,6 +5481,21 @@ class PowerPortDetection(TypedDict, total=False):
     result_register: Required[int]
 
 
+class PowerSupplyBinding(TypedDict, total=False):
+    alarm_controller: NotRequired[str | None]
+    gpio_hold: NotRequired[str | None]
+    hold_clock: NotRequired[str | None]
+    logic_inputs: NotRequired[list[str]]
+    resource: Required[str]
+    serial_hold: NotRequired[SerialSupplyHold | None]
+    switch: NotRequired[PowerSwitchBinding | None]
+
+
+class PowerSwitchBinding(TypedDict, total=False):
+    control: Required[str]
+    on: Required[str]
+
+
 class PowerWakeAlarm(TypedDict, total=False):
     enable: Required[int]
     enable_value: Required[int]
@@ -6063,6 +6109,7 @@ class ResetPowerChecksumRegisters(TypedDict, total=False):
     basis: Required[str]
     chip_select: Required[ResetSelect]
     disable_writes: Required[list[ResetDisableWrites]]
+    input_masks: NotRequired[dict[str, int]]
     inputs: Required[dict[str, int]]
     retained_registers: Required[list[int]]
     rtc: NotRequired[ResetRtc | None]
@@ -7729,6 +7776,13 @@ class SerialRoute(TypedDict, total=False):
     endpoint_id: Required[str]
     select_connection_id: Required[str]
     word_bits: Required[int]
+
+
+class SerialSupplyHold(TypedDict, total=False):
+    controller: Required[str]
+    off_value: Required[int]
+    register: Required[int]
+    retained_registers: NotRequired[list[int]]
 
 
 class SettingsBank(TypedDict, total=False):

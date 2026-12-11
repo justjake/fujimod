@@ -502,6 +502,9 @@ impl Catalog {
                         power["retained_registers"]
                     ]),
                 );
+                if let Some(masks) = power.get("input_masks") {
+                    out.insert("checksum_power_inputs".into(), masks.clone());
+                }
                 if let Some(alarm) = power.get("alarm") {
                     out.insert(
                         "checksum_power_alarm".into(),
@@ -631,6 +634,9 @@ impl Catalog {
                         more.len()
                     ));
                 }
+            }
+            if let Some(line) = command.interrupt(Some("unit-complete")) {
+                out.insert("imaging_unit_irq".into(), json!(line));
             }
         }
         let usb_input = &board["usb_input"];

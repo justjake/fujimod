@@ -9,7 +9,10 @@ use fujimod_emulator::board::bus::Mode;
 use fujimod_emulator_controls::Calibration;
 use fujimod_emulator_cpu::Register;
 use fujimod_emulator_devices::graphics::scanout::Frame;
-use fujimod_emulator_session::Session;
+use fujimod_emulator_session::{
+    Session,
+    power_cycle::{ColdBoot, ColdEpoch},
+};
 use fujimod_emulator_xp4_board as xp4;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -704,6 +707,11 @@ pub fn open(resolved: &ResolvedConfiguration, startup: Startup) -> Result<Starte
         Mode::Strict
     };
     let body = &resolved.reference;
+    let supply = body
+        .body
+        .power_supply
+        .as_ref()
+        .filter(|_| !body.body.durable_media.is_empty());
     let mut board = match (body.soc.id.as_str(), document.board) {
         ("xp4", Plan::Xp4 { registers, labels }) => {
             fujimod_emulator::board::factory::validate_engine(
@@ -724,20 +732,32 @@ pub fn open(resolved: &ResolvedConfiguration, startup: Startup) -> Result<Starte
                 ),
                 None => (files, Vec::new()),
             };
-            Board::Shared(Box::new(xp4_session(
-                resolved,
-                Xp4Inputs {
-                    registers,
-                    labels: &labels,
-                    flash,
-                    card_files,
-                    media,
-                    second_card: startup.second_card.as_ref(),
-                    mode,
-                    engine,
-                    quantum,
-                },
-            )?))
+            let inputs = Xp4Inputs {
+                registers,
+                labels,
+                flash,
+                card_files,
+                media,
+                second_card: startup.second_card,
+                mode,
+                engine,
+                quantum,
+            };
+            let mut session = xp4_session(resolved, &inputs, None)?;
+            if let Some(supply) = supply {
+                let cycle = crate::catalog_power_cycle(
+                    &session,
+                    supply.clone(),
+                    &body.body.durable_media,
+                    Box::new(Xp4Restart {
+                        resolved: resolved.clone(),
+                        inputs,
+                        images: images.clone(),
+                    }),
+                )?;
+                session.configure_power_cycle(cycle)?;
+            }
+            Board::Shared(Box::new(session))
         }
         (
             "xpp",
@@ -770,80 +790,37 @@ pub fn open(resolved: &ResolvedConfiguration, startup: Startup) -> Result<Starte
                     registers,
                 })
                 .collect::<Vec<_>>();
-            let mut assets = assets;
-            let assembly = xpp::assemble(
-                resolved,
-                &xpp::Inputs {
-                    starts: &starts,
-                    sub_cpu_registers: &sub_cpu_registers,
-                    assets: &assets,
-                    sensor_image: None,
-                },
-            )?;
-            assets.insert(
-                assembly.flash_asset.into(),
-                flash.ok_or("X-Processor Pro requires flash backing")?,
-            );
-            let mut devices = assembly.devices;
-            let mut files = files.into_iter().collect::<Vec<_>>();
-            if card_image.is_none() {
-                install_card_files(&mut devices, &mut assets, std::mem::take(&mut files))?;
-            }
-            let definition = json!({
-                "configuration_id": resolved.configuration.id,
-                "firmware_id": resolved.configuration.firmware_id,
-                "engine": engine,
-                "quantum": quantum,
-                "mode": mode.name(),
-                "execution": crate::graph::value(
-                    &resolved.reference, &assembly.execution,
-                    fujimod_catalog_configuration::RunInstructionRate {
-                        numerator: assembly.rate.0,
-                        denominator: assembly.rate.1,
-                    },
-                ),
-                "devices": &devices,
-            });
-            let spec = serde_json::from_value(devices).map_err(|error| error.to_string())?;
-            let mut board = fujimod_emulator_xpp::board::build(
-                assembly.execution,
-                spec,
-                &assets,
+            let inputs = XppInputs {
+                starts,
+                sub_cpu_registers,
+                assets,
+                flash: flash.ok_or("X-Processor Pro requires flash backing")?,
+                card_files: files.into_iter().collect(),
+                card: card_image.as_ref().map(|image| image.original.clone()),
                 mode,
                 engine,
-            )?
-            .into_session(definition)?;
-            if let Some(image) = &card_image {
-                let slot = board
-                    .contacts
-                    .keys()
-                    .next()
-                    .cloned()
-                    .ok_or("board has no modeled SD card slot")?;
-                board.install_card_files(&slot, Some(image.original.clone()), &files)?;
+                quantum,
+            };
+            let mut session = xpp_session(resolved, &inputs, None)?;
+            if let Some(supply) = supply {
+                let cycle = crate::catalog_power_cycle(
+                    &session,
+                    supply.clone(),
+                    &body.body.durable_media,
+                    Box::new(XppRestart {
+                        resolved: resolved.clone(),
+                        inputs,
+                        images: images.clone(),
+                    }),
+                )?;
+                session.configure_power_cycle(cycle)?;
             }
-            Board::Shared(Box::new(board))
+            Board::Shared(Box::new(session))
         }
         _ => return Err("application startup plan does not match the selected processor".into()),
     };
-    for (address, data) in images {
-        match &board {
-            Board::Shared(session) => session.board.write_memory(0, address, &data)?,
-        }
-    }
-    let ticks_per_second = match resolved.inputs.as_ref() {
-        Some(RunInputs::Xp4(inputs)) => inputs.ticks_per_second,
-        _ => 54_000_000,
-    };
     let Board::Shared(session) = &mut board;
-    session.board.set_report_tick_rate(ticks_per_second);
-    if mode == Mode::Strict
-        && let Some(readiness) = body.rec_readiness.clone()
-    {
-        session.board.observe_shooting_screen(move |board| {
-            crate::rec_observation::shooting_screen(board, &readiness)
-        });
-    }
+    let ticks_per_second = initialize_application(session, resolved, &images, mode)?;
     Ok(Started {
         board,
         card_image,
@@ -854,15 +831,184 @@ pub fn open(resolved: &ResolvedConfiguration, startup: Startup) -> Result<Starte
     })
 }
 
+fn initialize_application(
+    session: &mut Session,
+    resolved: &ResolvedConfiguration,
+    images: &[(u64, Vec<u8>)],
+    mode: Mode,
+) -> Result<u64, String> {
+    for (address, bytes) in images {
+        session.board.write_memory(0, *address, bytes)?;
+    }
+    let rate = match resolved.inputs.as_ref() {
+        Some(RunInputs::Xp4(inputs)) => inputs.ticks_per_second,
+        _ => 54_000_000,
+    };
+    session.board.set_report_tick_rate(rate);
+    if mode == Mode::Strict
+        && let Some(readiness) = resolved.reference.rec_readiness.clone()
+    {
+        session.board.observe_shooting_screen(move |board| {
+            crate::rec_observation::shooting_screen(board, &readiness)
+        });
+    }
+    Ok(rate)
+}
+
+struct Xp4Restart {
+    resolved: ResolvedConfiguration,
+    inputs: Xp4Inputs,
+    images: Vec<(u64, Vec<u8>)>,
+}
+
+struct XppInputs {
+    starts: Vec<ProcessorStart>,
+    sub_cpu_registers: Vec<(u8, u8)>,
+    assets: BTreeMap<String, Vec<u8>>,
+    flash: Vec<u8>,
+    card_files: Vec<(String, Vec<u8>)>,
+    card: Option<fujimod_emulator_devices::parts::sd_card::Card>,
+    mode: Mode,
+    engine: RunEngine,
+    quantum: usize,
+}
+
+struct XppRestart {
+    resolved: ResolvedConfiguration,
+    inputs: XppInputs,
+    images: Vec<(u64, Vec<u8>)>,
+}
+
+impl ColdBoot for XppRestart {
+    fn build(
+        &mut self,
+        tick: u64,
+        counts: Vec<u64>,
+        retained: Vec<u8>,
+    ) -> Result<ColdEpoch, String> {
+        if !retained.is_empty() {
+            return Err("X-Processor Pro hold keeps no register bytes".into());
+        }
+        let mut session = xpp_session(&self.resolved, &self.inputs, Some((tick, counts)))?;
+        initialize_application(&mut session, &self.resolved, &self.images, self.inputs.mode)?;
+        let name = &self
+            .resolved
+            .reference
+            .body
+            .power_supply
+            .as_ref()
+            .ok_or("application supply is not declared")?
+            .resource;
+        let supply = session.resources.power_supply(name)?;
+        Ok(ColdEpoch { session, supply })
+    }
+}
+
+fn xpp_session(
+    resolved: &ResolvedConfiguration,
+    inputs: &XppInputs,
+    epoch: Option<(u64, Vec<u64>)>,
+) -> Result<Session, String> {
+    let assembly = xpp::assemble(
+        resolved,
+        &xpp::Inputs {
+            starts: &inputs.starts,
+            sub_cpu_registers: &inputs.sub_cpu_registers,
+            assets: &inputs.assets,
+            sensor_image: None,
+        },
+    )?;
+    let mut assets = inputs.assets.clone();
+    assets.insert(assembly.flash_asset.into(), inputs.flash.clone());
+    let mut devices = assembly.devices;
+    if inputs.card.is_none() {
+        install_card_files(&mut devices, &mut assets, inputs.card_files.clone())?;
+    }
+    let definition = json!({
+        "configuration_id": resolved.configuration.id,
+        "firmware_id": resolved.configuration.firmware_id,
+        "engine": inputs.engine,
+        "quantum": inputs.quantum,
+        "mode": inputs.mode.name(),
+        "execution": crate::graph::value(
+            &resolved.reference, &assembly.execution,
+            fujimod_catalog_configuration::RunInstructionRate {
+                numerator: assembly.rate.0,
+                denominator: assembly.rate.1,
+            },
+        ),
+        "devices": &devices,
+    });
+    let spec = serde_json::from_value(devices).map_err(|error| error.to_string())?;
+    let mut session = fujimod_emulator_xpp::board::build_at_epoch(
+        assembly.execution,
+        spec,
+        &assets,
+        inputs.mode,
+        inputs.engine,
+        epoch,
+    )?
+    .into_session(definition)?;
+    if let Some(image) = &inputs.card {
+        let slot = session
+            .contacts
+            .keys()
+            .next()
+            .cloned()
+            .ok_or("board has no modeled SD card slot")?;
+        session.install_card_files(&slot, Some(image.clone()), &inputs.card_files)?;
+    }
+    if let Some(supply) = &resolved.reference.body.power_supply
+        && !resolved.reference.body.durable_media.is_empty()
+    {
+        let node = session.node(&supply.resource)?;
+        let power = session
+            .board
+            .edit_device::<fujimod_emulator_xpp::power::Control, _>(node, |part| {
+                part.connect_supply()
+            })?;
+        session
+            .resources
+            .register_power_supply(supply.resource.clone(), power)?;
+    }
+    Ok(session)
+}
+
+impl ColdBoot for Xp4Restart {
+    fn build(
+        &mut self,
+        tick: u64,
+        counts: Vec<u64>,
+        retained: Vec<u8>,
+    ) -> Result<ColdEpoch, String> {
+        let mut session = xp4_session(
+            &self.resolved,
+            &self.inputs,
+            Some((tick, counts, &retained)),
+        )?;
+        initialize_application(&mut session, &self.resolved, &self.images, self.inputs.mode)?;
+        let name = &self
+            .resolved
+            .reference
+            .body
+            .power_supply
+            .as_ref()
+            .ok_or("application supply is not declared")?
+            .resource;
+        let supply = session.resources.power_supply(name)?;
+        Ok(ColdEpoch { session, supply })
+    }
+}
+
 /// The caller-owned inputs of an XP4 board: firmware-side reset state,
 /// entry labels, flash contents and SD card media.
-struct Xp4Inputs<'a> {
+struct Xp4Inputs {
     registers: Vec<Vec<(Register, u64)>>,
-    labels: &'a [u64],
+    labels: Vec<u64>,
     flash: Option<Vec<u8>>,
     card_files: Vec<(String, Vec<u8>)>,
     media: Vec<(usize, fujimod_emulator_devices::parts::sd_card::Card)>,
-    second_card: Option<&'a crate::media::CardInsert>,
+    second_card: Option<crate::media::CardInsert>,
     mode: Mode,
     engine: RunEngine,
     quantum: usize,
@@ -870,7 +1016,11 @@ struct Xp4Inputs<'a> {
 
 /// An XP4 run on the shared board. The board comes from the catalog; the
 /// declared instruction rate is each core's.
-fn xp4_session(resolved: &ResolvedConfiguration, inputs: Xp4Inputs<'_>) -> Result<Session, String> {
+fn xp4_session(
+    resolved: &ResolvedConfiguration,
+    inputs: &Xp4Inputs,
+    epoch: Option<(u64, Vec<u64>, &[u8])>,
+) -> Result<Session, String> {
     let processors = &resolved.reference.soc.processors;
     if inputs.registers.len() != processors.len() {
         return Err("XP4 startup plan core count differs from the selected SoC".into());
@@ -885,8 +1035,9 @@ fn xp4_session(resolved: &ResolvedConfiguration, inputs: Xp4Inputs<'_>) -> Resul
             registers: registers.clone(),
         })
         .collect();
-    let mut definition = xp4::catalog::definition(resolved, inputs.registers, inputs.labels)?;
-    if let Some(card) = inputs.second_card {
+    let mut definition =
+        xp4::catalog::definition(resolved, inputs.registers.clone(), &inputs.labels)?;
+    if let Some(card) = &inputs.second_card {
         second_slot(&mut definition, &resolved.reference.body.id, card)?;
     }
     let rate: (u64, u64) = serde_json::from_value(definition["instructions_per_tick"].clone())
@@ -903,6 +1054,10 @@ fn xp4_session(resolved: &ResolvedConfiguration, inputs: Xp4Inputs<'_>) -> Resul
         resolved.configuration.cpu_backend(),
         &starts,
     )?;
+    let devices = serde_json::from_value::<xp4::Definition>(definition.clone())
+        .map_err(|error| format!("XP4 board definition: {error}"))?;
+    let mut report = definition;
+    report["nodes"] = xp4_contact_nodes(&devices);
     let record = json!({
         "configuration_id": resolved.configuration.id,
         "firmware_id": resolved.configuration.firmware_id,
@@ -910,22 +1065,88 @@ fn xp4_session(resolved: &ResolvedConfiguration, inputs: Xp4Inputs<'_>) -> Resul
         "quantum": inputs.quantum,
         "mode": inputs.mode.name(),
         "execution": crate::graph::value(&resolved.reference, &execution, rate),
-        "devices": &definition,
+        "devices": report,
     });
-    let definition = serde_json::from_value(definition)
-        .map_err(|error| format!("XP4 board definition: {error}"))?;
-    xp4::shared::build(
+    let retained = epoch.as_ref().map(|(_, _, retained)| *retained);
+    let (mut session, _) = xp4::shared::build_at_epoch(
         execution,
-        definition,
-        inputs.flash,
-        inputs.card_files,
-        inputs.media,
+        devices,
+        inputs.flash.clone(),
+        inputs.card_files.clone(),
+        inputs.media.clone(),
         inputs.mode,
         inputs.engine,
         record,
         xp4::shared::DeviceSpace::Declared,
-    )
-    .map(|(session, _)| session)
+        Vec::new(),
+        epoch.map(|(tick, counts, _)| (tick, counts)),
+    )?;
+    if let Some(supply) = &resolved.reference.body.power_supply
+        && !resolved.reference.body.durable_media.is_empty()
+    {
+        let hold = supply
+            .serial_hold
+            .as_ref()
+            .ok_or("XP4 supply needs a serial hold")?;
+        let controller = resolved
+            .reference
+            .soc
+            .blocks
+            .iter()
+            .find(|block| block.id == hold.controller)
+            .ok_or_else(|| format!("Unknown power controller {}", hold.controller))?;
+        xp4::shared::attach_power_supply(
+            &mut session,
+            supply.resource.clone(),
+            controller.base,
+            fujimod_emulator_devices::power_supply::SerialHold {
+                register: hold.register,
+                off_value: hold.off_value,
+                retained_registers: hold.retained_registers.clone(),
+            },
+            retained,
+        )?;
+    }
+    Ok(session)
+}
+
+/// The physical controls need the names and resting levels of their device owners.
+fn xp4_contact_nodes(devices: &xp4::Definition) -> Value {
+    let mut nodes = Vec::new();
+    if let Some(levels) = devices.gpio {
+        nodes.push(
+            json!({"name": "gpio", "model": {"kind": "gpio", "options": {"input_levels": levels}}}),
+        );
+    }
+    if let Some((samples, _)) = devices.adc {
+        nodes.push(
+            json!({"name": "xp4-adc", "model": {"kind": "adc", "options": {"samples": samples}}}),
+        );
+    }
+    let power = devices
+        .power_spi
+        .as_ref()
+        .map(|peer| (peer.0, &peer.5))
+        .or_else(|| {
+            devices
+                .checksum_power_spi
+                .as_ref()
+                .map(|peer| (peer.0, &peer.5))
+        });
+    if let Some((base, inputs)) = power {
+        nodes.push(json!({
+            "name": xp4::shared::spi_node_name(base),
+            "model": {"kind": "spi-controller", "routes": [{
+                "options": {"base": base},
+                "endpoint": {"kind": "registers", "options": {
+                    "readable": true,
+                    "registers": inputs.iter().collect::<Vec<_>>(),
+                    "status_registers": inputs.keys().collect::<Vec<_>>(),
+                }},
+            }]},
+        }));
+    }
+    json!(nodes)
 }
 
 /// The run's card for SD slot 2 fills the second SD host of an XP4 board
@@ -1234,9 +1455,9 @@ mod shared_board_tests {
             .unwrap();
         let session = xp4_session(
             &resolved,
-            Xp4Inputs {
+            &Xp4Inputs {
                 registers,
-                labels: &labels,
+                labels,
                 flash,
                 card_files: Vec::new(),
                 media: Vec::new(),
@@ -1245,6 +1466,7 @@ mod shared_board_tests {
                 engine: RunEngine::Unicorn,
                 quantum: 1000,
             },
+            None,
         )
         .unwrap();
         let mut board = session.board;

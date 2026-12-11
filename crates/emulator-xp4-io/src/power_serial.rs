@@ -508,6 +508,10 @@ impl Input for PowerSerial {
         self.moved.insert(register, value);
         Ok(true)
     }
+    fn input_word(&self, register: u8) -> Option<u16> {
+        let value = self.declared_input(false, register)?;
+        self.movable(register, value).then_some(value)
+    }
 }
 
 #[cfg(test)]

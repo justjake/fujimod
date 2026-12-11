@@ -3052,6 +3052,11 @@ pub fn open(
     }
     validate_images(&options.processors, &options.images)?;
     options.processors.validate()?;
+    let supply = options
+        .resources
+        .power_resource
+        .clone()
+        .zip(options.resources.power.as_ref().map(|rail| rail.supply()));
     let assembly = assemble_devices_with_domains(
         options.windows,
         options.dials,
@@ -3106,7 +3111,7 @@ pub fn open(
     if let Some(scene) = options.scene.as_ref() {
         board.set_scene(scene)?;
     }
-    let session = fujimod_emulator_session::Session {
+    let mut session = fujimod_emulator_session::Session {
         definition: options.definition,
         board,
         controls: None,
@@ -3119,6 +3124,9 @@ pub fn open(
         window_action: None,
         recording_frames: Default::default(),
     };
+    if let Some((name, supply)) = supply {
+        session.resources.register_power_supply(name, supply)?;
+    }
     Ok((session, inputs))
 }
 
@@ -3154,6 +3162,9 @@ mod domain_selection_tests {
                 channel: Default::default(),
             }),
             storage: None,
+            serial_hold: None,
+            alarm_controller: None,
+            power_resource: None,
             displays: Default::default(),
             pwm: Default::default(),
             power: None,

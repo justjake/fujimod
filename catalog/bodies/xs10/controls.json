@@ -523,6 +523,9 @@
       "location": "top",
       "manual_page": 2,
       "face": "ON/OFF",
+      "connection_ids": [
+        "power-switch-status"
+      ],
       "assignable": false,
       "pushable": false,
       "positions": [
@@ -541,10 +544,20 @@
         "kind": "switch",
         "positions": [
           {
-            "id": "ON"
+            "id": "ON",
+            "key": {
+              "kind": "debug_key",
+              "name": "POWER"
+            },
+            "asserted": true
           },
           {
-            "id": "OFF"
+            "id": "OFF",
+            "key": {
+              "kind": "debug_key",
+              "name": "POWER"
+            },
+            "asserted": false
           }
         ]
       }

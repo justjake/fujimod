@@ -614,6 +614,9 @@
               "38": 0,
               "4": 710
             },
+            "input_masks": {
+              "0": 1024
+            },
             "retained_registers": [
               42,
               43,
@@ -642,7 +645,7 @@
               "idempotent_retained_commit": true
             },
             "rules": {
-              "basis": "In the same startup the stock writes back register 14's value after reading it, and writes register 18 = 0x0097 before power-off (the X-E4 body keeps the same loader write as a retained word). Register 18 is plain storage here: no read of it before that write was observed, so such a read refuses. Neither write changes another register or supplies a power effect.",
+              "basis": "In the same startup the stock writes back register 14's value after reading it, and writes register 18 = 0x0097 before power-off (the X-E4 body keeps the same loader write as a retained word). Register 18 is plain storage here: no read of it before that write was observed, so such a read refuses. Neither write changes another register. The separate supply binding handles the accepted shutdown value.",
               "echo_input_writes": [
                 14
               ],
@@ -978,16 +981,56 @@
       "thermal-11"
     ]
   },
+  "power_supply": {
+    "resource": "power-controller",
+    "serial_hold": {
+      "controller": "spi1",
+      "register": 18,
+      "off_value": 151,
+      "retained_registers": [
+        42,
+        43,
+        44,
+        45
+      ]
+    },
+    "switch": {
+      "control": "power_switch",
+      "on": "ON"
+    }
+  },
   "storage_slots": [
     {
       "id": "sd_card",
       "basis": "X-S10 specifications: one SD card slot (UHS-I)."
     }
   ],
+  "durable_media": [
+    {
+      "kind": "card",
+      "resource": "xp4-sd"
+    },
+    {
+      "kind": "flash",
+      "resource": "xp4-serial-flash"
+    }
+  ],
   "connections": [
     {
       "id": "flash-storage",
       "kind": "control"
+    },
+    {
+      "id": "power-switch-status",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "serial_status",
+          "block_id": "spi1",
+          "register": 0,
+          "mask": 1024
+        }
+      ]
     },
     {
       "id": "xs10-power-registers-bus",

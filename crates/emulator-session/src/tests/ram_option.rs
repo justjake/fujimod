@@ -69,6 +69,7 @@ fn selected_ram_survives_a_modeled_restart() {
                 crate::durable::Spec {
                     cards: vec!["sd".into()],
                     nands: vec![],
+                    flash: vec![],
                 },
                 Box::new(Builder),
             )
@@ -151,6 +152,7 @@ fn cold_restart_reinitializes_unselected_ram_to_power_on_fill() {
             crate::durable::Spec {
                 cards: vec!["sd".into()],
                 nands: vec![],
+                flash: vec![],
             },
             Box::new(Builder),
         ))
@@ -231,6 +233,7 @@ fn retained_backing_without_identity_bus_mapping_survives_restart() {
                 crate::durable::Spec {
                     cards: vec!["sd".into()],
                     nands: vec![],
+                    flash: vec![],
                 },
                 Box::new(Builder),
             )

@@ -45,7 +45,7 @@ pub enum Target {
         node: String,
         route: usize,
         register: u8,
-        mask: u8,
+        mask: u16,
     },
     LensApertureRing {
         node: String,
@@ -98,8 +98,8 @@ impl Target {
                 node: node.clone(),
                 route: *route,
                 register: *register,
-                mask: u16::from(*mask),
-                value: if value != 0 { u16::from(*mask) } else { 0 },
+                mask: *mask,
+                value: if value != 0 { *mask } else { 0 },
             }],
             Self::LensApertureRing { node } => vec![Signal::LensApertureRing {
                 node: node.clone(),

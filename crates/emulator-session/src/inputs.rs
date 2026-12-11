@@ -297,10 +297,18 @@ impl Session {
     }
     pub fn set_position(&mut self, id: &str, position: &str) -> Result<(), String> {
         self.admit_position(id, position)?;
-        self.apply_contact_position(id, position)
+        if self.apply_contact_position(id, position)? {
+            self.advance_power_cycle(Some(self.board.now()))?;
+        }
+        Ok(())
     }
     pub fn admit_position(&self, id: &str, position: &str) -> Result<(), String> {
-        if self.contact_driver.as_ref().is_some_and(|d| d.owns(id)) {
+        let wakes_power = self.board.is_powered_off()
+            && self
+                .power_cycle
+                .as_ref()
+                .is_some_and(|cycle| cycle.handles_switch(id));
+        if !wakes_power && self.contact_driver.as_ref().is_some_and(|d| d.owns(id)) {
             return Err("wait for queued physical transitions before setting this position".into());
         }
         self.controls
@@ -313,22 +321,25 @@ impl Session {
         &mut self,
         id: &str,
         position: &str,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
         let next = self
             .controls
             .as_ref()
             .ok_or("physical controls are not connected")?
             .transition(id, position)?;
-        self.apply_signals(&next.signals()?)?;
+        if !self.board.is_powered_off() {
+            self.apply_signals(&next.signals()?)?;
+        }
+        let wake = self.forward_power_switch(id, position)?;
         self.controls = Some(next);
-        Ok(())
+        Ok(wake)
     }
     pub fn control_state(&self) -> Result<ControlState, String> {
         let panel = self
             .controls
             .as_ref()
             .ok_or("physical controls are not connected")?;
-        let inputs = self
+        let mut inputs = self
             .contact_driver
             .as_ref()
             .map(|d| d.spec.catalog.clone())
@@ -353,6 +364,7 @@ impl Session {
                                 .collect(),
                         ),
                         initial: Some(c.initial.clone()),
+                        power_on_position: None,
                         relative: None,
                         width: None,
                         height: None,
@@ -360,6 +372,13 @@ impl Session {
                     })
                     .collect()
             });
+        for input in &mut inputs {
+            input.power_on_position = self
+                .power_cycle
+                .as_ref()
+                .and_then(|cycle| cycle.switch_on_position(&input.id))
+                .map(str::to_owned);
+        }
         Ok(ControlState {
             inputs,
             positions: panel.positions().clone(),

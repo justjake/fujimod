@@ -314,20 +314,15 @@ export class WasmWorkerRuntime {
       if (!(await this.completeDmpRequests())) return report;
     }
   }
-  private supplyOn() {
-    const supplyOn = this.require().status().supplyOn;
-    // The local X-Pro2 graph bundle predates the separate CPU supply signal.
-    return this.config?.firmwareId === 'xpro2-511'
-      ? (supplyOn ?? this.state?.poweredOn ?? false)
-      : supplyOn;
+  private poweredOff() {
+    return this.require().status().supplyOn === false;
   }
   private observe(state: SessionState) {
-    this.state = state;
-    this.send({ type: 'state', state, supplyOn: this.supplyOn() });
+    this.state = { ...state, poweredOff: this.poweredOff() };
+    this.send({ type: 'state', state: this.state });
   }
   private observeCurrent() {
-    if (this.manifest && this.manifest.construction !== 'resolved')
-      this.observe(this.require().state());
+    if (this.manifest) this.observe(this.require().state());
   }
   private async dispatch(request: WasmRequest): Promise<unknown> {
     if (request.action === 'prepare') {
@@ -826,7 +821,7 @@ export class WasmWorkerRuntime {
     );
   }
   private captureCheckpoint(): Checkpoint | undefined {
-    if (!this.supplyOn()) {
+    if (this.poweredOff()) {
       this.points = [];
       return;
     }

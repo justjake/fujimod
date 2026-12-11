@@ -6,7 +6,7 @@ use std::sync::Arc;
 impl Session {
     pub fn status(&self) -> super::Status {
         super::Status {
-            supply_on: !self.core.board.is_powered_off(),
+            supply_on: !self.core.powered_off(),
             ticks: self.core.board.now(),
             instructions: self.core.board.instruction_counts().iter().sum(),
             failed: self.failed,
@@ -14,6 +14,9 @@ impl Session {
     }
     /// The latest presented frame of `output`, or `None` before the first.
     pub fn frame(&mut self, output: usize) -> Result<Option<Arc<Frame>>, String> {
+        if self.core.powered_off() {
+            return Ok(None);
+        }
         self.observe_frame(output)?;
         Ok(self.frames.get(&output).cloned())
     }

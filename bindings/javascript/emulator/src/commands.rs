@@ -44,6 +44,7 @@ impl Session {
             input_queue,
             card: self.card_state()?,
             powered_on: self.powered_on,
+            powered_off: self.core.powered_off(),
         })
     }
     /// Replace the declared sensor scene with a RAF's mosaic.

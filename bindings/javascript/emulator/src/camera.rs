@@ -357,6 +357,7 @@ impl Session {
                 .map(|c| vec![c.node.clone()])
                 .unwrap_or_default(),
             nands,
+            flash: vec![],
         };
         let identity = camera_identity(&firmware_id, &firmware_sha256, &storage)?;
         let mut session = Self::start_camera(
@@ -447,6 +448,7 @@ impl Session {
                 .map(|c| vec![c.node.clone()])
                 .unwrap_or_default(),
             nands,
+            flash: vec![],
         };
         let identity = camera_identity(&g.firmware_id, &g.firmware.sha256, &storage)?;
         let built = g.devices.build(resources, 0, &mut RefuseAdapters)?;

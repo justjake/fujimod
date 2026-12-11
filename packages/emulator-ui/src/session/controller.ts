@@ -213,6 +213,11 @@ export function startSession(
   }
   async function turnOn() {
     if (!engine || state.loading || state.poweredOn !== false) return;
+    const modeled = panel.modeledPowerOn;
+    if (modeled) {
+      panel.position(modeled.id, modeled.position);
+      return;
+    }
     const inputs = panel.powerID ? [{ id: panel.powerID, position: 'ON' }] : [];
     await restartOperation(() => engine!.powerCycle(inputs, progress));
   }

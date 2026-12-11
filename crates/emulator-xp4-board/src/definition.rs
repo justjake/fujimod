@@ -288,6 +288,8 @@ pub struct Definition {
         Option<fujimod_emulator_xp4_io::rtc::StagedConfig>,
         Vec<u8>,
     )>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub checksum_power_inputs: BTreeMap<u8, u16>,
     /// Wake alarm of the checksum power SPI peer, absent when the body declares none.
     #[serde(default)]
     pub checksum_power_alarm: Option<fujimod_emulator_xp4_io::checksum_power_serial::AlarmConfig>,
@@ -309,6 +311,9 @@ pub struct Definition {
     /// V_TIMING timer.
     #[serde(default)]
     pub imaging_frame_start_pulse: Option<u32>,
+    /// Completion line of the sensor unit's command at +0x404.
+    #[serde(default)]
+    pub imaging_unit_irq: Option<u32>,
     /// The declared `imaging` sensor's frames of one readout last as long as
     /// the sensor command block's timing generator programs (see
     /// `fujimod_emulator_sensor_input::sensor::GeneratorTiming`); absent by

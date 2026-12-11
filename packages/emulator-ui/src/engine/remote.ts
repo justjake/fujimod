@@ -41,7 +41,11 @@ export type NativeSessionState = {
   inputs: ControlInput[];
   positions: Record<string, string>;
   poweredOn: boolean;
+  poweredOff: boolean;
 };
+function supplied(state: NativeSessionState) {
+  return state.poweredOn && !state.poweredOff;
+}
 type Reply = { type: 'reply'; serial: number; result: unknown };
 type Failure = { type: 'error'; serial?: number; error: string; fault?: EngineFault };
 type NativeState = { type: 'native-state'; display: NativeDisplayState };
@@ -204,8 +208,11 @@ export class RemoteEngine implements Engine {
       return;
     }
     if (message.type === 'state') {
+      const previous = this.latestSession && supplied(this.latestSession);
       this.latestSession = message;
       this.sessionListeners.emit(message);
+      const on = supplied(message);
+      if (previous !== on) this.powerListeners.emit(on);
       return;
     }
     if (message.type === 'error') {
@@ -370,6 +377,7 @@ export class RemoteEngine implements Engine {
     return this.unavailableMethod('Power input');
   }
   powerChanges(listener: (on: boolean) => void) {
+    if (this.latestSession) listener(supplied(this.latestSession));
     return this.powerListeners.add(listener);
   }
   nativeState(listener: (state: NativeDisplayState) => void) {

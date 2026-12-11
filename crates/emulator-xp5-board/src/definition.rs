@@ -220,6 +220,9 @@ impl Definition {
             adc_samples: None,
             pins,
             storage,
+            serial_hold: None,
+            alarm_controller: None,
+            power_resource: None,
             clocks: fujimod_emulator_devices::xp5::panel_clocks::Clocks::new(),
             companion: companion.map(|c| board::Companion {
                 pins: mailbox::Pins {

@@ -697,12 +697,12 @@ test('the idle review runs its native-time prelude once and power cycling restor
   assert.equal(f.ticks(), 1_800_000_000n);
   const off = f.events.filter((e) => e.type === 'state').at(-1);
   assert.ok(off?.type === 'state');
-  assert.equal(off.supplyOn, false);
+  assert.equal(off.state.poweredOff, true);
   assert.equal(off.state.poweredOn, true);
   assert.equal((await f.send({ action: 'power_cycle', inputs: [] })).type, 'reply');
   assert.equal(f.ticks(), 0n);
   const on = f.events.filter((e) => e.type === 'state').at(-1);
   assert.ok(on?.type === 'state');
-  assert.equal(on.supplyOn, true);
+  assert.equal(on.state.poweredOff, false);
   assert.equal(on.state.poweredOn, true);
 });

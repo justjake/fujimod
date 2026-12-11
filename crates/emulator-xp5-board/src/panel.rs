@@ -553,6 +553,7 @@ pub fn compile(
                     .collect()
             }),
             initial: (!momentary).then(|| control.initial.clone()),
+            power_on_position: None,
             relative: None,
             width: None,
             height: None,
@@ -597,6 +598,7 @@ pub fn compile(
             unavailable: None,
             positions: None,
             initial: None,
+            power_on_position: None,
             relative: Some(true),
             width: None,
             height: None,

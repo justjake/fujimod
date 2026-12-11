@@ -650,5 +650,15 @@
       "target_id": "xs20-serial-nor",
       "signal": "storage"
     }
+  ],
+  "power_supply": {
+    "resource": "power-rail",
+    "gpio_hold": "gpio",
+    "alarm_controller": "spi8"
+  },
+  "durable_media": [
+    {"kind": "card", "resource": "0xff9b0000"},
+    {"kind": "card", "resource": "0xff9b4000"},
+    {"kind": "flash", "resource": "0xf0000000"}
   ]
 }

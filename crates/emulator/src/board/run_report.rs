@@ -15,6 +15,7 @@ pub struct RunReport {
     pub guest_seconds: Option<f64>,
     pub wall_seconds_per_guest_second: Option<f64>,
     pub instructions_by_core: Vec<u64>,
+    pub powered_off: bool,
     pub instructions_per_guest_second_by_core: Option<Vec<f64>>,
     pub first_frame: Option<BootMilestone>,
     pub shooting_screen: Option<BootMilestone>,
@@ -125,7 +126,12 @@ impl Timing {
         }
     }
 
-    pub(super) fn report(&self, mut devices: Vec<DeviceCost>, core_count: usize) -> RunReport {
+    pub(super) fn report(
+        &self,
+        mut devices: Vec<DeviceCost>,
+        core_count: usize,
+        powered_off: bool,
+    ) -> RunReport {
         devices.sort_by_key(|device| std::cmp::Reverse(device.estimated_service_ns));
         let guest_seconds = self.elapsed.guest_seconds(self.tick_rate);
         let positive_guest_seconds = guest_seconds.filter(|seconds| *seconds > 0.0);
@@ -144,6 +150,7 @@ impl Timing {
                     .collect()
             }),
             instructions_by_core: instructions,
+            powered_off,
             first_frame: self.first_frame.map(|at| at.milestone(self.tick_rate)),
             shooting_screen: self.shooting_screen.map(|at| at.milestone(self.tick_rate)),
             devices,
@@ -250,7 +257,7 @@ mod tests {
         timing.first_frame(201);
         timing.shooting_screen(209);
         timing.end(210, &[180, 100]);
-        let report = timing.report(vec![], 2);
+        let report = timing.report(vec![], 2, false);
         assert_eq!(report.guest_seconds, Some(2.0));
         assert_eq!(report.instructions_by_core, [40, 20]);
         assert_eq!(

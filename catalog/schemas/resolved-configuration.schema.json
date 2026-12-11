@@ -4753,6 +4753,13 @@
             "null"
           ]
         },
+        "durable_media": {
+          "description": "Storage resources and physical RAM ranges that survive loss of power.",
+          "items": {
+            "$ref": "#/$defs/DurableMedium"
+          },
+          "type": "array"
+        },
         "hardware": {
           "anyOf": [
             {
@@ -4829,6 +4836,17 @@
             }
           ],
           "description": "The byte this body's DRAM holds at power-on, when a camera measured a\nvalue that differs from its processor's DRAM region."
+        },
+        "power_supply": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PowerSupplyBinding"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The power supply and external inputs used for cold reconstruction."
         },
         "ram_regions": {
           "description": "Body-mapped RAM extents when the board exposes a non-default memory map.",
@@ -6800,8 +6818,8 @@
               "type": "string"
             },
             "mask": {
-              "format": "uint8",
-              "maximum": 255,
+              "format": "uint16",
+              "maximum": 65535,
               "minimum": 0,
               "type": "integer"
             },
@@ -12571,6 +12589,91 @@
         "permissions"
       ],
       "type": "object"
+    },
+    "DurableMedium": {
+      "description": "A storage resource or RAM range that survives loss of power.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "External card slot. A run may omit its controller.",
+          "properties": {
+            "kind": {
+              "const": "card",
+              "type": "string"
+            },
+            "resource": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "resource"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Internal NAND.",
+          "properties": {
+            "kind": {
+              "const": "nand",
+              "type": "string"
+            },
+            "resource": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "resource"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Internal flash storage exposed through a flash aperture or controller.",
+          "properties": {
+            "kind": {
+              "const": "flash",
+              "type": "string"
+            },
+            "resource": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "resource"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Retained physical RAM range, including any bytes outside CPU mappings.",
+          "properties": {
+            "base": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "bytes": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "ram",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "base",
+            "bytes"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "EarlyBootConstants": {
       "additionalProperties": false,
@@ -25819,6 +25922,84 @@
       ],
       "type": "object"
     },
+    "PowerSupplyBinding": {
+      "additionalProperties": false,
+      "description": "A constructed supply and the external inputs that cross a cold boot.",
+      "properties": {
+        "alarm_controller": {
+          "description": "SoC serial controller carrying the XP5 wake-alarm part.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "gpio_hold": {
+          "description": "SoC GPIO block whose declared latch releases this XP5 rail.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "hold_clock": {
+          "description": "Connect a switch-wake supply to this EXR II clock's supply-hold output.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "logic_inputs": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "resource": {
+          "type": "string"
+        },
+        "serial_hold": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SerialSupplyHold"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Connect the supply to a write on the body's checksum serial controller."
+        },
+        "switch": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PowerSwitchBinding"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "resource"
+      ],
+      "type": "object"
+    },
+    "PowerSwitchBinding": {
+      "additionalProperties": false,
+      "description": "The physical control and position connected to the supply's wake input.",
+      "properties": {
+        "control": {
+          "type": "string"
+        },
+        "on": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "control",
+        "on"
+      ],
+      "type": "object"
+    },
     "PowerWakeAlarm": {
       "additionalProperties": false,
       "description": "The wake alarm of a power controller: writing `enable_value` to `enable`\narms a wake after the number of seconds held in the `seconds_low` and\n`seconds_high` registers, and any other value to `enable` disarms it.",
@@ -29215,6 +29396,16 @@
             "$ref": "#/$defs/ResetDisableWrites"
           },
           "type": "array"
+        },
+        "input_masks": {
+          "additionalProperties": {
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "description": "Bits driven by external contacts of the peer.",
+          "type": "object"
         },
         "inputs": {
           "additionalProperties": {
@@ -36850,6 +37041,44 @@
         "endpoint_id",
         "select_connection_id",
         "word_bits"
+      ],
+      "type": "object"
+    },
+    "SerialSupplyHold": {
+      "additionalProperties": false,
+      "description": "Checksum power-controller registers that act on the external supply.",
+      "properties": {
+        "controller": {
+          "description": "SoC block carrying the power-controller endpoint.",
+          "type": "string"
+        },
+        "off_value": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "register": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "retained_registers": {
+          "description": "Register words kept by the external power-controller part.",
+          "items": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "controller",
+        "register",
+        "off_value"
       ],
       "type": "object"
     },

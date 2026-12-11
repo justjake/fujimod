@@ -106,10 +106,6 @@ declare class Camera {
     sceneRaf(raf: Uint8Array): void;
     setPosition(id: string, position: string): SessionState;
     /**
-     * Show RGB888 pixels, tightly packed and top row first, as the scene.
-     */
-    setScene(width: number, height: number, rgb: Uint8Array): void;
-    /**
      * Make the picture `stops` brighter than the sensor model's reference (0: the
      * reference) from the next frame on. Refused unless finite and within ±30 stops.
      */
@@ -127,6 +123,10 @@ declare class Camera {
      * [`Camera::set_scene`], the EXR II analytic scene.
      */
     setScenePicture(picture?: string | null, bmp?: Uint8Array | null): void;
+    /**
+     * Show RGB888 pixels, tightly packed and top row first, as the scene.
+     */
+    setScene(width: number, height: number, rgb: Uint8Array): void;
     state(): SessionState;
     status(): Status;
     takeHostRequests(): HostRequest[];
@@ -220,6 +220,7 @@ export type InterruptLine = { Shared: number } | { Core: { core: number; line: n
 */
 export interface RecReport {
     status: string;
+    powered_off: boolean;
     instructions: number;
     virtual_ticks: number;
     ui_mode: number;
@@ -351,6 +352,7 @@ export interface SessionState {
     inputQueue: QueueState | null;
     card: CardState;
     poweredOn: boolean;
+    poweredOff: boolean;
 }
 
 /**
@@ -375,6 +377,10 @@ export interface ControlInput {
     unavailable?: string;
     positions?: ControlChoice[];
     initial?: string;
+    /**
+     * The position that wakes the modeled supply, when this is its switch.
+     */
+    power_on_position?: string;
     /**
      * Rotary controls accept relative steps.
      */

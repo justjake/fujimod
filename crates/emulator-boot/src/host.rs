@@ -355,6 +355,36 @@ pub fn parse_settings(spec: &str) -> Result<Vec<PositionChange>, String> {
     Ok(changes)
 }
 
+/// Schedule physical positions on a session's own contact driver.
+pub fn schedule_positions(
+    session: &mut Session,
+    selection: &fujimod_catalog::reference::ResolvedSelection,
+    ticks_per_second: u64,
+    settings: &[String],
+) -> Result<(), String> {
+    if settings.is_empty() {
+        return Ok(());
+    }
+    use fujimod_emulator_session::contact_driver::Scheduled;
+    let changes = parse_settings(&settings.join(","))?;
+    fujimod_emulator_controls::connect_provisional(session, selection, ticks_per_second)?;
+    let start = session.board.now();
+    for change in changes {
+        let at = start.saturating_add(duration_ticks(
+            Duration::from_millis(change.at_ms),
+            ticks_per_second,
+        ));
+        session.schedule_input(
+            at,
+            Scheduled::Position {
+                id: change.control,
+                position: change.position,
+            },
+        )?;
+    }
+    Ok(())
+}
+
 pub fn parse_gpio(spec: &str) -> Result<(u8, u8, bool), String> {
     let (pin, level) = spec.split_once('=').ok_or("--gpio needs PORT:PIN=0|1")?;
     let (port, pin) = pin.split_once(':').ok_or("--gpio needs PORT:PIN=0|1")?;

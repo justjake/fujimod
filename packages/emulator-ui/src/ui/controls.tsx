@@ -35,6 +35,11 @@ export class ControlSession {
   ready = false;
   powered = true;
   powerID?: string;
+  get modeledPowerOn() {
+    const id = this.powerID;
+    const position = id === undefined ? undefined : this.inputs.get(id)?.power_on_position;
+    return id !== undefined && position !== undefined ? { id, position } : undefined;
+  }
   active: string[] = [];
   glowing = false;
   stopShutter?: (release?: boolean) => void;
@@ -80,12 +85,13 @@ export class ControlSession {
     this.detentSounds = data.detentSounds ?? {};
     this.ready = true;
     this.inputs = new Map(inputs.map((input) => [input.id, input]));
+    this.powerID = inputs.find((input) => input.power_on_position !== undefined)?.id;
     for (const input of inputs)
       if (input.positions?.length)
         this.positions.set(input.id, initial[input.id] ?? input.initial ?? input.positions[0].id);
     const visit = (nodes: ControlNode[]) => {
       for (const node of nodes) {
-        if (node.operation === 'power') {
+        if (node.operation === 'power' && !this.powerID) {
           this.powerID = node.id;
           if (node.id) this.positions.set(node.id, this.powered ? 'ON' : 'OFF');
         }
@@ -141,11 +147,12 @@ export class ControlSession {
     return Math.max(-index, Math.min(positions.length - 1 - index, fraction));
   }
   position(id: string, value: string) {
+    const wake = !this.powered && id === this.powerID && this.modeledPowerOn?.position === value;
     if (
       !this.ready ||
       (!this.powered && id !== this.powerID) ||
       (id !== this.powerID && !this.inputs.get(id)?.supported) ||
-      this.positions.get(id) === value
+      (!wake && this.positions.get(id) === value)
     )
       return;
     this.positions.set(id, value);
@@ -153,18 +160,19 @@ export class ControlSession {
     this.renders.get(id)?.();
     this.feedback([id]);
     const engine = this.engine!;
-    if (id === this.powerID) {
+    const hostPower = id === this.powerID && !this.modeledPowerOn;
+    if (hostPower) {
       this.powered = value === 'ON';
       if (this.powered) this.ready = false;
       this.availability();
     }
     void (
-      id === this.powerID
+      hostPower
         ? engine.setPosition(id, value).then(() => engine.power(value === 'ON'))
         : engine.setPosition(id, value)
     )
       .then(() => {
-        if (this.engine === engine && id === this.powerID && value === 'ON') {
+        if (this.engine === engine && hostPower && value === 'ON') {
           this.ready = true;
           this.availability();
         }
@@ -349,8 +357,8 @@ export class ControlSession {
   }
   resume() {
     this.ready = true;
-    this.powered = true;
-    if (this.powerID) {
+    if (!this.modeledPowerOn) this.powered = true;
+    if (this.powerID && !this.modeledPowerOn) {
       this.positions.set(this.powerID, 'ON');
       this.changed();
       this.renders.get(this.powerID)?.();
@@ -367,7 +375,8 @@ export class ControlSession {
       this.changed();
       this.renders.get(id)?.();
     }
-    if (this.powerID && positions[this.powerID]) this.powered = positions[this.powerID] === 'ON';
+    if (!this.modeledPowerOn && this.powerID && positions[this.powerID])
+      this.powered = positions[this.powerID] === 'ON';
     this.availability();
   }
   replacePanel(data: DevicePanel) {
@@ -376,11 +385,13 @@ export class ControlSession {
     this.changed();
   }
   private syncPanel() {
-    this.powerID = undefined;
+    this.powerID = [...this.inputs.values()].find(
+      (input) => input.power_on_position !== undefined,
+    )?.id;
     this.detentSounds = this.data?.detentSounds ?? {};
     const visit = (nodes: ControlNode[]) => {
       for (const node of nodes) {
-        if (node.operation === 'power' && node.id) {
+        if (node.operation === 'power' && node.id && !this.powerID) {
           this.powerID = node.id;
           this.positions.set(node.id, this.powered ? 'ON' : 'OFF');
         }
@@ -811,11 +822,14 @@ function Node(props: {
                   id: p.id,
                   label: props.node.labels?.[p.id] ?? p.label,
                 }))}
-                renderKey={(position, className, content) => (
+                renderKey={(position, _className, content) => (
                   <button
                     type="button"
                     data-value={position}
-                    class={[className, props.session.classes(id())]}
+                    class={[
+                      props.session.classes(id()),
+                      { on: props.session.read().positions.get(id()) === position },
+                    ]}
                     aria-pressed={
                       props.session.read().positions.get(id()) === position ? 'true' : 'false'
                     }

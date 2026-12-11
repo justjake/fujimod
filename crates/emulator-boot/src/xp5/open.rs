@@ -170,7 +170,6 @@ fn devices_and_resources(
     card_images: &[(u64, &fujimod_emulator_devices::parts::sd_card::Card)],
     soc: &Soc,
     companion_core: Option<usize>,
-    power: Option<&super::Power>,
 ) -> Result<(Vec<DeviceWindow>, xp5_board::Resources), String> {
     let pins = fujimod_emulator_devices::xp5::pins::Pins::shared();
     let companion = match state
@@ -196,9 +195,12 @@ fn devices_and_resources(
         clocks: panel_clocks::Clocks::new(),
         companion,
         storage: None,
+        serial_hold: None,
+        alarm_controller: None,
+        power_resource: None,
         displays: BTreeMap::new(),
         pwm: Default::default(),
-        power: power.map(|power| power.rail.clone()),
+        power: None,
     };
     for &(base, card) in card_images {
         // A raw card image replaces the formatted volume of its slot: `--card-image` in slot 1,
@@ -211,12 +213,6 @@ fn devices_and_resources(
     }
     for window in &mut windows {
         match window.kind.as_str() {
-            "flash-storage" if power.is_some_and(|power| power.flash.borrow().is_some()) => {
-                // A cold epoch keeps what the guest wrote to flash.
-                resources.storage = power.and_then(|power| power.flash.borrow().clone());
-                window.options.remove("dat_origin");
-                window.options.remove("xor");
-            }
             "flash-storage" => {
                 let number = |key: &str| {
                     window
@@ -248,9 +244,6 @@ fn devices_and_resources(
                     ))),
                     other => return Err(format!("unknown flash storage medium {other}")),
                 });
-                if let Some(power) = power {
-                    *power.flash.borrow_mut() = resources.storage.clone();
-                }
                 window.options.remove("dat_origin");
                 window.options.remove("xor");
             }
@@ -790,7 +783,7 @@ pub(crate) fn open_from(
     profile: Option<&super::profile::Placed>,
     flash_seeds: &[(u64, std::path::PathBuf)],
     handover: Option<super::Handover>,
-    power: Option<&super::Power>,
+    power: Option<&super::Power<'_>>,
 ) -> Result<Opened, String> {
     let mask_rom = rom.is_some_and(|start| matches!(start.entry, Entry::MaskRom(_)));
     let rom_state;
@@ -1278,7 +1271,7 @@ pub(crate) fn open_from(
     xp5_boot::apply_run_scene(resolved, &mut windows, run_scene, ticks_per_second)?;
     let outputs = crate::output::Outputs::default();
     let (card_assets, card_images) = card_media(rom, loader_cards);
-    let (windows, resources) = devices_and_resources(
+    let (mut windows, mut resources) = devices_and_resources(
         state,
         firmware,
         run_directory,
@@ -1292,8 +1285,52 @@ pub(crate) fn open_from(
             .processors
             .iter()
             .position(|processor| processor.model == ProcessorModel::CortexM4),
-        power,
     )?;
+    if let Some(power) = power {
+        let binding = power.binding;
+        let block_base = |id: &str| {
+            reference
+                .soc
+                .blocks
+                .iter()
+                .find(|block| block.id == id)
+                .map(|block| block.base)
+                .ok_or_else(|| format!("unknown power wiring block {id}"))
+        };
+        let gpio = binding.gpio_hold.as_deref().map(block_base).transpose()?;
+        if let Some(base) = gpio
+            && !windows
+                .iter()
+                .any(|window| window.base == base && window.options.contains_key("power_latch"))
+        {
+            return Err(format!("power rail has no GPIO latch at {base:#x}"));
+        }
+        for window in &mut windows {
+            if window.kind == "gpio" && gpio != Some(window.base) {
+                window.options.remove("power_latch");
+            }
+        }
+        if let Some(hold) = &binding.serial_hold {
+            resources.serial_hold = Some((
+                block_base(&hold.controller)?,
+                fujimod_emulator_devices::power_supply::SerialHold {
+                    register: hold.register,
+                    off_value: hold.off_value,
+                    retained_registers: hold.retained_registers.clone(),
+                },
+            ));
+        }
+        resources.alarm_controller = binding
+            .alarm_controller
+            .as_deref()
+            .map(block_base)
+            .transpose()?;
+        if binding.switch.is_some() {
+            power.rail.enable_switch_wake();
+        }
+        resources.power = Some(power.rail.clone());
+        resources.power_resource = Some(binding.resource.clone());
+    }
     if windows.is_empty() {
         return Err("X100VI caller boot manifest has no device windows".into());
     }
@@ -1301,12 +1338,7 @@ pub(crate) fn open_from(
     {
         return Err("flash seeds require a single flash storage device".into());
     }
-    // A cold epoch's flash already holds the seeds and profile of the first.
-    let applied_seeds = if power.is_some_and(|power| power.epoch.is_some()) {
-        Vec::new()
-    } else {
-        seed_flash(resources.storage.as_ref(), profile, flash_seeds)?
-    };
+    let applied_seeds = seed_flash(resources.storage.as_ref(), profile, flash_seeds)?;
     let mut images = initial_images(firmware, state)?;
     if let Some(Entry::MaskRom(bytes)) = rom.map(|rom| &rom.entry) {
         images.push(MemoryImage {

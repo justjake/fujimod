@@ -246,6 +246,23 @@ impl Capability for dyn NandStore {
     }
 }
 
+/// The durable data of a flash medium, without controller or read-tracking state.
+pub trait FlashStore {
+    fn committed(&self) -> Result<crate::checkpoint::Checkpoint, String>;
+    fn validate_committed(&self, saved: &crate::checkpoint::Checkpoint) -> Result<(), String>;
+    fn retain_committed(&mut self, saved: &crate::checkpoint::Checkpoint) -> Result<(), String>;
+}
+
+impl Capability for dyn FlashStore {
+    fn of(device: &dyn Device) -> Option<&Self> {
+        device.flash_store()
+    }
+
+    fn of_mut(device: &mut dyn Device) -> Option<&mut Self> {
+        device.flash_store_mut()
+    }
+}
+
 /// An SD host's card slot.
 pub trait CardSlot {
     fn card(&self) -> &Card;
