@@ -290,7 +290,10 @@ fn a_lens_is_removed_and_another_fitted_while_the_body_runs() {
     assert!(level(&pins, 0, 11), "an empty mount reads detect high");
     assert!(!device.lens().unwrap().powered());
     advance(&mut device, &mut host, 30 * MS);
-    assert!(!device.lens().unwrap().powered(), "a removed lens takes no supply");
+    assert!(
+        !device.lens().unwrap().powered(),
+        "a removed lens takes no supply"
+    );
     assert!(device.detach_lens().is_err());
 
     let part: serde_json::Value = serde_json::from_str(
@@ -304,7 +307,13 @@ fn a_lens_is_removed_and_another_fitted_while_the_body_runs() {
     device.attach_lens(&part).unwrap();
     advance(&mut device, &mut host, 31 * MS);
     assert!(!level(&pins, 0, 11), "a fitted lens pulls detect low");
-    assert!(device.lens().unwrap().powered(), "the supplies power the fitted lens");
+    assert!(
+        device.lens().unwrap().powered(),
+        "the supplies power the fitted lens"
+    );
     assert_eq!(device.lens().unwrap().name(), "XF50mmF1.0 R WR");
-    assert_eq!(device.lens().unwrap().aperture_ring_stops().first(), Some(&10));
+    assert_eq!(
+        device.lens().unwrap().aperture_ring_stops().first(),
+        Some(&10)
+    );
 }
