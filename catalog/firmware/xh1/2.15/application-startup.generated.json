@@ -1,0 +1,288 @@
+{
+  "$schema": "https://fujimod.com/schemas/application-startup.generated.schema.json",
+  "schema": 1,
+  "id": "xh1-215-application-startup",
+  "firmware_id": "xh1-215",
+  "firmware_sha256": "98187635e5b3e8356fbd9ad91d2d9b45863f2b451d8ce04f3a418d06e99646d0",
+  "kind": "xpp",
+  "cores": 2,
+  "registers": [
+    [
+      "Pc",
+      358784
+    ],
+    [
+      "Pstate",
+      211
+    ],
+    [
+      {
+        "Arm32": {
+          "R": 0
+        }
+      },
+      13545496
+    ],
+    [
+      {
+        "Arm32": {
+          "R": 1
+        }
+      },
+      9437184
+    ]
+  ],
+  "images": [
+    {
+      "address": 9764864,
+      "size": 1024,
+      "sha256": "606e0d3c90a8bd05fa2d2e2e5c8265e15075e3dc3d29c1f0f04d965e18915e84",
+      "dat_offset": 1180276,
+      "encoding": "raw"
+    },
+    {
+      "address": 262144,
+      "size": 113408,
+      "sha256": "dd945d1e4c30a347fc89541bcb9192ae46104305c9bef888dbcf3b2c14860dd4",
+      "dat_offset": 393844,
+      "encoding": "raw"
+    },
+    {
+      "address": 1966080,
+      "size": 4406008,
+      "sha256": "7efd05db7034ca74d1495a478d5a58f3f5f819cefbe68bb54f47d87aad87279d",
+      "dat_offset": 22479476,
+      "encoding": "raw"
+    },
+    {
+      "address": 7274496,
+      "size": 590640,
+      "sha256": "1767b5a2896fb32b294c1252b99ac302cb886d71a4c8ae4951114ec45d0af294",
+      "dat_offset": 28508788,
+      "encoding": "raw"
+    },
+    {
+      "address": 9765888,
+      "size": 234176,
+      "sha256": "e83d68ad18d4dd7ee6026754a1b89c99782dc69da3d194a2d02dc15f42f9b422",
+      "dat_offset": 1245812,
+      "encoding": "raw"
+    },
+    {
+      "address": 10814464,
+      "size": 234176,
+      "sha256": "7e324b3a7354d9e89b4b5cefa93a6784ab908d44119b9b9f862f7e86375d81e4",
+      "dat_offset": 1770100,
+      "encoding": "raw"
+    },
+    {
+      "address": 11866112,
+      "size": 5879716,
+      "sha256": "46a43ce844bd94639c24ba34ebb2c7c3e59126d4d36b37f07ffa32ecffe1ae95",
+      "dat_offset": 2294388,
+      "encoding": "method4"
+    },
+    {
+      "address": 22466560,
+      "size": 7954432,
+      "sha256": "b810f24f16856b7e11ed0d387af100a89cd49a63b63d7c508be129a546feb851",
+      "dat_offset": 5046900,
+      "encoding": "method4"
+    },
+    {
+      "address": 40206336,
+      "size": 7954432,
+      "sha256": "878e7b302a80964cce0651b0ca384f9e2280b74e057566371abcb43360f3600e",
+      "dat_offset": 9437812,
+      "encoding": "raw"
+    }
+  ],
+  "loader_handoff": {
+    "address": 9437184,
+    "size": 1472,
+    "fill": 0,
+    "words": [
+      {
+        "offset": 0,
+        "value": 58615
+      },
+      {
+        "offset": 4,
+        "value": 4116
+      },
+      {
+        "offset": 8,
+        "value": 394
+      },
+      {
+        "offset": 12,
+        "value": 559
+      },
+      {
+        "offset": 24,
+        "value": 16
+      },
+      {
+        "offset": 32,
+        "value": 24
+      },
+      {
+        "offset": 40,
+        "value": 644
+      },
+      {
+        "offset": 44,
+        "value": 4064
+      },
+      {
+        "offset": 48,
+        "value": 65
+      },
+      {
+        "offset": 52,
+        "value": 537
+      },
+      {
+        "offset": 56,
+        "value": 12
+      },
+      {
+        "offset": 60,
+        "value": 1
+      },
+      {
+        "offset": 64,
+        "value": 16777216
+      },
+      {
+        "offset": 68,
+        "value": 303
+      },
+      {
+        "offset": 72,
+        "value": 285212672
+      },
+      {
+        "offset": 76,
+        "value": 173031
+      },
+      {
+        "offset": 80,
+        "value": 1398031684
+      },
+      {
+        "offset": 192,
+        "value": 16777984
+      },
+      {
+        "offset": 196,
+        "value": 180208
+      },
+      {
+        "offset": 200,
+        "value": 16778240
+      },
+      {
+        "offset": 204,
+        "value": 1222203
+      },
+      {
+        "offset": 208,
+        "value": 285213696
+      },
+      {
+        "offset": 212,
+        "value": 1229232
+      },
+      {
+        "offset": 216,
+        "value": 285213440
+      },
+      {
+        "offset": 220,
+        "value": 1229731
+      },
+      {
+        "offset": 224,
+        "value": 1398031684
+      },
+      {
+        "offset": 320,
+        "value": 18
+      },
+      {
+        "offset": 324,
+        "value": 1
+      },
+      {
+        "offset": 332,
+        "value": 4278192080
+      },
+      {
+        "offset": 336,
+        "value": 4284907606
+      },
+      {
+        "offset": 340,
+        "value": 699007004
+      },
+      {
+        "offset": 392,
+        "value": 347
+      },
+      {
+        "offset": 396,
+        "value": 624
+      },
+      {
+        "offset": 400,
+        "value": 1023
+      },
+      {
+        "offset": 404,
+        "value": 1023
+      },
+      {
+        "offset": 408,
+        "value": 862
+      },
+      {
+        "offset": 412,
+        "value": 516
+      },
+      {
+        "offset": 416,
+        "value": 81
+      },
+      {
+        "offset": 420,
+        "value": 731
+      },
+      {
+        "offset": 424,
+        "value": 427
+      },
+      {
+        "offset": 428,
+        "value": 1023
+      },
+      {
+        "offset": 452,
+        "value": 98304
+      },
+      {
+        "offset": 1468,
+        "value": 4
+      }
+    ],
+    "sha256": "ab399d185a974beeee3ce66c91e64c74b02d1b9f9800d7c0309ed0ebea0a7fad"
+  },
+  "flash": {
+    "dat_offset": 628,
+    "size": 54406972,
+    "sha256": "8ae5d1a21466b0d70531f56cd4f96cc04befb70967b58eb2ae4ef13c1242a6b2"
+  },
+  "assets": [
+    "xt20-211-statistics-window"
+  ]
+}
