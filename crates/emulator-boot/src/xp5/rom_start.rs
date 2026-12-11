@@ -198,11 +198,31 @@ impl Handoff {
                 ))
                 .map_err(|error| format!("card-handoff.toml: {error}")),
             ),
+            _ => None,
+        }
+    }
+}
+
+/// What a firmware without a card hand-off adds to its mask ROM starts: the same settings as a
+/// [`Handoff`], without the stage entry. Its SD card start runs the boot ROM.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RomSetup {
+    pub power_controller_registers: BTreeMap<String, u16>,
+    #[serde(default)]
+    pub device: Vec<DeviceWindow>,
+    #[serde(default)]
+    pub window_options: Vec<WindowOptions>,
+}
+
+impl RomSetup {
+    pub fn for_firmware(firmware: &str) -> Option<Result<Self, String>> {
+        match firmware {
             "xe5-112" => Some(
                 toml::from_str(include_str!(
-                    "../../../../catalog/firmware/xe5/1.12/xp5-boot/card-handoff.toml"
+                    "../../../../catalog/firmware/xe5/1.12/xp5-boot/rom-setup.toml"
                 ))
-                .map_err(|error| format!("card-handoff.toml: {error}")),
+                .map_err(|error| format!("rom-setup.toml: {error}")),
             ),
             _ => None,
         }
@@ -286,13 +306,18 @@ impl RomStart {
     }
 
     /// Add the stock-setup windows and the power-controller reset registers `firmware` declares
-    /// for its ROM and SD card starts.
+    /// for its ROM and SD card starts, in its card hand-off or its ROM setup.
     pub fn with_setup_windows_of(mut self, firmware: &str) -> Result<Self, String> {
         if let Some(handoff) = Handoff::for_firmware(firmware) {
             let handoff = handoff?;
             self.setup_windows = handoff.device;
             self.setup_window_options = handoff.window_options;
             self.reset_registers = Some(handoff.power_controller_registers);
+        } else if let Some(setup) = RomSetup::for_firmware(firmware) {
+            let setup = setup?;
+            self.setup_windows = setup.device;
+            self.setup_window_options = setup.window_options;
+            self.reset_registers = Some(setup.power_controller_registers);
         }
         Ok(self)
     }
@@ -434,9 +459,25 @@ mod tests {
             .collect();
         extents.sort_unstable();
         assert!(extents.windows(2).all(|pair| pair[0].1 <= pair[1].0));
-        let x_e5 = Handoff::for_firmware("xe5-112").unwrap().unwrap();
-        assert_eq!(x_e5.power_controller_registers["0"], 0x8202);
-        assert_eq!(x_e5.power_controller_registers["10"], 2);
+        assert!(Handoff::for_firmware("xe5-112").is_none());
+    }
+
+    #[test]
+    fn the_x_e5_rom_starts_take_its_wake_cause_and_its_sd_card_start_runs_the_rom() {
+        let setup = RomSetup::for_firmware("xe5-112").unwrap().unwrap();
+        assert_eq!(setup.power_controller_registers["0"], 0x8202);
+        assert_eq!(setup.power_controller_registers["10"], 2);
+        let rom = start(true, vec![])
+            .unwrap()
+            .with_setup_windows_of("xe5-112")
+            .unwrap();
+        assert_eq!(rom.reset_registers.as_ref().unwrap()["10"], 2);
+        assert!(rom.setup_windows.is_empty());
+        assert_eq!(
+            super::super::boot_rom_use("xe5-112", fujimod_catalog_configuration::RunStart::SdCard),
+            crate::BootRomUse::Required
+        );
+        assert!(RomSetup::for_firmware("xt5-431").is_none());
     }
 
     #[test]

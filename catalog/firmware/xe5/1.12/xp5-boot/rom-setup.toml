@@ -1,9 +1,6 @@
-# Firmware entry after the mask ROM loads the SD card startup stage (the same mask ROM as the
-# X-T5 and X-H2 hand-offs).
-pc = 0xff800000
-sp = 0xff83c000
-slot = 0xff9b0000
-stage_max_bytes = 0x3c000
+# What this firmware's mask ROM starts (ROM, SD card, setup) add to the shared ROM-start fragment.
+# There is no card hand-off: an SD card start of this firmware runs the boot ROM. Without it, the
+# stock startup card's loader sends its first SD command to a host the ROM has not set up.
 
 # Power controller reset registers for this firmware's ROM and SD card starts. The X-E5 1.12
 # reset stage polls register 0 until bit 15 is set (0x3a00), reads register 0x10 and folds its bits
