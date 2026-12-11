@@ -10,7 +10,7 @@ import { recoveryCameras, recoveryPlan } from './identify';
 import type { LibraryFirmware } from '../cameras/store';
 import { FirmwarePicker } from '../cameras/FirmwarePicker';
 import { createFirmwareLibrary } from '../cameras/firmware-library';
-import { firmwareMirrors } from '../cameras/firmware-mirrors';
+import { firmwareDownloads } from '../cameras/firmware-downloads';
 import type { Catalog, Firmware } from '../catalog';
 import { Steps, Step, FileList } from '../install/Steps';
 import { FormatGuide } from '../install/FormatGuide';
@@ -58,7 +58,7 @@ export default function Recovery() {
         setMirrored(
           __FUJIMOD_INITIAL_CATALOG__.firmwares
             .filter((firmware) => {
-              if (!firmwareMirrors[firmware.id]) return false;
+              if (!firmwareDownloads[firmware.id]) return false;
               const recovery = recoveryPlan(firmware.id);
               return recovery.canBuild || recovery.greenLedFiles.length > 0;
             })

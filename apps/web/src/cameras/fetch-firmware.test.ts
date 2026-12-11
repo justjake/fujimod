@@ -1,8 +1,8 @@
-import { afterEach, expect, test, vi } from 'vite-plus/test';
+import { afterEach, assert, expect, test, vi } from 'vite-plus/test';
 import type { Firmware } from '../catalog';
 import { sha256 } from '../patch/patcher';
 import { fetchFirmware } from './fetch-firmware';
-import { firmwareMirrors } from './firmware-mirrors';
+import { firmwareDownloads } from './firmware-downloads';
 import { sharingUrl } from '../sharing-server';
 const bytes = new Uint8Array([0, 4, 255, 16]);
 const firmware: Firmware = {
@@ -16,12 +16,12 @@ const firmware: Firmware = {
 };
 afterEach(() => vi.unstubAllGlobals());
 test('fetches the French mirror through the proxy and returns verified bytes', async () => {
+  const source = firmwareDownloads[firmware.id];
+  assert(source);
   const request = vi.fn(async () => new Response(bytes));
   vi.stubGlobal('fetch', request);
   const download = await fetchFirmware(firmware);
-  expect(request).toHaveBeenCalledWith(
-    sharingUrl(`/proxy?url=${encodeURIComponent(firmwareMirrors[firmware.id])}`),
-  );
+  expect(request).toHaveBeenCalledWith(sharingUrl(`/proxy?url=${encodeURIComponent(source)}`));
   expect(download.fileName).toBe('FPUPDATE.DAT');
   expect(new Uint8Array(download.bytes)).toEqual(bytes);
 });
