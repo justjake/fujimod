@@ -231,6 +231,11 @@ impl Library {
         &self.root
     }
 
+    /// The source record found for this identity, if any.
+    pub fn source_record_path(&self, id: &str) -> Option<&Path> {
+        self.records.get(id).map(|record| record.path.as_path())
+    }
+
     /// The catalog firmware record for a firmware identity.
     pub fn firmware(&self, id: &str) -> Result<&fujimod_catalog::Firmware, LibraryError> {
         self.catalog

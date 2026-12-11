@@ -33,6 +33,8 @@ futures-lite.workspace = true
 sha2.workspace = true
 serde = { workspace = true }
 serde_json = "1"
+tempfile = "3"
+ureq.workspace = true
 fujimod-workspace-hack.workspace = true
 
 [lints.rust]
