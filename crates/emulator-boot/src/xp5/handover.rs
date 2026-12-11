@@ -287,11 +287,15 @@ pub(crate) fn open(
     }
     let handover_tick = board.now();
     let instructions: u64 = board.instruction_counts().iter().sum();
+    // The source has no scheduler windows and never ran under the requested
+    // policy. The receiving board adopts its keyframe's policy on restore, and
+    // its windowed processors run only under the requested one: Dynarmic A64
+    // refuses Exact.
+    session.board.set_execution_policy(request.execution_policy)?;
     let saved = session.checkpoint(None)?.export_checkpoint()?;
     // Free the Unicorn board's memory before the receiving board maps its own.
     drop(session);
     let stage_wall = wall_start.elapsed();
-    let policy = request.execution_policy;
     let mut target_request = request;
     target_request.handover = Some(Handover::Target);
     let mut camera = crate::open(
@@ -305,7 +309,6 @@ pub(crate) fn open(
     )?;
     let point = camera.session.import_checkpoint(&saved)?;
     camera.session.restore(&point)?;
-    adopt_policy(&mut camera, policy)?;
     eprintln!(
         "FUJIMOD XP5 handover: Unicorn ran the EL3 stages to {:.3} guest s ({instructions} instructions, {} A53 at EL{:?}) in {:.3} s; {} continues ({:.3} s total)",
         handover_tick.saturating_sub(origin.0) as f64 / ticks_per_second as f64,
@@ -350,16 +353,6 @@ fn receiving(engine: RunEngine) -> &'static str {
     }
 }
 
-/// Put the receiving board back on the policy the run asked for. The source
-/// board has no scheduler windows and never ran under the requested policy, so
-/// its keyframe holds the default, and a restore adopts a keyframe's policy.
-/// Left alone, the receiving board would run its windowed processors under
-/// the source's policy, in which an ordered-slice spin hold needs a store hook
-/// that Dynarmic A64 does not offer.
-fn adopt_policy(camera: &mut crate::Camera, policy: ExecutionPolicy) -> Result<(), String> {
-    camera.session.board.set_execution_policy(policy)
-}
-
 /// Open the receiving session and restore a saved handover into it. The
 /// import refuses a save whose session definition differs from this one's.
 fn resume(
@@ -367,7 +360,6 @@ fn resume(
     request: Startup,
     saved: &[u8],
 ) -> Result<crate::Camera, String> {
-    let policy = request.execution_policy;
     let mut target_request = request;
     target_request.handover = Some(Handover::Target);
     let mut camera = crate::open(
@@ -376,7 +368,6 @@ fn resume(
     )?;
     let point = camera.session.import_snapshot(saved)?;
     camera.session.restore(&point)?;
-    adopt_policy(&mut camera, policy)?;
     let levels = a53_levels(&camera.session.board)?;
     if levels.iter().any(|&(_, level)| level > 1) {
         return Err("the saved A53 state is above EL1".into());
