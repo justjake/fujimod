@@ -978,3 +978,75 @@ fn archives_preserve_long_names_and_inactive_sentinels_without_widening_writes()
         assert!(opaque.diff(&original, &caps).is_err());
     });
 }
+
+#[test]
+fn reviewed_import_patches_only_the_chosen_slot_and_preserves_its_name() {
+    use fujimod_fuji_ptp::archive::{self, Archive};
+    block_on(async {
+        let caps = narrow_caps();
+        let mut s = Session::open(Camera::new()).await.unwrap();
+        let saved = archive::capture(&mut s, &caps).await.unwrap();
+        let persisted = saved.to_json().unwrap();
+        let saved = Archive::from_json(&persisted, &caps).unwrap();
+        let recipe =
+            Recipe::from_json(r#"{"name":"Source","settings":{"Sharpness":{"Integer":2}}}"#)
+                .unwrap();
+        let patch = saved.prepare_recipe(&caps, 6, &recipe).unwrap();
+        assert_eq!(patch.destination().name, "C6");
+        assert_eq!(patch.requested(), &recipe);
+        assert!(patch.review().is_compatible());
+        assert_eq!(patch.review().planned_changes.len(), 1);
+        patch
+            .apply(&mut s, WritePermit::approve(caps.identity.clone()))
+            .await
+            .unwrap();
+        let after = archive::capture(&mut s, &caps).await.unwrap();
+        assert_eq!(saved.diff(&after, &caps).unwrap().len(), 1);
+        let exported = after
+            .slot(&caps, 6)
+            .unwrap()
+            .portable_recipe(&caps)
+            .unwrap();
+        assert_eq!(exported.name, "C6");
+        assert_eq!(exported.settings[&Setting::Sharpness], Value::Integer(2));
+        assert_eq!(exported.settings[&Setting::Clarity], Value::Integer(0));
+        let stale = saved.prepare_recipe(&caps, 6, &recipe).unwrap();
+        let error = stale
+            .apply(&mut s, WritePermit::approve(caps.identity.clone()))
+            .await
+            .unwrap_err();
+        assert!(!error.mutation_attempted);
+        assert!(error.cause.contains("changed"));
+    });
+}
+
+#[test]
+fn unresolved_or_unqualified_slot_import_cannot_mutate() {
+    use fujimod_fuji_ptp::archive;
+    block_on(async {
+        let mut caps = narrow_caps();
+        let mut s = Session::open(Camera::new()).await.unwrap();
+        let saved = archive::capture(&mut s, &caps).await.unwrap();
+        assert!(saved.prepare_recipe(&caps, 1, &Recipe::default()).is_err());
+        let current = s.close().await.unwrap();
+        let selections = current.selections;
+        let mut session = Session::open(current).await.unwrap();
+        for value in [99, 1] {
+            if value == 1 {
+                caps.qualification.clear();
+            }
+            let requested = Recipe {
+                name: String::new(),
+                settings: BTreeMap::from([(Setting::Sharpness, Value::Integer(value))]),
+            };
+            let patch = saved.prepare_recipe(&caps, 1, &requested).unwrap();
+            assert!(!patch.review().is_compatible());
+            let error = patch
+                .apply(&mut session, WritePermit::approve(caps.identity.clone()))
+                .await
+                .unwrap_err();
+            assert!(!error.mutation_attempted);
+        }
+        assert_eq!(session.close().await.unwrap().selections, selections);
+    });
+}
