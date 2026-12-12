@@ -1190,7 +1190,12 @@ impl Execution {
             }
         }
         let intercepted = self.stopped.get();
-        if !intercepted && self.scalar(Register::Pc)? == address {
+        // The checks below decode one 4-byte ARM or A64 word. A Thumb
+        // instruction pair can share an ARM framework or exclusive encoding
+        // (`ite ls; rsbls.w` reads as STREXB), and retiring it as ARM would
+        // leave the core in ARM state inside Thumb code.
+        let arm_word = !self.a32 || self.scalar(arm::CPSR)? & 0x20 == 0;
+        if !intercepted && arm_word && self.scalar(Register::Pc)? == address {
             let mut bytes = [0; 4];
             self.cpu.read_virtual(address, Access::Fetch, &mut bytes)?;
             let word = u32::from_le_bytes(bytes);
