@@ -1,0 +1,54 @@
+name: Populate firmware cache
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency: populate-firmware-cache
+
+jobs:
+  populate:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: recursive
+          lfs: true
+      # A failed cache lookup is indistinguishable from a miss in actions/cache.
+      # Require an independent, successful inventory check before downloading.
+      - name: Check the main branch cache inventory
+        id: inventory
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEY: firmware-library-v1-${{ hashFiles('catalog/firmware/x70/1.10/firmware.json', 'catalog/firmware/x100t/1.11/firmware.json') }}
+        shell: bash
+        run: |
+          count=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/caches" \
+            -f ref=refs/heads/main -f key="$KEY" --jq '.total_count')
+          echo "key=$KEY" >> "$GITHUB_OUTPUT"
+          case "$count" in
+            0) echo "missing=true" >> "$GITHUB_OUTPUT" ;;
+            1) echo "Firmware is already cached." ;;
+            *) echo "::error::Unexpected cache inventory result"; exit 1 ;;
+          esac
+      - if: steps.inventory.outputs.missing == 'true'
+        uses: ./.github/actions/setup
+      - if: steps.inventory.outputs.missing == 'true'
+        run: mise run firmware-fetch
+      - if: steps.inventory.outputs.missing == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/ci-firmware
+          key: ${{ steps.inventory.outputs.key }}
+      - name: Confirm the exact cache entry is available
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/ci-firmware
+          key: ${{ steps.inventory.outputs.key }}
+          lookup-only: true
+          fail-on-cache-miss: true
