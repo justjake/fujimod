@@ -190,3 +190,31 @@ It does not claim the different client-requested mode 8 or XApp automatic mode 2
 has the same queue protocol; their request/status primitives remain available.
 Synthetic tests cover repeated handle 1, preserved offer events, duplicates,
 cancellation, limits, thumbnail priming, malformed-list fallback, and timing.
+
+XApp original transfers align every partial-read offset down to a 512-byte
+boundary, including a resumed prefix and the offset after a short response.
+Only bytes beyond the already stored prefix are written; progress counts those
+new bytes. Empty or overlap-only answers fail immediately rather than looping,
+and a response extending beyond the trusted original size is rejected before
+writing. Failure still resets transfer flags and does not publish a receipt.
+Legacy gallery and PC AUTO SAVE retain exact offsets. This behavior follows
+[FujiKit protocol §5.6](https://github.com/maam00/fujikit/blob/becd89398116602c0a6151a02d1cdb528f758c91/docs/FUJIFILM-PROTOCOL.md#56-downloading),
+which cites fuji-bridge's X100VI firmware 1.32 observation of slower unaligned
+reads. Scripted tests cover unaligned resume, two short reads at the same aligned
+offset, overlap suppression, no-progress/oversized rejection and legacy offsets.
+
+## Capture dates before download
+
+Some cameras report a placeholder date over Wi-Fi. [FujiKit section 5.5](https://github.com/maam00/fujikit/blob/becd89398116602c0a6151a02d1cdb528f758c91/docs/FUJIFILM-PROTOCOL.md)
+records `2` in DateCreated on an X100VI. For a bounded selection of gallery
+handles, call `gallery::inspect_original` and check `capture_time`. The SDK
+requests up to 64 KiB of a JPEG or a 92-byte RAF header followed by up to
+64 KiB of its embedded JPEG. It restores the transfer properties after each
+inspection. A short prefix, unsupported format or absent EXIF can leave the
+date unknown. Keep those files available for manual selection. No timezone
+is inferred.
+
+Use `Inspection::download` on the same camera and SD card slot. It rechecks
+the handle's storage, format and original photo key before consulting the
+destination. The saved list still uses the camera name, file name, original
+capture-date string and size. EXIF is for browsing and geotagging only.

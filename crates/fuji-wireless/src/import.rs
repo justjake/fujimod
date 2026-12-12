@@ -46,9 +46,14 @@ pub struct Progress {
     pub bytes: u32,
     pub size: u32,
 }
+/// XApp offsets are aligned down after every short answer, not only on resume.
+pub(crate) enum OriginalSource {
+    Exact(u32),
+    XApp(u32),
+}
 pub(crate) async fn save_original<T: Transport>(
     session: &mut Session<T>,
-    handle: u32,
+    source: OriginalSource,
     camera: &str,
     photo: &Photo,
     destination: &mut impl Destination,
@@ -66,12 +71,21 @@ pub(crate) async fn save_original<T: Transport>(
         if !notify(*status) {
             return Err(Error::Canceled);
         }
-        let data = download_part(session, handle, status.bytes).await?;
-        if data.is_empty() || data.len() > (status.size - status.bytes) as usize {
+        let (handle, offset) = match source {
+            OriginalSource::Exact(handle) => (handle, status.bytes),
+            OriginalSource::XApp(handle) => (handle, status.bytes / 512 * 512),
+        };
+        let overlap = (status.bytes - offset) as usize;
+        let data = download_part(session, handle, offset).await?;
+        // Reject empty/overlap-only answers immediately: an original with a
+        // trusted size is incomplete, and retrying the same offset cannot be
+        // allowed to spin. Validate the entire answer before writing its suffix.
+        if data.len() <= overlap || data.len() > (status.size - offset) as usize {
             return Err(Error::Protocol("inconsistent photo length".into()));
         }
-        destination.write(status.bytes, &data).await?;
-        status.bytes += data.len() as u32;
+        let fresh = &data[overlap..];
+        destination.write(status.bytes, fresh).await?;
+        status.bytes += fresh.len() as u32;
     }
     destination.complete(camera, photo).await?;
     status.saved += 1;
@@ -101,7 +115,16 @@ async fn transfer<S: AsyncRead + AsyncWrite + Unpin>(
         if Photo::from(&current) != photo {
             return Err(Error::Protocol("photo changed after listing".into()));
         }
-        save_original(session, handle, camera, &photo, destination, status, notify).await?;
+        save_original(
+            session,
+            OriginalSource::Exact(handle),
+            camera,
+            &photo,
+            destination,
+            status,
+            notify,
+        )
+        .await?;
         progress(session, status.saved, status.total).await?;
         if !notify(*status) && status.saved < status.total {
             return Err(Error::Canceled);

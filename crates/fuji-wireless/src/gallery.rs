@@ -1,5 +1,8 @@
 //! Legacy Camera Remote and XApp gallery negotiation and transfer preparation.
 //! Wire references: libfuji `fuji.c` / `fujiptp.h`; see GALLERY.md.
+mod inspect;
+pub use inspect::{Inspection, inspect_original};
+
 use crate::import::{Destination, Progress, save_original};
 use crate::{CAMERA_STATE, CLIENT_STATE, CORRECT_FILE_SIZE, Error, OBJECT_COUNT, Result, events};
 use fujimod_ptp::{
@@ -438,6 +441,18 @@ pub async fn download_original<T: Transport>(
     handle: u32,
     camera: &str,
     destination: &mut impl Destination,
+    notify: impl FnMut(Progress) -> bool,
+) -> Result<Progress> {
+    download_checked(s, profile, handle, None, camera, destination, notify).await
+}
+
+async fn download_checked<T: Transport>(
+    s: &mut Session<T>,
+    profile: Profile,
+    handle: u32,
+    expected: Option<&ObjectInfo>,
+    camera: &str,
+    destination: &mut impl Destination,
     mut notify: impl FnMut(Progress) -> bool,
 ) -> Result<Progress> {
     let info = prepare_download(s, profile, handle, TransferSize::Original).await?;
@@ -447,11 +462,22 @@ pub async fn download_original<T: Transport>(
         ..Default::default()
     };
     let result = async {
+        if expected.is_some_and(|old| {
+            old.storage != info.storage
+                || old.format != info.format
+                || crate::Photo::from(old) != photo
+        }) {
+            return Err(Error::Protocol("photo changed after inspection".into()));
+        }
         if !destination.saved(camera, &photo) {
             status.total = 1;
             save_original(
                 s,
-                handle,
+                if profile == Profile::XApp {
+                    crate::import::OriginalSource::XApp(handle)
+                } else {
+                    crate::import::OriginalSource::Exact(handle)
+                },
                 camera,
                 &photo,
                 destination,
@@ -863,11 +889,19 @@ pub async fn receive_selected<T: Transport>(
                     saved: status.saved,
                     ..Default::default()
                 };
-                save_original(s, 1, camera, &photo, destination, &mut progress, &mut |p| {
-                    status.bytes = p.bytes;
-                    status.size = p.size;
-                    notify(status)
-                })
+                save_original(
+                    s,
+                    crate::import::OriginalSource::Exact(1),
+                    camera,
+                    &photo,
+                    destination,
+                    &mut progress,
+                    &mut |p| {
+                        status.bytes = p.bytes;
+                        status.size = p.size;
+                        notify(status)
+                    },
+                )
                 .await?;
                 status.bytes = progress.bytes;
                 status.saved = progress.saved;
