@@ -5,6 +5,8 @@ pub mod client;
 mod connection;
 pub mod discovery;
 pub mod import;
+#[cfg(any(unix, windows))]
+pub mod native;
 mod state;
 #[cfg(any(unix, windows))]
 pub mod storage;

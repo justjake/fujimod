@@ -3668,6 +3668,7 @@ dependencies = [
 name = "fujimod-fuji-wireless"
 version = "0.1.0"
 dependencies = [
+ "async-net",
  "fujimod-photo-metadata",
  "fujimod-ptp",
  "futures-lite",
