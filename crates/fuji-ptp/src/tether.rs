@@ -2,8 +2,10 @@
 //! Session owner must call release, including after a failed sequence.
 mod autofocus;
 mod manual_focus;
+mod recording;
 pub use autofocus::{FocusArea, FocusAreaDescriptor, FocusResult};
 pub use manual_focus::FocusPosition;
+pub use recording::ExposureOutcome;
 
 use crate::controls::{self, Control, UsbMode};
 use fujimod_ptp::{self as ptp, DataType, Error, ObjectInfo, Result, Session, Transport, Value};
@@ -278,13 +280,6 @@ impl<'a, T: Transport> Tether<'a, T> {
         }
         self.held = Held::None;
         self.wait_focus().await.map(|_| ())
-    }
-    pub async fn start_movie(&mut self) -> Result<()> {
-        self.start(Held::Movie, 0x0800).await
-    }
-    /// Only for bodies qualified for host bulb control.
-    pub async fn start_bulb(&mut self) -> Result<()> {
-        self.start(Held::Bulb, 0x0400).await
     }
     pub async fn let_go(&mut self) -> Result<()> {
         let action = match self.held {

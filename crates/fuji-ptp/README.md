@@ -91,7 +91,7 @@ store. Camera Remote Wi-Fi uses independent event and video connections
 instead. The shutter sequence and stores follow the public
 [X-T5 protocol observations](https://github.com/mikefsq/ptp/blob/main/fuji/capture.go)
 and [operating notes](https://github.com/mikefsq/ptp/blob/main/fuji/OPERATION.md).
-These workflows have scripted Rust tests. Movie and bulb actions are
+These workflows have scripted Rust tests. [Movie and bulb actions](TETHER.md) are
 model-dependent. In particular the reference X-T5 did not support host bulb.
 A successful action response does not establish that a file was recorded.
 
