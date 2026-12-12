@@ -49,7 +49,8 @@ cannot be distinguished from the requested conversion by handle alone.
    The SDK checks DeviceInfo, the Fujifilm manufacturer and USB mode 6 before
    announcing the RAF. The streamed upload reads exactly the declared length.
 2. Use `as_shot()` to inspect the original profile. For each look, call
-   `start(&settings)`. Each patch starts with that same profile. A missing,
+   `preview(&settings)` for a draft JPEG or `start(&settings)` for the final JPEG.
+   Both use the original profile and the same download lifecycle. A missing,
    refused or changed requested word prevents the start command.
 3. Call `wait(timeout)` until it returns `Some(handle)`. A zero timeout polls
    once. `None` leaves the same request pending. A second start is refused.
@@ -196,7 +197,7 @@ with a zero-length packet. Fujifilm-specific parts:
 | Start conversion             | device property `0xD183` set to UINT16 `1`; `0` is a draft, which an X100VI (firmware 1.31) developed at 3888 × 2592 for every L 3:2 job | libfuji `fuji_process_raf` ("Set to 1 to get full resolution JPEGs"; it sends 0); fujicli `fujicore/src/features/render/manager.rs` sends `!draft` |
 | Result                       | a new object handle in GetObjectHandles(`0xFFFFFFFF`, 0, 0), downloaded with GetObject, then DeleteObject                                | libfuji `fuji_process_raf`                                                                                                                         |
 | Mode check                   | DeviceInfo lists `0xD183` and `0xD185`                                                                                                   | libfuji reads USB mode `0xD16E` = 6 for RAW CONV.                                                                                                  |
-| Profile layout               | UINT16 word count, UINT8 length and UTF-16 IOP code, zero padding to `0x201`, then one UINT32 per property                               | libfuji `fp/src/d185.c` `fp_parse_d185`, `fp_create_d185`                                                                                          |
+| Profile layout               | [D185 reads and writes](#d185-reads-and-writes) use a fixed table offset and a direction-dependent count                                 | libfuji `fp/src/d185.c` `fp_parse_d185`, `fp_create_d185`                                                                                          |
 | Property order and encodings | `Field` and `Settings::words` in `src/profile.rs`                                                                                        | libfuji `fp/src/d185.c` `enum D185Props`, `fp/src/fp.h`, `fp/src/data.c`                                                                           |
 
 libgphoto2 `camlibs/ptp2/ptp.h` independently names `0xD184` IOPCode and
@@ -319,3 +320,51 @@ separate Saturation encodings for monochrome and ACROS filters. Its tag facts
 follow the public [ExifTool Fujifilm tag documentation](https://exiftool.org/TagNames/FujiFilm.html);
 this independently written adapter includes no ExifTool implementation code.
 Absent values remain absent and unrecognized mapped values are reported.
+
+Use `Source::PhotoWithOptions` for a known white-balance shift encoding.
+The default photo reader leaves the pair unresolved. For example, a file with
+the documented twenty-units-per-step encoding can be read with
+`recipe_file --wb-shift-scale times20 photo PHOTO.JPG`. See the
+[MakerNote evidence and fixture tests](MAKERNOTES.md).
+
+## D185 reads and writes
+
+The first cell is at byte `0x1fd`. The SDK uses libfuji field numbers starting
+one cell later at `0x201`, so Film Simulation is field 7 at `0x21d`.
+`Profile::count()` reports the header value. Use `get` to check for a field
+because an echoed host count can exceed the number of words actually returned.
+`patch` preserves the original header and opaque words.
+
+`Profile::for_write` builds the 629-byte form for the matching IOP code,
+length and count below. Both development APIs use the initial form after a
+fresh upload and the edit form after an accepted profile write. This is an
+SDK policy based on the observed captures. Cell 29 has no established
+universal meaning. The additional cells never grant new settings to a short
+camera profile.
+
+| IOP code | Camera bytes / count | Source                           | Initial extension cells | Edit extension cells |
+| -------- | -------------------- | -------------------------------- | ----------------------- | -------------------- |
+| FF129506 | 601 / 23             | X-H1                             | 0 0 1 0 0 2 1           | same                 |
+| FF129504 | 601 / 23             | libfuji sample, body unconfirmed | seven zeros             | same                 |
+| FF159502 | 605 / 24             | X-T30 2.01                       | 0 1 0 0 2 1             | six zeros            |
+| FF159503 | 621 / 28             | X-Pro3                           | two zeros               | same                 |
+| FF189504 | 625 / 29             | X-T50                            | 1                       | 0                    |
+
+Other layouts keep the camera's length and header. The expanded form sets
+the header count to 29 and the IOP string length to 9. A post-write read
+can return the original length with the host count. A changed IOP code or
+unexpected shape stops conversion. Interactive development also requires
+every requested field to match before it starts rendering. The batch runner
+records adjusted defaults and skips jobs with adjusted explicit fields.
+
+The offsets and extension values follow the
+[conversion profile reference](https://github.com/zgrimz/fujifilm-ptp-reference/blob/d78c79b7558169bace8cace483daf6975eb148aa/docs/06-conversion-profile.md)
+and [X-T50 and X-T30 editor walks](https://github.com/zgrimz/fujifilm-ptp-reference/blob/d78c79b7558169bace8cace483daf6975eb148aa/captures/x-rawstudio-editor-walk-xt50-xt30.md)
+by zgrimz and contributors (CC BY 4.0). The table summarizes the observations
+using the SDK's field numbers and pass selection. To compare complete host
+writes with the three [libfuji capture pairs](https://github.com/petabyt/libfuji/tree/a3bd237ae3fbb76272e5e08887defabd4d6aefdc/fp/d185),
+point this test at that revision's directory.
+
+```sh
+LIBFUJI_D185="$LIBFUJI/fp/d185" cargo test -p fujimod-raw-conversion --test profile_forms -- --ignored
+```

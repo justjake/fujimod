@@ -518,7 +518,9 @@ impl Profile {
         }
         self.0
             .get(3..19)?
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|pair| {
                 (pair[1] == 0 && pair[0].is_ascii_alphanumeric()).then_some(char::from(pair[0]))
             })
