@@ -49,9 +49,15 @@ queued frames. Snapshot the phone separately when resuming an active exchange.
 | HCI opcode                             | Operation                                                        |
 | -------------------------------------- | ---------------------------------------------------------------- |
 | `0x0c03`, `0x0c01`, `0x2001`           | Reset, Set Event Mask, LE Set Event Mask                         |
+| `0x1001`, `0x1002`, `0x1003`, `0x1005` | Local version, supported commands, features and buffer size      |
+| `0x2003`, `0x201c`                     | LE local features and supported states                           |
 | `0x1009`, `0x2002`                     | Read BD_ADDR, LE Read Buffer Size v1                             |
 | `0x2006`, `0x2008`, `0x2009`, `0x200a` | Legacy LE advertising parameters, data, scan response and enable |
 | `0x0406`                               | Disconnect                                                       |
+
+The capability replies describe a virtual LE-only 4.0 peripheral with
+dedicated LE buffers. The command mask follows Core Vol 4 Part E §6.27
+and leaves reserved bits clear, including octet 14 bit 4.
 
 Both models support one public-address link with undirected connectable
 advertising and immediate delivery. RF propagation, baud timing, encryption
@@ -106,18 +112,34 @@ returns to 115,200 on launch. HCI Reset preserves controller RAM and baud.
 The [boot example](../emulator-camera/examples/bluetooth.rs) starts the loader
 with setup completed and English selected. It attaches the controller before
 the first instruction and reports guest time, frames, UART traffic and the first
-unmodeled transfer. It stops on advertising, a board failure or the instruction
-budget. A budget stop alone gives no evidence of advertising.
+unmodeled transfer. It stops on advertising, a board failure or the first
+budget reached. A budget stop alone gives no evidence of advertising.
 
 ```sh
-cargo run --release -p fujimod-emulator-camera --example bluetooth -- FWUP0036.DAT 2400000000
+cargo run --release -p fujimod-emulator-camera --example bluetooth -- \
+  FWUP0036.DAT 12000000000 --until-ms 7600 --screen pairing.png \
+  --press bluetooth_button 3300 1650 --press menu_ok_button 5450 150
 ```
 
-To schedule physical controls, append `--press CONTROL AT_MS HOLD_MS` for each
-press, for example `--press bluetooth_button 4000 1500`. Times are guest
-milliseconds from startup. On Apple silicon, a signed executable with the
-Hypervisor entitlement accepts `--hypervisor`. A build with
-`--features fujimod-emulator-boot/dynarmic-a64` accepts `--dynarmic`.
+Each `--press CONTROL AT_MS HOLD_MS` schedules a physical control in guest
+milliseconds from startup. The sequence holds the Bluetooth button to open
+the menu and selects PAIRING. `--screen` writes the last frame to a new file.
+On Apple silicon, a signed executable with the Hypervisor entitlement accepts
+`--hypervisor`. A build with `--features fujimod-emulator-boot/dynarmic-a64`
+accepts `--dynarmic`. Interactive runs can exceed the budget by one block.
+Cold boot timing varies. A run that never displays the menu can miss the
+scheduled presses.
+
+Use `--expect startup` to require the first Reset, 285 RAM writes totaling
+54,539 bytes, a launch, a return to 1,500,000 baud and a drained receive
+queue. Use `--expect advertising` to require a controller advertisement.
+Both options fail on a missed milestone or an unmodeled transfer.
+
+With the combined interrupt on 297, the seven-byte Reset reply remained
+unread. With line 298, X-E5 1.12 reached SEARCHING through the menu, sent
+the controller download, switched baud again and issued Read Local
+Supported Commands (`0x1002`). This confirms the camera firmware drives the
+download. It does not establish pairing or location exchange with firmware.
 
 Run `cargo test -p fujimod-emulator-parts-bluetooth` for controller tests and
 `cargo test -p fujimod-emulator-ip-arm -p fujimod-emulator-xp5-board --lib bluetooth` for UART and resolved board tests.
