@@ -119,7 +119,9 @@ impl Session {
         }
         Ok(())
     }
-    pub(super) fn release_boot_inputs(
+    /// Release held startup contacts and connect the running application's
+    /// calibrated controls. Pass an empty slice after a boot with no holds.
+    pub fn release_boot_inputs(
         &mut self,
         inputs: &[BootInput],
     ) -> Result<super::results::SessionState, String> {
