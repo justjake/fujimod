@@ -95,7 +95,12 @@ private final class Worker: @unchecked Sendable {
       false
     #endif
   }
+  func reportPhotoAccess() {
+    let access = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+    send(.init(event: "photoAccess", granted: access == .authorized || access == .limited))
+  }
   func start() {
+    reportPhotoAccess()
     #if os(iOS)
       UIDevice.current.isBatteryMonitoringEnabled = true
     #endif

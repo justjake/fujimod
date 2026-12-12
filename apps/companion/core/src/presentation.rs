@@ -41,6 +41,9 @@ pub struct Section {
 pub struct PhotoView {
     id: String,
     info: bool,
+    previous: Control,
+    next: Control,
+    position: String,
     editing: bool,
     loading: bool,
     issue: Option<String>,
@@ -195,12 +198,28 @@ impl Model {
             Some(PhotoView {
                 id: d.id.clone(),
                 info: d.info,
+                previous: button(
+                    PreviousPhoto,
+                    "Previous photo",
+                    "previous",
+                    self.adjacent(d, PreviousPhoto).is_some(),
+                ),
+                next: button(
+                    NextPhoto,
+                    "Next photo",
+                    "next",
+                    self.adjacent(d, NextPhoto).is_some(),
+                ),
+                position: format!(
+                    "{} of {}",
+                    self.history.iter().position(|r| r.item.id == d.id)? + 1,
+                    self.history.len()
+                ),
                 editing: d.editing,
                 loading: d.loading,
                 issue: d.issue.clone(),
-                full_size: (r.asset_id.is_some()
-                    && !r.item.photo.filename.to_lowercase().ends_with(".mov"))
-                .then(|| button(FullSize, "View full size", "expand", !d.loading)),
+                full_size: (r.full_size_asset().is_some() && !d.available)
+                    .then(|| button(FullSize, "View full size", "expand", !d.loading)),
                 edit: d.editable.then(|| {
                     button(
                         EditLocation,

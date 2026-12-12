@@ -19,6 +19,7 @@ struct Companion: App {
     Root(session: session).preferredColorScheme(.dark)
       .onAppear { session.start() }
       .onChange(of: scene) { _, phase in
+        if phase == .active { session.reportPhotoAccess() }
         session.record(
           phase == .active ? "Foreground" : phase == .background ? "Background" : "Inactive")
       }

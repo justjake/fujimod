@@ -60,6 +60,9 @@ struct SettingsSection: Decodable, Identifiable {
 struct Detail: Decodable, Identifiable {
   let id: String
   let info: Bool
+  let next: Control
+  let previous: Control
+  let position: String
   let editing: Bool
   let loading: Bool
   let issue: String?
@@ -116,6 +119,7 @@ struct Input: Encodable {
   var time: Date?
   var latitude: Double?
   var longitude: Double?
+  var available: Bool?
   var editable: Bool?
   var located: Bool?
   var error: String?

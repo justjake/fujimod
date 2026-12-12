@@ -31,6 +31,8 @@ import SwiftUI
       if command.effect == .fetch {
         let permission = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
         guard generation == token else { return }
+        send?(
+          .init(event: "photoAccess", granted: permission == .authorized || permission == .limited))
         guard permission == .authorized || permission == .limited else {
           report(photo, "Allow access to this photo in Settings.")
           return
@@ -75,7 +77,8 @@ import SwiftUI
   private func report(_ photo: String, _ error: String?) {
     send?(
       .init(
-        event: "asset", id: photo, editable: asset?.canPerform(.properties) == true,
+        event: "asset", id: photo, available: image != nil,
+        editable: asset?.canPerform(.properties) == true,
         located: asset?.location != nil, error: error))
   }
 }
