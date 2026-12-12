@@ -16,7 +16,7 @@ pub enum State {
     Rendering,
     Available(u32),
     Downloaded(u32),
-    /// Start or deletion may have been interrupted. Reconnect before resuming.
+    /// Result ownership or a transaction is uncertain. Reconnect before resuming.
     Uncertain,
 }
 
@@ -92,6 +92,9 @@ impl<'a, T: Transport> Development<'a, T> {
             .map_err(|e| e.to_string())?;
         let readback = run::get_profile(self.session).await?;
         readback.validate_layout()?;
+        if readback.count() != self.original.count() {
+            return Err("conversion profile layout changed".into());
+        }
         for (field, value) in words {
             if readback.get(field) != Some(value) {
                 return Err(format!("camera did not accept {field:?}"));
@@ -130,10 +133,13 @@ impl<'a, T: Transport> Development<'a, T> {
         }
         let started = Instant::now();
         loop {
+            // Do not accept a later, different handle after ambiguous ownership.
+            self.state = State::Uncertain;
             if let Some(handle) = run::result_handle(self.session, &self.before).await? {
                 self.state = State::Available(handle);
                 return Ok(Some(handle));
             }
+            self.state = State::Rendering;
             let remaining = timeout.saturating_sub(started.elapsed());
             if remaining.is_zero() {
                 return Ok(None);
@@ -142,7 +148,9 @@ impl<'a, T: Transport> Development<'a, T> {
         }
     }
 
+    /// Stay uncertain until the dependent transfer or deletion succeeds.
     async fn verify(&mut self, handle: u32) -> Result<(), String> {
+        self.state = State::Uncertain;
         if run::result_handle(self.session, &self.before).await? != Some(handle) {
             return Err("conversion output changed".into());
         }
@@ -179,7 +187,6 @@ impl<'a, T: Transport> Development<'a, T> {
             return Err("no downloaded conversion".into());
         };
         self.verify(handle).await?;
-        self.state = State::Uncertain;
         match self.session.delete_object(handle).await {
             Ok(()) => {
                 self.state = State::Ready;

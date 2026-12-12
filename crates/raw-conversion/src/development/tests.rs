@@ -142,6 +142,7 @@ fn rejected_sink_leaves_camera_output_intact() {
             ..Default::default()
         };
         assert!(dev.download_to(&mut out).await.is_err());
+        assert_eq!(dev.state(), State::Uncertain);
         assert!(dev.acknowledge_saved().await.is_err());
         assert!(s.into_inner().into_inner().objects.contains_key(&16));
     });
