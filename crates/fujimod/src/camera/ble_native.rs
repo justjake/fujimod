@@ -178,7 +178,7 @@ where
     async fn scan_until(
         &mut self,
         wait: Duration,
-        select: &mut (dyn FnMut(&Candidate<Self::Peer>) -> bool + Send),
+        select: &mut (dyn for<'a> FnMut(&'a Candidate<Self::Peer>) -> bool + Send),
     ) -> Result<Option<Candidate<Self::Peer>>, Error> {
         check_duration(wait)?;
         let permit = self.reserve()?;
