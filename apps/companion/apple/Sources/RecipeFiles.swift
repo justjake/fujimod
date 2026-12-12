@@ -1,6 +1,6 @@
 import Foundation
 
-enum RecipeEvent: Encodable, Sendable {
+enum RecipeEvent: Codable, Sendable {
   case loaded(content: String?, error: String?)
   case imported(filename: String, content: String)
   case failure(message: String)

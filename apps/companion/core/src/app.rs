@@ -995,6 +995,65 @@ mod tests {
     }
 
     #[test]
+    fn shared_receiver_contract() {
+        let steps: Vec<Value> =
+            serde_json::from_str(include_str!("../../contracts/receiver.json")).unwrap();
+        assert!(!steps.is_empty());
+        let app = Application::default();
+        let mut previous = Value::Null;
+        for (index, step) in steps.into_iter().enumerate() {
+            let event = if let Some(tap) = step["tap"].as_array() {
+                let row = |i: usize| tap[i].as_u64().unwrap() as usize;
+                let control = &previous["settings"][row(0)]["controls"][row(1)];
+                assert_eq!(control["enabled"], true);
+                json!({"invoke":{"action":control["action"]}})
+            } else {
+                step["input"].clone()
+            };
+            let frame = send(&app, event);
+            assert_eq!(
+                serde_json::to_value(&frame.effects).unwrap(),
+                step["effects"],
+                "step {index}"
+            );
+            let v = view(frame);
+            let ids = |rows: &Value, key: &str| {
+                rows.as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|r| r[key].clone())
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(
+                ids(&v["destinations"], "id"),
+                ["camera", "photos", "settings", "recipes"]
+            );
+            assert_eq!(v["primary"]["action"], step["primary"]);
+            assert_eq!(
+                v["primary"]["enabled"],
+                step["enabled"].as_bool().unwrap_or(true)
+            );
+            assert_eq!(v["issue"], step["issue"]);
+            if let Some(tab) = step.get("tab") {
+                assert_eq!(&v["tab"], tab);
+            }
+            if let Some(rows) = step.get("menu") {
+                let actual = v["settings"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|s| ids(&s["controls"], "action"))
+                    .collect::<Vec<_>>();
+                assert_eq!(&json!(actual), rows);
+            }
+            if let Some(receipt) = step.get("receipt") {
+                assert_eq!(&v["receipts"][0]["item"]["id"], receipt);
+            }
+            previous = v;
+        }
+    }
+
+    #[test]
     fn stopping_during_authorization_invalidates_late_results() {
         let app = Application::default();
         assert!(matches!(
