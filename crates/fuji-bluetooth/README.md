@@ -268,3 +268,42 @@ and `CameraBLEUUIDs.swift` at the same revision. These are public implementation
 references, not independent hardware validation of this crate or universal
 support across models. Synthetic tests cover fractional zones/DST, location
 read-before-write, address parsing, read limits and raw value preservation.
+
+### Owned shutter pulses and movie-mode toggles
+
+`remote::RemoteButtons` owns a connected `Camera` and its remote button state.
+Create it with a nonzero caller-selected maximum timed hold. Use
+`pulse(PulseTiming { focus_hold, shutter_hold })` for optional focus, full press
+and release, or call `focus()`, `press()` and `release()` explicitly. Timing is
+validated before any I/O; a focus delay is not an autofocus-completion signal.
+Manual holds remain the caller's responsibility; the configured limit bounds
+timed pulse delays. Do not share the underlying link with another controller.
+
+`toggle_movie_in_camera_movie_mode(hold)` performs one ordinary shutter pulse
+without a focus step. The user must first select movie mode on the body. This
+returns neither a recording-state estimate nor a claim of start versus stop.
+It follows [slr-remote's VIDEO dispatch](https://github.com/iinde/slr-remote/blob/78d0130ee5dc7967cfe729cc266dc16d22826e2c/firmware/lib/core/src/modes.cpp#L705-L714)
+and [movie-mode instructions](https://github.com/iinde/slr-remote/blob/78d0130ee5dc7967cfe729cc266dc16d22826e2c/README.md#L66-L68).
+All button writes use the existing furble-derived command preamble and
+focus/press/release values; no new movie or power opcode is inferred. FFSync's
+shutter naming differs, so its half-press name is not substituted for the
+existing furble focus value.
+
+Keep the controller alive outside each operation future. State changes to
+`ReleaseRequired` **before** an awaited command or hold. If an operation future
+is dropped, the controller retains that state and refuses another focus/press/
+pulse until `release()` succeeds. Rust future cancellation cannot perform an
+asynchronous release in a destructor. Explicitly call `release()` during task
+cancellation/shutdown; dropping the entire controller is not release cleanup.
+`into_camera()` refuses while buttons are held or release is uncertain, returning
+the controller so recovery remains possible.
+
+Command/delay errors attempt one release and retain both the original and cleanup
+errors. A failed release is not automatically retried; the caller chooses a
+recovery attempt or reconnect. `RemoteError::action_may_have_run` remains true
+for uncertain actions even when release cleanup succeeds. Never automatically
+retry a failed capture or movie toggle: it may already have happened. State is
+host-side ownership, not a read of the camera's physical buttons or recording
+status. `Debug` output hides raw adapter error strings. Tests cover owned holds,
+exact pulse ordering, validation without I/O, cleanup failure, movie pulses and
+cancellation during the preamble, press, delay and release.
