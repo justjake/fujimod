@@ -100,7 +100,7 @@ fn reply(station: &mut Station, seq: u8) -> TcpPacket<Vec<u8>> {
 #[test]
 fn discover_and_register_through_the_station_fifo() {
     let mut s = Station::associated(MAC, ap()).unwrap();
-    let discover=b"DISCOVER * HTTP/1.1\r\nMX:3\r\nHOST:192.168.4.255:$\r\nDSCADDR:192.168.4.100\r\nSERVICE:PCAUTOSAVE/1.0\r\n";
+    let discover = b"DISCOVER * HTTP/1.1\r\nMX:3\r\nHOST:192.168.4.255:$\r\nDSCADDR:192.168.4.100\r\nSERVICE:PCAUTOSAVE/1.0\r\n";
     let udp = udp_frame(
         &[255; 6],
         &MAC,
@@ -115,10 +115,11 @@ fn discover_and_register_through_the_station_fifo() {
     s.read(&mut buf).unwrap();
     let (credit, len) = wire::decode_sdpcm(&buf).unwrap().unwrap();
     assert_eq!((len, credit.header.transmit_window), (12, 9));
-    assert!(s.next_poll_ms().is_some());
-    s.poll(99).unwrap();
+    let first = s.next_poll_ms().unwrap();
+    s.poll(first).unwrap();
+    s.poll(first + 99).unwrap();
     assert!(!s.pending());
-    s.poll(100).unwrap();
+    s.poll(first + 100).unwrap();
     let notify = reply(&mut s, 1);
     assert!(notify.syn() && !notify.ack());
     assert_eq!(notify.dst_port(), 51540);
@@ -127,7 +128,7 @@ fn discover_and_register_through_the_station_fifo() {
     let syn_ack = reply(&mut s, 2);
     assert!(syn_ack.syn() && syn_ack.ack());
     let ack = (syn_ack.seq_number().0 as u32).wrapping_add(1);
-    let register=b"REGISTER * HTTP/1.1\r\nHOST:192.168.4.10:51542\r\nDSCNAME:FUJIFILM-X100T\r\nDSCMODEL:X100T\r\n";
+    let register = b"REGISTER * HTTP/1.1\r\nHOST:192.168.4.10:51542\r\nDSCNAME:FUJIFILM-X100T\r\nDSCMODEL:X100T\r\n";
     s.write(&data(2, &tcp(1001, ack, register)), 300).unwrap();
     assert!(reply(&mut s, 3).ack());
     assert_eq!(
