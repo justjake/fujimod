@@ -356,4 +356,23 @@ mod tests {
         assert_eq!(copy.save(), part.save());
         assert!(Peer::new(0).unwrap().restore(&part.save()).is_err());
     }
+
+    #[test]
+    fn exact_checkpoint_keeps_a_word_in_flight() {
+        let mut part = Peer::new(IDLE).unwrap();
+        word(&mut part, 0).unwrap();
+        part.transfer(
+            Frame {
+                bits: 8,
+                mode: 3,
+                word: 0x08,
+            },
+            0,
+        );
+        let saved = part.checkpoint().unwrap();
+        let mut copy = Peer::new(IDLE).unwrap();
+        copy.restore_checkpoint(&saved).unwrap();
+        assert_eq!(copy.save(), part.save());
+        assert!(Peer::new(0).unwrap().validate_checkpoint(&saved).is_err());
+    }
 }
