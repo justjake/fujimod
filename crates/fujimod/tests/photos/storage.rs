@@ -21,16 +21,25 @@ struct Peer {
     bad_count: bool,
     pending: bool,
     offsets: Vec<u32>,
+    two_handles: bool,
+    thumb_size: u32,
 }
 impl Transport for Peer {
     async fn send(&mut self, c: Container<&[u8]>) -> Result<()> {
         assert_eq!(c.kind, ContainerKind::Command);
         let mut params = vec![];
         let payload = match c.code {
-            GET_OBJECT_HANDLES => [1u32.to_le_bytes(), 7u32.to_le_bytes()].concat(),
+            GET_OBJECT_HANDLES => {
+                if self.two_handles {
+                    [2u32.to_le_bytes(), 7u32.to_le_bytes(), 8u32.to_le_bytes()].concat()
+                } else {
+                    [1u32.to_le_bytes(), 7u32.to_le_bytes()].concat()
+                }
+            }
             GET_OBJECT_INFO => {
                 self.infos += 1;
                 let mut i = object();
+                i.thumb_size = self.thumb_size;
                 if self.changed && self.infos >= 3 {
                     i.keywords = "changed".into();
                 }
@@ -70,7 +79,12 @@ impl Transport for Peer {
 }
 impl StreamingTransport for Peer {
     async fn receive_into<S: ChunkSink>(&mut self, s: &mut S) -> Result<()> {
-        if self.pending {
+        if self.pending
+            && self
+                .replies
+                .front()
+                .is_some_and(|c| c.kind == ContainerKind::Data && c.code == GET_PARTIAL_OBJECT)
+        {
             std::future::pending::<()>().await;
         }
         let c = self.replies.pop_front().unwrap();
@@ -281,5 +295,111 @@ fn receipts_recheck_identity_and_invalid_resume_is_rejected() {
         assert!(!d.published);
         drop(l);
         assert!(s.into_inner().offsets.is_empty());
+    });
+}
+
+#[test]
+fn stale_library_entries_reject_before_camera_or_destination_access() {
+    block_on(async {
+        let mut s = Session::attached(Peer::default(), 1);
+        let mut first = Library::storage(&mut s, "camera", 1, 0, catalog())
+            .await
+            .unwrap();
+        let entries = first.page(0, 1, || false).await.unwrap();
+        drop(first);
+        let mut second = Library::storage(&mut s, "camera", 1, 0, catalog())
+            .await
+            .unwrap();
+        let mut d = Disk::default();
+        assert!(
+            second
+                .download(&entries, &mut d, limits(), |_| true)
+                .await
+                .is_err()
+        );
+        assert!(second.thumbnail(&entries[0], || false).await.is_err());
+        assert!(!d.published);
+        drop(second);
+        let peer = s.into_inner();
+        assert_eq!(peer.infos, 1);
+        assert!(peer.offsets.is_empty());
+    });
+}
+#[test]
+fn metadata_cache_page_limits_and_thumbnail_refusals() {
+    block_on(async {
+        for thumb_size in [0, 101] {
+            let mut s = Session::attached(
+                Peer {
+                    thumb_size,
+                    ..Default::default()
+                },
+                1,
+            );
+            let mut l = Library::storage(&mut s, "camera", 1, 0, catalog())
+                .await
+                .unwrap();
+            let entries = l.page(0, 1, || false).await.unwrap();
+            assert_eq!(entries[0].filename(), "TEST.JPG");
+            assert_eq!(entries[0].size_hint(), Some(6));
+            assert_eq!(entries[0].capture_date(), Some("20260101T120000"));
+            assert_eq!(l.page(0, 1, || false).await.unwrap()[0].handle(), 7);
+            assert!(l.page(0, 11, || false).await.is_err());
+            assert!(l.thumbnail(&entries[0], || false).await.is_err());
+            drop(l);
+            assert_eq!(s.into_inner().infos, 1);
+        }
+    });
+}
+#[test]
+fn handle_count_cap_and_receipt_collisions_reject_without_transfer() {
+    block_on(async {
+        let mut s = Session::attached(
+            Peer {
+                two_handles: true,
+                ..Default::default()
+            },
+            1,
+        );
+        let mut cap = catalog();
+        cap.max_objects = 1;
+        assert!(Library::storage(&mut s, "camera", 1, 0, cap).await.is_err());
+        assert_eq!(s.into_inner().infos, 0);
+        let mut s = Session::attached(
+            Peer {
+                two_handles: true,
+                ..Default::default()
+            },
+            1,
+        );
+        let mut l = Library::storage(&mut s, "camera", 1, 0, catalog())
+            .await
+            .unwrap();
+        let entries = l.page(0, 2, || false).await.unwrap();
+        // Distinct handles with the same durable Photo identity cannot share receipts.
+        let mut d = Disk::default();
+        assert!(
+            l.download(&entries, &mut d, limits(), |_| true)
+                .await
+                .is_err()
+        );
+        let mut max = limits();
+        max.max_items = 1;
+        assert!(l.download(&entries, &mut d, max, |_| true).await.is_err());
+        assert!(
+            l.download(
+                &[entries[0].clone(), entries[0].clone()],
+                &mut d,
+                limits(),
+                |_| true
+            )
+            .await
+            .is_err()
+        );
+        assert!(!d.published);
+        drop(l);
+        let peer = s.into_inner();
+        assert_eq!(peer.infos, 2);
+        assert!(peer.offsets.is_empty());
     });
 }
