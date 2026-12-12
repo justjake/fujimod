@@ -139,6 +139,11 @@ pub enum Operation {
     Branch {
         target: u32,
     },
+    Retire {
+        base: Register,
+        count: u32,
+        offset: i32,
+    },
     Debit {
         base: Register,
         count: u32,

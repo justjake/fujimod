@@ -538,3 +538,24 @@ fn reset_links_keep_live_temporaries_local_and_reread_the_displacement() {
     }
     run("links", compile(programs), &[]);
 }
+
+#[test]
+fn retirement_adds_the_block_length_once_with_carry() {
+    for guest in [Guest::Arm, Guest::Aarch64] {
+        let programs = [1, 4, 0x1234].map(|count| {
+            vec![
+                Operation::Retire {
+                    base: r(14),
+                    count,
+                    offset: -16,
+                },
+                Operation::Exit { value: 0x1234 },
+            ]
+        });
+        run(
+            "retire",
+            compile_for(guest, programs.into(), &Environment::default()),
+            &[],
+        );
+    }
+}

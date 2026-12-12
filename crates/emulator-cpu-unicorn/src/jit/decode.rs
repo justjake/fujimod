@@ -10,6 +10,7 @@ enum Opcode {
     CompareDouble,
     Branch,
     Debit,
+    Retire,
     BranchIf,
     BranchIfDouble,
     Deposit,
@@ -57,6 +58,7 @@ impl Opcode {
             "setcond2_i32" => Self::CompareDouble,
             "br" => Self::Branch,
             "embedder_debit" => Self::Debit,
+            "embedder_retire" => Self::Retire,
             "brcond_i32" => Self::BranchIf,
             "brcond2_i32" => Self::BranchIfDouble,
             "deposit_i32" => Self::Deposit,
@@ -228,6 +230,11 @@ impl Cursor<'_> {
             Opcode::Branch => Operation::Branch {
                 target: self.word()?,
             },
+            Opcode::Retire => Operation::Retire {
+                base: self.register()?,
+                count: self.word()?,
+                offset: self.word()? as i32,
+            },
             Opcode::Debit => Operation::Debit {
                 base: self.register()?,
                 count: self.word()?,
@@ -349,6 +356,23 @@ mod tests {
             }
         );
         assert!(a64.decode(&[0, 8, 1, 2, 0x21, 0, 0, 0], 0).is_err());
+    }
+    #[test]
+    fn retirement_count_and_signed_offset_are_independent_words() {
+        let bytes = [0, 11, 14, 4, 3, 2, 1, 0xf0, 0xff, 0xff, 0xff];
+        for guest in [Guest::Arm, Guest::Aarch64] {
+            let compiler = Compiler::new(guest, &["embedder_retire"]).unwrap();
+            let ops = compiler.decode(&bytes, 0x5000).unwrap();
+            assert_eq!(
+                ops[0].operation,
+                Operation::Retire {
+                    base: r(14),
+                    count: 0x01020304,
+                    offset: -16,
+                }
+            );
+            assert!(compiler.decode(&bytes[..10], 0x5000).is_err());
+        }
     }
     #[test]
     fn budget_bytecode_limits_private_blocks_to_aarch64() {

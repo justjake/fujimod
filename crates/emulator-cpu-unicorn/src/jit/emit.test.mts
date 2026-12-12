@@ -78,6 +78,14 @@ if (name === 'budget') {
       }
     }
   }
+} else if (name === 'retire') {
+  for (const [index, count] of [1n, 4n, 0x1234n].entries()) {
+    for (const before of [0n, 0xffffffffn, 0x123456789abcdef0n, 0xffffffffffffffffn]) {
+      view.setBigUint64(env - 16, before, true);
+      invoke(index);
+      assert.equal(view.getBigUint64(env - 16, true), BigInt.asUintN(64, before + count));
+    }
+  }
 } else if (name === 'scalar') {
   const binary = [
     (a: number, b: number) => a + b,

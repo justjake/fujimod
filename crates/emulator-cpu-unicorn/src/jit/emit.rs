@@ -353,6 +353,18 @@ impl Body {
                 }
                 return Ok(true);
             }
+            Operation::Retire {
+                base,
+                count,
+                offset,
+            } => {
+                self.address(*base, *offset);
+                self.address(*base, *offset);
+                self.mem(0x29, 0, 0);
+                self.wide(u64::from(*count));
+                self.emit(&[0x7c]); // i64.add
+                self.mem(0x37, 0, 0);
+            }
             Operation::Debit {
                 base,
                 count,
