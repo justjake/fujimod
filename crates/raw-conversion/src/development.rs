@@ -1,0 +1,251 @@
+//! In-camera RAF development without a filesystem or a batch manifest.
+//! One exclusive RAW conversion session owns the camera's working image.
+use crate::{
+    profile::{Profile, Settings},
+    run::{self, Camera, RAW_CONVERSION_PROFILE, SEND_OBJECT, START_RAW_CONVERSION},
+};
+use fujimod_fuji_ptp::controls::{UsbMode, usb_mode};
+use fujimod_ptp::{self as ptp, ChunkSink, Session, StreamingTransport, Transport};
+use futures_lite::io::AsyncRead;
+use std::collections::BTreeSet;
+use std::time::{Duration, Instant};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum State {
+    Ready,
+    Rendering,
+    Available(u32),
+    Downloaded(u32),
+    /// Start or deletion may have been interrupted. Reconnect before resuming.
+    Uncertain,
+}
+
+/// One uploaded RAF. Each look starts from the original D185 profile.
+/// Dropping this value does no I/O. Resolve outstanding conversions before
+/// reusing the camera or a late result could be mistaken for the next one.
+pub struct Development<'a, T> {
+    session: &'a mut Session<T>,
+    camera: Camera,
+    original: Profile,
+    before: BTreeSet<u32>,
+    state: State,
+}
+
+async fn check<T: Transport>(session: &mut Session<T>) -> Result<Camera, String> {
+    let camera = run::identify(session).await?;
+    if !camera.manufacturer.eq_ignore_ascii_case("FUJIFILM") {
+        return Err("expected a Fujifilm camera".into());
+    }
+    if usb_mode(session).await.map_err(|e| e.to_string())? != UsbMode::RawConversion {
+        return Err("expected USB RAW conversion mode".into());
+    }
+    Ok(camera)
+}
+
+impl<'a, T: Transport> Development<'a, T> {
+    /// Upload from memory, including over an OS-managed PTP session.
+    pub async fn upload(session: &'a mut Session<T>, raf: &[u8]) -> Result<Self, String> {
+        let camera = check(session).await?;
+        run::upload(session, raf).await?;
+        Self::loaded(session, camera).await
+    }
+
+    async fn loaded(session: &'a mut Session<T>, camera: Camera) -> Result<Self, String> {
+        let original = run::get_profile(session).await?;
+        original.validate_layout()?;
+        Ok(Self {
+            session,
+            camera,
+            original,
+            before: BTreeSet::new(),
+            state: State::Ready,
+        })
+    }
+    pub fn camera(&self) -> &Camera {
+        &self.camera
+    }
+    pub fn as_shot(&self) -> &Profile {
+        &self.original
+    }
+    pub fn state(&self) -> State {
+        self.state
+    }
+
+    /// Require every requested setting, including JPEG output. Refuse a
+    /// missing or camera-adjusted word before issuing the start command.
+    pub async fn start(&mut self, settings: &Settings) -> Result<(), String> {
+        if self.state != State::Ready {
+            return Err("previous conversion has not been resolved".into());
+        }
+        let words = settings.words()?;
+        let (sent, missing) = self.original.patch(&words);
+        if !missing.is_empty() {
+            return Err(format!("profile does not support {missing:?}"));
+        }
+        self.session
+            .call(
+                ptp::SET_DEVICE_PROP_VALUE,
+                &[RAW_CONVERSION_PROFILE],
+                Some(&sent.0),
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+        let readback = run::get_profile(self.session).await?;
+        readback.validate_layout()?;
+        for (field, value) in words {
+            if readback.get(field) != Some(value) {
+                return Err(format!("camera did not accept {field:?}"));
+            }
+        }
+        self.before = run::handles(self.session).await?;
+        self.state = State::Uncertain;
+        match self
+            .session
+            .call(
+                ptp::SET_DEVICE_PROP_VALUE,
+                &[START_RAW_CONVERSION],
+                Some(&1u16.to_le_bytes()),
+            )
+            .await
+        {
+            Ok(_) => {
+                self.state = State::Rendering;
+                Ok(())
+            }
+            Err(e) => {
+                if matches!(e, ptp::Error::Response { .. }) {
+                    self.state = State::Ready;
+                }
+                Err(e.to_string())
+            }
+        }
+    }
+
+    /// Wait for a unique new handle. Zero duration polls once. A timeout
+    /// returns None and leaves this conversion active for a later wait.
+    /// Transport deadlines for each PTP transaction belong to the caller.
+    pub async fn wait(&mut self, timeout: Duration) -> Result<Option<u32>, String> {
+        if self.state != State::Rendering {
+            return Err("no pending conversion".into());
+        }
+        let started = Instant::now();
+        loop {
+            if let Some(handle) = run::result_handle(self.session, &self.before).await? {
+                self.state = State::Available(handle);
+                return Ok(Some(handle));
+            }
+            let remaining = timeout.saturating_sub(started.elapsed());
+            if remaining.is_zero() {
+                return Ok(None);
+            }
+            futures_timer::Delay::new(remaining.min(Duration::from_millis(500))).await;
+        }
+    }
+
+    async fn verify(&mut self, handle: u32) -> Result<(), String> {
+        if run::result_handle(self.session, &self.before).await? != Some(handle) {
+            return Err("conversion output changed".into());
+        }
+        Ok(())
+    }
+    async fn available(&mut self) -> Result<u32, String> {
+        let State::Available(handle) = self.state else {
+            return Err("no available conversion".into());
+        };
+        self.verify(handle).await?;
+        Ok(handle)
+    }
+
+    /// Receive a complete in-memory object. The caller must save the bytes
+    /// before calling acknowledge_saved. The transport bounds allocation.
+    pub async fn download(&mut self) -> Result<Vec<u8>, String> {
+        let handle = self.available().await?;
+        let image = self
+            .session
+            .object(handle)
+            .await
+            .map_err(|e| e.to_string())?;
+        if !image.starts_with(&[0xff, 0xd8]) {
+            return Err("conversion output lacks JPEG SOI".into());
+        }
+        self.state = State::Downloaded(handle);
+        Ok(image)
+    }
+
+    /// Call only after the complete JPEG is durable. Check the handle set
+    /// again, then release the camera's temporary result for the next look.
+    pub async fn acknowledge_saved(&mut self) -> Result<(), String> {
+        let State::Downloaded(handle) = self.state else {
+            return Err("no downloaded conversion".into());
+        };
+        self.verify(handle).await?;
+        self.state = State::Uncertain;
+        match self.session.delete_object(handle).await {
+            Ok(()) => {
+                self.state = State::Ready;
+                Ok(())
+            }
+            Err(e) => {
+                if matches!(e, ptp::Error::Response { .. }) {
+                    self.state = State::Downloaded(handle);
+                }
+                Err(e.to_string())
+            }
+        }
+    }
+}
+
+impl<'a, T: StreamingTransport> Development<'a, T> {
+    /// Send exactly length bytes through a single vendor data phase.
+    pub async fn upload_from<R: AsyncRead + Unpin>(
+        session: &'a mut Session<T>,
+        length: u32,
+        source: &mut R,
+    ) -> Result<Self, String> {
+        let camera = check(session).await?;
+        run::announce_raf(session, length).await?;
+        session
+            .upload_from(SEND_OBJECT, &[], length, source)
+            .await
+            .map_err(|e| e.to_string())?;
+        Self::loaded(session, camera).await
+    }
+
+    /// Stream to temporary storage. Validate the size in ChunkSink::begin.
+    /// Commit the sink only after success, then call acknowledge_saved.
+    pub async fn download_to<S: ChunkSink>(&mut self, sink: &mut S) -> Result<(), String> {
+        let handle = self.available().await?;
+        let mut checked = JpegSink {
+            sink,
+            prefix: [0; 2],
+            used: 0,
+        };
+        self.session
+            .download_to(ptp::GET_OBJECT, &[handle], &mut checked)
+            .await
+            .map_err(|e| e.to_string())?;
+        if checked.prefix != [0xff, 0xd8] {
+            return Err("conversion output lacks JPEG SOI".into());
+        }
+        self.state = State::Downloaded(handle);
+        Ok(())
+    }
+}
+
+// A marker can straddle arbitrary transport chunk boundaries.
+struct JpegSink<'a, S> {
+    sink: &'a mut S,
+    prefix: [u8; 2],
+    used: usize,
+}
+impl<S: ChunkSink> ChunkSink for JpegSink<'_, S> {
+    fn begin(&mut self, header: ptp::Container<usize>) -> ptp::Result<()> {
+        self.sink.begin(header)
+    }
+    fn write(&mut self, bytes: &[u8]) -> ptp::Result<()> {
+        let n = bytes.len().min(2 - self.used);
+        self.prefix[self.used..self.used + n].copy_from_slice(&bytes[..n]);
+        self.used += n;
+        self.sink.write(bytes)
+    }
+}
