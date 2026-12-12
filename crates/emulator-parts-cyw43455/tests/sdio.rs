@@ -99,10 +99,12 @@ fn fifo_reply_partial_reads_and_interrupt_masks() {
     s.extended(cmd53(true, 2, false, false, FIFO, 32), &mut request, 0)
         .unwrap();
     assert!(!s.irq());
-    assert_eq!(get(&mut s, 0, 5) & 4, 4);
-    put(&mut s, 0, 4, 4);
+    assert_eq!(get(&mut s, 0, 5), 2);
+    put(&mut s, 0, 4, 2); // Master disabled.
     assert!(!s.irq());
-    put(&mut s, 0, 4, 5);
+    put(&mut s, 0, 4, 5); // F2 alone cannot dispatch the WLAN interrupt.
+    assert!(!s.irq());
+    put(&mut s, 0, 4, 3);
     assert!(s.irq());
     let mut response = [0; 32];
     s.extended(
@@ -119,7 +121,7 @@ fn fifo_reply_partial_reads_and_interrupt_masks() {
     )
     .unwrap();
     assert!(!s.irq());
-    assert_eq!(get(&mut s, 0, 5) & 4, 0);
+    assert_eq!(get(&mut s, 0, 5), 0);
     let (frame, len) = wire::decode_sdpcm(&response).unwrap().unwrap();
     assert_eq!(len, 32);
     assert_eq!(frame.header.channel, Channel::Control);

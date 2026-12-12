@@ -64,8 +64,10 @@ impl Sdio {
     }
 
     fn pending(&self) -> u8 {
-        if self.enabled & 4 != 0 && self.station.pending() {
-            4
+        // F2 owns the FIFO, while the in-band WLAN handler runs on F1.
+        // https://github.com/torvalds/linux/blob/v6.18/drivers/net/wireless/broadcom/brcm80211/brcmfmac/bcmsdh.c#L76-L160
+        if self.enabled & 6 == 6 && self.station.pending() {
+            2
         } else {
             0
         }
