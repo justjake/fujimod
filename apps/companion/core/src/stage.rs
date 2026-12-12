@@ -82,6 +82,21 @@ impl Drop for Publication {
 }
 
 impl<'a> Inbox<'a> {
+    fn check_pending(&self, key: &str) -> Result<()> {
+        let path = self.folder.join(format!("{key}.publishing"));
+        if !path.try_exists().map_err(fail)? {
+            return Ok(());
+        }
+        if read_receipt(&path)
+            .and_then(|r| r.asset_id)
+            .is_some_and(|id| !id.is_empty())
+        {
+            // The Camera tab offers recovery. Never request or acknowledge this body.
+            return Err(Error::Canceled);
+        }
+        Err(fail("Couldn’t read the interrupted import."))
+    }
+
     pub(super) fn new(folder: &'a Path, shell: &'a Shell<'a>) -> Result<Self> {
         fs::create_dir_all(folder).map_err(fail)?;
         Ok(Self {
@@ -101,14 +116,7 @@ impl Destination for Inbox<'_> {
     }
     async fn resume(&mut self, camera: &str, photo: &Photo) -> Result<u32> {
         let key = id(camera, photo);
-        if self
-            .folder
-            .join(format!("{key}.publishing"))
-            .try_exists()
-            .map_err(fail)?
-        {
-            return Err(fail("Check the interrupted import on the Camera tab."));
-        }
+        self.check_pending(&key)?;
         if photo.size == 0
             || photo.filename.contains(['/', '\\', '\0'])
             || photo.filename.len() > 180
@@ -160,14 +168,7 @@ impl Destination for Inbox<'_> {
         if committed(&saved_path).is_some() {
             return Ok(());
         }
-        if self
-            .folder
-            .join(format!("{key}.publishing"))
-            .try_exists()
-            .map_err(fail)?
-        {
-            return Err(fail("Check the interrupted import on the Camera tab."));
-        }
+        self.check_pending(&key)?;
         // The initial Apple release encodes Date relative to 2001-01-01 UTC.
         let saved = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -430,7 +431,10 @@ mod tests {
         assert_eq!(actions(), json!([]));
         send(json!({"launch":{"camera":"camera","name":"test","resume":false}}));
         assert!(!inbox.saved("camera", &photo));
-        assert!(block_on(inbox.resume("camera", &photo)).is_err());
+        assert!(matches!(
+            block_on(inbox.resume("camera", &photo)),
+            Err(Error::Canceled)
+        ));
         assert!(block_on(inbox.resume("another", &photo)).is_ok());
         let pending = &actions()[0];
         assert_eq!(pending["title"], photo.filename);
