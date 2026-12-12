@@ -125,14 +125,34 @@ attributed to those contributors, not presented as this SDK's hardware tests.
 
 ## Portable all-slot archives
 
-`archive::capture` reads every custom slot into a versioned semantic archive.
-`Archive::to_json` serializes names and typed values; it does not embed binary
-camera data or executable operations. `Archive::from_json` checks the complete
-C1–C7 set, exact model/firmware/serial identity, target property layout and wire
-widths, qualified names and every semantic value. Unknown or opaque encodings
-fail closed. Deserialization cannot create a write permit or supply operation
-addresses: recorded addresses are compared with the caller's trusted capability
-map and never used to issue commands.
+`archive::capture` reads every custom slot into a version 2 semantic archive.
+`Archive::to_json` serializes names and typed values, plus `preserved` wire bytes
+for unmapped values and noncanonical encodings (for example Grain OFF reading
+as 6). This preserves exact read state without making those bytes writable.
+`Archive::from_json` checks the complete C1–C7 set, exact model/firmware/serial
+identity, target property layout, numeric widths, PTP string bounds and every
+semantic value. It accepts opaque read values; an unknown active value still
+blocks a restore plan. Deserialization cannot create a write permit or supply
+operation addresses: recorded addresses are compared with the caller's trusted
+capability map and never used to issue commands.
+
+Read boundaries differ from write qualification. The
+[public X-H2 5.20 and X-T30 II 2.04 reports](https://github.com/ILFforever/fujifilm-ptp-recipes/blob/main/docs/tested-bodies.md)
+(CC BY 4.0) document 25-character X-H2 names, an 18-character X-T30 II name read,
+and X-H2 DR `65535` while DR Priority is active. Archives preserve those names
+and the inactive sentinel without interpreting it as DR Auto. X-T30 II has its
+own documented DR Auto mapping. Copy/restore may change known settings while
+leaving an equal long name alone. Renaming still requires both the new and
+recovery names to fit the qualified 14-character printable ASCII write limit.
+Inactive unknown values are excluded only when a known dependency positively
+proves them inactive; they are retained in the archive and stale-state checks.
+
+`settings::discover_capability_keys` reads PTP strings at `0xD186` and `0xD187`
+for X-H2 5.20, whose public report records `X-H2_0200` for both. It checks exact
+camera identity and USB mode first, does not select a slot, and returns both
+observations unchanged. A matching key does not grant write permission or
+qualify another body/firmware. Other bodies refuse before any PTP operation
+until their key properties have public evidence.
 
 `desired.diff(&recovery, &caps)` is the offline dry run. Persist the recovery
 archive and review that diff before calling `archive::restore` with a separate

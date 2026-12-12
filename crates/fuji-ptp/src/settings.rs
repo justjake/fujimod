@@ -171,6 +171,34 @@ pub async fn read<T: Transport>(
         values,
     })
 }
+/// The two camera-reported profile keys are observations, not write authorization.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CapabilityKeys {
+    pub primary: String,
+    pub secondary: String,
+}
+/// Read the documented X-H2 key pair without changing slot selection.
+/// A matching key does not qualify another firmware or supply property mappings.
+pub async fn discover_capability_keys<T: Transport>(
+    s: &mut Session<T>,
+    caps: &Capabilities,
+) -> Result<CapabilityKeys, String> {
+    if caps.identity.model != "X-H2" || caps.identity.firmware != "5.20" {
+        return Err("capability key discovery is documented only for X-H2 5.20".into());
+    }
+    check(s, &caps.identity, caps.required_usb_mode).await?;
+    let primary = get(s, 0xd186).await?;
+    let secondary = get(s, 0xd187).await?;
+    Ok(CapabilityKeys {
+        primary: ptp::Reader::new(&primary)
+            .string()
+            .map_err(|e| e.to_string())?,
+        secondary: ptp::Reader::new(&secondary)
+            .string()
+            .map_err(|e| e.to_string())?,
+    })
+}
+
 impl Snapshot {
     pub fn recipe(&self, caps: &Capabilities) -> Recipe {
         let settings = self
@@ -887,9 +915,12 @@ pub async fn rename_slot<T: Transport>(
         rollback_errors: Vec::new(),
     };
     write_authorized(caps, permit).map_err(fail)?;
-    if name.len() > 14 || !name.bytes().all(|b| (0x20..=0x7e).contains(&b)) {
+    if [name, before.name.as_str()]
+        .iter()
+        .any(|value| value.len() > 14 || !value.bytes().all(|b| (0x20..=0x7e).contains(&b)))
+    {
         return Err(fail(
-            "slot names must be at most 14 printable ASCII characters".into(),
+            "new and recovery names must be at most 14 printable ASCII characters".into(),
         ));
     }
     let Target::Slot(slot) = before.snapshot.target else {
@@ -918,8 +949,19 @@ pub async fn rename_slot<T: Transport>(
 }
 pub(crate) fn active_recipe(slot: &SavedSlot, caps: &Capabilities) -> Result<Recipe, String> {
     let mut recipe = slot.snapshot.recipe(caps);
-    if recipe.settings.len() != slot.snapshot.values.len() {
-        return Err("slot contains unknown encodings".into());
+    for setting in slot.snapshot.values.keys() {
+        if !recipe.settings.contains_key(setting)
+            && !caps.properties.get(setting).is_some_and(|p| {
+                p.requires.iter().any(|(dependency, allowed)| {
+                    recipe
+                        .settings
+                        .get(dependency)
+                        .is_some_and(|v| !allowed.contains(v))
+                })
+            })
+        {
+            return Err("slot contains unknown active encodings".into());
+        }
     }
     let all = recipe.settings.clone();
     recipe.settings.retain(|setting, _| {
@@ -1001,9 +1043,12 @@ pub async fn copy_slot<T: Transport>(
     active_recipe(source, caps).map_err(fail)?;
     active_recipe(destination, caps).map_err(fail)?;
     for slot in [source, destination] {
-        if slot.name.len() > 14 || !slot.name.bytes().all(|b| (0x20..=0x7e).contains(&b)) {
+        if source.name != destination.name
+            && (slot.name.len() > 14 || !slot.name.bytes().all(|b| (0x20..=0x7e).contains(&b)))
+        {
             return Err(fail(
-                "copy/swap requires names within the qualified 14-character ASCII limit".into(),
+                "copy/swap rename requires names within the qualified 14-character ASCII limit"
+                    .into(),
             ));
         }
     }

@@ -21,6 +21,9 @@ struct Layout {
 struct Slot {
     name: String,
     values: BTreeMap<Setting, Value>,
+    /// Unmapped or noncanonical read bytes, retained for inspection, never written directly.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    preserved: BTreeMap<Setting, Vec<u8>>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -49,12 +52,13 @@ impl Archive {
         if text.len() > 1024 * 1024 {
             return Err("slot archive exceeds 1 MiB".into());
         }
-        let archive: Self = serde_json::from_str(text).map_err(|e| e.to_string())?;
+        let document = crate::strict_json::parse(text.as_bytes()).map_err(|e| e.to_string())?;
+        let archive: Self = serde_json::from_value(document).map_err(|e| e.to_string())?;
         archive.validate(caps)?;
         Ok(archive)
     }
     fn validate(&self, caps: &Capabilities) -> Result<(), String> {
-        if self.version != 1 || self.identity != caps.identity || self.identity.serial.is_empty() {
+        if self.version != 2 || self.identity != caps.identity || self.identity.serial.is_empty() {
             return Err("archive version or exact camera identity mismatch".into());
         }
         if caps.slots == 0
@@ -82,11 +86,32 @@ impl Archive {
             }
         }
         for slot in self.slots.values() {
-            if slot.name.len() > 14 || !slot.name.bytes().all(|b| (0x20..=0x7e).contains(&b)) {
-                return Err("archive name outside qualified 14-character ASCII limit".into());
+            // PTP strings can contain up to 254 UTF-16 code units. Read capacity
+            // is deliberately independent of the narrower qualified write limit.
+            if slot.name.encode_utf16().count() > 254 || slot.name.contains('\0') {
+                return Err("archive name exceeds PTP string bounds".into());
             }
-            if slot.values.len() != self.layout.len() {
-                return Err("archive slot contains missing or opaque fields".into());
+            let fields: std::collections::BTreeSet<_> = slot
+                .values
+                .keys()
+                .chain(slot.preserved.keys())
+                .copied()
+                .collect();
+            if fields != self.layout.keys().copied().collect() {
+                return Err("archive slot contains missing or unknown fields".into());
+            }
+            for (setting, raw) in &slot.preserved {
+                if raw.len() != self.layout[setting].width {
+                    return Err("preserved value has incorrect width".into());
+                }
+                let snapshot = Snapshot {
+                    identity: self.identity.clone(),
+                    target: Target::Slot(1),
+                    values: BTreeMap::from([(*setting, raw.clone())]),
+                };
+                if snapshot.recipe(caps).settings.get(setting) != slot.values.get(setting) {
+                    return Err("preserved bytes disagree with semantic value".into());
+                }
             }
             for (setting, value) in &slot.values {
                 let property = caps
@@ -106,6 +131,11 @@ impl Archive {
         }
         Ok(())
     }
+    /// Inspect the original camera bytes, including unknown and inactive fields.
+    pub fn slot(&self, caps: &Capabilities, number: u8) -> Result<SavedSlot, String> {
+        self.validate(caps)?;
+        self.saved(caps, number)
+    }
     fn saved(&self, caps: &Capabilities, number: u8) -> Result<SavedSlot, String> {
         let slot = self.slots.get(&number).ok_or("archive slot missing")?;
         let mut values = BTreeMap::new();
@@ -121,6 +151,7 @@ impl Archive {
                 )?,
             );
         }
+        values.extend(slot.preserved.clone());
         Ok(SavedSlot {
             snapshot: Snapshot {
                 identity: self.identity.clone(),
@@ -141,6 +172,17 @@ impl Archive {
         for number in 1..=caps.slots {
             let source = self.saved(caps, number)?;
             let destination = current.saved(caps, number)?;
+            if source.name != destination.name
+                && [source.name.as_str(), destination.name.as_str()]
+                    .iter()
+                    .any(|name| {
+                        name.len() > 14 || !name.bytes().all(|b| (0x20..=0x7e).contains(&b))
+                    })
+            {
+                return Err(
+                    "archive rename exceeds qualified 14-character ASCII write limit".into(),
+                );
+            }
             let mut desired = settings::active_recipe(&source, caps)?;
             let old = destination.snapshot.recipe(caps);
             desired
@@ -157,8 +199,8 @@ impl Archive {
         Ok(differences)
     }
 }
-/// Reads each custom slot once. Unknown encodings and inconsistent layouts are
-/// errors; no opaque value can enter a restorable semantic archive.
+/// Reads each custom slot once, preserving unmapped and noncanonical encodings.
+/// Capture and parsing do not imply that a snapshot can be restored.
 pub async fn capture<T: Transport>(
     s: &mut Session<T>,
     caps: &Capabilities,
@@ -167,7 +209,7 @@ pub async fn capture<T: Transport>(
         return Err("unsupported custom slot count".into());
     }
     let mut archive = Archive {
-        version: 1,
+        version: 2,
         identity: caps.identity.clone(),
         layout: BTreeMap::new(),
         slots: BTreeMap::new(),
@@ -175,9 +217,27 @@ pub async fn capture<T: Transport>(
     for number in 1..=caps.slots {
         let saved = settings::read_slot(s, caps, number).await?;
         let recipe = saved.snapshot.recipe(caps);
-        if recipe.settings.len() != saved.snapshot.values.len() {
-            return Err(format!("C{number} contains opaque encodings"));
-        }
+        let preserved = saved
+            .snapshot
+            .values
+            .iter()
+            .filter(|(setting, raw)| {
+                recipe
+                    .settings
+                    .get(setting)
+                    .and_then(|value| {
+                        caps.properties[setting]
+                            .values
+                            .get(value)
+                            .and_then(|bytes| {
+                                settings::encoded(**setting, value, bytes, raw.len()).ok()
+                            })
+                    })
+                    .as_ref()
+                    != Some(*raw)
+            })
+            .map(|(setting, raw)| (*setting, raw.clone()))
+            .collect();
         let layout: BTreeMap<_, _> = saved
             .snapshot
             .values
@@ -202,6 +262,7 @@ pub async fn capture<T: Transport>(
             Slot {
                 name: saved.name,
                 values: recipe.settings,
+                preserved,
             },
         );
     }
@@ -229,7 +290,9 @@ pub async fn restore<T: Transport>(
     let current = capture(s, caps).await.map_err(fail)?;
     if current.layout != recovery.layout
         || current.slots.iter().any(|(n, slot)| {
-            slot.name != recovery.slots[n].name || slot.values != recovery.slots[n].values
+            slot.name != recovery.slots[n].name
+                || slot.values != recovery.slots[n].values
+                || slot.preserved != recovery.slots[n].preserved
         })
     {
         return Err(fail("camera slots changed since recovery archive".into()));
@@ -246,7 +309,12 @@ pub async fn restore<T: Transport>(
                 .map_err(fail)?;
             let expected = &recovery.slots[&change.slot];
             if destination.name != expected.name
-                || destination.snapshot.recipe(caps).settings != expected.values
+                || destination.snapshot.values
+                    != recovery
+                        .saved(caps, change.slot)
+                        .map_err(fail)?
+                        .snapshot
+                        .values
             {
                 return Err(fail("slot changed during archive restore".into()));
             }
