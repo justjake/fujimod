@@ -39,6 +39,10 @@ working on it!
 
 ## Rust libraries
 
+Enable `camera-sdk` for [stock Fujifilm camera support](SDK.md) through
+`fujimod::camera`. Start there for PC AUTO SAVE, photo geotagging, gallery
+browsing, camera control, custom settings, backups and RAW conversion.
+
 The root Cargo workspace contains reusable implementation crates under `crates/`.
 The `fujimod` facade exposes components through optional features; enable `usb`
 for `fujimod::usb`. The [workflow crate](crates/workflows/README.md), exposed through

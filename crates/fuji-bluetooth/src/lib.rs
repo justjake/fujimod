@@ -131,7 +131,10 @@ pub struct Options {
     pub timeout: Duration,
     pub pairing_retries: usize,
     pub retry_delay: Duration,
+    /// Maximum bytes transferred on the BLE wire (excluding framing).
     pub max_file_size: usize,
+    /// Independent bound on a decompressed settings file.
+    pub max_expanded_size: usize,
     pub max_events: usize,
 }
 impl Default for Options {
@@ -141,6 +144,7 @@ impl Default for Options {
             pairing_retries: 30,
             retry_delay: Duration::from_secs(2),
             max_file_size: 8 * 1024 * 1024,
+            max_expanded_size: 8 * 1024 * 1024,
             max_events: 100_000,
         }
     }
@@ -372,3 +376,6 @@ mod transfer;
 pub use transfer::*;
 mod extensions;
 pub use extensions::*;
+
+mod payload;
+pub use payload::*;

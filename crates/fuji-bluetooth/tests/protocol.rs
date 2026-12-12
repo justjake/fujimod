@@ -230,7 +230,11 @@ fn backup_checks_checksum_and_size() {
             c.backup_settings().await.unwrap(),
             Backup {
                 name: "backup.dat".into(),
-                data: vec![1, 2, 3]
+                data: vec![1, 2, 3],
+                wire_data: vec![1, 2, 3],
+                format: TransferFormat::Plain,
+                reported_size: 3,
+                transport_checksum: 6,
             }
         );
         c.into_transport().done();
@@ -378,6 +382,143 @@ fn unqualified_extensions_refuse() {
                 .await,
             Err(Error::Unsupported)
         );
+        c.into_transport().done();
+    });
+}
+
+fn compressed_fixture() -> (Vec<u8>, Vec<u8>) {
+    let data = vec![42; 70_524];
+    let wire = encode_payload(
+        &data,
+        TransferFormat::Zlib,
+        PayloadLimits {
+            wire_bytes: 100_000,
+            expanded_bytes: 100_000,
+        },
+    )
+    .unwrap();
+    (data, wire)
+}
+fn download_chunk(wire: &[u8]) -> Vec<u8> {
+    let mut chunk = vec![255, 255];
+    chunk.extend(((wire.len() + 2) as u32).to_le_bytes());
+    chunk.extend(wire);
+    chunk.extend(checksum(wire).to_le_bytes());
+    chunk
+}
+#[test]
+fn compressed_backup_checks_wire_sum_and_expanded_file_information() {
+    run(async {
+        let (data, wire) = compressed_fixture();
+        let mut ops = prep(FujiBle::BACKUP_REQUEST, FujiBle::BACKUP_STATE);
+        ops.extend([
+            n(FujiBle::FILE_TRANSACTION_STATE, &[1, 0]),
+            r(FujiBle::FILE_PARTIAL_DATA, &download_chunk(&wire)),
+            n(FujiBle::FILE_TRANSACTION_STATE, &[3, 0]),
+            r(FujiBle::FILE_INFORMATION, &info(data.len() as u32)),
+            w(FujiBle::FILE_TRANSFER_RESULT, &[3, 0]),
+        ]);
+        let mut c = Camera::new(Script::new(ops), Options::default());
+        let backup = c.backup_settings().await.unwrap();
+        assert_eq!(backup.data, data);
+        assert_eq!(backup.wire_data, wire);
+        assert_eq!(backup.format, TransferFormat::Zlib);
+        assert_eq!(backup.reported_size, 70_524);
+        assert_eq!(backup.transport_checksum, checksum(&backup.wire_data));
+        c.into_transport().done();
+    });
+}
+#[test]
+fn unchanged_compressed_restore_uses_wire_length_and_exact_wire_bytes() {
+    run(async {
+        let (data, wire) = compressed_fixture();
+        let frames = restore_frames(&wire).unwrap();
+        let mut ops = prep(RESTORE_REQUEST, RESTORE_STATE);
+        ops.push(w(FujiBle::FILE_INFORMATION, &info(wire.len() as u32)));
+        ops.push(n(FujiBle::FILE_TRANSACTION_STATE, &[1, 0]));
+        for (index, frame) in frames.iter().enumerate() {
+            ops.push(w(FujiBle::FILE_PARTIAL_DATA, frame));
+            ops.push(n(
+                FujiBle::FILE_TRANSACTION_STATE,
+                if index + 1 == frames.len() {
+                    &[3, 0]
+                } else {
+                    &[2, 0]
+                },
+            ));
+        }
+        ops.push(w(FujiBle::FILE_TRANSFER_RESULT, &[3, 0]));
+        let backup = Backup {
+            name: "backup.dat".into(),
+            reported_size: data.len(),
+            data,
+            transport_checksum: checksum(&wire),
+            wire_data: wire,
+            format: TransferFormat::Zlib,
+        };
+        let mut c = Camera::new(Script::new(ops), Options::default());
+        c.restore_backup(&backup).await.unwrap();
+        c.into_transport().done();
+    });
+}
+#[test]
+fn tampered_backup_representation_is_rejected_before_writes() {
+    run(async {
+        let (mut data, wire) = compressed_fixture();
+        data[0] ^= 1;
+        let backup = Backup {
+            name: "backup.dat".into(),
+            reported_size: data.len(),
+            data,
+            transport_checksum: checksum(&wire),
+            wire_data: wire,
+            format: TransferFormat::Zlib,
+        };
+        let mut c = Camera::new(Script::new(vec![]), Options::default());
+        assert!(matches!(
+            c.restore_backup(&backup).await,
+            Err(Error::Malformed(_))
+        ));
+        c.into_transport().done();
+    });
+}
+#[test]
+fn compressed_backup_expansion_limit_fails_and_cleans_up() {
+    run(async {
+        let (data, wire) = compressed_fixture();
+        let mut ops = prep(FujiBle::BACKUP_REQUEST, FujiBle::BACKUP_STATE);
+        ops.extend([
+            n(FujiBle::FILE_TRANSACTION_STATE, &[1, 0]),
+            r(FujiBle::FILE_PARTIAL_DATA, &download_chunk(&wire)),
+            n(FujiBle::FILE_TRANSACTION_STATE, &[3, 0]),
+            r(FujiBle::FILE_INFORMATION, &info(data.len() as u32)),
+            w(FujiBle::FILE_TRANSFER_RESULT, &[0, 0]),
+        ]);
+        let options = Options {
+            max_expanded_size: 1024,
+            ..Options::default()
+        };
+        let mut c = Camera::new(Script::new(ops), options);
+        assert_eq!(c.backup_settings().await, Err(Error::Limit));
+        c.into_transport().done();
+    });
+}
+
+#[test]
+fn restore_camera_error_sends_failure_not_cancel() {
+    run(async {
+        let data = [1, 2, 3];
+        let frame = restore_frames(&data).unwrap();
+        let mut ops = prep(RESTORE_REQUEST, RESTORE_STATE);
+        ops.extend([
+            w(FujiBle::FILE_INFORMATION, &info(3)),
+            n(FujiBle::FILE_TRANSACTION_STATE, &[1, 0]),
+            w(FujiBle::FILE_PARTIAL_DATA, &frame[0]),
+            n(FujiBle::FILE_TRANSACTION_STATE, &[0, 0]),
+            w(FujiBle::FILE_TRANSFER_RESULT, &[0, 0]),
+        ]);
+        let mut c = Camera::new(Script::new(ops), Options::default());
+        assert_eq!(c.restore_settings(&data).await, Err(Error::State(0)));
         c.into_transport().done();
     });
 }
