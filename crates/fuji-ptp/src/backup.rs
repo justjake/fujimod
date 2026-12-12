@@ -70,17 +70,32 @@ impl SettingsFile {
             if !(1..=7).contains(&change.slot) {
                 return Err("invalid slot".into());
             }
-            let (offset, maximum) = change.field.layout();
-            if change.raw > maximum {
+            let offset = change.field.offset()?;
+            if !change.field.allowed(change.raw) {
                 return Err("file field value outside qualified range".into());
             }
-            let at = 0xf800 + usize::from(change.slot - 1) * 0x400 + offset;
+            let at = (0xf800isize + isize::from(change.slot - 1) * 0x400 + offset) as usize;
             checksum = checksum
                 .wrapping_sub(u16::from(output.bytes[at]))
                 .wrapping_add(u16::from(change.raw));
             output.bytes[at] = change.raw;
         }
         output.bytes[0x108..0x10a].copy_from_slice(&checksum.to_le_bytes());
+        for slot in 0..7 {
+            let anchor = 0xf800 + slot * 0x400;
+            if output.bytes[anchor + 0x123] == 0
+                && output.bytes[anchor + 0x11d] != 0
+                && changes.iter().any(|change| {
+                    usize::from(change.slot - 1) == slot
+                        && matches!(
+                            change.field,
+                            FileField::SubjectDetection | FileField::FaceEyeDetection
+                        )
+                })
+            {
+                return Err("subject detection requires face/eye detection off".into());
+            }
+        }
         output.verify_edit(self, firmware)?;
         Ok(output)
     }
@@ -104,17 +119,118 @@ pub enum FileField {
     ColorChromeBlue,
     GrainStrength,
     GrainSize,
+    IsMode,
+    WrapFocusPoint,
+    AfIlluminator,
+    FocusCheck,
+    ColorSpace,
+    LongExposureNoiseReduction,
+    CorrectedAfFrame,
+    MfAssist,
+    InterlockMfAssist,
+    AfMf,
+    NdFilter,
+    ConversionLens,
+    TouchScreenMode,
+    OperationSound,
+    SmoothSkin,
+    AfMode,
+    AfAll,
+    SelfTimer,
+    SaveSelfTimer,
+    SelfTimerLamp,
+    PreAf,
+    ReleasePriorityAfs,
+    InterlockSpotAe,
+    IntervalPriority,
+    RawRecording,
+    Heif,
+    FlickerReduction,
+    FaceEyeDetection,
+    SubjectDetection,
+    AfPointDisplay,
+    NumberFocusPoints,
+    AfcCustom,
+    InstantAf,
+    DepthOfFieldScale,
+    ShutterType,
+    AutoIsoDefault(u8),
+    AutoIsoMaximum(u8),
+    AutoIsoMinimumShutter(u8),
 }
 impl FileField {
-    fn layout(self) -> (usize, u8) {
+    fn offset(self) -> Result<isize, String> {
+        use FileField::*;
+        Ok(match self {
+            Sharpness => 0x79,
+            Highlight => 0x7b,
+            Shadow => 0x7d,
+            ColorChrome => 0x7f,
+            ColorChromeBlue => 0x80,
+            GrainStrength => 0x81,
+            GrainSize => 0x82,
+            IsMode => -0x52,
+            WrapFocusPoint => -0x4e,
+            AfIlluminator => -0x4d,
+            FocusCheck => -0x4a,
+            ColorSpace => -0x48,
+            LongExposureNoiseReduction => -0x47,
+            CorrectedAfFrame => -0x45,
+            MfAssist => -0x44,
+            InterlockMfAssist => -0x3e,
+            AfMf => -0x3a,
+            NdFilter => -0x27,
+            ConversionLens => -0x25,
+            TouchScreenMode => -0x24,
+            OperationSound => -0x22,
+            SmoothSkin => 0x83,
+            AfMode => 0x84,
+            AfAll => 0x88,
+            SelfTimer => 0x9e,
+            SaveSelfTimer => 0xa0,
+            SelfTimerLamp => 0xa1,
+            PreAf => 0xa2,
+            ReleasePriorityAfs => 0xa3,
+            InterlockSpotAe => 0xb7,
+            IntervalPriority => 0x100,
+            RawRecording => 0x101,
+            Heif => 0x103,
+            FlickerReduction => 0x104,
+            FaceEyeDetection => 0x11d,
+            SubjectDetection => 0x123,
+            AfPointDisplay => 0x125,
+            NumberFocusPoints => 0x126,
+            AfcCustom => 0x127,
+            InstantAf => 0x141,
+            DepthOfFieldScale => 0x143,
+            ShutterType => 0x144,
+            AutoIsoDefault(bank) | AutoIsoMaximum(bank) | AutoIsoMinimumShutter(bank) => {
+                if !(1..=3).contains(&bank) {
+                    return Err("AUTO ISO bank outside 1..3".into());
+                }
+                0xaa + isize::from(bank - 1) * 3
+                    + match self {
+                        AutoIsoDefault(_) => 0,
+                        AutoIsoMaximum(_) => 1,
+                        _ => 2,
+                    }
+            }
+        })
+    }
+    fn allowed(self, raw: u8) -> bool {
+        use FileField::*;
         match self {
-            Self::Sharpness => (0x79, 8),
-            Self::Highlight => (0x7b, 12),
-            Self::Shadow => (0x7d, 12),
-            Self::ColorChrome => (0x7f, 2),
-            Self::ColorChromeBlue => (0x80, 2),
-            Self::GrainStrength => (0x81, 2),
-            Self::GrainSize => (0x82, 1),
+            Sharpness => raw <= 8,
+            Highlight | Shadow => raw <= 12,
+            ColorChrome | ColorChromeBlue | GrainStrength | SelfTimer | RawRecording => raw <= 2,
+            AfMode => matches!(raw, 0 | 2 | 3),
+            TouchScreenMode => matches!(raw, 1 | 3),
+            OperationSound => matches!(raw, 1 | 2),
+            AfcCustom => raw <= 5,
+            AutoIsoDefault(_) => raw == 20,
+            AutoIsoMaximum(_) => raw <= 1,
+            AutoIsoMinimumShutter(_) => matches!(raw, 10 | 13 | 26),
+            _ => raw <= 1,
         }
     }
 }
@@ -125,10 +241,16 @@ pub struct FileEdit {
     pub raw: u8,
 }
 fn editable_offset(at: usize) -> bool {
+    const OFFSETS: &[isize] = &[
+        -0x52, -0x4e, -0x4d, -0x4a, -0x48, -0x47, -0x45, -0x44, -0x3e, -0x3a, -0x27, -0x25, -0x24,
+        -0x22, 0x79, 0x7b, 0x7d, 0x7f, 0x80, 0x81, 0x82, 0x83, 0x84, 0x88, 0x9e, 0xa0, 0xa1, 0xa2,
+        0xa3, 0xaa, 0xab, 0xac, 0xad, 0xae, 0xaf, 0xb0, 0xb1, 0xb2, 0xb7, 0x100, 0x101, 0x103,
+        0x104, 0x11d, 0x123, 0x125, 0x126, 0x127, 0x141, 0x143, 0x144,
+    ];
     (0..7).any(|slot| {
-        [0x79, 0x7b, 0x7d, 0x7f, 0x80, 0x81, 0x82]
+        OFFSETS
             .iter()
-            .any(|offset| at == 0xf800 + slot * 0x400 + offset)
+            .any(|offset| at == (0xf800isize + slot * 0x400 + offset) as usize)
     })
 }
 
@@ -208,6 +330,10 @@ pub async fn restore<T: Transport>(
     let size = u32::try_from(backup.file.bytes.len()).map_err(|_| "backup too large")?;
     if size > caps.maximum_bytes {
         return Err("backup exceeds transfer limit".into());
+    }
+    backup.file.qualify(&caps.identity.firmware)?;
+    if caps.identity.serial.is_empty() {
+        return Err("restore requires camera serial identity".into());
     }
     check(s, &caps.identity, 6).await?;
     let mut info = vec![0u8; 1076];

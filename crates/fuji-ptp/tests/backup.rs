@@ -77,3 +77,191 @@ fn rejects_unknown_layout_corrupt_lengths_and_unqualified_edits() {
         assert!(SettingsFile::parse(vec![0; length]).is_err());
     }
 }
+
+#[test]
+fn qualified_behavior_fields_cover_negative_preamble_and_auto_iso() {
+    let original = file();
+    let changes = [
+        FileEdit {
+            slot: 1,
+            field: FileField::AfMf,
+            raw: 1,
+        },
+        FileEdit {
+            slot: 7,
+            field: FileField::ShutterType,
+            raw: 1,
+        },
+        FileEdit {
+            slot: 3,
+            field: FileField::AutoIsoDefault(2),
+            raw: 20,
+        },
+        FileEdit {
+            slot: 3,
+            field: FileField::AutoIsoMinimumShutter(2),
+            raw: 13,
+        },
+    ];
+    let edited = original.edit("1.31", &changes).unwrap();
+    edited.verify_edit(&original, "1.31").unwrap();
+    assert_eq!(edited.bytes()[0xf800 - 0x3a], 1);
+    assert_eq!(edited.bytes()[0x11000 + 0x144], 1);
+    assert!(
+        original
+            .edit(
+                "1.31",
+                &[FileEdit {
+                    slot: 1,
+                    field: FileField::AutoIsoDefault(0),
+                    raw: 20
+                }]
+            )
+            .is_err()
+    );
+    assert!(
+        original
+            .edit(
+                "1.31",
+                &[FileEdit {
+                    slot: 1,
+                    field: FileField::ShutterType,
+                    raw: 2
+                }]
+            )
+            .is_err()
+    );
+    assert!(
+        original
+            .edit(
+                "1.31",
+                &[
+                    FileEdit {
+                        slot: 1,
+                        field: FileField::FaceEyeDetection,
+                        raw: 1
+                    },
+                    FileEdit {
+                        slot: 1,
+                        field: FileField::SubjectDetection,
+                        raw: 0
+                    }
+                ]
+            )
+            .is_err()
+    );
+}
+
+use fujimod_fuji_ptp::settings::Identity;
+use fujimod_ptp::{self as ptp, Container, ContainerKind, Session, Transport};
+use futures_lite::future::block_on;
+use std::collections::VecDeque;
+struct Wire {
+    replies: VecDeque<Container<Vec<u8>>>,
+    transaction: u32,
+    info: Vec<u8>,
+    file: Vec<u8>,
+    uploads: Vec<(u16, Vec<u8>)>,
+}
+impl Transport for Wire {
+    async fn send(&mut self, c: Container<&[u8]>) -> ptp::Result<()> {
+        self.transaction = c.transaction;
+        if c.kind == ContainerKind::Data {
+            self.uploads.push((c.code, c.payload.to_vec()));
+        } else if matches!(c.code, 0x100c | 0x100d) {
+            return Ok(());
+        }
+        let data = if c.kind == ContainerKind::Command {
+            match c.code {
+                ptp::GET_DEVICE_INFO => Some(self.info.clone()),
+                ptp::GET_DEVICE_PROP_VALUE => Some(vec![6, 0]),
+                ptp::GET_OBJECT_INFO => {
+                    let mut info = vec![0; 52];
+                    info[4..6].copy_from_slice(&0x5000u16.to_le_bytes());
+                    info[8..12].copy_from_slice(&(self.file.len() as u32).to_le_bytes());
+                    info.extend([0; 4]);
+                    Some(info)
+                }
+                ptp::GET_OBJECT => Some(self.file.clone()),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        if let Some(payload) = data {
+            self.replies.push_back(Container {
+                transaction: c.transaction,
+                kind: ContainerKind::Data,
+                code: c.code,
+                payload,
+            });
+        }
+        self.replies.push_back(Container {
+            transaction: c.transaction,
+            kind: ContainerKind::Response,
+            code: ptp::RESPONSE_OK,
+            payload: vec![],
+        });
+        Ok(())
+    }
+    async fn receive(&mut self) -> ptp::Result<Container<Vec<u8>>> {
+        Ok(self.replies.pop_front().unwrap())
+    }
+}
+fn wire() -> Wire {
+    let mut info = vec![0; 8];
+    ptp::write_string(&mut info, "");
+    info.extend([0; 2]);
+    for _ in 0..5 {
+        info.extend([0; 4]);
+    }
+    for v in ["FUJIFILM", "X100VI", "1.31", "synthetic"] {
+        ptp::write_string(&mut info, v);
+    }
+    Wire {
+        replies: VecDeque::new(),
+        transaction: 0,
+        info,
+        file: file().into_bytes(),
+        uploads: Vec::new(),
+    }
+}
+#[test]
+fn native_backup_restore_uses_exact_object_info_and_byte_scoped_permit() {
+    block_on(async {
+        let caps = BackupCapability {
+            identity: Identity {
+                model: "X100VI".into(),
+                firmware: "1.31".into(),
+                serial: "synthetic".into(),
+            },
+            maximum_bytes: 100000,
+            qualification: "synthetic test".into(),
+        };
+        let mut s = Session::open(wire()).await.unwrap();
+        let backup = download(&mut s, &caps).await.unwrap();
+        let permit = RestorePermit::approve(&backup);
+        restore(&mut s, &caps, &backup, &permit).await.unwrap();
+        let changed = Backup {
+            identity: backup.identity.clone(),
+            file: backup
+                .file
+                .edit(
+                    "1.31",
+                    &[FileEdit {
+                        slot: 1,
+                        field: FileField::Sharpness,
+                        raw: 1,
+                    }],
+                )
+                .unwrap(),
+        };
+        assert!(restore(&mut s, &caps, &changed, &permit).await.is_err());
+        let wire = s.close().await.unwrap();
+        assert_eq!(wire.uploads.len(), 2);
+        assert_eq!(wire.uploads[0].0, 0x100c);
+        assert_eq!(wire.uploads[0].1.len(), 1076);
+        assert_eq!(&wire.uploads[0].1[4..6], &0x5000u16.to_le_bytes());
+        assert_eq!(wire.uploads[1].1, backup.file.bytes());
+    });
+}

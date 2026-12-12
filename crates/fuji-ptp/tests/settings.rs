@@ -51,6 +51,7 @@ use fujimod_ptp::{self as ptp, Container, ContainerKind, Session, Transport};
 use futures_lite::future::block_on;
 use std::collections::VecDeque;
 struct Camera {
+    slots: BTreeMap<u8, BTreeMap<u16, Vec<u8>>>,
     properties: BTreeMap<u16, Vec<u8>>,
     replies: VecDeque<Container<Vec<u8>>>,
     property: u16,
@@ -59,7 +60,18 @@ struct Camera {
 }
 impl Camera {
     fn new() -> Self {
+        let slots = (1..=7)
+            .map(|slot| {
+                let mut name = Vec::new();
+                ptp::write_string(&mut name, &format!("C{slot}"));
+                (
+                    slot,
+                    BTreeMap::from([(0xd18d, name), (0xd1a0, vec![0, 0]), (0xd1a2, vec![0, 0])]),
+                )
+            })
+            .collect();
         Self {
+            slots,
             properties: BTreeMap::from([
                 (0xd16e, vec![6, 0]),
                 (0xd18c, vec![1, 0]),
@@ -90,7 +102,15 @@ impl Transport for Camera {
             if self.ignore_once == Some(self.property) {
                 self.ignore_once = None;
             } else {
-                self.properties.insert(self.property, c.payload.to_vec());
+                if (0xd18d..=0xd1a4).contains(&self.property) {
+                    let slot = self.properties[&0xd18c][0];
+                    self.slots
+                        .get_mut(&slot)
+                        .unwrap()
+                        .insert(self.property, c.payload.to_vec());
+                } else {
+                    self.properties.insert(self.property, c.payload.to_vec());
+                }
             }
             self.response(
                 c.transaction,
@@ -119,7 +139,11 @@ impl Transport for Camera {
             }
             ptp::GET_DEVICE_PROP_VALUE => {
                 let code = u32::from_le_bytes(c.payload[..4].try_into().unwrap()) as u16;
-                Some(self.properties[&code].clone())
+                Some(if (0xd18d..=0xd1a4).contains(&code) {
+                    self.slots[&self.properties[&0xd18c][0]][&code].clone()
+                } else {
+                    self.properties[&code].clone()
+                })
             }
             _ => None,
         };
@@ -173,8 +197,8 @@ fn rejected_write_rolls_back_attempted_properties() {
         assert!(error.cause.contains("mismatch"));
         assert!(error.rollback_errors.is_empty());
         let camera = session.close().await.unwrap();
-        assert_eq!(camera.properties[&0xd1a0], vec![0, 0]);
-        assert_eq!(camera.properties[&0xd1a2], vec![0, 0]);
+        assert_eq!(camera.slots[&7][&0xd1a0], vec![0, 0]);
+        assert_eq!(camera.slots[&7][&0xd1a2], vec![0, 0]);
         assert_eq!(&camera.writes[2..], &[0xd1a0, 0xd1a2, 0xd1a2, 0xd1a0]);
     });
 }
@@ -198,4 +222,155 @@ fn unqualified_writes_send_no_commands() {
         );
         assert!(session.close().await.unwrap().writes.is_empty());
     });
+}
+
+#[test]
+fn learns_numeric_width_without_truncation() {
+    let caps = caps();
+    let before = Snapshot {
+        identity: caps.identity.clone(),
+        target: Target::Slot(1),
+        values: BTreeMap::from([(Setting::Sharpness, vec![0; 4])]),
+    };
+    let desired = Recipe {
+        name: String::new(),
+        settings: BTreeMap::from([(Setting::Sharpness, Value::Integer(-2))]),
+    };
+    assert_eq!(
+        plan(&caps, &before, &desired).unwrap()[0].1,
+        (-20i32).to_le_bytes()
+    );
+    let mut before = before;
+    before.values.insert(Setting::Kelvin, vec![0]);
+    before.values.insert(Setting::WhiteBalance, vec![7, 0x80]);
+    let desired = Recipe {
+        name: String::new(),
+        settings: BTreeMap::from([(Setting::Kelvin, Value::Integer(5500))]),
+    };
+    assert!(plan(&caps, &before, &desired).is_err());
+}
+
+#[test]
+fn rename_copy_swap_and_rollback_preserve_slots() {
+    block_on(async {
+        let mut camera = Camera::new();
+        camera
+            .slots
+            .get_mut(&1)
+            .unwrap()
+            .insert(0xd1a0, vec![20, 0]);
+        let mut s = Session::open(camera).await.unwrap();
+        let caps = narrow_caps();
+        let permit = WritePermit::approve(caps.identity.clone());
+        let a = read_slot(&mut s, &caps, 1).await.unwrap();
+        let b = read_slot(&mut s, &caps, 2).await.unwrap();
+        swap_slots(&mut s, &caps, &a, &b, &permit).await.unwrap();
+        let swapped_a = read_slot(&mut s, &caps, 1).await.unwrap();
+        let swapped_b = read_slot(&mut s, &caps, 2).await.unwrap();
+        assert_eq!(swapped_a.name, "C2");
+        assert_eq!(swapped_b.name, "C1");
+        assert_eq!(swapped_a.snapshot.values, b.snapshot.values);
+        assert_eq!(swapped_b.snapshot.values, a.snapshot.values);
+        assert!(
+            rename_slot(
+                &mut s,
+                &caps,
+                &swapped_b,
+                "name longer than fourteen",
+                &permit
+            )
+            .await
+            .is_err()
+        );
+        let mut camera = s.close().await.unwrap();
+        camera.ignore_once = Some(0xd18d);
+        let mut s = Session::open(camera).await.unwrap();
+        let error = rename_slot(&mut s, &caps, &swapped_b, "NEW", &permit)
+            .await
+            .unwrap_err();
+        assert!(error.rollback_errors.is_empty());
+        assert_eq!(read_slot(&mut s, &caps, 2).await.unwrap().name, "C1");
+    });
+}
+
+#[test]
+fn body_reports_do_not_turn_c0_into_a_slot_or_inherit_unknown_features() {
+    let profile = |model: &str, firmware: &str| {
+        Capabilities::documented(Identity {
+            model: model.into(),
+            firmware: firmware.into(),
+            serial: "synthetic".into(),
+        })
+        .unwrap()
+    };
+    let xt30 = profile("X-T30 II", "2.04");
+    assert!(xt30.properties.values().all(|p| p.live_code.is_none()));
+    assert!(!xt30.write_order.contains(&Setting::MonochromeWarmCool));
+    assert!(
+        !xt30.properties[&Setting::FilmSimulation]
+            .values
+            .contains_key(&Value::Choice("REALA ACE".into()))
+    );
+    assert_eq!(
+        xt30.properties[&Setting::DynamicRange].values[&Value::Choice("AUTO".into())],
+        [255, 255]
+    );
+    let xh2 = profile("X-H2", "5.20");
+    assert_eq!(
+        xh2.properties[&Setting::FilmSimulation].live_code,
+        Some(0xd001)
+    );
+    assert_eq!(
+        xh2.properties[&Setting::WhiteBalance].values[&Value::Choice("CUSTOM 3".into())],
+        [10, 128]
+    );
+    let gfx = profile("GFX100RF", "unspecified");
+    assert!(gfx.write_order.is_empty());
+    assert_eq!(
+        gfx.properties[&Setting::FilmSimulation].values[&Value::Choice("Monochrome".into())],
+        [4, 0]
+    );
+    assert!(!gfx.properties.contains_key(&Setting::ColorSpace));
+    assert!(!gfx.properties.contains_key(&Setting::Clarity));
+    block_on(async {
+        let mut s = Session::open(Camera::new()).await.unwrap();
+        assert!(read(&mut s, &caps(), Target::Slot(0)).await.is_err());
+        assert!(s.close().await.unwrap().writes.is_empty());
+    });
+}
+
+#[test]
+fn unsigned_noise_reduction_codes_do_not_sign_extend_negative_menu_steps() {
+    let caps = caps();
+    let before = Snapshot {
+        identity: caps.identity.clone(),
+        target: Target::Slot(1),
+        values: BTreeMap::from([(Setting::NoiseReduction, vec![0; 4])]),
+    };
+    let desired = Recipe {
+        name: String::new(),
+        settings: BTreeMap::from([(Setting::NoiseReduction, Value::Integer(-4))]),
+    };
+    assert_eq!(plan(&caps, &before, &desired).unwrap()[0].1, [0, 128, 0, 0]);
+}
+
+#[test]
+fn grain_off_alias_decodes_without_writing_readback_code() {
+    let caps = caps();
+    for code in [6, 7] {
+        let snapshot = Snapshot {
+            identity: caps.identity.clone(),
+            target: Target::Slot(1),
+            values: BTreeMap::from([(Setting::Grain, vec![code, 0])]),
+        };
+        assert_eq!(
+            snapshot.recipe(&caps).settings[&Setting::Grain],
+            Value::Choice("OFF".into())
+        );
+        let desired = Recipe {
+            name: String::new(),
+            settings: BTreeMap::from([(Setting::Grain, Value::Choice("OFF".into()))]),
+        };
+        assert_eq!(plan(&caps, &snapshot, &desired).unwrap()[0].1, [1, 0]);
+    }
 }
