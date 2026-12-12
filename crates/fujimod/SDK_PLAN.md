@@ -29,6 +29,15 @@ and Core Location adapters. Exercise denied permissions and interrupted saves.
 - [x] Expose a shared [receiver](../fuji-wireless/RECEIVER.md), [photo library](../../SDK.md#browse-and-save-selected-photos),
       [shutter](SHUTTER.md) and [Bluetooth to Wi-Fi handoff](../../SDK.md#from-bluetooth-to-a-camera-network).
       The [handoff tests](tests/handoff.rs) cover failed joins and cleanup.
+- [x] Provide a [native Bluetooth central](BLUETOOTH_NATIVE.md) with
+      [registration, cancellation and reconnect tests](tests/ble_native.rs),
+      [notification routing](tests/ble_inbox.rs) and a [Linux backend test](tests/bluez.sh).
+- [ ] Verify OS bond identity, app permissions and native notification delivery
+      on each platform. Test cold starts and power changes with a paired camera.
+- [ ] Run a simulated phone against camera firmware over Bluetooth. Start from
+      the [X-E5 1.12 controller link](../../catalog/soc/xp5/blocks/uart1.json).
+      Require discovery, registration and a visible camera action before counting
+      this as firmware coverage.
 - [ ] Connect the SDK owners to the existing Crux core. Share typed requests, progress,
       cancellation, cleanup errors and ownership of files. Send file references
       across the language boundary. Keep image data off the UI event queue.
@@ -47,7 +56,7 @@ three targets, and try the same desktop USB implementation on Mac and Linux.
 
 | Boundary             | Existing Rust interface                                                                                                    | Native responsibility                                                                   |
 | -------------------- | -------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| Bluetooth central    | [BlePlatform and GattClient](../fuji-bluetooth/README.md#portable-reconnect-and-wi-fi-handoff)                             | Scan, select, bond, subscribe, reconnect and store opaque identities securely           |
+| Bluetooth central    | [BlePlatform and GattClient](../fuji-bluetooth/README.md#portable-reconnect-and-wi-fi-handoff)                             | Authorize the [central](BLUETOOTH_NATIVE.md), verify bonds and store opaque identities  |
 | Bluetooth accessory  | [Grip](../fuji-bluetooth/GRIP.md)                                                                                          | Advertise, host services and report peer disconnects where available                    |
 | USB PTP              | [Managed session](../ptp/MANAGED.md) or [bulk and interrupt endpoints](../usb/README.md#native-stock-camera-ptp-endpoints) | Get consent and own the camera session or claim the interface, never both               |
 | Network              | [Network](src/camera/handoff.rs), [native sockets](../fuji-wireless/README.md#direct-wi-fi-sessions)                       | Join and leave, route each socket, grant local network access. Preserve Nagle           |
@@ -58,20 +67,20 @@ three targets, and try the same desktop USB implementation on Mac and Linux.
 The following are implementation targets. The core build uses `camera-sdk`.
 The desktop USB example also enables `usb`. Neither result proves device access.
 
-| Priority | Platform       | Verified without a camera                                        | Remaining integration work                                                                                                                                 |
-| -------- | -------------- | ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| First    | Android        | ARM64 core build                                                 | Kotlin bridge, BluetoothGatt, USB host permission and endpoints, network selection, foreground transfer and MediaStore                                     |
-| First    | iOS and iPadOS | ARM64 device and simulator core builds                           | Reuse the Swift shell and extend it with CoreBluetooth and managed USB where available. Exercise permissions, location and Photos on both phone and tablet |
-| First    | macOS          | ARM64 tests and Intel core build, USB example checked on both    | Share Swift adapters, test managed and direct USB separately, handle competing image importers                                                             |
-| Next     | Linux          | ARM64 SDK tests and x86-64 USB example tests in Linux containers | BlueZ adapter, network selection, USB permissions and real-device tests                                                                                    |
-| Deferred | Windows        | x86-64 core build                                                | Native USB example toolchain, BLE and networking adapters, driver choice and hardware tests when a host is available                                       |
+| Priority | Platform       | Verified without a camera                                           | Remaining integration work                                                                                                                                         |
+| -------- | -------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| First    | Android        | ARM64 core and BLE builds                                           | Kotlin bridge, BLE Java/JNI setup, USB host permission and endpoints, network selection, foreground transfer and MediaStore                                        |
+| First    | iOS and iPadOS | ARM64 device and simulator core and BLE builds                      | Reuse the Swift shell and connect it to the shared BLE central and managed USB where available. Exercise permissions, location and Photos on both phone and tablet |
+| First    | macOS          | ARM64 tests, Intel core build, USB and BLE examples checked on both | Share Swift adapters, test managed and direct USB separately, handle competing image importers                                                                     |
+| Next     | Linux          | ARM64 SDK and mock BlueZ tests, x86-64 USB example tests            | BlueZ bond verification, network selection, USB permissions and real-device tests                                                                                  |
+| Deferred | Windows        | x86-64 core build                                                   | Native USB example toolchain, BLE and networking adapters, driver choice and hardware tests when a host is available                                               |
 
 For Linux, run the following on the target or in a Linux container. The first
 suite excludes the optional RAW command-line USB adapter. The second covers the
 desktop USB example without connecting to a camera.
 
 ```sh
-cargo test --locked --no-default-features --tests -p fujimod --features fujimod/camera-sdk -p fujimod-ptp -p fujimod-fuji-ptp -p fujimod-fuji-bluetooth -p fujimod-fuji-wireless -p fujimod-photo-metadata -p fujimod-qr -p fujimod-raw-conversion
+cargo test --locked --no-default-features --tests -p fujimod --features fujimod/camera-ble -p fujimod-ptp -p fujimod-fuji-ptp -p fujimod-fuji-bluetooth -p fujimod-fuji-wireless -p fujimod-photo-metadata -p fujimod-qr -p fujimod-raw-conversion
 cargo test --locked -p fujimod --features camera-sdk,usb --example camera_usb
 ```
 
@@ -139,6 +148,6 @@ workflow and its evidence before deciding to port code.
 
 FujiMod [adapted Fuji Bridge BLE code](../fuji-bluetooth/THIRD_PARTY.md)
 and uses its [Wi-Fi observations](../fuji-wireless/GALLERY.md#fast-browsing-metadata).
-The Android and Linux adapters remain separate work. Preserve license notices
+The central uses btleplug for Android and Linux. Preserve license notices
 for each source port. A protocol reference alone does not establish hardware
 support.
