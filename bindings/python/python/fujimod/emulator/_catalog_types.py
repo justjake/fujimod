@@ -2109,7 +2109,7 @@ class ConstructionMotors(TypedDict, total=False):
 
 
 class ConstructionMt5931(TypedDict, total=False):
-    capability_reply: Required[list[int]]
+    capability_reply: NotRequired[list[int] | None]
     mac_address: Required[list[int]]
 
 
