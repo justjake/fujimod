@@ -4,6 +4,7 @@
 mod storage;
 
 use super::{ptp, wireless};
+use futures_lite::io::{AsyncRead, AsyncWrite};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
@@ -84,6 +85,21 @@ pub struct Library<'a, T> {
     limits: CatalogLimits,
     origin: Arc<()>,
     source: Source<'a, T>,
+}
+
+impl<'a, S: AsyncRead + AsyncWrite + Unpin> Library<'a, ptp::StreamTransport<S>> {
+    /// Borrow a gallery after CameraSession::open_gallery. Use the camera
+    /// returned by the same introduction for the saved-photo identity.
+    pub fn connected(
+        owner: &'a mut wireless::client::CameraSession<S>,
+        camera: &wireless::Camera,
+        limits: CatalogLimits,
+    ) -> Result<Self> {
+        let (session, gallery) = owner
+            .gallery()
+            .ok_or_else(|| invalid("camera gallery is not open"))?;
+        Self::wifi(session, &camera.name, gallery, limits)
+    }
 }
 
 impl<'a, T: ptp::StreamingTransport> Library<'a, T> {

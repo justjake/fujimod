@@ -144,6 +144,17 @@ where
         self.session.as_mut()?.gallery()
     }
 
+    /// Browse the open gallery using this connection's camera name for receipts.
+    pub fn photos(
+        &mut self,
+        limits: super::photos::CatalogLimits,
+    ) -> Result<super::photos::Library<'_, super::ptp::StreamTransport<N::Stream>>> {
+        let (Some(session), Some(camera)) = (&mut self.session, &self.camera) else {
+            return Err(Error::Protocol("camera is not connected".into()));
+        };
+        super::photos::Library::connected(session, camera, limits)
+    }
+
     pub async fn start_remote(
         &mut self,
         entry: Entry,

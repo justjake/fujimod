@@ -5,6 +5,7 @@ use fujimod_fuji_wireless::{
     import::Destination,
     receiver::{Error, Limits, Outcome, Receiver},
 };
+use fujimod_photo_metadata::{CaptureTime, GeotagOptions, Location, Track, TrackPoint};
 use std::{
     io::{Read, Write},
     net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener, TcpStream, UdpSocket},
@@ -169,12 +170,12 @@ fn info() -> Vec<u8> {
     b.extend(0u16.to_le_bytes());
     b.extend(4u32.to_le_bytes());
     b.extend([0; 40]);
-    for s in ["DSCF0001.JPG", "20261212T120000", "", ""] {
+    for s in ["DSCF0001.JPG", "19700101T000000", "", ""] {
         fujimod_ptp::write_string(&mut b, s);
     }
     b
 }
-fn replies() -> Vec<u8> {
+fn replies(saved: bool) -> Vec<u8> {
     let mut ackbody = 7u32.to_le_bytes().to_vec();
     ackbody.extend([0xab; 16]);
     for u in "RECEIPT-CAMERA".encode_utf16().chain([0]) {
@@ -188,7 +189,7 @@ fn replies() -> Vec<u8> {
         events.extend(code.to_le_bytes());
         events.extend(value.to_le_bytes());
     }
-    [
+    let mut bytes = [
         ack,
         ok(1),
         data(2, &events),
@@ -199,15 +200,18 @@ fn replies() -> Vec<u8> {
         ok(7),
         data(8, &info()),
         ok(9),
-        data(10, &info()),
-        data(11, &[1, 2, 3, 4]),
-        ok(12),
-        fujimod_ptp::END.to_vec(),
     ]
-    .concat()
+    .concat();
+    if !saved {
+        bytes.extend(data(10, &info()));
+        bytes.extend(data(11, b"\xff\xd8\xff\xd9"));
+        bytes.extend(ok(12));
+    }
+    bytes.extend(fujimod_ptp::END);
+    bytes
 }
-#[test]
-fn complete_import_uses_durable_destination_and_camera_name_receipt() {
+
+fn run_import(disk: &mut wireless::storage::Disk, saved: bool) -> Outcome {
     let (mut receiver, notify, ptp) = setup(Purpose::Import, Duration::from_secs(3));
     let address = receiver.local_addr().unwrap();
     let peer = std::thread::spawn(move || {
@@ -218,17 +222,15 @@ fn complete_import_uses_durable_destination_and_camera_name_receipt() {
             .unwrap();
         let mut intro = [0; 82];
         socket.read_exact(&mut intro).unwrap();
-        socket.write_all(&replies()).unwrap();
+        socket.write_all(&replies(saved)).unwrap();
         let mut sent = vec![];
         socket.read_to_end(&mut sent).unwrap();
         assert!(!sent.is_empty());
     });
-    let root = tempfile::tempdir().unwrap();
-    let mut disk = wireless::storage::Disk::open(root.path()).unwrap();
     let mut updates = vec![];
     let result = receiver
         .receive(
-            &mut disk,
+            disk,
             |_, _, _| true,
             &AtomicBool::new(false),
             |p| {
@@ -237,6 +239,35 @@ fn complete_import_uses_durable_destination_and_camera_name_receipt() {
             },
         )
         .unwrap();
+    peer.join().unwrap();
+    assert!(!updates.is_empty());
+    result
+}
+
+#[test]
+fn geotagged_import_uses_original_receipt_on_reconnect() {
+    let root = tempfile::tempdir().unwrap();
+    let location = Location {
+        latitude: 10.0,
+        longitude: 20.0,
+        altitude_meters: None,
+    };
+    let track = Track::new(vec![TrackPoint {
+        unix_seconds: 0,
+        nanosecond: 0,
+        location,
+    }])
+    .unwrap();
+    let options = GeotagOptions {
+        capture_time: Some(
+            CaptureTime::parse("1970:01:01 00:00:00", Some("+00:00"), None).unwrap(),
+        ),
+        ..Default::default()
+    };
+    let mut disk = wireless::storage::Disk::open(root.path())
+        .unwrap()
+        .with_geotagging(track, options, 4);
+    let result = run_import(&mut disk, false);
     let Outcome::Imported {
         camera_name,
         progress,
@@ -248,21 +279,46 @@ fn complete_import_uses_durable_destination_and_camera_name_receipt() {
     assert_eq!(camera_name, "RECEIPT-CAMERA");
     assert_eq!(progress.saved, 1);
     assert_eq!(progress.bytes, 4);
-    assert!(!updates.is_empty());
     let photo = Photo {
         filename: "DSCF0001.JPG".into(),
-        capture_date: "20261212T120000".into(),
+        capture_date: "19700101T000000".into(),
         size: 4,
     };
     let publication = disk.lookup(&camera_name, &photo).unwrap().unwrap();
-    assert_eq!(std::fs::read(publication.path).unwrap(), [1, 2, 3, 4]);
+    let bytes = std::fs::read(&publication.path).unwrap();
+    assert!(bytes.len() > photo.size as usize);
+    assert_eq!(
+        fujimod_photo_metadata::read(&bytes)
+            .unwrap()
+            .location()
+            .unwrap(),
+        Some(location)
+    );
     assert!(disk.saved(&camera_name, &photo));
     assert!(!disk.saved("TEST-CAMERA", &photo));
-    peer.join().unwrap();
+    drop(disk);
+
+    let mut reopened = wireless::storage::Disk::open(root.path()).unwrap();
+    let Outcome::Imported { progress, .. } = run_import(&mut reopened, true) else {
+        panic!("not an import")
+    };
+    assert_eq!(
+        (
+            progress.offered,
+            progress.total,
+            progress.saved,
+            progress.bytes
+        ),
+        (1, 0, 0, 0)
+    );
+    assert_eq!(
+        reopened.lookup(&camera_name, &photo).unwrap().unwrap().path,
+        publication.path
+    );
 }
 
 fn introduction_replies() -> Vec<u8> {
-    let bytes = replies();
+    let bytes = replies(false);
     let mut offset = u32::from_le_bytes(bytes[..4].try_into().unwrap()) as usize;
     loop {
         let length = u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap()) as usize;
