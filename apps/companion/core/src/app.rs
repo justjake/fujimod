@@ -102,6 +102,9 @@ pub enum AssetFailure {
 #[serde(rename_all = "camelCase")]
 pub enum Input {
     Refresh {},
+    TransferExpired {
+        request: u64,
+    },
     Launch {
         name: String,
         #[serde(default)]
@@ -170,6 +173,12 @@ pub enum Input {
 #[serde(rename_all = "camelCase")]
 pub enum Operation {
     LoadHistory {},
+    BeginTransfer {
+        request: u64,
+    },
+    EndTransfer {
+        request: u64,
+    },
     AuthorizePhotos {
         run: u64,
     },
@@ -262,6 +271,7 @@ pub struct Model {
     pub activity: bool,
     read_access: ReadAccess,
     sequence: u64,
+    transfer: Option<u64>,
     pub log: VecDeque<String>,
     pub wanted: bool,
     pub tracking: bool,
@@ -326,9 +336,30 @@ impl Model {
         self.record("Geotagging stopped".into());
     }
 
+    // A worker invalidates the view. Emit OS effects only on the corresponding
+    // shell refresh, never on the worker thread or while waiting for an offer.
+    fn transfer_runtime(&mut self, ops: &mut Vec<Operation>) {
+        let active = matches!(self.run, Run::Running | Run::Stopping)
+            && matches!(self.status.phase, Phase::Connecting | Phase::Importing);
+        if active && self.transfer.is_none() {
+            self.sequence += 1;
+            let request = self.sequence;
+            self.transfer = Some(request);
+            ops.push(Operation::BeginTransfer { request });
+        } else if !active && let Some(request) = self.transfer.take() {
+            ops.push(Operation::EndTransfer { request });
+        }
+    }
+
     pub fn update(&mut self, input: Input, ops: &mut Vec<Operation>) {
         use Input::*;
         match input {
+            Refresh {} => self.transfer_runtime(ops),
+            TransferExpired { request } if self.transfer == Some(request) => {
+                // The OS already released the assertion. Retain this ID until the
+                // transfer ends so the next progress tick cannot request another.
+                self.record("Background transfer time expired".into());
+            }
             Launch {
                 name,
                 hotspot,
@@ -376,6 +407,7 @@ impl Model {
                 }
                 self.run = Run::Idle;
                 self.status = View::default();
+                self.transfer_runtime(ops);
                 self.record("Receiver stopped".into());
                 if registered {
                     self.begin(false, ops);
@@ -801,6 +833,53 @@ mod tests {
             view(send(&app, json!({"ended":{"run":2}})))["primary"]["action"],
             "start"
         );
+    }
+
+    #[test]
+    fn runtime_is_scoped_to_active_transfers_and_expiration_does_not_restart_it() {
+        let app = Application::default();
+        launch(&app);
+        send(&app, json!({"permission":{"run":1,"granted":true}}));
+        let refresh = || send(&app, json!({"refresh":{}})).effects;
+        assert!(refresh().is_empty());
+        app.dispatch(Event::Connecting("X70".into()));
+        assert!(matches!(
+            refresh()[..],
+            [Operation::BeginTransfer { request: 1 }]
+        ));
+        app.dispatch(Event::Transfer(Progress::default()));
+        assert!(refresh().is_empty());
+        send(&app, json!({"transferExpired":{"request":1}}));
+        assert!(refresh().is_empty());
+        app.dispatch(Event::Finished(Progress::default()));
+        assert!(matches!(
+            refresh()[..],
+            [Operation::EndTransfer { request: 1 }]
+        ));
+        assert!(refresh().is_empty());
+        app.dispatch(Event::Connecting("X70".into()));
+        assert!(matches!(
+            refresh()[..],
+            [Operation::BeginTransfer { request: 2 }]
+        ));
+        send(&app, json!({"transferExpired":{"request":1}}));
+        app.dispatch(Event::Failed("disconnected".into()));
+        assert!(matches!(
+            refresh()[..],
+            [Operation::EndTransfer { request: 2 }]
+        ));
+        app.dispatch(Event::Transfer(Progress::default()));
+        assert!(matches!(
+            refresh()[..],
+            [Operation::BeginTransfer { request: 3 }]
+        ));
+        invoke(&app, "stop");
+        assert!(refresh().is_empty());
+        let end = send(&app, json!({"ended":{"run":1}}));
+        assert!(matches!(
+            end.effects[..],
+            [Operation::EndTransfer { request: 3 }]
+        ));
     }
 
     #[test]

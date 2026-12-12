@@ -77,11 +77,56 @@ private final class Worker: @unchecked Sendable {
   }
 }
 
+// System handles stay native. Crux decides when an import starts and ends.
+@MainActor final class TransferRuntime {
+  private(set) var request: UInt64?
+  #if os(iOS)
+    private var task = UIBackgroundTaskIdentifier.invalid
+  #else
+    private var activity: NSObjectProtocol?
+  #endif
+
+  func begin(_ id: UInt64, expired: @escaping (UInt64) -> Void) {
+    if let request { end(request) }
+    request = id
+    #if os(iOS)
+      task = UIApplication.shared.beginBackgroundTask(withName: "Save camera photos") {
+        [weak self] in
+        guard let self, self.request == id else { return }
+        self.end(id)
+        expired(id)
+      }
+      if task == .invalid {
+        request = nil
+        expired(id)
+      }
+    #else
+      activity = ProcessInfo.processInfo.beginActivity(
+        options: .userInitiatedAllowingIdleSystemSleep, reason: "Save camera photos")
+    #endif
+  }
+
+  func end(_ id: UInt64) {
+    guard request == id else { return }
+    request = nil
+    #if os(iOS)
+      if task != .invalid {
+        UIApplication.shared.endBackgroundTask(task)
+        task = .invalid
+      }
+    #else
+      if let activity { ProcessInfo.processInfo.endActivity(activity) }
+      activity = nil
+    #endif
+  }
+}
+
 @MainActor final class Session: ObservableObject {
   @Published private(set) var view: AppView
   let assets = PhotoAdapter()
   private let core: AppCore
   private let location = LocationAdapter()
+  private let runtime = TransferRuntime()
   private var worker: Worker?
   private let defaults = UserDefaults.standard
   private let guid: UUID
@@ -155,6 +200,10 @@ private final class Worker: @unchecked Sendable {
 
   private func execute(_ command: Operation) {
     switch command {
+    case .beginTransfer(let request):
+      runtime.begin(request) { [weak self] id in self?.send(.transferExpired(request: id)) }
+    case .endTransfer(let request):
+      runtime.end(request)
     case .loadHistory:
       Task {
         let app = core

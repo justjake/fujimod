@@ -46,6 +46,18 @@ final class GeotagTests: XCTestCase {
 }
 
 final class AppCoreTests: XCTestCase {
+  @MainActor func testLateTransferEndCannotReleaseCurrentTask() {
+    let runtime = TransferRuntime()
+    defer { runtime.end(2) }
+    runtime.begin(1) { _ in XCTFail("Unexpected expiration") }
+    runtime.end(1)
+    runtime.begin(2) { _ in XCTFail("Unexpected expiration") }
+    runtime.end(1)
+    XCTAssertEqual(runtime.request, 2)
+    runtime.end(2)
+    XCTAssertNil(runtime.request)
+  }
+
   func testMenusAndAuthorizationAcrossBridge() {
     let app = AppCore()
     let first = app.dispatch(
