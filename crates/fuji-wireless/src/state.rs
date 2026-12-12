@@ -4,8 +4,12 @@ use fujimod_ptp::{GET_DEVICE_PROP_VALUE, Reader, Session, Transport};
 
 /// The properties that changed since the last read.
 pub const EVENTS: u16 = 0xd212;
+/// The number of photos an import offers.
+pub const OBJECT_COUNT: u16 = 0xd222;
 /// Exact file sizes in ObjectInfo during PC AUTO SAVE.
 pub const CORRECT_FILE_SIZE: u16 = 0xd227;
+/// Progress text the camera shows during an import.
+pub const PROGRESS: u16 = 0xd228;
 pub const CAMERA_STATE: u16 = 0xdf00;
 pub const CLIENT_STATE: u16 = 0xdf01;
 /// The PC AUTO SAVE protocol version.

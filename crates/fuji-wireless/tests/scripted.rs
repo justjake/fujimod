@@ -2,8 +2,10 @@
 //! what the library sent is checked afterwards.
 use fujimod_fuji_wireless::{
     AUTOSAVE_VERSION, CAMERA_STATE, CLIENT_STATE, CORRECT_FILE_SIZE, Client, EVENTS, Error,
-    begin_import, connect, download, object_handles, object_info,
+    OBJECT_COUNT, PART, PROGRESS, Photo, abort, begin_import, connect, download, download_part,
+    finish, progress, unsaved,
 };
+use fujimod_ptp::END;
 use futures_lite::{
     future::block_on,
     io::{AsyncRead, AsyncWrite, Cursor},
@@ -95,38 +97,73 @@ fn client() -> Client {
     }
 }
 
-#[test]
-fn a_pc_auto_save_import_downloads_the_offered_photo() {
-    let jpeg = [0xff, 0xd8, 0xff, 0xe1, 1, 2, 3, 0xff, 0xd9];
+fn object_info(filename: &str, capture_date: &str, size: u32) -> Vec<u8> {
     let mut info = Vec::new();
     info.extend_from_slice(&0x0001_0001u32.to_le_bytes());
     info.extend_from_slice(&0x3801u16.to_le_bytes());
     info.extend_from_slice(&0u16.to_le_bytes());
-    info.extend_from_slice(&(jpeg.len() as u32).to_le_bytes());
+    info.extend_from_slice(&size.to_le_bytes());
     info.extend_from_slice(&0u16.to_le_bytes());
     for value in [0u32; 7] {
         info.extend_from_slice(&value.to_le_bytes());
     }
     info.extend_from_slice(&0u16.to_le_bytes());
     info.extend_from_slice(&[0; 8]);
-    for text in ["DSCF0001.JPG", "", "", ""] {
+    for text in [filename, capture_date, "", ""] {
         string(&mut info, text);
     }
-    let mut handles = 1u32.to_le_bytes().to_vec();
-    handles.extend_from_slice(&5u32.to_le_bytes());
+    info
+}
+fn progress_text(text: &str) -> Vec<u8> {
+    let mut out = Vec::new();
+    string(&mut out, text);
+    out
+}
 
+/// The containers the library sent after its opening request.
+fn sent_containers(sent: &[u8]) -> Vec<(u16, u16, u32, Vec<u8>)> {
+    let mut rest = &sent[82..];
+    let mut containers = Vec::new();
+    while rest.len() >= 12 {
+        let length = u32::from_le_bytes(rest[0..4].try_into().unwrap()) as usize;
+        let kind = u16::from_le_bytes([rest[4], rest[5]]);
+        let code = u16::from_le_bytes([rest[6], rest[7]]);
+        let transaction = u32::from_le_bytes(rest[8..12].try_into().unwrap());
+        containers.push((kind, code, transaction, rest[12..length].to_vec()));
+        rest = &rest[length..];
+    }
+    assert!(rest.is_empty() || rest == END, "{rest:x?}");
+    containers
+}
+fn p(value: u16) -> Vec<u8> {
+    u32::from(value).to_le_bytes().to_vec()
+}
+fn params(values: &[u32]) -> Vec<u8> {
+    values.iter().flat_map(|v| v.to_le_bytes()).collect()
+}
+
+#[test]
+fn an_import_saves_the_new_photo_in_parts_and_the_camera_ends_it() {
+    let new = (0..PART as usize + 3).map(|i| i as u8).collect::<Vec<_>>();
     let mut replies = acknowledgement("X100T");
     for part in [
         ok(1),
-        data(2, &events(&[(CAMERA_STATE, 3)])),
+        data(2, &events(&[(CAMERA_STATE, 3), (OBJECT_COUNT, 2)])),
         ok(3),
         data(4, &events(&[])),
         data(5, &2u32.to_le_bytes()),
         ok(6),
         ok(7),
-        data(8, &handles),
-        data(9, &info),
-        data(10, &jpeg),
+        data(
+            8,
+            &object_info("DSCF0002.JPG", "20261212T101500", new.len() as u32),
+        ),
+        data(9, &object_info("DSCF0001.JPG", "20261211T090000", 9)),
+        ok(10),
+        data(11, &new[..PART as usize]),
+        data(12, &new[PART as usize..]),
+        ok(13),
+        END.to_vec(),
     ] {
         replies.extend(part);
     }
@@ -135,45 +172,50 @@ fn a_pc_auto_save_import_downloads_the_offered_photo() {
         replies: Cursor::new(replies),
         sent: sent.clone(),
     };
+    let saved = Photo {
+        filename: "DSCF0001.JPG".into(),
+        capture_date: "20261211T090000".into(),
+        size: 9,
+    };
 
-    let (handles, info, bytes, name) = block_on(async {
+    let (count, offered, bytes, name) = block_on(async {
         let (mut session, camera) = connect(camera, &client()).await.unwrap();
-        begin_import(&mut session).await.unwrap();
-        let handles = object_handles(&mut session).await.unwrap();
-        let info = object_info(&mut session, handles[0]).await.unwrap();
-        let bytes = download(&mut session, handles[0]).await.unwrap();
-        (handles, info, bytes, camera.name)
+        let count = begin_import(&mut session).await.unwrap();
+        let offered = unsaved(&mut session, count, |photo| *photo == saved)
+            .await
+            .unwrap();
+        progress(&mut session, 0, offered.len() as u32)
+            .await
+            .unwrap();
+        let (handle, info) = &offered[0];
+        let bytes = download(&mut session, *handle, info).await.unwrap();
+        progress(&mut session, 1, offered.len() as u32)
+            .await
+            .unwrap();
+        finish(session).await.unwrap();
+        (count, offered, bytes, camera.name)
     });
     assert_eq!(name, "X100T");
-    assert_eq!(handles, [5]);
-    assert_eq!(info.filename, "DSCF0001.JPG");
-    assert_eq!(bytes, jpeg);
+    assert_eq!(count, 2);
+    assert_eq!(offered.len(), 1);
+    assert_eq!(offered[0].0, 2);
+    assert_eq!(offered[0].1.filename, "DSCF0002.JPG");
+    assert!(bytes == new);
 
     let sent = sent.lock().unwrap();
-    let (request, mut rest) = sent.split_at(82);
     assert_eq!(
-        &request[0..12],
+        &sent[0..12],
         [82, 0, 0, 0, 1, 0, 0, 0, 0xf2, 0xe4, 0x53, 0x8f]
     );
     assert_eq!(
-        &request[28..42],
+        &sent[28..42],
         "FUJIMOD"
             .encode_utf16()
             .flat_map(u16::to_le_bytes)
             .collect::<Vec<_>>()
     );
-    let mut commands = Vec::new();
-    while !rest.is_empty() {
-        let length = u32::from_le_bytes(rest[0..4].try_into().unwrap()) as usize;
-        let kind = u16::from_le_bytes([rest[4], rest[5]]);
-        let code = u16::from_le_bytes([rest[6], rest[7]]);
-        let transaction = u32::from_le_bytes(rest[8..12].try_into().unwrap());
-        commands.push((kind, code, transaction, rest[12..length].to_vec()));
-        rest = &rest[length..];
-    }
-    let p = |value: u16| u32::from(value).to_le_bytes().to_vec();
     assert_eq!(
-        commands,
+        sent_containers(&sent),
         [
             (1, 0x1002, 1, 1u32.to_le_bytes().to_vec()),
             (1, 0x1015, 2, p(EVENTS)),
@@ -185,18 +227,67 @@ fn a_pc_auto_save_import_downloads_the_offered_photo() {
             (2, 0x1016, 6, 2u32.to_le_bytes().to_vec()),
             (1, 0x1016, 7, p(CORRECT_FILE_SIZE)),
             (2, 0x1016, 7, 1u16.to_le_bytes().to_vec()),
-            (
-                1,
-                0x1007,
-                8,
-                [0xffff_ffffu32, 0, 0]
-                    .iter()
-                    .flat_map(|v| v.to_le_bytes())
-                    .collect()
-            ),
-            (1, 0x1008, 9, 5u32.to_le_bytes().to_vec()),
-            (1, 0x1009, 10, 5u32.to_le_bytes().to_vec()),
+            (1, 0x1008, 8, params(&[2])),
+            (1, 0x1008, 9, params(&[1])),
+            (1, 0x1016, 10, p(PROGRESS)),
+            (2, 0x1016, 10, progress_text("0/1")),
+            (1, 0x101b, 11, params(&[2, 0, PART])),
+            (1, 0x101b, 12, params(&[2, PART, PART])),
+            (1, 0x1016, 13, p(PROGRESS)),
+            (2, 0x1016, 13, progress_text("1/1")),
+            (1, 0x1016, 14, p(CORRECT_FILE_SIZE)),
+            (2, 0x1016, 14, 0u16.to_le_bytes().to_vec()),
         ]
+    );
+    assert!(!sent.ends_with(&END));
+}
+
+#[test]
+fn an_aborted_import_closes_the_session_and_ends_it() {
+    let mut replies = acknowledgement("X70");
+    for part in [ok(1), ok(2), ok(3), ok(4)] {
+        replies.extend(part);
+    }
+    let sent = Arc::new(Mutex::new(Vec::new()));
+    let camera = Camera {
+        replies: Cursor::new(replies),
+        sent: sent.clone(),
+    };
+    block_on(async {
+        let (session, _) = connect(camera, &client()).await.unwrap();
+        abort(session, 3, 4).await.unwrap();
+    });
+    let sent = sent.lock().unwrap();
+    assert_eq!(
+        sent_containers(&sent),
+        [
+            (1, 0x1002, 1, 1u32.to_le_bytes().to_vec()),
+            (1, 0x1016, 2, p(PROGRESS)),
+            (2, 0x1016, 2, progress_text("3/4:ERR(-1)")),
+            (1, 0x1016, 3, p(CORRECT_FILE_SIZE)),
+            (2, 0x1016, 3, 0u16.to_le_bytes().to_vec()),
+            (1, 0x1003, 4, vec![]),
+        ]
+    );
+    assert!(sent.ends_with(&END));
+}
+
+#[test]
+fn a_cancel_on_the_camera_ends_the_pending_call() {
+    let mut replies = acknowledgement("X70");
+    replies.extend(ok(1));
+    replies.extend(END);
+    let camera = Camera {
+        replies: Cursor::new(replies),
+        sent: Default::default(),
+    };
+    let error = block_on(async {
+        let (mut session, _) = connect(camera, &client()).await.unwrap();
+        download_part(&mut session, 1, 0).await.err().unwrap()
+    });
+    assert!(
+        matches!(error, Error::Ptp(fujimod_ptp::Error::Ended)),
+        "{error}"
     );
 }
 
@@ -218,6 +309,31 @@ fn a_camera_in_another_state_is_not_imported_from() {
     let mut replies = acknowledgement("X100T");
     replies.extend(ok(1));
     replies.extend(data(2, &events(&[(CAMERA_STATE, 1)])));
+    let camera = Camera {
+        replies: Cursor::new(replies),
+        sent: Default::default(),
+    };
+    let error = block_on(async {
+        let (mut session, _) = connect(camera, &client()).await.unwrap();
+        begin_import(&mut session).await.err().unwrap()
+    });
+    assert!(matches!(error, Error::Protocol(_)), "{error}");
+}
+
+#[test]
+fn an_import_without_a_photo_count_is_refused() {
+    let mut replies = acknowledgement("X100T");
+    for part in [
+        ok(1),
+        data(2, &events(&[(CAMERA_STATE, 3)])),
+        ok(3),
+        data(4, &events(&[])),
+        data(5, &2u32.to_le_bytes()),
+        ok(6),
+        ok(7),
+    ] {
+        replies.extend(part);
+    }
     let camera = Camera {
         replies: Cursor::new(replies),
         sent: Default::default(),

@@ -1,9 +1,10 @@
 //! An emulated X70 registers a virtual PC through its menus and sends it a
 //! photo with PC AUTO SAVE; `fujimod-fuji-wireless` imports the photo through
-//! the PC's bridge to the camera's PTP port.
+//! the PC's bridge to the camera's PTP port, and the camera completes the
+//! import.
 use super::*;
 use fujimod_fuji_wireless::{
-    Client, PTP_PORT, begin_import, connect, download, object_handles, object_info,
+    Client, PTP_PORT, begin_import, connect, download, finish, progress, unsaved,
 };
 use futures_lite::io::AssertAsync;
 use std::net::{TcpListener, TcpStream};
@@ -35,7 +36,8 @@ fn free_port() -> u16 {
         .port()
 }
 
-/// Imports every photo the camera offers, connecting once the bridge listens.
+/// Imports every photo the camera offers, connecting once the bridge listens,
+/// and waits for the camera to close the connection.
 fn import(port: u16) -> Result<Vec<(String, Vec<u8>)>, String> {
     let started = Instant::now();
     let stream = loop {
@@ -51,18 +53,33 @@ fn import(port: u16) -> Result<Vec<(String, Vec<u8>)>, String> {
         name: "FUJIMOD".into(),
         guid: *b"fujimod-pc-save-",
     };
-    futures_lite::future::block_on(async {
+    let watcher = stream.try_clone().unwrap();
+    let photos = futures_lite::future::block_on(async {
         let (mut session, camera) = connect(AssertAsync::new(stream), &client).await?;
         assert_eq!(camera.name, "X70");
-        begin_import(&mut session).await?;
+        let count = begin_import(&mut session).await?;
+        let offered = unsaved(&mut session, count, |_| false).await?;
+        progress(&mut session, 0, offered.len() as u32).await?;
         let mut photos = vec![];
-        for handle in object_handles(&mut session).await? {
-            let info = object_info(&mut session, handle).await?;
-            photos.push((info.filename, download(&mut session, handle).await?));
+        for (handle, info) in &offered {
+            photos.push((
+                info.filename.clone(),
+                download(&mut session, *handle, info).await?,
+            ));
+            progress(&mut session, photos.len() as u32, offered.len() as u32).await?;
         }
+        finish(session).await?;
         Ok(photos)
     })
-    .map_err(|error: fujimod_fuji_wireless::Error| error.to_string())
+    .map_err(|error: fujimod_fuji_wireless::Error| error.to_string())?;
+    let mut watcher = watcher;
+    watcher
+        .set_read_timeout(Some(Duration::from_secs(60)))
+        .unwrap();
+    match std::io::Read::read(&mut watcher, &mut [0; 1]) {
+        Ok(0) => Ok(photos),
+        other => Err(format!("the camera left the connection open: {other:?}")),
+    }
 }
 
 fn press(camera: &mut Camera, control: &str, settle_ms: u64) {

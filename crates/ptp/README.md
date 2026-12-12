@@ -16,7 +16,9 @@ has no USB or network dependency; a transport is a trait.
     `BulkPipe`, so the same session runs on native USB, WebUSB and cameras
     shared through the USB proxy.
   - `StreamTransport<S>` carries containers on a byte stream, delimited by
-    their length field, as Fujifilm cameras do over Wi-Fi.
+    their length field, as Fujifilm cameras do over Wi-Fi. Either side ends
+    the session with `END` (`08 00 00 00 ff ff ff ff`) in place of a
+    container; receiving it reads as `Error::Ended`, and `end` sends it.
 - **`Session<T: Transport>`:** opens and closes session 1 and runs
   transactions: a command, an optional data phase either way, and the
   response.

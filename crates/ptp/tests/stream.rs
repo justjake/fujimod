@@ -1,4 +1,4 @@
-use fujimod_ptp::{Error, Session, StreamTransport, Transport};
+use fujimod_ptp::{END, Error, Session, StreamTransport, Transport};
 use futures_lite::{
     future::block_on,
     io::{AsyncRead, AsyncWrite, Cursor},
@@ -101,5 +101,24 @@ fn rejects_invalid_length_and_truncated_payload() {
             let mut transport = StreamTransport::new(Cursor::new(header.to_vec()));
             assert!(matches!(transport.receive().await, Err(Error::Protocol(_))));
         }
+    });
+}
+
+#[test]
+fn either_side_ends_the_session_with_the_end_marker() {
+    block_on(async {
+        let mut replies = vec![12, 0, 0, 0, 3, 0, 1, 0x20, 0, 0, 0, 0]; // OpenSession response
+        replies.extend(END);
+        let transport = StreamTransport::new(MemoryStream {
+            replies: Cursor::new(replies),
+            ..Default::default()
+        });
+        let mut session = Session::open(transport).await.unwrap();
+        let ended = session.call(fujimod_ptp::GET_OBJECT, &[1], None).await;
+        assert!(matches!(ended, Err(Error::Ended)));
+
+        let transport = StreamTransport::new(MemoryStream::default());
+        let stream = transport.end().await.unwrap();
+        assert_eq!(stream.sent.into_inner(), END);
     });
 }
