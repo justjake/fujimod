@@ -1,6 +1,9 @@
 //! Durable PC AUTO SAVE caller. See examples/README.md for usage and recovery.
+#[path = "import/discovery.rs"]
+mod discovery;
 use fujimod_fuji_wireless::{
-    Client, Error, Photo, Result, connect,
+    Client, Error, PTP_PORT, Photo, Result, connect,
+    discovery::Purpose,
     import::{self, Destination},
 };
 use fujimod_photo_metadata::{GeotagOptions, GeotagOutcome, Track};
@@ -309,8 +312,14 @@ impl Destination for Disk {
 }
 fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args().skip(1).collect();
-    if args.len() != 2 && args.len() != 5 {
-        return Err("usage: import HOST:PORT DIRECTORY [TRACK.gpx UTC_OFFSET_SECONDS CLOCK_CORRECTION_SECONDS]".into());
+    const NAME: &str = "FUJIMOD";
+    if args == ["--register"] {
+        let camera = discovery::wait(Purpose::Register, NAME)?;
+        eprintln!("Answered registration from {camera} as {NAME}");
+        return Ok(());
+    }
+    if (args.len() != 2 && args.len() != 5) || args[0] == "--register" {
+        return Err("usage: import --register | (HOST:PORT | --listen) DIRECTORY [TRACK.gpx UTC_OFFSET_SECONDS CLOCK_CORRECTION_SECONDS]".into());
     }
     let (track, options) = if args.len() == 5 {
         (
@@ -326,7 +335,11 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         (None, GeotagOptions::default())
     };
     let mut disk = Disk::new(PathBuf::from(&args[1]), track, options)?;
-    let addresses: Vec<_> = args[0].to_socket_addrs()?.collect();
+    let addresses: Vec<_> = if args[0] == "--listen" {
+        vec![(discovery::wait(Purpose::Import, NAME)?, PTP_PORT).into()]
+    } else {
+        args[0].to_socket_addrs()?.collect()
+    };
     if addresses.is_empty() {
         return Err("no socket addresses".into());
     }
@@ -351,7 +364,7 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     stream.set_write_timeout(Some(Duration::from_secs(30)))?;
     futures_lite::future::block_on(async {
         let client = Client {
-            name: "FUJIMOD".into(),
+            name: NAME.into(),
             guid: *b"fujimod-import-1",
         };
         let (session, camera) = connect(AssertAsync::new(stream), &client).await?;

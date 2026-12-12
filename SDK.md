@@ -38,12 +38,13 @@ determines which operations are available, even on the same cable.
    change when adding GPS. Two cameras with the same name share the receipt
    namespace, so use distinct names or separate destination stores.
 
-The [disk example](crates/fuji-wireless/examples/README.md) starts at step 2
-with a camera already offering an import. It keeps unmodified originals when
+The [disk example](crates/fuji-wireless/examples/README.md) supports registration and one-off listening.
+Pass a direct address to start at step 2. It keeps unmodified originals when
 geotagging changes the output and never overwrites an unrelated file.
 
 ```sh
-cargo run -p fujimod-fuji-wireless --example import -- HOST:PORT DIRECTORY
+cargo run -p fujimod-fuji-wireless --example import -- --register
+cargo run -p fujimod-fuji-wireless --example import -- --listen DIRECTORY
 cargo run -p fujimod-fuji-wireless --example import -- HOST:PORT DIRECTORY track.gpx -18000 -30
 cargo run -p fujimod-photo-metadata --bin geotag -- track.gpx input.jpg output.jpg -18000 -30
 ```
