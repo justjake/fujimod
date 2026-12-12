@@ -65,6 +65,10 @@ struct Detail: Decodable, Identifiable {
   let chrome: Control
   let close: String
   let locationTitle: String
+  let exposure: [Reading]
+  struct Reading: Decodable {
+    let title, value: String
+  }
   let metadata: [Metadata]
   struct Metadata: Decodable, Identifiable {
     let title: String
