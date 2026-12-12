@@ -123,7 +123,7 @@ struct Input: Encodable {
 struct Operation: Decodable {
   enum Kind: String, Decodable {
     case loadHistory, authorizePhotos, receive, stop, preferences, gallery
-    case authorizeLocation, track, matched, openUrl, fetch, setLocation
+    case authorizeLocation, track, matched, openUrl, fetch, cancelFetch, setLocation
   }
   let effect: Kind
   let run: UInt64?

@@ -220,8 +220,13 @@ impl Model {
                 editing: d.editing,
                 loading: d.loading,
                 issue: d.issue.clone(),
-                full_size: (r.full_size_asset().is_some() && !d.available)
-                    .then(|| button(FullSize, "View full size", "expand", !d.loading)),
+                full_size: (r.full_size_asset().is_some() && !d.available).then(|| {
+                    if d.loading {
+                        button(CancelFetch, "Cancel loading", "dismiss", true)
+                    } else {
+                        button(FullSize, "View full size", "expand", true)
+                    }
+                }),
                 edit: d.editable.then(|| {
                     button(
                         EditLocation,

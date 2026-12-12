@@ -69,6 +69,7 @@ changing its location requires read/write permission for that asset.
 The filmstrip, swipes and arrow keys select adjacent imports. Pinch or
 double-tap to zoom and drag to pan. With read access the viewer requests
 the full image on open. Otherwise the expand action asks for that access.
+Cancel loading returns to the preview and ignores late image callbacks.
 Location edits affect Apple Photos. The receipt retains the import-time
 geotag status.
 
@@ -108,6 +109,16 @@ on the next offer. Killing the app between Photos commit and receipt rename
 can cause a duplicate. Deleting a photo outside the app leaves its receipt.
 
 ## Repeatable tests
+
+Run the Companion scheme on a simulator. The unit tests check the Swift
+bridge and location matching. The UI tests exercise photo sources,
+navigation, Settings and the viewer. Use the local peer below to import
+at least two distinct JPEGs before running the viewer tests.
+
+Run the cancellation case with add-only access and the location editor
+case with read/write access to the imported asset. The latter opens the
+editor and cancels without changing the asset. A Photos permission prompt
+that never appears prevents checking full-size viewing and location editing.
 
 From `core`, with PC AUTO SAVE ports free, run
 
