@@ -1,4 +1,8 @@
-use fujimod_fuji_wireless::{Error, Result, remote_session::*};
+use fujimod_fuji_wireless::{
+    Error, Result,
+    remote::{Direction, Step},
+    remote_session::*,
+};
 use fujimod_ptp::{Container, ContainerKind, Session, Transport};
 use futures_lite::{
     future::{block_on, pending},
@@ -8,6 +12,7 @@ use std::{collections::VecDeque, time::Duration};
 const LIMIT: Duration = Duration::from_secs(1);
 #[derive(Default)]
 struct Script {
+    changes: VecDeque<Vec<u8>>,
     refuse_movie_stop: bool,
     replies: VecDeque<Container<Vec<u8>>>,
     commands: Vec<(u16, u32, Vec<u8>)>,
@@ -23,7 +28,7 @@ impl Transport for Script {
                 } else if c.payload == 0x5001u32.to_le_bytes() {
                     vec![7, 0]
                 } else if c.payload == 0xd212u32.to_le_bytes() {
-                    vec![0, 0]
+                    self.changes.pop_front().unwrap_or_else(|| vec![0, 0])
                 } else {
                     vec![0; 4]
                 };
@@ -244,6 +249,19 @@ fn xapp_rejects_legacy_controls_before_io() {
         assert!(shooting.unlock_focus(LIMIT, pending()).await.is_err());
         assert!(shooting.last_preview(LIMIT, pending()).await.is_err());
         assert!(shooting.start_movie(LIMIT, pending()).await.is_err());
+        assert!(
+            shooting
+                .step(Step::Aperture, Direction::Increment, LIMIT, pending())
+                .await
+                .is_err()
+        );
+        assert!(
+            shooting
+                .poll_changes(LIMIT, pending())
+                .await
+                .unwrap()
+                .is_empty()
+        );
         shooting.stop(LIMIT, pending()).await.unwrap();
         drop(streams);
         assert!(
@@ -252,7 +270,7 @@ fn xapp_rejects_legacy_controls_before_io() {
                 .into_inner()
                 .commands
                 .iter()
-                .any(|c| [0x9020, 0x9021, 0x9022, 0x9026, 0x9027].contains(&c.0))
+                .any(|c| [0x9020, 0x9021, 0x9022, 0x9026, 0x9027, 0x902d].contains(&c.0))
         );
     });
 }
@@ -281,6 +299,69 @@ fn failed_movie_stop_keeps_tokens_and_does_not_terminate_capture() {
                 .commands
                 .iter()
                 .any(|c| c.0 == 0x1018)
+        );
+    });
+}
+
+#[test]
+fn relative_steps_and_status_preserve_wire_order() {
+    block_on(async {
+        let script = Script {
+            changes: VecDeque::from([
+                vec![1, 0, 7, 0x50, 12, 0, 0, 0],
+                vec![2, 0, 0xef, 0xde, 0, 0, 0, 1, 0xef, 0xde, 255, 255, 255, 255],
+            ]),
+            ..Default::default()
+        };
+        let mut shooting = Shooting::new(Session::attached(script, 1), Entry::LegacyDirect);
+        assert!(shooting.poll_changes(LIMIT, pending()).await.is_err());
+        let streams = shooting
+            .start(&mut Sockets::default(), 1024, LIMIT, pending())
+            .await
+            .unwrap();
+        assert_eq!(streams.initial_changes, [(0x5007, 12)]);
+        assert!(matches!(
+            shooting
+                .step(Step::Aperture, Direction::Decrement, LIMIT, async {})
+                .await,
+            Err(Error::Canceled)
+        ));
+        for (control, direction) in [
+            (Step::ShutterSpeed, Direction::Increment),
+            (Step::Aperture, Direction::Decrement),
+            (Step::Compensation, Direction::Increment),
+        ] {
+            shooting
+                .step(control, direction, LIMIT, pending())
+                .await
+                .unwrap();
+        }
+        assert_eq!(
+            shooting.poll_changes(LIMIT, pending()).await.unwrap(),
+            [(0xdeef, 1 << 24), (0xdeef, u32::MAX)]
+        );
+        assert!(
+            shooting
+                .poll_changes(LIMIT, pending())
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        shooting.stop(LIMIT, pending()).await.unwrap();
+        assert!(shooting.poll_changes(LIMIT, pending()).await.is_err());
+        let commands = shooting.into_session().into_inner().commands;
+        let steps: Vec<_> = commands
+            .iter()
+            .filter(|c| (0x902c..=0x902e).contains(&c.0))
+            .map(|c| (c.0, c.2.as_slice()))
+            .collect();
+        assert_eq!(
+            steps,
+            [
+                (0x902c, &[1, 0, 0, 0][..]),
+                (0x902d, &[0, 0, 0, 0][..]),
+                (0x902e, &[1, 0, 0, 0][..])
+            ]
         );
     });
 }

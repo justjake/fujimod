@@ -25,6 +25,19 @@ Call `stop` on the command owner after reader failure as well as normal exit.
 Then drop both readers to release their sockets. `stop` uses the original
 open-capture transaction ID, not the current command transaction.
 
+The first post-capture D212 poll is available in `streams.initial_changes`.
+Use `Shooting::poll_changes` for subsequent property changes on the command
+connection. These lists preserve duplicate codes and camera order. They are
+independent of notifications on the event socket.
+
+On legacy sessions, `Shooting::step` adjusts shutter speed, aperture or exposure
+compensation by one camera step. Use `remote::Direction::Increment` or
+`Decrement` and observe the actual value with a property read or status poll.
+The [operation codes](https://github.com/hkr/fuji-cam-wifi-tool/blob/c597fc42151f0e4c726714e63dd13552b9fad3aa/lib/include/message.hpp)
+and [direction argument](https://github.com/hkr/fuji-cam-wifi-tool/blob/c597fc42151f0e4c726714e63dd13552b9fad3aa/lib/src/commands.cpp#L289-L308)
+come from the legacy Camera Remote protocol. The owner rejects these commands
+on XApp sessions before any I/O.
+
 `property` retrieves the current standard descriptor; `set` retrieves it again,
 validates type, writability and allowed values, writes and reads back the accepted
 value. Bulk descriptor bytes remain available through `capture`; an unfamiliar
