@@ -1,5 +1,3 @@
-#[path = "gallery/resized_batch.rs"]
-mod resized_batch;
 #[path = "gallery/batch.rs"]
 mod batch;
 #[path = "gallery/inspect.rs"]
@@ -8,6 +6,8 @@ mod inspect;
 mod metadata;
 #[path = "gallery/resized.rs"]
 mod resized;
+#[path = "gallery/resized_batch.rs"]
+mod resized_batch;
 
 use fujimod_fuji_wireless::{CLIENT_STATE, EVENTS, OBJECT_COUNT, gallery::*};
 use fujimod_ptp::{
