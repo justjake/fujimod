@@ -1,12 +1,12 @@
 //! Inspect a native settings file offline. No connection or restore operations.
-use fujimod_fuji_ptp::backup::{NativeLook, SettingsFile, legacy, xt5::Inspector};
+use fujimod_fuji_ptp::backup::{NativeLook, SettingsFile, legacy, xe5, xt5::Inspector};
 use fujimod_fuji_ptp::recipe::{MAX_RECIPE_BYTES, Recipe};
 use std::{
     fs::{File, OpenOptions},
     io::{Read, Write},
 };
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-const HELP: &str = "settings_file slot FIRMWARE FILE N | look FIRMWARE FILE N | diff FIRMWARE BEFORE AFTER\nsettings_file xt5-slot FILE N | xt5-look FILE N | xt5-checksum FILE | xt5-diff BEFORE AFTER\nsettings_file legacy-slot FILE N | legacy-look FILE N | legacy-checksum FILE | legacy-diff BEFORE AFTER\nsettings_file legacy-plan FILE N RECIPE [--output NEW_FILE]";
+const HELP: &str = "settings_file slot FIRMWARE FILE N | look FIRMWARE FILE N | diff FIRMWARE BEFORE AFTER\nsettings_file xt5-slot FILE N | xt5-look FILE N | xt5-checksum FILE | xt5-diff BEFORE AFTER\nsettings_file legacy-slot FILE N | legacy-look FILE N | legacy-checksum FILE | legacy-diff BEFORE AFTER\nsettings_file legacy-plan FILE N RECIPE [--output NEW_FILE]\nsettings_file xe5-look FILE POSITION | xe5-plan FILE POSITION RECIPE [--output NEW_FILE]";
 
 fn load(path: &str) -> Result<SettingsFile> {
     let mut data = Vec::new();
@@ -34,7 +34,16 @@ fn main() -> Result<()> {
         ["look", firmware, path, slot] => {
             print_look(load(path)?.inspect_look(firmware, slot.parse()?)?)?;
         }
-        ["legacy-plan", path, slot, recipe, rest @ ..] => {
+        ["xe5-look", path, position] => {
+            print_look(xe5::Inspector::new(&load(path)?)?.inspect_look(position.parse()?)?)?;
+        }
+        [
+            command @ ("legacy-plan" | "xe5-plan"),
+            path,
+            slot,
+            recipe,
+            rest @ ..,
+        ] => {
             let output = match rest {
                 [] => None,
                 ["--output", path] => Some(*path),
@@ -49,25 +58,42 @@ fn main() -> Result<()> {
             if recipe.settings.is_empty() {
                 return Err("empty recipe".into());
             }
-            let plan = legacy::Inspector::new(&source)?.plan_recipe(slot.parse()?, &recipe)?;
-            for change in plan.changes() {
-                if let legacy::Difference::Field {
-                    slot,
-                    before,
-                    after,
-                } = change
-                {
-                    println!("C{slot} {before} -> {after}");
+            let edited = if *command == "xe5-plan" {
+                let plan = xe5::Inspector::new(&source)?.plan_recipe(slot.parse()?, &recipe)?;
+                for change in plan.changes() {
+                    println!(
+                        "FS{} {:?} {:02x?} -> {:02x?}",
+                        change.slot, change.before.setting, change.before.raw, change.after.raw
+                    );
                 }
-            }
-            for effect in plan.consequences() {
-                println!("{effect:?}");
-            }
-            if let Some((old, new)) = plan.checksum_change() {
-                println!("Checksum {old:#06x} -> {new:#06x}");
-            }
-            if let Some(path) = output {
-                let edited = plan.apply(&source)?;
+                for effect in plan.consequences() {
+                    println!("{effect:?}");
+                }
+                if let Some((old, new)) = plan.checksum_change() {
+                    println!("Checksum {old:#06x} -> {new:#06x}");
+                }
+                output.map(|_| plan.apply(&source)).transpose()?
+            } else {
+                let plan = legacy::Inspector::new(&source)?.plan_recipe(slot.parse()?, &recipe)?;
+                for change in plan.changes() {
+                    if let legacy::Difference::Field {
+                        slot,
+                        before,
+                        after,
+                    } = change
+                    {
+                        println!("C{slot} {before} -> {after}");
+                    }
+                }
+                for effect in plan.consequences() {
+                    println!("{effect:?}");
+                }
+                if let Some((old, new)) = plan.checksum_change() {
+                    println!("Checksum {old:#06x} -> {new:#06x}");
+                }
+                output.map(|_| plan.apply(&source)).transpose()?
+            };
+            if let (Some(path), Some(edited)) = (output, edited) {
                 let mut options = OpenOptions::new();
                 options.write(true).create_new(true);
                 #[cfg(unix)]

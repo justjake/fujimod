@@ -295,6 +295,9 @@ Not yet confirmed on a camera:
 the [XRFC converter](XRAW_RECIPE.md) for FP1/FP2/FP3, and
 [`fuji-ptp`](../fuji-ptp/SETTINGS.md) for a FujiKit look, portable SDK recipe
 or a single X100F, X-T3, X-T5 or X100VI backup slot. Look and slot numbers start at 1.
+For an X-E5 film simulation dial position, use `Source::Xe5Dial` or
+`recipe_file xe5-dial FILE POSITION` with a position from 1 to 3. The dial
+uses its own [native file layout](../fuji-ptp/XE5_DIAL.md).
 Use `Source::LegacyBackup` or `recipe_file legacy FILE SLOT` for X100F and X-T3.
 The X-T3 and X-T5 imports check their respective sample checksum rules. For investigating
 other X-T5 files, use the read-only inspector directly. X100VI currently

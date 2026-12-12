@@ -5,6 +5,7 @@ pub use look::NativeLook;
 pub use original::Receipt;
 
 pub mod legacy;
+pub mod xe5;
 pub mod xt5;
 
 use crate::settings::{Identity, check};

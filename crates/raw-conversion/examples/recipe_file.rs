@@ -7,7 +7,7 @@ use fujimod_raw_conversion::{
 use std::{fs::File, io::Read};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-const HELP: &str = "recipe_file [--accept-partial] [--raw-settings] [--wb-shift-scale unknown|direct|times20|heuristic] FORMAT FILE [ARGS]\nFormats: photo, fp1, fp2, fp3, portable, fujikit FILE LOOK, x100vi FILE FIRMWARE SLOT, xt5 FILE SLOT, legacy FILE SLOT (X100F or X-T3)";
+const HELP: &str = "recipe_file [--accept-partial] [--raw-settings] [--wb-shift-scale unknown|direct|times20|heuristic] FORMAT FILE [ARGS]\nFormats: photo, fp1, fp2, fp3, portable, fujikit FILE LOOK, x100vi FILE FIRMWARE SLOT, xt5 FILE SLOT, legacy FILE SLOT (X100F or X-T3), xe5-dial FILE POSITION";
 
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
@@ -100,6 +100,9 @@ fn parse_args<'a>(args: &[&'a str]) -> Result<(Source<'a>, &'a str, bool, bool)>
         ("x100vi", [firmware, slot]) => Source::X100viBackup {
             firmware,
             slot: slot.parse()?,
+        },
+        ("xe5-dial", [position]) => Source::Xe5Dial {
+            position: position.parse()?,
         },
         ("legacy", [slot]) => Source::LegacyBackup {
             slot: slot.parse()?,
