@@ -174,13 +174,31 @@ fn block86000(_builder: Builder<'_>, model: Model) -> Result<Built, String> {
     ))))
 }
 
-fn register_stub(_builder: Builder<'_>, model: Model) -> Result<Built, String> {
-    let Model::RegisterStub { options } = model else {
+fn register_stub(builder: Builder<'_>, model: Model) -> Result<Built, String> {
+    let Model::RegisterStub {
+        options,
+        clock_gate,
+    } = model
+    else {
         return Err("constructor called for another model kind".into());
     };
-    Ok(Built::Device(Box::new(
-        fujimod_emulator_devices::exr::register_stub::RegisterStub::new(options)?,
-    )))
+    let mut stub = fujimod_emulator_devices::exr::register_stub::RegisterStub::new(options)?;
+    if let Some(gate) = clock_gate {
+        let clock = builder
+            .built
+            .node_ids
+            .get(&gate.clock)
+            .and_then(|&id| builder.built.graph.nodes.get(id))
+            .ok_or_else(|| format!("{} needs clock node {} first", builder.name, gate.clock))?;
+        let clock: &dyn std::any::Any = &*clock.device;
+        let latch = clock
+            .downcast_ref::<fujimod_emulator_devices::exr::clocks::Clocks>()
+            .ok_or_else(|| format!("{} is not an EXR clock block", gate.clock))?
+            .latch(gate.offset)
+            .ok_or_else(|| format!("{} has no clock latch at {:#x}", gate.clock, gate.offset))?;
+        stub.wire_clock(latch, gate.mask)?;
+    }
+    Ok(Built::Device(Box::new(stub)))
 }
 
 fn sata_host(_builder: Builder<'_>, model: Model) -> Result<Built, String> {

@@ -1,8 +1,11 @@
 //! EXR clock mux/PLL latches; the PLL offsets and the latch set are declared
 //! inputs. Each PLL's enable bit 28 and lock bit 24 use virtual settling time.
 //! Frequencies and analog lock timing are unmeasured declared inputs.
+//! Latch words are published to the blocks whose clock gates they hold.
 use crate::{Cx, Device};
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 const BASE: u64 = 0xfff88000;
 /// Read-only readiness word; bit 16 is `reset_ready`.
@@ -46,6 +49,9 @@ pub struct Clocks {
     plls: Vec<usize>,
     /// Word indices of the declared latch registers.
     latches: Vec<usize>,
+    /// The current value of each declared latch, in declaration order, for
+    /// the blocks whose clock gates it holds.
+    published: Vec<Arc<AtomicU32>>,
     state: State,
 }
 impl Clocks {
@@ -90,12 +96,28 @@ impl Clocks {
         let mut registers = vec![0; WORDS];
         registers[READY as usize / 4] = u32::from(options.reset_ready) << 16;
         let due = vec![None; plls.len()];
+        let published = latches
+            .iter()
+            .map(|_| Arc::new(AtomicU32::new(0)))
+            .collect();
         Ok(Self {
             options,
             plls,
             latches,
+            published,
             state: State { registers, due },
         })
+    }
+    /// The live value of the latch at byte `offset`, for a block gated by it.
+    pub fn latch(&self, offset: u32) -> Option<Arc<AtomicU32>> {
+        let index = (offset.is_multiple_of(4)).then_some(offset as usize / 4)?;
+        let latch = self.latches.iter().position(|&l| l == index)?;
+        Some(self.published[latch].clone())
+    }
+    fn publish(&self) {
+        for (&latch, published) in self.latches.iter().zip(&self.published) {
+            published.store(self.state.registers[latch], Ordering::Release);
+        }
     }
     fn index(&self, address: u64, size: u8) -> Option<usize> {
         let offset = address.checked_sub(BASE)?;
@@ -148,6 +170,7 @@ impl Device for Clocks {
             self.state.due[pll] = due;
         } else {
             self.state.registers[index] = word;
+            self.publish();
         }
     }
     fn next_deadline(&self, _now: u64) -> Option<u64> {
@@ -182,6 +205,7 @@ impl Device for Clocks {
             return Err("invalid EXR clock checkpoint".into());
         }
         self.state = state;
+        self.publish();
         Ok(())
     }
 }
@@ -269,6 +293,28 @@ mod tests {
         let mut cx = host.cx();
         assert_eq!(model.read(&mut cx, BASE + 0x34, 4), 0);
         assert!(cx.is_unmodeled());
+    }
+    #[test]
+    fn latches_are_published_on_write_and_restore() {
+        let mut model = Clocks::new(Options {
+            settle_ticks: 5,
+            reset_ready: false,
+            plls: vec![0x40],
+            latches: vec![0x0, 0x28],
+        })
+        .unwrap();
+        assert!(model.latch(0x40).is_none());
+        assert!(model.latch(0x2c).is_none());
+        assert!(model.latch(0x2a).is_none());
+        let gate = model.latch(0x28).unwrap();
+        let mut host = TestHost::new();
+        write(&mut model, &mut host, BASE + 0x28, 0x14);
+        let saved = model.save();
+        assert_eq!(gate.load(Ordering::Acquire), 0x14);
+        write(&mut model, &mut host, BASE + 0x28, 0x4);
+        assert_eq!(gate.load(Ordering::Acquire), 0x4);
+        model.restore(&saved).unwrap();
+        assert_eq!(gate.load(Ordering::Acquire), 0x14);
     }
     #[test]
     fn invalid_pll_and_latches_are_rejected() {
