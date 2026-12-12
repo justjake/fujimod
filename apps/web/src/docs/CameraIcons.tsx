@@ -6,50 +6,79 @@ import { cameraIconsRoot } from './sdk-routes';
 import './docs-overview.css';
 import './camera-icons.css';
 
-const sources = import.meta.glob<string>('../../../../packages/camera-icons/svg/*.svg', {
+const sources = import.meta.glob<string>('../../../../packages/camera-icons/{svg,controls}/*.svg', {
   eager: true,
   query: '?url&no-inline',
   import: 'default',
 });
 
-const gallery = [
-  {
-    title: 'Visibility',
-    icons: [
-      ['film-simulation', 'Film Simulation'],
-      ['hidden', 'Hidden'],
-      ['hide-films', 'Hide Films'],
-      ['hide-features', 'Hide Features'],
-    ],
-  },
-  {
-    title: 'Camera and tools',
-    icons: [
-      ['fujimod', 'FujiMod'],
-      ['dev-tools', 'Dev Tools'],
-      ['film-editor', 'Film Editor'],
-      ['film-icons', 'Film Icons'],
-      ['recipe-in-exif', 'Recipe in EXIF'],
-      ['hud-layout', 'HUD Layout'],
-      ['pixel-mapping', 'Pixel Mapping'],
-    ],
-  },
-  {
-    title: 'Shooting',
-    icons: [
-      ['snap-focus', 'Snap Focus'],
-      ['zone-focus', 'Zone Focus'],
-      ['halation', 'Halation'],
-    ],
-  },
-];
+const menu = [
+  ['Film simulation', ['film-simulation', 'hide-films', 'film-editor', 'film-icons']],
+  ['Camera', ['camera', 'hide-features', 'fujimod', 'dev-tools']],
+  ['Tone', ['shadows', 'shadow-hue', 'highlights', 'highlight-hue']],
+  ['Shooting', ['snap-focus', 'zone-focus', 'halation', 'pixel-mapping']],
+  ['Display and recipes', ['hud-layout', 'recipe-in-exif', 'hidden']],
+] as const;
 
-const icons = Object.fromEntries(
-  Object.entries(sources).map(([path, url]) => [
-    path.slice(path.lastIndexOf('/') + 1).replace(/(?:\.generated)?\.svg$/, ''),
-    url,
-  ]),
-);
+const labels: Record<string, string> = {
+  fujimod: 'FujiMod',
+  'recipe-in-exif': 'Recipe in EXIF',
+  'hud-layout': 'HUD Layout',
+  film_raw: 'Film RAW',
+  wifi: 'Wi-Fi',
+  wifi_1: 'Wi-Fi 1',
+  wifi_2: 'Wi-Fi 2',
+};
+
+function title(id: string) {
+  return (
+    labels[id] ??
+    id
+      .split(/[-_]/)
+      .map((word) => word[0].toUpperCase() + word.slice(1))
+      .join(' ')
+  );
+}
+
+function catalog(folder: string) {
+  return new Map(
+    Object.entries(sources)
+      .filter(([path]) => path.includes('/' + folder + '/'))
+      .map(([path, url]) => [
+        path.slice(path.lastIndexOf('/') + 1).replace(/(?:\.generated)?\.svg$/, ''),
+        url,
+      ]),
+  );
+}
+
+const plates = catalog('svg');
+const controls = catalog('controls');
+
+function Gallery(props: { names: readonly string[]; files: Map<string, string> }) {
+  return (
+    <ul class="camera-icon-grid">
+      <For each={props.names}>
+        {(id) => {
+          const src = props.files.get(id);
+          if (!src) throw new Error('Missing camera icon ' + id);
+          return (
+            <li>
+              <a href={src} download={id + '.svg'} aria-label={`Download ${title(id)} SVG`}>
+                <span class="camera-icon-sample">
+                  <img src={src} alt="" />
+                </span>
+                <span>{title(id)}</span>
+                <span class="camera-icon-format" aria-hidden="true">
+                  SVG
+                </span>
+              </a>
+            </li>
+          );
+        }}
+      </For>
+    </ul>
+  );
+}
 
 export default function CameraIcons() {
   return (
@@ -57,48 +86,58 @@ export default function CameraIcons() {
       <DocsLayout home={sdkHome} sections={sdkDirectory} path={cameraIconsRoot}>
         <article class="docs-landing camera-icons">
           <h1>Camera Icons</h1>
-          <p>Download SVGs for camera menus and see how they read in both menu palettes.</p>
-          <For each={gallery}>
-            {(group) => (
+          <p>
+            Keep the subject full size and place the action over its lower-right corner. Hide Films
+            and Hide Features share a closed eye. Film Editor replaces the eye with a pencil.
+          </p>
+          <div class="camera-icon-toolbar">
+            <div role="group" aria-label="Menu palette">
+              <label>
+                <input type="radio" name="palette" value="normal" checked />
+                Normal
+              </label>
+              <label>
+                <input type="radio" name="palette" value="selected" />
+                Selected
+              </label>
+            </div>
+            <div role="group" aria-label="Preview scale">
+              <label>
+                <input type="radio" name="scale" value="1" />
+                1×
+              </label>
+              <label>
+                <input type="radio" name="scale" value="2" checked />
+                2×
+              </label>
+            </div>
+          </div>
+          <For each={menu}>
+            {([name, icons]) => (
               <section>
-                <h2>{group.title}</h2>
-                <ul class="camera-icon-grid">
-                  <For each={group.icons}>
-                    {([id, title]) => (
-                      <li>
-                        <a
-                          href={icons[id]}
-                          download={id + '.svg'}
-                          aria-label={`Download ${title} SVG`}
-                        >
-                          <span class="camera-icon-palettes" aria-hidden="true">
-                            <img src={icons[id]} alt="" width="45" height="30" />
-                            <img src={icons[id]} alt="" width="45" height="30" />
-                          </span>
-                          <span>{title}</span>
-                          <span class="camera-icon-format" aria-hidden="true">
-                            SVG
-                          </span>
-                        </a>
-                      </li>
-                    )}
-                  </For>
-                </ul>
+                <h2>{name}</h2>
+                <Gallery names={icons} files={plates} />
               </section>
             )}
           </For>
+          <section class="camera-icon-controls">
+            <h2>Controls</h2>
+            <Gallery names={Array.from(controls.keys()).sort()} files={controls} />
+          </section>
           <section class="camera-icon-guidelines">
             <h2>Drawing for the camera</h2>
             <p>
-              Use a 45 × 30 LCD grid for a 40 × 30 overlay cell. Draw a 44 × 30 rounded plate and
-              cut the subject out with an even-odd fill. Leave about two pixels for strokes and
-              gaps. Check every icon at camera size in both palettes.
+              Menu icons use a 45 × 30 LCD grid for a 40 × 30 overlay cell. Cut the subject out of a
+              44 × 30 rounded plate with an even-odd fill. Keep strokes and gaps about two pixels
+              wide.
             </p>
             <p>
-              Choose a photographic subject and keep its silhouette consistent across menus. The
-              film canister denotes film simulation, the pencil denotes editing, and the closed eye
-              denotes hiding. For a compound icon, put the subject on the left and the action on the
-              right.
+              Clear the area behind a modifier. Preserve the details that identify the subject, like
+              the spindle and perforations on the film canister. Check both palettes at 1×.
+            </p>
+            <p>
+              Draw controls in white on a transparent 24 × 24 grid. Simplify details at this size.
+              The film roll keeps two perforations along the top instead of three.
             </p>
           </section>
         </article>
