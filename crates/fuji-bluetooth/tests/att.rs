@@ -217,3 +217,40 @@ fn malformed_write_reply_makes_connection_terminal() {
         done(c);
     });
 }
+
+#[test]
+fn long_read_uses_byte_offsets_and_does_not_confuse_events_with_replies() {
+    block_on(async {
+        let mut page = vec![11];
+        page.extend(0..22);
+        let c = client(vec![
+            send(&[10, 9, 0]),
+            receive(&page),
+            send(&[12, 9, 0, 22, 0]),
+            receive(&[0x1b, 3, 0, 17]),
+            receive(&[13, 22, 23]),
+        ]);
+        assert_eq!(c.read(TIME).await.unwrap(), (0..24).collect::<Vec<u8>>());
+        assert_eq!(
+            c.next_value(SHUTTER, Duration::ZERO).await.unwrap(),
+            Some(vec![17])
+        );
+        done(c);
+    });
+}
+
+#[test]
+fn legacy_scan_response_supplies_service_and_rejects_ambiguous_tokens() {
+    use fujimod_fuji_bluetooth::{AdvertKind, Advertisement, STANDBY_ADVERT};
+    let data = [8, 0xff, 0xd8, 4, 2, 11, 22, 33, 44];
+    let mut scan = vec![17, 7];
+    scan.extend(STANDBY_ADVERT.as_u128().to_le_bytes());
+    let ad = Advertisement::parse_legacy(&data, &scan).unwrap().unwrap();
+    assert_eq!(ad.kind, AdvertKind::BasicStandby);
+    assert_eq!(ad.token, Some([11, 22, 33, 44]));
+    assert!(Advertisement::parse_legacy(&data, &data).is_err());
+    assert!(Advertisement::parse_legacy(&data[..8], &scan).is_err());
+    assert!(Advertisement::parse_legacy(&[0, 2], &scan).is_err());
+    assert!(Advertisement::parse_legacy(&[0; 32], &[]).is_err());
+    assert!(Advertisement::parse_legacy(&[2, 7, 0], &[]).is_err());
+}
