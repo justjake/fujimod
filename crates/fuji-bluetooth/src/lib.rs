@@ -190,10 +190,19 @@ impl<G: GattClient> Camera<G> {
                 "client name must be 1..29 UTF-8 bytes without NUL",
             ));
         }
+        if matches!(registration, Registration::Secure) {
+            self.gatt.secure().await?;
+        }
+        self.register_after_security(registration, name).await
+    }
+    async fn register_after_security(
+        &mut self,
+        registration: Registration,
+        name: &str,
+    ) -> Result<(), Error> {
         match registration {
             Registration::Basic(token) => self.gatt.write(FujiBle::BASIC_TOKEN, &token).await?,
             Registration::Secure => {
-                self.gatt.secure().await?;
                 let mut attempt = 0;
                 let status = loop {
                     match self.gatt.read(FujiBle::SECURE_STATUS).await {
@@ -382,3 +391,5 @@ pub use payload::*;
 
 mod telemetry;
 pub use telemetry::*;
+
+pub mod workflow;

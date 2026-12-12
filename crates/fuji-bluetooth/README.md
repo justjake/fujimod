@@ -1,8 +1,8 @@
 # Fujifilm Bluetooth protocol
 
 `fujimod-fuji-bluetooth` is a runtime-independent async GATT protocol library.
-The caller implements `GattClient` using its platform BLE adapter, discovers and
-connects the peripheral, handles OS bond confirmation, enforces I/O timeouts,
+The caller implements `GattClient` using its platform BLE adapter and optionally
+`workflow::BlePlatform` for discovery/connection orchestration, handles OS bond confirmation, enforces I/O timeouts,
 and owns persistence of legacy tokens and secure advertised identities. The
 library performs no scans, environment reads, hardware access or runtime setup.
 
@@ -114,3 +114,57 @@ identity, then promptly request its operation. Keep rediscovery and retries
 bounded in the adapter. The SDK recognizes standby advertisements but does not
 infer a power-off command from them. These observations describe the public
 sources' cameras; they do not establish identical behavior on every firmware.
+
+### Portable reconnect and Wi-Fi handoff
+
+`workflow::connect_registered` consumes an explicit `ConnectRequest`, client
+name, `Options` and `WorkflowLimits`. A `BlePlatform` adapter provides bounded
+scan observations, connection creation, actual bond identity and disconnection.
+The SDK does not import a scanner, OS Bluetooth API, timer runtime or persistence
+backend. Save the returned `Registered.saved` using the application's storage.
+
+- `RegisterBasic` selects an exact complete local name and an advertised pairing
+  token; `RegisterSecure` selects an exact raw secure pairing tag. These variants
+  explicitly permit initial registration. They never silently replace a saved profile.
+- `Reconnect(Basic)` matches the complete saved local name and rejects a different
+  token when one is advertised. Registration always writes the saved token.
+- `Reconnect(Secure)` matches all saved tag bytes. The adapter receives the saved
+  opaque bond handle and must refuse new/replacement pairing. After encryption,
+  the SDK checks the actual bond handle before reading/writing registration status.
+  A changed bond produces `BondMismatch` and disconnects.
+- `Connection::Rediscover` means the adapter classified a temporary connection
+  failure and already released its partial link. Only this result retries. Scan
+  observation count, connection attempts and caller-enforced operation deadlines
+  bound the workflow. An ended scan returns `NotFound`; exhausted budgets return
+  `Exhausted`. Ordinary transport failures are not classified as temporary.
+
+`workflow::prepare_wifi_handoff` performs that connection flow, immediately calls
+`wake_wifi`, waits for AP readiness and reads fresh credentials. It returns a
+`WifiHandoff` containing the registered BLE link and SSID/password. The caller
+then joins that network and opens its chosen Wi-Fi protocol sockets. The BLE
+link stays open on success so the platform can retain or close it as required;
+there is no implicit network switch or assumed socket address. Registration or
+launch failures disconnect and preserve both the original error and any cleanup
+failure. Persist `WorkflowError.saved` if present. It preserves the completed
+registration when the subsequent Wi-Fi launch fails. Wi-Fi launch is never
+replayed automatically. After canceled work,
+adapters must release their link when the owned GATT handle is dropped.
+
+Profile/request/candidate/result `Debug` implementations redact identifiers,
+tokens, bond handles and credentials. `WorkflowError` formatting includes the
+phase/reason and cleanup-failure presence, but never raw OS error strings. The
+raw cause is available for explicit inspection; applications control its logging.
+Advertisement matching locates a body and does not authenticate legacy broadcasts.
+
+This orchestration uses the existing documented registration and AP primitives;
+it adds no wire commands. The [fffw standby observations](https://github.com/tiredboffin/fffw/wiki/Notes-on-Bluetooth#standby-state)
+describe connection rejection followed by temporary normal XApp advertising.
+The adapter classifies such failures; the SDK does not assume every rejection
+is standby behavior. [furble's registration description](https://github.com/gkoh/furble/wiki/Protocol-Documentation#subsequent-repeat-connection)
+uses the saved legacy token on reconnect. Secure status/bonding and full identity
+matching follow the pinned fuji-bridge/furble sources in `THIRD_PARTY.md`;
+[FujiKit AP state decoding](https://github.com/maam00/fujikit/blob/becd89398116602c0a6151a02d1cdb528f758c91/Sources/FujiKit/BLE/FujiBLE.swift#L187-L200)
+provides the starting/up/queued-transfer states. Scripted tests cover initial
+registration, identity/token filtering, standby rediscovery, secure bond mismatch
+before writes, fresh credentials, exhausted budgets, registration/launch failure,
+cleanup failure and redacted diagnostics.
