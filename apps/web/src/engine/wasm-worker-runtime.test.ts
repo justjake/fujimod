@@ -454,6 +454,10 @@ test('application startup uses the catalog run, fixed boot ticks and normal phys
   });
   assert.equal(boot.type, 'reply', JSON.stringify(boot));
   assert.deepEqual(request, application);
+  assert.deepEqual(
+    f.calls.find((call) => call.action === 'release_boot_inputs')?.options.inputs,
+    [],
+  );
   assert.equal(f.ticks(), BigInt(f.manifest.bootTicks));
   assert(!f.calls.some(({ action }) => action === 'boot_to_rec' || action === 'preview'));
   assert.equal((await f.send({ action: 'press', id: 'menu' })).type, 'reply');
