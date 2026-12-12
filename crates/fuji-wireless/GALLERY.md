@@ -218,3 +218,41 @@ Use `Inspection::download` on the same camera and SD card slot. It rechecks
 the handle's storage, format and original photo key before consulting the
 destination. The saved list still uses the camera name, file name, original
 capture-date string and size. EXIF is for browsing and geotagging only.
+
+## Explicit multi-photo transfer
+
+`download_batch` transfers an explicit selection from an already-open `Gallery`.
+Build `BatchItem`s from `Inspection` or original `ObjectInfo` records and retain
+their original identity. `BatchSelection` ties the handles to that gallery and
+camera name. Limits reject excess items, duplicate/unknown handles, per-file size
+and aggregate size before any I/O. Each item polls D212 for DF00 changes.
+An empty poll retains the current gallery access. A reported state must be
+full access (2) for legacy, remote access (6) or the corresponding image
+view (11 for Camera Remote, 20 for XApp). Each transfer checks the prepared
+original ObjectInfo before receipt lookup, resume or writing. A changed
+identity or lost gallery access stops the batch. The batch never selects camera-side mode 8 or 21.
+
+The callback reports whole-batch totals, saved/skipped counts and current-file
+progress, and can cancel between transactions or files. Each item has a deadline;
+timeout attempts transfer-property cleanup with a separate deadline. Ordinary
+completion, cancellation and errors use the existing original-download cleanup.
+A command interrupted in flight poisons the PTP session: cleanup may consequently
+fail, and both errors are retained. Reconnect and reopen the gallery, inspect the
+current handles, then rebuild the explicit selection. `Destination` verifies its
+persisted original prefix and durable receipts, so completed photos are skipped
+and interrupted files resume without trusting an old numeric handle. The same
+rules apply to the legacy selected receiver's destination. Dropping the whole
+future does not run asynchronous cleanup; callers should use its callback and
+deadlines, or explicitly close the abandoned connection.
+
+The public evidence distinguishes DF01 client requests from DF00 camera states:
+libfuji's pinned [client and camera enums](https://github.com/petabyt/libfuji/blob/59034fb7aa26a7a62f9c20e2f5f9442454753c1f/lib/fujiptp.h#L112-L167)
+define client mode 8 (camera selection) and 21 (XApp automatic transfer), but do
+not define camera states 8 or 21. [DF41](https://github.com/petabyt/libfuji/blob/59034fb7aa26a7a62f9c20e2f5f9442454753c1f/lib/fujiptp.h#L108)
+is named as remaining automatic transfers; no queue consumer is implemented in
+that revision. [D220 processing](https://github.com/petabyt/libfuji/blob/59034fb7aa26a7a62f9c20e2f5f9442454753c1f/lib/fuji.c#L188-L205)
+caches its value while only DF00=1 queues handle 1. These facts do not establish
+handle enumeration, completion or acknowledgment for automatic transfer. The
+low-level request/status methods remain available, with no inferred automatic
+loop. Batch tests are synthetic and cover state/identity changes, receipts,
+partial resume, cancellation, aggregate bounds and timeout cleanup.

@@ -1,6 +1,8 @@
 //! Legacy Camera Remote and XApp gallery negotiation and transfer preparation.
 //! Wire references: libfuji `fuji.c` / `fujiptp.h`; see GALLERY.md.
+mod batch;
 mod inspect;
+pub use batch::{BatchItem, BatchLimits, BatchProgress, BatchSelection, download_batch};
 pub use inspect::{Inspection, inspect_original};
 
 use crate::import::{Destination, Progress, save_original};

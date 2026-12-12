@@ -1,3 +1,5 @@
+#[path = "gallery/batch.rs"]
+mod batch;
 #[path = "gallery/inspect.rs"]
 mod inspect;
 
