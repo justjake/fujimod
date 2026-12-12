@@ -203,3 +203,19 @@ and [native backup protocol, section 4.3](https://github.com/maam00/fujikit/blob
 Sharpness uses `4 − raw`, tone uses `raw / 2 − 2`, grain strength reverses the
 Off/Weak/Strong order, and Auto ISO banks are three parallel arrays. Hypothesis
 fields and unverified values have not been added to the write allowlist.
+
+### Read a look from a backup
+
+`SettingsFile::inspect_look("1.31", slot)` converts the observed X100VI file
+encodings to a partial `Recipe`. File values and PTP codes differ. For example,
+Classic Chrome is byte 15 in the file and value 11 in a PTP slot. White balance
+uses a separate shift pair per mode. Kelvin uses pair 6 and daylight uses pair
+7. The decoder omits inactive Kelvin, color controls on known ACROS variants
+and tone values unless D-Range Priority is known to be off.
+
+`NativeLook::unresolved` retains unsupported codes for the fields the decoder
+examines. Keep the full backup to preserve all other fields. The mapping uses
+[reported codes in sections 4.3 and 4.4](https://github.com/maam00/fujikit/blob/becd89398116602c0a6151a02d1cdb528f758c91/docs/FUJIFILM-PROTOCOL.md)
+and [additional X100VI observations in section 2](https://github.com/maam00/fujikit/blob/becd89398116602c0a6151a02d1cdb528f758c91/docs/SETTINGS-FILE-MAP.md).
+Review partial results before planning against another camera's capabilities.
+Decoding a look does not enable native backup writes to those offsets.
