@@ -122,7 +122,7 @@ impl WorkflowError {
 pub struct Registered<G> {
     pub(crate) camera: Camera<G>,
     pub(crate) saved: SavedCamera,
-    client_name: String,
+    pub(crate) client_name: String,
 }
 impl<G> Registered<G> {
     /// The immutable identity originally registered on this link.

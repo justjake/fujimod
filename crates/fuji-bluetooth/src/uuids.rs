@@ -69,11 +69,9 @@ impl FujiBle {
     ];
 
     /// Characteristics subscribed to in libfuji order, paired with `is_indication` (important on Android CCCD).
-    pub const SUBSCRIPTIONS: [(Uuid, bool); 13] = [
+    pub const SUBSCRIPTIONS: [(Uuid, bool); 11] = [
         (Self::INDICATION_1, true),
         (Self::INDICATION_2, true),
-        (Self::DATE_SYNC_STATE, false),
-        (Self::GEOTAG_UPDATE, false),
         (Self::NOTIFICATION_3, false),
         (Self::SSID, false),
         (Self::NOTIFICATION_5, false),
