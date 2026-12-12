@@ -1,6 +1,20 @@
 # PC AUTO SAVE import
 
-Run the example while the paired camera is offering PC AUTO SAVE:
+On a trusted local Wi-Fi network, start registration before selecting PC AUTO
+SAVE SETTING on the camera. Choose FUJIMOD and confirm registration there.
+Then run the listener before starting PC AUTO SAVE from playback.
+
+```sh
+cargo run -p fujimod-fuji-wireless --example import -- --register
+cargo run -p fujimod-fuji-wireless --example import -- --listen DIRECTORY
+```
+
+The listener accepts one offer. It requires UDP and TCP 51542 for registration
+or 51541 for import, checks the announcing and callback IP addresses against
+DSCADDR, and connects to TCP 51540 to send NOTIFY. Matching an IP address
+does not authenticate a camera. The callback reader expects the observed
+DSCMODEL or DSCPORT final header. Use the direct address form when another
+service already handles discovery and registration:
 
 ```sh
 cargo run -p fujimod-fuji-wireless --example import -- HOST:PORT DIRECTORY
