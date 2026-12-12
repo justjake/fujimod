@@ -58,23 +58,15 @@ relative to the trusted original: it preserves the checksum high half and adds
 only covered-byte deltas to its low half. It does not claim an independently
 known body-specific checksum constant. Global, name, and speculative offsets are not writable. AUTO ISO edits accept only the documented observed default/max/shutter encodings. Subject detection requires face/eye detection off. Unit tests use synthetic files, never camera captures.
 
-## Recipe interchange
+## FujiKit JSON files
 
-- [FujiKit files](https://github.com/maam00/fujikit/blob/becd89398116602c0a6151a02d1cdb528f758c91/Sources/FujiKit/Recipe.swift)
-  use `fujikit::Document::from_json` and `to_json`. Read each recipe through
-  `looks()`. Keep the document to preserve notes, inactive Kelvin values and
-  exposure suggestions when editing a list, day plan or moment plan.
-- [FujiSync QR text](https://github.com/ILFforever/FujiSync/blob/ec570e91c2713332480a28cd5765d7df26c8e4a9/app/src/main/java/com/ilfforever/fujisync/data/qr/RecipeQr.kt)
-  uses `fujisync::Document::decode` and `encode`. Supply limits for the text,
-  compressed bytes and expanded JSON. The app scans or renders the QR image.
-  Use `recipe()` to extract the camera settings and `with_recipe` to update
-  those fields while retaining additional metadata. Use `from_recipe` to
-  start a new document with just the portable settings.
-
-Both formats use `recipe::Recipe`. Format-specific notes stay with the original
-document. Run `settings::plan` against a fresh snapshot before applying a look.
-A file can name a film simulation or white balance that a particular body
-cannot accept. Importing a document never authorizes a camera write.
+Use `fujikit::Document::from_json` and `to_json` for
+[FujiKit files](https://github.com/maam00/fujikit/blob/becd89398116602c0a6151a02d1cdb528f758c91/Sources/FujiKit/Recipe.swift).
+Read each recipe through `looks()`. Keep the document to preserve notes,
+inactive Kelvin values and exposure suggestions in lists, day plans and
+moment plans. Run `settings::plan` against a fresh snapshot before applying
+a look. A file can name a film simulation or white balance unavailable on
+a particular body. Importing a file never authorizes a camera write.
 
 ## Public sources and attribution
 

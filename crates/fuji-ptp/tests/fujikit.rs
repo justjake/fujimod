@@ -145,24 +145,3 @@ fn bounded_input_and_unknown_nested_notes_fail() {
     );
     assert!(Document::from_json(&day).is_err());
 }
-
-#[test]
-fn transfer_fujikit_look_through_fujisync_qr_preserves_camera_settings() {
-    use fujimod_fuji_ptp::fujisync;
-    let file = Document::from_json(ONE).unwrap();
-    let recipe = &file.looks()[0].recipe;
-    let limits = fujisync::Limits {
-        text_bytes: 2953,
-        compressed_bytes: 2200,
-        json_bytes: 32768,
-    };
-    let qr = fujisync::Document::from_recipe(recipe)
-        .unwrap()
-        .encode(limits)
-        .unwrap();
-    let scanned = fujisync::Document::decode(&qr, limits)
-        .unwrap()
-        .recipe()
-        .unwrap();
-    assert_eq!(scanned, *recipe);
-}
