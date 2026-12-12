@@ -1,3 +1,4 @@
+mod live;
 use crate::{
     Event, Shell,
     browse::{self, Actions},
@@ -25,6 +26,8 @@ pub(super) struct Options {
     name: String,
     camera: Option<String>,
     guid: [u8; 16],
+    #[serde(rename = "liveKey")]
+    live_key: Option<[u8; 32]>,
 }
 
 fn header(stream: &mut impl Read, last: &[u8]) -> Result<Vec<u8>> {
@@ -119,7 +122,12 @@ pub(super) fn run(opts: Options, shell: &Shell, actions: &Actions) -> Result<()>
         return Err("Invalid destination name".into());
     }
     let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, purpose.port()))?;
-    socket.set_read_timeout(Some(Duration::from_secs(2)))?;
+    let live = live::Listener::bind(&opts)?;
+    socket.set_read_timeout(Some(if live.is_some() {
+        Duration::from_millis(250)
+    } else {
+        Duration::from_secs(2)
+    }))?;
     shell.event(Event::Listen(registering));
     let mut buf = [0; 4096];
     let start = Instant::now();
@@ -129,6 +137,14 @@ pub(super) fn run(opts: Options, shell: &Shell, actions: &Actions) -> Result<()>
         }
         if registering && start.elapsed() > Duration::from_secs(120) {
             return Err("Registration timed out".into());
+        }
+        if let Some(listener) = &live
+            && !shell.core.receiver().choose
+            && let Err(error) = listener.accept(shell)
+            && !shell.stopped()
+        {
+            shell.event(Event::Failed(error.to_string()));
+            shell.event(Event::Listen(false));
         }
         let (len, source) = match socket.recv_from(&mut buf) {
             Ok(x) => x,
