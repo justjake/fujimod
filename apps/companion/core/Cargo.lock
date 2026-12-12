@@ -389,15 +389,29 @@ dependencies = [
  "base64 0.22.1",
  "chacha20poly1305",
  "crux_core",
+ "fujimod-fuji-ptp",
  "fujimod-fuji-wireless",
  "fujimod-photo-metadata",
  "fujimod-ptp",
  "fujimod-qr",
+ "fujimod-raw-conversion",
  "futures-lite",
  "getrandom 0.4.3",
  "hkdf",
  "libc",
  "qrcodegen",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
+name = "fujimod-fuji-ptp"
+version = "0.1.0"
+dependencies = [
+ "fujimod-ptp",
+ "futures-lite",
+ "futures-timer",
  "serde",
  "serde_json",
  "sha2",
@@ -443,6 +457,21 @@ dependencies = [
  "serde_json",
  "sha2",
  "thiserror",
+]
+
+[[package]]
+name = "fujimod-raw-conversion"
+version = "0.1.0"
+dependencies = [
+ "fujimod-fuji-ptp",
+ "fujimod-photo-metadata",
+ "fujimod-ptp",
+ "futures-lite",
+ "futures-timer",
+ "quick-xml",
+ "serde",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]

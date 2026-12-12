@@ -33,6 +33,8 @@ pub struct Delivery {
 pub struct Receipt {
     pub item: Delivery,
     pub model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shooting: Option<Box<crate::shooting::Shooting>>,
     pub saved: f64,
     pub tagged: bool,
     #[serde(rename = "assetID")]
@@ -1110,6 +1112,34 @@ mod tests {
         let stopped = view(frame);
         assert_eq!(stopped["status"], "Start receiving");
         assert_eq!(stopped["primaryRow"], true);
+    }
+
+    #[test]
+    fn inspector_tracks_the_selected_photo_and_keeps_missing_exif_empty() {
+        let app = Application::default();
+        let mut shot = json!({"item":{"id":"one","camera":"pair/hidden","photo":{"filename":"A.JPG","capture_date":"","size":1}},"saved":10,"tagged":false,"model":"X70","shooting":{"iso":320,"seconds":0.002,"film":"Classic Chrome","dimensions":[4896,3264]}});
+        let mut next = shot.clone();
+        next["item"]["id"] = json!("two");
+        next["saved"] = json!(9);
+        next.as_object_mut().unwrap().remove("shooting");
+        send(&app, json!({"history":{"items":[shot.take(),next]}}));
+        let open = view(send(&app, json!({"invoke":{"action":"open","id":"one"}})));
+        assert_eq!(open["detail"]["exposure"], json!([]));
+        let info = view(invoke(&app, "info"));
+        let detail = &info["detail"];
+        assert_eq!(
+            detail["exposure"],
+            json!([{"title":"Shutter","value":"1/500 s"},{"title":"ISO","value":"320"}])
+        );
+        assert_eq!(
+            detail["metadata"][1]["value"]["text"]["value"],
+            "Classic Chrome"
+        );
+        assert!(!detail.to_string().contains("pair/"));
+        let next = view(invoke(&app, "nextPhoto"));
+        assert_eq!(next["detail"]["id"], "two");
+        assert_eq!(next["detail"]["exposure"], json!([]));
+        assert!(!next["detail"].to_string().contains("Classic Chrome"));
     }
 
     #[test]

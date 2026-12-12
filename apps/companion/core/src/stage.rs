@@ -19,29 +19,6 @@ pub(super) struct Inbox<'a> {
     prefix: Vec<u8>,
 }
 
-fn camera_model(prefix: &[u8]) -> Option<String> {
-    let metadata = fujimod_photo_metadata::read_jpeg_prefix(prefix).ok()?;
-    let field = |tag| {
-        let value = metadata.image.get(&tag)?;
-        if value.kind != 2 {
-            return None;
-        }
-        Some(
-            std::str::from_utf8(&value.bytes)
-                .ok()?
-                .trim_end_matches([' ', char::from(0)]),
-        )
-    };
-    if !field(0x010f)?.eq_ignore_ascii_case("FUJIFILM") {
-        return None;
-    }
-    let name = field(0x0110)?.trim();
-    if name.is_empty() || name.len() > 48 || !name.bytes().all(|b| (32..=126).contains(&b)) {
-        return None;
-    }
-    Some(name.strip_prefix("FUJIFILM ").unwrap_or(name).to_owned())
-}
-
 fn fail(e: impl std::fmt::Display) -> Error {
     Error::Destination(e.to_string())
 }
@@ -136,8 +113,10 @@ impl Destination for Inbox<'_> {
             .map_err(fail)?
             .as_secs_f64()
             - 978_307_200.0;
+        let (model, shooting) = crate::shooting::read(&self.prefix);
         let receipt = Receipt {
-            model: camera_model(&self.prefix),
+            model,
+            shooting,
             item,
             saved,
             tagged,
@@ -211,10 +190,10 @@ mod tests {
         jpeg.extend_from_slice(b"\0\0\0\0FUJIFILM\0X100T\0");
         let length = (jpeg.len() - 4) as u16;
         jpeg[4..6].copy_from_slice(&length.to_be_bytes());
-        assert_eq!(camera_model(&jpeg).as_deref(), Some("X100T"));
-        assert!(camera_model(&jpeg[..24]).is_none());
+        assert_eq!(crate::shooting::read(&jpeg).0.as_deref(), Some("X100T"));
+        assert!(crate::shooting::read(&jpeg[..24]).0.is_none());
         jpeg[50] = b'Z';
-        assert!(camera_model(&jpeg).is_none());
+        assert!(crate::shooting::read(&jpeg).0.is_none());
     }
 
     #[test]
