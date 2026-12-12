@@ -1,5 +1,6 @@
 //! Resumable PC AUTO SAVE batches. The caller chooses the persistence layer.
 //! Save receipts use the camera's original size even after post-processing.
+mod previews;
 use crate::selection::{self, Plan};
 use crate::{
     Connection, Error, Photo, Result, abort, begin_import, download_part, finish, object_info,
@@ -7,6 +8,7 @@ use crate::{
 };
 use fujimod_ptp::{ObjectInfo, Session, Transport};
 use futures_lite::io::{AsyncRead, AsyncWrite};
+pub use previews::Previews;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 

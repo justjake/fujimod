@@ -571,3 +571,73 @@ fn excess_offer_aborts_before_metadata_or_chooser() {
         }
     });
 }
+
+fn with_embedded_thumbnail() -> Vec<u8> {
+    // APP1 with an empty IFD0 pointing at two LONG entries in IFD1.
+    let mut b = b"\xff\xd8\xff\xe1\x00\x38Exif\0\0II*\0\x08\0\0\0\0\0\x0e\0\0\0\x02\0".to_vec();
+    for (tag, value) in [(0x0201u16, 44u32), (0x0202, 4)] {
+        b.extend(tag.to_le_bytes());
+        b.extend([4, 0, 1, 0, 0, 0]);
+        b.extend(value.to_le_bytes());
+    }
+    b.extend([0, 0, 0, 0, 255, 216, 255, 217, 255, 217]);
+    b
+}
+
+#[test]
+fn previews_borrow_original_bytes_without_additional_camera_reads() {
+    block_on(async {
+        for (resume, chunk, malformed) in [
+            (0, 100, false),
+            (0, 3, false),
+            (2, 100, false),
+            (0, 100, true),
+        ] {
+            let mut bytes = with_embedded_thumbnail();
+            if malformed {
+                bytes[56] = 0;
+            }
+            let mut photo = photo(1);
+            photo.size = bytes.len() as u32;
+            let mut metadata = info(1, true);
+            metadata[8..12].copy_from_slice(&photo.size.to_le_bytes());
+            let mut script = Script::begin(1);
+            script.call(0x1008, &[1], None, Some(&metadata), 0x2001);
+            script.progress("0/1");
+            script.call(0x1008, &[1], None, Some(&metadata), 0x2001);
+            for (i, part) in bytes[resume..].chunks(chunk).enumerate() {
+                script.part(1, (resume + i * chunk) as u32, part);
+            }
+            script.progress("1/1");
+            script.finish(None);
+            let (session, wire) = script.session();
+            let mut store = Store {
+                resume: resume as u32,
+                ..Default::default()
+            };
+            let mut count = 0;
+            let mut target =
+                wireless::import::Previews::new(&mut store, |camera, original, jpeg| {
+                    assert_eq!(camera, "CAMERA");
+                    assert_eq!(original, &photo);
+                    assert_eq!(jpeg, [255, 216, 255, 217]);
+                    count += 1;
+                });
+            let result = wireless::import::receive(session, "CAMERA", &mut target, |_| true)
+                .await
+                .unwrap();
+            assert_eq!(result.saved, 1);
+            assert_eq!(count, usize::from(resume == 0 && !malformed));
+            assert_eq!(store.completed, [photo]);
+            assert_eq!(
+                store
+                    .writes
+                    .into_iter()
+                    .flat_map(|(_, b)| b)
+                    .collect::<Vec<_>>(),
+                bytes[resume..]
+            );
+            exhausted(wire);
+        }
+    });
+}
