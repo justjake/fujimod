@@ -1,42 +1,18 @@
-.camera-dialog {
-  background: #000;
-  color: #eee;
-  border: 1px solid var(--edge);
-  border-radius: 16px;
-  width: min(574px, 98vw);
-  max-width: 98vw;
-  max-height: 94dvh;
-  padding: 0 20px 20px;
-  overscroll-behavior: contain;
+.camera-views {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  gap: 16px 40px;
 }
-.camera-dialog::backdrop {
-  background: rgb(0 0 0 / 72%);
+.camera-views .camera-elevation:only-child {
+  width: min(100%, 500px);
+  margin-inline: auto;
 }
 .camera-toolbar {
-  position: sticky;
-  top: 0;
-  background: #000;
   display: flex;
-  z-index: 1;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-  padding: 16px 0;
-}
-.camera-toolbar select {
-  color: #eee;
-  font: inherit;
-  font-size: 19px;
-  font-weight: 600;
-  cursor: pointer;
-  background: transparent;
-  field-sizing: content;
-  max-width: 10em;
-  border: none;
+  padding: 0 0 20px;
 }
 .camera-toolbar nav {
   display: flex;
-  margin-left: auto;
   gap: 2px;
   padding: 2px;
   background: var(--key);
@@ -57,27 +33,12 @@
   color: #fff;
   font-weight: 600;
 }
-.camera-toolbar .camera-dismiss {
-  font-size: 22px;
-  line-height: 1;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  background: var(--key);
-  border-radius: 50%;
-}
 @media (max-width: 515px) {
-  .camera-dialog {
-    padding: 0 14px 14px;
-  }
   .camera-toolbar nav {
-    order: 1;
     width: 100%;
   }
   .camera-toolbar nav button {
     flex: auto;
-  }
-  .camera-toolbar .camera-dismiss {
-    margin-left: auto;
+    padding-inline: 4px;
   }
 }

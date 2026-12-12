@@ -17,7 +17,6 @@ import { FormatGuide } from '../install/FormatGuide';
 import { FirmwareDownloads, type DownloadRow } from '../cameras/FirmwareDownloads';
 import '../cameras/launcher.css';
 import { buildSdCardUtility, type SdCardUtilityDownload } from './card';
-import { InstallDialog } from '../install/InstallDialog';
 import { SiteFrame } from '../ui/SiteFrame';
 import './recovery.css';
 import { firmwareDownloadName } from '../firmware-download';
@@ -37,26 +36,7 @@ export default function Recovery() {
   );
 }
 
-export function RecoveryDialog(props: {
-  model: string;
-  library: FirmwareLibrary;
-  close: () => void;
-}) {
-  const [busy, setBusy] = createSignal(false);
-  return (
-    <InstallDialog title="Recovery image" identity={props.model} busy={busy()} close={props.close}>
-      <div class="recovery">
-        <RecoveryForm library={props.library} model={props.model} busy={setBusy} />
-      </div>
-    </InstallDialog>
-  );
-}
-
-function RecoveryForm(props: {
-  library: FirmwareLibrary;
-  model?: string;
-  busy?: (value: boolean) => void;
-}) {
+export function RecoveryForm(props: { library: FirmwareLibrary; model?: string }) {
   const { library, model } = props;
   const store = library.store;
   const [supportedVersions, setSupportedVersions] = createSignal<string[]>([]);
@@ -133,7 +113,6 @@ function RecoveryForm(props: {
     setBuildError('');
     setDownloadType(kind);
     setBuilding(true);
-    props.busy?.(true);
     try {
       const bytes = new Uint8Array(await store.firmwareBytes(firmware.sha256));
       const files = buildSdCardUtility(firmware.firmwareId, bytes, kind);
@@ -157,7 +136,6 @@ function RecoveryForm(props: {
       setBuildError(shownError(caught));
     } finally {
       setBuilding(false);
-      props.busy?.(false);
     }
   }
 

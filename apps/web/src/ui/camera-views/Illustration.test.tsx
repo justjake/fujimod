@@ -26,7 +26,7 @@ test('the installation diagram identifies both buttons and the specific rocker a
 test('both the drawing and the keyboard control picker update the selected part', () => {
   const host = document.createElement('div');
   document.body.append(host);
-  const dispose = render(() => <Explorer initial="X70" initialPart="hdmi" />, host);
+  const dispose = render(() => <Explorer model="X70" initialPart="hdmi" />, host);
   try {
     flush();
     const active = () => host.querySelector('[data-active]')?.getAttribute('data-part');
