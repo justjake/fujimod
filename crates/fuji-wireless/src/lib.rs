@@ -5,6 +5,8 @@ mod connection;
 pub mod discovery;
 pub mod import;
 mod state;
+#[cfg(any(unix, windows))]
+pub mod storage;
 
 pub use autosave::{
     PART, Photo, abort, begin_import, download, download_part, finish, object_info, progress,
