@@ -380,6 +380,7 @@ fn dropped_connect_and_dropped_session_release_before_reuse() {
                 "disconnect",
                 "connect",
                 "discover",
+                "notifications",
                 "disconnect"
             ]
         );
