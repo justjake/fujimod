@@ -124,23 +124,26 @@
           "stage": "service-facts",
           "result": "pass",
           "passed": 1,
-          "total": 1
+          "total": 1,
+          "milestone": true
         },
         {
           "id": "bulk-source",
           "label": "Bulk read source located",
           "stage": "bulk-source",
           "result": "stale",
-          "passed": 0,
-          "total": 0
+          "passed": 1,
+          "total": 1,
+          "milestone": true
         },
         {
           "id": "flash-reader",
           "label": "Flash reader located",
           "stage": "flash-reader",
           "result": "stale",
-          "passed": 0,
-          "total": 0
+          "passed": 1,
+          "total": 1,
+          "milestone": true
         },
         {
           "id": "state-regions",
@@ -156,7 +159,8 @@
           "stage": "restart-facts",
           "result": "stale",
           "passed": 0,
-          "total": 0
+          "total": 0,
+          "milestone": true
         },
         {
           "id": "card-files",
@@ -198,8 +202,9 @@
           "label": "XPP SD boot v2 ROM and release handoff located",
           "stage": "xpp-sd-boot-v2-facts",
           "result": "stale",
-          "passed": 0,
-          "total": 0
+          "passed": 1,
+          "total": 1,
+          "milestone": true
         },
         {
           "id": "boot-rom",
@@ -311,7 +316,8 @@
           "stage": "stock",
           "result": "stale",
           "passed": 0,
-          "total": 1
+          "total": 1,
+          "milestone": true
         },
         {
           "id": "stock/control-input",
@@ -327,9 +333,11 @@
           "id": "stock/control-layout",
           "label": "Control layout",
           "stage": "stock",
-          "result": "not-run",
-          "passed": 0,
-          "total": 1
+          "result": "partial",
+          "passed": 18,
+          "total": 27,
+          "detail": "18 of 27",
+          "milestone": true
         },
         {
           "id": "menu",
@@ -345,8 +353,10 @@
           "label": "Focus",
           "stage": "stock",
           "result": "stale",
-          "passed": 0,
-          "total": 1
+          "passed": 3,
+          "total": 4,
+          "milestone": true,
+          "detail": "3 of 4"
         },
         {
           "id": "stock/lens",
@@ -354,7 +364,8 @@
           "stage": "stock",
           "result": "stale",
           "passed": 0,
-          "total": 1
+          "total": 1,
+          "milestone": true
         },
         {
           "id": "stock/film-simulations",
@@ -362,7 +373,8 @@
           "stage": "stock",
           "result": "stale",
           "passed": 0,
-          "total": 1
+          "total": 1,
+          "milestone": true
         },
         {
           "id": "stock/playback-picture",
@@ -379,15 +391,18 @@
           "stage": "stock",
           "result": "stale",
           "passed": 0,
-          "total": 1
+          "total": 1,
+          "milestone": true
         },
         {
           "id": "stock/develop-raw",
           "label": "Develop RAW",
           "stage": "stock",
           "result": "stale",
-          "passed": 0,
-          "total": 1
+          "passed": 1,
+          "total": 3,
+          "milestone": true,
+          "detail": "1 of 3"
         },
         {
           "id": "stock/sd",
@@ -404,8 +419,7 @@
           "stage": "sd-boot-v1-stock-boots-in-emulator",
           "result": "pass",
           "passed": 1,
-          "total": 1,
-          "milestone": true
+          "total": 1
         },
         {
           "id": "firmware-update-stock-installs-in-emulator",
@@ -527,7 +541,8 @@
           "stage": "camera-identity",
           "result": "pass",
           "passed": 1,
-          "total": 1
+          "total": 1,
+          "milestone": true
         },
         {
           "id": "camera-read-gate",
@@ -634,7 +649,8 @@
           "stage": "camera-mods",
           "result": "not-run",
           "passed": 0,
-          "total": 0
+          "total": 0,
+          "milestone": true
         }
       ]
     },
@@ -744,8 +760,7 @@
           "stage": "sd-boot-v1-fujimod-built",
           "result": "not-run",
           "passed": 0,
-          "total": 0,
-          "milestone": true
+          "total": 0
         },
         {
           "id": "firmware-update-fujimod-built",
@@ -2158,8 +2173,7 @@
           "stage": "sd-boot-v1-fujimod-boots-on-camera",
           "result": "pass",
           "passed": 1,
-          "total": 1,
-          "milestone": true
+          "total": 1
         },
         {
           "id": "xpp-sd-boot-v2-autostart-observed-on-camera",
@@ -2184,7 +2198,8 @@
           "stage": "xpp-sd-boot-v2-automatic-boot-on-camera",
           "result": "not-run",
           "passed": 0,
-          "total": 0
+          "total": 0,
+          "milestone": true
         },
         {
           "id": "firmware-update-stock-installs-on-camera",
@@ -2257,7 +2272,9 @@
       "total": 2
     },
     "control-layout": {
-      "result": "not-run"
+      "result": "partial",
+      "passed": 18,
+      "total": 27
     }
   },
   "mods": {

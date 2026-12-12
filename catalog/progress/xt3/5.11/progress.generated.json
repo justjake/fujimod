@@ -53,17 +53,17 @@
         {
           "id": "restart-facts",
           "title": "USB restart request located",
-          "result": "not-run"
+          "result": "stale"
         },
         {
           "id": "card-files",
           "title": "Optional card file access located",
-          "result": "stale"
+          "result": "pass"
         },
         {
           "id": "controls",
           "title": "Physical controls mapped to firmware inputs",
-          "result": "stale"
+          "result": "pass"
         },
         {
           "id": "settings-layout",
@@ -124,23 +124,26 @@
           "stage": "service-facts",
           "result": "pass",
           "passed": 1,
-          "total": 1
+          "total": 1,
+          "milestone": true
         },
         {
           "id": "bulk-source",
           "label": "Bulk read source located",
           "stage": "bulk-source",
           "result": "stale",
-          "passed": 0,
-          "total": 0
+          "passed": 1,
+          "total": 1,
+          "milestone": true
         },
         {
           "id": "flash-reader",
           "label": "Flash reader located",
           "stage": "flash-reader",
           "result": "stale",
-          "passed": 0,
-          "total": 0
+          "passed": 1,
+          "total": 1,
+          "milestone": true
         },
         {
           "id": "state-regions",
@@ -154,23 +157,24 @@
           "id": "restart-facts",
           "label": "USB restart request located",
           "stage": "restart-facts",
-          "result": "not-run",
-          "passed": 0,
-          "total": 0
+          "result": "stale",
+          "passed": 1,
+          "total": 1,
+          "milestone": true
         },
         {
           "id": "card-files",
           "label": "Optional card file access located",
           "stage": "card-files",
-          "result": "stale",
-          "passed": 0,
-          "total": 0
+          "result": "pass",
+          "passed": 1,
+          "total": 1
         },
         {
           "id": "controls",
           "label": "Physical controls mapped to firmware inputs",
           "stage": "controls",
-          "result": "stale",
+          "result": "pass",
           "passed": 1,
           "total": 1,
           "milestone": true
@@ -302,8 +306,9 @@
           "label": "Record movie",
           "stage": "stock",
           "result": "stale",
-          "passed": 0,
-          "total": 1
+          "passed": 1,
+          "total": 1,
+          "milestone": true
         },
         {
           "id": "stock/control-input",
@@ -320,7 +325,8 @@
           "stage": "stock",
           "result": "not-run",
           "passed": 0,
-          "total": 1
+          "total": 1,
+          "milestone": true
         },
         {
           "id": "menu",
@@ -337,7 +343,8 @@
           "stage": "stock",
           "result": "not-run",
           "passed": 0,
-          "total": 1
+          "total": 1,
+          "milestone": true
         },
         {
           "id": "stock/lens",
@@ -345,7 +352,8 @@
           "stage": "stock",
           "result": "not-run",
           "passed": 0,
-          "total": 1
+          "total": 1,
+          "milestone": true
         },
         {
           "id": "stock/film-simulations",
@@ -353,7 +361,8 @@
           "stage": "stock",
           "result": "not-run",
           "passed": 0,
-          "total": 1
+          "total": 1,
+          "milestone": true
         },
         {
           "id": "stock/playback-picture",
@@ -370,7 +379,8 @@
           "stage": "stock",
           "result": "not-run",
           "passed": 0,
-          "total": 1
+          "total": 1,
+          "milestone": true
         },
         {
           "id": "stock/develop-raw",
@@ -378,7 +388,8 @@
           "stage": "stock",
           "result": "not-run",
           "passed": 0,
-          "total": 1
+          "total": 1,
+          "milestone": true
         },
         {
           "id": "stock/sd",
@@ -395,7 +406,8 @@
           "stage": "stock",
           "result": "not-run",
           "passed": 0,
-          "total": 1
+          "total": 1,
+          "milestone": true
         },
         {
           "id": "sd-boot-v1-stock-boots-in-emulator",
@@ -499,7 +511,8 @@
           "stage": "camera-identity",
           "result": "pass",
           "passed": 1,
-          "total": 1
+          "total": 1,
+          "milestone": true
         },
         {
           "id": "camera-read-gate",
@@ -606,7 +619,8 @@
           "stage": "camera-mods",
           "result": "not-run",
           "passed": 0,
-          "total": 0
+          "total": 0,
+          "milestone": true
         }
       ]
     },
