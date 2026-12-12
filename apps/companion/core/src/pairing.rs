@@ -5,7 +5,11 @@ use qrcodegen::{QrCode, QrCodeEcc};
 
 fn payload(name: &[u8], password: &[u8], key: &[u8; 32]) -> Result<String, i32> {
     if !(1..=32).contains(&name.len())
-        || std::str::from_utf8(name).map_or(true, |s| s.chars().any(char::is_control))
+        || std::str::from_utf8(name).map_or(true, |s| {
+            // Keep network names unambiguous on the camera's consent screen.
+            s.chars()
+                .any(|c| c.is_control() || matches!(c as u32, 0x2028..=0x202e | 0x2066..=0x2069))
+        })
     {
         return Err(-1);
     }
@@ -96,6 +100,10 @@ mod tests {
         assert_eq!(render(name, pass, &key, &mut [0; 20]), Err(-3));
         assert_eq!(payload(&[b'x'; 33], pass, &key), Err(-1));
         assert_eq!(payload(b"bad\n", pass, &key), Err(-1));
+        for hidden in [0x2028, 0x202e, 0x2066, 0x2069] {
+            let ssid = format!("Phone{}123", char::from_u32(hidden).unwrap());
+            assert_eq!(payload(ssid.as_bytes(), pass, &key), Err(-1));
+        }
         assert_eq!(payload(name, b"short", &key), Err(-2));
         assert_eq!(payload(name, &[0; 8], &key), Err(-2));
         assert_eq!(payload(name, pass, &[0; 32]), Err(-3));
