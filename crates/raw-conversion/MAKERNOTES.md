@@ -17,14 +17,14 @@ over FilmMode and is not also treated as a Color setting.
 | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `1002`                   | Auto 0, white-priority Auto 1 and ambience-priority Auto 2 are distinct. Custom presets depend on camera-local calibration and remain unresolved.                                                                                                                                                                                                                |
 | `1005`, with `1002=0FF0` | Kelvin 2500–10000 in increments of 10. Missing/invalid temperature leaves the Kelvin WB selection unresolved; no 5600 K default.                                                                                                                                                                                                                                 |
-| `100A`                   | Exactly two signed little-endian 32-bit values, red then blue, in the documented modern scale of 20 per step. Both must divide exactly by 20 and yield −9…9. Older/ambiguous nonmultiples remain unresolved.                                                                                                                                                     |
+| `100A`                   | Exactly two signed little-endian 32-bit values, red then blue, in the documented modern scale of 20 per step. Scale is unresolved by default. `from_fujifilm_metadata_with_options` accepts an explicit `WbShiftScale` policy (Unknown, Direct, Times20, or Heuristic). Times20 requires exact divisibility and −9…9 results; Direct requires −9…9 raw integers. Heuristic is opt-in and never truncates mixed/fractional pairs.                                                                                                                                                     |
 | `100E`                   | High ISO NR −4…4 through its documented nonmonotonic table. The older `100B` Low/Normal labels do not establish exact menu positions and remain unresolved.                                                                                                                                                                                                      |
 | `100F`                   | Clarity −5…5, exact multiples of 1000; no truncation.                                                                                                                                                                                                                                                                                                            |
 | `1045`                   | Lens Modulation Optimizer 0/1 → OFF/ON.                                                                                                                                                                                                                                                                                                                          |
 | `1048`, `104E`           | Color Chrome / FX Blue 0/32/64 → OFF/WEAK/STRONG.                                                                                                                                                                                                                                                                                                                |
 | `104A`                   | Smooth Skin 0/32/64 → OFF/WEAK/STRONG, documented by FujiSync's X-H2 reader.                                                                                                                                                                                                                                                                                     |
 | `1047`, `104C`           | Grain strength 32/64 combines with size 16/32 into WEAK/STRONG SMALL/LARGE. Active grain with absent, zero or invalid size is unresolved. Strength 0 is OFF (any supplied size must still be recognized). Documented combined strengths 16/48 are WEAK/STRONG SMALL and must not conflict with a supplied size.                                                  |
-| `1049`, `104B`           | Single signed-byte monochrome WC/MG values −18…18; unsigned byte storage is interpreted as two's complement. Extracted only with known monochrome/ACROS film. Positive WC means warm; positive MG means green.                                                                                                                                                   |
+| `1049`, `104B`           | Monochrome WC/MG values −18…18 use the first byte as signed even when the declared scalar type is BYTE/SBYTE/UNDEFINED, SHORT/SSHORT, or LONG/SLONG; count and storage width must match. Extracted only with known monochrome/ACROS film. Positive WC means warm; positive MG means green.                                                                                                                                                   |
 | `1402`, `1403`, `140B`   | Manual setting 1 uses DevelopmentDynamicRange `1403`; Auto setting 0 stays AUTO; rendered AutoDynamicRange `140B` is not a selector. Only manual 100/200/400 are portable. Direct setting `0100`/`0201` gives 100/400. The summary `1400` is consumed only if consistent; “Wide” alone is never guessed to be 200 or 400.                                        |
 | `1443`, `1445`           | Priority mode 0 stays AUTO; fixed mode 1 plus fixed value 1/2 → WEAK/STRONG. Rendered auto levels and inactive fixed levels do not override the selector. Priority suppresses independent DR, highlight and shadow settings. AUTO is preserved in the portable recipe; `to_settings` explicitly rejects it because its RAW conversion types do not support AUTO. |
 
@@ -51,3 +51,56 @@ Synthetic tests check exact semantic values through `to_settings`, little-endian
 MakerNotes inside metadata marked big-endian, film/color distinctions, signed
 monochrome shifts, grain combinations, DR context and explicit unresolved values.
 No camera qualification or QR format changes are implied.
+
+
+## Public reference conformance comparison
+
+Compared against [zgrimz/fujifilm-ptp-reference chapter 10 at d78c79b](https://github.com/zgrimz/fujifilm-ptp-reference/blob/d78c79b7558169bace8cace483daf6975eb148aa/docs/10-jpeg-recipes.md),
+its [22 semantic conformance cases](https://github.com/zgrimz/fujifilm-ptp-reference/blob/d78c79b7558169bace8cace483daf6975eb148aa/fixtures/conformance/jpeg-extractor.json),
+and [JPEG fixture provenance](https://github.com/zgrimz/fujifilm-ptp-reference/blob/d78c79b7558169bace8cace483daf6975eb148aa/fixtures/jpeg/README.md).
+The eight public JPEG envelopes were downloaded and SHA-256 checked against the
+pinned synthetic/capture-derived manifests, then parsed by this SDK offline.
+No fixture binaries or reference implementation are vendored here.
+
+The four capture-derived envelopes reconstruct selected numeric metadata from
+public X-T50 firmware 1.31 and X-T30 firmware 2.01 editor walks. They are not
+original image pixels or independent camera measurements. Tests check recovered
+film, manual DR, and explicitly scaled WB settings on all four; ACROS overrides,
+priority-controlled tones, unknown legacy DR and missing data on the synthetic
+four. The separate JSON comparison executes all 22 input cases and checks their
+portable WB/DR-priority/grain/toning/unknown-field outcomes. It does not claim to
+reproduce the reference's richer observation/status/JSON schema or parser tests.
+
+Reproduce with the eight pinned `fixtures/jpeg/*.jpg` files in an explicit local
+directory, plus `fixtures/conformance/jpeg-extractor.json` in that directory:
+
+```sh
+PUBLIC_JPEG_FIXTURES="$FIXTURE_DIRECTORY" cargo test -p fujimod-raw-conversion --test makernotes_public -- --ignored
+```
+
+Observed results and intentional boundaries:
+
+- The capture-derived supported fields agree with the pinned values. X-T30
+  transaction 546 has grain strength without size; it stays unresolved rather
+  than becoming an invented SMALL setting. Custom WB observations remain
+  unresolved because slot identity does not contain measured calibration.
+- Default extraction now leaves WB fine tune unresolved, including `[0,0]`.
+  A body/model string is not a universal scale discriminator. Proven capture
+  context can explicitly select Times20: `[60,-40]` becomes `[3,-2]`. Direct
+  policy recovers the synthetic `[-2,5]`; mixed `[9,180]`, fractional `[21,0]`
+  and out-of-range pairs are never rounded or silently reinterpreted.
+- Default options and the default extraction API have the same behavior. The
+  default JPEG look-import workflow therefore retains an unmapped WB tag until
+  the caller chooses policy. Existing complete, explicitly scaled values remain
+  recoverable without a camera connection.
+- Missing or unrecognized Saturation cannot establish an active color FilmMode;
+  the film remains unmapped. Recognized monochrome/ACROS/sepia overrides keep
+  their existing EXIF-specific meaning, distinct from PTP film codes.
+- The signed-byte override now also handles larger declared scalar storage,
+  matching the published interpretation without dividing toning values by 20.
+- DR Auto remains AUTO, priority Auto remains AUTO, and priority-controlled DR
+  and tones remain absent from independent recipe intent. No applied percentage
+  or automatic strength is substituted as a user-selected fixed choice.
+- Unlike the reference's observations, this portable recipe omits Kelvin WB
+  without a qualified temperature and custom calibration slots; their tags stay
+  unmapped. This is deliberate incomplete-intent reporting, not a decoder default.

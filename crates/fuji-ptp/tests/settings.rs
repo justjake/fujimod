@@ -128,7 +128,9 @@ impl Transport for Camera {
                     let slot = self.properties[&0xd18c][0];
                     let bank = self.slots.get_mut(&slot).unwrap();
                     let mut value = c.payload.to_vec();
-                    if self.property == 0xd195 && self.model != "X100VI" {
+                    if self.property == 0xd195
+                        && matches!(self.model.as_str(), "X-T50" | "X-M5" | "GFX100S")
+                    {
                         self.grain_writes.push(value[0]);
                         assert!((1..=5).contains(&value[0]));
                         if value[0] == 1 {
@@ -1405,6 +1407,51 @@ fn rollback_reconstructs_remembered_grain_and_checks_each_step() {
                     }
                 }
             }
+        }
+    });
+}
+
+#[test]
+fn bank_archives_stop_at_the_documented_slot_limit() {
+    use fujimod_fuji_ptp::archive::{self, Archive};
+    block_on(async {
+        for (model, firmware, count) in [
+            ("X-M5", "1.30", 4),
+            ("GFX100S", "2.13", 6),
+            ("X-T50", "1.31", 7),
+        ] {
+            let caps = Capabilities::documented(Identity {
+                model: model.into(),
+                firmware: firmware.into(),
+                serial: "synthetic".into(),
+            })
+            .unwrap();
+            let mut camera = Camera::new();
+            camera.model = model.into();
+            camera.firmware = firmware.into();
+            camera.slots.retain(|n, _| *n <= count);
+            for slot in camera.slots.values_mut() {
+                for property in caps.properties.values() {
+                    slot.insert(property.slot_code.unwrap(), vec![0xfe, 0xfe]);
+                }
+            }
+            let mut session = Session::open(camera).await.unwrap();
+            let archive = archive::capture(&mut session, &caps).await.unwrap();
+            let text = archive.to_json().unwrap();
+            let parsed = Archive::from_json(&text, &caps).unwrap();
+            assert!(parsed.slot(&caps, count + 1).is_err());
+            for n in 1..=count {
+                let bank = parsed.slot(&caps, n).unwrap();
+                assert_eq!(bank.snapshot.values.len(), 23);
+                assert!(
+                    bank.snapshot
+                        .values
+                        .values()
+                        .all(|raw| raw == &[0xfe, 0xfe])
+                );
+            }
+            assert!(read_slot(&mut session, &caps, count + 1).await.is_err());
+            assert_eq!(session.close().await.unwrap().selections, count as usize);
         }
     });
 }
