@@ -32,8 +32,21 @@ cell and clips the selected region to the visible crop. Supply the sensor origin
 cell pitch, direction and current bounds. Remove letterboxing and account for
 display rotation before passing normalized coordinates. The
 [GFX100RF measurements](https://github.com/Junsudo/fuji-ptp-notes/blob/main/TETHER.md#6-exposure-focus-and-the-af-grid)
-illustrate why bounds must follow the current aspect ratio. Grid coordinates
-still need the camera's own AF command encoding.
+illustrate why bounds must follow the current aspect ratio. Use the returned cell together
+with a size code from `Tether::focus_area`. On bodies exposing D395,
+`set_focus_area` checks all three axes against fresh string ranges, writes
+the signed horizontal and vertical positions and size, then checks readback.
+The [GFX100RF descriptor table](https://github.com/Junsudo/fuji-ptp-notes/blob/4cb8503f48e9739dda8f1589d1b79a33b1cc9f2c/data/gfx100rf_tether_propdesc.tsv)
+records these ranges and [libgphoto2](https://github.com/gphoto/libgphoto2/blob/29e59e2d03620cb65da0ebde4ea4113a697757ca/camlibs/ptp2/config.c#L4158)
+writes the focus area as a PTP string. Re-read the grid after changing crops.
+
+`Tether::autofocus` runs a focus cycle without exposing a frame. It selects
+the [gesture pair for the model and current focus mode](https://github.com/gphoto/libgphoto2/blob/29e59e2d03620cb65da0ebde4ea4113a697757ca/camlibs/ptp2/config.c#L4034)
+only if both gestures are advertised. Manual focus uses instant AF. The X-Pro2
+skips status polling and reports `Unconfirmed`. Other models return `Locked`
+only on AF status 2. The cycle releases the focus lock before returning,
+including after a reported failure or timeout. Use `half_press` instead to
+hold focus for a shot. Tests use scripted camera replies.
 
 ## Tethered capture
 
