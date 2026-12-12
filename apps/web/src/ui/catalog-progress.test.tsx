@@ -96,6 +96,9 @@ test('every listed camera gets its own decorative drawing, including models with
     const filename = model.replaceAll(' ', '-') + '.generated.svg';
     const image = host.querySelector<HTMLImageElement>(`img[src*="/${filename}"]`);
     expect(image?.getAttribute('alt'), model).toBe('');
-    expect(image?.parentElement?.textContent, model).toContain(model);
+    expect(image?.closest('button')?.getAttribute('aria-label'), model).toBe(
+      'Explore ' + model + ' controls',
+    );
+    expect(image?.closest('.progress-row, .rest span')?.textContent, model).toContain(model);
   }
 });

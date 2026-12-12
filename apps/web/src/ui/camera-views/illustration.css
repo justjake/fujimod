@@ -1,0 +1,82 @@
+.camera-elevation {
+  margin: 0 0 18px;
+}
+.camera-chord {
+  max-width: 460px;
+  margin: 16px auto;
+}
+.elevation-caption {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  justify-content: space-between;
+  border-top: 1px solid var(--line);
+  padding: 11px 0 15px;
+  font-size: 13px;
+  line-height: 1.35;
+}
+.elevation-caption > span {
+  color: var(--dim);
+  flex-shrink: 0;
+}
+.elevation-caption strong,
+.elevation-caption label {
+  font-weight: 500;
+  position: relative;
+  color: #eee;
+  text-align: right;
+}
+.elevation-caption strong:before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  background: var(--red);
+  border-radius: 50%;
+  margin-right: 7px;
+  vertical-align: 1px;
+}
+.elevation-caption label:after {
+  content: '';
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  transform: rotate(45deg);
+  border: solid var(--dim);
+  border-width: 0 1.4px 1.4px 0;
+  margin: 0 2px 3px 9px;
+}
+.elevation-caption select {
+  cursor: pointer;
+  opacity: 0;
+  inset: -8px 0;
+  position: absolute;
+  width: 100%;
+}
+.elevation-caption label:focus-within {
+  outline: 2px solid var(--blue);
+  outline-offset: 4px;
+}
+.camera-drawing {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+.camera-drawing .screen {
+  fill: #0b0b0c;
+  stroke: #28282b;
+  stroke-width: 0.38;
+}
+.camera-drawing[data-interactive] [data-part] {
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .camera-drawing[data-interactive] [data-part]:hover :is(.mid, .out, .thin, .need, .light) {
+    stroke: white;
+  }
+}
+/* Decorative engraving can cross a button without belonging to its group. */
+.camera-drawing[data-interactive] :is(.ink, text):not([data-part] *) {
+  pointer-events: none;
+}
