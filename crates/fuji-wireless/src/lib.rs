@@ -56,4 +56,5 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 pub mod gallery;
 pub mod remote;
+pub mod remote_session;
 pub mod tether;

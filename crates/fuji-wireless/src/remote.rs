@@ -71,7 +71,7 @@ async fn open_capture<T: Transport>(s: &mut Session<T>) -> Result<LiveView> {
         descriptor_bytes,
     })
 }
-pub async fn stop<T: Transport>(s: &mut Session<T>, capture: LiveView) -> Result<()> {
+pub async fn stop<T: Transport>(s: &mut Session<T>, capture: &LiveView) -> Result<()> {
     s.call(TERMINATE_OPEN_CAPTURE, &[capture.transaction], None)
         .await?;
     Ok(())
