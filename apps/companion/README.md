@@ -229,8 +229,8 @@ Use an X70 with FujiMod shooting-mode transfers and QR pairing support.
 1. In Settings → Personal Hotspot, turn on Allow Others to Join and
    Maximize Compatibility when available. The [X70 uses 2.4 GHz](https://fujifilm-dsc.com/en-int/manual/x70/X70_OMW_EN_S_F_02.pdf#page=158).
    [Apple’s compatibility mode](https://help.apple.com/pdf/security/en_US/apple-platform-security-guide.pdf#page=204)
-   selects that band with WPA2. On Camera, choose Pair X70. If a stock
-   receiver is running, stop it and choose Pair X70 in Camera Settings.
+   selects that band with WPA2. On Camera, choose Pair Camera. If a stock
+   receiver is running, stop it and choose Pair Camera in Camera Settings.
 2. Enter the iPhone’s hotspot name and Wi-Fi password. Show QR Code creates
    a fresh transfer secret. Keep the code private. It contains the network
    credentials and a reusable key that can impersonate either device.
@@ -240,7 +240,7 @@ Use an X70 with FujiMod shooting-mode transfers and QR pairing support.
    Going back discards the unsaved key. The app never stores the Wi-Fi
    password in preferences, Keychain or session activity.
 4. With the app open, shoot two JPEGs in succession. Verify both originals
-   in Photos. Stop receiving before choosing Forget X70 in Camera Settings.
+   in Photos. Stop receiving before choosing Forget Camera in Camera Settings.
    Forget removes the iPhone’s trust key. The camera retains its own copy.
 
 This setup supports one X70. The phone relies on the user’s confirmation of

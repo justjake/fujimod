@@ -17,7 +17,7 @@ import XCTest
     try XCTSkipUnless(
       UIDevice.current.userInterfaceIdiom == .phone, "Personal Hotspot requires iPhone.")
     let app = launch(tab: 2)
-    let pair = app.buttons["Pair X70"].firstMatch
+    let pair = app.buttons["Pair Camera"].firstMatch
     XCTAssertTrue(pair.waitForExistence(timeout: 6))
     pair.tap()
     let name = app.textFields["networkName"]

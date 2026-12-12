@@ -32,6 +32,7 @@ pub struct Delivery {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Receipt {
     pub item: Delivery,
+    pub model: Option<String>,
     pub saved: f64,
     pub tagged: bool,
     #[serde(rename = "assetID")]
@@ -116,14 +117,14 @@ pub enum Input {
         hotspot: bool,
         #[serde(default)]
         suspends: bool,
-        #[serde(default)]
-        live: bool,
+        profile: Option<String>,
         camera: Option<String>,
         resume: bool,
     },
     PairingResult {
         request: u64,
         status: i32,
+        profile: Option<String>,
     },
     Navigate {
         tab: Tab,
@@ -408,7 +409,7 @@ impl Model {
                 name,
                 hotspot,
                 suspends,
-                live,
+                profile,
                 camera,
                 resume,
             } if !self.launched => {
@@ -416,20 +417,20 @@ impl Model {
                 self.name = name;
                 self.hotspot = hotspot;
                 self.suspends = suspends;
-                self.live = live;
-                self.imported = live;
+                self.live = profile.is_some();
+                self.imported = self.live;
                 self.stock_camera = camera.clone();
-                self.camera = if live {
-                    Some("FUJIFILM-X70".into())
-                } else {
-                    camera
-                };
+                self.camera = profile.map(|id| format!("pair/{id}")).or(camera);
                 ops.push(Operation::LoadHistory {});
                 if resume {
                     self.begin(false, ops);
                 }
             }
-            PairingResult { request, status } if self.pairing == Some(request) => {
+            PairingResult {
+                request,
+                status,
+                profile,
+            } if self.pairing == Some(request) => {
                 self.pairing = None;
                 if status != 0 {
                     self.issue = Some(
@@ -445,9 +446,13 @@ impl Model {
                     match self.setup {
                         Some(Setup::Network) => self.setup = Some(Setup::Code),
                         Some(Setup::Code) => {
+                            let Some(profile) = profile else {
+                                self.issue = Some("Missing camera pairing.".into());
+                                return;
+                            };
                             self.setup = None;
                             ops.push(Operation::ClearCode {});
-                            self.stock_camera = self.camera.replace("FUJIFILM-X70".into());
+                            self.stock_camera = self.camera.replace(format!("pair/{profile}"));
                             self.live = true;
                             self.imported = true;
                             self.begin(false, ops);
@@ -1047,12 +1052,12 @@ mod tests {
         let app = Application::default();
         let launch = send(
             &app,
-            json!({"launch":{"name":"FUJI-TEST","camera":"OLD","live":true,"resume":true}}),
+            json!({"launch":{"name":"FUJI-TEST","camera":"OLD","profile":"demo","resume":true}}),
         );
-        assert_eq!(view(launch)["camera"], "FUJIFILM-X70");
+        assert_eq!(view(launch)["camera"], "FujiMod Camera");
         let frame = send(&app, json!({"permission":{"run":1,"granted":true}}));
         assert!(
-            matches!(frame.effects.last(), Some(Operation::Receive{live:true, camera:Some(c),..}) if c=="FUJIFILM-X70")
+            matches!(frame.effects.last(), Some(Operation::Receive{live:true, camera:Some(c),..}) if c=="pair/demo")
         );
         let v = view(frame);
         assert_eq!(v["source"], "imported");
@@ -1076,7 +1081,7 @@ mod tests {
         let app = Application::default();
         send(
             &app,
-            json!({"launch":{"name":"FUJI-TEST","suspends":true,"live":true,"resume":true}}),
+            json!({"launch":{"name":"FUJI-TEST","suspends":true,"profile":"demo","resume":true}}),
         );
         let frame = send(&app, json!({"permission":{"run":1,"granted":true}}));
         assert_eq!(view(frame)["status"], "Keep app open");
@@ -1092,6 +1097,37 @@ mod tests {
     }
 
     #[test]
+    fn pairing_only_shows_a_body_after_receiving_its_model() {
+        let app = Application::default();
+        let first = view(send(
+            &app,
+            json!({"launch":{"name":"PHONE","hotspot":true,"resume":false}}),
+        ));
+        assert!(first["camera"].is_null());
+        assert!(first["illustration"].is_null());
+        assert_eq!(first["primary"]["title"], "Pair Camera");
+        let setup = view(invoke(&app, "pair"));
+        assert!(!setup.to_string().contains("X70"));
+        let app = Application::default();
+        let first = view(send(
+            &app,
+            json!({"launch":{"name":"PHONE","profile":"own","resume":false}}),
+        ));
+        assert!(first["illustration"].is_null());
+        let receipt = |camera: &str, model: &str, saved| {
+            json!({"item":{"id":camera,"camera":camera,
+            "photo":{"filename":"A.JPG","capture_date":"","size":10}},"model":model,"saved":saved,"tagged":false})
+        };
+        let after = view(send(
+            &app,
+            json!({"history":{"items":[
+            receipt("pair/other","X70",3),receipt("pair/own","X100T",2)]}}),
+        ));
+        assert_eq!(after["camera"], "FUJIFILM X100T");
+        assert_eq!(after["illustration"], "X100T");
+    }
+
+    #[test]
     fn qr_pairing_does_not_reuse_canceled_codes_or_replace_stock_registration() {
         let app = Application::default();
         send(
@@ -1101,7 +1137,7 @@ mod tests {
         let complete = |request: u64, status: i32| {
             send(
                 &app,
-                json!({"pairingResult":{"request":request,"status":status}}),
+                json!({"pairingResult":{"request":request,"status":status,"profile":"example"}}),
             )
         };
         assert!(invoke(&app, "confirmPairing").effects.is_empty());

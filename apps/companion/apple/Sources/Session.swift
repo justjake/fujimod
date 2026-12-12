@@ -172,6 +172,7 @@ private final class Worker: @unchecked Sendable {
     #if os(iOS)
       UIDevice.current.isBatteryMonitoringEnabled = true
     #endif
+    let profile: String?
     do {
       #if DEBUG && targetEnvironment(simulator)
         if defaults.bool(forKey: "LiveTestPeer") {
@@ -185,6 +186,7 @@ private final class Worker: @unchecked Sendable {
         pairing = phonePair
         resumeKey = "pairedReceive"
       }
+      profile = try pairing?.identity()
     } catch {
       send(.failure(message: "Couldn’t access the pairing key."))
       return
@@ -192,7 +194,7 @@ private final class Worker: @unchecked Sendable {
     send(
       .launch(
         name: "FUJI-" + guid.uuidString.prefix(6),
-        hotspot: hotspot, suspends: suspends, live: pairing != nil,
+        hotspot: hotspot, suspends: suspends, profile: profile,
         camera: defaults.string(forKey: "camera"),
         resume: defaults.bool(forKey: resumeKey ?? "receive")))
     #if DEBUG
@@ -250,9 +252,16 @@ private final class Worker: @unchecked Sendable {
     case .savePairing(let request):
       do {
         try entry.save(in: phonePair)
+        let profile: String
+        do {
+          profile = try phonePair.identity()
+        } catch {
+          try phonePair.forget()
+          throw error
+        }
         pairing = phonePair
         resumeKey = "pairedReceive"
-        send(.pairingResult(request: request, status: 0))
+        send(.pairingResult(request: request, status: 0, profile: profile))
       } catch {
         send(.pairingResult(request: request, status: -3))
       }

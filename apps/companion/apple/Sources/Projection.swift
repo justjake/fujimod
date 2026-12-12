@@ -96,7 +96,7 @@ struct AppView: Decodable {
   let tab: Screen
   let settings: [SettingsSection]
   let camera: String?
-  let illustration: String
+  let illustration: String?
   let destination: String
   let status: String
   struct Pairing: Decodable {
@@ -161,9 +161,9 @@ enum Input: Encodable {
   case refresh
   case transferExpired(request: UInt64)
   case launch(
-    name: String, hotspot: Bool, suspends: Bool = false, live: Bool = false,
+    name: String, hotspot: Bool, suspends: Bool = false, profile: String? = nil,
     camera: String? = nil, resume: Bool)
-  case pairingResult(request: UInt64, status: Int32)
+  case pairingResult(request: UInt64, status: Int32, profile: String? = nil)
   case navigate(tab: Screen)
   case invoke(action: String, id: String? = nil, handle: UInt32? = nil)
   case permission(run: UInt64, granted: Bool)
