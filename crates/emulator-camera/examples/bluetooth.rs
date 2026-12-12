@@ -1,8 +1,10 @@
 //! Run the public X-E5 loader path with an explicitly modeled Bluetooth controller.
-//! Usage: bluetooth FWUP0036.DAT INSTRUCTIONS [--dynarmic|--hypervisor] [--press CONTROL AT_MS HOLD_MS]... [--screen FILE.png] [--until-ms MS] [--expect startup|advertising|gatt]
+//! Usage: bluetooth FWUP0036.DAT INSTRUCTIONS [--dynarmic|--hypervisor] [--press CONTROL AT_MS HOLD_MS]... [--screen FILE.png] [--until-ms MS] [--expect startup|advertising|advertising-cycle|gatt]
 //! Dynarmic requires a build with that backend enabled. Hypervisor requires
 //! supported macOS hardware and an executable with the required entitlement.
 //! Interactive execution stops at block boundaries and can exceed a slice.
+#[path = "bluetooth/advertising.rs"]
+mod advertising;
 #[path = "bluetooth/phone.rs"]
 mod phone;
 use fujimod_emulator_camera::{
@@ -22,7 +24,7 @@ const SLICE: u64 = 1_000_000;
 
 fn run() -> Result<(), String> {
     let mut args = std::env::args_os().skip(1);
-    let usage = "usage: bluetooth FWUP0036.DAT INSTRUCTIONS [--dynarmic|--hypervisor] [--press CONTROL AT_MS HOLD_MS]... [--screen FILE.png] [--until-ms MS] [--expect startup|advertising|gatt]";
+    let usage = "usage: bluetooth FWUP0036.DAT INSTRUCTIONS [--dynarmic|--hypervisor] [--press CONTROL AT_MS HOLD_MS]... [--screen FILE.png] [--until-ms MS] [--expect startup|advertising|advertising-cycle|gatt]";
     let update = PathBuf::from(args.next().ok_or(usage)?);
     let budget: u64 = args
         .next()
@@ -58,6 +60,7 @@ fn run() -> Result<(), String> {
                 expect = Some(match args.next().as_deref().and_then(|s| s.to_str()) {
                     Some("startup") => "startup",
                     Some("advertising") => "advertising",
+                    Some("advertising-cycle") => "advertising-cycle",
                     Some("gatt") => "gatt",
                     _ => return Err(usage.into()),
                 });
@@ -166,6 +169,7 @@ fn run() -> Result<(), String> {
     let mut next_report = 0u64;
     let mut previous = Value::Null;
     let mut phone = None;
+    let mut cycle = advertising::Cycle::default();
     let mut reached = false;
     let mut stop = "instruction budget exhausted".to_string();
     while executed < budget {
@@ -190,26 +194,30 @@ fn run() -> Result<(), String> {
             .ok_or("instruction counter overflow")?;
         let stalled = instructions <= executed && opened.session().board.now() == before;
         executed = instructions;
-        let summary = opened
-            .session()
-            .board
-            .inspect_device::<Pl011, _>(uart, |p| {
+        let (summary, advertisement) = opened.session().board.inspect_device::<Pl011, _>(
+            uart,
+            |p| {
                 let diagnostic = p.save();
-                Ok(json!({
-                    "sent_count": p.sent_count(),
-                    "first_command": match p.sent() {
-                        [1,lo,hi,..]=>Some(format!("{:#06x}",u16::from_le_bytes([*lo,*hi]))),
-                        _=>None,
-                    },
-                    "rx_bytes": diagnostic["rx"]["bytes"].as_u64().unwrap_or(0),
-                    "interrupt_mask": diagnostic["imsc"],
-                    "raw_interrupts": diagnostic["ris"],
-                    "fifo_levels": diagnostic["ifls"],
-                    "control": diagnostic["cr"],
-                    "bluetooth": diagnostic.get("bluetooth"),
-                    "advertising": p.bluetooth_advertisement().is_some()
-                }))
-            })?;
+                let advertisement = p.bluetooth_advertisement();
+                Ok((
+                    json!({
+                        "sent_count": p.sent_count(),
+                        "first_command": match p.sent() {
+                            [1,lo,hi,..]=>Some(format!("{:#06x}",u16::from_le_bytes([*lo,*hi]))),
+                            _=>None,
+                        },
+                        "rx_bytes": diagnostic["rx"]["bytes"].as_u64().unwrap_or(0),
+                        "interrupt_mask": diagnostic["imsc"],
+                        "raw_interrupts": diagnostic["ris"],
+                        "fifo_levels": diagnostic["ifls"],
+                        "control": diagnostic["cr"],
+                        "bluetooth": diagnostic.get("bluetooth"),
+                        "advertising": advertisement.is_some()
+                    }),
+                    advertisement,
+                ))
+            },
+        )?;
         if summary != previous || executed >= next_report {
             next_report = executed.saturating_add(100 * SLICE);
             println!(
@@ -230,14 +238,21 @@ fn run() -> Result<(), String> {
             stop = "controller startup complete".into();
             break;
         }
-        if expect == Some("gatt") {
+        if expect == Some("advertising-cycle") {
+            if let Some(event) = cycle.sample(advertisement) {
+                println!("{}", json!({"guest_ms":guest_ms,"advertising_event":event}));
+                if event == advertising::Event::Restored {
+                    reached = true;
+                    stop = "original advertisement restored".into();
+                    break;
+                }
+            }
+        } else if expect == Some("gatt") {
             let now = Duration::from_millis(guest_ms);
             let board = &mut opened.session_mut().board;
-            if phone.is_none() && previous["advertising"] == true {
-                let adv = board.inspect_device::<Pl011, _>(uart, |p| {
-                    p.bluetooth_advertisement()
-                        .ok_or_else(|| "advertisement disappeared".to_string())
-                })?;
+            if phone.is_none()
+                && let Some(adv) = advertisement
+            {
                 let camera = Advertisement::parse_legacy(&adv.data, &adv.scan_response)
                     .map_err(|e| e.to_string())?
                     .ok_or("SDK did not recognize the advertisement")?;
