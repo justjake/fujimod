@@ -14,7 +14,7 @@ pub struct NativeLook {
 }
 
 impl NativeLook {
-    fn add(&mut self, field: Setting, raw: &[u8], decoded: Option<Value>) {
+    pub(super) fn add(&mut self, field: Setting, raw: &[u8], decoded: Option<Value>) {
         if let Some(value) = decoded {
             self.recipe.settings.insert(field, value);
         } else {

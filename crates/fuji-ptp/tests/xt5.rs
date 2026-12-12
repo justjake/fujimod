@@ -136,3 +136,151 @@ fn white_balance_preamble_and_body_settings_use_the_selected_slot() {
     assert_eq!(diff[0].after.name, "White balance");
     assert!(!auto.slot(2).unwrap().to_string().contains("5250 K"));
 }
+
+fn look_bytes() -> Vec<u8> {
+    let mut b = bytes();
+    for slot in 0..7 {
+        let a = 0x7c00 + slot * 0x400;
+        for (offset, value) in [
+            (0x4c, 1),
+            (0x5e, 4),
+            (0x5c, 1),
+            (0x5f, 7),
+            (0x61, 4),
+            (0x63, 7),
+            (0x65, 4),
+            (0x22, 4),
+            (0x25, 6),
+            (0x69, 2),
+            (0x6a, 255),
+            (6, 9),
+            (8, 9),
+            (0x28, 1),
+            (0x58, 18),
+            (0x5a, 18),
+        ] {
+            b[a + offset] = value;
+        }
+    }
+    b
+}
+#[test]
+fn semantic_recipe_preserves_half_steps_gates_and_unresolved_values() {
+    use fujimod_fuji_ptp::recipe::{Setting::*, Value};
+    let mut b = look_bytes();
+    let a = 0x7c00;
+    b[a - 0x18] = 10;
+    b[a - 0x74..a - 0x72].copy_from_slice(&5600u16.to_le_bytes());
+    b[a + 6] = 7;
+    b[a + 8] = 14;
+    let file = SettingsFile::parse(b.clone()).unwrap();
+    let look = Inspector::new(&file).unwrap().inspect_look(1).unwrap();
+    assert!(look.unresolved.is_empty(), "{:?}", look.unresolved);
+    assert_eq!(
+        look.recipe.settings[&WhiteBalance],
+        Value::Choice("KELVIN".into())
+    );
+    assert_eq!(look.recipe.settings[&Kelvin], Value::Integer(5600));
+    assert_eq!(look.recipe.settings[&WhiteBalanceRed], Value::Integer(2));
+    assert_eq!(look.recipe.settings[&WhiteBalanceBlue], Value::Integer(-5));
+    assert_eq!(look.recipe.settings[&Highlight], Value::HalfSteps(3));
+    assert_eq!(look.recipe.settings[&Grain], Value::Choice("OFF".into()));
+    b[a + 0x4c] = 22;
+    b[a + 0x5a] = 20;
+    b[a + 0x58] = 17;
+    b[a + 0x5f] = 255;
+    b[a - 0x18] = 0;
+    b[a - 0x74] = 0;
+    let file = SettingsFile::parse(b.clone()).unwrap();
+    let look = Inspector::new(&file).unwrap().inspect_look(1).unwrap();
+    assert_eq!(
+        look.recipe.settings[&FilmSimulation],
+        Value::Choice("ACROS+R".into())
+    );
+    assert_eq!(look.recipe.settings[&MonochromeWarmCool], Value::Integer(2));
+    assert!(!look.recipe.settings.contains_key(&Color));
+    assert!(!look.unresolved.contains_key(&Color));
+    assert!(!look.recipe.settings.contains_key(&Kelvin));
+    b[a - 0x18] = 11;
+    b[a + 0x4c] = 255;
+    b[a + 0x29] = 2; // invalid quality pair (2,0)
+    let file = SettingsFile::parse(b).unwrap();
+    let inspector = Inspector::new(&file).unwrap();
+    let look = inspector.inspect_look(1).unwrap();
+    for setting in [
+        WhiteBalance,
+        WhiteBalanceRed,
+        WhiteBalanceBlue,
+        FilmSimulation,
+        Color,
+        ImageQuality,
+        Clarity,
+    ] {
+        assert!(look.unresolved.contains_key(&setting), "{setting:?}");
+        assert!(!look.recipe.settings.contains_key(&setting));
+    }
+    let c7 = inspector.inspect_look(7).unwrap();
+    for setting in [DynamicRangePriority, DynamicRange, Highlight, Shadow] {
+        assert!(c7.unresolved.contains_key(&setting));
+    }
+}
+#[test]
+fn compound_readouts_reject_mismatches_and_diff_both_bytes() {
+    let mut b = look_bytes();
+    let a = 0x7c00;
+    b[a + 0x29] = 2;
+    b[a - 0x4c] = 2;
+    b[a + 0x6c] = 0;
+    b[a + 0x70] = 1;
+    let first = SettingsFile::parse(b.clone()).unwrap();
+    let inspector = Inspector::new(&first).unwrap();
+    let slot = inspector.slot(1).unwrap();
+    assert_eq!(
+        slot.fields
+            .iter()
+            .find(|f| f.name == "Image quality")
+            .unwrap()
+            .meaning
+            .as_deref(),
+        Some("FINE+RAW")
+    );
+    assert_eq!(
+        slot.fields
+            .iter()
+            .find(|f| f.name == "AF mode")
+            .unwrap()
+            .meaning
+            .as_deref(),
+        Some("All")
+    );
+    b[a - 0x4c] = 0;
+    b[a + 0x70] = 2;
+    let second = SettingsFile::parse(b).unwrap();
+    let diff = inspector.diff(&Inspector::new(&second).unwrap()).unwrap();
+    assert_eq!(diff.len(), 2);
+    assert!(diff.iter().all(|c| c.after.meaning.is_none()));
+    assert!(diff.iter().all(|c| c.before.raw != c.after.raw));
+}
+
+#[test]
+fn active_priority_and_heif_omit_inactive_values_without_decoding_them() {
+    use fujimod_fuji_ptp::recipe::Setting::*;
+    let mut b = look_bytes();
+    let a = 0x7c00;
+    b[a + 0x5e] = 2;
+    b[a + 0x3b9] = 1;
+    b[a + 0x63] = 255;
+    b[a + 0x65] = 255;
+    b[a + 0x5c] = 255;
+    b[a + 0xeb] = 1;
+    b[a + 0x25] = 255;
+    b[a - 0x18] = 10;
+    b[a - 0x74..a - 0x72].copy_from_slice(&1u16.to_le_bytes());
+    let file = SettingsFile::parse(b).unwrap();
+    let look = Inspector::new(&file).unwrap().inspect_look(1).unwrap();
+    for setting in [DynamicRange, Highlight, Shadow, Clarity] {
+        assert!(!look.recipe.settings.contains_key(&setting));
+        assert!(!look.unresolved.contains_key(&setting));
+    }
+    assert_eq!(look.unresolved[&Kelvin], [1, 0]);
+}

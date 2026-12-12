@@ -253,3 +253,29 @@ The source records X-T5 observations but no exact firmware version. Consequently
 this inspector has no edit, checksum-repair or restore API, and does not expand
 the existing X100VI-only native write qualification. Tests use synthetic bytes;
 they verify implementation behavior, not physical-camera compatibility.
+
+`backup::xt5::Inspector::inspect_look(slot)` returns the shared `NativeLook`
+partial recipe plus unresolved source bytes. It uses canonical `Setting`/`Value`
+names and exact half steps. Known monochrome films omit inactive color/chrome;
+known color films omit monochrome toning. An unknown film leaves dependent
+interpretations unresolved. Kelvin is included only in color-temperature WB
+mode; file WB code 11 remains unresolved because the source calls it Custom
+without identifying the portable custom WB bank. Unknown WB modes also leave
+shifts unresolved. Grain Off ignores its remembered size.
+
+DR Priority requires both the body byte and the published trailer flag. Missing
+or inconsistent pairs remain unresolved, together with DR/highlight/shadow whose
+activity cannot then be established. In particular, the usual trimmed C7 has no
+trailer flag; the decoder does not assume priority Off. Known active priority
+omits those three inactive controls. Clarity is extracted only for a known JPEG
+quality combination, and not for HEIF or RAW-only mode. The result is an offline
+interpretation, not authorization to apply it on any firmware.
+
+Image quality inspects the pair `(+0x29, -0x4C)`; AF mode inspects
+`(+0x6C, +0x70)`. Both appear in slot readouts and field diffs. A pair's `Field.raw`
+packs its first byte in the low eight bits and its companion in the high eight
+bits, with `offset` pointing to the first byte; changing either byte produces a
+diff. Unrecognized combinations have no meaning, rather than treating one byte
+as authoritative. AF mode has no portable recipe `Setting`, so it remains in
+readouts. The pair tables and extraction facts follow the same pinned MIT helios
+[reader and compound mappings](https://github.com/KyleOndy/dotfiles/blob/c3455dda025d9c834d5a357bdb9e8923743a05c6/nix/pkgs/helios/fuji_backup.py).
