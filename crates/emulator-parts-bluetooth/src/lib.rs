@@ -82,6 +82,13 @@ pub struct Controller {
     class_of_device: [u8; 3],
     #[serde(default)]
     voice_setting: u16,
+    #[serde(default)]
+    inquiry_mode: u8,
+    #[serde(
+        default = "empty_inquiry",
+        with = "fujimod_emulator_devices::checkpoint::bytes"
+    )]
+    inquiry_response: Vec<u8>,
     intervals: [u16; 2],
     channels: u8,
     advertising: bool,
@@ -90,6 +97,11 @@ pub struct Controller {
     connected: Option<[u8; 6]>,
     fragment: Frame,
     outgoing: VecDeque<Frame>,
+}
+
+fn empty_inquiry() -> Vec<u8> {
+    // FEC required byte followed by 240 octets of extended inquiry data.
+    vec![0; 241]
 }
 
 fn empty_local_name() -> Vec<u8> {
@@ -173,6 +185,8 @@ impl Controller {
             local_name: empty_local_name(),
             class_of_device: [0; 3],
             voice_setting: 0,
+            inquiry_mode: 0,
+            inquiry_response: empty_inquiry(),
             intervals: [0x0800; 2],
             channels: 7,
             advertising: false,
@@ -188,7 +202,10 @@ impl Controller {
     }
     pub fn valid(&self) -> bool {
         let fragment = &self.fragment.0;
-        self.voice_setting < 0x300
+        self.inquiry_mode <= 2
+            && self.inquiry_response.len() == 241
+            && self.inquiry_response[0] <= 1
+            && self.voice_setting < 0x300
             && local_name_valid(&self.local_name)
             && address_valid(self.config.address)
             && (self.config.model == Model::Broadcom) == self.broadcom.is_some()
@@ -311,8 +328,10 @@ impl Controller {
                 mask[5] = 0xc0; // Set Event Mask, Reset
                 mask[7] = 0xc3; // Write/Read Local Name, Read/Write Scan Enable
                 mask[9] = 0x0f; // Class of device and voice setting
+                mask[12] = 0xc0; // Inquiry mode
                 mask[14] = 0xe8; // Version, features, buffer size
                 mask[15] = 1 << 1; // BD_ADDR
+                mask[17] = 3; // Extended inquiry response
                 mask[24] = 0x60; // Read and Write LE Host Support
                 mask[25] = 0xb7; // LE mask, buffers, features, advertising parameters and data
                 mask[26] = 3; // Scan response and advertising enable
@@ -342,6 +361,12 @@ impl Controller {
             0x0c25 if args.is_empty() => response.extend(self.voice_setting.to_le_bytes()),
             // Core Vol 4 Part E §6.12 reserves bits 10..15 and input format 3.
             0x0c26 if args.len() == 2 && word(args) < 0x300 => self.voice_setting = word(args),
+            0x0c44 if args.is_empty() => response.push(self.inquiry_mode),
+            0x0c45 if args.len() == 1 && args[0] <= 2 => self.inquiry_mode = args[0],
+            0x0c51 if args.is_empty() => response.extend_from_slice(&self.inquiry_response),
+            0x0c52 if args.len() == 241 && args[0] <= 1 => {
+                self.inquiry_response.copy_from_slice(args)
+            }
             0x0c6c if args.is_empty() => response.extend([u8::from(self.le_host), 0]),
             0x0c6d if args.len() == 2 && args[0] <= 1 => self.le_host = args[0] == 1,
             0x1003 if args.is_empty() => response.extend(LMP_FEATURES),
@@ -455,6 +480,8 @@ impl Controller {
             | 0x0c13..=0x0c14
             | 0x0c19..=0x0c1a
             | 0x0c23..=0x0c26
+            | 0x0c44..=0x0c45
+            | 0x0c51..=0x0c52
             | 0x0c6c..=0x0c6d
             | 0x1001..=0x1005
             | 0x1009
