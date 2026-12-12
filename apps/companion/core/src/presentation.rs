@@ -87,17 +87,34 @@ fn illustration(name: &str) -> Option<&'static str> {
 
 fn metadata(r: &Receipt) -> Vec<Metadata> {
     use Value::*;
-    vec![
-        Metadata {
-            title: "Camera",
-            value: Text {
-                value: if r.item.camera.starts_with("pair/") {
-                    paired_label(r.model.as_deref())
-                } else {
-                    r.item.camera.clone()
-                },
+    let mut rows = vec![Metadata {
+        title: "Camera",
+        value: Text {
+            value: if r.model.is_some() || r.item.camera.starts_with("pair/") {
+                paired_label(r.model.as_deref())
+            } else {
+                r.item.camera.clone()
             },
         },
+    }];
+    if let Some(shot) = &r.shooting {
+        let mut add = |title, value| {
+            rows.push(Metadata {
+                title,
+                value: Text { value },
+            })
+        };
+        if let Some(lens) = &shot.lens {
+            add("Lens", lens.clone());
+        }
+        if let Some(film) = &shot.film {
+            add("Film simulation", film.clone());
+        }
+        if let Some([w, h]) = shot.dimensions {
+            add("Dimensions", format!("{w} × {h}"));
+        }
+    }
+    rows.extend([
         Metadata {
             title: "Captured",
             value: CameraTime {
@@ -120,7 +137,8 @@ fn metadata(r: &Receipt) -> Vec<Metadata> {
                 value: if r.tagged { "Added" } else { "None" }.into(),
             },
         },
-    ]
+    ]);
+    rows
 }
 
 #[derive(Serialize)]
@@ -136,6 +154,7 @@ pub struct PhotoView {
     id: String,
     info: Control,
     metadata: Vec<Metadata>,
+    exposure: Vec<crate::shooting::Reading>,
     immersive: bool,
     chrome: Control,
     close: Action,
@@ -367,6 +386,12 @@ impl Model {
                         true,
                     )
                 },
+                exposure: r
+                    .shooting
+                    .as_ref()
+                    .filter(|_| d.info)
+                    .map(|s| s.exposure())
+                    .unwrap_or_default(),
                 metadata: if d.info { metadata(r) } else { vec![] },
                 chrome: button(
                     ToggleChrome,

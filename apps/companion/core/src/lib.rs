@@ -7,6 +7,7 @@ use app::{Input, Model, Operations};
 use presentation::AppView;
 mod browse;
 mod receiver;
+mod shooting;
 mod stage;
 
 use crux_core::{
