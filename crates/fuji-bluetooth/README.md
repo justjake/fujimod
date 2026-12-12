@@ -426,3 +426,27 @@ This is readback policy over the already documented backup protocol; it adds no
 wire encoding. Scripted tests cover post-reconnect downloads, compressed/plain
 equivalence, changed bytes and lengths, persisted readback, binding/observation
 mismatch, session limits and redacted diagnostics. No hardware result is claimed.
+
+## Testing with a virtual phone
+
+Run `cargo test -p fujimod-fuji-bluetooth --test virtual_controller` to exercise
+basic registration and a GPS update through a simulated Bluetooth controller.
+The [test](tests/virtual_controller.rs) reads the token from a legacy advertisement.
+A scripted camera host reads the SDK requests from the UART, verifies their bytes
+and writes the replies. The [controller guide](../emulator-parts-io/BLUETOOTH.md)
+describes the board configuration and the remaining camera startup work.
+
+`att::Client::discover` takes an exclusive connected `att::Bearer`, the requested
+MTU (23–517) and a per-request timeout (up to 30 seconds). It implements
+`GattClient` on the fixed ATT channel. Run it on the simulation worker since
+each call advances the bearer synchronously. An emulator driver supplies a
+monotonic virtual clock and bounded send and receive operations. Keep one
+client per connection and rediscover after reconnecting.
+
+Discovery assumes a static database. It walks characteristic declarations
+across the handle space and rejects ambiguous UUID lookups. The client reads
+long values, writes up to the smaller of MTU minus three and 512 bytes per
+acknowledged request, finds client configuration descriptors, confirms indications
+and queues up to 128 pending events by handle. A failed exchange requires a
+new connection. There is no SMP pairing, long write procedure or service cache.
+The emulator dependencies are confined to tests.
