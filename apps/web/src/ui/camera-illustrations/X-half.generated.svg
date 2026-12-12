@@ -1,0 +1,355 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 174 126" width="1044" height="756" role="img" aria-label="Fujifilm X half">
+<title>Fujifilm X half</title>
+<style>
+svg{stroke-linejoin:round;stroke-linecap:round;fill:#010101;stroke:#c7c7cc;stroke-width:.78}
+.out{stroke:#ddd;stroke-width:.98}
+.mid{stroke:#a7a7ac;stroke-width:.7}
+.shade{stroke:#606065;stroke-width:.63}
+.thin{stroke:#85858a;stroke-width:.44}
+.light{stroke:#e3e3e7;stroke-width:.6}
+.solid{fill:#d1d1d6;stroke:none}
+.dot{fill:#959599;stroke:none}
+.ink{fill:none}
+.fine{stroke:#87878d;stroke-width:.36;fill:none}
+text{font-family:Arial,Helvetica,sans-serif;fill:#eee;stroke:none;font-weight:600;letter-spacing:.14px;text-anchor:middle}
+@media(max-width:255px){
+ .micro{display:none}
+ .out{stroke-width:1.16}
+ .mid{stroke-width:.84}
+ .thin{stroke-width:.6}
+ .shade{stroke-width:.75}
+}
+@media(max-width:155px){
+ .sm{display:none}
+ .out{stroke-width:1.5}
+ .mid{stroke-width:1;stroke:#b4b4b9}
+ .shade{stroke-width:.9;stroke:#8e8e93}
+ .light{stroke-width:1}
+ .thin{stroke-width:.78}
+ .need{stroke-width:1.25}
+}
+@media(max-width:90px){
+ .out{stroke-width:2}
+ .mid{stroke-width:1.55}
+ .shade{stroke-width:1.3}
+ .need{stroke-width:1.8}
+}</style>
+<g transform="translate(34.1 56.7) ">
+<g transform="translate(0 16) ">
+<path class="mid" d="M2-3.1h-3a3.1 3.1 0 1 0 0 6.2h3Z"/>
+<circle class="thin sm" cx="-1" cy="0" r="1.3"/>
+</g>
+<g transform="translate(105.8 16) scale(-1 1)">
+<path class="mid" d="M2-3.1h-3a3.1 3.1 0 1 0 0 6.2h3Z"/>
+<circle class="thin sm" cx="-1" cy="0" r="1.3"/>
+</g>
+<rect class="out" x="0" y="0.7" width="105.8" height="62.9" rx="1.75"/>
+<g transform="translate(4 1) ">
+<rect class="need" x="0" y="0" width="17" height="6" rx="1"/>
+<path class="thin sm" d="M.7 4.8H16.3M1 .9H16"/>
+<path class="fine sm" d="M1.21 1.35v3"/>
+<path class="fine sm" d="M2.43 1.35v3"/>
+<path class="fine sm" d="M3.64 1.35v3"/>
+<path class="fine sm" d="M4.86 1.35v3"/>
+<path class="fine sm" d="M6.07 1.35v3"/>
+<path class="fine sm" d="M7.29 1.35v3"/>
+<path class="fine sm" d="M8.50 1.35v3"/>
+<path class="fine sm" d="M9.71 1.35v3"/>
+<path class="fine sm" d="M10.93 1.35v3"/>
+<path class="fine sm" d="M12.14 1.35v3"/>
+<path class="fine sm" d="M13.36 1.35v3"/>
+<path class="fine sm" d="M14.57 1.35v3"/>
+<path class="fine sm" d="M15.79 1.35v3"/>
+<path class="light micro" d="M8.5 .3v1.6"/>
+</g>
+<path class="mid ink" d="M0 20H105.8M0 60.65H105.8M5 8V60M100 1V60M23 1V20M40 20Q37 31 37 60M12 7V20"/>
+<circle class="mid" cx="37" cy="10" r="1.95"/>
+<circle class="solid" cx="37" cy="10" r="1.17"/>
+<circle class="dot micro" cx="37.4" cy="10.4" r="0.565"/>
+<g transform="translate(58.3 5.3) ">
+<rect class="need" x="0" y="0" width="9.7" height="9.7" rx="0.95"/>
+<rect class="thin sm" x="1" y="0.8" width="7.699" height="8.1" rx="0.4"/>
+<path class="fine micro" d="M1.7 1.2V8.6"/>
+<path class="fine micro" d="M2.44 1.2V8.6"/>
+<path class="fine micro" d="M3.179 1.2V8.6"/>
+<path class="fine micro" d="M3.92 1.2V8.6"/>
+<path class="fine micro" d="M4.66 1.2V8.6"/>
+<path class="fine micro" d="M5.4 1.2V8.6"/>
+<path class="fine micro" d="M6.14 1.2V8.6"/>
+<path class="fine micro" d="M6.88 1.2V8.6"/>
+<path class="fine micro" d="M7.62 1.2V8.6"/>
+</g>
+<rect class="need" x="77.8" y="3.1" width="20.8" height="14.45" rx="0.97"/>
+<rect class="thin sm" x="82" y="4.9" width="11.6" height="10.5" rx="1"/>
+<circle class="mid" cx="87.8" cy="10.2" r="4.5"/>
+<circle class="solid sm" cx="86.5" cy="9" r="1.35"/>
+<rect class="mid" x="73" y="37.6" width="8.4" height="5.2" rx="1.3"/>
+<g transform="translate(56.9 39) ">
+<circle class="mid" cx="0" cy="0" r="19.9"/>
+<circle class="thin sm" cx="0" cy="0" r="18.7"/>
+<g transform="translate(0 0) rotate(0)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(4.5)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(9)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(13.5)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(18)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(22.5)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(27)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(31.5)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(36)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(40.5)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(45)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(49.5)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(54)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(58.5)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(63)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(67.5)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(72)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(76.5)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(81)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(85.5)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(90)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(94.5)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(99)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(103.5)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(108)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(112.5)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(117)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(121.5)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(126)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(130.5)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(135)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(139.5)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(144)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(148.5)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(153)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(157.5)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(162)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(166.5)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(171)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(175.5)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(180)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(184.5)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(189)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(193.5)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(198)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(202.5)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(207)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(211.5)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(216)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(220.5)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(225)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(229.5)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(234)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(238.5)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(243)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(247.5)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(252)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(256.5)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(261)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(265.5)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(270)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(274.5)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(279)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(283.5)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(288)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(292.5)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(297)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(301.5)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(306)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(310.5)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(315)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(319.5)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(324)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(328.5)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(333)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(337.5)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(342)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(346.5)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(351)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<g transform="translate(0 0) rotate(355.5)">
+<path class="fine micro" d="M0 -19.57v.63"/>
+</g>
+<circle class="out" cx="0" cy="0" r="16.517"/>
+<circle class="thin micro" cx="0" cy="0" r="15.517"/>
+<circle class="mid" cx="0" cy="0" r="12.338"/>
+<g class="sm">
+<path id="rise" d="M-14.327 0A14.327 14.327 0 0 1 14.327 0" fill="none" stroke="none"/>
+<path id="fall" d="M-14.327 0A14.327 14.327 0 0 0 14.327 0" fill="none" stroke="none"/>
+ <text font-size="1.731" dy="0.597" style="letter-spacing:0.318px">
+<textPath href="#rise" startOffset="50%">FUJINON LENS</textPath>
+</text>
+ <text font-size="1.731" dy="0.597" style="letter-spacing:0.358px">
+<textPath href="#fall" startOffset="50%">f=10.8mm 1:2.8</textPath>
+</text>
+</g>
+<circle class="shade sm" cx="0" cy="0" r="10.338"/>
+<circle class="need" cx="0" cy="0" r="5.472"/>
+<circle class="thin sm" cx="0" cy="0" r="4.049"/>
+<circle class="mid" cx="0" cy="0" r="2.572"/>
+<g transform="translate(0 0) scale(0.608)">
+<path class="out ink" d="M-7-2A7.3 7.3 0 0 1-1-7.2"/>
+<path class="light ink sm" d="M6 3q-1 2-4 3"/>
+<circle class="solid sm" cx="-2" cy="-1.6" r="1.13"/>
+<circle class="dot micro" cx="1" cy="1" r="0.65"/>
+</g>
+</g>
+</g>
+</svg>

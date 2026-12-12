@@ -175,9 +175,27 @@ function ProgressBar(props: { progress: FirmwareProgress; nextRelease: boolean; 
     </div>
   );
 }
+// Import URLs only. The browser fetches individual drawings as the table approaches the viewport.
+const illustrations = import.meta.glob<string>('./camera-illustrations/*.generated.svg', {
+  eager: true,
+  import: 'default',
+  query: '?url&no-inline',
+});
+function CameraIllustration(props: { model: string }) {
+  const src = () =>
+    illustrations[`./camera-illustrations/${props.model.replaceAll(' ', '-')}.generated.svg`];
+  return (
+    <Show when={src()}>
+      {(url) => (
+        <img class="camera-illustration" src={url()} width="76" height="55" loading="lazy" alt="" />
+      )}
+    </Show>
+  );
+}
 function ProgressRow(props: { progress: FirmwareProgress; tips: Tips; nextRelease: boolean }) {
   return (
     <div class={{ 'progress-row': true, 'next-release': props.nextRelease }}>
+      <CameraIllustration model={props.progress.model} />
       <div class="progress-heading">
         <span class="name">{props.progress.model}</span>
         <span class="version">{props.progress.version}</span>
@@ -220,11 +238,11 @@ function GenerationGroup(props: {
         <div class="rest">
           <b>Not started</b>
           <For each={rest()}>
-            {(model, index) => (
-              <>
-                {index() ? ' · ' : ''}
+            {(model) => (
+              <span>
+                <CameraIllustration model={model} />
                 {model}
-              </>
+              </span>
             )}
           </For>
         </div>
