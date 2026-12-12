@@ -5,7 +5,6 @@ pub mod backup;
 pub mod controls;
 pub mod focus;
 pub mod fujikit;
-pub mod fujisync;
 pub mod media;
 pub mod recipe;
 pub mod settings;
