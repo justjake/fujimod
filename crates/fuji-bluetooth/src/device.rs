@@ -92,7 +92,25 @@ pub enum SyncRequest {
     Location,
 }
 
+pub(crate) fn xapp_location(fix: LocationFix, speed_cm_per_sec: u32) -> Result<[u8; 23], Error> {
+    let speed = i32::try_from(speed_cm_per_sec).map_err(|_| Error::Invalid("location speed"))?;
+    let mut bytes = fix.encode()?;
+    bytes[12..16].copy_from_slice(&speed.to_le_bytes());
+    Ok(bytes)
+}
+
 impl<G: GattClient> Camera<G> {
+    /// Opt in to camera prompts without sending time/location values. Both
+    /// characteristics use notifications (CCCD 01 00), not indications.
+    pub async fn subscribe_sync_request(&self, request: SyncRequest) -> Result<(), Error> {
+        let id = match request {
+            SyncRequest::Clock => FujiBle::DATE_SYNC_STATE,
+            SyncRequest::Location => FujiBle::GEOTAG_UPDATE,
+        };
+        self.require(&[id]).await?;
+        self.gatt.subscribe(id, false).await
+    }
+
     /// Consume one prompt after subscription. A zero timeout polls the queue.
     /// Leaves the other queue intact and never sends a clock or location update.
     pub async fn next_sync_request(
@@ -122,10 +140,7 @@ impl<G: GattClient> Camera<G> {
         fix: LocationFix,
         speed_cm_per_sec: u32,
     ) -> Result<(), Error> {
-        let speed =
-            i32::try_from(speed_cm_per_sec).map_err(|_| Error::Invalid("location speed"))?;
-        let mut bytes = fix.encode()?;
-        bytes[12..16].copy_from_slice(&speed.to_le_bytes());
+        let bytes = xapp_location(fix, speed_cm_per_sec)?;
         self.require(&[LOCATION]).await?;
         self.gatt.write(LOCATION, &bytes).await
     }

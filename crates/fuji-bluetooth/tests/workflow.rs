@@ -652,3 +652,38 @@ fn bound_review_owns_exact_payload_and_rejects_inconsistent_metadata() {
         assert!(!format!("{:?}", BoundError(Error::Transport("SECRET".into()))).contains("SECRET"));
     });
 }
+
+#[async_trait]
+impl background_sync::SyncClient for Script {
+    async fn unsubscribe(&self, id: Uuid) -> Result<(), Error> {
+        assert_eq!(id, FujiBle::DATE_SYNC_STATE);
+        Ok(())
+    }
+}
+
+#[test]
+fn clock_service_returns_the_same_registration_for_wifi_handoff() {
+    use background_sync::{Config, Service};
+    block_on(async {
+        let (script, registered) = registered_script(vec![]).await;
+        let saved = registered.saved().clone();
+        let name = registered.client_name().to_owned();
+        let mut config = Config {
+            clock: true,
+            location: false,
+            maximum_fix_age: Duration::ZERO,
+            wait_timeout: Duration::ZERO,
+        };
+        let (_, registered) = *Service::from_registered(registered, config).unwrap_err();
+        config.wait_timeout = Duration::from_secs(1);
+        let mut service = Service::from_registered(registered, config).unwrap();
+        service.start(std::future::pending()).await.unwrap();
+        assert_eq!(service.saved(), Some(&saved));
+        let mut service = *service.into_registered().unwrap_err();
+        assert!(service.stop().await.is_empty());
+        let registered = service.into_registered().unwrap();
+        assert_eq!(registered.saved(), &saved);
+        assert_eq!(registered.client_name(), name);
+        script.done();
+    })
+}

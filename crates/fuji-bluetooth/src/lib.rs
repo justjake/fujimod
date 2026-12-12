@@ -445,3 +445,5 @@ pub mod device;
 pub mod remote;
 
 pub mod grip;
+
+pub mod background_sync;

@@ -237,7 +237,7 @@ The `device` module adds explicit, independently callable operations:
   Host validation accepts quarter-hour offsets from -12:00 through +14:00; these
   validation bounds are not a claim about the camera's descriptor. Legacy
   `sync_time` remains a separate seven-byte operation; no fallback guesses a zone.
-- After subscription, `next_sync_request(SyncRequest::Clock, timeout)` or
+- Opt in with `subscribe_sync_request`; then `next_sync_request(SyncRequest::Clock, timeout)` or
   `SyncRequest::Location` consumes a single camera prompt. Use a zero timeout
   to poll. The app decides whether to respond and checks location permission
   and fix freshness before sending coordinates.
@@ -347,3 +347,10 @@ credentials; it does not cache a previous passphrase or infer security from the
 SSID, model name or empty strings. Application opt-in is SDK policy, not an
 additional camera command. Synthetic tests cover absence, discovery failure,
 empty/failed reads, protected credentials and retained handoff intent.
+
+### Background clock and GPS prompts
+
+Use the opt-in [`background_sync::Service`](SYNC.md) for independently enabled
+XApp clock/location prompts, fair bounded waiting, fresh caller snapshots and
+permission/freshness checks. Registration itself does not enable these prompt
+subscriptions.
