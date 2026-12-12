@@ -236,9 +236,15 @@ fn run() -> Result<(), String> {
             .map_err(|e| e.to_string())?;
         writer.finish().map_err(|e| e.to_string())?;
     }
+    // UART1 has four sources in the X-E5 interrupt table.
+    let gic = opened.session().board.gic_state()?;
+    let interrupts: Vec<_> = (297..=300usize)
+        .map(|line| json!({"line": line, "state": gic["shared"][line], "route": gic["routes"][line]}))
+        .collect();
     println!(
         "{}",
         json!({
+            "uart_interrupts": interrupts,
             "stop":stop, "guest_ms":guest_ms, "instruction_budget":budget, "instructions":executed,
             "backend":backend,"uart":previous,"frames":frames
         })
