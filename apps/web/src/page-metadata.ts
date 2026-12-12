@@ -1,7 +1,7 @@
 import { releasePageTag, releasePath } from './patch/releases';
 import { bodyAt } from './bodies/routes.ts';
 import { fluidKitPageAt, fluidKitPlayground, fluidKitRoot } from './docs/fluid-kit-pages';
-import { componentHref, isFluidKit } from './docs/sdk-routes';
+import { cameraIconsRoot, componentHref, isFluidKit } from './docs/sdk-routes';
 import { focalComponents } from './docs/sdk-data';
 import { isManualPath } from './docs/manual-routes';
 import { textPagePath, textPages } from './text/routes';
@@ -13,6 +13,10 @@ const manualPageTitle = import.meta.env.SSR
   : undefined;
 
 const pages = {
+  [cameraIconsRoot]: {
+    title: 'Camera Icons · SDK · FujiMod',
+    description: 'SVG camera menu icons, palette previews, and drawing guidelines.',
+  },
   '/404/': {
     title: 'Page not found · Fujimod',
     description: 'There is no Fujimod page at this address.',

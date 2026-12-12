@@ -3,7 +3,13 @@ import { dirname, resolve } from 'node:path';
 import type { Plugin } from 'vite';
 import type { FocalSdkDocs } from '../src/docs/sdk-data.ts';
 import { focalGroups } from '../src/docs/focal-groups.ts';
-import { componentHref, focalRoot, fluidKitRoot, isFluidKit } from '../src/docs/sdk-routes.ts';
+import {
+  cameraIconsRoot,
+  componentHref,
+  focalRoot,
+  fluidKitRoot,
+  isFluidKit,
+} from '../src/docs/sdk-routes.ts';
 import {
   fluidKitPages,
   fluidKitPagePath,
@@ -138,6 +144,11 @@ export function siteSdkDocs(configured: string | undefined): Plugin {
             },
             ...(api.length ? [{ title: 'C API', pages: api }] : []),
           ],
+        },
+        {
+          library: { id: 'sdk-camera-icons', title: 'Camera Icons', href: cameraIconsRoot },
+          description: 'SVG artwork and design guidance for camera menus.',
+          chapters: [],
         },
       ];
       return {

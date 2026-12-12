@@ -1,0 +1,59 @@
+.camera-icons .camera-icon-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(144px, 1fr));
+  gap: 10px;
+  columns: auto;
+  margin: 12px 0 28px;
+}
+
+.camera-icon-grid li {
+  min-width: 0;
+  padding: 0;
+}
+
+.camera-icon-grid a {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: inherit;
+  text-decoration: none;
+  font-size: 0.875rem;
+}
+
+.camera-icon-grid a:hover {
+  border-color: currentColor;
+  text-decoration: underline;
+}
+
+.camera-icon-format {
+  color: var(--dim);
+  font-size: 0.75rem;
+}
+
+.camera-icon-palettes {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  overflow: hidden;
+  border-radius: 4px;
+  background: linear-gradient(to right, #242424 50%, #f4f4f4 50%);
+  padding-block: 12px;
+  place-items: center;
+}
+
+.camera-icon-palettes img {
+  width: 45px;
+  height: 30px;
+}
+
+.camera-icon-palettes img:first-child {
+  filter: invert(1);
+}
+
+.camera-icon-guidelines {
+  max-width: 62ch;
+}

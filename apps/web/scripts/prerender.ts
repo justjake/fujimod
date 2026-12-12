@@ -4,7 +4,7 @@ import { access, mkdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Wizard, toolPath } from '../src/dev-tools/routes.ts';
-import { componentHref } from '../src/docs/sdk-routes.ts';
+import { cameraIconsRoot, componentHref } from '../src/docs/sdk-routes.ts';
 import { readSdkDocs, sdkDocsPath } from './sdk-docs.ts';
 import { manualRoutes } from '../src/docs/manual-data.ts';
 import {
@@ -31,6 +31,7 @@ export function siteRoutes(client: string) {
     ...manualRoutes(),
     ...bodyPages.map((body) => body.path),
     '/docs/',
+    cameraIconsRoot,
     // Cloudflare serves 404.html for every address without a page; the
     // Worker serves these pages for failed browser requests.
     ...Object.values(errorPages),
@@ -75,7 +76,7 @@ export async function prerender(output = 'dist') {
             ? 'class="text-page'
             : isManualPath(route)
               ? 'class="shell manual"'
-              : route.startsWith('/docs/sdk/focal/') || route.startsWith(fluidKitRoot)
+              : route.startsWith('/docs/sdk/') || route.startsWith(fluidKitRoot)
                 ? 'class="shell sdk-docs"'
                 : tools.includes(route)
                   ? 'Dev Tools'
