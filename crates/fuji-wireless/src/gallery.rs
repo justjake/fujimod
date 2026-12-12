@@ -1,6 +1,7 @@
 //! Legacy Camera Remote and XApp gallery negotiation and transfer preparation.
 //! Wire references: libfuji `fuji.c` / `fujiptp.h`; see GALLERY.md.
 mod resized;
+pub mod resized_batch;
 pub use resized::{ResizedOptions, ResizedProgress, ResizedSink, download_resized_to};
 mod battery;
 pub use battery::XAppBattery;

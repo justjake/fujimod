@@ -1,3 +1,5 @@
+#[path = "gallery/resized_batch.rs"]
+mod resized_batch;
 #[path = "gallery/batch.rs"]
 mod batch;
 #[path = "gallery/inspect.rs"]
