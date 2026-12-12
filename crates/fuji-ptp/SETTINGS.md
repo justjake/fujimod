@@ -58,6 +58,30 @@ relative to the trusted original: it preserves the checksum high half and adds
 only covered-byte deltas to its low half. It does not claim an independently
 known body-specific checksum constant. Global, name, and speculative offsets are not writable. AUTO ISO edits accept only the documented observed default/max/shutter encodings. Subject detection requires face/eye detection off. Unit tests use synthetic files, never camera captures.
 
+## Portable recipes and single-slot review
+
+Use `Recipe::from_json` and `Recipe::to_json` for portable files. The parser
+rejects duplicate keys, extra top-level fields, malformed setting types and
+inputs larger than 1 MiB. A choice preserves its exact spelling. Numeric
+highlight and shadow values use half steps, so −3 represents −1.5. An
+automatic DR selection stays distinct from a fixed percentage.
+
+```json
+{
+  "name": "Late light",
+  "settings": {
+    "FilmSimulation": { "Choice": "Classic Chrome" },
+    "WhiteBalanceRed": { "Integer": 2 },
+    "Highlight": { "HalfSteps": -3 }
+  }
+}
+```
+
+Use `SavedSlot::portable_recipe` to export active, decoded settings and a name.
+A recovery archive also retains the original inactive or unknown values.
+An unsupported target or unknown active value prevents export. To see how an
+import would affect one slot, use [the review API](REVIEW.md).
+
 ## FujiKit JSON files
 
 Use `fujikit::Document::from_json` and `to_json` for

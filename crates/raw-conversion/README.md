@@ -240,6 +240,45 @@ Not yet confirmed on a camera:
 - Whether a loaded RAF converts more than once. `--upload-each` is the
   fallback if the second job on a RAF produces no image.
 
+## Import a portable camera recipe
+
+`look::Source::read` takes bytes and an explicit source format. It uses
+[`photo-metadata`](../photo-metadata/README.md) for JPEG, RAF, HEIF and TIFF,
+the [XRFC converter](XRAW_RECIPE.md) for FP1/FP2/FP3, and
+[`fuji-ptp`](../fuji-ptp/SETTINGS.md) for a FujiKit look, portable SDK recipe
+or a single X-T5 or X100VI backup slot. Look and slot numbers start at 1.
+The X-T5 file import checks the sample checksum rule. For investigating
+other X-T5 files, use the read-only inspector directly. X100VI currently
+requires the 1.31 layout. Neither route authorizes restoring the source file.
+
+```rust
+use fujimod_raw_conversion::look::Source;
+let imported = Source::Photo.read(photo_bytes)?;
+let fields_to_review = imported.unresolved();
+let preview = imported.known();
+let recipe = imported.into_recipe()?;
+let portable_json = recipe.to_json()?;
+```
+
+`into_recipe` refuses empty results and unresolved controls. The application can
+instead select fields from `known()` after reviewing the report. A monochrome
+profile, for example, may still record color controls. Those values appear
+as inactive in the report. A missing prerequisite remains undecided until
+the destination is known. Explicit portable requests always retain every
+setting for [destination review](../fuji-ptp/REVIEW.md). Keep the source file
+to preserve any metadata or advice outside the portable recipe.
+
+The `recipe_file` example accepts `photo FILE`, `fp1 FILE`, `fp2 FILE`,
+`fp3 FILE`, `fujikit FILE LOOK`, `portable FILE`, `x100vi FILE FIRMWARE SLOT`
+and `xt5 FILE SLOT`. It reads up to 256 MiB for photos and 1 MiB for other
+files. Diagnostics go to stderr. Use `--accept-partial` before the format
+only after reviewing omissions. Use `--raw-settings` to convert the resulting
+portable fields to a D185 settings object. RAW-only source controls such as
+exposure bias are outside that conversion. To keep those controls when
+developing a RAF, use `xraw::parse(...).into_settings()` directly.
+
+See [MakerNote mappings](MAKERNOTES.md) for exact tags and limitations.
+
 ## Recipe and X RAW Studio adapters
 
 The library exposes `recipe::to_settings` for portable SDK recipes and
