@@ -22,3 +22,5 @@ flate2 = { version = "1", default-features = false, features = ["rust_backend"] 
 
 [dev-dependencies]
 futures = "0.3"
+fujimod-emulator-devices.workspace = true
+fujimod-emulator-ip-arm.workspace = true

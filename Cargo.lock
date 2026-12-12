@@ -3646,6 +3646,8 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "flate2",
+ "fujimod-emulator-devices",
+ "fujimod-emulator-ip-arm",
  "futures",
  "serde_json",
  "sha2 0.10.9",
