@@ -1,0 +1,36 @@
+name: Companion
+options:
+  deploymentTarget:
+    iOS: "18.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+    ARCHS: arm64
+    DEVELOPMENT_TEAM: ""
+targets:
+  Companion:
+    type: application
+    platform: iOS
+    sources: [Sources]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.fujimod.companion
+        PRODUCT_NAME: FujiMod
+        TARGETED_DEVICE_FAMILY: "1,2"
+        INFOPLIST_FILE: Info.plist
+        SWIFT_OBJC_BRIDGING_HEADER: Sources/Bridge.h
+        LIBRARY_SEARCH_PATHS: "$(inherited) $(SRCROOT)/build/$(PLATFORM_NAME)"
+        OTHER_LDFLAGS: "$(inherited) -lfujimod_companion"
+        CODE_SIGN_ENTITLEMENTS: $(ENTITLEMENT_FILE)
+    preBuildScripts:
+      - name: Build Crux core
+        script: /bin/sh "$SRCROOT/build-core.sh"
+        basedOnDependencyAnalysis: false
+schemes:
+  Companion:
+    build:
+      targets:
+        Companion: all
+    run:
+      config: Debug
