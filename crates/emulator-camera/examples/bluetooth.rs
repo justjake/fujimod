@@ -1,5 +1,5 @@
 //! Run the public X-E5 loader path with an explicitly modeled Bluetooth controller.
-//! Usage: bluetooth FWUP0036.DAT INSTRUCTIONS [--dynarmic|--hypervisor] [--press CONTROL AT_MS HOLD_MS]...
+//! Usage: bluetooth FWUP0036.DAT INSTRUCTIONS [--dynarmic|--hypervisor] [--press CONTROL AT_MS HOLD_MS]... [--screen FILE.png] [--until-ms MS]
 //! Dynarmic requires a build with that backend enabled. Hypervisor requires
 //! supported macOS hardware and an executable with the required entitlement.
 //! Interactive execution stops at block boundaries and can exceed a slice.
@@ -18,7 +18,7 @@ const SLICE: u64 = 1_000_000;
 
 fn run() -> Result<(), String> {
     let mut args = std::env::args_os().skip(1);
-    let usage = "usage: bluetooth FWUP0036.DAT INSTRUCTIONS [--dynarmic|--hypervisor] [--press CONTROL AT_MS HOLD_MS]...";
+    let usage = "usage: bluetooth FWUP0036.DAT INSTRUCTIONS [--dynarmic|--hypervisor] [--press CONTROL AT_MS HOLD_MS]... [--screen FILE.png] [--until-ms MS]";
     let update = PathBuf::from(args.next().ok_or(usage)?);
     let budget: u64 = args
         .next()
@@ -32,10 +32,23 @@ fn run() -> Result<(), String> {
     }
     let mut backend = "unicorn";
     let mut presses = Vec::new();
+    let mut screen = None;
+    let mut until_ms = None;
     while let Some(flag) = args.next() {
         match flag.to_str() {
             Some("--dynarmic") if backend == "unicorn" => backend = "dynarmic",
             Some("--hypervisor") if backend == "unicorn" => backend = "hypervisor",
+            Some("--screen") if screen.is_none() => {
+                screen = Some(PathBuf::from(args.next().ok_or(usage)?))
+            }
+            Some("--until-ms") if until_ms.is_none() => {
+                let ms = args
+                    .next()
+                    .and_then(|s| s.to_str()?.parse::<u64>().ok())
+                    .filter(|n| *n > 0)
+                    .ok_or(usage)?;
+                until_ms = Some(ms);
+            }
             Some("--press") => {
                 let id = args.next().ok_or(usage)?.into_string().map_err(|_| usage)?;
                 let mut millis = || {
@@ -131,6 +144,8 @@ fn run() -> Result<(), String> {
             .session_mut()
             .schedule_input(tick(end)?, Scheduled::Release { id })?;
     }
+    let until = until_ms.map(tick).transpose()?;
+    let mut last_frame = None;
     let mut frames = 0u64;
     let mut failure = None;
     let mut requested = 0;
@@ -140,8 +155,12 @@ fn run() -> Result<(), String> {
         let count = SLICE.min(budget - requested);
         let result = opened
             .session_mut()
-            .run_with_limits(count, quantum, None, None);
-        frames += opened.session_mut().board.take_frames().len() as u64;
+            .run_with_limits(count, quantum, None, until);
+        let mut drawn = opened.session_mut().board.take_frames();
+        frames += drawn.len() as u64;
+        if screen.is_some() && !drawn.is_empty() {
+            last_frame = drawn.pop();
+        }
         let elapsed = opened.session().board.now().saturating_sub(origin);
         let guest_ms = (u128::from(elapsed) * 1000 / u128::from(rate)) as u64;
         requested += count;
@@ -177,11 +196,26 @@ fn run() -> Result<(), String> {
             stop = "controller advertising".into();
             break;
         }
+        if until.is_some_and(|t| opened.session().board.now() >= t) {
+            stop = "guest time limit".into();
+            break;
+        }
+    }
+    if let (Some(path), Some(frame)) = (screen, last_frame) {
+        let file = std::fs::File::create_new(path).map_err(|e| format!("screen: {e}"))?;
+        let mut encoder =
+            png::Encoder::new(std::io::BufWriter::new(file), frame.width, frame.height);
+        encoder.set_color(png::ColorType::Rgba);
+        let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
+        writer
+            .write_image_data(&frame.rgba)
+            .map_err(|e| e.to_string())?;
+        writer.finish().map_err(|e| e.to_string())?;
     }
     println!(
         "{}",
         json!({"stop":stop,"requested_instructions":requested,"instruction_budget":budget,
-        "backend":backend,"uart":previous})
+        "backend":backend,"uart":previous,"frames":frames, "instructions":opened.session().board.instruction_counts().into_iter().sum::<u64>()})
     );
     match failure {
         Some(error) => Err(error),
