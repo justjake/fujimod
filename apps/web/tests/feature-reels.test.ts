@@ -16,7 +16,7 @@ test('the panoramic shot ends before the next menu, regardless of chapter order'
   assert.equal(clip.title(clip.start), '65:24 panorama');
 });
 
-test('the dial shot includes the assignment and gives each ISO value a second', () => {
+test('the dial shot starts at setup, keeps the full assignment and ends before updates', () => {
   for (const offset of [0, 4.4]) {
     const dial = 6.2 + offset;
     const clip = cut(
@@ -28,34 +28,39 @@ test('the dial shot includes the assignment and gives each ISO value a second', 
       ),
     );
     assert.ok(clip);
-    assert.equal(clip.start, dial - 1.3);
+    assert.equal(clip.start, offset);
     assert.equal(clip.end, dial + 2.9);
-    assert.equal(0.4 / clip.rate, 1);
-    assert.match(clip.title(clip.start), /Assign ISO/);
-    assert.match(clip.title(dial), /Turn the dial/);
+    assert.match(clip.title(clip.start), /Reassign the EV dial/);
+    assert.match(clip.title(dial), /Turn the EV dial/);
   }
 });
 
-test('the before, recipe and result use the camera recording’s chapter boundaries', () => {
-  const before = { text: 'CURRENT', start: 0, end: 1.5 };
-  const result = { text: 'HALATION', start: 1.5, end: 3 };
-  const library = { text: 'LIBRARY', start: 3, end: 5.4 };
-  const glow = { text: 'HALATION', start: 5.4, end: 12 };
-  const clip = cut('looks', recording(before, result, library, glow));
+test('the bridge stays in capture order through strength, size and playback', () => {
+  const before = { text: 'CURRENT', start: 0, end: 2 };
+  const strength = { text: 'HALATION', start: 2, end: 7 };
+  const size = { text: 'SIZE', start: 7, end: 12 };
+  const comparison = { text: 'CURRENT', start: 12, end: 14 };
+  const result = { text: 'HALATION', start: 14, end: 17 };
+  const clip = cut('looks', recording(before, strength, size, comparison, result));
   assert.ok(clip);
   assert.equal(clip.start, before.start);
-  assert.equal(clip.title(clip.start), 'Before');
-  assert.equal(clip.title(result.start), 'CineStill 800T + halation');
-  assert.equal(clip.title(library.start), 'CineStill 800T');
-  assert.equal(clip.title(glow.start), 'CineStill 800T + halation');
-  assert.equal(clip.end, glow.end);
-  assert.equal(cut('looks', recording(library, glow))?.start, library.start);
-  assert.equal(cut('looks', recording({ ...before, end: 2 }, library, glow))?.start, library.start);
+  assert.equal(clip.title(clip.start), 'Halation off');
+  assert.equal(clip.title(strength.start), 'Halation strength');
+  assert.equal(clip.title(size.start), 'Halation size');
+  assert.equal(clip.title(comparison.start), 'Halation off');
+  assert.equal(clip.title(result.start), 'Halation on');
+  assert.equal(clip.end, result.end);
+  assert.equal(cut('looks', recording(before, strength, result)), undefined);
+  assert.equal(
+    cut('looks', recording(before, strength, size, comparison, { ...result, start: 15 })),
+    undefined,
+  );
 });
 
 test('a missing or truncated recipe chapter cannot play an unrelated shot', () => {
   const library = { text: 'LIBRARY', start: 0, end: 3.9 };
   const glow = { text: 'HALATION', start: 3.9, end: 9.6 };
+  assert.equal(cut('looks', recording(library, glow))?.end, glow.end);
   assert.equal(cut('looks', recording(library)), undefined);
   assert.equal(cut('looks', recording(library, { ...glow, start: 5 })), undefined);
   assert.equal(cut('looks', recording(library, { ...glow, end: 4 })), undefined);

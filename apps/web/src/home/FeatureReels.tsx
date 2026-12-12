@@ -127,11 +127,11 @@ export function FeatureReels(props: { recipeCount: number }) {
           .
         </Reel>
         <Reel id="controls">
-          Put ISO on the{' '}
+          Assign aspect ratio to the{' '}
           <Link page="button-dial-setting" row="EV DIAL">
             EV DIAL
-          </Link>
-          , and{' '}
+          </Link>{' '}
+          or{' '}
           <Link page="check-for-updates" row="CHECK FOR UPDATES">
             CHECK FOR UPDATES
           </Link>{' '}

@@ -22,12 +22,15 @@ In this order:
    interface for every menu, control and setting. Keep the entire LCD in
    frame. Any magnification must happen in camera playback.
 
-   - Shooting tools shows the native 65:24 picker, live framing and the
-     saved panorama.
-   - Image looks and recipes opens with two saved photographs of the bridge,
-     then shows how to apply CineStill 800T and HALATION.
-   - Controls and system shows the EV dial assignment and the ISO changes in
-     live view.
+   Keep the parent row, the choice and its confirmation in order. Cut
+   preparation and processing time. Hold the result long enough to read it.
+
+   - Shooting tools opens SHAPE & ASPECT, selects 65:24 and shows the
+     landscape in live view and playback.
+   - Image looks and recipes shows HALATION off, changes STRENGTH and SIZE,
+     then shows the saved photo. Both shots use CineStill 800T.
+   - Controls and system assigns ASPECT RATIO to the exposure compensation
+     dial, then turns it to change the framing in live view.
 
 3. Two columns: the release notes on the left, a small SD card on the right
    with a checkbox per camera, a Recipes checkbox with a recipe list, and the

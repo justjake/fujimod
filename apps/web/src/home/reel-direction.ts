@@ -20,34 +20,47 @@ export function cut(group: Group, media: ReelMedia): Cut | undefined {
       return {
         start: aspect.start,
         end: aspect.end,
-        rate: 0.75,
+        rate: 0.9,
         title: () => '65:24 panorama',
       };
     }
     case 'looks': {
-      const before = cue('CURRENT');
+      const [before, strength, size, comparison, result] = media.cues;
+      if (
+        before?.text === 'CURRENT' &&
+        strength?.text === 'HALATION' &&
+        size?.text === 'SIZE' &&
+        comparison?.text === 'CURRENT' &&
+        result?.text === 'HALATION' &&
+        before.end === strength.start &&
+        strength.end === size.start &&
+        size.end === comparison.start &&
+        comparison.end === result.start
+      ) {
+        return {
+          start: before.start,
+          end: result.end,
+          rate: 0.9,
+          title: (time) => {
+            if (time < strength.start) return 'Halation off';
+            if (time < size.start) return 'Halation strength';
+            if (time < comparison.start) return 'Halation size';
+            if (time < result.start) return 'Halation off';
+            return 'Halation on';
+          },
+        };
+      }
+      // Published releases can have a recipe selection followed by the effect.
       const library = cue('LIBRARY');
       const glow = media.cues.find(
         (entry) => entry.text === 'HALATION' && entry.start === library?.end,
       );
       if (!library || !glow || glow.end - glow.start <= 2.5) return;
-      const comparison =
-        before &&
-        media.cues.some(
-          (entry) =>
-            entry.text === 'HALATION' && entry.start === before.end && entry.end === library.start,
-        );
       return {
-        start:
-          before && (comparison || before.end === library.start) ? before.start : library.start,
+        start: library.start,
         end: glow.end,
         rate: 0.8,
-        title: (time) => {
-          if (before && time < before.end) return 'Before';
-          if (time < library.start) return 'CineStill 800T + halation';
-          if (time < glow.start) return 'CineStill 800T';
-          return 'CineStill 800T + halation';
-        },
+        title: (time) => (time < glow.start ? 'CineStill 800T' : 'CineStill 800T + halation'),
       };
     }
     case 'controls': {
@@ -55,11 +68,10 @@ export function cut(group: Group, media: ReelMedia): Cut | undefined {
       const dial = cue('EV DIAL');
       if (!setup || !dial || setup.end !== dial.start) return;
       return {
-        start: Math.max(setup.start, setup.end - 1.3),
+        start: setup.start,
         end: dial.end,
-        rate: 0.4,
-        title: (time) =>
-          time < dial.start ? 'Assign ISO to the EV dial' : 'Turn the dial to change ISO',
+        rate: 0.9,
+        title: (time) => (time < dial.start ? 'Reassign the EV dial' : 'Turn the EV dial'),
       };
     }
   }
