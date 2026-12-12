@@ -75,6 +75,7 @@ members = [
   "crates/emulator-image-processing",
   "crates/emulator-sensor-input",
   "crates/emulator-image-codecs",
+  "crates/swift-runtime-link",
   "crates/emulator-exr2-isp-output",
   "crates/emulator-exr2-image-transfer",
   "crates/emulator-exr2-isp-statistics",
@@ -213,6 +214,7 @@ fujimod-emulator-image-processing = { path = "crates/emulator-image-processing",
 fujimod-virtual-scene = { path = "crates/virtual-scene", version = "0.1.0" }
 fujimod-emulator-sensor-input = { path = "crates/emulator-sensor-input", version = "0.1.0" }
 fujimod-emulator-image-codecs = { path = "crates/emulator-image-codecs", version = "0.1.0" }
+fujimod-swift-runtime-link = { path = "crates/swift-runtime-link", version = "0.1.0" }
 fujimod-emulator-exr2-isp-output = { path = "crates/emulator-exr2-isp-output", version = "0.1.0" }
 fujimod-emulator-exr2-image-transfer = { path = "crates/emulator-exr2-image-transfer", version = "0.1.0" }
 fujimod-emulator-exr2-isp-statistics = { path = "crates/emulator-exr2-isp-statistics", version = "0.1.0" }
