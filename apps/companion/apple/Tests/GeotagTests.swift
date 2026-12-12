@@ -59,6 +59,28 @@ final class AppCoreTests: XCTestCase {
   }
 
   #if targetEnvironment(simulator)
+    func testTrialRequiresNetworkAndNeverReplacesPairing() throws {
+      let pair = TransferPairing(account: UUID().uuidString)
+      let other = TransferPairing(account: UUID().uuidString)
+      let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+      let folder = root.appending(path: "FUJIMOD")
+      defer {
+        try? pair.forget()
+        try? other.forget()
+        try? FileManager.default.removeItem(at: root)
+      }
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+      XCTAssertThrowsError(try pair.writePairing(in: folder))
+      XCTAssertFalse(try pair.exists())
+      try Data().write(to: folder.appending(path: "NETWORKS.JSN"))
+      try pair.writePairing(in: folder)
+      XCTAssertTrue(try pair.exists())
+      XCTAssertThrowsError(try other.writePairing(in: folder))
+      XCTAssertFalse(try other.exists())
+      let data = try Data(contentsOf: folder.appending(path: "RECEIVE.BIN"))
+      XCTAssertTrue(try data == Data(pair.key() + [0, 0, 0, 0]))
+    }
+
     func testPairingIsIndependentOfDiscoveryAndRevocable() throws {
       let pairing = TransferPairing(account: UUID().uuidString)
       let other = TransferPairing(account: UUID().uuidString)

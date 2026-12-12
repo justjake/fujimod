@@ -133,6 +133,39 @@ private final class Worker: @unchecked Sendable {
   private let defaults = UserDefaults.standard
   private let guid: UUID
   private var pairing: TransferPairing?
+  @Published var choosingFolder = false
+  private var folderRequest: UInt64?
+  private var resumeKey = "receive"
+
+  func finishPairing(_ result: Result<[URL], Error>?) {
+    guard let request = folderRequest else { return }
+    folderRequest = nil
+    guard let result else {
+      send(.pairingResult(request: request, success: false))
+      return
+    }
+    #if DEBUG && os(iOS)
+      if let pairing, let url = try? result.get().first {
+        Task {
+          let error = await Task.detached(priority: .userInitiated) { () -> String? in
+            do {
+              try pairing.provision(url)
+              return nil
+            } catch CocoaError.fileWriteFileExists {
+              return "RECEIVE.BIN already exists."
+            } catch CocoaError.fileNoSuchFile {
+              return "Choose FUJIMOD on an SD card with a saved network."
+            } catch {
+              return "Couldn’t pair with this SD card."
+            }
+          }.value
+          send(.pairingResult(request: request, success: error == nil, error: error))
+        }
+        return
+      }
+    #endif
+    send(.pairingResult(request: request, success: false, error: "Couldn’t open the folder."))
+  }
 
   private var pending: [Input] = []
   private var dispatching = false
@@ -169,12 +202,27 @@ private final class Worker: @unchecked Sendable {
     #if os(iOS)
       UIDevice.current.isBatteryMonitoringEnabled = true
     #endif
+    var trial = false
+    var paired = false
+    #if DEBUG && os(iOS)
+      if defaults.bool(forKey: "X70Trial") {
+        trial = true
+        let pair = TransferPairing(account: "trial-" + guid.uuidString)
+        do { paired = try pair.exists() } catch {
+          send(.failure(message: "Couldn’t access the pairing key."))
+          return
+        }
+        pairing = pair
+        resumeKey = "trialReceive"
+      }
+    #endif
     #if DEBUG && targetEnvironment(simulator)
-      if defaults.bool(forKey: "LiveTestPeer") {
+      if !trial && defaults.bool(forKey: "LiveTestPeer") {
         let pair = TransferPairing(account: "test-" + guid.uuidString)
         do {
           try pair.prepareTestPeer(in: URL.cachesDirectory.appending(path: "Peer"))
           pairing = pair
+          paired = true
         } catch {
           send(.failure(message: error.localizedDescription))
           return
@@ -184,9 +232,9 @@ private final class Worker: @unchecked Sendable {
     send(
       .launch(
         name: "FUJI-" + guid.uuidString.prefix(6),
-        hotspot: hotspot, suspends: suspends, live: pairing != nil,
+        hotspot: hotspot, suspends: suspends, live: paired, trial: trial,
         camera: defaults.string(forKey: "camera"),
-        resume: defaults.bool(forKey: "receive")))
+        resume: defaults.bool(forKey: resumeKey)))
     #if DEBUG
       let index = defaults.integer(forKey: "ShowTab")
       if defaults.object(forKey: "ShowTab") != nil,
@@ -224,6 +272,16 @@ private final class Worker: @unchecked Sendable {
 
   private func execute(_ command: Operation) {
     switch command {
+    case .choosePairingFolder(let request):
+      folderRequest = request
+      choosingFolder = true
+    case .forgetPairing(let request):
+      do {
+        try pairing?.forget()
+        send(.pairingResult(request: request, success: true))
+      } catch {
+        send(.pairingResult(request: request, success: false, error: "Couldn’t remove pairing."))
+      }
     case .beginTransfer(let request):
       runtime.begin(request) { [weak self] id in self?.send(.transferExpired(request: id)) }
     case .endTransfer(let request):
@@ -244,8 +302,8 @@ private final class Worker: @unchecked Sendable {
     case .preferences(let camera, let resume):
       if pairing == nil {
         defaults.set(camera, forKey: "camera")
-        defaults.set(resume, forKey: "receive")
       }
+      if pairing == nil || resumeKey != "receive" { defaults.set(resume, forKey: resumeKey) }
     case .authorizePhotos(let run):
       Task {
         let result = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
