@@ -86,6 +86,8 @@ pub struct Shooting<T> {
     recording: Option<remote::Recording>,
     attempted: bool,
     ready: bool,
+    photo_pending: bool,
+    photo_notifications: Vec<remote::Notification>,
 }
 impl<T: Transport> Shooting<T> {
     pub fn new(session: Session<T>, entry: Entry) -> Self {
@@ -96,6 +98,8 @@ impl<T: Transport> Shooting<T> {
             recording: None,
             attempted: false,
             ready: false,
+            photo_pending: false,
+            photo_notifications: Vec::new(),
         }
     }
     pub fn capture(&self) -> Option<&remote::LiveView> {
@@ -212,7 +216,96 @@ impl<T: Transport> Shooting<T> {
         canceled: impl Future<Output = ()>,
     ) -> Result<()> {
         self.require_legacy()?;
-        bounded(timeout, canceled, remote::shutter(&mut self.session)).await
+        if self.photo_pending {
+            return Err(Error::Protocol(
+                "capture outcome is pending; reconnect before another exposure".into(),
+            ));
+        }
+        bounded(timeout, canceled, async {
+            self.photo_pending = true;
+            remote::shutter(&mut self.session).await
+        })
+        .await
+    }
+    /// Whether an exposure was requested without completing its preview handshake.
+    pub fn capture_pending(&self) -> bool {
+        self.photo_pending
+    }
+    /// All notifications consumed by capture, including unrelated ones, in wire
+    /// order. Available after success, cancellation, or failure; never discarded.
+    pub fn take_capture_notifications(&mut self) -> Vec<remote::Notification> {
+        std::mem::take(&mut self.photo_notifications)
+    }
+    /// Complete the legacy C004 -> C001 -> preview -> 400D handshake once.
+    /// An ambiguous failure latches capture_pending until this owner is dropped;
+    /// it never resends the shutter. The deadline covers the entire operation.
+    pub async fn capture_photo<S: AsyncRead + Unpin>(
+        &mut self,
+        events: &mut remote::EventStream<S>,
+        max_preview: usize,
+        timeout: Duration,
+        canceled: impl Future<Output = ()>,
+    ) -> Result<Vec<u8>>
+    where
+        T: fujimod_ptp::StreamingTransport,
+    {
+        self.require_legacy()?;
+        if self.photo_pending
+            || self.recording.is_some()
+            || max_preview == 0
+            || !self.photo_notifications.is_empty()
+        {
+            return Err(Error::Protocol(
+                "capture requires idle state, a preview limit and drained notifications".into(),
+            ));
+        }
+        bounded(timeout, canceled, async {
+            self.photo_pending = true;
+            let capture_id = self.session.next_transaction();
+            remote::shutter(&mut self.session).await?;
+            self.wait_photo_event(events, 0xc004, capture_id).await?;
+            let available = self.wait_photo_event(events, 0xc001, capture_id).await?;
+            let size = available.event.params[1] as usize;
+            if size == 0 || size > max_preview {
+                return Err(Error::Protocol(
+                    "capture preview size exceeds bounds".into(),
+                ));
+            }
+            let preview_id = self.session.next_transaction();
+            let preview = self.session.download_bounded(0x9022, &[], size).await?.data;
+            if preview.len() != size {
+                return Err(Error::Protocol("capture preview size mismatch".into()));
+            }
+            self.wait_photo_event(events, 0x400d, preview_id).await?;
+            self.photo_pending = false;
+            Ok(preview)
+        })
+        .await
+    }
+    async fn wait_photo_event<S: AsyncRead + Unpin>(
+        &mut self,
+        events: &mut remote::EventStream<S>,
+        code: u16,
+        transaction: u32,
+    ) -> Result<remote::Notification> {
+        loop {
+            if self.photo_notifications.len() >= 64 {
+                return Err(Error::Protocol("capture notification limit reached".into()));
+            }
+            let notification = events.next_notification().await?;
+            self.photo_notifications.push(notification.clone());
+            if notification.event.transaction != transaction {
+                continue;
+            }
+            if notification.event.code == code {
+                return Ok(notification);
+            }
+            if [0xc004, 0xc001, 0x400d].contains(&notification.event.code) {
+                return Err(Error::Protocol(
+                    "capture notifications arrived out of order".into(),
+                ));
+            }
+        }
     }
     fn require_legacy(&self) -> Result<()> {
         self.require_ready()?;

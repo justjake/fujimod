@@ -126,8 +126,8 @@ impl<S: AsyncRead + Unpin> VideoStream<S> {
         Ok(VideoFrame { header, payload })
     }
 }
-/// Dedicated event sockets use PTP event containers. Unlike command transports,
-/// this bounded reader requires only AsyncRead and never sends a command.
+/// Dedicated event socket reader for legacy Fuji notifications and short PTP
+/// event containers. Requires only AsyncRead and never sends a command.
 pub struct EventStream<S> {
     stream: S,
     failed: bool,
@@ -143,36 +143,73 @@ impl<S> EventStream<S> {
         self.stream
     }
 }
-impl<S: AsyncRead + Unpin> EventSource for EventStream<S> {
-    async fn next_event(&mut self) -> fujimod_ptp::Result<Event> {
+/// Legacy Fuji notification framing has an extra opaque word before the
+/// transaction ID. Evidence: malc0mn/ptp-ip 992d64b, ip/packets_fuji.go (MIT).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Notification {
+    pub event: Event,
+    /// Preserved without assigning session/count semantics.
+    pub opaque: u32,
+}
+impl Notification {
+    pub fn parse(packet: &[u8]) -> Result<Self> {
+        if packet.len() != 28 || packet[..4] != 28u32.to_le_bytes() || packet[4..6] != [4, 0] {
+            return Err(Error::Protocol("invalid legacy notification frame".into()));
+        }
+        let word = |offset| u32::from_le_bytes(packet[offset..offset + 4].try_into().unwrap());
+        Ok(Self {
+            opaque: word(8),
+            event: Event {
+                code: u16::from_le_bytes(packet[6..8].try_into().unwrap()),
+                transaction: word(12),
+                params: vec![word(16), word(20), word(24)],
+            },
+        })
+    }
+}
+impl<S: AsyncRead + Unpin> EventStream<S> {
+    async fn packet(&mut self) -> Result<Vec<u8>> {
         if self.failed {
-            return Err(fujimod_ptp::Error::Protocol(
-                "event stream requires reconnect".into(),
-            ));
+            return Err(Error::Protocol("event stream requires reconnect".into()));
         }
         self.failed = true;
-        let mut header = [0; 12];
-        self.stream
-            .read_exact(&mut header)
-            .await
-            .map_err(|e| fujimod_ptp::Error::Transport(e.to_string()))?;
-        let len = u32::from_le_bytes(header[..4].try_into().unwrap()) as usize;
-        if !(12..=24).contains(&len) {
-            return Err(fujimod_ptp::Error::Protocol(
-                "event length exceeds bounds".into(),
-            ));
+        let mut size = [0; 4];
+        self.stream.read_exact(&mut size).await.map_err(io)?;
+        let len = u32::from_le_bytes(size) as usize;
+        if !(12..=28).contains(&len) || !len.is_multiple_of(4) {
+            return Err(Error::Protocol("event length exceeds bounds".into()));
         }
-        let mut packet = header.to_vec();
-        packet.resize(len, 0);
-        self.stream
-            .read_exact(&mut packet[12..])
-            .await
-            .map_err(|e| fujimod_ptp::Error::Transport(e.to_string()))?;
-        let event = Event::parse(&packet)?;
+        let mut packet = vec![0; len];
+        packet[..4].copy_from_slice(&size);
+        self.stream.read_exact(&mut packet[4..]).await.map_err(io)?;
+        Ok(packet)
+    }
+    /// Read the established 28-byte legacy layout, retaining the opaque word.
+    pub async fn next_notification(&mut self) -> Result<Notification> {
+        let packet = self.packet().await?;
+        let notification = Notification::parse(&packet)?;
+        self.failed = false;
+        Ok(notification)
+    }
+}
+impl<S: AsyncRead + Unpin> EventSource for EventStream<S> {
+    async fn next_event(&mut self) -> fujimod_ptp::Result<Event> {
+        let packet = self.packet().await.map_err(|e| match e {
+            Error::Ptp(cause) => cause,
+            other => fujimod_ptp::Error::Protocol(other.to_string()),
+        })?;
+        let event = if packet.len() == 28 {
+            Notification::parse(&packet)
+                .map_err(|e| fujimod_ptp::Error::Protocol(e.to_string()))?
+                .event
+        } else {
+            Event::parse(&packet)?
+        };
         self.failed = false;
         Ok(event)
     }
 }
+
 fn io(e: std::io::Error) -> Error {
     Error::Ptp(fujimod_ptp::Error::Transport(e.to_string()))
 }
