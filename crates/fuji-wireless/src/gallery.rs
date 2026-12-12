@@ -2,6 +2,8 @@
 //! Wire references: libfuji `fuji.c` / `fujiptp.h`; see GALLERY.md.
 mod resized;
 pub use resized::{ResizedOptions, ResizedProgress, ResizedSink, download_resized_to};
+mod battery;
+pub use battery::XAppBattery;
 mod batch;
 mod catalog;
 pub use catalog::{Catalog, CatalogEntry, CatalogLimits, CatalogOrder, CatalogPage};
@@ -598,6 +600,8 @@ pub struct Negotiation {
     pub remote_version: Option<u32>,
     pub remote_object_version: Option<u32>,
     pub xapp_view_version: Option<u32>,
+    /// Most recent battery-bearing D212 sample during XApp access negotiation.
+    pub xapp_battery: Option<XAppBattery>,
 }
 async fn optional_number<T: Transport>(s: &mut Session<T>, property: u16) -> Result<Option<u32>> {
     match get(s, property).await {
@@ -617,8 +621,13 @@ pub async fn negotiate<T: Transport>(
     interval: std::time::Duration,
 ) -> Result<Negotiation> {
     let mut state = None;
+    let mut battery = None;
     for index in 0..polls {
-        for (code, value) in events(s).await? {
+        let changes = events(s).await?;
+        if let Some(sample) = XAppBattery::from_events(&changes) {
+            battery = Some(sample);
+        }
+        for (code, value) in changes {
             if code == CAMERA_STATE {
                 state = Some(value);
             }
@@ -638,13 +647,18 @@ pub async fn negotiate<T: Transport>(
     let camera_state = state
         .filter(|v| *v != 0)
         .ok_or_else(|| Error::Timeout("camera access was not granted".into()))?;
-    Ok(Negotiation {
+    let mut negotiated = Negotiation {
         camera_state,
         object_version: optional_number(s, 0xdf22).await?,
         remote_version: optional_number(s, 0xdf24).await?,
         remote_object_version: optional_number(s, 0xdf25).await?,
         xapp_view_version: optional_number(s, 0xdf28).await?,
-    })
+        xapp_battery: None,
+    };
+    if negotiated.profile() == Profile::XApp {
+        negotiated.xapp_battery = battery;
+    }
+    Ok(negotiated)
 }
 impl Negotiation {
     /// Select from properties actually advertised by the camera. An explicit

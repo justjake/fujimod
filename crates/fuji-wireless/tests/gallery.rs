@@ -332,7 +332,7 @@ fn negotiation_records_access_and_versions() {
         changes.extend(0xdf00u16.to_le_bytes());
         changes.extend(2u32.to_le_bytes());
         let steps = vec![
-            get(EVENTS, vec![0, 0]),
+            get(EVENTS, vec![1, 0, 0x42, 0xd2, 9, 0, 0, 0]),
             get(EVENTS, changes),
             get(0xdf22, vec![3, 0, 0, 0]),
             get(0xdf24, vec![12, 0, 2, 0]),
@@ -346,6 +346,7 @@ fn negotiation_records_access_and_versions() {
         assert_eq!(n.camera_state, 2);
         assert_eq!(n.profile(), Profile::XApp);
         assert_eq!(n.remote_version, Some(0x2000c));
+        assert_eq!(n.xapp_battery.unwrap().fraction(), Some(0.6));
         s.into_inner().done();
     });
 }
@@ -926,5 +927,55 @@ fn xapp_aligned_original_refuses_overlap_only_empty_and_oversized_answers() {
             );
             s.into_inner().done();
         }
+    });
+}
+
+#[test]
+fn xapp_indicators_use_only_one_event_response() {
+    assert_eq!(XAppBattery::from_events(&[(0xdf00, 1)]), None);
+    for (raw, expected) in (6..=11).zip([0.1, 0.2, 0.4, 0.6, 0.8, 1.0]) {
+        let sample = XAppBattery::from_events(&[(0xd242, 42), (0x5001, 1), (0xd242, raw)]).unwrap();
+        assert_eq!(sample.fraction(), Some(expected));
+        assert_eq!(sample.level, Some(1));
+    }
+    for raw in 1..=3 {
+        let sample = XAppBattery::from_events(&[(0xd242, 0), (0x5001, raw)]).unwrap();
+        assert_eq!(sample.fraction(), Some(f64::from(raw) / 3.0));
+    }
+    let unknown = XAppBattery::from_events(&[(0xd242, 12), (0x5001, 4)]).unwrap();
+    assert_eq!(unknown.multi, Some(12));
+    assert_eq!(unknown.fraction(), None);
+}
+
+#[test]
+fn explicit_battery_refresh_is_xapp_only_and_does_not_drain_events() {
+    block_on(async {
+        let mut gallery = Gallery {
+            profile: Profile::LegacyRemote,
+            sd_card_slot: SdCardSlot::Single,
+            handles: vec![],
+            import: None,
+        };
+        let mut s = Session::attached(
+            Script::new(vec![
+                get(0xd242, vec![10, 0]),
+                get(0x5001, vec![2]),
+                get(0xd242, vec![0, 0]),
+                get(0x5001, vec![3, 0]),
+                get(0xd242, vec![8]),
+            ]),
+            1,
+        );
+        assert!(gallery.xapp_battery(&mut s).await.is_err());
+        gallery.profile = Profile::XApp;
+        let sample = gallery.xapp_battery(&mut s).await.unwrap();
+        assert_eq!(sample.fraction(), Some(0.8));
+        assert_eq!(sample.level, Some(2));
+        assert_eq!(
+            gallery.xapp_battery(&mut s).await.unwrap().fraction(),
+            Some(1.0)
+        );
+        assert!(gallery.xapp_battery(&mut s).await.is_err());
+        s.into_inner().done();
     });
 }
