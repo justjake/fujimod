@@ -15,13 +15,28 @@ export default function Releases() {
             {(entry, index) => (
               <li>
                 <a href={releasePath(entry.version)}>
-                  <strong>Fujimod {entry.version}</strong>
-                  <Show when={index() === 0}>
-                    <span>Latest</span>
-                  </Show>
+                  <span class="release-title">
+                    <strong>Fujimod {entry.version}</strong>
+                    <Show when={index() === 0}>
+                      <span class="release-latest">Latest</span>
+                    </Show>
+                  </span>
                   <time datetime={entry.publishedAt}>
                     {releaseDate.format(new Date(entry.publishedAt))}
                   </time>
+                  <Show when={entry.models?.length}>
+                    <span class="release-models">
+                      <For each={entry.models}>
+                        {(model, i) => (
+                          <>
+                            {i() ? ', ' : ''}
+                            <span>{model}</span>
+                          </>
+                        )}
+                      </For>
+                      {entry.version === '0.0.0' && ' (emulator only)'}
+                    </span>
+                  </Show>
                 </a>
               </li>
             )}

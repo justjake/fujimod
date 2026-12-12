@@ -1,6 +1,11 @@
 import { beforeEach, expect, test, vi } from 'vite-plus/test';
 
-const v2 = { version: '0.2.1', publishedAt: '2026-11-22T22:37:59.000Z', notes: '## New' };
+const v2 = {
+  version: '0.2.1',
+  publishedAt: '2026-11-22T22:37:59.000Z',
+  notes: '## New',
+  models: ['X70', 'X-E2S'],
+};
 const v1 = { version: '0.2.0', publishedAt: '2026-11-21T00:07:23.000Z', notes: '## Old' };
 
 beforeEach(() => vi.resetModules());
@@ -23,6 +28,7 @@ test('a refused, malformed or empty list keeps the build-time releases', async (
     () => new Response(null, { status: 502 }),
     () => Response.json({ releases: [] }),
     () => Response.json([{ version: '0.2.1' }]),
+    () => Response.json([{ ...v2, models: ['X70', 42] }]),
     () => Response.json([]),
     () => Promise.reject(new TypeError('offline')),
   ]) {
