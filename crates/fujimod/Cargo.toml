@@ -93,3 +93,7 @@ required-features = ["camera-sdk"]
 [[test]]
 name = "photos"
 required-features = ["camera-sdk"]
+
+[[test]]
+name = "clock"
+required-features = ["camera-sdk"]

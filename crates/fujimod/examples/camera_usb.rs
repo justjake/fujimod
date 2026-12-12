@@ -1,6 +1,7 @@
 //! Native USB adapter for the same camera SDK that platform shells consume.
 use fujimod::{
     camera::{
+        clock,
         fuji::{
             archive, backup, battery,
             controls::{self, Control},
@@ -21,13 +22,15 @@ use std::{
     time::Duration,
 };
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-const HELP: &str = "camera_usb inspect | controls | battery | watch POLLS HEX_PROPERTY... | list | download HANDLE FILE MAX_BYTES | event | slot N | export-recipe N FILE | review-recipe N FILE | apply-recipe N FILE RECOVERY --qualification REFERENCE | archive FILE | diff FILE | backup FILE [--receipt RECEIPT] | focus-area [X Y SIZE] | focus-position [POSITION] | histogram | autofocus | preview JPEG | shoot DIRECTORY FILES_PER_EXPOSURE | drain DIRECTORY";
+const HELP: &str = "camera_usb inspect | controls | clock | set-clock YYYYMMDDThhmmss | battery | watch POLLS HEX_PROPERTY... | list | download HANDLE FILE MAX_BYTES | event | slot N | export-recipe N FILE | review-recipe N FILE | apply-recipe N FILE RECOVERY --qualification REFERENCE | archive FILE | diff FILE | backup FILE [--receipt RECEIPT] | focus-area [X Y SIZE] | focus-position [POSITION] | histogram | autofocus | preview JPEG | shoot DIRECTORY FILES_PER_EXPOSURE | drain DIRECTORY";
 
 #[derive(Debug)]
 enum Task<'a> {
     Inspect,
     Controls,
     Battery,
+    Clock,
+    SetClock(clock::DateTime),
     Watch(NonZeroU32, monitor::Monitor),
     List,
     Download(u32, &'a Path, u64),
@@ -79,6 +82,8 @@ fn parse(args: &[String]) -> Result<Task<'_>> {
         ["inspect"] => Task::Inspect,
         ["controls"] => Task::Controls,
         ["battery"] => Task::Battery,
+        ["clock"] => Task::Clock,
+        ["set-clock", value] => Task::SetClock(clock::DateTime::parse(value)?),
         ["watch", count, properties @ ..] => {
             if properties.len() > monitor::MAX_PROPERTIES {
                 return Err(HELP.into());
@@ -375,6 +380,18 @@ async fn run<T: ptp::StreamingTransport>(s: &mut Session<T>, task: Task<'_>) -> 
             {
                 println!("{item:?}");
             }
+        }
+        Task::Clock => {
+            let reading = clock::read(s).await?;
+            println!("{} writable={}", reading.value.as_str(), reading.writable);
+        }
+        Task::SetClock(requested) => {
+            let observed = clock::set(s, &requested).await?;
+            println!(
+                "requested={} observed={}",
+                requested.as_str(),
+                observed.as_str()
+            );
         }
         Task::Battery => {
             use battery::Observation;
@@ -812,5 +829,17 @@ fn watch_requires_unique_hex_properties_and_nonzero_poll_count_before_connecting
         vec!["watch", "2", "+001"],
     ] {
         assert!(parse(&args.into_iter().map(String::from).collect::<Vec<_>>()).is_err());
+    }
+}
+
+#[test]
+fn clock_commands_validate_before_connection() {
+    assert!(matches!(parse(&["clock".into()]), Ok(Task::Clock)));
+    assert!(matches!(
+        parse(&["set-clock".into(), "20261212T142325".into()]),
+        Ok(Task::SetClock(_))
+    ));
+    for value in ["", "now", "20250229T000000", "20261212T142325+25"] {
+        assert!(parse(&["set-clock".into(), value.into()]).is_err());
     }
 }

@@ -48,6 +48,7 @@ pub use fujimod_remote as remote;
 /// Stock-camera protocols for platform adapters and applications.
 #[cfg(feature = "camera-sdk")]
 pub mod camera {
+    pub mod clock;
     pub mod handoff;
     pub mod photos;
     pub mod shutter;
