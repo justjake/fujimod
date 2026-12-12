@@ -11,7 +11,7 @@
 //! The catalog's physical-controls schema has no field yet for contact sets
 //! (two keys on one wire, or a key with a latched position), position-dial
 //! bands, pad diagonals, command-dial wiring, push pads or switch bits. For a
-//! body whose decode establishes them, [`extension`] adds them from the
+//! body whose decode establishes them, `extension` adds them from the
 //! board's own table below.
 
 use crate::{keys::Key, ladders};

@@ -19,7 +19,7 @@
 //! Serial registers (offsets from the instance base):
 //!
 //! - `+0x00` receive FIFO, `+0x04` transmit FIFO. The PL330 reads and writes
-//!   them through [`Fifo`]. Each receive word is one sample of one slot.
+//!   them through `Fifo`. Each receive word is one sample of one slot.
 //! - `+0x08` control, `+0x0c` format (bits 4..0: word length - 1; 15, 23 or
 //!   31), `+0x10` slot enable mask (3 = stereo, 0xf = four slots), `+0x14`,
 //!   `+0x20` interrupt mask and `+0x28` DMA enable are plain words.
