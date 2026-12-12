@@ -190,6 +190,7 @@ impl Model {
         let status = match self.run {
             Run::Stopping => "Stopping…".into(),
             Run::Permission => "Checking Photos access…".into(),
+            Run::Idle if self.live && !registered => "Pair X70".into(),
             Run::Idle if !registered => "Register camera".into(),
             Run::Idle => "Start receiving".into(),
             Run::Running => match self.status.phase {
@@ -218,13 +219,17 @@ impl Model {
                 true,
             )
         };
-        let primary = if idle {
+        let primary = if self.live && !registered {
+            button(Pair, "Pair X70", "add", self.pairing.is_none())
+        } else if idle {
             start()
         } else {
             button(Stop, "Stop", "stop", self.run != Run::Stopping)
         };
         let issue = self.issue.clone().or_else(|| self.location_issue.clone());
-        let hint = if issue.is_some() || self.live {
+        let hint = if self.live && !registered && issue.is_none() {
+            Some("Choose the FUJIMOD folder on the X70 SD card.".into())
+        } else if issue.is_some() || self.live {
             None
         } else if !registered || self.status.phase == Phase::Registering {
             Some(if self.hotspot {
@@ -403,11 +408,23 @@ impl Model {
             settings: if self.live {
                 vec![Section {
                     title: "FujiMod",
-                    value: Some((
-                        "Transfer while shooting",
-                        self.camera.clone().unwrap_or_default(),
-                    )),
-                    controls: vec![primary.clone()],
+                    value: self
+                        .camera
+                        .clone()
+                        .map(|camera| ("Transfer while shooting", camera)),
+                    controls: if self.trial && registered {
+                        vec![
+                            primary.clone(),
+                            button(
+                                Forget,
+                                "Forget X70",
+                                "remove",
+                                idle && self.pairing.is_none(),
+                            ),
+                        ]
+                    } else {
+                        vec![primary.clone()]
+                    },
                 }]
             } else {
                 vec![

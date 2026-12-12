@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 @main
 struct Companion: App {
@@ -75,6 +76,10 @@ struct Root: View {
 
   var body: some View {
     layout.environmentObject(session)
+      .fileImporter(
+        isPresented: $session.choosingFolder, allowedContentTypes: [.folder],
+        allowsMultipleSelection: false, onCompletion: { session.finishPairing($0) },
+        onCancellation: { session.finishPairing(nil) })
   }
   @ViewBuilder private var layout: some View {
     #if os(macOS)

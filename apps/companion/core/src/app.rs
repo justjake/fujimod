@@ -41,6 +41,8 @@ pub struct Receipt {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Action {
+    Pair,
+    Forget,
     Register,
     Start,
     Stop,
@@ -113,8 +115,15 @@ pub enum Input {
         suspends: bool,
         #[serde(default)]
         live: bool,
+        #[serde(default)]
+        trial: bool,
         camera: Option<String>,
         resume: bool,
+    },
+    PairingResult {
+        request: u64,
+        success: bool,
+        error: Option<String>,
     },
     Navigate {
         tab: Tab,
@@ -177,6 +186,12 @@ pub enum Input {
 #[serde(rename_all = "camelCase")]
 pub enum Operation {
     LoadHistory {},
+    ChoosePairingFolder {
+        request: u64,
+    },
+    ForgetPairing {
+        request: u64,
+    },
     BeginTransfer {
         request: u64,
     },
@@ -269,6 +284,8 @@ pub struct Model {
     pub hotspot: bool,
     pub suspends: bool,
     pub live: bool,
+    pub trial: bool,
+    pub pairing: Option<u64>,
     pub run: Run,
     generation: u64,
     pub issue: Option<String>,
@@ -318,7 +335,10 @@ impl Model {
         }
     }
     fn begin(&mut self, register: bool, ops: &mut Vec<Operation>) {
-        if self.run != Run::Idle || (register && self.live) || (!register && self.camera.is_none())
+        if self.pairing.is_some()
+            || self.run != Run::Idle
+            || (register && self.live)
+            || (!register && self.camera.is_none())
         {
             return;
         }
@@ -377,6 +397,7 @@ impl Model {
                 hotspot,
                 suspends,
                 live,
+                trial,
                 camera,
                 resume,
             } if !self.launched => {
@@ -384,16 +405,34 @@ impl Model {
                 self.name = name;
                 self.hotspot = hotspot;
                 self.suspends = suspends;
-                self.live = live;
-                self.imported = live;
-                self.camera = if live {
-                    Some("FUJIFILM-X70".into())
+                self.trial = trial;
+                self.live = live || trial;
+                self.imported = self.live;
+                self.camera = if self.live {
+                    live.then(|| "FUJIFILM-X70".into())
                 } else {
                     camera
                 };
                 ops.push(Operation::LoadHistory {});
                 if resume {
                     self.begin(false, ops);
+                }
+            }
+            PairingResult {
+                request,
+                success,
+                error,
+            } if self.pairing == Some(request) => {
+                self.pairing = None;
+                self.issue = error;
+                if success && self.issue.is_none() {
+                    if self.camera.is_some() {
+                        self.camera = None;
+                        ops.push(self.preferences(false));
+                    } else {
+                        self.camera = Some("FUJIFILM-X70".into());
+                        self.begin(false, ops);
+                    }
                 }
             }
             Navigate { tab } => {
@@ -589,6 +628,23 @@ impl Model {
     ) {
         use Action::*;
         match action {
+            Pair | Forget
+                if self.trial
+                    && self.run == Run::Idle
+                    && self.pairing.is_none()
+                    && (action == Forget) == self.camera.is_some() =>
+            {
+                self.sequence += 1;
+                let request = self.sequence;
+                self.issue = None;
+                self.tab = Tab::Camera;
+                self.pairing = Some(request);
+                ops.push(if action == Forget {
+                    Operation::ForgetPairing { request }
+                } else {
+                    Operation::ChoosePairingFolder { request }
+                });
+            }
             Register => self.begin(true, ops),
             Start => self.begin(false, ops),
             Stop if matches!(self.run, Run::Running | Run::Permission) => {
@@ -984,6 +1040,45 @@ mod tests {
         invoke(&app, "stop");
         let frame = send(&app, json!({"ended":{"run":1}}));
         assert_eq!(view(frame)["status"], "Start receiving");
+    }
+
+    #[test]
+    fn trial_requires_explicit_pairing_and_rejects_stale_completions() {
+        let app = Application::default();
+        let frame = send(
+            &app,
+            json!({"launch":{"name":"FUJI-TEST","trial":true,"resume":true,"camera":"OLD"}}),
+        );
+        assert_eq!(frame.effects.len(), 1);
+        assert_eq!(view(frame)["primary"]["action"], "pair");
+        assert!(invoke(&app, "register").effects.is_empty());
+        assert!(invoke(&app, "start").effects.is_empty());
+        let complete = |request: u64, success: bool| {
+            send(
+                &app,
+                json!({"pairingResult":{"request":request,"success":success}}),
+            )
+        };
+        assert!(matches!(
+            invoke(&app, "pair").effects[..],
+            [Operation::ChoosePairingFolder { request: 1 }]
+        ));
+        assert!(invoke(&app, "pair").effects.is_empty());
+        assert!(complete(1, false).effects.is_empty());
+        invoke(&app, "pair");
+        assert!(complete(1, true).effects.is_empty());
+        assert!(matches!(
+            complete(2, true).effects[..],
+            [Operation::AuthorizePhotos { .. }]
+        ));
+        assert!(invoke(&app, "forget").effects.is_empty());
+        invoke(&app, "stop");
+        assert!(matches!(
+            invoke(&app, "forget").effects[..],
+            [Operation::ForgetPairing { request: 3 }]
+        ));
+        assert!(invoke(&app, "start").effects.is_empty());
+        assert_eq!(view(complete(3, true))["primary"]["action"], "pair");
     }
 
     #[test]

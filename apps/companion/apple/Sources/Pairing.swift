@@ -44,6 +44,50 @@ struct TransferPairing {
     if status != errSecItemNotFound { try check(status) }
   }
 
+  #if DEBUG && os(iOS)
+    func exists() throws -> Bool {
+      let result = SecItemCopyMatching(query as CFDictionary, nil)
+      if result == errSecItemNotFound { return false }
+      try check(result)
+      return true
+    }
+
+    func provision(_ folder: URL) throws {
+      guard folder.startAccessingSecurityScopedResource() else {
+        throw CocoaError(.fileWriteNoPermission)
+      }
+      defer { folder.stopAccessingSecurityScopedResource() }
+      let info = try folder.resourceValues(forKeys: [
+        .isUbiquitousItemKey, .volumeIsLocalKey, .volumeIsRemovableKey,
+      ])
+      guard info.isUbiquitousItem != true, info.volumeIsLocal == true,
+        info.volumeIsRemovable == true
+      else { throw CocoaError(.fileWriteNoPermission) }
+      var failure: NSError?
+      var result: Result<Void, Error>?
+      NSFileCoordinator().coordinate(writingItemAt: folder, options: [], error: &failure) { url in
+        result = Result { try writePairing(in: url) }
+      }
+      if let failure { throw failure }
+      guard let result else { throw CocoaError(.fileWriteUnknown) }
+      try result.get()
+    }
+
+    func writePairing(in folder: URL) throws {
+      guard folder.lastPathComponent.uppercased() == "FUJIMOD",
+        FileManager.default.fileExists(atPath: folder.appending(path: "NETWORKS.JSN").path)
+      else { throw CocoaError(.fileNoSuchFile) }
+      try create()
+      do {
+        let target = folder.appending(path: "RECEIVE.BIN")
+        try Data(key() + [0, 0, 0, 0]).write(to: target, options: .withoutOverwriting)
+      } catch {
+        try forget()
+        throw error
+      }
+    }
+  #endif
+
   #if DEBUG && targetEnvironment(simulator)
     // Give the local camera peer the same 36-byte input as a hotspot camera.
     // Keep the handoff inside the simulator sandbox and out of backups.
