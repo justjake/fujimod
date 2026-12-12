@@ -53,22 +53,17 @@
 }
 .release-page .home-download {
   position: static;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: start;
-  gap: 0 10px;
 }
-.release-selection p {
-  margin: 0;
-  font-weight: 600;
-  font-size: 17px;
+.release-page .home-sd-card fieldset:first-child {
+  border-top: none;
+  padding-top: 0;
 }
-.release-selection span {
-  display: block;
-  margin-block: 4px;
-  font-weight: 400;
-  font-size: 13px;
-  color: var(--dim);
+.release-page .sd-camera {
+  font-size: 16px;
+}
+.release-page .sd-camera small {
+  font-size: 14px;
+  text-align: right;
 }
 .release-options {
   font: inherit;
@@ -94,21 +89,12 @@
   transform: rotate(225deg);
   margin-bottom: 0;
 }
-.release-page .home-download > :not(.release-selection, .release-options) {
-  grid-column: 1 / -1;
-}
 .release-page .home-download-button {
   display: flex;
   gap: 8px;
   align-items: center;
   justify-content: center;
   min-height: 48px;
-}
-.release-selection a {
-  text-decoration: none;
-}
-.release-selection a:hover {
-  text-decoration: underline;
 }
 .release-page .home-download-disclaimer {
   padding-bottom: 16px;
@@ -122,7 +108,7 @@
 .release-page .home-sd-card {
   background: none;
   border: none;
-  padding: 8px 0;
+  padding: 0;
 }
 .release-page .home-sd-card::after {
   display: none;
@@ -132,16 +118,6 @@
 }
 .release-page .firmware-error {
   color: #ff6961;
-}
-.release-picker h2 {
-  font-size: 17px;
-}
-.release-picker a {
-  display: block;
-  padding: 14px 0;
-  color: #64b4ff;
-  border-bottom: 1px solid var(--line);
-  text-decoration: none;
 }
 @media (max-width: 660px) {
   .release-page {
