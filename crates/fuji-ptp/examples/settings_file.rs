@@ -1,8 +1,8 @@
 //! Inspect a native settings file offline. No connection or restore operations.
-use fujimod_fuji_ptp::backup::{NativeLook, SettingsFile, xt5::Inspector};
+use fujimod_fuji_ptp::backup::{NativeLook, SettingsFile, legacy, xt5::Inspector};
 use std::{fs::File, io::Read};
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-const HELP: &str = "settings_file slot FIRMWARE FILE N | look FIRMWARE FILE N | diff FIRMWARE BEFORE AFTER\nsettings_file xt5-slot FILE N | xt5-look FILE N | xt5-checksum FILE | xt5-diff BEFORE AFTER";
+const HELP: &str = "settings_file slot FIRMWARE FILE N | look FIRMWARE FILE N | diff FIRMWARE BEFORE AFTER\nsettings_file xt5-slot FILE N | xt5-look FILE N | xt5-checksum FILE | xt5-diff BEFORE AFTER\nsettings_file legacy-slot FILE N | legacy-look FILE N | legacy-checksum FILE | legacy-diff BEFORE AFTER";
 
 fn load(path: &str) -> Result<SettingsFile> {
     let mut data = Vec::new();
@@ -29,6 +29,42 @@ fn main() -> Result<()> {
         }
         ["look", firmware, path, slot] => {
             print_look(load(path)?.inspect_look(firmware, slot.parse()?)?)?;
+        }
+        ["legacy-slot", path, slot] => {
+            println!(
+                "{}",
+                legacy::Inspector::new(&load(path)?)?.slot(slot.parse()?)?
+            );
+        }
+        ["legacy-look", path, slot] => {
+            print_look(legacy::Inspector::new(&load(path)?)?.inspect_look(slot.parse()?)?)?;
+        }
+        ["legacy-checksum", path] => {
+            let sum = legacy::Inspector::new(&load(path)?)?
+                .checksum()
+                .ok_or("no checksum rule for this layout")?;
+            println!("Stored {:#06x}, computed {:#06x}", sum.stored, sum.computed);
+            if !sum.matches {
+                return Err("checksum differs from the X-T3 sample rule".into());
+            }
+        }
+        ["legacy-diff", before, after] => {
+            let before = load(before)?;
+            let after = load(after)?;
+            for change in legacy::Inspector::new(&before)?.diff(&legacy::Inspector::new(&after)?)? {
+                match change {
+                    legacy::Difference::Field {
+                        slot,
+                        before,
+                        after,
+                    } => println!("C{slot} {before} -> {after}"),
+                    legacy::Difference::Name {
+                        slot,
+                        before,
+                        after,
+                    } => println!("C{slot} name {before:?} -> {after:?}"),
+                }
+            }
         }
         ["xt5-look", path, slot] => {
             print_look(Inspector::new(&load(path)?)?.inspect_look(slot.parse()?)?)?;

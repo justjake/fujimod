@@ -302,6 +302,9 @@ Unresolved values go to standard error. The diff covers mapped editable fields.
 The read-only X-T5 commands use the [published sample layout](crates/fuji-ptp/SETTINGS.md#x-t5-native-backup-inspection-read-only).
 The firmware version of that sample is unknown. The checksum command returns a
 failure status on a mismatch. The X-T5 diff compares mapped settings only.
+Use the [legacy inspector](crates/fuji-ptp/SETTINGS.md#x100f-and-x-t3-native-backup-inspection)
+for X100F and X-T3 files. Only the X-T3 has a known checksum rule in this pair.
+The recipe importer requires a matching X-T3 checksum and reports unmapped values.
 
 ```sh
 cargo run -p fujimod-fuji-ptp --example settings_file -- slot 1.31 camera.dat 1
@@ -311,6 +314,11 @@ cargo run -p fujimod-fuji-ptp --example settings_file -- xt5-slot xt5.dat 7
 cargo run -p fujimod-fuji-ptp --example settings_file -- xt5-look xt5.dat 1
 cargo run -p fujimod-fuji-ptp --example settings_file -- xt5-checksum xt5.dat
 cargo run -p fujimod-fuji-ptp --example settings_file -- xt5-diff xt5.dat changed.dat
+cargo run -p fujimod-fuji-ptp --example settings_file -- legacy-slot x100f.dat 7
+cargo run -p fujimod-fuji-ptp --example settings_file -- legacy-look xt3.dat 1
+cargo run -p fujimod-fuji-ptp --example settings_file -- legacy-checksum xt3.dat
+cargo run -p fujimod-fuji-ptp --example settings_file -- legacy-diff x100f.dat changed.dat
+cargo run -p fujimod-raw-conversion --example recipe_file -- legacy xt3.dat 1
 ```
 
 ## Coverage and verification

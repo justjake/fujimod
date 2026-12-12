@@ -2,7 +2,7 @@
 //! camera compatibility. No device is opened or modified.
 use crate::{recipe, xraw};
 use fujimod_fuji_ptp::{
-    backup::{NativeLook, SettingsFile, xt5::Inspector},
+    backup::{NativeLook, SettingsFile, legacy, xt5::Inspector},
     fujikit::Document,
     recipe::{Recipe, Setting},
 };
@@ -20,6 +20,10 @@ pub enum Source<'a> {
     Portable,
     X100viBackup {
         firmware: &'a str,
+        slot: u8,
+    },
+    /// X100F and X-T3 sample layouts. X-T3 imports require a matching checksum.
+    LegacyBackup {
         slot: u8,
     },
     Xt5Backup {
@@ -150,6 +154,14 @@ impl Source<'_> {
             Self::X100viBackup { firmware, slot } => {
                 return Ok(Import::from_native(native()?.inspect_look(firmware, slot)?));
             }
+            Self::LegacyBackup { slot } => {
+                let file = native()?;
+                let inspector = legacy::Inspector::new(&file)?;
+                if inspector.checksum().is_some_and(|sum| !sum.matches) {
+                    return Err("X-T3 backup checksum does not match".into());
+                }
+                return Ok(Import::from_native(inspector.inspect_look(slot)?));
+            }
             Self::Xt5Backup { slot } => {
                 let file = native()?;
                 let inspector = Inspector::new(&file)?;
@@ -278,6 +290,29 @@ mod tests {
         assert!(!look.to_json().unwrap().contains("Note"));
         assert!(!look.settings.contains_key(&Setting::Kelvin));
         assert_eq!(look.settings[&Setting::Highlight], Value::HalfSteps(-1));
+    }
+
+    #[test]
+    fn legacy_import_checks_the_xt3_checksum_and_preserves_unknown_grain_size() {
+        for (model, len) in [("X100F", 5660usize), ("X-T3", 33404)] {
+            let mut bytes = vec![0; len];
+            bytes[..20].copy_from_slice(b"FUJIFILMX-BACKUP0100");
+            bytes[20..20 + model.len()].copy_from_slice(model.as_bytes());
+            bytes[0x98..0x9c].copy_from_slice(&0xa8u32.to_le_bytes());
+            bytes[0xa0..0xa4].copy_from_slice(&((len - 0xa8) as u32).to_le_bytes());
+            let source = Source::LegacyBackup { slot: 7 };
+            if model == "X-T3" {
+                assert!(source.read(&bytes).is_err());
+                bytes[176..178].copy_from_slice(&0xff56u16.to_le_bytes());
+            }
+            let imported = source.read(&bytes).unwrap();
+            assert!(
+                imported
+                    .unresolved
+                    .contains(&Unresolved::NativeSetting(Setting::Grain))
+            );
+            assert!(imported.into_recipe().is_err());
+        }
     }
 
     #[test]

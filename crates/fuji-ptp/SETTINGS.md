@@ -357,3 +357,36 @@ an OFF snapshot, the SDK reconstructs Small (2 followed by 1) or Large (5
 followed by 1), checks both writes and verifies the saved 6 or 7 again in the
 final snapshot. It reports a recovery error if only the OFF label matches.
 Copying an active look leaves an already inactive destination size alone.
+
+## X100F and X-T3 native backup inspection
+
+`backup::legacy::Inspector::new(&file)` expects an X100F file of exactly 5,660 bytes
+or an X-T3 file of exactly 33,404 bytes after the normal `SettingsFile` header
+and payload bounds checks. The published samples have no recorded firmware
+version. Both inspectors are read-only.
+
+`slot(1..=7)` returns field bytes, absolute offsets and known meanings. Use
+`Display` for a human-readable report. The layouts use different field offsets
+and a 256-byte stride. X-T3 has a mapped ASCII name. Invalid X-T3 name bytes
+produce an error. No name field has been identified on X100F.
+
+`inspect_look` extracts a partial portable recipe. It uses the backup's own film,
+white balance, dynamic range, tone, sharpness, noise reduction and color codes,
+including the nonlinear color mapping (`7` = −2, `8` = −1). X-T3 also has
+Color Chrome and ETERNA. The reader omits inactive Kelvin settings and color
+on known monochrome films. `NativeLook::unresolved` retains unknown codes and
+grain strengths that lack a grain size. Grain OFF is unambiguous. For Kelvin,
+the only confirmed pair here is index 10 for 5000 K.
+
+`checksum()` compares the stored and computed X-T3 checksums. X100F returns
+`None` because the reference supplies no whole-file rule. `diff` compares
+mapped fields and names between two files of the same layout, ignoring body
+identity and unmapped bytes.
+
+The numeric encodings come from [grawji's backup layout module, pinned 7cd98fe46b48ee0112b784b12019fbfd78a77838](https://github.com/p5k369/grawji/blob/7cd98fe46b48ee0112b784b12019fbfd78a77838/src/grawji/camera/backup_recipe.py),
+which reports controlled comparisons for X100F and X-T3. The upstream
+implementation is [GPL-3.0](https://github.com/p5k369/grawji/blob/7cd98fe46b48ee0112b784b12019fbfd78a77838/LICENSE).
+This reader implements those facts independently. The
+[public protocol reference, pinned d78c79b](https://github.com/zgrimz/fujifilm-ptp-reference/blob/d78c79b7558169bace8cace483daf6975eb148aa/docs/01-transport.md#settings-backup-and-restore)
+(CC BY 4.0) corroborates the two file sizes, model-specific checksum evidence and
+the distinction between reported bodies and untested layout aliases.

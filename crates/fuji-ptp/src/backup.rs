@@ -2,6 +2,7 @@
 mod look;
 pub use look::NativeLook;
 
+pub mod legacy;
 pub mod xt5;
 
 use crate::settings::{Identity, check};
