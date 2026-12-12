@@ -1,5 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
   <path fill="white" fill-rule="evenodd" d="
-    M 1 6 Q 1 5 2 5 H 4 V 3 H 9 V 5 H 11 Q 12 5 12 7 H 22 Q 23 7 23 8 V 14 Q 23 15 22 15 H 20 V 19 H 12 Q 12 21 11 21 H 2 Q 1 21 1 20 Z
-    M 3 8 H 10 V 18 H 3 Z M 14 9 H 16 V 11 H 14 Z M 18 9 H 20 V 11 H 18 Z M 14 15 H 16 V 17 H 14 Z"/>
+    M1 5 H4 V3 H8 V5 H11 V7 H10 V19 H11 V21 H1 V19 H2 V7 H1 Z
+    M4 8 H6 V18 H4 Z
+    M12 7 H22 Q23 7 23 8 V14 Q23 15 22 15 H20 V19 H12 Z
+    M14 9 H16 V11 H14 Z M18 9 H20 V11 H18 Z M14 15 H16 V17 H14 Z"/>
 </svg>

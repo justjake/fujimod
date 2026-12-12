@@ -2,23 +2,27 @@ import { readFileSync, writeFileSync } from 'node:fs';
 
 const plate = 'M3 0 H41 Q44 0 44 3 V27 Q44 30 41 30 H3 Q0 30 0 27 V3 Q0 0 3 0 Z';
 
-// All layers are drawn in LCD coordinates. The corner closes the unmodified
-// silhouette. A modifier replaces that contour, leaving its own clear space.
-function layer(name: string, id: 'subject' | 'shoulder' | 'corner' | 'mark'): string {
+// Each subject has one fixed silhouette and interchangeable edge contours.
+// The edge follows the modifier's outline, including the gap around the ink.
+function layer(name: string, id: string): string {
   const source = readFileSync(new URL(`motifs/${name}.svg`, import.meta.url), 'utf8');
   const path = source.match(new RegExp(`<path id="${id}"[^>]* d="([^"]+)"`))?.[1];
   if (!path) throw Error(`Missing ${id} in ${name}`);
   return path.trim().replace(/\s+/g, ' ');
 }
 
+// The camera is drawn with relative commands after its first move. Shift
+// the entire body four pixels left to balance a corner mark.
+function moveCamera(path: string) {
+  if (!/^M[0-9]+ [0-9]+ [^A-Z]+$/.test(path)) throw Error('Expected a relative camera path');
+  return path.replace(/^M(\d+)/, (_, x: string) => `M${Number(x) - 4}`);
+}
+
 function compose(subject: string, modifier?: string) {
-  const shoulder =
-    ['film', 'camera'].includes(subject) && modifier !== 'pencil' && modifier !== 'wrench';
-  return [
-    layer(subject, 'subject'),
-    ...(shoulder ? [layer(subject, 'shoulder')] : []),
-    modifier ? layer(modifier, 'mark') : layer(subject, 'corner'),
-  ];
+  const parts = [layer(subject, 'subject')];
+  if (!modifier) return [...parts, layer(subject, 'corner')];
+  if (subject !== 'highlights') parts.push(layer(subject, 'under-' + modifier));
+  return [...(subject === 'camera' ? parts.map(moveCamera) : parts), layer(modifier, 'mark')];
 }
 
 const designs = {
