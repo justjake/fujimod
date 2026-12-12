@@ -268,3 +268,78 @@ fn changed_iop_stops_before_render_even_with_matching_words() {
         assert_eq!(s.close().await.unwrap().into_inner().conversions, 0);
     });
 }
+
+#[test]
+fn requests_final_formats_and_reports_camera_substitutions() {
+    block_on(async {
+        for (format, code, header) in [
+            (
+                Format::Tiff8,
+                9,
+                b"II\x2a\0\x08\0\0\0\x01\0\x02\x01\x03\0\x01\0\0\0\x08\0\0\0\0\0\0\0".as_slice(),
+            ),
+            (
+                Format::Tiff16,
+                11,
+                b"MM\0\x2a\0\0\0\x08\0\x01\x01\x02\0\x03\0\0\0\x01\0\x10\0\0\0\0\0\0",
+            ),
+            (Format::Heif, 18, b"\0\0\0\x14ftypmif1\0\0\0\0heix"),
+        ] {
+            for substitute in [false, true] {
+                let mut camera = FakeCamera::new(4);
+                if !substitute {
+                    camera.rendered_bytes = Some(header.to_vec());
+                }
+                let mut session = Session::open(UsbTransport::new(camera)).await.unwrap();
+                let mut dev = Development::upload(&mut session, &[7; 128]).await.unwrap();
+                let settings = Settings {
+                    output_format: Some(format),
+                    ..look()
+                };
+                assert!(dev.preview(&settings).await.is_err());
+                let expected = if substitute { Format::Jpeg } else { format };
+                dev.start(&settings).await.unwrap();
+                dev.wait(Duration::ZERO).await.unwrap().unwrap();
+                let image = dev.download().await.unwrap();
+                assert_eq!(image.format, expected);
+                if !substitute {
+                    assert_eq!(image.bytes, header);
+                }
+                dev.acknowledge_saved().await.unwrap();
+                dev.start(&settings).await.unwrap();
+                dev.wait(Duration::ZERO).await.unwrap().unwrap();
+                let mut sink = Output::default();
+                assert_eq!(dev.download_to(&mut sink).await.unwrap(), expected);
+                assert_eq!(image.bytes, sink.data);
+                let camera = session.close().await.unwrap().into_inner();
+                assert_eq!(camera.objects.len(), 1);
+                assert_eq!(camera.sent_profiles.len(), 2);
+                assert_eq!(camera.profile.get(Field::FileType), Some(code));
+            }
+        }
+    });
+}
+
+#[test]
+fn unidentified_result_never_authorizes_delete() {
+    block_on(async {
+        for streamed in [false, true] {
+            let mut camera = FakeCamera::new(4);
+            camera.rendered_bytes = Some(vec![0xff, 0xd8]);
+            let mut session = Session::open(UsbTransport::new(camera)).await.unwrap();
+            let mut dev = Development::upload(&mut session, &[7; 128]).await.unwrap();
+            dev.start(&look()).await.unwrap();
+            dev.wait(Duration::ZERO).await.unwrap().unwrap();
+            if streamed {
+                assert!(dev.download_to(&mut Output::default()).await.is_err());
+            } else {
+                assert!(dev.download().await.is_err());
+            }
+            assert!(dev.acknowledge_saved().await.is_err());
+            assert_eq!(
+                session.close().await.unwrap().into_inner().objects[&16],
+                [0xff, 0xd8]
+            );
+        }
+    });
+}
