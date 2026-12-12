@@ -9,7 +9,22 @@ an owned page snapshot and a single-use `Responder`. Enqueue those in your app's
 UI message system and return promptly. When the user acts, call
 `responder.respond(Action::Toggle(handle))`, `Next`, `Previous`, `Download`, or
 `Done`. The receiver validates the action against its current selection state.
-The bridge does not start a transfer itself.
+Use the bridge with the same approval, cancellation and progress hooks as automatic import.
+
+```rust
+use fujimod::camera::selection::{Bridge, Limits};
+
+let mut picker = Bridge::new(move |page, reply| {
+    // Dropping a failed enqueue also drops the reply and cancels the offer.
+    let _ = ui_queue.send((page, reply));
+});
+let outcome = receiver.receive_with_picker(
+    &mut destination, approve, &canceled, Limits::default(), &mut picker, progress,
+)?;
+```
+
+See [receiver behavior](../fuji-wireless/RECEIVER.md#interactive-import) for
+the action rules, limits, deadlines and embedded preview option.
 
 A responder can move to another thread. Its reply wakes the awaiting future
 through a single-use channel. Dropping the responder makes `choose` return `wireless::Error::Canceled`.

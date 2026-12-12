@@ -12,12 +12,20 @@ the current mode, advertised operations and verified model-specific mappings.
 
 ## 1. Share the platform boundary
 
-**Next change** — bring the [companion's PC AUTO SAVE selection flow](https://github.com/justjake/fujimod/pull/1352)
-into the shared receiver. The draft already has a Crux state machine, Rust
-discovery and import worker, SwiftUI, PhotoKit and Core Location integration.
-Retain automatic import as the default. Test paging, thumbnail refusal,
-selection, cancellation and repeat imports before switching the worker over.
+**Next change** — connect the [companion worker](https://github.com/justjake/fujimod/pull/1352)
+to the SDK. Preserve existing registrations and receipts when moving from
+discovery names to PTP identities. Use single-use replies for page actions and
+platform publication. Keep the Crux state machine and the SwiftUI, PhotoKit
+and Core Location adapters. Exercise denied permissions and interrupted saves.
 
+- [x] Share automatic and [interactive PC AUTO SAVE](SELECTION.md) with
+      [protocol tests](../fuji-wireless/tests/selection.rs), [native loopback
+      tests](../fuji-wireless/tests/receiver.rs) and [queued UI replies](tests/selection.rs).
+      Test GetThumb refusal and [embedded previews](../photo-metadata/THUMBNAIL.md)
+      from original bytes.
+- [x] Separate [platform publication](PUBLICATION.md) from local download
+      receipts. Test [restart and recovery](../fuji-wireless/tests/library.rs)
+      and [geotagged file handoff](tests/publication.rs) with synthetic publishers.
 - [x] Expose a shared [receiver](../fuji-wireless/RECEIVER.md), [photo library](../../SDK.md#browse-and-save-selected-photos),
       [shutter](SHUTTER.md) and [Bluetooth to Wi-Fi handoff](../../SDK.md#from-bluetooth-to-a-camera-network).
       The [handoff tests](tests/handoff.rs) cover failed joins and cleanup.
@@ -91,8 +99,7 @@ cargo test --locked -p fujimod --features camera-sdk,usb --example camera_usb
 These items extend the [implemented workflows](../../SDK.md). Keep operations
 with missing wire evidence separate from operations awaiting integration tests.
 
-- [ ] **Photo transfer.** Qualify the companion’s GetThumb path and try embedded
-      EXIF previews from original chunks where GetThumb is unavailable. Verify camera-selected imports
+- [ ] **Photo transfer.** Qualify GetThumb and embedded EXIF previews on hardware. Verify camera-selected imports
       and dual SD card behavior. Qualify newer automatic transfer mode 21, legacy
       resizing and legacy GPS mode entry from actual exchanges.
 - [ ] **Remote shooting.** Verify still capture on the newer phone protocol.
@@ -123,12 +130,12 @@ with missing wire evidence separate from operations awaiting integration tests.
 No project below is a strict substitute for the others. Compare a specific
 workflow and its evidence before deciding to port code.
 
-| Project                                                                                                       | Common ground                                                                                             | Remaining difference                                                                                                                                                                                                                                                                                                           |
-| ------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| [libfuji](https://github.com/petabyt/libfuji/tree/59034fb7aa26a7a62f9c20e2f5f9442454753c1f)                   | Both phone Wi-Fi generations, basic and secure BLE, PC AUTO SAVE, USB and wireless tether, RAW conversion | Its [experimental AUTO SAVE thumbnail path](https://github.com/petabyt/libfuji/blob/59034fb7aa26a7a62f9c20e2f5f9442454753c1f/lib/fuji.c#L687-L753) requests partial EXIF. FujiMod currently provides thumbnails in gallery and USB browsing. FujiMod adds track-based geotagging, durable receipts and reviewed recipe changes |
-| [FujiKit](https://github.com/maam00/fujikit/tree/becd89398116602c0a6151a02d1cdb528f758c91)                    | USB custom settings, backups, BLE wake, Wi-Fi import, in-camera RAW conversion                            | FujiKit ships Apple adapters, a slot qualification workflow and a look-count report. It reports physical slot-write verification on X100VI 1.31 and X-E5 1.12. FujiMod adds PC AUTO SAVE, tether sequences and cross-platform Rust protocols                                                                                   |
-| [Fuji Bridge](https://github.com/Th0rgal/fuji-bridge/tree/66721e82345b637f8c1e045cc381708189dcf859)           | Rust BLE, USB and Wi-Fi import, paired files, MakerNotes and resumed downloads                            | Fuji Bridge ships Android and Linux integration. Review its adapters first. FujiMod also covers PC AUTO SAVE, tether control and RAW development                                                                                                                                                                               |
-| [libgphoto2](https://github.com/gphoto/libgphoto2/tree/29e59e2d03620cb65da0ebde4ea4113a697757ca/camlibs/ptp2) | PTP operations, USB camera controls and capture                                                           | Its multi-vendor driver covers many cameras. Compare Fujifilm operations per body, including alternate live-view handles. FujiMod also implements Fujifilm phone Wi-Fi and BLE workflows                                                                                                                                       |
+| Project                                                                                                       | Common ground                                                                                             | Remaining difference                                                                                                                                                                                                                                                                                                                            |
+| ------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [libfuji](https://github.com/petabyt/libfuji/tree/59034fb7aa26a7a62f9c20e2f5f9442454753c1f)                   | Both phone Wi-Fi generations, basic and secure BLE, PC AUTO SAVE, USB and wireless tether, RAW conversion | Its [experimental AUTO SAVE thumbnail path](https://github.com/petabyt/libfuji/blob/59034fb7aa26a7a62f9c20e2f5f9442454753c1f/lib/fuji.c#L687-L753) requests partial EXIF. FujiMod uses GetThumb for selection and extracts EXIF during the original transfer. FujiMod adds track-based geotagging, durable receipts and reviewed recipe changes |
+| [FujiKit](https://github.com/maam00/fujikit/tree/becd89398116602c0a6151a02d1cdb528f758c91)                    | USB custom settings, backups, BLE wake, Wi-Fi import, in-camera RAW conversion                            | FujiKit ships Apple adapters, a slot qualification workflow and a look-count report. It reports physical slot-write verification on X100VI 1.31 and X-E5 1.12. FujiMod adds PC AUTO SAVE, tether sequences and cross-platform Rust protocols                                                                                                    |
+| [Fuji Bridge](https://github.com/Th0rgal/fuji-bridge/tree/66721e82345b637f8c1e045cc381708189dcf859)           | Rust BLE, USB and Wi-Fi import, paired files, MakerNotes and resumed downloads                            | Fuji Bridge ships Android and Linux integration. Review its adapters first. FujiMod also covers PC AUTO SAVE, tether control and RAW development                                                                                                                                                                                                |
+| [libgphoto2](https://github.com/gphoto/libgphoto2/tree/29e59e2d03620cb65da0ebde4ea4113a697757ca/camlibs/ptp2) | PTP operations, USB camera controls and capture                                                           | Its multi-vendor driver covers many cameras. Compare Fujifilm operations per body, including alternate live-view handles. FujiMod also implements Fujifilm phone Wi-Fi and BLE workflows                                                                                                                                                        |
 
 FujiMod [adapted Fuji Bridge BLE code](../fuji-bluetooth/THIRD_PARTY.md)
 and uses its [Wi-Fi observations](../fuji-wireless/GALLERY.md#fast-browsing-metadata).
