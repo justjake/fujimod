@@ -104,6 +104,38 @@ final class AppCoreTests: XCTestCase {
     }
   #endif
 
+  func testImportedOriginalRemixesThroughTheFileAdapter() async throws {
+    let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let files = RecipeFiles(folder: folder)
+    let document =
+      #"{"name":"Night","film_simulation":"Classic Chrome","source_url":"https://example.org/night","author":"Studio"}"#
+    let source = folder.appending(path: "NIGHT.JSN")
+    try Data(document.utf8).write(to: source)
+    let core = AppCore()
+    _ = core.dispatch(.navigate(tab: .recipes))
+    _ = core.dispatch(.recipes(event: await files.load()))
+    let frame = core.dispatch(.recipes(event: await files.read(source)))
+    guard case .saveRecipes(let request, let content) = frame.effects.first else {
+      return XCTFail()
+    }
+    let saved = core.dispatch(.recipes(event: await files.save(request, content: content)))
+    XCTAssertEqual(saved.view.recipes?.detail?.edit, "Remix")
+    _ = core.dispatch(.recipes(event: .edit))
+    _ = core.dispatch(.recipes(event: .change(key: "name", value: "Dusk")))
+    let remix = core.dispatch(.recipes(event: .save))
+    guard case .saveRecipes(let next, let data) = remix.effects.first else { return XCTFail() }
+    _ = core.dispatch(.recipes(event: await files.save(next, content: data)))
+    let reopened = AppCore()
+    _ = reopened.dispatch(.navigate(tab: .recipes))
+    let library = reopened.dispatch(.recipes(event: await files.load()))
+    XCTAssertEqual(library.view.recipes?.rows.map(\.title), ["Dusk", "Night"])
+    let mine = reopened.dispatch(.recipes(event: .filter(id: "My Recipes")))
+    XCTAssertEqual(mine.view.recipes?.rows.map(\.title), ["Dusk"])
+    XCTAssertEqual(try String(contentsOf: source, encoding: .utf8), document)
+  }
+
   func testMenusAndAuthorizationAcrossBridge() {
     let app = AppCore()
     let first = app.dispatch(
