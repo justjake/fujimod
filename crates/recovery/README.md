@@ -442,6 +442,26 @@ startup from that payload alone. It writes only `ffsys.bin` and
 `ffboot.bin`. Payload selection does not establish on-camera or updater
 compatibility.
 
+## Debug gate card
+
+```sh
+fujimod-sd-card sd-boot-v1-debug-gate FIRMWARE DAT NEW_DIRECTORY
+```
+
+builds the XP5 SD card startup with stock's configuration byte reader replaced
+in RAM, so key `0xF7` reads as 1 and the camera opens its USB debug protocol in
+normal mode. Every other key reads the configuration as stock does. Nothing is
+written to flash: a start without the card is a stock start. A firmware
+declares the reader, the key mapper it calls, the configuration pointer and an
+unused RAM region in
+[`debug-gates.json`](../../catalog/recovery/debug-gates.json); the build checks
+both functions against the update and refuses a firmware that declares nothing.
+The reader must be in code the startup loads from the SD card.
+
+Only the X-S20 3.30 declares a gate. Its files have started a camera. Start it
+with the USB cable unplugged and connect the cable once the camera is ready:
+with the mode dial on Movie and the cable attached at start, the camera froze.
+
 ## Green LED card
 
 The recovery page offers separate full system and green LED downloads. The LED

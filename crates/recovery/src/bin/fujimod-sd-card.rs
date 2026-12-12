@@ -307,7 +307,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             | "sd-boot-v1-card-read-check"
             | "sd-boot-v1-ram-startup"
             | "sd-card-recovery-baseline"
-            | "sd-boot-v2-sd-card"),
+            | "sd-boot-v2-sd-card"
+            | "sd-boot-v1-debug-gate"),
         ) => {
             // Local X-H2 boot-speed build: the speed loader in place of the default card loader.
             let speed_loader = inputs.iter().any(|arg| arg == "--speed-loader");
@@ -409,6 +410,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 recipe.build_startup_with_storage(&source, &storage, options)?
             } else if command == "sd-card-recovery-build" {
                 recipe.build(&source)?
+            } else if command == "sd-boot-v1-debug-gate" {
+                recipe.build_debug_gate(&source)?
             } else if command == "green-led" {
                 fujimod_recovery::green_led::build(&recipe, &source)?
             } else if command == "sd-card-recovery-baseline" {
@@ -438,7 +441,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         _ => {
             return Err(
-                "Usage: fujimod-sd-card list | sd-card-recovery-build|green-led|sd-boot-v1-startup|sd-boot-v1-stage-one|sd-boot-v1-ram-startup|sd-card-recovery-baseline|sd-boot-v2-sd-card|sd-boot-v1-card-init-check|sd-boot-v1-card-error-check|sd-boot-v1-setup-check|sd-boot-v1-read-check|sd-boot-v1-card-read-check FIRMWARE DAT NEW_DIRECTORY [--device-selector N (type-5 XPP sd-boot-v1-startup)] [--success-hold-seconds N | --success-hold-units N] [--fallback-wait-seconds N (sd-boot-v1-ram-startup)] [--ram-overlay FILE (sd-boot-v1-startup, sd-boot-v1-ram-startup)] [--ram-patches FILE (sd-boot-v1-startup)] [--speed-loader [--speed-options lz4,hs,sdma] (sd-boot-v1-startup)] [--prepare-installed-flash (sd-boot-v1-startup and the checks)] [--dram-header alternate (X-Processor Pro sd-boot-v1-startup)] | sd-boot-v1-sd-card-startup FIRMWARE DAT STORAGE_IMAGE NEW_DIRECTORY"
+                "Usage: fujimod-sd-card list | sd-card-recovery-build|green-led|sd-boot-v1-startup|sd-boot-v1-stage-one|sd-boot-v1-ram-startup|sd-card-recovery-baseline|sd-boot-v2-sd-card|sd-boot-v1-debug-gate|sd-boot-v1-card-init-check|sd-boot-v1-card-error-check|sd-boot-v1-setup-check|sd-boot-v1-read-check|sd-boot-v1-card-read-check FIRMWARE DAT NEW_DIRECTORY [--device-selector N (type-5 XPP sd-boot-v1-startup)] [--success-hold-seconds N | --success-hold-units N] [--fallback-wait-seconds N (sd-boot-v1-ram-startup)] [--ram-overlay FILE (sd-boot-v1-startup, sd-boot-v1-ram-startup)] [--ram-patches FILE (sd-boot-v1-startup)] [--speed-loader [--speed-options lz4,hs,sdma] (sd-boot-v1-startup)] [--prepare-installed-flash (sd-boot-v1-startup and the checks)] [--dram-header alternate (X-Processor Pro sd-boot-v1-startup)] | sd-boot-v1-sd-card-startup FIRMWARE DAT STORAGE_IMAGE NEW_DIRECTORY"
                     .into(),
             );
         }
