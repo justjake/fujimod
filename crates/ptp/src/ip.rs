@@ -1,6 +1,9 @@
 //! Standard PTP/IP 1.0, distinct from Fujifilm's custom USB-container-over-TCP.
 //! Caller-owned sockets, explicit bounds, no runtime or network discovery.
-use crate::{Container, ContainerKind, Error, Event, EventSource, Result, Transport};
+use crate::{
+    ChunkSink, Container, ContainerKind, Error, Event, EventSource, Result, StreamingTransport,
+    Transport,
+};
 use futures_lite::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 pub const PORT: u16 = 15740;
@@ -36,7 +39,7 @@ pub struct Responder {
 pub struct Limits {
     /// Complete packet size, including the eight-byte PTP/IP header.
     pub packet_bytes: usize,
-    /// Maximum aggregate data phase collected into a Session reply.
+    /// Maximum total phase length, for collected and streamed operations.
     pub data_bytes: usize,
     /// Maximum packets per receive/probe/initialization, including keepalives.
     pub packets: usize,
@@ -300,7 +303,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> CommandChannel<S> {
         self.poisoned = false;
         Ok(())
     }
-    async fn receive_inner(&mut self) -> Result<Container<Vec<u8>>> {
+    async fn receive_inner(&mut self, sink: &mut impl ChunkSink) -> Result<()> {
         if self.buffered.is_some() {
             self.flush_command(false).await?;
         }
@@ -315,8 +318,17 @@ impl<S: AsyncRead + AsyncWrite + Unpin> CommandChannel<S> {
                 if c.transaction != active.transaction {
                     return Err(protocol("response transaction mismatch"));
                 }
+                sink.begin(Container {
+                    kind: c.kind,
+                    code: c.code,
+                    transaction: c.transaction,
+                    payload: c.payload.len(),
+                })?;
+                if !c.payload.is_empty() {
+                    sink.write(&c.payload)?;
+                }
                 self.active = None;
-                Ok(c)
+                Ok(())
             }
             START_DATA if !active.data_done && !active.upload => {
                 if p.body.len() != 12 || u32_at(&p.body, 0)? != active.transaction {
@@ -327,7 +339,13 @@ impl<S: AsyncRead + AsyncWrite + Unpin> CommandChannel<S> {
                     .ok()
                     .filter(|n| *n <= self.wire.limits.data_bytes)
                     .ok_or_else(|| protocol("PTP/IP data exceeds limit"))?;
-                let mut data = Vec::new();
+                sink.begin(Container {
+                    kind: ContainerKind::Data,
+                    code: active.code,
+                    transaction: active.transaction,
+                    payload: length,
+                })?;
+                let mut remaining = length;
                 loop {
                     let p = self.wire.next(&mut budget).await?;
                     if !matches!(p.kind, DATA | END_DATA)
@@ -337,25 +355,18 @@ impl<S: AsyncRead + AsyncWrite + Unpin> CommandChannel<S> {
                         return Err(protocol("invalid data packet or transaction"));
                     }
                     let bytes = &p.body[4..];
-                    if data
-                        .len()
-                        .checked_add(bytes.len())
-                        .is_none_or(|n| n > length)
-                    {
-                        return Err(protocol("PTP/IP data exceeds declared length"));
+                    remaining = remaining
+                        .checked_sub(bytes.len())
+                        .ok_or_else(|| protocol("PTP/IP data exceeds declared length"))?;
+                    if p.kind == END_DATA && remaining != 0 {
+                        return Err(protocol("PTP/IP data ended before declared length"));
                     }
-                    data.extend_from_slice(bytes);
+                    if !bytes.is_empty() {
+                        sink.write(bytes)?;
+                    }
                     if p.kind == END_DATA {
-                        if data.len() != length {
-                            return Err(protocol("PTP/IP data ended before declared length"));
-                        }
                         self.active.as_mut().unwrap().data_done = true;
-                        return Ok(Container {
-                            kind: ContainerKind::Data,
-                            code: active.code,
-                            transaction: active.transaction,
-                            payload: data,
-                        });
+                        return Ok(());
                     }
                     if bytes.is_empty() {
                         return Err(protocol("empty intermediate data packet"));
@@ -368,9 +379,78 @@ impl<S: AsyncRead + AsyncWrite + Unpin> CommandChannel<S> {
             _ => Err(protocol("unexpected PTP/IP command-channel packet")),
         }
     }
+    async fn send_data<R: AsyncRead + Unpin>(
+        &mut self,
+        code: u16,
+        transaction: u32,
+        length: usize,
+        source: &mut R,
+    ) -> Result<()> {
+        let command = self
+            .buffered
+            .as_ref()
+            .ok_or_else(|| protocol("data without a buffered command"))?;
+        if command.code != code
+            || command.transaction != transaction
+            || length > self.wire.limits.data_bytes
+        {
+            return Err(protocol("invalid outgoing data phase"));
+        }
+        self.poisoned = true;
+        self.flush_command(true).await?;
+        let mut start = [0; 12];
+        start[..4].copy_from_slice(&transaction.to_le_bytes());
+        start[4..].copy_from_slice(&(length as u64).to_le_bytes());
+        self.wire.write(START_DATA, &start).await?;
+        // Include the transaction in each packet. Even an empty source has
+        // one EndData packet. Never consume the byte after the declared end.
+        let chunk = (self.wire.limits.packet_bytes - 12).min(1024 * 1024);
+        let mut packet = vec![0; 4 + length.min(chunk)];
+        packet[..4].copy_from_slice(&transaction.to_le_bytes());
+        let mut remaining = length;
+        loop {
+            let n = remaining.min(chunk);
+            source.read_exact(&mut packet[4..4 + n]).await.map_err(io)?;
+            remaining -= n;
+            self.wire
+                .write(
+                    if remaining == 0 { END_DATA } else { DATA },
+                    &packet[..4 + n],
+                )
+                .await?;
+            if remaining == 0 {
+                break;
+            }
+        }
+        self.poisoned = false;
+        Ok(())
+    }
 }
+
+#[derive(Default)]
+struct Collected(Option<Container<Vec<u8>>>);
+impl ChunkSink for Collected {
+    fn begin(&mut self, header: Container<usize>) -> Result<()> {
+        self.0 = Some(Container {
+            kind: header.kind,
+            code: header.code,
+            transaction: header.transaction,
+            payload: Vec::new(),
+        });
+        Ok(())
+    }
+    fn write(&mut self, bytes: &[u8]) -> Result<()> {
+        self.0
+            .as_mut()
+            .ok_or_else(|| protocol("missing PTP/IP phase header"))?
+            .payload
+            .extend_from_slice(bytes);
+        Ok(())
+    }
+}
+
 impl<S: AsyncRead + AsyncWrite + Unpin> Transport for CommandChannel<S> {
-    async fn send(&mut self, c: Container<&[u8]>) -> Result<()> {
+    async fn send(&mut self, mut c: Container<&[u8]>) -> Result<()> {
         self.healthy()?;
         match c.kind {
             ContainerKind::Command => {
@@ -389,37 +469,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Transport for CommandChannel<S> {
                 Ok(())
             }
             ContainerKind::Data => {
-                let command = self
-                    .buffered
-                    .as_ref()
-                    .ok_or_else(|| protocol("data without a buffered command"))?;
-                if command.code != c.code
-                    || command.transaction != c.transaction
-                    || c.payload.len() > self.wire.limits.data_bytes
-                {
-                    return Err(protocol("invalid outgoing data phase"));
-                }
-                self.poisoned = true;
-                self.flush_command(true).await?;
-                let mut start = c.transaction.to_le_bytes().to_vec();
-                start.extend((c.payload.len() as u64).to_le_bytes());
-                self.wire.write(START_DATA, &start).await?;
-                let chunk_size = self.wire.limits.packet_bytes - 12;
-                if c.payload.is_empty() {
-                    self.wire
-                        .write(END_DATA, &c.transaction.to_le_bytes())
-                        .await?;
-                }
-                for (index, piece) in c.payload.chunks(chunk_size).enumerate() {
-                    let mut body = c.transaction.to_le_bytes().to_vec();
-                    body.extend(piece);
-                    let last = index + 1 == c.payload.len().div_ceil(chunk_size);
-                    self.wire
-                        .write(if last { END_DATA } else { DATA }, &body)
-                        .await?;
-                }
-                self.poisoned = false;
-                Ok(())
+                self.send_data(c.code, c.transaction, c.payload.len(), &mut c.payload)
+                    .await
             }
             _ => Err(protocol(
                 "initiator can send only command or data containers",
@@ -427,15 +478,39 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Transport for CommandChannel<S> {
         }
     }
     async fn receive(&mut self) -> Result<Container<Vec<u8>>> {
-        self.healthy()?;
-        self.poisoned = true;
-        let result = self.receive_inner().await;
-        if result.is_ok() {
-            self.poisoned = false;
-        }
-        result
+        let mut container = Collected::default();
+        self.receive_into(&mut container).await?;
+        container
+            .0
+            .ok_or_else(|| protocol("missing PTP/IP container"))
     }
 }
+
+impl<S: AsyncRead + AsyncWrite + Unpin> StreamingTransport for CommandChannel<S> {
+    async fn receive_into<C: ChunkSink>(&mut self, sink: &mut C) -> Result<()> {
+        self.healthy()?;
+        self.poisoned = true;
+        self.receive_inner(sink).await?;
+        self.poisoned = false;
+        Ok(())
+    }
+    async fn send_from<R: AsyncRead + Unpin>(
+        &mut self,
+        kind: ContainerKind,
+        code: u16,
+        transaction: u32,
+        length: u32,
+        source: &mut R,
+    ) -> Result<()> {
+        self.healthy()?;
+        if kind != ContainerKind::Data {
+            return Err(protocol("expected a PTP/IP data phase"));
+        }
+        self.send_data(code, transaction, length as usize, source)
+            .await
+    }
+}
+
 /// Independent event socket. Keep this future scheduled to answer camera Ping
 /// requests; it never consumes operation responses from the command socket.
 pub struct EventChannel<S> {
