@@ -34,10 +34,6 @@ and Core Location adapters. Exercise denied permissions and interrupted saves.
       [notification routing](tests/ble_inbox.rs) and a [Linux backend test](tests/bluez.sh).
 - [ ] Verify OS bond identity, app permissions and native notification delivery
       on each platform. Test cold starts and power changes with a paired camera.
-- [ ] Run a simulated phone against camera firmware over Bluetooth. Start from
-      the [X-E5 1.12 controller link](../../catalog/soc/xp5/blocks/uart1.json).
-      Require discovery, registration and a visible camera action before counting
-      this as firmware coverage.
 - [ ] Connect the SDK owners to the existing Crux core. Share typed requests, progress,
       cancellation, cleanup errors and ownership of files. Send file references
       across the language boundary. Keep image data off the UI event queue.
@@ -103,7 +99,35 @@ cargo test --locked -p fujimod --features camera-sdk,usb --example camera_usb
       expected GPS and capture time. Repeat with location denied, unknown offset,
       an interrupted track, camera clock drift and a failed library publication.
 
-## 4. Close camera feature gaps
+## 4. Run both radios against camera firmware
+
+The first PC AUTO SAVE release can proceed independently. The
+[X70 Wi-Fi path](../emulator-parts-wifi/README.md) uses the MT5931.
+On the [X-E5](../emulator-parts-bluetooth/README.md#controller-identification),
+the CYW43455 presents independent Bluetooth UART and Wi-Fi SDIO interfaces.
+
+- [x] Boot X-E5 1.12, enter pairing through physical controls and drive the
+      [controller download](../emulator-parts-bluetooth/README.md#camera-execution)
+      from firmware. Test the SDK against a [scripted host](../fuji-bluetooth/tests/virtual_controller.rs).
+- [ ] Make cold boots reproducible. Require advertising, then run
+      [SDK discovery](../emulator-camera/examples/bluetooth/phone.rs) against
+      firmware with `--expect gatt`. Verify the registration prompt, security,
+      reconnect after power loss and a visible action such as remote shutter.
+- [x] Route [CYW43455 station traffic](../emulator-parts-cyw43455/README.md)
+      through SDIO to the virtual PC for [discovery and registration](../emulator-parts-cyw43455/tests/station.rs)
+      on an explicitly associated open network.
+- [ ] Connect the XP5 host to SDIO. Verify power, enumeration, backplane access,
+      download, startup signaling, flow control and interrupts from firmware.
+      Exercise scan, association, authentication and camera access point events.
+- [ ] Give the simulated phone a protected network join. Carry credentials from
+      Bluetooth through Wi-Fi handoff, then browse and transfer an original over
+      PTP. Compare bytes and assert the stock camera's completion state.
+      Test a dropped link, cancellation, retry and an already-saved offer.
+- [ ] Run a mod through the same device interfaces. Verify peer discovery,
+      transfer and recovery. Establish support for the required peer-to-peer
+      Wi-Fi frames, channel changes and timing before testing an AirDrop workflow.
+
+## 5. Close camera feature gaps
 
 These items extend the [implemented workflows](../../SDK.md). Keep operations
 with missing wire evidence separate from operations awaiting integration tests.

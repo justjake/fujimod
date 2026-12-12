@@ -80,6 +80,12 @@ queued frames. Snapshot the phone separately when resuming an active exchange.
 | HCI opcode                             | Operation                                                        |
 | -------------------------------------- | ---------------------------------------------------------------- |
 | `0x0c03`, `0x0c01`, `0x2001`           | Reset, Set Event Mask, LE Set Event Mask                         |
+| `0x0c13`–`0x0c14`                      | Write and read local name                                        |
+| `0x0c15`–`0x0c18`                      | Read and write connection accept and page timeouts               |
+| `0x0c19`–`0x0c1a`                      | Read and write scan enable (disabled only)                       |
+| `0x0c23`–`0x0c26`                      | Read and write device class and voice setting                    |
+| `0x0c44`–`0x0c45`, `0x0c51`–`0x0c52`   | Read and write inquiry mode and extended inquiry response        |
+| `0x2005`, `0x2017`, `0x2018`           | LE Set Random Address, LE Encrypt, LE Rand                       |
 | `0x0c6c`, `0x0c6d`, `0x1004`           | Read and Write LE Host Support, Read Local Extended Features     |
 | `0x1001`, `0x1002`, `0x1003`, `0x1005` | Local version, supported commands, features and buffer size      |
 | `0x2003`, `0x201c`                     | LE local features and supported states                           |
@@ -91,9 +97,14 @@ The capability replies describe a virtual LE-only 4.0 peripheral with
 dedicated LE buffers. The command mask follows Core Vol 4 Part E §6.27
 and leaves reserved bits clear, including octet 14 bit 4.
 
-Both models support one public-address link with undirected connectable
-advertising and immediate delivery. RF propagation, baud timing, encryption
-and bonding remain unmodeled. The UART refuses unsupported transfers and
+Both models support undirected connectable advertising with a public or
+host-supplied random address, one public-address central and immediate delivery.
+The baseband settings support host initialization. Classic links, audio, RF
+propagation, baud timing, link encryption and bonding remain unmodeled.
+
+LE Encrypt performs one AES block operation in HCI byte order. LE Rand uses
+an address-derived key and a checkpointed counter for repeatable simulation.
+It supplies no secret entropy. Reset preserves the counter and local name. The UART refuses unsupported transfers and
 reports the pending HCI opcode in diagnostics.
 
 ## X-E5 1.12 startup
@@ -144,7 +155,7 @@ returns to 115,200 on launch. HCI Reset preserves controller RAM and baud.
 The [boot example](../emulator-camera/examples/bluetooth.rs) starts the loader
 with setup completed and English selected. It attaches the controller before
 the first instruction and reports guest time, frames, UART traffic and the first
-unmodeled transfer. It stops on advertising, a board failure or the first
+unmodeled transfer. By default it stops on advertising, a board failure or the first
 budget reached. A budget stop alone gives no evidence of advertising.
 
 ```sh
@@ -165,13 +176,21 @@ scheduled presses.
 Use `--expect startup` to require the first Reset, 285 RAM writes totaling
 54,539 bytes, a launch, a return to 1,500,000 baud and a drained receive
 queue. Use `--expect advertising` to require a controller advertisement.
-Both options fail on a missed milestone or an unmodeled transfer.
+Use `--expect gatt` to require the SDK to recognize a Fujifilm advertisement,
+connect as a simulated phone, exchange ATT MTUs and enumerate characteristics
+through the camera UART. Success requires the Fujifilm identity characteristic.
+The [phone](../emulator-camera/examples/bluetooth/phone.rs) allows two guest
+seconds per request, subject to the overall time and instruction limits. It
+stops on other L2CAP channels. All three checks fail on a missed milestone
+or an unmodeled transfer. Test the phone with scripted replies using
+`cargo test -p fujimod-emulator-camera --example bluetooth`.
 
 With the combined interrupt on 297, the seven-byte Reset reply remained
 unread. With line 298, X-E5 1.12 reached SEARCHING through the menu, sent
-the controller download, switched baud again and issued Read Local
-Supported Commands (`0x1002`). This confirms the camera firmware drives the
-download. It does not establish pairing or location exchange with firmware.
+the controller download, switched baud again and issued LE Rand (`0x2018`).
+Subsequent runs reached Write Voice Setting (`0x0c26`), Write Inquiry Mode
+(`0x0c45`) and Write Page Timeout (`0x0c18`). Advertising, discovery and
+registration with camera firmware still need confirmation.
 
 Run `cargo test -p fujimod-emulator-parts-bluetooth` for controller tests and
 `cargo test -p fujimod-emulator-ip-arm -p fujimod-emulator-xp5-board --lib bluetooth` for UART and resolved board tests.

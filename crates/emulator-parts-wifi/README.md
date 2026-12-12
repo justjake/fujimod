@@ -33,14 +33,10 @@ association, DHCP, ARP and TCP. The WPA2 test exercises the configured access
 point's authenticator and rejection of an incorrect station MIC. The phone has
 no WPA2 supplicant or SSID/password selection interface.
 
-An XP5 CYW43455 device needs its own evidenced SDIO functions, SDPCM transport,
-BDC Ethernet framing, flow control and firmware command/event behavior before
-it can use these network peers. The current endpoint has no Broadcom/Cypress
-Wi-Fi protocol implementation. Reusing the Ethernet services requires an
-adapter for that device's data and association events. A virtual phone handoff
-also needs explicit coordination of BLE-provided network credentials and the
-phone's connection lifecycle. Existing MT5931 and X70 tests do not establish
-CYW43455 or XP5 end-to-end coverage.
+The separate [CYW43455 transport](../emulator-parts-cyw43455/README.md)
+shares the Ethernet services. Its tests send PC AUTO SAVE discovery and
+registration through SDIO on an explicitly associated open network. XP5
+firmware startup, association and camera-hosted networks remain open there.
 
 ## MT5931 protocol
 
