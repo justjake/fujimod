@@ -55,7 +55,7 @@ test('development routes serve the configured release, observe edits, and refuse
     if (!address || typeof address === 'string') throw Error('Missing test server address');
     const base = `http://127.0.0.1:${address.port}`;
     for (const path of ['/releases/latest', '/releases/latest/']) {
-      expect((await fetch(base + path + '?camera=x70')).headers.get('X-Next')).toBe('yes');
+      expect((await fetch(base + path + '?body=x70&body=xe2s')).headers.get('X-Next')).toBe('yes');
     }
     const current = await fetch(`${base}/releases/current`);
     expect(current.headers.get('cache-control')).toBe('no-store');

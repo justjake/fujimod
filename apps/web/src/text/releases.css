@@ -20,3 +20,11 @@
 .releases-page a {
   overflow-wrap: anywhere;
 }
+
+.releases-page .latest-link {
+  color: #64b4ff;
+  text-decoration: none;
+}
+.releases-page .latest-link:hover {
+  text-decoration: underline;
+}

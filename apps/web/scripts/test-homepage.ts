@@ -178,22 +178,10 @@ for (const engine of [chromium, webkit]) {
       const camera = page.locator('.sd-camera input');
       assert.equal(await camera.count(), release.firmwares.length);
       assert.ok(await camera.first().isChecked());
-      const recipeGroup = page.getByRole('group', { name: 'Recipes' });
-      const recipeToggle = recipeGroup.getByRole('checkbox', { name: /^Recipes/ });
-      const recipeList = recipeGroup.locator('.home-recipe-list input');
       assert.match(
         await page.locator('.home-reels').innerText(),
         new RegExp(`\\b${recipes.length} RECIPES\\b`),
       );
-      assert.equal((await recipeGroup.locator('small').innerText()).trim(), String(recipes.length));
-      assert.ok(await recipeToggle.isChecked());
-      assert.equal(await recipeToggle.evaluate((el: HTMLInputElement) => el.indeterminate), false);
-      assert.equal(await recipeList.count(), recipes.length);
-      assert.equal(
-        await recipeGroup.locator('.home-recipe-list input:checked').count(),
-        recipes.length,
-      );
-
       if (engine === chromium && !mobile) {
         for (const [selector, name] of [
           ['.home-reels', 'reels-and-sd-card'],
@@ -205,16 +193,6 @@ for (const engine of [chromium, webkit]) {
           await page.screenshot({ path: resolve(output, `${name}@2x.png`) });
         }
       }
-      await recipeToggle.uncheck();
-      assert.equal(await recipeGroup.locator('.home-recipe-list input:checked').count(), 0);
-      await recipeToggle.check();
-      assert.equal(
-        await recipeGroup.locator('.home-recipe-list input:checked').count(),
-        recipes.length,
-      );
-      await recipeList.first().uncheck();
-      assert.ok(await recipeToggle.evaluate((el: HTMLInputElement) => el.indeterminate));
-
       for (const selector of [
         '.release-personal-note .manual-feature-link',
         '.home-reels .manual-feature-link',
@@ -236,9 +214,60 @@ for (const engine of [chromium, webkit]) {
         await tooltip.waitFor({ state: 'detached' });
       }
 
+      for (const input of await camera.all()) await input.check();
+      await page.locator('.home-release-link').click();
+      await page.waitForURL((url) => url.pathname === '/releases/latest/');
+      assert.equal(
+        new URL(page.url()).searchParams.getAll('body').length,
+        release.firmwares.length,
+      );
+      await page.locator('.release-options').click();
+      assert.equal(
+        await page.locator('.sd-camera input:checked').count(),
+        release.firmwares.length,
+      );
+      assert.equal(await page.locator('dialog[open]').count(), 0);
+      if (release.firmwares.length > 1) {
+        await camera.first().uncheck();
+        await page.waitForURL(
+          (url) => url.searchParams.getAll('body').length === release.firmwares.length - 1,
+        );
+        await page.reload();
+        await page.locator('.release-options').click();
+        assert.equal(await camera.first().isChecked(), false);
+        await camera.first().check();
+        await page.waitForURL(
+          (url) => url.searchParams.getAll('body').length === release.firmwares.length,
+        );
+      }
+      const recipeGroup = page.getByRole('group', { name: 'Recipes' });
+      const recipeToggle = recipeGroup.getByRole('checkbox', { name: /^Recipes/ });
+      const recipeList = recipeGroup.locator('.home-recipe-list input');
+      assert.equal((await recipeGroup.locator('small').innerText()).trim(), String(recipes.length));
+      assert.ok(await recipeToggle.isChecked());
+      assert.equal(await recipeToggle.evaluate((el: HTMLInputElement) => el.indeterminate), false);
+      assert.equal(await recipeList.count(), recipes.length);
+      assert.equal(
+        await recipeGroup.locator('.home-recipe-list input:checked').count(),
+        recipes.length,
+      );
+
+      await recipeToggle.uncheck();
+      assert.equal(await recipeGroup.locator('.home-recipe-list input:checked').count(), 0);
+      await recipeToggle.check();
+      assert.equal(
+        await recipeGroup.locator('.home-recipe-list input:checked').count(),
+        recipes.length,
+      );
+      await recipeList.first().uncheck();
+      assert.ok(await recipeToggle.evaluate((el: HTMLInputElement) => el.indeterminate));
+
+      await page.getByRole('button', { name: 'Release notes' }).click();
+      await page.locator('.home-release-notes').waitFor();
+      await page.getByRole('button', { name: 'Installation' }).click();
+      assert.equal(await recipeList.first().isChecked(), false);
+      await page.locator('.release-options').click();
       if (engine === chromium && !mobile) {
-        for (const input of await camera.all()) await input.check();
-        await page.locator('.home-download-button').click();
         const button = page.getByRole('button', { name: /Download SD card files/ });
         const downloaded = page.waitForEvent('download');
         await button.click();

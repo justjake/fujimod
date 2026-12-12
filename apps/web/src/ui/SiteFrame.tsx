@@ -11,12 +11,9 @@ export function SiteFrame(props: {
 }) {
   const path = new URL(getRequestEvent()?.request.url ?? window.location.href).pathname;
   const pages = [
+    { label: 'Cameras', href: '/#camera-table', current: path.startsWith('/bodies/') },
+    { label: 'Releases', href: '/releases', current: /^\/releases(?:\/|$)/.test(path) },
     { label: 'Manual', href: manualRoot, current: isManualPath(path) },
-    {
-      label: 'SDK',
-      href: '/docs/',
-      current: /^\/docs(?:\/?$|\/(?:sdk|fluid-kit)(?:\/|$))/.test(path),
-    },
     {
       label: 'Emulator',
       get href() {
@@ -24,8 +21,13 @@ export function SiteFrame(props: {
       },
     },
     { label: 'Safety', href: '/safety', current: /^\/safety\/?$/.test(path) },
-    { label: 'Dev Tools', href: '/dev-tools/', current: isDevToolsPath(path) },
     { label: 'Recovery', href: '/recovery/', current: /^\/recovery\/?$/.test(path) },
+    {
+      label: 'SDK',
+      href: '/docs/',
+      current: /^\/docs(?:\/?$|\/(?:sdk|fluid-kit)(?:\/|$))/.test(path),
+    },
+    { label: 'Dev Tools', href: '/dev-tools/', current: isDevToolsPath(path) },
   ];
 
   return (

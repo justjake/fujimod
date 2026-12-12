@@ -2,13 +2,11 @@
   padding-top: 16px;
   overflow-anchor: none;
 }
-.body-breadcrumb a,
 .body-feature-heading a {
   color: var(--dim);
   text-decoration: none;
   font-size: 14px;
 }
-.body-breadcrumb a:hover,
 .body-feature-heading a:hover {
   color: white;
 }
@@ -434,9 +432,6 @@
     padding-block: 12px;
     row-gap: 12px;
   }
-  .body-breadcrumb {
-    gap: 7px;
-  }
   .body-identity {
     padding-bottom: 14px;
   }
@@ -500,18 +495,6 @@
   }
 }
 
-.body-breadcrumb {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  align-items: center;
-  font-size: 14px;
-  color: var(--faint);
-}
-.body-breadcrumb [aria-current] {
-  color: #eee;
-}
-
 .body-feature-jump {
   color: var(--dim);
   text-decoration: none;
@@ -528,8 +511,6 @@
   .body-release-link {
     font-size: 14px;
   }
-  .body-breadcrumb,
-  .body-breadcrumb a,
   .body-feature-jump {
     font-size: 12px;
   }

@@ -1,12 +1,13 @@
 import { SegmentedControl } from '@fujimod/emulator-ui/ui/SegmentedControl';
 import { createSignal, For, onSettled, Show } from 'solid-js';
-import { bodyPath, bodySlug, latestReleasePath } from '../bodies/routes';
+import { requestedBodies, latestReleasePath, setReleaseBodies } from '../bodies/routes';
 import { ReleaseNotes } from '../cameras/ReleaseNotes';
 import { validateCatalog, type Catalog } from '../catalog';
-import { releaseCameras } from '../home/sd-boot-v2/plan';
+import { conflicting, releaseCameras } from '../home/sd-boot-v2/plan';
 import { SdBootV2Download } from '../home/sd-boot-v2/SdBootV2Download';
 import { loadRelease, type LoadedRelease } from '../patch/release';
 import { releaseDate } from '../release-data';
+import { Breadcrumb } from '../ui/Breadcrumb';
 import { SiteFrame } from '../ui/SiteFrame';
 import '../home/site.css';
 import './latest.css';
@@ -17,15 +18,21 @@ function Release(props: { release: LoadedRelease }) {
   const { release } = props;
   const catalog = validateCatalog(__FUJIMOD_INITIAL_CATALOG__).firmwares;
   const cameras = releaseCameras(release.firmwares, catalog, release.sd_card_files ?? []);
-  const requested = new URLSearchParams(location.search).get('camera')?.toLowerCase();
-  const camera = cameras.find((c) => bodySlug(c.model) === requested);
+  const selected = requestedBodies(
+    new URLSearchParams(location.search),
+    cameras.map((c) => c.model),
+  );
+  const chosen = cameras.filter((c) => selected?.includes(c.model));
+  const conflict = conflicting(chosen, chosen, release.sd_card_files ?? []).size > 0;
+  function updateSelection(models: readonly string[]) {
+    const url = new URL(location.href);
+    setReleaseBodies(url.searchParams, models);
+    if (url.href !== location.href) history.replaceState(history.state, '', url);
+  }
   const [notes, setNotes] = createSignal(false);
   return (
     <>
-      <nav aria-label="Breadcrumb">
-        <a href={camera ? bodyPath(camera.model) : '/'}>‹ {camera?.model ?? 'Fujimod'}</a>
-        <a href="/releases">All releases ›</a>
-      </nav>
+      <Breadcrumb parent={{ href: '/releases', label: 'Releases' }} current={release.release} />
       <h1>Fujimod {release.release}</h1>
       <time datetime={release.published_at}>
         {releaseDate.format(new Date(release.published_at))}
@@ -43,18 +50,28 @@ function Release(props: { release: LoadedRelease }) {
       </Show>
       <div hidden={notes()}>
         <Show
-          when={camera}
+          when={selected?.length && !conflict ? selected : undefined}
           fallback={
             <section class="release-picker">
-              <h2>{requested ? 'This camera isn’t in this release.' : 'Choose your camera'}</h2>
+              <h2>
+                {conflict
+                  ? 'These cameras require separate SD cards.'
+                  : !selected
+                    ? 'Some requested cameras aren’t in this release.'
+                    : 'Choose your camera'}
+              </h2>
               <For each={cameras} fallback={<p>No SD card downloads available.</p>}>
                 {(c) => <a href={latestReleasePath(c.model)}>{c.model} ›</a>}
               </For>
             </section>
           }
         >
-          {(selected) => (
-            <SdBootV2Download initialModel={selected().model} release={release} catalog={catalog} />
+          {(models) => (
+            <SdBootV2Download
+              selection={{ models: models(), onChange: updateSelection }}
+              release={release}
+              catalog={catalog}
+            />
           )}
         </Show>
       </div>

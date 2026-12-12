@@ -170,11 +170,3 @@ export function sdBootV2Plan(input: CardPlanInput): { files: PlannedFile[]; prob
   files.push(...store.values());
   return { files, problems };
 }
-
-/** Bytes the download fetches and writes, before compression. */
-export function plannedBytes(files: readonly PlannedFile[]) {
-  return files.reduce(
-    (sum, file) => sum + (file.from === 'data' ? file.data.length : file.bytes),
-    0,
-  );
-}

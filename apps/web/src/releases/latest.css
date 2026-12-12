@@ -2,19 +2,6 @@
   max-width: 640px;
   margin: 16px auto 0;
 }
-.latest-release nav {
-  display: flex;
-  justify-content: space-between;
-}
-.latest-release nav a {
-  font-size: 14px;
-  color: var(--dim);
-  text-decoration: none;
-  padding-block: 10px;
-}
-.latest-release nav a:hover {
-  color: white;
-}
 .latest-release h1 {
   margin: 14px 0 4px;
   font-size: clamp(28px, 6vw, 36px);
@@ -88,10 +75,20 @@
   justify-content: center;
   min-height: 48px;
 }
+.release-selection a {
+  text-decoration: none;
+}
+.release-selection a:hover {
+  text-decoration: underline;
+}
 .latest-release .home-download-disclaimer {
   padding-bottom: 16px;
   border-bottom: 1px solid var(--line);
   margin-bottom: 26px;
+}
+.latest-release .home-download-disclaimer a {
+  color: #64d2ff;
+  text-underline-offset: 3px;
 }
 .latest-release .home-sd-card {
   background: none;
