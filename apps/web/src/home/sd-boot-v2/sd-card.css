@@ -110,7 +110,10 @@
   color: #64b4ff;
   text-decoration: none;
 }
-.home-release-link:hover {
+.home-release-link[aria-disabled='true'] {
+  color: var(--dim);
+}
+.home-release-link[href]:hover {
   text-decoration: underline;
 }
 .home-download-button {

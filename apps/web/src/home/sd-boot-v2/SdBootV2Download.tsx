@@ -18,11 +18,12 @@ import {
 } from './plan';
 import { buildCard } from './build';
 import { InstallSteps } from '../../install/InstallSteps';
-import { bodyPath, latestReleasePath } from '../../bodies/routes';
+import { initialCameraSelection } from './selection';
+import { latestReleasePath } from '../../bodies/routes';
 import './sd-card.css';
 
 export function SdBootV2Download(props: {
-  selection?: { models: readonly string[]; onChange: (models: readonly string[]) => void };
+  selection?: { params: URLSearchParams; onChange: (models: readonly string[]) => void };
   release?: ReleaseFiles;
   catalog: readonly Firmware[];
 }) {
@@ -31,17 +32,10 @@ export function SdBootV2Download(props: {
     props.release ? releaseCameras(props.release.firmwares, props.catalog, card()) : [],
   );
   const [editedIds, setEditedIds] = createSignal<ReadonlySet<string>>();
-  const chosenIds = createMemo(() => {
-    const initial = props.selection?.models ?? ['X70'];
-    return (
-      editedIds() ??
-      new Set(
-        cameras()
-          .filter((camera) => initial.includes(camera.model))
-          .map((camera) => camera.id),
-      )
-    );
-  });
+  const initial = createMemo(() =>
+    initialCameraSelection(cameras(), card(), props.selection?.params),
+  );
+  const chosenIds = () => editedIds() ?? initial().ids;
   const [excluded, setExcludedPaths] = createSignal<ReadonlySet<string>>(new Set());
   const [customizing, setCustomizing] = createSignal(false);
   const [releases, setReleases] = createSignal<ReadonlyMap<string, SdBootV2Release | Error>>(
@@ -90,12 +84,16 @@ export function SdBootV2Download(props: {
     if (checked) next.add(camera.id);
     else next.delete(camera.id);
     setEditedIds(next);
+    props.selection?.onChange(
+      cameras()
+        .filter((c) => next.has(c.id))
+        .map((c) => c.model),
+    );
     setError('');
   }
   const requested = new Set<string>();
   createEffect(chosen, (selection) => {
     if (!props.selection || !selection.length || !props.release) return;
-    props.selection.onChange(selection.map((camera) => camera.model));
     for (const { id } of selection) {
       if (requested.has(id)) continue;
       requested.add(id);
@@ -156,20 +154,41 @@ export function SdBootV2Download(props: {
                 <input
                   type="checkbox"
                   checked={chosenIds().has(camera().id)}
-                  disabled={
-                    (!!props.selection && chosen().length === 1 && chosenIds().has(camera().id)) ||
-                    blocked().has(camera().id)
-                  }
+                  disabled={blocked().has(camera().id)}
                   onChange={(event) => choose(camera(), event.currentTarget.checked)}
                 />
                 <span>{camera().model}</span>
-                <small>Requires firmware {camera().version}</small>
+                <small>
+                  {blocked().has(camera().id)
+                    ? 'Separate SD card required'
+                    : 'Requires firmware ' + camera().version}
+                </small>
               </label>
             )}
           </For>
         </Show>
       </fieldset>
-      <Show when={props.selection && recipes().length}>
+      <Show when={!editedIds() && initial().error}>
+        {(message) => (
+          <p class="firmware-error" role="alert">
+            {message()}
+          </p>
+        )}
+      </Show>
+    </>
+  );
+  const recipeOptions = () => (
+    <Show when={recipes().length}>
+      <button
+        type="button"
+        class="release-options"
+        aria-controls="sd-options"
+        aria-expanded={customizing() ? 'true' : 'false'}
+        onClick={() => setCustomizing(!customizing())}
+      >
+        Customize recipes
+      </button>
+      <div id="sd-options" hidden={!customizing()}>
         <fieldset aria-label="Recipes" disabled={busy()}>
           <label>
             <input
@@ -219,8 +238,8 @@ export function SdBootV2Download(props: {
             </For>
           </div>
         </fieldset>
-      </Show>
-    </>
+      </div>
+    </Show>
   );
   const downloadButton = () => (
     <>
@@ -268,36 +287,22 @@ export function SdBootV2Download(props: {
               </p>
               {choices()}
             </div>
-            <a class="home-release-link" href={latestReleasePath(...chosen().map((c) => c.model))}>
+            <a
+              class="home-release-link"
+              aria-disabled={chosen().length ? 'false' : 'true'}
+              href={
+                chosen().length ? latestReleasePath(...chosen().map((c) => c.model)) : undefined
+              }
+            >
               Download &amp; install ›
             </a>
           </>
         }
       >
-        <div class="release-selection">
-          <For each={chosen()}>
-            {(camera) => (
-              <p>
-                <a href={bodyPath(camera.model)}>{camera.model} ›</a>{' '}
-                <span>Firmware {camera.version}</span>
-              </p>
-            )}
-          </For>
+        <div class="home-sd-card">
+          {choices()}
+          {recipeOptions()}
         </div>
-        <Show when={cameras().length > 1 || recipes().length}>
-          <button
-            type="button"
-            class="release-options"
-            aria-controls="sd-options"
-            aria-expanded={customizing() ? 'true' : 'false'}
-            onClick={() => setCustomizing(!customizing())}
-          >
-            Customize SD card
-          </button>
-          <div id="sd-options" hidden={!customizing()} class="home-sd-card">
-            {choices()}
-          </div>
-        </Show>
         {downloadButton()}
         <div class="home-download-disclaimer">
           <p>
@@ -309,7 +314,7 @@ export function SdBootV2Download(props: {
             void your warranty. We are not responsible for any damages to your camera.
           </p>
         </div>
-        {steps()}
+        <Show when={chosen().length}>{steps()}</Show>
       </Show>
     </section>
   );

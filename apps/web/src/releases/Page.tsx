@@ -1,8 +1,8 @@
-import { createMemo, createSignal, For, onSettled, Show } from 'solid-js';
-import { requestedBodies, releaseForBodies, setReleaseBodies } from '../bodies/routes';
+import { createMemo, createSignal, onSettled, Show } from 'solid-js';
+import { setReleaseBodies } from '../bodies/routes';
 import { ReleaseNotes } from '../cameras/ReleaseNotes';
 import { validateCatalog, type Catalog } from '../catalog';
-import { conflicting, releaseCameras, type CardCamera } from '../home/sd-boot-v2/plan';
+import { releaseCameras } from '../home/sd-boot-v2/plan';
 import { SdBootV2Download } from '../home/sd-boot-v2/SdBootV2Download';
 import { loadRelease, loadReleaseFiles, type ReleaseFiles } from '../patch/release';
 import { loadLiveReleases, releaseHistory, releaseDate } from '../release-data';
@@ -16,17 +16,10 @@ declare const __FUJIMOD_INITIAL_CATALOG__: Catalog;
 const catalog = validateCatalog(__FUJIMOD_INITIAL_CATALOG__).firmwares;
 
 function Installation(props: {
-  tag: string;
   files: ReleaseFiles;
-  cameras: readonly CardCamera[];
   onChange: (models: readonly string[]) => void;
 }) {
-  const selected = requestedBodies(
-    new URLSearchParams(location.search),
-    props.cameras.map((c) => c.model),
-  );
-  const chosen = props.cameras.filter((c) => selected?.includes(c.model));
-  const conflict = conflicting(chosen, chosen, props.files.sd_card_files ?? []).size > 0;
+  const params = new URLSearchParams(location.search);
   onSettled(() => {
     if (location.hash === '#installation')
       document.getElementById('installation')?.scrollIntoView();
@@ -34,34 +27,11 @@ function Installation(props: {
   return (
     <section id="installation" aria-labelledby="installation-title">
       <h2 id="installation-title">Download &amp; install</h2>
-      <Show
-        keyed
-        when={selected?.length && !conflict ? selected : undefined}
-        fallback={
-          <section class="release-picker">
-            <h2>
-              {conflict
-                ? 'These cameras require separate SD cards.'
-                : !selected
-                  ? 'Some requested cameras aren’t in this release.'
-                  : 'Choose your camera'}
-            </h2>
-            <For each={props.cameras}>
-              {(c) => (
-                <a href={releaseForBodies(props.tag, [c.model]) + '#installation'}>{c.model} ›</a>
-              )}
-            </For>
-          </section>
-        }
-      >
-        {(models) => (
-          <SdBootV2Download
-            selection={{ models, onChange: props.onChange }}
-            release={props.files}
-            catalog={catalog}
-          />
-        )}
-      </Show>
+      <SdBootV2Download
+        selection={{ params, onChange: props.onChange }}
+        release={props.files}
+        catalog={catalog}
+      />
     </section>
   );
 }
@@ -77,7 +47,7 @@ export default function ReleasePage(props: { tag: string }) {
     const release = files();
     if (!release) return;
     const cameras = releaseCameras(release.firmwares, catalog, release.sd_card_files ?? []);
-    return cameras.length ? { release, cameras } : undefined;
+    return cameras.length ? release : undefined;
   });
   const [installHref, setInstallHref] = createSignal('');
   function updateSelection(models: readonly string[]) {
@@ -141,14 +111,7 @@ export default function ReleasePage(props: { tag: string }) {
                 <ReleaseNotes title={'Fujimod ' + info().version} text={info().notes} />
               </article>
               <Show keyed when={install()}>
-                {(data) => (
-                  <Installation
-                    tag={tag}
-                    files={data.release}
-                    cameras={data.cameras}
-                    onChange={updateSelection}
-                  />
-                )}
+                {(release) => <Installation files={release} onChange={updateSelection} />}
               </Show>
             </>
           )}

@@ -19,12 +19,9 @@ export function setReleaseBodies(params: URLSearchParams, models: readonly strin
 }
 
 export function latestReleasePath(...models: string[]) {
-  return releaseForBodies('latest', models);
-}
-export function releaseForBodies(tag: string, models: readonly string[]) {
   const params = new URLSearchParams();
   setReleaseBodies(params, models);
-  return releasePath(tag) + (params.size ? '?' + params : '');
+  return releasePath('latest') + (params.size ? '?' + params : '');
 }
 
 export function requestedBodies(params: URLSearchParams, models: readonly string[]) {
