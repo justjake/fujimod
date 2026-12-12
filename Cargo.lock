@@ -1955,6 +1955,7 @@ dependencies = [
  "fujimod-remote",
  "fujimod-usb",
  "fujimod-workflows",
+ "futures-channel",
  "futures-lite",
  "futures-timer",
  "serde_json",
