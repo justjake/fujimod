@@ -9,11 +9,16 @@ struct Capture: Codable {
   let capture_date: String
   let size: UInt32
   var time: Date? {
+    let stamp = String(capture_date.prefix(15))
+    guard stamp.utf8.count == 15 else { return nil }
     let format = DateFormatter()
     format.locale = Locale(identifier: "en_US_POSIX")
     format.timeZone = .current
     format.dateFormat = "yyyyMMdd'T'HHmmss"
-    return format.date(from: String(capture_date.prefix(15)))
+    guard let date = format.date(from: stamp), format.string(from: date) == stamp else {
+      return nil
+    }
+    return date
   }
 }
 
@@ -45,12 +50,19 @@ enum Library {
 
   // Runs synchronously on the receiver thread. Only publish a receipt after PhotoKit commits.
   static func save(_ item: Delivery, track: Track) throws -> Receipt {
-    let path = folder.appending(path: "incoming.part")
+    let incoming = folder.appending(path: "incoming.part")
     let name = item.photo.filename
     let ext = (name as NSString).pathExtension
     guard let type = UTType(filenameExtension: ext),
       type.conforms(to: .image) || type.conforms(to: .movie)
     else { throw CocoaError(.fileReadUnsupportedScheme) }
+    // PhotoKit validates the file extension even with a UTI and original filename.
+    let path = folder.appending(path: "incoming").appendingPathExtension(ext)
+    if FileManager.default.fileExists(atPath: path.path) {
+      try FileManager.default.removeItem(at: path)
+    }
+    try FileManager.default.moveItem(at: incoming, to: path)
+    defer { try? FileManager.default.removeItem(at: path) }
     let time = item.photo.time
     let fix = time.flatMap(track.closest)
     let receipt = Receipt(item: item, saved: Date(), tagged: fix != nil)

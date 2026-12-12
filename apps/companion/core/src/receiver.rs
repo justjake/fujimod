@@ -146,28 +146,39 @@ pub(super) fn run(opts: Options, shell: &Shell) -> Result<()> {
         {
             continue;
         }
-        let name = handshake(&offer, &opts, shell)?;
         if registering {
-            shell.event(Event::Registered(name));
+            shell.event(Event::Registered(handshake(&offer, &opts, shell)?));
             return Ok(());
         }
-        shell.event(Event::Connecting(name.clone()));
-        let stream = open(offer.camera, PTP_PORT)?;
-        let mut inbox = Inbox::new(&opts.folder, shell)?;
-        let client = Client {
-            name: opts.name.clone(),
-            guid: opts.guid,
-        };
-        let result = block_on(async {
-            let (session, _) = connect(AssertAsync::new(stream), &client).await?;
-            import::receive(session, &name, &mut inbox, |p| {
-                shell.event(Event::Transfer(p));
-                !shell.stopped()
-            })
-            .await
-        })?;
-        shell.event(Event::Finished(result));
+        if let Err(error) = receive_offer(&offer, &opts, shell) {
+            if shell.stopped() {
+                break;
+            }
+            shell.event(Event::Failed(error.to_string()));
+            shell.event(Event::Listen(false));
+        }
     }
+    Ok(())
+}
+
+fn receive_offer(offer: &Discover, opts: &Options, shell: &Shell) -> Result<()> {
+    let name = handshake(offer, opts, shell)?;
+    shell.event(Event::Connecting(name.clone()));
+    let stream = open(offer.camera, PTP_PORT)?;
+    let mut inbox = Inbox::new(&opts.folder, shell)?;
+    let client = Client {
+        name: opts.name.clone(),
+        guid: opts.guid,
+    };
+    let result = block_on(async {
+        let (session, _) = connect(AssertAsync::new(stream), &client).await?;
+        import::receive(session, &name, &mut inbox, |p| {
+            shell.event(Event::Transfer(p));
+            !shell.stopped()
+        })
+        .await
+    })?;
+    shell.event(Event::Finished(result));
     Ok(())
 }
 

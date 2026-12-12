@@ -27,10 +27,24 @@ targets:
       - name: Build Crux core
         script: /bin/sh "$SRCROOT/build-core.sh"
         basedOnDependencyAnalysis: false
+  CompanionTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [Tests]
+    dependencies:
+      - target: Companion
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.fujimod.companion.tests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/FujiMod.app/FujiMod"
+        BUNDLE_LOADER: "$(TEST_HOST)"
 schemes:
   Companion:
     build:
       targets:
         Companion: all
+    test:
+      targets: [CompanionTests]
     run:
       config: Debug

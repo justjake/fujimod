@@ -71,6 +71,7 @@ private struct Camera: View {
     switch session.status.phase {
     case .registering: return "Waiting for camera"
     case .connecting: return "Connecting"
+    case .importing where session.status.total == 0: return "Checking photos"
     case .importing: return "Saving \(session.status.saved) of \(session.status.total)"
     case .complete, .listening: return "Ready to receive"
     case .registered: return "Registered"
@@ -82,8 +83,13 @@ private struct Camera: View {
       List {
         Section {
           VStack(spacing: 8) {
-            Image(session.camera?.uppercased().contains("X100T") == true ? "X100T" : "X70")
-              .resizable().scaledToFit().frame(maxWidth: 262).accessibilityHidden(true)
+            let model = session.camera?.uppercased().contains("X100T") == true ? "X100T" : "X70"
+            if let url = Bundle.main.url(forResource: model, withExtension: "png"),
+              let body = UIImage(contentsOfFile: url.path)
+            {
+              Image(uiImage: body).resizable().scaledToFit().frame(maxWidth: 262)
+                .accessibilityHidden(true)
+            }
             if let camera = session.camera { Text(camera).font(.headline) }
           }.frame(maxWidth: .infinity).listRowBackground(Color.clear)
         }.listSectionSpacing(4)
@@ -116,9 +122,9 @@ private struct Camera: View {
             Text(issue).foregroundStyle(.orange)
           } else if session.camera == nil || session.status.phase == .registering {
             Text(
-              "On the camera, open PC AUTO SAVE SETTING and choose the same Wi-Fi network as this iPhone."
+              "On the camera, open PC AUTO SAVE SETTING and choose the same Wi-Fi network as this device."
             )
-          } else if session.busy && session.history.isEmpty {
+          } else if session.status.phase == .listening && session.history.isEmpty {
             Text("On the camera, open PLAYBACK MENU → PC AUTO SAVE and select \(session.name).")
           }
         }
@@ -132,7 +138,7 @@ private struct Camera: View {
                   .rect(cornerRadius: 9))
                 VStack(alignment: .leading) {
                   Text(last.item.photo.filename).font(.headline)
-                  Text(last.saved, style: .relative).font(.subheadline).foregroundStyle(.secondary)
+                  Text(last.saved, style: .time).font(.subheadline).foregroundStyle(.secondary)
                 }
                 Spacer()
                 if last.tagged { Image(systemName: "location.fill").foregroundStyle(.secondary) }
@@ -147,8 +153,8 @@ private struct Camera: View {
         Button("Session activity", systemImage: "waveform.path.ecg") { activity = true }
       }.sheet(isPresented: $activity) {
         NavigationStack {
-          List(session.log.reversed(), id: \.self) { entry in
-            Text(entry).font(.caption.monospaced())
+          List(session.log.indices.reversed(), id: \.self) { index in
+            Text(session.log[index]).font(.caption.monospaced())
           }
           .navigationTitle("Session activity").navigationBarTitleDisplayMode(.inline)
           .toolbar {
