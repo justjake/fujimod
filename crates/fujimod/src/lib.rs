@@ -49,6 +49,8 @@ pub use fujimod_remote as remote;
 #[cfg(feature = "camera-sdk")]
 pub mod camera {
     pub mod handoff;
+    pub mod photos;
+    pub mod shutter;
     pub use fujimod_fuji_bluetooth as bluetooth;
     pub use fujimod_fuji_ptp as fuji;
     pub use fujimod_fuji_wireless as wireless;

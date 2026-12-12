@@ -85,3 +85,11 @@ required-features = ["camera-sdk", "usb"]
 [[test]]
 name = "handoff"
 required-features = ["camera-sdk"]
+
+[[test]]
+name = "shutter"
+required-features = ["camera-sdk"]
+
+[[test]]
+name = "photos"
+required-features = ["camera-sdk"]
