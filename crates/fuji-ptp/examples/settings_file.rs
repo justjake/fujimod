@@ -1,9 +1,8 @@
 //! Inspect a native settings file offline. No connection or restore operations.
-use fujimod_fuji_ptp::backup::SettingsFile;
+use fujimod_fuji_ptp::backup::{SettingsFile, xt5::Inspector};
 use std::{fs::File, io::Read};
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-const HELP: &str =
-    "settings_file slot FIRMWARE FILE N | look FIRMWARE FILE N | diff FIRMWARE BEFORE AFTER";
+const HELP: &str = "settings_file slot FIRMWARE FILE N | look FIRMWARE FILE N | diff FIRMWARE BEFORE AFTER\nsettings_file xt5-slot FILE N | xt5-checksum FILE | xt5-diff BEFORE AFTER";
 
 fn load(path: &str) -> Result<SettingsFile> {
     let mut data = Vec::new();
@@ -30,6 +29,23 @@ fn main() -> Result<()> {
         ["diff", firmware, before, after] => {
             for change in load(before)?.diff_fields(firmware, &load(after)?)? {
                 println!("{change}");
+            }
+        }
+        ["xt5-slot", path, slot] => {
+            println!("{}", Inspector::new(&load(path)?)?.slot(slot.parse()?)?);
+        }
+        ["xt5-checksum", path] => {
+            let sum = Inspector::new(&load(path)?)?.checksum();
+            println!("Stored {:#06x}, computed {:#06x}", sum.stored, sum.computed);
+            if !sum.matches {
+                return Err("checksum differs from the X-T5 sample rule".into());
+            }
+        }
+        ["xt5-diff", before, after] => {
+            let before = load(before)?;
+            let after = load(after)?;
+            for change in Inspector::new(&before)?.diff(&Inspector::new(&after)?)? {
+                println!("C{} {} -> {}", change.slot, change.before, change.after);
             }
         }
         _ => return Err(HELP.into()),

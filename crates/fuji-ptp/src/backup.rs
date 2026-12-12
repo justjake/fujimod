@@ -2,6 +2,8 @@
 mod look;
 pub use look::NativeLook;
 
+pub mod xt5;
+
 use crate::settings::{Identity, check};
 use fujimod_ptp::{ObjectInfo, Session, Transport};
 
