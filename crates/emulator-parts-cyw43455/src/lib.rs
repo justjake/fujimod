@@ -1,0 +1,3 @@
+//! CYW43455 Wi-Fi transport. Bluetooth uses the independent HCI UART.
+pub mod control;
+pub mod wire;
