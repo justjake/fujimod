@@ -18,10 +18,17 @@ fn gallery() -> Gallery {
         import: None,
     }
 }
+fn original(handle: u32, size: u32) -> Vec<u8> {
+    let mut bytes = info(size);
+    bytes.truncate(52);
+    fujimod_ptp::write_string(&mut bytes, &format!("DSCF{handle:04}.JPG"));
+    bytes.extend([0; 3]);
+    bytes
+}
 fn item(handle: u32, size: u32) -> BatchItem {
     BatchItem {
         handle,
-        expected: fujimod_ptp::ObjectInfo::parse(&info(size)).unwrap(),
+        expected: fujimod_ptp::ObjectInfo::parse(&original(handle, size)).unwrap(),
     }
 }
 fn prepare(handle: u32, size: u32) -> Vec<Step> {
@@ -29,7 +36,11 @@ fn prepare(handle: u32, size: u32) -> Vec<Step> {
         get(EVENTS, vec![0, 0]),
         set(COMPRESS_SMALL, vec![2, 0]),
         set(CORRECT_FILE_SIZE, vec![1, 0]),
-        operation(fujimod_ptp::GET_OBJECT_INFO, vec![handle], info(size)),
+        operation(
+            fujimod_ptp::GET_OBJECT_INFO,
+            vec![handle],
+            original(handle, size),
+        ),
     ]
 }
 fn cleanup() -> Vec<Step> {
@@ -48,8 +59,7 @@ fn batch_downloads_then_rechecks_and_skips_receipt() {
             vec![1, 2, 3],
         ));
         steps.extend(cleanup());
-        // Same original identity under another real handle; receipt is consulted
-        // only after ObjectInfo has been checked again.
+        // Recheck the second original before consulting its existing receipt.
         let mut second = prepare(20, 3);
         second[0] = get(EVENTS, selected_event(20));
         steps.extend(second);
@@ -57,6 +67,7 @@ fn batch_downloads_then_rechecks_and_skips_receipt() {
         let mut s = Session::attached(Script::new(steps), 1);
         let mut disk = SelectedDisk::default();
         let selection = [item(10, 3), item(20, 3)];
+        disk.saved.push(Photo::from(&selection[1].expected));
         let progress = download_batch(
             &mut s,
             BatchSelection {
@@ -85,7 +96,16 @@ fn batch_downloads_then_rechecks_and_skips_receipt() {
 #[test]
 fn invalid_selection_and_state_never_download() {
     block_on(async {
+        let mut ambiguous = item(10, 3);
+        ambiguous.handle = 20;
+        let mut unnamed = item(10, 3);
+        unnamed.expected.filename.clear();
+        let mut folder = item(10, 3);
+        folder.expected.format = 0x3001;
         for items in [
+            vec![item(10, 3), ambiguous],
+            vec![unnamed],
+            vec![folder],
             vec![item(10, 3), item(10, 3)],
             vec![item(30, 3)],
             vec![item(10, 101)],
