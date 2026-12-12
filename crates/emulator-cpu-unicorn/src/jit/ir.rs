@@ -49,6 +49,9 @@ pub enum UnaryOp {
 pub enum HostMemory {
     Load32,
     Load8Unsigned,
+    Load8Signed,
+    Load16Unsigned,
+    Load16Signed,
     Store32,
     Store16,
     Store8,

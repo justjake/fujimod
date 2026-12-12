@@ -292,6 +292,13 @@ if (name === 'budget') {
   invoke(1);
   assert.equal(view.getUint32(env + 8, true), 0xdd);
   assert.equal(view.getUint32(env + 12, true), 0xefccdd44);
+  assert.equal(view.getUint32(env + 16, true), 0xccdd);
+  assert.equal(view.getInt32(env + 20, true), -0x3323);
+  assert.equal(view.getInt32(env + 24, true), -0x23);
+  reg(0, 0x7f01);
+  invoke(1);
+  assert.equal(view.getInt32(env + 20, true), 0x7f01);
+  assert.equal(view.getInt32(env + 24, true), 1);
 } else if (name === 'dispatch') {
   table.set(1, raw.b0);
   table.set(2, raw.b1);

@@ -44,7 +44,11 @@ fn effects(operation: &Operation) -> Result<Effects, String> {
         Operation::HostMemory { op, data, base, .. } => {
             e.reads.insert(*base);
             match op {
-                HostMemory::Load32 | HostMemory::Load8Unsigned => e.writes.insert(*data),
+                HostMemory::Load32
+                | HostMemory::Load8Unsigned
+                | HostMemory::Load8Signed
+                | HostMemory::Load16Unsigned
+                | HostMemory::Load16Signed => e.writes.insert(*data),
                 HostMemory::Store32 | HostMemory::Store16 | HostMemory::Store8 => {
                     e.reads.insert(*data)
                 }
