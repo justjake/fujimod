@@ -42,7 +42,7 @@ impl FirmwareBytes {
         self.bytes
     }
 
-    #[cfg(feature = "xp5-startup")]
+    #[cfg(feature = "xp5-loader")]
     pub(crate) fn into_parts(self) -> (Vec<u8>, String) {
         (self.bytes, self.sha256)
     }
@@ -84,7 +84,7 @@ impl FirmwareFile {
         }
     }
 
-    #[cfg(feature = "xp5-startup")]
+    #[cfg(feature = "xp5-loader")]
     pub(crate) fn read_measured(self, limit: u64) -> Result<FirmwareBytes, String> {
         match self {
             Self::Measured(input) if !input.bytes().starts_with(&ZSTD_MAGIC) => Ok(input),
@@ -137,7 +137,7 @@ pub fn decode(bytes: Vec<u8>) -> Result<Vec<u8>, String> {
 mod tests {
     use super::*;
 
-    #[cfg(feature = "xp5-startup")]
+    #[cfg(feature = "xp5-loader")]
     #[test]
     fn measured_firmware_uses_the_digest_of_the_decoded_bytes() {
         let plain = b"an update file".to_vec();

@@ -341,8 +341,8 @@ impl Session {
                 {
                     return Err("application startup accepts only the firmware update".into());
                 }
-                let opened = document.application.open(update)?;
-                application_controls = Some(opened.controls);
+                let opened = document.application.open(update, policy)?;
+                application_controls = opened.controls;
                 (
                     opened.camera.session,
                     opened.camera.quantum,
@@ -666,6 +666,33 @@ mod tests {
             );
         }
     }
+    #[test]
+    fn xp5_loader_checks_the_registered_update_before_mapping_ram() {
+        for id in [
+            "xt5-431",
+            "xt5-432",
+            "xh2-530",
+            "xh2-533",
+            "xh2s-730",
+            "xm5-130",
+            "xe5-112",
+            "xs20-330",
+            "x100vi-131",
+        ] {
+            let message = application_request(
+                json!({"application":{"configurationId":id}}),
+                vec![1],
+                vec![],
+            )
+            .err()
+            .expect("wrong update accepted");
+            assert!(
+                message.contains(&format!("is not the {id} update")),
+                "{id}: {message}"
+            );
+        }
+    }
+
     #[test]
     fn application_constructor_rejects_other_boards_extra_inputs_and_file_overrides() {
         let result = application_request(

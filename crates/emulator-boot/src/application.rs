@@ -41,7 +41,7 @@ pub struct CatalogCamera {
     pub firmware_id: String,
     pub update_sha256: String,
     pub storage: fujimod_emulator_session::durable::Spec,
-    pub controls: CatalogControls,
+    pub controls: Option<CatalogControls>,
 }
 
 /// The physical panel must be rebuilt with the firmware's loaded thresholds
@@ -67,7 +67,11 @@ impl CatalogControls {
 }
 
 impl CatalogStartup {
-    pub fn open(self, update: Vec<u8>) -> Result<CatalogCamera, String> {
+    pub fn open(
+        self,
+        update: Vec<u8>,
+        policy: fujimod_emulator_cpu::ExecutionPolicy,
+    ) -> Result<CatalogCamera, String> {
         // Match the native library's resolution for bodies that declare an
         // application startup but need no separate emulator run configuration.
         let id = &self.configuration_id;
@@ -78,14 +82,47 @@ impl CatalogStartup {
         } else {
             return Err(format!("{id} has no run configuration for overlays"));
         };
-        if crate::startup_path(&resolved)? != crate::StartupPath::Application
-            || resolved.reference.application_startup.is_none()
-        {
-            return Err(format!(
-                "{} has no catalog application startup",
-                self.configuration_id
-            ));
-        }
+        let inputs = match crate::startup_path(&resolved)? {
+            crate::StartupPath::Application if resolved.reference.application_startup.is_some() => {
+                crate::StartupInputs::Application(Startup {
+                    update: crate::FirmwareFile::Bytes(update),
+                    camera_settings: self.settings,
+                    ..Default::default()
+                })
+            }
+            #[cfg(feature = "xp5-loader")]
+            crate::StartupPath::Xp5
+                if matches!(
+                    resolved.start,
+                    fujimod_catalog_configuration::RunStart::Loader
+                        | fujimod_catalog_configuration::RunStart::Setup
+                ) && crate::xp5::boot_rom_use(
+                    &resolved.configuration.firmware_id,
+                    resolved.start,
+                ) != crate::BootRomUse::Required =>
+            {
+                crate::StartupInputs::Xp5(crate::xp5::Startup {
+                    update: crate::FirmwareFile::Bytes(update),
+                    camera_settings: self.settings,
+                    mode: Mode::Strict,
+                    execution_policy: policy,
+                    manifest: None,
+                    boot_rom: None,
+                    cards: Default::default(),
+                    scene: None,
+                    output: None,
+                    quantum: None,
+                    flash_seeds: Vec::new(),
+                    handover: None,
+                })
+            }
+            _ => {
+                return Err(format!(
+                    "{} has no catalog application startup",
+                    self.configuration_id
+                ));
+            }
+        };
         let firmware = &resolved.reference.firmware;
         let firmware_id = firmware.id.clone();
         let update_sha256 = firmware
@@ -95,26 +132,26 @@ impl CatalogStartup {
             .sha256
             .clone();
         let selection = Box::new(resolved.reference.clone());
-        let mut camera = crate::open(
-            resolved,
-            crate::StartupInputs::Application(Startup {
-                update: crate::FirmwareFile::Bytes(update),
-                camera_settings: self.settings,
-                ..Default::default()
-            }),
-        )?;
-        // The application has not loaded its ADC calibration yet.
-        fujimod_emulator_controls::connect_provisional(
-            &mut camera.session,
-            &selection,
-            camera.ticks_per_second,
-        )?;
+        let mut camera = crate::open(resolved, inputs)?;
+        camera.session.board.set_execution_policy(policy)?;
         let (storage, _) = crate::catalog_media(&camera.session, &selection.body.durable_media)?;
-        Ok(CatalogCamera {
-            controls: CatalogControls {
+        // XP5 installs the physical ladder panel as part of board creation.
+        // Only provision a calibrated panel for boards that still need one.
+        let controls = if camera.session.controls.is_none() {
+            fujimod_emulator_controls::connect_provisional(
+                &mut camera.session,
+                &selection,
+                camera.ticks_per_second,
+            )?;
+            Some(CatalogControls {
                 selection,
                 ticks_per_second: camera.ticks_per_second,
-            },
+            })
+        } else {
+            None
+        };
+        Ok(CatalogCamera {
+            controls,
             camera,
             firmware_id,
             update_sha256,
