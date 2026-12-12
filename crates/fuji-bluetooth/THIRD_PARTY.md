@@ -94,5 +94,6 @@ in [mwgo/FFSync](https://github.com/mwgo/FFSync/tree/886c61be52ae4693df9c82f56b9
 and `FujifilmGeoTest.kt`. Lens-read UUIDs and usage reference
 [ggfplanet/FrameWinder](https://github.com/ggfplanet/FrameWinder/tree/921cda9e4a5271bb14b4a30bb6618d8439aa1c8c),
 `Sources/FrameWinderCore/CameraBLEUUIDs.swift` and `CameraBLESession.swift`.
-No upstream implementation code was copied for these APIs. Conflicting GPS
-speed interpretations and speculative power-state meanings were not adopted.
+No upstream implementation code was copied for these APIs. The speed field
+from FFSync is confined to the explicit XApp operation. Default GPS writes
+retain the furble layout. Power state remains opaque.
