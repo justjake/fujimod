@@ -149,8 +149,17 @@ An Android shell and its platform integrations are still needed.
 
 Each completed file requires a PhotoKit commit and a receipt keyed by camera
 name, filename, capture date and size. A failed file starts from byte zero
-on the next offer. Killing the app between Photos commit and receipt rename
-can cause a duplicate. Deleting a photo outside the app leaves its receipt.
+on the next offer. Before adding a resource, the Photos adapter gives Rust
+the reserved identifier to persist in a separate `.publishing` receipt.
+A successful transaction promotes it to `.saved`. An explicit failure
+removes the reservation. Deleting a photo outside the app leaves its receipt.
+
+If the app stops during publication, it checks the exact asset on relaunch
+when authorized. Until confirmed, the receiver withholds acknowledgment and
+declines a repeat of that shot. Other live offers can proceed. With add-only
+access, **Check Photos** requests read access. **Allow Reimport** releases
+that attempt for the next offer after one last lookup. If Photos cannot
+verify an existing copy, reimporting may duplicate it.
 
 ## Repeatable tests
 
@@ -235,6 +244,15 @@ mise exec -- cargo run --locked --example live -- 127.0.0.1 "$peer" "$JPEG" "$st
 ```
 
 Expect one original in Photos and zero image bytes on the second offer.
+
+To test interruption, start with add-only access and repeat the launch
+with `-InterruptAfterSave YES` and a new capture timestamp. The Debug
+simulator peer exits after Photos saves the first new original, before
+acknowledging it. Relaunch without the flag. Check that Camera shows the
+interrupted filename, the same offer is declined and a different filename
+still transfers. Grant Photos read access and relaunch. Offer the first
+shot again with the original timestamp. Expect one saved receipt for
+that shot and zero image bytes sent.
 The test uses its own Keychain entry and bypasses stock registration.
 Only the Debug simulator exports a test key to this directory. The file
 contains a 32-byte secret

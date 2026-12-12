@@ -171,7 +171,9 @@ Commit the original to the chosen destination before recording success.
 Preserve the stock receipt key of camera name, file name, capture date and
 size. Paired transfers use the pairing identity in place of a stock camera
 name. Keep setup model-neutral. A received JPEG can supply a display model
-from EXIF, but it cannot establish a new trust relationship. Handle the crash window between publication and receipt creation.
+from EXIF, but it cannot establish a new trust relationship. Recover interrupted
+publication by looking up the reserved asset. Leave uncertain saves pending
+and keep accepting other live offers.
 Allow explicit reimport. Never mark an incomplete transfer saved. Preserve
 Nagle on the camera TCP path.
 
@@ -319,7 +321,8 @@ platforms given the same capabilities. Layout may differ.
 - [x] Move permission sequencing, receiver policy, photo source selection
       and geotag decisions into shared Rust.
 - [x] Move receipt storage and history restoration into shared Rust.
-- [ ] Verify crash recovery across the platform publication boundary.
+- [x] Verify the [Photos commit and receipt interruption](README.md#transfer-while-shooting-on-the-simulator)
+      on iOS with add-only and read access, a second shot and a repeat offer.
 - [ ] Pass the [shared acceptance tests](#acceptance-tests) for each
       migrated flow. Keep the new-menu-item test as a permanent check.
 

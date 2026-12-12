@@ -107,6 +107,17 @@ fn handshake(offer: &Discover, opts: &Options, shell: &Shell) -> Result<String> 
     Err("Timed out waiting for the camera".into())
 }
 
+fn resume_listening(shell: &Shell, error: &(dyn std::error::Error + 'static)) {
+    // A canceled offer (including a held import) already has a UI state.
+    if !matches!(
+        error.downcast_ref::<fujimod_fuji_wireless::Error>(),
+        Some(fujimod_fuji_wireless::Error::Canceled)
+    ) {
+        shell.event(Event::Failed(error.to_string()));
+    }
+    shell.event(Event::Listen(false));
+}
+
 pub(super) fn run(opts: Options, shell: &Shell, actions: &Actions) -> Result<()> {
     let live = live::Listener::bind(&opts)?;
     if opts.live_only {
@@ -116,8 +127,7 @@ pub(super) fn run(opts: Options, shell: &Shell, actions: &Actions) -> Result<()>
             if let Err(error) = listener.wait_and_accept(shell)
                 && !shell.stopped()
             {
-                shell.event(Event::Failed(error.to_string()));
-                shell.event(Event::Listen(false));
+                resume_listening(shell, error.as_ref());
             }
         }
         return Ok(());
@@ -158,8 +168,7 @@ pub(super) fn run(opts: Options, shell: &Shell, actions: &Actions) -> Result<()>
             && let Err(error) = listener.accept(shell)
             && !shell.stopped()
         {
-            shell.event(Event::Failed(error.to_string()));
-            shell.event(Event::Listen(false));
+            resume_listening(shell, error.as_ref());
         }
         let (len, source) = match socket.recv_from(&mut buf) {
             Ok(x) => x,
@@ -193,8 +202,7 @@ pub(super) fn run(opts: Options, shell: &Shell, actions: &Actions) -> Result<()>
             if shell.stopped() {
                 break;
             }
-            shell.event(Event::Failed(error.to_string()));
-            shell.event(Event::Listen(false));
+            resume_listening(shell, error.as_ref());
         }
     }
     Ok(())
