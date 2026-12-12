@@ -103,13 +103,12 @@ impl Advertisement {
                 let value = &field[1..];
                 match field[0] {
                     0x06 | 0x07 => {
-                        if !value.len().is_multiple_of(16) {
+                        let (ids, remainder) = value.as_chunks::<16>();
+                        if !remainder.is_empty() {
                             return Err(Error::Malformed("advertised service UUIDs"));
                         }
-                        for chunk in value.chunks_exact(16) {
-                            services.push(Uuid::from_u128(u128::from_le_bytes(
-                                chunk.try_into().expect("UUID"),
-                            )));
+                        for id in ids {
+                            services.push(Uuid::from_u128(u128::from_le_bytes(*id)));
                         }
                     }
                     0xff if value.starts_with(&FujiBle::COMPANY_ID.to_le_bytes()) => {
