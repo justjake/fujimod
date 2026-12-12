@@ -466,7 +466,26 @@ impl Catalog {
                 continue;
             }
             let high = crate::spi_selection::fixed_spi_level(pin)?;
-            if let Some(power) = pin.get("power_registers") {
+            if let Some(link) = pin.get("stabilizer_link") {
+                if pin.get("power_registers").is_some()
+                    || pin.get("power_checksum_registers").is_some()
+                {
+                    return Err("XP4 SPI port selects both power and stabilizer peers".into());
+                }
+                let mut peer = link
+                    .as_object()
+                    .ok_or("invalid XP4 stabilizer link")?
+                    .clone();
+                peer.remove("basis");
+                peer.insert("base".into(), json!(block.base()));
+                peer.insert("idle".into(), json!(high));
+                if out
+                    .insert("stabilizer_link".into(), Value::Object(peer))
+                    .is_some()
+                {
+                    return Err("XP4 board selects more than one stabilizer link".into());
+                }
+            } else if let Some(power) = pin.get("power_registers") {
                 let cs = &power["chip_select"];
                 out.insert(
                     "power_spi".into(),
@@ -1381,6 +1400,43 @@ mod tests {
         }
         assert!(configurations.iter().any(|(id, _)| *id == "xt4-212"));
         configurations
+    }
+
+    #[test]
+    fn xt4_spi2_drives_the_stabilizer_instead_of_a_fixed_input() {
+        // In the X-T4 2.12 shooting display a fixed low SPI2 input produces
+        // the power-cycle warning and blocks MENU/OK.
+        let resolved = ResolvedConfiguration::bundled("xt4-212").unwrap();
+        let mut catalog = Catalog::new(&resolved).unwrap();
+        let fields = catalog.body_fields().unwrap();
+        let link: fujimod_emulator_xp4_io::stabilizer_link::Config =
+            serde_json::from_value(fields["stabilizer_link"].clone()).unwrap();
+        assert_eq!(link.base, 0xfff3_4000);
+        assert!(!link.idle);
+        assert_eq!(link.boot_ticks, 540_000);
+        assert_eq!((link.ready.port, link.ready.pin), (0, 4));
+        assert!(
+            fields["spi_inputs"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|pin| pin[0] != link.base)
+        );
+        assert!(!xt3().body_fields().unwrap().contains_key("stabilizer_link"));
+
+        let ports = &mut catalog.board["spi_inputs"];
+        ports["3"]["stabilizer_link"] = ports["2"]["stabilizer_link"].clone();
+        let error = catalog.body_fields().unwrap_err();
+        assert!(error.contains("more than one stabilizer"));
+
+        let ports = &mut catalog.board["spi_inputs"];
+        ports["3"]
+            .as_object_mut()
+            .unwrap()
+            .remove("stabilizer_link");
+        ports["2"]["power_registers"] = json!({});
+        let error = catalog.body_fields().unwrap_err();
+        assert!(error.contains("both power and stabilizer"));
     }
 
     #[test]
