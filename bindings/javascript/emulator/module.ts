@@ -102,6 +102,37 @@ export interface PreparedInputs {
   camera?: Record<string, Uint8Array>;
 }
 
+function applicationSession(value: unknown): value is { configurationId: string; overlays?: string[] } {
+  return (
+    record(value) &&
+    Object.keys(value).every((key) => key === 'configurationId' || key === 'overlays') &&
+    typeof value.configurationId === 'string' &&
+    value.configurationId.trim().length > 0 &&
+    (value.overlays === undefined ||
+      (Array.isArray(value.overlays) &&
+        value.overlays.every((id: unknown) => typeof id === 'string' && id.trim().length > 0)))
+  );
+}
+
+/**
+ * Open an X-Processor Pro or X-Processor 4 application from a stock update.
+ * The runtime resolves the named run and its application startup from its
+ * bundled catalog, including the firmware identity and loader handoff.
+ */
+export function createApplicationCamera(
+  module: EmulatorModule,
+  configurationId: string,
+  update: Uint8Array,
+  overlays: readonly string[] = [],
+): Camera {
+  const document = JSON.stringify({
+    schema: 1,
+    prepared: { application: { configurationId, overlays } },
+    browser: {},
+  });
+  return module.Camera.fromPrepared(JSON.stringify({ document }), update, new Uint8Array());
+}
+
 /** Construct a camera the way its manifest declares. */
 export function createCamera(
   module: EmulatorModule,
@@ -111,6 +142,10 @@ export function createCamera(
   inputs?: PreparedInputs,
 ): Camera {
   switch (construction) {
+    case 'application':
+      if (!applicationSession(config)) throw new Error('Invalid application session.');
+      if (inputs) throw new Error('Application startup accepts only the firmware update.');
+      return createApplicationCamera(module, config.configurationId, dat, config.overlays);
     case 'resolved':
       return module.Camera.fromResolved(JSON.stringify(config), dat);
     case 'session':
@@ -169,7 +204,8 @@ export function parseEmulatorManifest(value: unknown): EmulatorManifest {
     typeof manifest.wasm !== 'string' ||
     manifest.wasm.length === 0 ||
     (manifest.wasmEncoding !== undefined && manifest.wasmEncoding !== 'gzip') ||
-    !['resolved', 'session', 'prepared'].includes(manifest.construction) ||
+    !['resolved', 'session', 'prepared', 'application'].includes(manifest.construction) ||
+    (manifest.construction === 'application' && !applicationSession(manifest.session)) ||
     (manifest.construction === 'prepared' &&
       (!record(manifest.prepared) ||
         typeof manifest.prepared.document !== 'string' ||
@@ -237,13 +273,14 @@ export interface EmulatorManifest {
   wasm: string;
   /** Set when `wasm` names a gzip-compressed module the loader inflates. */
   wasmEncoding?: 'gzip';
-  construction: 'resolved' | 'session' | 'prepared';
+  construction: 'resolved' | 'session' | 'prepared' | 'application';
   /** Native prepared run: the document is JSON text, the boot ROM is raw bytes. */
   prepared?: { document: string; bootRom: string };
   /** Override the default policy for native-parity qualification bundles. */
   executionPolicy?: ExecutionPolicyName;
   /** Select the CPU rasterizer for DMP command lists. */
   dmpCpuRenderer?: boolean;
+  /** Application sessions name a bundled configurationId and optional catalog overlays. */
   session: Record<string, unknown>;
   ticksPerSecond: number;
   /** Guest ticks run before any REC check; prepared boots stop at REC and run none. */
