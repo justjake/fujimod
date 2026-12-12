@@ -3,6 +3,12 @@
   "schema": 1,
   "id": "xh1",
   "soc_id": "xpp",
+  "dram_bytes": 1073741824,
+  "hardware": {
+    "board": {
+      "dram_basis": "X-H1 2.15 service-mode L1 table maps 0x40000000..0x80000000 as 16 MiB supersections onto the same DRAM as 0x0..0x40000000; the uncached-alias probe confirmed DRAM ignores address bit 30, so the installed DRAM extent is 1 GiB. Same X-Processor Pro bodies xt2-441, xt20-211 and gfx50r-311 declare 1 GiB."
+    }
+  },
   "storage_slots": [
     {
       "id": "sd_card",
