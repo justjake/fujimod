@@ -44,7 +44,7 @@ pub trait BlePlatform: Send {
     async fn scan_until(
         &mut self,
         timeout: Duration,
-        select: &mut (dyn FnMut(&Candidate<Self::Peer>) -> bool + Send),
+        select: &mut (dyn for<'a> FnMut(&'a Candidate<Self::Peer>) -> bool + Send),
     ) -> Result<Option<Candidate<Self::Peer>>, Error> {
         while let Some(candidate) = self.next_candidate(timeout).await? {
             if select(&candidate) {
