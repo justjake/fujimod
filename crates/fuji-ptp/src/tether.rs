@@ -145,6 +145,27 @@ impl<'a, T: Transport> Tether<'a, T> {
         controls::inspect(self.session, &info, selected).await
     }
 
+    /// Poll selected controls without releasing host priority or consuming events.
+    pub async fn poll_controls(
+        &mut self,
+        monitor: &mut crate::monitor::Monitor,
+        canceled: impl FnMut() -> bool,
+    ) -> std::result::Result<crate::monitor::Poll, crate::monitor::PollError> {
+        self.active()
+            .map_err(|_| crate::monitor::PollError::Released)?;
+        monitor.poll(self.session, canceled).await
+    }
+
+    /// Sample advertised battery descriptors in this host-priority session.
+    pub async fn batteries(
+        &mut self,
+        limits: crate::battery::Limits,
+        canceled: impl FnMut() -> bool,
+    ) -> Result<Vec<crate::battery::Reading>> {
+        self.active()?;
+        crate::battery::read(self.session, limits, canceled).await
+    }
+
     /// Enumerate the active host-priority control set without releasing the session.
     pub async fn visit_descriptors(
         &mut self,
