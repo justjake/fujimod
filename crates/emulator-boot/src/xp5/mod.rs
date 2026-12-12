@@ -83,7 +83,7 @@ pub fn device_windows_json(configuration_id: &str) -> Result<String, String> {
 pub(crate) fn boot_rom_use(firmware: &str, start: RunStart) -> crate::BootRomUse {
     match start {
         RunStart::Loader => crate::BootRomUse::Unused,
-        RunStart::Rom => crate::BootRomUse::Required,
+        RunStart::Rom | RunStart::RomFlash => crate::BootRomUse::Required,
         RunStart::SdCard if rom_start::Handoff::for_firmware(firmware).is_some() => {
             crate::BootRomUse::Optional
         }
@@ -144,7 +144,7 @@ pub(super) fn open_startup(
             return Err("a ROM or SD card start always has a writable SD card in slot 1".into());
         }
     }
-    let card_files = if matches!(start, RunStart::Rom | RunStart::SdCard) {
+    let card_files = if matches!(start, RunStart::Rom | RunStart::RomFlash | RunStart::SdCard) {
         crate::media::read_files(&first_card.files)?
     } else {
         Vec::new()
@@ -208,7 +208,10 @@ pub(super) fn open_startup(
     } else {
         Vec::new()
     };
-    let mut rom = if matches!(start, RunStart::Rom | RunStart::SdCard | RunStart::Setup) {
+    let mut rom = if matches!(
+        start,
+        RunStart::Rom | RunStart::RomFlash | RunStart::SdCard | RunStart::Setup
+    ) {
         let setup_handoff = start == RunStart::Setup;
         let start = match (rom_path, start) {
             (None, RunStart::Setup) => {
@@ -224,8 +227,11 @@ pub(super) fn open_startup(
                 rom_start.use_loader_card = true;
                 rom_start
             }
-            (Some(rom), _) => rom_start::RomStart::load(rom, true, card_files, true)?
-                .with_setup_windows_of(&firmware_id)?,
+            (Some(rom), _) => {
+                let dials_held = start != RunStart::RomFlash;
+                rom_start::RomStart::load(rom, dials_held, card_files, true)?
+                    .with_setup_windows_of(&firmware_id)?
+            }
             (None, RunStart::SdCard) => {
                 let handoff = rom_start::Handoff::for_firmware(&firmware_id)
                     .ok_or("this SD card start requires --boot-rom")??;
