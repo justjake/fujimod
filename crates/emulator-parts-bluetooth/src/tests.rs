@@ -254,8 +254,8 @@ fn informational_commands_report_only_the_virtual_le_peripheral() {
     assert_eq!(
         bits,
         [
-            5, 46, 47, 56, 57, 62, 63, 72, 73, 74, 75, 115, 117, 118, 119, 121, 197, 198, 200, 201,
-            202, 204, 205, 207, 208, 209, 222, 223, 227
+            5, 46, 47, 56, 57, 62, 63, 72, 73, 74, 75, 102, 103, 115, 117, 118, 119, 121, 136, 137,
+            197, 198, 200, 201, 202, 204, 205, 207, 208, 209, 222, 223, 227
         ]
     );
     for (opcode, data) in [
@@ -440,4 +440,22 @@ fn baseband_configuration_roundtrip_and_invalid_writes() {
     assert_eq!(&command(&mut c, 0x0c25, &[])[7..], &[0x60, 0]);
     c.voice_setting = 0x300;
     assert!(!c.valid());
+}
+
+#[test]
+fn inquiry_data_is_independent_of_le_advertising_and_clears_on_reset() {
+    let mut c = controller();
+    assert_eq!(command(&mut c, 0x0c45, &[2])[6], 0);
+    assert_eq!(command(&mut c, 0x0c45, &[3])[6], 0x12);
+    assert_eq!(&command(&mut c, 0x0c44, &[])[7..], &[2]);
+    let mut data = [0; 241];
+    data[..5].copy_from_slice(&[1, 3, 9, b'A', b'B']);
+    assert_eq!(command(&mut c, 0x0c52, &data)[6], 0);
+    assert_eq!(&command(&mut c, 0x0c51, &[])[7..], &data);
+    assert!(c.advertisement().is_none());
+    data[0] = 2;
+    assert_eq!(command(&mut c, 0x0c52, &data)[6], 0x12);
+    command(&mut c, 0x0c03, &[]);
+    assert_eq!(&command(&mut c, 0x0c51, &[])[7..], &[0; 241]);
+    assert!(c.valid());
 }
