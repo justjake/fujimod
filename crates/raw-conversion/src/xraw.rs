@@ -266,7 +266,19 @@ pub fn parse(xml: &str, format: Format) -> Result<Imported, String> {
                 })
             }
             "ExposureBias" => settings.exposure_bias_mev = Some(exposure(&value)?),
-            "FileType" if value == "JPG" => {
+            // libfuji fp/src/data.c, fp_file_type. These are XRFC tokens,
+            // independent of both file extensions and the job JSON names.
+            "FileType" => {
+                use crate::output::Format as Output;
+                settings.output_format = Some(match value.as_str() {
+                    "JPG" => Output::Jpeg,
+                    "TIF" => Output::Tiff8,
+                    "TIF_16BIT" => Output::Tiff16,
+                    _ => {
+                        unsupported.insert(name, value);
+                        continue;
+                    }
+                });
                 raw_only.insert(name, value);
             }
             "RotationAngle" if value == "0" => {

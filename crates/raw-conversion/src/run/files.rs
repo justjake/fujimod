@@ -1,6 +1,7 @@
 //! Single-pass files for the batch CLI. Adapters in apps can supply their own
 //! asynchronous input and output via development::Development.
 use super::{SEND_OBJECT, announce_raf, hex};
+use crate::output::Format;
 use fujimod_ptp::{self as ptp, Session, StreamingTransport};
 use futures_lite::io::AssertAsync;
 use sha2::{Digest, Sha256};
@@ -44,7 +45,9 @@ pub(super) async fn upload<T: StreamingTransport>(
     Ok(hex(&hash.finalize()))
 }
 
-pub(super) struct Jpeg {
+pub(super) struct Image {
+    pub format: Format,
+    pub name: String,
     pub bytes: usize,
     pub sha256: String,
     pub header: Vec<u8>,
@@ -79,9 +82,11 @@ impl ptp::ChunkSink for Sink {
 pub(super) async fn save<T: StreamingTransport>(
     session: &mut Session<T>,
     handle: u32,
-    path: &Path,
-) -> Result<Jpeg, String> {
-    let partial = path.with_extension("jpg.partial");
+    directory: &Path,
+    id: &str,
+    requested: Format,
+) -> Result<Image, String> {
+    let partial = directory.join(format!("{id}.partial"));
     let mut sink = Sink {
         file: File::create(&partial).map_err(|e| e.to_string())?,
         hash: Sha256::new(),
@@ -94,14 +99,18 @@ pub(super) async fn save<T: StreamingTransport>(
         .map_err(|e| e.to_string())?;
     sink.file.sync_all().map_err(|e| e.to_string())?;
     drop(sink.file);
-    std::fs::rename(partial, path).map_err(|e| e.to_string())?;
+    let format = Format::identify(&sink.header)
+        .map_err(|error| format!("{error}. Kept {} and the camera result", partial.display()))?;
+    let suffix = if format == requested { "" } else { ".fallback" };
+    let name = format!("{id}{suffix}.{}", format.extension());
+    std::fs::rename(partial, directory.join(&name)).map_err(|e| e.to_string())?;
     #[cfg(unix)]
-    if let Some(parent) = path.parent() {
-        File::open(parent)
-            .and_then(|dir| dir.sync_all())
-            .map_err(|e| e.to_string())?;
-    }
-    Ok(Jpeg {
+    File::open(directory)
+        .and_then(|dir| dir.sync_all())
+        .map_err(|e| e.to_string())?;
+    Ok(Image {
+        name,
+        format,
         bytes: sink.written,
         sha256: hex(&sink.hash.finalize()),
         header: sink.header,
