@@ -62,6 +62,14 @@
   margin-top: 28px;
 }
 #camera-table .camera-illustration {
+  cursor: pointer;
+  background: none;
+  padding: 0;
+  border: 0;
+  align-self: start;
+}
+#camera-table .camera-illustration,
+#camera-table .camera-illustration img {
   display: block;
   width: 76px;
   height: auto;

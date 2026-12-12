@@ -1,17 +1,18 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 174 126" width="1044" height="756" role="img" aria-label="Fujifilm XQ2">
 <title>Fujifilm XQ2</title>
 <style>
-svg{stroke-linejoin:round;stroke-linecap:round;fill:#010101;stroke:#c7c7cc;stroke-width:.78}
-.out{stroke:#ddd;stroke-width:.98}
-.mid{stroke:#a7a7ac;stroke-width:.7}
-.shade{stroke:#606065;stroke-width:.63}
-.thin{stroke:#85858a;stroke-width:.44}
-.light{stroke:#e3e3e7;stroke-width:.6}
+svg{stroke-linejoin:round;stroke-linecap:round;fill:#010101;stroke:#c7c7cc;stroke-width:0.78}
+.out{stroke:#ddd;stroke-width:0.98}
+.mid{stroke:#a7a7ac;stroke-width:0.7}
+.shade{stroke:#606065;stroke-width:0.63}
+.thin{stroke:#85858a;stroke-width:0.44}
+.light{stroke:#e3e3e7;stroke-width:0.6}
 .solid{fill:#d1d1d6;stroke:none}
 .dot{fill:#959599;stroke:none}
 .ink{fill:none}
-.fine{stroke:#87878d;stroke-width:.36;fill:none}
-text{font-family:Arial,Helvetica,sans-serif;fill:#eee;stroke:none;font-weight:600;letter-spacing:.14px;text-anchor:middle}
+.fine{stroke:#87878d;stroke-width:0.36;fill:none}
+.halo{display:none}
+text{font-family:Arial, Helvetica, sans-serif;fill:#eee;stroke:none;font-weight:600;letter-spacing:0.14px;text-anchor:middle}
 @media(max-width:255px){
  .micro{display:none}
  .out{stroke-width:1.16}
@@ -60,11 +61,13 @@ text{font-family:Arial,Helvetica,sans-serif;fill:#eee;stroke:none;font-weight:60
 <path class="fine sm" d="M13.85 1.35v2"/>
 <path class="light micro" d="M7.5 .3v1.6"/>
 </g>
+<g data-part="shutter_button">
 <g transform="translate(24 1.5) ">
 <rect class="mid" x="-6" y="2.6" width="13.5" height="2.6" rx="0.7"/>
 <rect class="mid" x="-4.6" y="0.9" width="9.2" height="2.6" rx="0.6"/>
 <rect class="thin sm" x="-2.5" y="0" width="5" height="1.1" rx="0.5"/>
 <path class="thin sm" d="M-4.4 2.1h8.8"/>
+</g>
 </g>
 <path class="out" d="M0 5.75Q0 3.75 2 3.75H38L46 2H97Q100 2 100 4V56.5Q100 58.5 98 58.5H2Q0 58.5 0 56.5Z"/>
 <path class="mid ink" d="M0 10.2H100M0 56.8H100M4 4.25V55.5M96.5 3V55.5"/>
@@ -74,7 +77,9 @@ text{font-family:Arial,Helvetica,sans-serif;fill:#eee;stroke:none;font-weight:60
 <circle class="dot micro" cx="68.600" cy="5.65" r="0.487"/>
 <text class="" x="88.4" y="54.1" font-size="4.4" textLength="9" lengthAdjust="spacingAndGlyphs">XQ2</text>
 <g transform="translate(56.8 31) ">
+<g data-part="control_ring">
 <circle class="mid" cx="0" cy="0" r="26.25"/>
+</g>
 <circle class="thin sm" cx="0" cy="0" r="25.05"/>
 <g transform="translate(0 0) rotate(0)">
 <path class="fine micro" d="M0 -25.92v.63"/>

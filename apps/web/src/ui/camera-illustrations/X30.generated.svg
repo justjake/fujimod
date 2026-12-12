@@ -1,17 +1,18 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 174 126" width="1044" height="756" role="img" aria-label="Fujifilm X30">
 <title>Fujifilm X30</title>
 <style>
-svg{stroke-linejoin:round;stroke-linecap:round;fill:#010101;stroke:#c7c7cc;stroke-width:.78}
-.out{stroke:#ddd;stroke-width:.98}
-.mid{stroke:#a7a7ac;stroke-width:.7}
-.shade{stroke:#606065;stroke-width:.63}
-.thin{stroke:#85858a;stroke-width:.44}
-.light{stroke:#e3e3e7;stroke-width:.6}
+svg{stroke-linejoin:round;stroke-linecap:round;fill:#010101;stroke:#c7c7cc;stroke-width:0.78}
+.out{stroke:#ddd;stroke-width:0.98}
+.mid{stroke:#a7a7ac;stroke-width:0.7}
+.shade{stroke:#606065;stroke-width:0.63}
+.thin{stroke:#85858a;stroke-width:0.44}
+.light{stroke:#e3e3e7;stroke-width:0.6}
 .solid{fill:#d1d1d6;stroke:none}
 .dot{fill:#959599;stroke:none}
 .ink{fill:none}
-.fine{stroke:#87878d;stroke-width:.36;fill:none}
-text{font-family:Arial,Helvetica,sans-serif;fill:#eee;stroke:none;font-weight:600;letter-spacing:.14px;text-anchor:middle}
+.fine{stroke:#87878d;stroke-width:0.36;fill:none}
+.halo{display:none}
+text{font-family:Arial, Helvetica, sans-serif;fill:#eee;stroke:none;font-weight:600;letter-spacing:0.14px;text-anchor:middle}
 @media(max-width:255px){
  .micro{display:none}
  .out{stroke-width:1.16}
@@ -61,11 +62,13 @@ text{font-family:Arial,Helvetica,sans-serif;fill:#eee;stroke:none;font-weight:60
 <path class="fine sm" d="M14.86 1.35v2"/>
 <path class="light micro" d="M8 .3v1.6"/>
 </g>
+<g data-part="shutter_button">
 <g transform="translate(26 1.8) ">
 <rect class="mid" x="-6" y="2.6" width="13.5" height="2.6" rx="0.7"/>
 <rect class="mid" x="-4.6" y="0.9" width="9.2" height="2.6" rx="0.6"/>
 <rect class="thin sm" x="-2.5" y="0" width="5" height="1.1" rx="0.5"/>
 <path class="thin sm" d="M-4.4 2.1h8.8"/>
+</g>
 </g>
 <g transform="translate(31 0.9) ">
 <rect class="need" x="0" y="0" width="17.3" height="6" rx="1"/>
@@ -90,15 +93,18 @@ text{font-family:Arial,Helvetica,sans-serif;fill:#eee;stroke:none;font-weight:60
 <path class="out" d="M0 8Q0 5.5 3 5.5H41Q46 5.5 48 .85H115.7Q118.7 .85 118.7 3V68.6Q118.7 71.6 115.7 71.6H3Q0 71.6 0 68.6Z"/>
 <path class="mid ink" d="M0 16H118.7M0 67.899H118.7M4 6.3V67.899M114.7 2V67.899"/>
 <path class="mid" d="M0 12H13L19 46V59Q19 64 11 64H0ZM13 16L16 45V60"/>
+<g data-part="control_ring_options_button">
 <circle class="mid" cx="35.8" cy="21.5" r="4.4"/>
 <circle class="thin sm" cx="35.8" cy="21.5" r="3.45"/>
 <path class="light micro ink" d="M32.199 21.5a3.600 3.600 0 0 1 3.600 -3.600"/>
+</g>
 <circle class="mid" cx="45.5" cy="9" r="2.25"/>
 <circle class="solid" cx="45.5" cy="9" r="1.349"/>
 <circle class="dot micro" cx="45.9" cy="9.4" r="0.652"/>
 <rect class="thin sm" x="65" y="7" width="1" height="3" rx="0.5"/>
 <rect class="thin sm" x="80" y="7" width="1" height="3" rx="0.5"/>
 <g transform="translate(104.4 55.1) scale(.83)">
+<g data-part="focus_mode_selector">
 <g transform="translate(0 0) ">
 <circle class="mid" cx="0" cy="0" r="6.3"/>
 <circle class="thin sm" cx="0" cy="0" r="4.7"/>
@@ -111,9 +117,12 @@ text{font-family:Arial,Helvetica,sans-serif;fill:#eee;stroke:none;font-weight:60
 <text class="sm" x="1.1" y="-7.15" font-size="2.5" textLength="1.8" lengthAdjust="spacingAndGlyphs">S</text>
 </g>
 </g>
+</g>
 <text class="" x="103.2" y="10.8" font-size="4.7" textLength="14.2" lengthAdjust="spacingAndGlyphs">X30</text>
 <g transform="translate(67.7 43.499) ">
+<g data-part="control_ring">
 <circle class="mid" cx="0" cy="0" r="27.8"/>
+</g>
 <circle class="thin sm" cx="0" cy="0" r="26.6"/>
 <g transform="translate(0 0) rotate(0)">
 <path class="fine micro" d="M0 -27.470v.63"/>

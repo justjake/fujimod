@@ -1,17 +1,18 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 174 126" width="1044" height="756" role="img" aria-label="Fujifilm X-S20">
 <title>Fujifilm X-S20</title>
 <style>
-svg{stroke-linejoin:round;stroke-linecap:round;fill:#010101;stroke:#c7c7cc;stroke-width:.78}
-.out{stroke:#ddd;stroke-width:.98}
-.mid{stroke:#a7a7ac;stroke-width:.7}
-.shade{stroke:#606065;stroke-width:.63}
-.thin{stroke:#85858a;stroke-width:.44}
-.light{stroke:#e3e3e7;stroke-width:.6}
+svg{stroke-linejoin:round;stroke-linecap:round;fill:#010101;stroke:#c7c7cc;stroke-width:0.78}
+.out{stroke:#ddd;stroke-width:0.98}
+.mid{stroke:#a7a7ac;stroke-width:0.7}
+.shade{stroke:#606065;stroke-width:0.63}
+.thin{stroke:#85858a;stroke-width:0.44}
+.light{stroke:#e3e3e7;stroke-width:0.6}
 .solid{fill:#d1d1d6;stroke:none}
 .dot{fill:#959599;stroke:none}
 .ink{fill:none}
-.fine{stroke:#87878d;stroke-width:.36;fill:none}
-text{font-family:Arial,Helvetica,sans-serif;fill:#eee;stroke:none;font-weight:600;letter-spacing:.14px;text-anchor:middle}
+.fine{stroke:#87878d;stroke-width:0.36;fill:none}
+.halo{display:none}
+text{font-family:Arial, Helvetica, sans-serif;fill:#eee;stroke:none;font-weight:600;letter-spacing:0.14px;text-anchor:middle}
 @media(max-width:255px){
  .micro{display:none}
  .out{stroke-width:1.16}
@@ -93,6 +94,7 @@ text{font-family:Arial,Helvetica,sans-serif;fill:#eee;stroke:none;font-weight:60
 <rect class="need" x="12.407" y="1.35" width="11.6" height="4.65" rx="2.3"/>
 <path class="light sm ink" d="M23.207 6l2 2.4h4"/>
 <rect class="shade" x="5.5" y="4" width="4.5" height="2.5" rx="1.2"/>
+<g data-part="front_command_dial.press">
 <g transform="translate(17.493 14) ">
 <rect class="shade" x="-9" y="-1.95" width="18" height="4.1" rx="1"/>
 <rect class="mid sm" x="-8" y="-1.5" width="16" height="3" rx="0.75"/>
@@ -111,6 +113,10 @@ text{font-family:Arial,Helvetica,sans-serif;fill:#eee;stroke:none;font-weight:60
 <path class="fine sm" d="M5.5-.95V1"/>
 <path class="fine sm" d="M6.5-.95V1"/>
 </g>
+<g class="halo">
+<rect class="ink" x="7.293" y="10.45" width="20.4" height="7.1" rx="2"/>
+</g>
+</g>
 </g>
 <path class="mid" d="M0 17H35.7C35.7 25 27.700 27 27.700 43V69.899Q27.700 75.899 22.700 75.899H4Q0 75.899 0 70.899Z"/>
 <path class="thin sm ink" d="M2 19H33.7C32.7 25 25.700 26 25.700 42V68.899M4 20V71.899M2 71.899H26.700"/>
@@ -128,9 +134,11 @@ text{font-family:Arial,Helvetica,sans-serif;fill:#eee;stroke:none;font-weight:60
 <text class="" x="114.7" y="22.1" font-size="4.9" textLength="18.3" lengthAdjust="spacingAndGlyphs">X-S20</text>
 <g transform="translate(80 51.3) ">
 <path class="shade" d="M-26 9l-5.2 9.6a5.7 5.7 0 0 0 7 8.1l10.4-3.5Z"/>
+<g data-part="lens_release_button">
 <circle class="mid" cx="-26.1" cy="21.25" r="4.1"/>
 <circle class="thin sm" cx="-26.1" cy="21.25" r="3.149"/>
 <path class="light micro ink" d="M-29.400 21.25a3.3 3.3 0 0 1 3.3 -3.3"/>
+</g>
 <path class="mid ink" d="M-27.7 19.6l3.2 3.3"/>
 <circle class="out" cx="0" cy="0" r="28.7"/>
 <circle class="thin sm" cx="0" cy="0" r="27.65"/>
