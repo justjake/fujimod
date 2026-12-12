@@ -10,43 +10,24 @@ In this order:
 
 1. The personal note uses the 0.2.0 release date and the generated credits
    data. “Everyone” shows contributors and links to `/credits`.
-2. Three feature reels side by side: shooting tools, image looks and recipes,
-   controls and system. Each is a video above a short description whose
-   feature names link into the manual and show the feature hover card.
+2. One player cycles through three selectable feature reels. The group
+   descriptions link into the manual and show the feature hover cards.
+   The player pauses out of view and starts on a still when the viewer
+   prefers reduced motion. Each group has a direct link (`#reel-shooting`,
+   `#reel-looks`, `#reel-controls`).
 
-   A reel is one continuous recording of a short scripted story on the
-   emulated camera, not a cut of per-feature walkthroughs. It sets a few
-   settings, takes a picture and shows the result; it never steps through a
-   whole option list. As the story moves to a feature, a caption naming it
-   appears over the video. Captions are timed cues recorded by the reel's
-   walkthrough with the video and drawn by the site over it.
+   Each short film pairs an animated illustration with an excerpt from its
+   camera walkthrough. The media manifest's chapter cues locate the excerpts
+   in recordings. Keep cuts inside the relevant chapter and allow time to
+   read the chosen value and see its effect.
 
-   A reel is edited from its recording by what each moment shows:
-
-   - Holds: a state the viewer must read (a picker with the chosen option
-     highlighted, the row showing its new value, the result in live view or
-     playback) stays on screen at least 1.2 s.
-   - Cuts: navigation between features (scrolling menu pages, switching
-     tabs, opening menus to reach a row) is cut out. The video cuts from the
-     last hold to the first frame of the next feature's own screen.
-   - Waits: idle time (live view settling, a menu opening, a page that is not
-     the subject) is trimmed to at most 0.3 s.
-   - Choices in a list scroll at a readable pace, about 0.15 s per row, and
-     hold on the chosen option before it is confirmed.
-   - Dial turns show several detents, about 0.4 s apart, with the value
-     indicator visible.
-
-   A caption appears at the cut into a feature's screen and stays until the
-   next feature's cut. It is a title in the top left of the video, not a
-   subtitle.
-
-   - Shooting tools: ASPECT RATIO to 65:24, PHOTOMETRY to HIGHLIGHT, IMAGE
-     QUALITY to FINE+RAW, zoom in with the digital teleconverter, shoot, and
-     playback shows the zoomed 65:24 picture.
-   - Image looks and recipes: pick a recipe from the recipe library by name,
-     turn on HALATION under FILM EFFECTS, shoot, and playback shows the look.
-   - Controls and system: assign ISO to the EV dial under UNLOCKED CONTROLS,
-     turn the dial in live view to change ISO, then open CHECK FOR UPDATES.
+   - Shooting tools frames a landscape at 65:24, shows the aspect ratio
+     picker and live view, then opens the frame back up.
+   - Image looks and recipes moves along a filmstrip, selects CineStill 800T
+     and HALATION, then wipes between the camera-developed OFF and ULTRA
+     samples when the recording includes them.
+   - Controls and system turns an illustrated EV dial and shows its ISO
+     assignment and the resulting changes in live view.
 
 3. Two columns: the release notes on the left, a small SD card on the right
    with a checkbox per camera, a Recipes checkbox with a recipe list, and the

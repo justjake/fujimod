@@ -27,45 +27,89 @@ footer a {
 
 .home-reels {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 28px;
+  grid-template-columns: minmax(0, 1.65fr) minmax(340px, 1fr);
+  gap: clamp(28px, 5vw, 74px);
+  align-items: center;
   margin-bottom: 112px;
+  --reel-ink: #ffb64c;
+}
+.reel-player {
+  overflow: hidden;
+  border-radius: 14px;
+  background: #101011;
+}
+.reel-player canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  scroll-margin-top: 16px;
+  background: url('/features/playback/img/110.webp') center / cover;
+}
+.reel-transport {
+  display: flex;
+  align-items: center;
+  padding: 0 6px;
+  gap: 8px;
+}
+.home-reels button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: inherit;
+  font: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  min-height: 44px;
+  min-width: 44px;
+  cursor: pointer;
+}
+.home-reels button:focus-visible {
+  outline: 2px solid var(--reel-ink);
+  outline-offset: -2px;
+}
+.reel-transport div {
+  background: #414143;
+  height: 3px;
+  flex: 1;
+}
+.reel-transport span {
+  display: block;
+  background: var(--reel-ink);
+  height: 100%;
+  transform-origin: left;
+  transform: scaleX(0);
 }
 .home-reel {
   margin: 0;
+  padding-block: 16px;
+  scroll-margin-top: 120px;
 }
-.home-reel-video {
-  position: relative;
-}
-.home-reel-caption {
-  position: absolute;
-  top: 10px;
-  left: 10px;
-  max-width: calc(100% - 20px);
-  padding: 5px 9px;
-  border-radius: 3px;
-  background: rgb(0 0 0 / 88%);
-  color: white;
-  font-size: clamp(0.85rem, 1.4vw, 1rem);
-  font-weight: 750;
-  letter-spacing: 0.07em;
-  line-height: 1.2;
-  pointer-events: none;
-}
-.home-reel video {
-  display: block;
-  width: 100%;
-  aspect-ratio: 3 / 2;
-  object-fit: contain;
-  border-radius: 14px;
-  background: var(--key);
+.home-reel + .home-reel {
+  border-top: 1px solid var(--line);
 }
 .home-reel h2 {
-  margin: 18px 0 6px;
-  font-size: 17px;
+  font-size: clamp(18px, 1.75vw, 23px);
+  letter-spacing: -0.025em;
+  margin: 0 0 3px;
+}
+.home-reel button {
+  gap: 12px;
+  text-align: left;
+  letter-spacing: inherit;
+  width: 100%;
+  justify-content: start;
+}
+.home-reel svg {
+  color: #888;
+}
+.home-reel button[aria-pressed='true'] svg,
+.home-reels button:hover svg {
+  color: var(--reel-ink);
 }
 .home-reel p {
-  margin: 0;
+  margin: 0 0 4px 34px;
+  text-wrap: pretty;
   color: #c7c7cc;
   font-size: 14px;
   line-height: 1.6;
@@ -146,7 +190,11 @@ footer a {
     margin-bottom: 72px;
   }
   .home-reels {
-    gap: 40px;
+    gap: 6px;
+  }
+  .home-reel {
+    padding-block: 10px;
+    scroll-margin-top: min(68vw, 460px);
   }
 }
 

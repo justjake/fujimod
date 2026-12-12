@@ -114,65 +114,33 @@ for (const engine of [chromium, webkit]) {
           href,
         );
       }
-      const reelVideos = page.locator('.home-reel video');
+      const player = page.locator('.reel-player');
+      const video = player.locator('video');
+      assert.equal(await video.count(), 1);
       assert.ok(
-        await reelVideos.evaluateAll((videos: HTMLVideoElement[]) =>
-          videos.every(
-            (video) =>
-              !video.controls &&
-              video.autoplay &&
-              video.playsInline &&
-              (video.muted || video.defaultMuted),
-          ),
-        ),
+        await video.evaluate((v: HTMLVideoElement) => v.playsInline && (v.muted || v.defaultMuted)),
       );
-      assert.equal(await reelVideos.count(), reels.length);
       if (process.env.FUJIMOD_EXPECT_REELS)
         assert.equal(reels.length, Number(process.env.FUJIMOD_EXPECT_REELS));
-      assert.equal(new Set(reels.map(([, reel]) => reel.still)).size, reels.length);
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await player.getByRole('button', { name: 'Play reel', exact: true }).waitFor();
       for (const [id, reel] of reels) {
-        const figure = page.locator(`#reel-${id}.home-reel`);
-        const video = figure.locator('video');
+        const button = page.locator(`#reel-${id} button`);
+        await button.click();
+        await page.locator(`#reel-${id} [aria-pressed="true"]`).waitFor();
         assert.equal(await video.getAttribute('src'), '/artifacts/docs/' + reel.video);
-        assert.equal(await video.getAttribute('poster'), '/artifacts/docs/' + reel.still);
-        assert.ok(
-          (await page.request.get(new URL('/artifacts/docs/' + reel.still, base).href)).ok(),
-        );
-        assert.ok(await video.evaluate((element: HTMLVideoElement) => element.loop));
-        await video.evaluate(async (element: HTMLVideoElement) => {
-          if (element.readyState < HTMLMediaElement.HAVE_METADATA)
-            await new Promise<void>((resolve) =>
-              element.addEventListener('loadedmetadata', () => resolve(), { once: true }),
-            );
-          element.pause();
+        await page.waitForFunction(() => {
+          const v = document.querySelector<HTMLVideoElement>('.reel-player video');
+          return v && v.readyState >= 2 && !v.paused && v.playbackRate < 1;
         });
-        const seek = (time: number) =>
-          video.evaluate(async (element: HTMLVideoElement, seconds) => {
-            if (element.currentTime === seconds) return;
-            const sought = new Promise<void>((resolve) =>
-              element.addEventListener('seeked', () => resolve(), { once: true }),
-            );
-            element.currentTime = seconds;
-            await sought;
-          }, time);
-        for (const cue of reel.cues) {
-          await seek((cue.start + cue.end) / 2);
-          const caption = figure.locator('.home-reel-caption');
-          await caption.waitFor();
-          assert.equal(await caption.innerText(), cue.text);
-        }
-        if (engine === chromium && !mobile) {
-          const cue = reel.cues.at(-1)!;
-          await seek(Math.max(cue.start, cue.end - 1.2));
-          await figure
-            .locator('.home-reel-video')
-            .screenshot({ path: resolve(output, `${id}@2x.png`) });
-        }
-        if (reel.cues[0].start > 0) {
-          await seek(0);
-          await figure.locator('.home-reel-caption').waitFor({ state: 'detached' });
-        }
+        await player.getByRole('button', { name: 'Pause reel' }).click();
+        assert.ok(await video.evaluate((v: HTMLVideoElement) => v.paused));
+        if (engine === chromium && !mobile)
+          await player.screenshot({ path: resolve(output, `${id}@2x.png`) });
+        await player.getByRole('button', { name: 'Replay reel' }).click();
+        await player.getByRole('button', { name: 'Pause reel' }).click();
       }
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 
       const camera = page.locator('.sd-camera input');
