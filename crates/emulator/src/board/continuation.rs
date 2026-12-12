@@ -259,11 +259,22 @@ impl Board {
         }
         Ok(())
     }
-    pub fn continuation_begin(
-        &mut self,
-        stores: Vec<(u64, u64)>,
-        devices: BTreeSet<usize>,
-        maps: Vec<MemoryMap>,
+    /// Whether every core can stop after a store to a watched physical range.
+    /// A host that only needs the latest value can sample between runs otherwise.
+    pub fn supports_store_continuations(&self) -> bool {
+        self.cpus.iter().all(|cpu| {
+            let features = cpu.features();
+            features.instruction_progress
+                && features.tighten_instruction_limit
+                && features.completed_store_hooks
+        })
+    }
+
+    /// Check a host observation without installing hooks or copying watched bytes.
+    pub fn validate_continuation(
+        &self,
+        stores: &[(u64, u64)],
+        devices: &BTreeSet<usize>,
     ) -> Result<(), String> {
         if self.continuation.as_ref().is_some_and(|watch| watch.active) {
             return Err("A continuation watch is already active".into());
@@ -276,13 +287,7 @@ impl Board {
         {
             return Err("Invalid continuation watches".into());
         }
-        if self.cpus.iter().any(|cpu| {
-            !cpu.features().instruction_progress || !cpu.features().tighten_instruction_limit
-        }) {
-            return Err("Continuation watches require exact instruction limits".into());
-        }
-        let stores = union(stores);
-        for &(lo, hi) in &stores {
+        for &(lo, hi) in stores {
             let mut cursor = lo;
             while cursor < hi {
                 let (base, backing) = self
@@ -296,6 +301,22 @@ impl Board {
                 cursor = hi.min(*base + backing.len() as u64);
             }
         }
+        Ok(())
+    }
+
+    pub fn continuation_begin(
+        &mut self,
+        stores: Vec<(u64, u64)>,
+        devices: BTreeSet<usize>,
+        maps: Vec<MemoryMap>,
+    ) -> Result<(), String> {
+        self.validate_continuation(&stores, &devices)?;
+        if self.cpus.iter().any(|cpu| {
+            !cpu.features().instruction_progress || !cpu.features().tighten_instruction_limit
+        }) {
+            return Err("Continuation watches require exact instruction limits".into());
+        }
+        let stores = union(stores);
         let stops = self.state.borrow().continuation.clone();
         let values = stores
             .iter()
