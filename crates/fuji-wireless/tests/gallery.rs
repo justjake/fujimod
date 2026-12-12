@@ -457,7 +457,7 @@ fn remote_shooting_focus_movie_and_preview() {
         assert_eq!(last_preview(&mut s).await.unwrap(), jpeg());
         let recording = start_movie(&mut s).await.unwrap();
         stop_movie(&mut s, &recording).await.unwrap();
-        stop(&mut s, view).await.unwrap();
+        stop(&mut s, &view).await.unwrap();
         s.into_inner().done()
     })
 }

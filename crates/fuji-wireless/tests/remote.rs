@@ -120,7 +120,7 @@ fn start_stop_uses_original_open_capture_transaction() {
         );
         let capture = start(&mut s, Profile::LegacyRemote).await.unwrap();
         assert_eq!(capture.transaction(), 38);
-        stop(&mut s, capture).await.unwrap();
+        stop(&mut s, &capture).await.unwrap();
         let script = s.into_inner();
         let codes: Vec<u16> = script.commands.iter().map(|c| c.0).collect();
         assert_eq!(
