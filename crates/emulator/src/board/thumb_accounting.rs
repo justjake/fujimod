@@ -64,23 +64,8 @@ impl Window {
         }
     }
 
-    /// Arm the given proven pages without touching the grant. Called when a
-    /// slice starts, so the first block that leaves its own page still passes
-    /// the guard instead of calling the host for a page the shadow has
-    /// already proven.
-    pub fn seed_pages(&mut self, pages: &[u64]) {
-        let Some(mut recovery) = self.recovery else {
-            return;
-        };
-        let record = unsafe { recovery.as_mut() };
-        for &page_address in pages {
-            let page = page_address >> 10;
-            if page < 1024 {
-                record.thumb_page_bitmap[(page >> 6) as usize] |= 1u64 << (page & 63);
-            }
-        }
-    }
-
+    /// Entering a block proves its code and establishes the store watch.
+    /// Remember just this 1 KiB page until the next slice or code flush.
     #[inline]
     pub fn arm(&mut self, pc: u64, remaining: u64) {
         if let Some(mut recovery) = self.recovery {
