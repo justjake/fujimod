@@ -77,6 +77,22 @@ test('direction groups become one D-pad, centered on press or MENU/OK', () => {
   expect(x70[0]!.face).toEqual(['MENU', 'OK']);
 });
 
+test('X-T3 assigns MENU/OK to the selector once, even when the focus stick comes first', () => {
+  const ids = ['focus_stick', 'selector'].flatMap((pad) =>
+    ['up', 'down', 'left', 'right'].map((direction) => pad + '.' + direction),
+  );
+  ids.push('menu_ok_button');
+  for (const order of [ids, [...ids].reverse()]) {
+    const inputs = order.map((id) => ({ id, label: id, kind: 'button', supported: true }));
+    const panel = defaultLayout(inputs, physical('xt3'));
+    const pads = nodes(panel.layout).filter((node) => node.kind === 'dpad');
+    expect(pads).toHaveLength(2);
+    const centers = pads.filter((pad) => pad.bindings?.center);
+    expect(centers.map((pad) => pad.bindings?.down)).toEqual(['selector.down']);
+    expect(boundIds(panel.layout).sort()).toEqual([...ids].sort());
+  }
+});
+
 test('step groups distinguish rockers from command dials', () => {
   const x70 = nodes(defaultLayout(bodies['x70-110']!, physical('x70')).layout).find(
     (n) => n.kind === 'rocker',
