@@ -9,12 +9,15 @@
 //! Model: the transmitter drains at once (FR: transmit FIFO empty, never busy)
 //! and each byte written to DR raises the transmit interrupt (RIS bit 5) until
 //! ICR clears it. Transmitted bytes are kept (bounded) for inspection. The
-//! receiver stays empty when no peer is attached. An optional virtual RL78
+//! receiver stays empty when no peer is attached. An opt-in Bluetooth HCI
+//! controller or virtual RL78
 //! peer supplies ordered response bytes, a FIFO-threshold receive interrupt,
 //! and a virtual immediate receive timeout for a nonempty partial FIFO. Its
 //! outbound bytes are buffered without baud timing. MIS = RIS & IMSC drives
 //! the optional level interrupt line.
 use fujimod_emulator_devices::{Cx, Device};
+use fujimod_emulator_parts_io::bluetooth::Controller as Bluetooth;
+pub use fujimod_emulator_parts_io::bluetooth::{Advertisement, Central, Config as BluetoothConfig};
 pub use fujimod_emulator_parts_io::rl78_programmer::Config as Rl78Config;
 use fujimod_emulator_parts_io::rl78_programmer::MAX_RESPONSE_BYTES;
 use fujimod_emulator_parts_io::rl78_programmer::Peer as Rl78;
@@ -98,6 +101,8 @@ struct State {
     rx: VecDeque<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     rl78: Option<Rl78>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    bluetooth: Option<Bluetooth>,
 }
 
 impl Default for State {
@@ -117,6 +122,7 @@ impl Default for State {
             sent_count: 0,
             rx: VecDeque::new(),
             rl78: None,
+            bluetooth: None,
         }
     }
 }
@@ -150,6 +156,40 @@ impl Pl011 {
             ..Default::default()
         };
         Ok(Self { base, irq, state })
+    }
+    /// Attach an explicitly configured Bluetooth HCI peer instead of RL78.
+    pub fn with_bluetooth(
+        base: u64,
+        irq: Option<u32>,
+        config: BluetoothConfig,
+    ) -> Result<Self, String> {
+        let mut port = Self::new(base, irq)?;
+        port.state.bluetooth = Some(Bluetooth::new(config)?);
+        Ok(port)
+    }
+    pub fn bluetooth_advertisement(&self) -> Option<Advertisement> {
+        self.state.bluetooth.as_ref()?.advertisement()
+    }
+    /// Commit the peer transition and UART response together, including IRQ state.
+    pub fn bluetooth_input(&mut self, cx: &mut Cx<'_>, input: Central) -> Result<(), String> {
+        let mut next = self
+            .state
+            .bluetooth
+            .as_ref()
+            .ok_or("PL011 has no Bluetooth peer")?
+            .clone();
+        let response = next.central(input)?;
+        if response.len() > RX_CAPACITY - self.state.rx.len() {
+            return Err("PL011 Bluetooth receive queue overflow".into());
+        }
+        self.state.bluetooth = Some(next);
+        self.state.rx.extend(response);
+        self.update_rx();
+        self.update(cx);
+        Ok(())
+    }
+    pub fn take_bluetooth_acl(&mut self) -> Option<Vec<u8>> {
+        self.state.bluetooth.as_mut()?.take_acl()
     }
     pub fn base(&self) -> u64 {
         self.base
@@ -208,7 +248,11 @@ impl Pl011 {
             || state.ris & !(TX_INTERRUPT | RX_INTERRUPT | RX_TIMEOUT_INTERRUPT) != 0
             || state.rx.len() > RX_CAPACITY
             || state.ris & (RX_INTERRUPT | RX_TIMEOUT_INTERRUPT) != Self::rx_bits(state)
-            || !state.rx.is_empty() && state.rl78.is_none()
+            || !state.rx.is_empty() && state.rl78.is_none() && state.bluetooth.is_none()
+            || state.rl78.is_some() && state.bluetooth.is_some()
+            || state.bluetooth.as_ref().is_some_and(|peer| !peer.valid())
+            || state.bluetooth.as_ref().map(Bluetooth::config)
+                != self.state.bluetooth.as_ref().map(Bluetooth::config)
             || state.rl78.as_ref().is_some_and(|peer| !peer.valid())
             || state.rl78.as_ref().map(Rl78::config) != self.state.rl78.as_ref().map(Rl78::config)
             || state.dmacr > 7
@@ -270,7 +314,17 @@ impl Device for Pl011 {
                 // Near capacity, stage the peer transition so an overflow is
                 // refused without consuming the byte or losing its response.
                 // The queue models virtual backpressure, not UART wire timing.
-                let response = if let Some(peer) = &mut s.rl78 {
+                let response = if let Some(peer) = &mut s.bluetooth {
+                    let mut next = peer.clone();
+                    let Ok(response) = next.receive(value as u8) else {
+                        return cx.unmodeled();
+                    };
+                    if response.len() > RX_CAPACITY - s.rx.len() {
+                        return cx.unmodeled();
+                    }
+                    *peer = next;
+                    response
+                } else if let Some(peer) = &mut s.rl78 {
                     if s.rx.len() == RX_CAPACITY {
                         return cx.unmodeled();
                     }
@@ -321,7 +375,7 @@ impl Device for Pl011 {
             "ilpr": s.ilpr, "ibrd": s.ibrd, "fbrd": s.fbrd,
             "lcr_h": s.lcr_h, "cr": s.cr, "ifls": s.ifls,
             "imsc": s.imsc, "ris": s.ris, "dmacr": s.dmacr,
-            "sent": s.sent, "sent_count": s.sent_count,
+            "sent": if s.bluetooth.is_some() { &[][..] } else { s.sent.as_slice() }, "sent_count": s.sent_count,
         });
         if !s.rx.is_empty() {
             result["rx"] = serde_json::json!({"bytes": s.rx.len()});
@@ -329,10 +383,16 @@ impl Device for Pl011 {
         if let Some(peer) = &s.rl78 {
             result["rl78"] = peer.diagnostic_state();
         }
+        if let Some(peer) = &s.bluetooth {
+            result["bluetooth"] = peer.diagnostic_state();
+        }
         result
     }
     fn restore(&mut self, value: &Value) -> Result<(), String> {
-        if value.get("rl78").is_some() || value.get("rx").is_some() {
+        if value.get("rl78").is_some()
+            || value.get("bluetooth").is_some()
+            || value.get("rx").is_some()
+        {
             return Err("PL011 binary buffers require a typed checkpoint".into());
         }
         let state: State = serde_json::from_value(value.clone()).map_err(|e| e.to_string())?;
@@ -666,5 +726,119 @@ mod tests {
         let mut value = u.save();
         value["extra"] = 1.into();
         assert!(other.restore(&value).is_err());
+    }
+}
+
+#[cfg(test)]
+mod bluetooth_tests {
+    use super::*;
+    use fujimod_emulator_devices::test_host::recording::RecordingHost;
+    const BASE: u64 = 0xff921000;
+    const IRQ: u32 = 297;
+    fn config() -> BluetoothConfig {
+        BluetoothConfig {
+            address: [1, 2, 3, 4, 5, 6],
+        }
+    }
+    fn port() -> Pl011 {
+        Pl011::with_bluetooth(BASE, Some(IRQ), config()).unwrap()
+    }
+    fn write(port: &mut Pl011, host: &mut RecordingHost, offset: u64, value: u64) {
+        let mut cx = Cx::new(host, 0, 0, 0);
+        port.write(
+            &mut cx,
+            BASE + offset,
+            1 + u8::from(offset != DR) * 3,
+            value,
+        );
+        assert!(!cx.is_unmodeled());
+    }
+    fn byte(port: &mut Pl011, host: &mut RecordingHost) -> u8 {
+        let mut cx = Cx::new(host, 0, 0, 0);
+        port.read(&mut cx, BASE, 1) as u8
+    }
+    #[test]
+    fn reset_response_irq_and_mid_frame_checkpoint() {
+        let mut port = port();
+        let mut host = RecordingHost::default();
+        write(
+            &mut port,
+            &mut host,
+            IMSC,
+            u64::from(RX_INTERRUPT | RX_TIMEOUT_INTERRUPT),
+        );
+        for b in [1, 3] {
+            write(&mut port, &mut host, DR, b);
+        }
+        assert!(port.state.rx.is_empty());
+        let checkpoint = port.checkpoint().unwrap();
+        let mut restored = self::port();
+        restored.restore_checkpoint(&checkpoint).unwrap();
+        for b in [0x0c, 0] {
+            write(&mut restored, &mut host, DR, b);
+        }
+        assert_eq!(host.irqs.last(), Some(&(IRQ, true)));
+        let response: Vec<_> = (0..7).map(|_| byte(&mut restored, &mut host)).collect();
+        assert_eq!(response, [4, 0x0e, 4, 1, 3, 0x0c, 0]);
+        assert_eq!(host.irqs.last(), Some(&(IRQ, false)));
+        assert!(restored.bluetooth_advertisement().is_none());
+        assert!(restored.take_bluetooth_acl().is_none());
+        let diagnostic = restored.save();
+        assert_eq!(diagnostic["sent"], serde_json::json!([]));
+        assert!(self::port().restore(&diagnostic).is_err());
+    }
+    #[test]
+    fn restores_refuse_different_config_and_peer_kind() {
+        let checkpoint = port().checkpoint().unwrap();
+        let mut absent = Pl011::new(BASE, Some(IRQ)).unwrap();
+        assert!(absent.restore_checkpoint(&checkpoint).is_err());
+        let mut other = Pl011::with_bluetooth(
+            BASE,
+            Some(IRQ),
+            BluetoothConfig {
+                address: [6, 5, 4, 3, 2, 1],
+            },
+        )
+        .unwrap();
+        assert!(other.restore_checkpoint(&checkpoint).is_err());
+        let mut rl78 = Pl011::with_rl78(
+            BASE,
+            Some(IRQ),
+            Some(Rl78Config {
+                flash_bytes: 48 * 1024,
+            }),
+        )
+        .unwrap();
+        assert!(rl78.restore_checkpoint(&checkpoint).is_err());
+        let reverse = rl78.checkpoint().unwrap();
+        assert!(port().restore_checkpoint(&reverse).is_err());
+    }
+    #[test]
+    fn unsupported_input_and_response_overflow_leave_state_unchanged() {
+        let mut port = port();
+        let mut host = RecordingHost::default();
+        let previous = port.state.clone();
+        let mut cx = Cx::new(&mut host, 0, 0, 0);
+        port.write(&mut cx, BASE, 1, 0xff);
+        assert!(cx.is_unmodeled());
+        assert_eq!(port.state, previous);
+        for b in [1, 3, 0x0c] {
+            write(&mut port, &mut host, DR, b);
+        }
+        port.state.rx.resize(RX_CAPACITY - 6, 0);
+        port.update_rx();
+        let previous = port.state.clone();
+        let mut cx = Cx::new(&mut host, 0, 0, 0);
+        port.write(&mut cx, BASE, 1, 0);
+        assert!(cx.is_unmodeled());
+        assert_eq!(port.state, previous);
+        // The rejected byte is retryable once the caller drains the UART queue.
+        port.state.rx.clear();
+        port.update_rx();
+        write(&mut port, &mut host, DR, 0);
+        assert_eq!(
+            port.state.rx.iter().copied().collect::<Vec<_>>(),
+            [4, 0x0e, 4, 1, 3, 0x0c, 0]
+        );
     }
 }

@@ -1,0 +1,325 @@
+//! A single-link virtual LE controller on an H4 UART. The external central
+//! exchanges L2CAP frames. ATT and GATT belong to the two hosts.
+//! See BLUETOOTH.md for the supported HCI commands and limits.
+use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
+
+const ACL_BYTES: usize = 251;
+const MAX_FRAME: usize = 521; // L2CAP header and a maximum-size ATT PDU
+const QUEUE: usize = 16;
+const HANDLE: u16 = 1;
+const LE_META: u64 = 1 << 61;
+const DISCONNECTION_COMPLETE: u64 = 1 << 4;
+
+/// An explicitly assigned public device address in HCI byte order.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
+    pub address: [u8; 6],
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Advertisement {
+    pub address: [u8; 6],
+    pub data: Vec<u8>,
+    pub scan_response: Vec<u8>,
+}
+
+/// The external central supplies complete basic-mode L2CAP frames, including
+/// the little-endian length and channel ID. The controller owns ACL framing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Central {
+    Connect { address: [u8; 6] },
+    Acl(Vec<u8>),
+    Disconnect,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct Frame(#[serde(with = "fujimod_emulator_devices::checkpoint::bytes")] Vec<u8>);
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Controller {
+    config: Config,
+    #[serde(with = "fujimod_emulator_devices::checkpoint::bytes")]
+    packet: Vec<u8>,
+    event_mask: u64,
+    le_mask: u64,
+    intervals: [u16; 2],
+    channels: u8,
+    advertising: bool,
+    data: Vec<u8>,
+    scan_response: Vec<u8>,
+    connected: Option<[u8; 6]>,
+    fragment: Frame,
+    outgoing: VecDeque<Frame>,
+}
+
+fn address_valid(address: [u8; 6]) -> bool {
+    address != [0; 6] && address != [0xff; 6]
+}
+
+fn word(bytes: &[u8]) -> u16 {
+    u16::from_le_bytes([bytes[0], bytes[1]])
+}
+
+fn frame_size(bytes: &[u8]) -> Option<usize> {
+    if bytes.len() < 4 || word(&bytes[2..]) == 0 {
+        return None;
+    }
+    let size = 4 + usize::from(word(bytes));
+    (size <= MAX_FRAME).then_some(size)
+}
+
+fn packet_size(bytes: &[u8]) -> Result<Option<usize>, String> {
+    match bytes.first() {
+        None => Ok(None),
+        Some(1) if bytes.len() >= 4 => Ok(Some(4 + usize::from(bytes[3]))),
+        Some(2) if bytes.len() >= 5 => {
+            let len = usize::from(word(&bytes[3..]));
+            if !(1..=ACL_BYTES).contains(&len) {
+                return Err("unsupported HCI ACL length".into());
+            }
+            Ok(Some(5 + len))
+        }
+        Some(1 | 2) => Ok(None),
+        _ => Err("unsupported H4 packet type".into()),
+    }
+}
+
+fn valid_parameters([low, high]: [u16; 2], channels: u8) -> bool {
+    low >= 0x20 && low <= high && high <= 0x4000 && (1..=7).contains(&channels)
+}
+
+impl Controller {
+    pub fn new(config: Config) -> Result<Self, String> {
+        if !address_valid(config.address) {
+            return Err("invalid virtual Bluetooth address".into());
+        }
+        Ok(Self {
+            config,
+            packet: Vec::new(),
+            event_mask: 0x0000_1fff_ffff_ffff,
+            le_mask: 0x1f,
+            intervals: [0x0800; 2],
+            channels: 7,
+            advertising: false,
+            data: Vec::new(),
+            scan_response: Vec::new(),
+            connected: None,
+            fragment: Frame(Vec::new()),
+            outgoing: VecDeque::new(),
+        })
+    }
+    pub fn config(&self) -> &Config {
+        &self.config
+    }
+    pub fn valid(&self) -> bool {
+        let fragment = &self.fragment.0;
+        address_valid(self.config.address)
+            && valid_parameters(self.intervals, self.channels)
+            && self.data.len() <= 31
+            && self.scan_response.len() <= 31
+            && packet_size(&self.packet)
+                .is_ok_and(|len| len.is_none_or(|len| self.packet.len() < len))
+            && self
+                .connected
+                .is_none_or(|a| address_valid(a) && a != self.config.address && !self.advertising)
+            && (self.connected.is_some() || (fragment.is_empty() && self.outgoing.is_empty()))
+            && (fragment.is_empty() || frame_size(fragment).is_some_and(|len| fragment.len() < len))
+            && self.outgoing.len() <= QUEUE
+            && self
+                .outgoing
+                .iter()
+                .all(|f| frame_size(&f.0) == Some(f.0.len()))
+    }
+    pub fn diagnostic_state(&self) -> serde_json::Value {
+        serde_json::json!({
+            "advertising":self.advertising, "connected":self.connected.is_some(),
+            "h4_bytes":self.packet.len(), "fragment_bytes":self.fragment.0.len(),
+            "outgoing":self.outgoing.len(),
+        })
+    }
+    pub fn advertisement(&self) -> Option<Advertisement> {
+        self.advertising.then(|| Advertisement {
+            address: self.config.address,
+            data: self.data.clone(),
+            scan_response: self.scan_response.clone(),
+        })
+    }
+    pub fn take_acl(&mut self) -> Option<Vec<u8>> {
+        self.outgoing.pop_front().map(|f| f.0)
+    }
+
+    /// Consume a UART byte. Unsupported commands leave the final byte
+    /// unconsumed so the bus can report the unsupported transfer precisely.
+    pub fn receive(&mut self, byte: u8) -> Result<Vec<u8>, String> {
+        self.packet.push(byte);
+        let len = match packet_size(&self.packet) {
+            Ok(Some(len)) => len,
+            Ok(None) => return Ok(Vec::new()),
+            Err(e) => {
+                self.packet.pop();
+                return Err(e);
+            }
+        };
+        if self.packet.len() < len {
+            return Ok(Vec::new());
+        }
+        let mut packet = std::mem::take(&mut self.packet);
+        let header = word(&packet[1..]);
+        let result = match packet[0] {
+            1 => self.command(header, &packet[4..]),
+            _ => self.host_acl(header, &packet[5..]),
+        };
+        if result.is_err() {
+            packet.pop();
+            self.packet = packet;
+        }
+        result
+    }
+
+    fn command(&mut self, opcode: u16, args: &[u8]) -> Result<Vec<u8>, String> {
+        let [lo, hi] = opcode.to_le_bytes();
+        let mut response = vec![4, 0x0e, 4, 1, lo, hi, 0];
+        match opcode {
+            0x0c03 if args.is_empty() => *self = Self::new(self.config.clone())?,
+            0x0c01 | 0x2001 if args.len() == 8 => {
+                let mask = u64::from_le_bytes(args.try_into().expect("eight bytes"));
+                if opcode == 0x0c01 {
+                    self.event_mask = mask;
+                } else {
+                    self.le_mask = mask;
+                }
+            }
+            0x1009 if args.is_empty() => response.extend(self.config.address),
+            0x2002 if args.is_empty() => {
+                response.extend((ACL_BYTES as u16).to_le_bytes());
+                response.push(1);
+            }
+            0x2006 if args.len() == 15 => {
+                let intervals = [word(args), word(&args[2..])];
+                if self.advertising {
+                    response[6] = 0x0c;
+                } else if !valid_parameters(intervals, args[13]) {
+                    response[6] = 0x12;
+                } else if args[4] != 0 || args[5] != 0 || args[14] != 0 {
+                    return Err("only undirected public connectable advertising without filtering is modeled".into());
+                } else {
+                    self.intervals = intervals;
+                    self.channels = args[13];
+                }
+            }
+            0x2008 | 0x2009 if args.len() == 32 => {
+                let len = usize::from(args[0]);
+                if len > 31 {
+                    response[6] = 0x12;
+                } else {
+                    let field = if opcode == 0x2008 {
+                        &mut self.data
+                    } else {
+                        &mut self.scan_response
+                    };
+                    *field = args[1..1 + len].to_vec();
+                }
+            }
+            0x200a if args.len() == 1 => match args[0] {
+                0 => self.advertising = false,
+                1 if self.connected.is_none() => self.advertising = true,
+                1 => response[6] = 0x0c,
+                _ => response[6] = 0x12,
+            },
+            0x0406 if args.len() == 3 => {
+                let status = if self.connected.is_none() || word(args) != HANDLE {
+                    2
+                } else if !matches!(args[2], 0x05 | 0x13..=0x15 | 0x1a | 0x29 | 0x3b) {
+                    0x12
+                } else {
+                    0
+                };
+                let mut result = vec![4, 0x0f, 4, status, 1, lo, hi];
+                if status == 0 {
+                    result.extend(self.disconnect(0x16));
+                }
+                return Ok(result);
+            }
+            0x0c03 | 0x0c01 | 0x2001 | 0x1009 | 0x2002 | 0x2006 | 0x2008 | 0x2009 | 0x200a
+            | 0x0406 => response[6] = 0x12,
+            _ => return Err(format!("unsupported Bluetooth HCI command {opcode:#06x}")),
+        }
+        response[2] = (response.len() - 3) as u8;
+        Ok(response)
+    }
+
+    fn disconnect(&mut self, reason: u8) -> Vec<u8> {
+        self.connected = None;
+        self.fragment.0.clear();
+        self.outgoing.clear();
+        if self.event_mask & DISCONNECTION_COMPLETE == 0 {
+            Vec::new()
+        } else {
+            vec![4, 5, 4, 0, 1, 0, reason]
+        }
+    }
+
+    fn host_acl(&mut self, header: u16, data: &[u8]) -> Result<Vec<u8>, String> {
+        if self.connected.is_none() || (header & 0xcfff) != HANDLE {
+            return Err("unknown Bluetooth ACL link".into());
+        }
+        let mut frame = match header >> 12 {
+            0 if self.fragment.0.is_empty() => Vec::new(),
+            1 if !self.fragment.0.is_empty() => self.fragment.0.clone(),
+            _ => return Err("invalid LE packet boundary".into()),
+        };
+        frame.extend(data);
+        let total = frame_size(&frame).ok_or("invalid L2CAP header")?;
+        if frame.len() > total {
+            return Err("L2CAP length exceeded".into());
+        }
+        if frame.len() == total {
+            if self.outgoing.len() == QUEUE {
+                return Err("Bluetooth central queue full".into());
+            }
+            self.outgoing.push_back(Frame(frame));
+            self.fragment.0.clear();
+        } else {
+            self.fragment = Frame(frame);
+        }
+        Ok(vec![4, 0x13, 5, 1, 1, 0, 1, 0])
+    }
+
+    /// Return the H4 bytes sent to the UART for this external input.
+    pub fn central(&mut self, input: Central) -> Result<Vec<u8>, String> {
+        match input {
+            Central::Connect { address } => {
+                if !self.advertising || !address_valid(address) || address == self.config.address {
+                    return Err("invalid Bluetooth connection attempt".into());
+                }
+                self.advertising = false;
+                self.connected = Some(address);
+                if self.event_mask & LE_META == 0 || self.le_mask & 1 == 0 {
+                    return Ok(Vec::new());
+                }
+                let mut event = vec![4, 0x3e, 19, 1, 0, 1, 0, 1, 0];
+                event.extend(address);
+                event.extend([24, 0, 0, 0, 200, 0, 0]);
+                Ok(event)
+            }
+            Central::Disconnect if self.connected.is_some() => Ok(self.disconnect(0x13)),
+            Central::Acl(frame) if self.connected.is_some() => {
+                if frame_size(&frame) != Some(frame.len()) {
+                    return Err("invalid L2CAP frame".into());
+                }
+                let mut result = Vec::new();
+                for (index, chunk) in frame.chunks(ACL_BYTES).enumerate() {
+                    let boundary = if index == 0 { 0x20 } else { 0x10 };
+                    result.extend([2, 1, boundary]);
+                    result.extend((chunk.len() as u16).to_le_bytes());
+                    result.extend(chunk);
+                }
+                Ok(result)
+            }
+            _ => Err("Bluetooth central is disconnected".into()),
+        }
+    }
+}
