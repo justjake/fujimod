@@ -429,6 +429,7 @@ impl Model {
                 self.suspends = suspends;
                 self.live = profile.is_some();
                 self.imported = self.live;
+                let camera = camera.filter(|name| !name.trim().is_empty());
                 self.stock_camera = camera.clone();
                 self.camera = profile.map(|id| format!("pair/{id}")).or(camera);
                 ops.push(Operation::LoadHistory {});
@@ -1107,6 +1108,33 @@ mod tests {
         let stopped = view(frame);
         assert_eq!(stopped["status"], "Start receiving");
         assert_eq!(stopped["primaryRow"], true);
+    }
+
+    #[test]
+    fn offline_recipes_require_no_camera_and_retain_a_draft_across_tabs() {
+        let app = Application::default();
+        send(
+            &app,
+            json!({"launch":{"name":"PHONE","hotspot":true,"camera":" ","resume":false}}),
+        );
+        let first = send(&app, json!({"navigate":{"tab":"recipes"}}));
+        assert!(matches!(first.effects[..], [Operation::LoadRecipes {}]));
+        let initial = view(first);
+        assert_eq!(initial["slots"], json!([]));
+        assert!(initial["camera"].is_null());
+        send(&app, json!({"recipes":{"event":{"loaded":{}}}}));
+        send(&app, json!({"recipes":{"event":{"new":{}}}}));
+        send(
+            &app,
+            json!({"recipes":{"event":{"change":{"key":"name","value":"Night"}}}}),
+        );
+        send(&app, json!({"navigate":{"tab":"photos"}}));
+        let returned = send(&app, json!({"navigate":{"tab":"recipes"}}));
+        assert!(returned.effects.is_empty());
+        assert_eq!(
+            view(returned)["recipes"]["detail"]["fields"][0]["value"],
+            "Night"
+        );
     }
 
     #[test]
