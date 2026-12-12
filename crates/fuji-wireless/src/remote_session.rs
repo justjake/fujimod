@@ -76,6 +76,15 @@ impl<S: AsyncRead + Unpin> Streams<S> {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Still {
+    Idle,
+    AwaitingPreview(u32),
+    // Set before polling either wire operation. Dropping the future leaves
+    // the operation ambiguous, so neither phase may be replayed.
+    Uncertain,
+}
+
 /// Owns the command session and termination token, including failed setup.
 /// Call `stop` even after a stream failure, then drop the independent Streams.
 /// Dropping this owner does not perform asynchronous camera I/O.
@@ -86,7 +95,7 @@ pub struct Shooting<T> {
     recording: Option<remote::Recording>,
     attempted: bool,
     ready: bool,
-    photo_pending: bool,
+    still: Still,
     photo_notifications: Vec<remote::Notification>,
 }
 impl<T: Transport> Shooting<T> {
@@ -98,7 +107,7 @@ impl<T: Transport> Shooting<T> {
             recording: None,
             attempted: false,
             ready: false,
-            photo_pending: false,
+            still: Still::Idle,
             photo_notifications: Vec::new(),
         }
     }
@@ -209,27 +218,33 @@ impl<T: Transport> Shooting<T> {
         .await
     }
     /// Legacy still request. Success acknowledges the request, not exposure
-    /// completion; consume camera events before requesting a preview.
+    /// completion. Call finish_photo on this owner with the original event stream.
     pub async fn shutter(
         &mut self,
         timeout: Duration,
         canceled: impl Future<Output = ()>,
     ) -> Result<()> {
         self.require_legacy()?;
-        if self.photo_pending || self.recording.is_some() {
+        if self.capture_pending()
+            || self.recording.is_some()
+            || !self.photo_notifications.is_empty()
+        {
             return Err(Error::Protocol(
                 "still capture requires an idle camera".into(),
             ));
         }
-        bounded(timeout, canceled, async {
-            self.photo_pending = true;
-            remote::shutter(&mut self.session).await
-        })
-        .await
+        bounded(timeout, canceled, self.request_still()).await
+    }
+    async fn request_still(&mut self) -> Result<()> {
+        let id = self.session.next_transaction();
+        self.still = Still::Uncertain;
+        remote::shutter(&mut self.session).await?;
+        self.still = Still::AwaitingPreview(id);
+        Ok(())
     }
     /// Whether an exposure was requested without completing its preview handshake.
     pub fn capture_pending(&self) -> bool {
-        self.photo_pending
+        !matches!(self.still, Still::Idle)
     }
     /// All notifications consumed by capture, including unrelated ones, in wire
     /// order. Available after success, cancellation, or failure; never discarded.
@@ -250,7 +265,7 @@ impl<T: Transport> Shooting<T> {
         T: fujimod_ptp::StreamingTransport,
     {
         self.require_legacy()?;
-        if self.photo_pending
+        if self.capture_pending()
             || self.recording.is_some()
             || max_preview == 0
             || !self.photo_notifications.is_empty()
@@ -260,27 +275,61 @@ impl<T: Transport> Shooting<T> {
             ));
         }
         bounded(timeout, canceled, async {
-            self.photo_pending = true;
-            let capture_id = self.session.next_transaction();
-            remote::shutter(&mut self.session).await?;
-            self.wait_photo_event(events, 0xc004, capture_id).await?;
-            let available = self.wait_photo_event(events, 0xc001, capture_id).await?;
-            let size = available.event.params[1] as usize;
-            if size == 0 || size > max_preview {
-                return Err(Error::Protocol(
-                    "capture preview size exceeds bounds".into(),
-                ));
-            }
-            let preview_id = self.session.next_transaction();
-            let preview = self.session.download_bounded(0x9022, &[], size).await?.data;
-            if preview.len() != size {
-                return Err(Error::Protocol("capture preview size mismatch".into()));
-            }
-            self.wait_photo_event(events, 0x400d, preview_id).await?;
-            self.photo_pending = false;
-            Ok(preview)
+            self.request_still().await?;
+            self.receive_preview(events, max_preview).await
         })
         .await
+    }
+
+    /// Complete a previously acknowledged shutter without requesting another.
+    /// Once event consumption starts, an error or cancellation requires reconnect.
+    pub async fn finish_photo<S: AsyncRead + Unpin>(
+        &mut self,
+        events: &mut remote::EventStream<S>,
+        max_preview: usize,
+        timeout: Duration,
+        canceled: impl Future<Output = ()>,
+    ) -> Result<Vec<u8>>
+    where
+        T: fujimod_ptp::StreamingTransport,
+    {
+        self.require_legacy()?;
+        bounded(timeout, canceled, self.receive_preview(events, max_preview)).await
+    }
+
+    async fn receive_preview<S: AsyncRead + Unpin>(
+        &mut self,
+        events: &mut remote::EventStream<S>,
+        max_preview: usize,
+    ) -> Result<Vec<u8>>
+    where
+        T: fujimod_ptp::StreamingTransport,
+    {
+        let Still::AwaitingPreview(capture_id) = self.still else {
+            return Err(Error::Protocol(
+                "no acknowledged shutter awaiting a preview".into(),
+            ));
+        };
+        if max_preview == 0 {
+            return Err(Error::Protocol("missing capture preview limit".into()));
+        }
+        self.still = Still::Uncertain;
+        self.wait_photo_event(events, 0xc004, capture_id).await?;
+        let available = self.wait_photo_event(events, 0xc001, capture_id).await?;
+        let size = available.event.params[1] as usize;
+        if size == 0 || size > max_preview {
+            return Err(Error::Protocol(
+                "capture preview size exceeds bounds".into(),
+            ));
+        }
+        let preview_id = self.session.next_transaction();
+        let preview = self.session.download_bounded(0x9022, &[], size).await?.data;
+        if preview.len() != size {
+            return Err(Error::Protocol("capture preview size mismatch".into()));
+        }
+        self.wait_photo_event(events, 0x400d, preview_id).await?;
+        self.still = Still::Idle;
+        Ok(preview)
     }
     async fn wait_photo_event<S: AsyncRead + Unpin>(
         &mut self,
@@ -349,6 +398,9 @@ impl<T: Transport> Shooting<T> {
         canceled: impl Future<Output = ()>,
     ) -> Result<Vec<u8>> {
         self.require_legacy()?;
+        if self.capture_pending() {
+            return Err(Error::Protocol("still capture pending".into()));
+        }
         bounded(timeout, canceled, remote::last_preview(&mut self.session)).await
     }
     pub async fn start_movie(
@@ -357,7 +409,7 @@ impl<T: Transport> Shooting<T> {
         canceled: impl Future<Output = ()>,
     ) -> Result<()> {
         self.require_legacy()?;
-        if self.recording.is_some() || self.photo_pending {
+        if self.recording.is_some() || self.capture_pending() {
             return Err(Error::Protocol(
                 "movie capture requires an idle camera".into(),
             ));

@@ -149,6 +149,59 @@ fn capture_orders_preview_before_complete_and_preserves_other_events() {
     });
 }
 #[test]
+fn finish_acknowledged_shutter_once_without_retriggering() {
+    block_on(async {
+        let mut owner = ready().await;
+        let id = owner.capture().unwrap().transaction() + 2;
+        let mut wire = notification(0xc004, id, 0);
+        wire.extend(notification(0xc001, id, 3));
+        wire.extend(notification(0x400d, id + 1, 0));
+        let mut events = EventStream::new(Cursor::new(wire));
+        assert!(
+            owner
+                .finish_photo(&mut events, 10, LIMIT, pending())
+                .await
+                .is_err()
+        );
+        owner.shutter(LIMIT, pending()).await.unwrap();
+        assert!(owner.last_preview(LIMIT, pending()).await.is_err());
+        assert!(
+            owner
+                .finish_photo(&mut events, 0, LIMIT, pending())
+                .await
+                .is_err()
+        );
+        assert!(matches!(
+            owner.finish_photo(&mut events, 10, LIMIT, async {}).await,
+            Err(Error::Canceled)
+        ));
+        assert_eq!(
+            owner
+                .finish_photo(&mut events, 10, LIMIT, pending())
+                .await
+                .unwrap(),
+            [1, 2, 3]
+        );
+        assert!(!owner.capture_pending());
+        assert!(
+            owner
+                .finish_photo(&mut events, 10, LIMIT, pending())
+                .await
+                .is_err()
+        );
+        assert!(owner.shutter(LIMIT, pending()).await.is_err());
+        assert_eq!(owner.take_capture_notifications().len(), 3);
+        let commands = owner.into_session().into_inner().commands;
+        let codes: Vec<_> = commands
+            .iter()
+            .map(|c| c.0)
+            .filter(|c| [0x100e, 0x9022].contains(c))
+            .collect();
+        assert_eq!(codes, [0x100e, 0x9022]);
+    });
+}
+
+#[test]
 fn ambiguous_capture_never_retries_shutter_and_keeps_notifications() {
     block_on(async {
         for (size, out_of_order) in [(4, false), (11, false), (3, true)] {
@@ -167,6 +220,12 @@ fn ambiguous_capture_never_retries_shutter_and_keeps_notifications() {
                     .is_err()
             );
             assert!(owner.capture_pending());
+            assert!(
+                owner
+                    .finish_photo(&mut events, 10, LIMIT, pending())
+                    .await
+                    .is_err()
+            );
             assert!(!owner.take_capture_notifications().is_empty());
             assert!(
                 owner
