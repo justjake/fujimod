@@ -42,6 +42,9 @@ impl<'a, T: Transport> MetadataReader<'a, T> {
             dates: true,
         }
     }
+    pub fn into_session(self) -> &'a mut Session<T> {
+        self.session
+    }
     pub fn uses_object_properties(&self) -> bool {
         self.fast
     }
