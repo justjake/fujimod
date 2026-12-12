@@ -552,6 +552,22 @@ fn bound_backup_persists_reopens_and_restores_on_new_registered_session() {
         let (s, mut camera) = registered_script(ops).await;
         camera.restore_approved(&approval).await.unwrap();
         s.done();
+        let mut ops = vec![
+            Op::Read(model, b"Synthetic".to_vec()),
+            Op::Read(serial, b"TEST-000".to_vec()),
+            Op::Read(firmware, b"1.32".to_vec()),
+        ];
+        ops.extend(bound_download());
+        let (s, mut reconnected) = registered_script(ops).await;
+        assert!(
+            reconnected
+                .verify_restored(&approval)
+                .await
+                .unwrap()
+                .verification()
+                .is_exact()
+        );
+        s.done();
         for text in [
             format!("{artifact:?}"),
             format!("{approval:?}"),
@@ -606,6 +622,10 @@ fn bound_restore_rejects_other_registration_before_io_and_changed_firmware_befor
         .unwrap();
         assert_eq!(
             other.restore_approved(&approved).await.unwrap_err().0,
+            Error::Invalid("registered camera mismatch")
+        );
+        assert_eq!(
+            other.verify_restored(&approved).await.unwrap_err().0,
             Error::Invalid("registered camera mismatch")
         );
         s.done();
@@ -725,6 +745,159 @@ fn remote_buttons_preserve_registration_and_refuse_return_until_release() {
                 .unwrap()
                 .into_registered()
                 .is_err()
+        );
+        script.done();
+    });
+}
+
+fn readback_download(data: &[u8], format: TransferFormat) -> Vec<Op> {
+    let wire = encode_payload(data, format, artifact_limits()).unwrap();
+    let frames = restore_frames(&wire).unwrap();
+    assert_eq!(frames.len(), 1);
+    let mut info = bound_info();
+    info[40..].copy_from_slice(&(data.len() as u32).to_le_bytes());
+    let mut ops = bound_prep(FujiBle::BACKUP_REQUEST, FujiBle::BACKUP_STATE);
+    ops.extend([
+        Op::Value(FujiBle::FILE_TRANSACTION_STATE, Some(vec![1, 0])),
+        Op::Read(FujiBle::FILE_PARTIAL_DATA, frames[0].clone()),
+        Op::Value(FujiBle::FILE_TRANSACTION_STATE, Some(vec![3, 0])),
+        Op::Read(FujiBle::FILE_INFORMATION, info),
+        write(FujiBle::FILE_TRANSFER_RESULT, &[3, 0]),
+    ]);
+    ops
+}
+#[test]
+fn reconnect_readback_compares_expanded_data_and_retains_fresh_artifact() {
+    use bound_backup::*;
+    block_on(async {
+        let (script, mut camera) = registered_script(bound_download()).await;
+        let expected = camera.backup_bound(BindingChecks::default()).await.unwrap();
+        script.done();
+        let approval = expected.review(artifact_limits()).unwrap().approve();
+        for (bytes, format, differences) in [
+            (vec![1, 2, 3], TransferFormat::Zlib, 0),
+            (vec![1, 9, 3], TransferFormat::Plain, 1),
+            (vec![1, 2], TransferFormat::Plain, 1),
+            (vec![8, 2, 3, 4], TransferFormat::Zlib, 2),
+        ] {
+            let (script, mut reconnected) =
+                registered_script(readback_download(&bytes, format)).await;
+            let readback = reconnected.verify_restored(&approval).await.unwrap();
+            assert_eq!(readback.verification().expected_bytes, 3);
+            assert_eq!(readback.verification().observed_bytes, bytes.len());
+            assert_eq!(readback.verification().differing_bytes, differences);
+            assert_eq!(readback.verification().is_exact(), differences == 0);
+            let artifact = readback.artifact();
+            assert_eq!(artifact.backup().format, format);
+            assert_eq!(artifact.backup().data, bytes);
+            let persisted = artifact.to_bytes(artifact_limits()).unwrap();
+            let reopened =
+                BoundBackup::from_bytes(&persisted, reconnected.saved(), artifact_limits())
+                    .unwrap();
+            assert_eq!(
+                approval
+                    .verify_readback(&reopened, artifact_limits())
+                    .unwrap(),
+                *readback.verification()
+            );
+            assert!(
+                approval
+                    .verify_readback(
+                        &reopened,
+                        PayloadLimits {
+                            wire_bytes: 1,
+                            expanded_bytes: 1
+                        }
+                    )
+                    .is_err()
+            );
+            let debug = format!("{readback:?}");
+            for private in ["backup.dat", "body", "1, 2, 3"] {
+                assert!(!debug.contains(private));
+            }
+            assert_eq!(readback.into_artifact().registered(), reconnected.saved());
+            script.done();
+        }
+    });
+}
+#[test]
+fn readback_requires_exact_optional_observations_before_download() {
+    use bound_backup::*;
+    block_on(async {
+        let firmware = Uuid::from_u128(0x00002a26_0000_1000_8000_00805f9b34fb);
+        let mut ops = vec![Op::Read(firmware, b"1.32".to_vec())];
+        ops.extend(bound_download());
+        let (script, mut camera) = registered_script(ops).await;
+        let expected = camera
+            .backup_bound(BindingChecks {
+                firmware: true,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let approval = expected.review(artifact_limits()).unwrap().approve();
+        script.done();
+        let (script, mut camera) =
+            registered_script(vec![Op::Read(firmware, b"1.33".to_vec())]).await;
+        assert!(camera.verify_restored(&approval).await.is_err());
+        script.done();
+        let mut ops = vec![Op::Read(firmware, b"1.32".to_vec())];
+        ops.extend(bound_download());
+        let (script, mut camera) = registered_script(ops).await;
+        assert!(
+            camera
+                .verify_restored(&approval)
+                .await
+                .unwrap()
+                .verification()
+                .is_exact()
+        );
+        script.done();
+        let (script, mut camera) = registered_script(bound_download()).await;
+        let unbound = camera.backup_bound(BindingChecks::default()).await.unwrap();
+        assert!(
+            approval
+                .verify_readback(&unbound, artifact_limits())
+                .is_err()
+        );
+        script.done();
+    });
+}
+
+#[test]
+fn readback_validates_approved_payload_against_new_session_limits_before_io() {
+    use bound_backup::*;
+    block_on(async {
+        let (script, mut camera) = registered_script(bound_download()).await;
+        let approval = camera
+            .backup_bound(BindingChecks::default())
+            .await
+            .unwrap()
+            .review(artifact_limits())
+            .unwrap()
+            .approve();
+        script.done();
+        let mut ops = vec![
+            Op::Scan(Some(candidate(AdvertKind::Basic))),
+            Op::Connect(None, false),
+        ];
+        ops.extend(registration());
+        let mut script = Script::new(ops);
+        let mut camera = connect_registered(
+            &mut script,
+            &basic(),
+            "app",
+            Options {
+                max_expanded_size: 2,
+                ..Default::default()
+            },
+            limits(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            camera.verify_restored(&approval).await.unwrap_err().0,
+            Error::Limit
         );
         script.done();
     });
