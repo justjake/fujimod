@@ -18,9 +18,7 @@ macro_rules! controls {
             /// Catalog order, across all models. For one session use [advertised].
             pub const ALL: &'static [Self] = &[$($(Self::$control,)+)+];
 
-            /// Resolve an advertisement, descriptor or DevicePropChanged parameter.
-            /// Keep the original code for unrecognized or mode-specific properties.
-            pub const fn from_code(code: u16) -> Option<Self> {
+            const fn lookup(code: u16) -> Option<Self> {
                 match code {
                     $($($code => Some(Self::$control),)+)+
                     _ => None,
@@ -102,6 +100,7 @@ controls! {
         ModelingFlash = 0xd12d,
     }
     Focus {
+        DepthOfFieldScale = 0xd028,
         FocusDistance = 0x5009,
         FocusMode = 0x500a,
         FocusMetering = 0x501c,
@@ -230,7 +229,6 @@ controls! {
     }
     Setup {
         Clock = 0x5011,
-        CommandDialMode = 0xd028,
         Illumination = 0xd105,
         Beep = 0xd113,
         AeAfLockButton = 0xd132,
@@ -271,14 +269,57 @@ controls! {
         BatteryLevel = 0xd242,
         ShutterCount = 0xd310,
         BatteryInfo = 0xd36a,
-        GripBatteryInfo = 0xd36b,
+        BatteryInfo2 = 0xd36b,
+    }
+}
+
+impl Control {
+    /// Resolve only codes with a model-independent meaning. For a descriptor
+    /// or event from a known camera, prefer [Self::resolve].
+    pub const fn from_code(code: u16) -> Option<Self> {
+        match Self::lookup(code) {
+            Some(Self::DepthOfFieldScale) => None,
+            other => other,
+        }
+    }
+
+    /// Name an individual property in this model's catalog. A name does not
+    /// imply that the property is advertised, available or writable now.
+    pub fn resolve(info: &DeviceInfo, code: u16) -> Option<Self> {
+        if code == Self::DepthOfFieldScale as u16
+            && info.manufacturer == "FUJIFILM"
+            && info.model == "GFX100RF"
+            && info.device_version == "1.12"
+        {
+            Some(Self::DepthOfFieldScale)
+        } else {
+            Self::from_code(code)
+        }
+    }
+}
+
+/// The depth-of-field indicator uses one of two circles of confusion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u16)]
+pub enum DepthOfFieldScale {
+    PixelBasis = 1,
+    FilmFormatBasis = 2,
+}
+
+impl DepthOfFieldScale {
+    pub fn from_value(value: &Value) -> Result<Self> {
+        match value {
+            Value::U16(1) => Ok(Self::PixelBasis),
+            Value::U16(2) => Ok(Self::FilmFormatBasis),
+            _ => Err(Error::Protocol("unknown depth-of-field scale".into())),
+        }
     }
 }
 
 /// Unique known controls in the order advertised by the camera. No I/O.
 /// Use [visit_descriptors] to include unknown codes or check current access.
 pub fn advertised(info: &DeviceInfo) -> impl Iterator<Item = Control> + '_ {
-    unique_codes(info).filter_map(Control::from_code)
+    unique_codes(info).filter_map(|code| Control::resolve(info, code))
 }
 
 fn unique_codes(info: &DeviceInfo) -> impl Iterator<Item = u16> + '_ {
@@ -307,6 +348,23 @@ pub struct Observed {
 }
 impl Observed {
     pub async fn inspect<T: Transport>(s: &mut Session<T>, control: Control) -> Result<Self> {
+        if control == Control::DepthOfFieldScale {
+            let info = s.device_info().await?;
+            if Control::resolve(&info, control as u16) != Some(control)
+                || !info.properties.contains(&(control as u16))
+                || !info.operations.contains(&ptp::GET_DEVICE_PROP_DESC)
+            {
+                return Ok(Self {
+                    control,
+                    support: Support::Unknown,
+                    descriptor: None,
+                });
+            }
+        }
+        Self::read_descriptor(s, control).await
+    }
+
+    async fn read_descriptor<T: Transport>(s: &mut Session<T>, control: Control) -> Result<Self> {
         let descriptor = match s.property(control as u16).await {
             Ok(p) => Some(p),
             Err(Error::Response {
@@ -338,10 +396,11 @@ pub async fn inspect<T: Transport>(
     let mut out = Vec::with_capacity(controls.len());
     for &control in controls {
         out.push(
-            if info.properties.contains(&(control as u16))
+            if Control::resolve(info, control as u16) == Some(control)
+                && info.properties.contains(&(control as u16))
                 && info.operations.contains(&ptp::GET_DEVICE_PROP_DESC)
             {
-                Observed::inspect(s, control).await?
+                Observed::read_descriptor(s, control).await?
             } else {
                 Observed {
                     control,
@@ -412,7 +471,38 @@ pub async fn change<T: Transport>(
             "connection state is managed by the session".into(),
         ));
     }
+    if control == Control::DepthOfFieldScale {
+        DepthOfFieldScale::from_value(value)?;
+        let info = s.device_info().await?;
+        if Control::resolve(&info, control as u16) != Some(control)
+            || ![Control::UsbMode, control]
+                .iter()
+                .all(|c| info.properties.contains(&(*c as u16)))
+            || ![
+                ptp::GET_DEVICE_PROP_DESC,
+                ptp::GET_DEVICE_PROP_VALUE,
+                ptp::SET_DEVICE_PROP_VALUE,
+            ]
+            .iter()
+            .all(|op| info.operations.contains(op))
+            || usb_mode(s).await? != UsbMode::Tether
+        {
+            return Err(Error::Protocol(
+                "depth-of-field scale unavailable on this camera or mode".into(),
+            ));
+        }
+    }
     let mut descriptor = s.property(control as u16).await?;
+    if control == Control::DepthOfFieldScale {
+        DepthOfFieldScale::from_value(&descriptor.current)?;
+        if !matches!(&descriptor.form, ptp::PropertyForm::Enumeration(values)
+            if values.len() == 2 && values.contains(&Value::U16(1)) && values.contains(&Value::U16(2)))
+        {
+            return Err(Error::Protocol(
+                "unexpected depth-of-field scale descriptor".into(),
+            ));
+        }
+    }
     if descriptor.current != *value {
         s.set_property(&descriptor, value).await?;
         descriptor.current = s.value(descriptor.code, descriptor.data_type).await?;

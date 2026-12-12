@@ -3,12 +3,30 @@ use fujimod_ptp::{DeviceInfo, Event, EventKind};
 
 #[test]
 fn every_control_round_trips_and_unqualified_actions_stay_raw() {
+    let gfx = DeviceInfo {
+        manufacturer: "FUJIFILM".into(),
+        model: "GFX100RF".into(),
+        device_version: "1.12".into(),
+        properties: vec![0xd028],
+        ..Default::default()
+    };
+    assert_eq!(
+        advertised(&gfx).collect::<Vec<_>>(),
+        [Control::DepthOfFieldScale]
+    );
+    assert_eq!(Control::DepthOfFieldScale.group(), Group::Focus);
+    let mut other = gfx.clone();
+    other.device_version = "1.13".into();
+    assert_eq!(advertised(&other).count(), 0);
     for &control in Control::ALL {
-        assert_eq!(Control::from_code(control as u16), Some(control));
+        assert_eq!(Control::resolve(&gfx, control as u16), Some(control));
+        if control != Control::DepthOfFieldScale {
+            assert_eq!(Control::from_code(control as u16), Some(control));
+        }
     }
     for raw in [
-        0xd145, 0xd146, 0xd15d, 0xd17f, 0xd183, 0xd185, 0xd18c, 0xd192, 0xd208, 0xd222, 0xd223,
-        0xffff,
+        0xd028, 0xd145, 0xd146, 0xd15d, 0xd17f, 0xd183, 0xd185, 0xd18c, 0xd192, 0xd208, 0xd222,
+        0xd223, 0xffff,
     ] {
         assert_eq!(Control::from_code(raw), None);
     }
