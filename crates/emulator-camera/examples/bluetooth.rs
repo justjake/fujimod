@@ -148,11 +148,14 @@ fn run() -> Result<(), String> {
     let mut last_frame = None;
     let mut frames = 0u64;
     let mut failure = None;
-    let mut requested = 0;
+    let mut executed = 0u64;
+    let mut guest_ms = 0u64;
+    let mut next_report = 0u64;
     let mut previous = Value::Null;
     let mut stop = "instruction budget exhausted".to_string();
-    while requested < budget {
-        let count = SLICE.min(budget - requested);
+    while executed < budget {
+        let count = SLICE.min(budget - executed);
+        let before = opened.session().board.now();
         let result = opened
             .session_mut()
             .run_with_limits(count, quantum, None, until);
@@ -162,8 +165,16 @@ fn run() -> Result<(), String> {
             last_frame = drawn.pop();
         }
         let elapsed = opened.session().board.now().saturating_sub(origin);
-        let guest_ms = (u128::from(elapsed) * 1000 / u128::from(rate)) as u64;
-        requested += count;
+        guest_ms = (u128::from(elapsed) * 1000 / u128::from(rate)) as u64;
+        let instructions = opened
+            .session()
+            .board
+            .instruction_counts()
+            .into_iter()
+            .try_fold(0u64, u64::checked_add)
+            .ok_or("instruction counter overflow")?;
+        let stalled = instructions <= executed && opened.session().board.now() == before;
+        executed = instructions;
         let summary = opened
             .session()
             .board
@@ -175,19 +186,15 @@ fn run() -> Result<(), String> {
                     "advertising": p.bluetooth_advertisement().is_some()
                 }))
             })?;
-        if summary != previous || requested.is_multiple_of(100 * SLICE) {
+        if summary != previous || executed >= next_report {
+            next_report = executed.saturating_add(100 * SLICE);
             println!(
                 "{}",
-                json!({"requested_instructions":requested,"guest_ms":guest_ms,"frames":frames,"uart":summary})
+                json!({"instructions":executed,"guest_ms":guest_ms,"frames":frames,"uart":summary})
             );
             previous = summary;
         }
-        if let Err(error) = result {
-            failure = Some(error);
-            stop = "emulation stopped".into();
-            break;
-        }
-        if let Some(error) = opened.session().board.failure()? {
+        if let Some(error) = result.err().or(opened.session().board.failure()?) {
             failure = Some(error);
             stop = "emulation stopped".into();
             break;
@@ -200,6 +207,14 @@ fn run() -> Result<(), String> {
             stop = "guest time limit".into();
             break;
         }
+        if stalled {
+            failure = Some("no instruction or clock progress".into());
+            stop = "quiescent".into();
+            break;
+        }
+    }
+    if screen.is_some() && last_frame.is_none() && failure.is_none() {
+        failure = Some("no display frame available to save".into());
     }
     if let (Some(path), Some(frame)) = (screen, last_frame) {
         let file = std::fs::File::create_new(path).map_err(|e| format!("screen: {e}"))?;
@@ -214,8 +229,10 @@ fn run() -> Result<(), String> {
     }
     println!(
         "{}",
-        json!({"stop":stop,"requested_instructions":requested,"instruction_budget":budget,
-        "backend":backend,"uart":previous,"frames":frames, "instructions":opened.session().board.instruction_counts().into_iter().sum::<u64>()})
+        json!({
+            "stop":stop, "guest_ms":guest_ms, "instruction_budget":budget, "instructions":executed,
+            "backend":backend,"uart":previous,"frames":frames
+        })
     );
     match failure {
         Some(error) => Err(error),
