@@ -1,4 +1,4 @@
-# Build the pinned Unicorn revision with the same patch on every platform.
+# Stage the pinned Unicorn revision with shared and target-specific patches.
 cmake_minimum_required(VERSION 3.22)
 if(NOT IS_DIRECTORY "${SOURCE_DIR}" OR NOT OUTPUT_DIR OR SOURCE_DIR STREQUAL OUTPUT_DIR)
     message(FATAL_ERROR "Expected pinned Unicorn and separate staging directories")
@@ -16,7 +16,11 @@ get_filename_component(STAGING_PARENT "${OUTPUT_DIR}" DIRECTORY)
 # libatomic-only __atomic_*_8 calls, which Clang rejects as undeclared. Without
 # CONFIG_ATOMIC64 every 64-bit store-exclusive in a parallel translation exits
 # to EXCP_ATOMIC, which Unicorn never steps, so the instruction runs forever.
-foreach(patch translated-code-backing atomic64-probe)
+set(patches translated-code-backing atomic64-probe)
+if(WASM_GUESTS)
+    list(APPEND patches wasm-guest-address)
+endif()
+foreach(patch IN LISTS patches)
     execute_process(
         COMMAND "${CMAKE_COMMAND}" -E env --unset=GIT_DIR --unset=GIT_WORK_TREE
             "GIT_CEILING_DIRECTORIES=${STAGING_PARENT}"

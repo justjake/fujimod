@@ -89,6 +89,11 @@ pub enum PairOp {
     Sub,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Guest {
+    Arm,
+    Aarch64,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Data {
     Word(Register),
     Double([Register; 2]),
@@ -169,7 +174,7 @@ pub enum Operation {
     GuestMemory {
         store: bool,
         data: Data,
-        address: Register,
+        address: Data,
         memop: u32,
     },
     Exit {

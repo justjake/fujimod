@@ -116,7 +116,13 @@ fn effects(operation: &Operation) -> Result<Effects, String> {
             address,
             ..
         } => {
-            e.reads.insert(*address);
+            match address {
+                Data::Word(low) => e.reads.insert(*low),
+                Data::Double([low, high]) => {
+                    e.reads.insert(*low);
+                    e.reads.insert(*high);
+                }
+            }
             let registers = match data {
                 Data::Word(r) => &[*r][..],
                 Data::Double(pair) => &pair[..],

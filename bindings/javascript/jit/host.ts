@@ -4,8 +4,11 @@ declare const wasmMemory: WebAssembly.Memory;
 declare const wasmTable: WebAssembly.Table;
 declare const HEAPU8: Uint8Array;
 declare const _uc_embedder_tci_wasm_load: WebAssembly.ImportValue;
+declare const _uc_embedder_tci_wasm_load_aarch64: WebAssembly.ImportValue;
 declare const _uc_embedder_tci_wasm_store: WebAssembly.ImportValue;
+declare const _uc_embedder_tci_wasm_store_aarch64: WebAssembly.ImportValue;
 declare const _uc_embedder_tci_wasm_call: WebAssembly.ImportValue;
+declare const _uc_embedder_tci_wasm_call_aarch64: WebAssembly.ImportValue;
 declare function addToLibrary(library: Record<string, unknown>): void;
 
 addToLibrary({
@@ -22,8 +25,11 @@ addToLibrary({
   // Unicorn's TCI exports that generated modules import as env.load/store/helper.
   unicorn_jit_host_install__deps: [
     'uc_embedder_tci_wasm_load',
+    'uc_embedder_tci_wasm_load_aarch64',
     'uc_embedder_tci_wasm_store',
+    'uc_embedder_tci_wasm_store_aarch64',
     'uc_embedder_tci_wasm_call',
+    'uc_embedder_tci_wasm_call_aarch64',
   ],
   unicorn_jit_host_install: function (
     pointer: number,
@@ -38,8 +44,11 @@ addToLibrary({
           memory: wasmMemory,
           table: wasmTable,
           load: _uc_embedder_tci_wasm_load,
+          load64: _uc_embedder_tci_wasm_load_aarch64,
           store: _uc_embedder_tci_wasm_store,
+          store64: _uc_embedder_tci_wasm_store_aarch64,
           helper: _uc_embedder_tci_wasm_call,
+          helper64: _uc_embedder_tci_wasm_call_aarch64,
         },
       });
       const view = new DataView(wasmMemory.buffer),

@@ -1,0 +1,55 @@
+--- a/include/unicorn/tci_wasm.h
++++ b/include/unicorn/tci_wasm.h
+@@ -2,6 +2,11 @@
+ #ifndef UNICORN_TCI_WASM_H
+ #define UNICORN_TCI_WASM_H
+ #include "unicorn.h"
++#ifdef CONFIG_TCI_GUEST64
++typedef uint64_t uc_tci_address;
++#else
++typedef uint32_t uc_tci_address;
++#endif
+ #ifdef __cplusplus
+ extern "C" {
+ #endif
+@@ -33,8 +38,8 @@
+  * match the helper's declared argument and result signature exactly. */
+ UNICORN_EXPORT uint32_t uc_embedder_tci_wasm_helper_target(uint32_t function);
+ UNICORN_EXPORT uint64_t uc_embedder_tci_wasm_count(uint32_t counter);
+-UNICORN_EXPORT uint64_t uc_embedder_tci_wasm_load(void *env, uint32_t address, uint32_t oi, uint32_t pc);
+-UNICORN_EXPORT void uc_embedder_tci_wasm_store(void *env, uint32_t address, uint64_t value, uint32_t oi, uint32_t pc);
++UNICORN_EXPORT uint64_t uc_embedder_tci_wasm_load(void *env, uc_tci_address address, uint32_t oi, uint32_t pc);
++UNICORN_EXPORT void uc_embedder_tci_wasm_store(void *env, uc_tci_address address, uint64_t value, uint32_t oi, uint32_t pc);
+ UNICORN_EXPORT uint32_t uc_embedder_tci_wasm_call(void *env, uint32_t function,
+     uint32_t *regs, uint64_t *args, uint32_t words, uint32_t mask, uint32_t pc);
+ #ifdef __cplusplus
+--- a/qemu/tcg/tci-wasm.inc.c
++++ b/qemu/tcg/tci-wasm.inc.c
+@@ -5,6 +5,7 @@
+  */
+ #include "unicorn/tci_wasm.h"
+ #include "exec/exec-all.h"
+-#if !defined(__EMSCRIPTEN__) || TCG_TARGET_REG_BITS != 32 || TARGET_LONG_BITS != 32
+-#error The optional TCI Wasm tier requires a wasm32 host and 32-bit guest
++_Static_assert(sizeof(uc_tci_address) == sizeof(target_ulong), "TCI address width");
++#if !defined(__EMSCRIPTEN__) || TCG_TARGET_REG_BITS != 32
++#error The optional TCI Wasm tier requires a wasm32 host
+ #endif
+@@ -104,7 +105,7 @@
+     tci_tb_ptr = pc;
+     return pc - 2 + ((uint8_t *)(uintptr_t)pc)[-1];
+ }
+-uint64_t uc_embedder_tci_wasm_load(void *opaque, uint32_t address, uint32_t oi, uint32_t pc)
++uint64_t uc_embedder_tci_wasm_load(void *opaque, uc_tci_address address, uint32_t oi, uint32_t pc)
+ {
+     CPUArchState *env = opaque;
+     uintptr_t ra = tci_wasm_return_address(pc);
+@@ -124,7 +125,7 @@
+     default: tcg_abort();
+     }
+ }
+-void uc_embedder_tci_wasm_store(void *opaque, uint32_t address, uint64_t value, uint32_t oi, uint32_t pc)
++void uc_embedder_tci_wasm_store(void *opaque, uc_tci_address address, uint64_t value, uint32_t oi, uint32_t pc)
+ {
+     CPUArchState *env = opaque;
+     uintptr_t ra = tci_wasm_return_address(pc);

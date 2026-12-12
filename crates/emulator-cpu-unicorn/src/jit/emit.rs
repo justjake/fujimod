@@ -588,15 +588,19 @@ impl Compiler {
         let mut types = Binary::default();
         types.unsigned(6);
         signature(&mut types, &[0x7f; 4], &[0x7e]);
-        signature(&mut types, &[0x7f; 4], &[0x7e]);
-        signature(&mut types, &[0x7f, 0x7f, 0x7e, 0x7f, 0x7f], &[]);
+        let (address, names) = match self.guest {
+            Guest::Arm => (0x7f, ["load", "store", "helper"]),
+            Guest::Aarch64 => (0x7e, ["load64", "store64", "helper64"]),
+        };
+        signature(&mut types, &[0x7f, address, 0x7f, 0x7f], &[0x7e]);
+        signature(&mut types, &[0x7f, address, 0x7e, 0x7f, 0x7f], &[]);
         signature(&mut types, &[0x7f; 7], &[0x7f]);
         signature(&mut types, &[0x7f], &[0x7e]);
         signature(&mut types, &[0x7f, 0x7f, 0x7f, 0x7e], &[]);
         module.section(1, types)?;
         let mut imports = Binary::default();
         imports.unsigned(5);
-        for (name, index) in [("load", 1), ("store", 2), ("helper", 3)] {
+        for (name, index) in names.into_iter().zip(1..) {
             import(&mut imports, name, 0)?;
             imports.unsigned(index);
         }

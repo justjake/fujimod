@@ -2,26 +2,53 @@
 //! the Rust tier owns every compilation and retirement decision.
 use super::{
     Environment, Helper, HelperKind, HelperLayout, Host, JitOptions, MemoryLayout, Metadata,
-    Module, Statistics, Tier,
+    Module, Statistics, Tier, ir::Guest,
 };
 use std::{
     cell::RefCell,
     ffi::{CStr, c_char, c_void},
 };
 
+type Notice = unsafe extern "C" fn(*mut c_void, u32, u32, *mut u32, *const u8, u32);
+
+// Each softmmu archive owns its own layouts, opcodes, helpers and counters.
+// Keep both host bindings on the same ABI as the C header.
+macro_rules! guest_api {
+    ($($name:ident($($arg:ident:$ty:ty),*) -> $ret:ty;)+) => {
+        struct Api {
+            guest: Guest,
+            $($name: unsafe extern "C" fn($($ty),*) -> $ret,)+
+        }
+        impl Api {
+            fn arm() -> Self {
+                unsafe extern "C" {
+                    $(#[link_name=concat!("uc_embedder_tci_wasm_",stringify!($name))]
+                    fn $name($($arg:$ty),*) -> $ret;)+
+                }
+                Self {guest:Guest::Arm, $($name,)+}
+            }
+            fn aarch64() -> Self {
+                unsafe extern "C" {
+                    $(#[link_name=concat!("uc_embedder_tci_wasm_",stringify!($name),"_aarch64")]
+                    fn $name($($arg:$ty),*) -> $ret;)+
+                }
+                Self {guest:Guest::Aarch64, $($name,)+}
+            }
+        }
+    }
+}
+guest_api! {
+    configure(threshold: u32, notice: Notice, dispatcher: u32) -> u32;
+    dispatch_layout() -> *const u32;
+    layout(engine: *mut c_void) -> *const u32;
+    helper_layout() -> *const u32;
+    opname(engine: *mut c_void, opcode: u32) -> *const c_char;
+    helper_name(function: u32) -> *const c_char;
+    helper_target(function: u32) -> u32;
+    count(counter: u32) -> u64;
+}
+
 unsafe extern "C" {
-    fn uc_embedder_tci_wasm_configure(
-        threshold: u32,
-        notice: unsafe extern "C" fn(*mut c_void, u32, u32, *mut u32, *const u8, u32),
-        dispatcher: u32,
-    ) -> u32;
-    fn uc_embedder_tci_wasm_dispatch_layout() -> *const u32;
-    fn uc_embedder_tci_wasm_layout(engine: *mut c_void) -> *const u32;
-    fn uc_embedder_tci_wasm_helper_layout() -> *const u32;
-    fn uc_embedder_tci_wasm_opname(engine: *mut c_void, opcode: u32) -> *const c_char;
-    fn uc_embedder_tci_wasm_helper_name(function: u32) -> *const c_char;
-    fn uc_embedder_tci_wasm_helper_target(function: u32) -> u32;
-    fn uc_embedder_tci_wasm_count(counter: u32) -> u64;
     fn unicorn_jit_host_grow(count: u32) -> u32;
     fn unicorn_jit_host_install(
         bytes: *const u8,
@@ -39,11 +66,13 @@ struct Export {
     len: u32,
     slot: u32,
 }
-struct Browser;
+
 enum Runtime {
     Unconfigured,
     Disabled,
-    Enabled(Tier<Browser>),
+    // The same TCI bytes can mean different things on two guests. Never
+    // share a code cache, dispatcher or batch between architectures.
+    Enabled { arm: Tier<Api>, aarch64: Tier<Api> },
 }
 thread_local! {static RUNTIME:RefCell<Runtime>=const {RefCell::new(Runtime::Unconfigured)};}
 
@@ -72,18 +101,19 @@ unsafe fn name(pointer: *const c_char) -> Result<String, String> {
         .map(str::to_owned)
         .map_err(|_| "non-UTF-8 JIT helper name".into())
 }
-impl Host for Browser {
+impl Host for Api {
+    fn guest(&self) -> Guest {
+        self.guest
+    }
     fn dispatch_layout(&mut self) -> Result<Vec<u32>, String> {
-        unsafe { words(uc_embedder_tci_wasm_dispatch_layout(), 4, 2) }
+        unsafe { words((self.dispatch_layout)(), 4, 2) }
     }
     fn metadata(&mut self, engine: u32) -> Result<Metadata, String> {
         let engine = engine as *mut c_void;
-        let memory =
-            MemoryLayout::new(&unsafe { words(uc_embedder_tci_wasm_layout(engine), 22, 1) }?)?;
-        let helper =
-            HelperLayout::new(&unsafe { words(uc_embedder_tci_wasm_helper_layout(), 8, 1) }?)?;
+        let memory = MemoryLayout::new(&unsafe { words((self.layout)(engine), 22, 1) }?)?;
+        let helper = HelperLayout::new(&unsafe { words((self.helper_layout)(), 8, 1) }?)?;
         let names = (0..255)
-            .map(|opcode| unsafe { name(uc_embedder_tci_wasm_opname(engine, opcode)) })
+            .map(|opcode| unsafe { name((self.opname)(engine, opcode)) })
             .collect::<Result<Vec<_>, _>>()?;
         Ok(Metadata {
             names,
@@ -95,12 +125,10 @@ impl Host for Browser {
         })
     }
     fn helper(&mut self, pointer: u32) -> Result<Option<Helper>, String> {
-        let Some(kind) =
-            HelperKind::named(&unsafe { name(uc_embedder_tci_wasm_helper_name(pointer)) }?)
-        else {
+        let Some(kind) = HelperKind::named(&unsafe { name((self.helper_name)(pointer)) }?) else {
             return Ok(None);
         };
-        let target = unsafe { uc_embedder_tci_wasm_helper_target(pointer) };
+        let target = unsafe { (self.helper_target)(pointer) };
         if target == 0 {
             return Err("engine returned no typed target for a known helper".into());
         }
@@ -153,7 +181,11 @@ impl Host for Browser {
         unsafe { (address as *mut u32).write_volatile(slot) };
     }
     fn configure(&mut self, threshold: u32, dispatcher: u32) -> Result<(), String> {
-        let code = unsafe { uc_embedder_tci_wasm_configure(threshold, notice, dispatcher) };
+        let callback: Notice = match self.guest {
+            Guest::Arm => notice::<false>,
+            Guest::Aarch64 => notice::<true>,
+        };
+        let code = unsafe { (self.configure)(threshold, callback, dispatcher) };
         if code == 0 {
             Ok(())
         } else {
@@ -166,7 +198,7 @@ impl Host for Browser {
         unsafe { unicorn_jit_host_now() }
     }
 }
-unsafe extern "C" fn notice(
+unsafe extern "C" fn notice<const AARCH64: bool>(
     engine: *mut c_void,
     event: u32,
     generation: u32,
@@ -176,7 +208,8 @@ unsafe extern "C" fn notice(
 ) {
     RUNTIME.with(|runtime| {
         let mut runtime = runtime.borrow_mut();
-        if let Runtime::Enabled(tier) = &mut *runtime {
+        if let Runtime::Enabled { arm, aarch64 } = &mut *runtime {
+            let tier = if AARCH64 { aarch64 } else { arm };
             let bytes = if event == 1 && !code.is_null() && length != 0 {
                 // Engine-generated TCI is copied into typed operations before
                 // browser calls can grow memory. No source slice is retained.
@@ -203,31 +236,40 @@ pub fn setup(options: Option<JitOptions>) -> Result<(), String> {
         }
         *runtime = match options {
             None => Runtime::Disabled,
-            Some(options) => Runtime::Enabled(Tier::new(options, Browser)?),
+            Some(options) => Runtime::Enabled {
+                arm: Tier::new(options, Api::arm())?,
+                aarch64: Tier::new(options, Api::aarch64())?,
+            },
         };
         Ok(())
     })
 }
 pub fn flush() {
     RUNTIME.with(|runtime| {
-        if let Runtime::Enabled(tier) = &mut *runtime.borrow_mut() {
-            let _ = tier.flush();
+        if let Runtime::Enabled { arm, aarch64 } = &mut *runtime.borrow_mut() {
+            let _ = arm.flush();
+            let _ = aarch64.flush();
         }
     });
 }
 pub fn statistics() -> Option<Statistics> {
     RUNTIME.with(|runtime| match &*runtime.borrow() {
-        Runtime::Enabled(tier) => Some(Statistics {
-            enabled: true,
-            stats: tier.stats().clone(),
-            installed: tier.installed(),
-            retained_bytes: tier.retained_bytes(),
-            cached_functions: tier.cached(),
-            options: tier.options(),
-            chained_executions: unsafe { uc_embedder_tci_wasm_count(2) }.to_string(),
-            compiled_executions: unsafe { uc_embedder_tci_wasm_count(0) }.to_string(),
-            entries: unsafe { uc_embedder_tci_wasm_count(1) }.to_string(),
-        }),
+        Runtime::Enabled { arm, aarch64 } => {
+            let count = |index| unsafe {
+                ((Api::arm().count)(index) + (Api::aarch64().count)(index)).to_string()
+            };
+            Some(Statistics {
+                enabled: true,
+                stats: arm.stats().combined(aarch64.stats()),
+                installed: arm.installed() + aarch64.installed(),
+                retained_bytes: arm.retained_bytes() + aarch64.retained_bytes(),
+                cached_functions: arm.cached() + aarch64.cached(),
+                options: arm.options(),
+                chained_executions: count(2),
+                compiled_executions: count(0),
+                entries: count(1),
+            })
+        }
         _ => None,
     })
 }

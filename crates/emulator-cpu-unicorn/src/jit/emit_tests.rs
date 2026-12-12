@@ -31,7 +31,10 @@ fn compile(operations: Vec<Vec<Operation>>) -> Module {
     compile_in(operations, &Environment::default())
 }
 fn compile_in(operations: Vec<Vec<Operation>>, environment: &Environment) -> Module {
-    let compiler = Compiler::new(&[] as &[&str]).unwrap();
+    compile_for(Guest::Arm, operations, environment)
+}
+fn compile_for(guest: Guest, operations: Vec<Vec<Operation>>, environment: &Environment) -> Module {
+    let compiler = Compiler::new(guest, &[] as &[&str]).unwrap();
     let blocks: Vec<_> = operations.into_iter().map(block).collect();
     let bodies = blocks
         .iter()
@@ -280,14 +283,14 @@ fn emits_memory_thunks_and_unaligned_host_access() {
                 Operation::GuestMemory {
                     store: false,
                     data: Data::Word(r(0)),
-                    address: r(1),
+                    address: Data::Word(r(1)),
                     memop: 0x21,
                 },
                 store(0, 0),
                 Operation::GuestMemory {
                     store: false,
                     data: Data::Double([r(2), r(3)]),
-                    address: r(1),
+                    address: Data::Word(r(1)),
                     memop: 0x33,
                 },
                 store(2, 4),
@@ -295,7 +298,7 @@ fn emits_memory_thunks_and_unaligned_host_access() {
                 Operation::GuestMemory {
                     store: true,
                     data: Data::Double([r(2), r(3)]),
-                    address: r(4),
+                    address: Data::Word(r(4)),
                     memop: 0x44,
                 },
                 Operation::Exit { value: 0x1234 },
@@ -351,7 +354,7 @@ fn dispatches_long_chains_with_live_retirement_and_fallback() {
 }
 #[test]
 fn refuses_invalid_batches_and_dispatch_metadata() {
-    let compiler = Compiler::new(&[] as &[&str]).unwrap();
+    let compiler = Compiler::new(Guest::Arm, &[] as &[&str]).unwrap();
     assert!(compiler.compile(&[]).is_err());
     let blocks = (0..65)
         .map(|_| {
@@ -371,7 +374,7 @@ fn refuses_invalid_batches_and_dispatch_metadata() {
 
 #[test]
 fn relocation_keeps_function_bytes_equal_and_rejects_backward_source_refs() {
-    let compiler = Compiler::new(&[] as &[&str]).unwrap();
+    let compiler = Compiler::new(Guest::Arm, &[] as &[&str]).unwrap();
     let operations = vec![
         Operation::Call {
             function: Value::Constant(9),
