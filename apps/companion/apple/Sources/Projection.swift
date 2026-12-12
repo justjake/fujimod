@@ -55,6 +55,11 @@ struct SettingsSection: Decodable, Identifiable {
 
 struct Detail: Decodable, Identifiable {
   let id: String
+  struct Page: Decodable, Identifiable {
+    let id: String
+    let offset: Int
+  }
+  let pages: [Page]
   let info: Control
   let immersive: Bool
   let chrome: Control

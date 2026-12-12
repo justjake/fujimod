@@ -66,6 +66,7 @@ struct CommandButton: View {
 }
 
 struct Root: View {
+  @Namespace private var zoom
   @ObservedObject var session: Session
   private var view: AppView { session.view }
   private var selection: Binding<Screen> {
@@ -103,8 +104,8 @@ struct Root: View {
     NavigationStack {
       Group {
         switch screen.id {
-        case .camera: Camera()
-        case .photos: PhotosGrid()
+        case .camera: Camera(zoom: zoom)
+        case .photos: PhotosGrid(zoom: zoom)
         case .settings: CameraSettings()
         case .recipes: Recipes()
         }
@@ -118,6 +119,9 @@ struct Root: View {
         if let detail = view.detail, let receipt = view.history.first(where: { $0.id == detail.id })
         {
           PhotoDetail(receipt: receipt, detail: detail, assets: session.assets)
+            #if os(iOS)
+              .navigationTransition(.zoom(sourceID: screen.id.rawValue + "-" + detail.id, in: zoom))
+            #endif
         }
       }
     }
@@ -125,6 +129,7 @@ struct Root: View {
 }
 
 private struct Camera: View {
+  let zoom: Namespace.ID
   @EnvironmentObject private var session: Session
   private var view: AppView { session.view }
   var body: some View {
@@ -189,8 +194,13 @@ private struct Camera: View {
                 session.invoke(view.open, id: last.id)
               } label: {
                 HStack(spacing: 14) {
-                  Thumbnail(url: Library.thumbnail(last.id)).frame(width: 74, height: 74)
-                    .clipShape(.rect(cornerRadius: 12))
+                  Thumbnail(url: Library.thumbnail(last.id), pixels: 256).frame(
+                    width: 74, height: 74
+                  )
+                  .clipShape(.rect(cornerRadius: 12))
+                  #if os(iOS)
+                    .matchedTransitionSource(id: "camera-" + last.id, in: zoom)
+                  #endif
                   VStack(alignment: .leading, spacing: 5) {
                     Text(last.item.photo.filename).font(.headline)
                     Text(last.saved, format: .dateTime.month().day().hour().minute()).font(
