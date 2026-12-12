@@ -457,6 +457,9 @@ pub struct Opened {
     pub rec_unobserved: Option<String>,
     /// Whether the holds are applied and not yet released.
     holds_applied: bool,
+    /// Whether a loader start's panel was compiled before the firmware loaded
+    /// its calibration and REC has not yet replaced it.
+    panel_provisional: bool,
     /// The request that opened the camera, for a later power-on.
     request: Request,
 }
@@ -493,11 +496,14 @@ impl Opened {
     /// Release the boot holds and connect the controls the running firmware
     /// loads. An open that ran to REC has already done this.
     pub fn release_holds(&mut self) -> Result<(), OpenError> {
-        if !self.holds_applied {
+        if !self.holds_applied && !self.panel_provisional {
             return Ok(());
         }
+        // A loader start has no holds to release, but its panel still waits
+        // for the calibration the running firmware loaded.
         self.holds.release(&mut self.camera.session)?;
         self.holds_applied = false;
+        self.panel_provisional = false;
         Ok(())
     }
 
@@ -1075,6 +1081,7 @@ pub(crate) fn construct(
     if path == StartupPath::Exr2 {
         apply_card_contacts(&mut camera.session, &first)?;
     }
+    let loader_start = matches!(request.start, Start::Loader(_));
     if let Start::Loader(image) = request.start.clone() {
         place_loader_image(&mut camera.session, image)?;
         // A loader start returns before REC, so install the same catalog panel
@@ -1105,6 +1112,7 @@ pub(crate) fn construct(
         holds,
         rec_unobserved,
         holds_applied: false,
+        panel_provisional: loader_start,
         request: opened_request,
     })
 }
