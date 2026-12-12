@@ -677,7 +677,9 @@ pub fn open(resolved: &ResolvedConfiguration, startup: Startup) -> Result<Starte
         }
     };
     let mut files = document.card_files;
-    for (name, bytes) in crate::media::read_files(&startup.card_files)? {
+    for (name, bytes) in
+        crate::media::read_files(&startup.card_files, crate::media::DEFAULT_MAX_FILE_BYTES)?
+    {
         if files.insert(name.clone(), bytes).is_some() {
             return Err(format!("SD card file {name} supplied twice"));
         }

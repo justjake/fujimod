@@ -220,6 +220,7 @@ pub fn card_from(card: &StorageCard, base: &Path, slot: &str) -> Result<Card, St
             sectors_per_cluster: layout.sectors_per_cluster,
         }),
         transfer_ticks: card.transfer_ticks,
+        max_file_bytes: card.max_file_bytes,
         initialization_fault: card
             .initialization_fault
             .map(serde_json::to_value)
@@ -364,5 +365,16 @@ mod tests {
         .unwrap();
         let error = card_from(&card, Path::new("."), "sd_card").unwrap_err();
         assert!(error.contains("alternatives"), "{error}");
+    }
+
+    #[test]
+    fn a_card_names_the_bound_on_its_files() {
+        let card: StorageCard =
+            serde_json::from_value(serde_json::json!({"max_file_bytes": 2147483648u64})).unwrap();
+        let card = card_from(&card, Path::new("."), "sd_card").unwrap();
+        assert_eq!(card.max_file_bytes, Some(2 << 30));
+        let card: StorageCard = serde_json::from_value(serde_json::json!({})).unwrap();
+        let card = card_from(&card, Path::new("."), "sd_card").unwrap();
+        assert_eq!(card.max_file_bytes, None);
     }
 }

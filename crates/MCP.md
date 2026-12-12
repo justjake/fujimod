@@ -212,9 +212,11 @@ door takes (`catalog/schemas/emulator-camera.generated.schema.json`):
   from power-on and releases them at REC; an `autostart` holds nothing and
   drives the card's AUTOMATIC boot installer into internal flash once.
 - `sd_card`, `sd_card_2`, `cfexpress_card`: the cards in the body's slots,
-  each `{present, write_protected, files | directory | image}`. An `sd-card`
-  or `autostart` whose card names no files downloads the current release
-  card into the state directory for the firmware.
+  each `{present, write_protected, files | directory | image}`, with
+  `max_file_bytes` to admit files of more than 256 MiB in total
+  (X-Processor 5 only). An `sd-card` or `autostart` whose card names no
+  files downloads the current release card into the state directory for
+  the firmware.
 - `settings`, `date`, `scene`, `engine`: the session's choices.
 - `execution_policy`: `exact` (the default) or `interactive`.
 - `boot_cache`: restore a saved boot with the same inputs instead of

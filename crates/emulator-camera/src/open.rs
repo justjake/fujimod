@@ -142,6 +142,11 @@ pub struct Card {
     /// The modeled SD host's initialization fault, as the device model names
     /// it; none otherwise.
     pub initialization_fault: Option<serde_json::Value>,
+    /// The most bytes the card's files may hold in total; the shipped bound
+    /// (`boot::media::DEFAULT_MAX_FILE_BYTES`) when absent. For
+    /// X-Processor 5 only: the EXR II open reads the card's files without a
+    /// bound, and an application startup reads them under the shipped one.
+    pub max_file_bytes: Option<u64>,
 }
 
 impl Default for Card {
@@ -153,6 +158,7 @@ impl Default for Card {
             layout: None,
             transfer_ticks: None,
             initialization_fault: None,
+            max_file_bytes: None,
         }
     }
 }
@@ -778,6 +784,17 @@ fn check_cards(
         if card.transfer_ticks == Some(0) {
             return Err(refuse("card transfer ticks must be positive".into()));
         }
+        if card.max_file_bytes == Some(0) {
+            return Err(refuse("card file bytes bound must be positive".into()));
+        }
+        // Only the X-Processor 5 start reads its card's files under the
+        // card's bound: the EXR II open reads them itself without one, and an
+        // application startup reads them under the shipped bound.
+        if card.max_file_bytes.is_some() && path != StartupPath::Xp5 {
+            return Err(refuse(format!(
+                "a card file bytes bound is modeled for X-Processor 5 only, not {processor}"
+            )));
+        }
         if !card.present && card.has_contents() {
             return Err(refuse(format!(
                 "the {} is absent, so it holds no files",
@@ -933,6 +950,9 @@ fn card_insert(card: &Card) -> boot::media::CardInsert {
         write_protected: card.write_protected,
         image,
         files,
+        max_file_bytes: card
+            .max_file_bytes
+            .unwrap_or(boot::media::DEFAULT_MAX_FILE_BYTES),
     }
 }
 
@@ -1563,6 +1583,44 @@ pub fn remote_options(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cards_file_bytes_bound_reaches_the_card_the_boot_code_inserts() {
+        let named = Card {
+            max_file_bytes: Some(2 << 30),
+            ..Card::default()
+        };
+        assert_eq!(card_insert(&named).max_file_bytes, 2 << 30);
+        assert_eq!(
+            card_insert(&Card::default()).max_file_bytes,
+            boot::media::DEFAULT_MAX_FILE_BYTES
+        );
+    }
+
+    #[test]
+    fn a_cards_file_bytes_bound_is_refused_where_no_start_reads_under_it() {
+        let library = Library::without_directory().unwrap();
+        let cards = Cards {
+            sd_card: Some(Card {
+                max_file_bytes: Some(2 << 30),
+                ..Card::default()
+            }),
+            ..Cards::default()
+        };
+        check_cards(&library, "xe5", &cards, StartupPath::Xp5, "X-Processor 5").unwrap();
+        for (body, path, processor) in [
+            ("x70", StartupPath::Exr2, "EXR II"),
+            ("xt3", StartupPath::Application, "X-Processor 4"),
+        ] {
+            let error = check_cards(&library, body, &cards, path, processor).unwrap_err();
+            assert_eq!(
+                error.detail,
+                format!(
+                    "a card file bytes bound is modeled for X-Processor 5 only, not {processor}"
+                )
+            );
+        }
+    }
 
     #[test]
     fn a_declared_boot_rom_does_not_make_an_optional_one_required() {

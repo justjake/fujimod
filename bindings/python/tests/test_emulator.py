@@ -255,6 +255,7 @@ def test_board_from_inputs_forwards_overlay_ids_and_flash_seeds(
             "card_files": [],
             "second_card_image": None,
             "second_card_files": [],
+            "card_max_file_bytes": None,
             "scene": None,
             "nand": None,
             "settings": None,

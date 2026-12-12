@@ -206,7 +206,7 @@ fn open_epoch(
     let first_card = cards.get(&1).cloned().unwrap_or_default();
     let second_card = cards.get(&2);
     let sd_image = first_card.image.clone();
-    let card_files = crate::media::read_files(&first_card.files)?;
+    let card_files = crate::media::read_files(&first_card.files, first_card.max_file_bytes)?;
     let start = configuration.start;
     if start == RunStart::SdCard
         && sd_image.is_none()
@@ -263,6 +263,7 @@ fn open_epoch(
                         loader_card::SLOT,
                         first_card.image.as_deref(),
                         &first_card.files,
+                        first_card.max_file_bytes,
                     )?);
                     for card in &loader {
                         card.apply(&mut state)?;

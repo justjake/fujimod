@@ -279,6 +279,15 @@
           ],
           "description": "FAT geometry for a freshly formatted card, in place of the run's."
         },
+        "max_file_bytes": {
+          "description": "The most bytes the card's files may hold in total. Omitted, 256 MiB.\nThe RAM image file of an X-Processor 5 startup card can be about\n1 GiB. For X-Processor 5 bodies only: refused for EXR II and for\napplication-profile bodies (X-Processor 4, X-Processor Pro).",
+          "format": "uint64",
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "present": {
           "default": true,
           "description": "Whether the card is in the slot at power-on. Omitted, true.",

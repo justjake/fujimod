@@ -24,7 +24,7 @@ CAMERA is the camera description the MCP server's camera_open and Python's Board
 (catalog/schemas/emulator-camera.generated.schema.json): body (required, a catalog body such as\n\
 xh2s), firmware (a version such as 7.30, a firmware id, or none; the body's newest when omitted),\n\
 settings ({\"language\": \"en\", \"setup\": \"done\"}), sd_card, sd_card_2, cfexpress_card ({present,\n\
-write_protected, files | directory | image}), date, scene, picture (bars, a BMP path, video:..., fifo:...\n\
+write_protected, files | directory | image, max_file_bytes}), date, scene, picture (bars, a BMP path, video:..., fifo:...\n\
 or none; the flat stand-in when omitted), picture_ev (stops), picture_focus (N lens units or N% of\n\
 the travel), engine, execution_policy, firmware_files\n\
 ({update, boot_rom}), application_plan, face_result_profile and overlays. The body record is the\n\
@@ -706,6 +706,9 @@ impl Boot {
             write_protected: card.write_protected,
             image,
             files,
+            max_file_bytes: card
+                .max_file_bytes
+                .unwrap_or(boot::media::DEFAULT_MAX_FILE_BYTES),
         }
     }
 
