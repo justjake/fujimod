@@ -91,3 +91,6 @@ pub use dataset::{StorageInfo, checked_string};
 pub use event::{Event, EventSource};
 pub use managed::{ManagedTransport, TransactionHandler};
 pub use property::{DataType, ObjectProperty, Property, PropertyForm, Scalar, Value};
+
+mod streaming;
+pub use streaming::{ChunkSink, StreamingTransport};

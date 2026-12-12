@@ -66,9 +66,7 @@ impl<T: Transport> Session<T> {
         Ok(self.transport)
     }
 
-    /// One transaction. `send` is the host-to-device data phase. A device
-    /// data phase is collected whenever the device sends one.
-    pub async fn call(&mut self, code: u16, params: &[u32], send: Option<&[u8]>) -> Result<Reply> {
+    async fn start_command(&mut self, operation: u16, params: &[u32]) -> Result<u32> {
         if self.pending {
             return Err(Error::Protocol(
                 "unfinished transaction, reconnect before reuse".into(),
@@ -80,15 +78,22 @@ impl<T: Transport> Session<T> {
         self.pending = true;
         let transaction = self.transaction;
         self.transaction = self.transaction.wrapping_add(1);
-        let command: Vec<u8> = params.iter().flat_map(|p| p.to_le_bytes()).collect();
+        let payload: Vec<_> = params.iter().flat_map(|p| p.to_le_bytes()).collect();
         self.transport
             .send(Container {
                 kind: ContainerKind::Command,
-                code,
+                code: operation,
                 transaction,
-                payload: &command,
+                payload: &payload,
             })
             .await?;
+        Ok(transaction)
+    }
+
+    /// One transaction. `send` is the host-to-device data phase. A device
+    /// data phase is collected whenever the device sends one.
+    pub async fn call(&mut self, code: u16, params: &[u32], send: Option<&[u8]>) -> Result<Reply> {
+        let transaction = self.start_command(code, params).await?;
         if let Some(payload) = send {
             self.transport
                 .send(Container {
@@ -116,10 +121,17 @@ impl<T: Transport> Session<T> {
                 )));
             }
             match reply.kind {
-                ContainerKind::Data if data.is_none() && send.is_none() => {
+                ContainerKind::Data
+                    if data.is_none()
+                        && send.is_none()
+                        && (reply.code == 0 || reply.code == code) =>
+                {
                     data = Some(reply.payload)
                 }
                 ContainerKind::Response => {
+                    if reply.payload.len() > 20 || !reply.payload.len().is_multiple_of(4) {
+                        return Err(Error::Protocol("invalid response parameters".into()));
+                    }
                     self.pending = false;
                     if reply.code != RESPONSE_OK {
                         return Err(Error::Response {
@@ -127,10 +139,7 @@ impl<T: Transport> Session<T> {
                             code: reply.code,
                         });
                     }
-                    let (params, trailing) = reply.payload.as_chunks::<4>();
-                    if !trailing.is_empty() {
-                        return Err(Error::Protocol("incomplete response parameter".into()));
-                    }
+                    let (params, _) = reply.payload.as_chunks::<4>();
                     let params = params.iter().copied().map(u32::from_le_bytes).collect();
                     return Ok(Reply {
                         params,
@@ -138,6 +147,169 @@ impl<T: Transport> Session<T> {
                     });
                 }
                 other => return Err(Error::Protocol(format!("unexpected {other:?} container"))),
+            }
+        }
+    }
+}
+
+struct PhaseSink<'a, S> {
+    sink: &'a mut S,
+    transaction: u32,
+    operation: u16,
+    allow_data: bool,
+    kind: Option<ContainerKind>,
+    code: u16,
+    control: Vec<u8>,
+    length: usize,
+    received: usize,
+    event_transaction: u32,
+}
+impl<S: crate::ChunkSink> crate::ChunkSink for PhaseSink<'_, S> {
+    fn begin(&mut self, h: Container<usize>) -> Result<()> {
+        if h.kind != ContainerKind::Event && h.transaction != self.transaction {
+            return Err(Error::Protocol("stream transaction mismatch".into()));
+        }
+        match h.kind {
+            ContainerKind::Data if self.allow_data && (h.code == 0 || h.code == self.operation) => {
+                self.sink.begin(Container {
+                    kind: h.kind,
+                    code: h.code,
+                    transaction: h.transaction,
+                    payload: h.payload,
+                })?
+            }
+            ContainerKind::Response if h.payload <= 20 => {}
+            ContainerKind::Event if h.payload <= 12 => {}
+            _ => {
+                return Err(Error::Protocol(
+                    "unexpected streamed container or length".into(),
+                ));
+            }
+        }
+        self.event_transaction = h.transaction;
+        self.kind = Some(h.kind);
+        self.code = h.code;
+        self.length = h.payload;
+        Ok(())
+    }
+    fn write(&mut self, bytes: &[u8]) -> Result<()> {
+        self.received = self
+            .received
+            .checked_add(bytes.len())
+            .ok_or_else(|| Error::Protocol("stream size overflow".into()))?;
+        if self.received > self.length {
+            return Err(Error::Protocol("streamed data overrun".into()));
+        }
+        if self.kind == Some(ContainerKind::Data) {
+            self.sink.write(bytes)
+        } else {
+            if self.control.len() + bytes.len() > self.length {
+                return Err(Error::Protocol("streamed control overrun".into()));
+            }
+            self.control.extend_from_slice(bytes);
+            Ok(())
+        }
+    }
+}
+struct RejectData;
+impl crate::ChunkSink for RejectData {
+    fn begin(&mut self, _: Container<usize>) -> Result<()> {
+        Err(Error::Protocol("unexpected upload response data".into()))
+    }
+    fn write(&mut self, _: &[u8]) -> Result<()> {
+        Err(Error::Protocol("unexpected upload response data".into()))
+    }
+}
+impl<T: crate::StreamingTransport> Session<T> {
+    /// Download a whole data phase with bounded memory. The sink validates its
+    /// advertised size in `begin` and can cancel by returning an error. Errors
+    /// or dropping this future leave the session pending; reconnect before reuse.
+    pub async fn download_to<S: crate::ChunkSink>(
+        &mut self,
+        operation: u16,
+        params: &[u32],
+        sink: &mut S,
+    ) -> Result<Vec<u32>> {
+        let transaction = self.start_command(operation, params).await?;
+        self.finish_stream(operation, transaction, true, sink).await
+    }
+    /// Send exactly `length` source bytes as one data phase, then validate the
+    /// response. This supports SendObject following a successful SendObjectInfo.
+    pub async fn upload_from<R: futures_lite::io::AsyncRead + Unpin>(
+        &mut self,
+        operation: u16,
+        params: &[u32],
+        length: u32,
+        source: &mut R,
+    ) -> Result<Vec<u32>> {
+        crate::streaming::header(ContainerKind::Data, operation, self.transaction, length)?;
+        let transaction = self.start_command(operation, params).await?;
+        self.transport
+            .send_from(ContainerKind::Data, operation, transaction, length, source)
+            .await?;
+        self.finish_stream(operation, transaction, false, &mut RejectData)
+            .await
+    }
+    async fn finish_stream<S: crate::ChunkSink>(
+        &mut self,
+        operation: u16,
+        transaction: u32,
+        expect_data: bool,
+        sink: &mut S,
+    ) -> Result<Vec<u32>> {
+        let mut data_seen = false;
+        loop {
+            let mut phase = PhaseSink {
+                sink,
+                transaction,
+                operation,
+                allow_data: expect_data && !data_seen,
+                kind: None,
+                code: 0,
+                control: Vec::new(),
+                length: 0,
+                received: 0,
+                event_transaction: 0,
+            };
+            self.transport.receive_into(&mut phase).await?;
+            if phase.received != phase.length {
+                return Err(Error::Protocol("incomplete streamed payload".into()));
+            }
+            match phase.kind {
+                Some(ContainerKind::Data) => {
+                    data_seen = true;
+                }
+                Some(ContainerKind::Event) => {
+                    if self.events.len() >= 256 {
+                        return Err(Error::Protocol("event queue full".into()));
+                    }
+                    self.events
+                        .push_back(crate::Event::from_container(Container {
+                            kind: ContainerKind::Event,
+                            code: phase.code,
+                            transaction: phase.event_transaction,
+                            payload: phase.control,
+                        })?);
+                }
+                Some(ContainerKind::Response) => {
+                    let (params, trailing) = phase.control.as_chunks::<4>();
+                    if !trailing.is_empty() {
+                        return Err(Error::Protocol("incomplete response parameter".into()));
+                    }
+                    if phase.code != RESPONSE_OK {
+                        self.pending = false;
+                        return Err(Error::Response {
+                            operation,
+                            code: phase.code,
+                        });
+                    }
+                    if expect_data && !data_seen {
+                        return Err(Error::Protocol("missing download data phase".into()));
+                    }
+                    self.pending = false;
+                    return Ok(params.iter().copied().map(u32::from_le_bytes).collect());
+                }
+                _ => return Err(Error::Protocol("missing streamed header".into())),
             }
         }
     }
