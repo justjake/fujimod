@@ -98,25 +98,27 @@ pub async fn unsaved<T: Transport>(
     count: u32,
     saved: impl Fn(&Photo) -> bool,
 ) -> Result<Vec<(u32, ObjectInfo)>> {
-    scan(session, count, saved, || true).await
+    scan(session, count, saved, || true, |info, _| info).await
 }
 
-pub(crate) async fn scan<T: Transport>(
+pub(crate) async fn scan<T: Transport, U>(
     session: &mut Session<T>,
     count: u32,
     saved: impl Fn(&Photo) -> bool,
     mut proceed: impl FnMut() -> bool,
-) -> Result<Vec<(u32, ObjectInfo)>> {
+    map: impl Fn(ObjectInfo, Photo) -> U,
+) -> Result<Vec<(u32, U)>> {
     let mut photos = Vec::new();
     for handle in (1..=count).rev() {
         if !proceed() {
             return Err(Error::Canceled);
         }
         let info = object_info(session, handle).await?;
-        if saved(&Photo::from(&info)) {
+        let photo = Photo::from(&info);
+        if saved(&photo) {
             continue;
         }
-        photos.push((handle, info));
+        photos.push((handle, map(info, photo)));
     }
     Ok(photos)
 }

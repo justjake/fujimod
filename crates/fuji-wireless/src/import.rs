@@ -1,5 +1,6 @@
 //! Resumable PC AUTO SAVE batches. The caller chooses the persistence layer.
 //! Save receipts use the camera's original size even after post-processing.
+use crate::selection::{self, Plan};
 use crate::{
     Connection, Error, Photo, Result, abort, begin_import, download_part, finish, object_info,
     progress,
@@ -96,24 +97,25 @@ async fn transfer<S: AsyncRead + AsyncWrite + Unpin>(
     camera: &str,
     destination: &mut impl Destination,
     status: &mut Progress,
+    plan: impl Plan,
     notify: &mut impl FnMut(Progress) -> bool,
 ) -> Result<()> {
-    let pending = crate::autosave::scan(
-        session,
-        status.offered,
-        |photo| destination.saved(camera, photo),
-        || notify(*status),
-    )
-    .await?;
+    let pending = plan
+        .select(session, camera, destination, status.offered, || {
+            notify(*status)
+        })
+        .await?;
     status.total = pending.len() as u32;
     progress(session, 0, status.total).await?;
-    for (handle, info) in pending {
-        let photo = Photo::from(&info);
+    for (handle, photo) in pending {
         // Prime this handle again immediately before partial reads. A handle
         // need not survive a reconnect or even an intervening media change.
         let current: ObjectInfo = object_info(session, handle).await?;
         if Photo::from(&current) != photo {
             return Err(Error::Protocol("photo changed after listing".into()));
+        }
+        if destination.saved(camera, &photo) {
+            return Err(Error::Protocol("receipt changed after listing".into()));
         }
         save_original(
             session,
@@ -137,22 +139,71 @@ async fn transfer<S: AsyncRead + AsyncWrite + Unpin>(
 /// or report an interrupted import. Return false from notify to cancel between
 /// transactions. The socket owner supplies I/O deadlines.
 pub async fn receive<S: AsyncRead + AsyncWrite + Unpin>(
+    session: Connection<S>,
+    camera: &str,
+    destination: &mut impl Destination,
+    notify: impl FnMut(Progress) -> bool,
+) -> Result<Progress> {
+    receive_plan(
+        session,
+        camera,
+        destination,
+        selection::Automatic,
+        notify,
+        |_| {},
+    )
+    .await
+}
+
+/// Let the host select photos from this offer before transferring originals.
+/// The caller supplies socket deadlines and implements cancellation in the
+/// picker while awaiting input. Done finishes with zero selected photos.
+pub async fn receive_with_picker<S: AsyncRead + AsyncWrite + Unpin>(
+    session: Connection<S>,
+    camera: &str,
+    destination: &mut impl Destination,
+    limits: selection::Limits,
+    picker: &mut impl selection::Picker,
+    notify: impl FnMut(Progress) -> bool,
+) -> Result<Progress> {
+    limits.validate()?;
+    let plan = selection::Interactive {
+        limits,
+        picker,
+        stop: std::future::pending(),
+    };
+    receive_plan(session, camera, destination, plan, notify, |_| {}).await
+}
+
+pub(crate) async fn receive_plan<S: AsyncRead + AsyncWrite + Unpin>(
     mut session: Connection<S>,
     camera: &str,
     destination: &mut impl Destination,
+    plan: impl Plan,
     mut notify: impl FnMut(Progress) -> bool,
+    before_abort: impl FnOnce(&Error),
 ) -> Result<Progress> {
     let mut status = Progress {
         offered: begin_import(&mut session).await?,
         ..Default::default()
     };
-    match transfer(&mut session, camera, destination, &mut status, &mut notify).await {
+    match transfer(
+        &mut session,
+        camera,
+        destination,
+        &mut status,
+        plan,
+        &mut notify,
+    )
+    .await
+    {
         Ok(()) => {
             finish(session).await?;
             Ok(status)
         }
         Err(e @ Error::Ptp(fujimod_ptp::Error::Ended)) => Err(e),
         Err(cause) => {
+            before_abort(&cause);
             if let Err(cleanup) = abort(session, status.saved, status.total).await {
                 return Err(Error::Cleanup {
                     cause: Box::new(cause),
