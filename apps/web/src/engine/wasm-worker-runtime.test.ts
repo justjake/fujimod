@@ -465,6 +465,28 @@ test('application startup uses the catalog run, fixed boot ticks and normal phys
   assert.equal((await f.send({ action: 'save' })).type, 'reply');
 });
 
+test('a session without rewind still accepts controls and saves durable settings', async () => {
+  const f = setup();
+  f.manifest.construction = 'application';
+  f.manifest.session = { configurationId: 'xt30-201' };
+  f.manifest.rewind = false;
+  const boot = await f.send({
+    action: 'boot',
+    config: { ...f.config, firmwareId: 'xt30-201' },
+    dat: new ArrayBuffer(1),
+    files: [],
+    seedIdentity: [],
+  });
+  assert.equal(boot.type, 'reply', JSON.stringify(boot));
+  assert.equal((await f.send({ action: 'press', id: 'menu' })).type, 'reply');
+  assert.equal((await f.send({ action: 'release', id: 'menu' })).type, 'reply');
+  assert.equal((await f.send({ action: 'save' })).type, 'reply');
+  const result = await f.send({ action: 'checkpoint' });
+  assert.equal(result.type, 'error');
+  if (result.type === 'error') assert.match(result.error, /Rewind is unavailable/);
+  assert(!f.calls.some(({ action }) => action === 'checkpoint'));
+});
+
 test('first-start keys run once after calibration and leave existing camera settings alone', async () => {
   for (const restore of [false, true]) {
     const f = setup({

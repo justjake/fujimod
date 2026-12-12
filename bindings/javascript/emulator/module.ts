@@ -231,6 +231,7 @@ export function parseEmulatorManifest(value: unknown): EmulatorManifest {
         typeof manifest.prepared.bootRom !== 'string')) ||
     (manifest.executionPolicy !== undefined &&
       !['interactive', 'exact'].includes(manifest.executionPolicy)) ||
+    (manifest.rewind !== undefined && typeof manifest.rewind !== 'boolean') ||
     (manifest.jitThreshold !== undefined &&
       (!Number.isSafeInteger(manifest.jitThreshold) ||
         manifest.jitThreshold < 1 ||
@@ -327,6 +328,8 @@ export interface EmulatorManifest {
   prepared?: { document: string; bootRom: string };
   /** Override the default policy for native-parity qualification bundles. */
   executionPolicy?: ExecutionPolicyName;
+  /** Set false when a second machine image would exceed the browser heap. */
+  rewind?: boolean;
   /** Compile a translated block after this many executions, within the module's code budget. */
   jitThreshold?: number;
   /** Select the CPU rasterizer for DMP command lists. */
