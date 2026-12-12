@@ -196,12 +196,12 @@ impl FakeCamera {
             0x1007 => {
                 // A late image appears on the listing after the controller's
                 // one-second test timeout (polls every 500 ms).
-                if let Some((polls, jpeg)) = self.late.take() {
+                if let Some((polls, image)) = self.late.take() {
                     if polls == 0 {
                         self.objects.insert(self.next_handle, image);
                         self.next_handle += 1;
                     } else {
-                        self.late = Some((polls - 1, jpeg));
+                        self.late = Some((polls - 1, image));
                     }
                 }
                 let mut list = (self.objects.len() as u32).to_le_bytes().to_vec();
