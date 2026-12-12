@@ -92,6 +92,9 @@ fn valid_parameters([low, high]: [u16; 2], channels: u8) -> bool {
 }
 
 impl Controller {
+    /// Disconnect returns both Command Status and Disconnection Complete.
+    pub const MAX_RESPONSE_BYTES: usize = 7 + 7;
+
     pub fn new(config: Config) -> Result<Self, String> {
         if !address_valid(config.address) {
             return Err("invalid virtual Bluetooth address".into());
@@ -136,6 +139,10 @@ impl Controller {
     pub fn diagnostic_state(&self) -> serde_json::Value {
         serde_json::json!({
             "advertising":self.advertising, "connected":self.connected.is_some(),
+            "opcode": match self.packet.as_slice() {
+                [1, lo, hi, ..] => Some(format!("{:#06x}",u16::from_le_bytes([*lo,*hi]))),
+                _ => None,
+            },
             "h4_bytes":self.packet.len(), "fragment_bytes":self.fragment.0.len(),
             "outgoing":self.outgoing.len(),
         })

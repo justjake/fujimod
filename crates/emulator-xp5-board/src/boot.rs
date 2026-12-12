@@ -2080,9 +2080,12 @@ fn block_window(
         }
         BlockDevice::Pl011 { .. } => {
             options.insert("irq".into(), integer(u64::from(irq("irq").unwrap_or(0))));
-            let mut rl78 = toml::Table::new();
-            rl78.insert("flash_bytes".into(), integer(49152));
-            options.insert("rl78".into(), toml::Value::Table(rl78));
+            // Only port 0 is wired to the RL78 programming target.
+            if block.id == "uart" {
+                let mut rl78 = toml::Table::new();
+                rl78.insert("flash_bytes".into(), integer(49152));
+                options.insert("rl78".into(), toml::Value::Table(rl78));
+            }
             "pl011"
         }
         BlockDevice::Pl022 { source_hz, .. } if panel_select(selection, block)?.is_some() => {

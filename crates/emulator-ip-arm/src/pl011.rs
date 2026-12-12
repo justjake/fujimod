@@ -315,15 +315,23 @@ impl Device for Pl011 {
                 // refused without consuming the byte or losing its response.
                 // The queue models virtual backpressure, not UART wire timing.
                 let response = if let Some(peer) = &mut s.bluetooth {
-                    let mut next = peer.clone();
-                    let Ok(response) = next.receive(value as u8) else {
-                        return cx.unmodeled();
-                    };
-                    if response.len() > RX_CAPACITY - s.rx.len() {
-                        return cx.unmodeled();
+                    if s.rx.len() > RX_CAPACITY - Bluetooth::MAX_RESPONSE_BYTES {
+                        let mut next = peer.clone();
+                        let Ok(response) = next.receive(value as u8) else {
+                            return cx.unmodeled();
+                        };
+                        if response.len() > RX_CAPACITY - s.rx.len() {
+                            return cx.unmodeled();
+                        }
+                        *peer = next;
+                        response
+                    } else {
+                        let Ok(response) = peer.receive(value as u8) else {
+                            return cx.unmodeled();
+                        };
+                        debug_assert!(response.len() <= Bluetooth::MAX_RESPONSE_BYTES);
+                        response
                     }
-                    *peer = next;
-                    response
                 } else if let Some(peer) = &mut s.rl78 {
                     if s.rx.len() == RX_CAPACITY {
                         return cx.unmodeled();
