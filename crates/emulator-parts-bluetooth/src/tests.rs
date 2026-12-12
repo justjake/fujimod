@@ -254,8 +254,8 @@ fn informational_commands_report_only_the_virtual_le_peripheral() {
     assert_eq!(
         bits,
         [
-            5, 46, 47, 56, 57, 62, 63, 115, 117, 118, 119, 121, 197, 198, 200, 201, 202, 204, 205,
-            207, 208, 209, 222, 223, 227
+            5, 46, 47, 56, 57, 62, 63, 72, 73, 74, 75, 115, 117, 118, 119, 121, 197, 198, 200, 201,
+            202, 204, 205, 207, 208, 209, 222, 223, 227
         ]
     );
     for (opcode, data) in [
@@ -426,4 +426,18 @@ fn classic_scanning_stays_disabled_and_unsupported_requests_refuse() {
         assert!(feed(&mut c, &[1, 0x1a, 0x0c, 1, mode]).is_err());
         assert_eq!(c.packet, [1, 0x1a, 0x0c, 1]);
     }
+}
+
+#[test]
+fn baseband_configuration_roundtrip_and_invalid_writes() {
+    let mut c = controller();
+    assert_eq!(command(&mut c, 0x0c24, &[0x10, 6, 0x80])[6], 0);
+    assert_eq!(&command(&mut c, 0x0c23, &[])[7..], &[0x10, 6, 0x80]);
+    assert_eq!(command(&mut c, 0x0c26, &[0x60, 0])[6], 0);
+    for invalid in [&[1][..], &[0, 3], &[0, 4], &[0, 0x80]] {
+        assert_eq!(command(&mut c, 0x0c26, invalid)[6], 0x12);
+    }
+    assert_eq!(&command(&mut c, 0x0c25, &[])[7..], &[0x60, 0]);
+    c.voice_setting = 0x300;
+    assert!(!c.valid());
 }

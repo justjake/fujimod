@@ -78,6 +78,10 @@ pub struct Controller {
         with = "fujimod_emulator_devices::checkpoint::bytes"
     )]
     local_name: Vec<u8>,
+    #[serde(default)]
+    class_of_device: [u8; 3],
+    #[serde(default)]
+    voice_setting: u16,
     intervals: [u16; 2],
     channels: u8,
     advertising: bool,
@@ -167,6 +171,8 @@ impl Controller {
             own_address_type: 0,
             rand_counter: 0,
             local_name: empty_local_name(),
+            class_of_device: [0; 3],
+            voice_setting: 0,
             intervals: [0x0800; 2],
             channels: 7,
             advertising: false,
@@ -182,7 +188,8 @@ impl Controller {
     }
     pub fn valid(&self) -> bool {
         let fragment = &self.fragment.0;
-        local_name_valid(&self.local_name)
+        self.voice_setting < 0x300
+            && local_name_valid(&self.local_name)
             && address_valid(self.config.address)
             && (self.config.model == Model::Broadcom) == self.broadcom.is_some()
             && self.broadcom.as_ref().is_none_or(Broadcom::valid)
@@ -303,6 +310,7 @@ impl Controller {
                 mask[0] = 1 << 5; // Disconnect
                 mask[5] = 0xc0; // Set Event Mask, Reset
                 mask[7] = 0xc3; // Write/Read Local Name, Read/Write Scan Enable
+                mask[9] = 0x0f; // Class of device and voice setting
                 mask[14] = 0xe8; // Version, features, buffer size
                 mask[15] = 1 << 1; // BD_ADDR
                 mask[24] = 0x60; // Read and Write LE Host Support
@@ -327,6 +335,13 @@ impl Controller {
                 1..=3 => return Err("Classic inquiry/page scanning is not modeled".into()),
                 _ => response[6] = 0x12,
             },
+            // Baseband configuration also requested by hosts using only LE.
+            // Store the settings without providing an audio or Classic link.
+            0x0c23 if args.is_empty() => response.extend(self.class_of_device),
+            0x0c24 if args.len() == 3 => self.class_of_device.copy_from_slice(args),
+            0x0c25 if args.is_empty() => response.extend(self.voice_setting.to_le_bytes()),
+            // Core Vol 4 Part E §6.12 reserves bits 10..15 and input format 3.
+            0x0c26 if args.len() == 2 && word(args) < 0x300 => self.voice_setting = word(args),
             0x0c6c if args.is_empty() => response.extend([u8::from(self.le_host), 0]),
             0x0c6d if args.len() == 2 && args[0] <= 1 => self.le_host = args[0] == 1,
             0x1003 if args.is_empty() => response.extend(LMP_FEATURES),
@@ -434,11 +449,20 @@ impl Controller {
                 }
                 return Ok(result);
             }
-            0x0c03 | 0x0c01 | 0x2001 | 0x1009 | 0x2002 | 0x2006 | 0x2008 | 0x2009 | 0x200a
-            | 0x0406 | 0x0c6c | 0x0c6d | 0x1004 | 0x1001 | 0x1002 | 0x1003 | 0x1005 | 0x2003
-            | 0x201c | 0x2017 | 0x2018 | 0x2005 | 0x0c13 | 0x0c14 | 0x0c19 | 0x0c1a => {
-                response[6] = 0x12
-            }
+            0x0406
+            | 0x0c01
+            | 0x0c03
+            | 0x0c13..=0x0c14
+            | 0x0c19..=0x0c1a
+            | 0x0c23..=0x0c26
+            | 0x0c6c..=0x0c6d
+            | 0x1001..=0x1005
+            | 0x1009
+            | 0x2001..=0x2003
+            | 0x2005..=0x2006
+            | 0x2008..=0x200a
+            | 0x2017..=0x2018
+            | 0x201c => response[6] = 0x12,
             _ => return Err(format!("unsupported Bluetooth HCI command {opcode:#06x}")),
         }
         response[2] = (response.len() - 3) as u8;
