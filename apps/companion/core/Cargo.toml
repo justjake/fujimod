@@ -1,0 +1,20 @@
+[workspace]
+
+[package]
+name = "fujimod-companion"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+crux_core = "0.17"
+fujimod-fuji-wireless = { path = "../../../crates/fuji-wireless" }
+fujimod-ptp = { path = "../../../crates/ptp" }
+futures-lite = "2"
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = "1"
+sha2 = "0.10"

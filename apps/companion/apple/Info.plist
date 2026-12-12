@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+<key>CFBundleExecutable</key><string>$(EXECUTABLE_NAME)</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleName</key><string>FujiMod</string>
+<key>CFBundleShortVersionString</key><string>0.1</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>UISupportedInterfaceOrientations~ipad</key><array>
+<string>UIInterfaceOrientationPortrait</string>
+<string>UIInterfaceOrientationPortraitUpsideDown</string>
+<string>UIInterfaceOrientationLandscapeLeft</string>
+<string>UIInterfaceOrientationLandscapeRight</string>
+</array>
+<key>UILaunchScreen</key><dict/>
+<key>UIApplicationSceneManifest</key><dict><key>UIApplicationSupportsMultipleScenes</key><false/></dict>
+<key>NSPhotoLibraryUsageDescription</key><string>View imported photos at full size and adjust their locations in Photos.</string>
+<key>NSPhotoLibraryAddUsageDescription</key><string>Save photographs received from your Fujifilm camera to Photos.</string>
+<key>NSLocalNetworkUsageDescription</key><string>Find your camera and receive photographs over Wi-Fi.</string>
+<key>NSLocationUsageDescription</key><string>Match your location to the capture times of imported photos.</string>
+<key>NSLocationWhenInUseUsageDescription</key><string>Match the places you shoot to the capture times of imported photos, even with your screen locked. Stop geotagging to end recording.</string>
+<key>NSLocationDefaultAccuracyReduced</key><true/>
+<key>UIBackgroundModes</key><array><string>location</string></array>
+</dict></plist>

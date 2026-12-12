@@ -1,0 +1,178 @@
+# FujiMod Companion
+
+The iPhone, iPad and Mac app listens for PC AUTO SAVE on the same Wi-Fi network as
+the camera. The initial targets are X70 1.10 and X100T 1.11. Stock cameras
+start each import from playback. Sending new shots while staying in REC
+requires camera support that is still under development.
+
+See the [product specification and implementation checklist](SPEC.md) for
+the native apps and shared Crux core.
+
+## Build
+
+Use an Apple silicon Mac, Xcode with the iOS 18 or newer SDK, XcodeGen,
+mise and Rust via rustup. From this directory run
+
+```sh
+mise install resvg@0.51.0
+mise exec -- rustup target add aarch64-apple-ios-sim aarch64-apple-ios
+cd apple
+mise exec github:yonaskolb/XcodeGen@2.49.1 -- xcodegen generate
+open Companion.xcodeproj
+```
+
+Use Companion for iOS 18 or later and CompanionMac for macOS 15 or later.
+Both schemes share the SwiftUI sources and build the Crux core for their target.
+Each renders the website’s [camera SVGs](../web/src/ui/camera-illustrations)
+into the app bundle and builds the Rust static library before linking Swift.
+The build script uses the Rust toolchain pinned in the repository’s mise.toml.
+Run the Companion tests for the app bridge, navigation, clock parsing and location matching. For a device,
+select a signing team and bundle identifier. Stock broadcast discovery also
+requires an approved multicast capability on the identifier, a profile that
+contains it and the build setting `ENTITLEMENT_FILE=Multicast.entitlements`.
+See [Apple's local network guidance](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy).
+The default build accepts a directed test offer without that entitlement.
+
+## Import
+
+1. Enable Personal Hotspot on the iPhone. Start registration on Camera. Allow
+   local network access. In PC AUTO SAVE SETTING on the camera, select the
+   phone’s hotspot and enter its password. A shared trusted Wi-Fi network
+   can also be used. The app never joins a network hosted by the camera.
+   The camera announces itself and the app opens the PTP connection back
+   to the camera over the same network.
+   Check the destination name on both screens. This protocol checks names and
+   source addresses but provides no cryptographic authentication.
+2. Allow Photos additions. The app remembers one registered camera and
+   resumes listening on launch until stopped. To change cameras, stop the
+   receiver and choose Register camera in Camera settings.
+3. For geotags, match the camera clock to the phone's local time and turn on
+   Geotag photos before shooting. Leave it on until the import finishes.
+   The app requests approximate location by default and enables background
+   updates only during this session. iOS can suspend or terminate an app.
+4. In PLAYBACK MENU, select PC AUTO SAVE and the registered destination.
+   By default the receiver imports all unsaved photos and listens again.
+
+### Photos
+
+For a selective import, open **Photos → On Camera → Choose photos** before
+step 4. This applies to the next offer only. The receiver reads up to 24
+entries per page, newest first. It requests advertised thumbnails and shows
+filenames when no preview is available. Selections carry across pages.
+Choose Import to download the selected originals or Done to leave. The
+receiver aborts after two minutes without input. The camera may time out
+sooner. Unselected photos remain eligible for future automatic imports.
+
+**Imported** shows local previews and receipts. New imports store the
+Apple Photos identifier when available. Viewing a full-size photo or
+changing its location requires read/write permission for that asset.
+The filmstrip, swipes and arrow keys select adjacent imports. Pinch or
+double-tap to zoom and drag to pan. With read access the viewer requests
+the full image on open. Otherwise the expand action asks for that access.
+Cancel loading returns to the preview and ignores late image callbacks.
+Location edits affect Apple Photos. The receipt retains the import-time
+geotag status.
+
+The Crux core matches the nearest usable fix within five minutes of capture,
+with a reported horizontal uncertainty up to 5 km. Samples stay in memory and
+are erased when geotagging stops. A match sets the location on the Photos
+asset. The original bytes and the camera's location settings are unchanged.
+The activity log records session events and available battery readings.
+It excludes image contents and coordinates.
+
+## Architecture
+
+The [architecture decision](SPEC.md#crux-application-architecture) puts
+all application state, screens, menus and behavior in one Crux app.
+Native shells render the shared view model and execute platform effects.
+
+The Apple shell owns one long-lived Rust application. UI events, worker
+events and permission results pass through Crux. The model in
+[app.rs](core/src/app.rs) owns navigation, registration, receiver lifecycle,
+history, location matching and photo selection. [presentation.rs](core/src/presentation.rs)
+projects native destinations, actions, settings sections and detail state.
+The worker borrows the same application for each PC AUTO SAVE session.
+
+[Session.swift](apple/Sources/Session.swift) interprets commands and publishes
+immutable snapshots. The shell links a static library through a JSON/C
+interface. Platform adapters provide location, Photos access, preference
+storage and the synchronous PhotoKit publication callback. Rust stages
+and commits receipts and restores the library off the UI thread. Progress
+frames carry a library revision so unchanged receipts stay out of the bridge.
+The Rust worker uses
+[fuji-wireless](../../crates/fuji-wireless/README.md) for discovery and transfers.
+An Android shell and its platform integrations are still needed.
+
+Each completed file requires a PhotoKit commit and a receipt keyed by camera
+name, filename, capture date and size. A failed file starts from byte zero
+on the next offer. Killing the app between Photos commit and receipt rename
+can cause a duplicate. Deleting a photo outside the app leaves its receipt.
+
+## Repeatable tests
+
+Run the Companion scheme on a simulator. The unit tests check the Swift
+bridge and location matching. The UI tests exercise photo sources,
+navigation, Settings and the viewer. Use the local peer below to import
+at least two distinct JPEGs before running the viewer tests.
+
+Run the cancellation case with add-only access and the location editor
+case with read/write access to the imported asset. The latter opens the
+editor and cancels without changing the asset. A Photos permission prompt
+that never appears prevents checking full-size viewing and location editing.
+
+From `core`, with PC AUTO SAVE ports free, run
+
+```sh
+cargo test --locked --all-targets
+cargo test --locked --example camera -- --ignored --nocapture
+cargo clippy --locked --all-targets -- -D warnings
+```
+
+The second command runs real sockets through the app's C interface. It sends
+two entries, imports one selected multi-part object and offers it again.
+
+For the Photos test, use a JPEG you own. Start registration, then substitute
+the phone's Wi-Fi IPv4 address (127.0.0.1 on a simulator) and the destination
+printed by the first command. Keep the Mac and device in the same time zone.
+
+```sh
+cargo run --locked --example camera -- "$PHONE" register
+stamp=$(date +%Y%m%dT%H%M%S)
+cargo run --locked --example camera -- "$PHONE" "$DESTINATION" "$JPEG" "$stamp" 0
+cargo run --locked --example camera -- "$PHONE" "$DESTINATION" "$JPEG" "$stamp" 0
+```
+
+Expect one asset and zero image bytes on the repeat. Check the location and
+capture time in Photos. For a stale-clock test, send a date from last year
+and check that the current location was omitted.
+
+For a selective import, tap Choose photos, then run
+
+```sh
+cargo run --locked --example camera -- gallery "$PHONE" "$DESTINATION" "$(date +%Y%m%dT%H%M%S)" "$JPEG" "$OTHER_JPEG"
+```
+
+Select one thumbnail. Verify that only the corresponding original is sent
+and that Imported shows the new receipt.
+
+## Locked phone and battery trial
+
+Use a physical iPhone, unplugged and disconnected from the debugger. Grant
+permissions in the foreground first. Start geotagging and wait for a location
+update in Session activity. Lock the phone and leave it stationary. From
+the Mac, send another JPEG after a delay. Use a fresh capture time for each
+trial, for example
+
+```sh
+sleep 900
+cargo run --locked --example camera -- "$PHONE" "$DESTINATION" "$JPEG" "$(date +%Y%m%dT%H%M%S)" 0
+```
+
+Compare the peer's completion time, the save in Session activity and the
+time the phone was unlocked. A first delivery after unlock counts as a miss.
+Repeat at rest and while moving, with geotagging off and on. Compare equal
+duration idle, location-only, receiver-only and combined runs at the same
+screen state, signal strength, shot count and file sizes. Record elapsed
+time, missed transfers and battery change from the phone. Measure camera
+battery separately once a shooting-mode sender is available. A simulator
+cannot establish locked-device reliability or battery drain.
