@@ -19,12 +19,12 @@ val nativeArgs = listOf(
 )
 
 // Cargo checks its own dependency graph, including path dependencies outside this module.
-val hostCore by tasks.registering(Exec::class) {
+val hostCore = tasks.register<Exec>("hostCore") {
     workingDir("../core")
     commandLine(nativeArgs)
 }
 
-val deviceCore by tasks.registering(Exec::class) {
+val deviceCore = tasks.register<Exec>("deviceCore") {
     workingDir("../core")
     commandLine(nativeArgs + listOf("--target", rustTarget, "--release"))
     doFirst {
@@ -35,13 +35,13 @@ val deviceCore by tasks.registering(Exec::class) {
     }
 }
 
-val packageCore by tasks.registering(Sync::class) {
+val packageCore = tasks.register<Sync>("packageCore") {
     dependsOn(deviceCore)
     from(output.map { it.file("$rustTarget/release/libfujimod_companion.so") })
     into(jniLibs.map { it.dir("arm64-v8a") })
 }
 
-android {
+extensions.configure<com.android.build.api.dsl.LibraryExtension> {
     namespace = "com.fujimod.companion"
     compileSdk = 37
     ndkVersion = ndkRelease

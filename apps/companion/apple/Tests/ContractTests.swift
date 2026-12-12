@@ -6,7 +6,7 @@ final class ContractTests: XCTestCase {
   private struct Step: Decodable {
     let input: Input?
     let tap: [Int]?
-    let effects: [Operation]
+    let effects: [FujiMod.Operation]
     let primary: String
     let enabled: Bool?
     let menu: [[String]]?
