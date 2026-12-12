@@ -944,7 +944,7 @@
                 "decoder": 0,
                 "selections": [
                   {
-                    "choice": 1,
+                    "choice": 0,
                     "word": 0
                   },
                   {
@@ -2462,6 +2462,9 @@
           "output_settle_ticks": 2,
           "reset_ready": true
         },
+        "companion": {
+          "kind": "companion"
+        },
         "control_bus0": {
           "kind": "i2c",
           "modes": [
@@ -2486,6 +2489,12 @@
           "frame_ticks": 400000,
           "stop_ticks": 2,
           "output_hold": true
+        },
+        "dram_controller": {
+          "kind": "dram"
+        },
+        "dram_phy": {
+          "kind": "dram-phy"
         },
         "encoder_command_dial": {
           "kind": "encoder",
@@ -2543,6 +2552,9 @@
           "max_command_capture_bytes": 524288,
           "copy_profile": "vg-32bpp-untile-unrotated",
           "clear_profile": "declared-vg-ui-primitives-unmeasured"
+        },
+        "hdmi": {
+          "kind": "hdmi"
         },
         "hdmisink": {
           "kind": "hdmi-sink",
@@ -2604,6 +2616,9 @@
           "kind": "lz",
           "resize": "declared_packed_pyramid",
           "resize_ticks": 50000
+        },
+        "memory_dma": {
+          "kind": "memory-dma"
         },
         "nand": {
           "kind": "nand",
@@ -2699,6 +2714,12 @@
               "delay_ticks": 2
             }
           }
+        },
+        "peripheral_20_parameters": {
+          "kind": "parameters"
+        },
+        "peripheral_25_outputcontrol": {
+          "kind": "block86000"
         },
         "peripheral_29_displayformatter": {
           "kind": "formatter",
@@ -2800,6 +2821,9 @@
         "release": {
           "kind": "core-release",
           "released": false
+        },
+        "reset_control": {
+          "kind": "reset"
         },
         "scanout": {
           "kind": "scanout",
