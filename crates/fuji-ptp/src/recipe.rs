@@ -87,8 +87,12 @@ impl Recipe {
         for (setting, value) in &self.settings {
             let valid = match setting {
                 Highlight | Shadow => matches!(value, Value::HalfSteps(_)),
-                DynamicRange
-                | Kelvin
+                // The X-T30 II also reports automatic DR as a separate choice.
+                DynamicRange => {
+                    matches!(value, Value::Integer(_))
+                        || matches!(value, Value::Choice(name) if name == "AUTO")
+                }
+                Kelvin
                 | WhiteBalanceRed
                 | WhiteBalanceBlue
                 | Color

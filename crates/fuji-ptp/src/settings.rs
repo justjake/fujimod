@@ -1,4 +1,7 @@
 //! Capability-driven live and custom-slot settings, with explicit write authorization.
+mod review;
+pub use review::{DependencyConsequence, Omission, PlannedChange, Review, ReviewIssue, review};
+
 use crate::recipe::{Recipe, Setting, Value};
 use fujimod_ptp::{self as ptp, DeviceInfo, Session, Transport};
 use std::collections::{BTreeMap, BTreeSet};
