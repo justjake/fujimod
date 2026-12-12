@@ -85,23 +85,26 @@ enum Library {
       try? data?.write(
         to: thumbnail(item.id), options: .atomic)
     }
-    var localID: String?
+    var prepared = false
     do {
       try PHPhotoLibrary.shared().performChangesAndWait {
         let request = PHAssetCreationRequest.forAsset()
+        guard let id = request.placeholderForCreatedAsset?.localIdentifier,
+          fm_prepare_photo(publication, id, fix != nil)
+        else { return }
+        prepared = true
         let options = PHAssetResourceCreationOptions()
         options.originalFilename = name
         options.uniformTypeIdentifier = type.identifier
         request.addResource(
           with: type.conforms(to: .movie) ? .video : .photo, fileURL: path, options: options)
-        localID = request.placeholderForCreatedAsset?.localIdentifier
         if let time { request.creationDate = time }
         if let fix { request.location = fix }
       }
+      guard prepared else { throw CocoaError(.fileWriteUnknown) }
     } catch {
       try? FileManager.default.removeItem(at: thumbnail(item.id))
       throw error
     }
-    fm_photo_saved(publication, localID, fix != nil)
   }
 }

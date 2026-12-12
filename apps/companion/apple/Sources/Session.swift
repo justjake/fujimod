@@ -71,6 +71,14 @@ private final class Worker: @unchecked Sendable {
     do {
       let delivery = try JSONDecoder().decode(Delivery.self, from: data)
       try Library.save(delivery, core: core, publication: publication)
+      #if DEBUG && targetEnvironment(simulator)
+        // Exercise relaunch between PhotoKit's commit and the receiver's acknowledgment.
+        if UserDefaults.standard.bool(forKey: "LiveTestPeer"),
+          UserDefaults.standard.bool(forKey: "InterruptAfterSave")
+        {
+          _exit(0)
+        }
+      #endif
       return true
     } catch {
       send(.failure(message: error.localizedDescription))
@@ -295,11 +303,17 @@ private final class Worker: @unchecked Sendable {
       runtime.begin(request) { [weak self] id in self?.send(.transferExpired(request: id)) }
     case .endTransfer(let request):
       runtime.end(request)
-    case .loadHistory:
+    case .loadHistory(let retry):
       Task {
         let app = core
         await Task.detached(priority: .utility) {
-          fm_restore_history(app.pointer, Library.folder.path)
+          fm_restore_history(app.pointer, Library.folder.path, retry) { asset in
+            let access = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+            guard let asset, access == .authorized || access == .limited else { return false }
+            return PHAsset.fetchAssets(
+              withLocalIdentifiers: [String(cString: asset)], options: nil
+            ).firstObject != nil
+          }
         }.value
         send(.refresh)
         #if DEBUG

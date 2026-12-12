@@ -59,10 +59,16 @@ func symbol(_ role: String) -> String {
 struct CommandButton: View {
   @EnvironmentObject var session: Session
   let control: Control
-  init(_ control: Control) { self.control = control }
+  let id: String?
+  init(_ control: Control, id: String? = nil) {
+    self.control = control
+    self.id = id
+  }
   var body: some View {
-    Button(control.title, systemImage: symbol(control.icon)) { session.invoke(control.action) }
-      .disabled(!control.enabled).opacity(control.enabled ? 1 : 0.42)
+    Button(control.title, systemImage: symbol(control.icon)) {
+      session.invoke(control.action, id: id)
+    }
+    .disabled(!control.enabled).opacity(control.enabled ? 1 : 0.42)
   }
 }
 
@@ -281,6 +287,17 @@ private struct Camera: View {
             }
           }.toggleStyle(.switch).tint(.green).disabled(!view.geotag.enabled).padding(.vertical, 13)
         }.padding(.horizontal, 18).panel()
+        ForEach(view.recovery) { item in
+          VStack(alignment: .leading, spacing: 10) {
+            Label(item.title, systemImage: "exclamationmark.triangle")
+              .font(.headline).foregroundStyle(.orange)
+            Text(item.message).font(.subheadline).foregroundStyle(.secondary)
+            ViewThatFits(in: .horizontal) {
+              HStack { recoveryActions(item) }.fixedSize()
+              VStack(alignment: .leading) { recoveryActions(item) }
+            }.buttonStyle(.bordered).labelStyle(.titleOnly)
+          }.frame(maxWidth: .infinity, alignment: .leading).padding(18).panel()
+        }
         if let alternate = view.alternative {
           CommandButton(alternate).frame(maxWidth: .infinity).padding(.vertical, 12)
         }
@@ -291,6 +308,11 @@ private struct Camera: View {
         }
       }
     }
+  }
+
+  @ViewBuilder private func recoveryActions(_ item: AppView.Recovery) -> some View {
+    if let check = item.check { CommandButton(check, id: item.id) }
+    CommandButton(item.retry, id: item.id)
   }
 
   private func imports(_ latest: Receipt) -> some View {

@@ -44,6 +44,8 @@ pub struct Receipt {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Action {
+    CheckImport,
+    AllowReimport,
     Pair,
     ShowCode,
     ConfirmPairing,
@@ -104,6 +106,12 @@ pub enum AssetFailure {
     Unavailable,
 }
 
+#[derive(Deserialize, Debug)]
+pub struct Interrupted {
+    pub token: String,
+    pub item: Delivery,
+}
+
 // Externally tagged variants match Swift's synthesized Codable representation.
 // An empty request uses an empty object as its payload.
 #[derive(Deserialize)]
@@ -151,6 +159,7 @@ pub enum Input {
     },
     History {
         items: Vec<Receipt>,
+        interrupted: Option<Vec<Interrupted>>,
     },
     Saved {
         item: Receipt,
@@ -196,7 +205,9 @@ pub enum Operation {
         request: u64,
         content: String,
     },
-    LoadHistory {},
+    LoadHistory {
+        retry: Option<String>,
+    },
     ClearCode {},
     SavePairing {
         request: u64,
@@ -316,7 +327,10 @@ pub struct Model {
     pub history_version: u64,
     pub detail: Option<Detail>,
     pub activity: bool,
-    read_access: ReadAccess,
+    pub read_access: ReadAccess,
+    pub interrupted: Vec<Interrupted>,
+    pub checking: bool,
+    check_permission: Option<u64>,
     sequence: u64,
     transfer: Option<u64>,
     pub log: VecDeque<String>,
@@ -434,7 +448,7 @@ impl Model {
                 let camera = camera.filter(|name| !name.trim().is_empty());
                 self.stock_camera = camera.clone();
                 self.camera = profile.map(|id| format!("pair/{id}")).or(camera);
-                ops.push(Operation::LoadHistory {});
+                ops.push(Operation::LoadHistory { retry: None });
                 if resume {
                     self.begin(false, ops);
                 }
@@ -525,7 +539,11 @@ impl Model {
                 }
             }
             Failure { message } => self.issue = Some(message),
-            History { items } => {
+            History { items, interrupted } => {
+                if let Some(pending) = interrupted {
+                    self.interrupted = pending;
+                    self.checking = false;
+                }
                 let mut ids: std::collections::HashSet<_> =
                     self.history.iter().map(|r| r.item.id.clone()).collect();
                 self.history_version += 1;
@@ -581,6 +599,24 @@ impl Model {
                 ops.push(Operation::Matched { fix });
             }
             PhotoAccess { access, request } => {
+                if request.is_some() && self.check_permission == request {
+                    self.check_permission = None;
+                    self.read_access = access;
+                    if access.readable() {
+                        ops.push(Operation::LoadHistory { retry: None });
+                    } else {
+                        self.checking = false;
+                    }
+                    return;
+                }
+                if request.is_none()
+                    && access.readable()
+                    && !self.checking
+                    && !self.interrupted.is_empty()
+                {
+                    self.checking = true;
+                    ops.push(Operation::LoadHistory { retry: None });
+                }
                 if let Some(request) = request {
                     let Some(d) = &mut self.detail else { return };
                     if d.task != Some(PhotoTask::Authorizing(request)) {
@@ -685,6 +721,26 @@ impl Model {
     ) {
         use Action::*;
         match action {
+            CheckImport | AllowReimport
+                if !self.checking
+                    && (action == AllowReimport
+                        || self.read_access == ReadAccess::Undetermined)
+                    && self.interrupted.iter().any(|pending| {
+                        Some(&pending.token) == id.as_ref()
+                            && Some(&pending.item.camera) == self.camera.as_ref()
+                    }) =>
+            {
+                self.checking = true;
+                if action == CheckImport {
+                    self.sequence += 1;
+                    self.check_permission = Some(self.sequence);
+                    ops.push(Operation::AuthorizeRead {
+                        request: self.sequence,
+                    });
+                } else {
+                    ops.push(Operation::LoadHistory { retry: id });
+                }
+            }
             Pair if self.hotspot && !self.live && self.run == Run::Idle && self.setup.is_none() => {
                 self.issue = None;
                 self.tab = Tab::Camera;
@@ -944,7 +1000,7 @@ mod tests {
         assert!(matches!(
             launch(&app).effects[..],
             [
-                Operation::LoadHistory {},
+                Operation::LoadHistory { retry: None },
                 Operation::AuthorizePhotos { run: 1 }
             ]
         ));

@@ -243,8 +243,7 @@ mod tests {
         }
         sink.photos
             .push(fs::read(sink.folder.join("incoming.part")).unwrap());
-        unsafe { crate::fm_photo_saved(out, c"asset".as_ptr(), false) };
-        true
+        unsafe { crate::fm_prepare_photo(out, c"asset".as_ptr(), false) }
     }
 
     #[test]

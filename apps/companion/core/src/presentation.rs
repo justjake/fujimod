@@ -173,6 +173,15 @@ pub struct PhotoView {
 }
 
 #[derive(Serialize)]
+struct Recovery {
+    id: String,
+    title: String,
+    message: &'static str,
+    check: Option<Control>,
+    retry: Control,
+}
+
+#[derive(Serialize)]
 struct PairingView {
     title: &'static str,
     code: bool,
@@ -190,6 +199,7 @@ pub struct AppView {
     destinations: Vec<Destination>,
     tab: Tab,
     settings: Vec<Section>,
+    recovery: Vec<Recovery>,
     camera: Option<String>,
     illustration: Option<&'static str>,
     destination: String,
@@ -226,6 +236,25 @@ pub struct AppView {
 }
 
 impl Model {
+    fn recovery(&self) -> Vec<Recovery> {
+        use crate::app::ReadAccess;
+        self.interrupted.iter()
+            .filter(|pending| Some(&pending.item.camera) == self.camera.as_ref())
+            .map(|pending| Recovery {
+                id: pending.token.clone(),
+                title: pending.item.photo.filename.clone(),
+                message: match self.read_access {
+                    ReadAccess::Full => "Couldn’t find this import in Photos. Check for a copy before importing again.",
+                    ReadAccess::Limited => "This photo wasn’t found in the selection shared with FujiMod. Importing again could create a duplicate.",
+                    _ => "This photo may already be in Photos. Importing it again could create a duplicate.",
+                },
+                check: (self.read_access == ReadAccess::Undetermined)
+                    .then(|| button(Action::CheckImport, "Check Photos", "photos", !self.checking)),
+                retry: button(Action::AllowReimport, "Allow Reimport", "download", !self.checking),
+            })
+            .collect()
+    }
+
     pub fn view(&self) -> AppView {
         use Action::*;
         let registered = self.camera.is_some();
@@ -472,6 +501,7 @@ impl Model {
                     icon: "recipes",
                 },
             ],
+            recovery: self.recovery(),
             settings: if self.live {
                 vec![Section {
                     title: "FujiMod",

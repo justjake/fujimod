@@ -158,11 +158,16 @@ impl View {
 /// Keep processing and projecting a single frame atomic across platform and SDK threads.
 /// Native callbacks always run after releasing the lock.
 #[derive(Default)]
-pub struct Application(std::sync::Mutex<Core<Companion>>);
+pub struct Application {
+    core: std::sync::Mutex<Core<Companion>>,
+    // Never hold the Crux lock across a platform callback. A concurrent
+    // restore must not inspect an in-flight Photos transaction.
+    journal: std::sync::Mutex<()>,
+}
 
 impl Application {
     fn dispatch(&self, event: Event) -> Frame {
-        let core = self.0.lock().expect("application event");
+        let core = self.core.lock().expect("application event");
         let mut effects = Vec::new();
         for effect in core.process_event(event) {
             if let Effect::Platform(request) = effect {
@@ -175,7 +180,7 @@ impl Application {
         }
     }
     fn receiver(&self) -> View {
-        self.0.lock().expect("receiver snapshot").view().receiver
+        self.core.lock().expect("receiver snapshot").view().receiver
     }
 }
 
@@ -227,38 +232,51 @@ pub unsafe extern "C" fn fm_frame_free(frame: *mut c_char) {
     drop(unsafe { CString::from_raw(frame) });
 }
 
-/// A borrowed output slot, valid only during synchronous asset publication.
-#[derive(Default)]
-pub struct Publication {
-    committed: Option<(Option<String>, bool)>,
-}
+pub use stage::Publication;
 
+/// Persist the proposed system-library identifier before submitting the asset.
+/// The synchronous platform callback returns true only after the save commits.
+///
 /// # Safety
-/// Use only the publication supplied by the current callback. A non-null asset
-/// identifier must be a live, NUL-terminated string until this function returns.
+/// Pass the current callback's exclusive publication and a live NUL-terminated
+/// identifier. Finish before the callback returns. Never retain either pointer.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn fm_photo_saved(out: *mut Publication, asset: *const c_char, tagged: bool) {
-    let id = if asset.is_null() {
-        None
-    } else {
-        unsafe { CStr::from_ptr(asset) }
-            .to_str()
-            .ok()
-            .map(String::from)
+pub unsafe extern "C" fn fm_prepare_photo(
+    out: *mut Publication,
+    asset: *const c_char,
+    tagged: bool,
+) -> bool {
+    if out.is_null() || asset.is_null() {
+        return false;
+    }
+    let Ok(id) = unsafe { CStr::from_ptr(asset) }.to_str() else {
+        return false;
     };
-    unsafe { &mut *out }.committed = Some((id, tagged));
+    unsafe { &mut *out }.prepare(id, tagged).is_ok()
 }
 
 /// # Safety
-/// Keep the application and NUL-terminated folder path live until return.
-/// Call from a background thread. The next render will include the restored library.
+/// Keep app, folder and any retry token live for the synchronous call. The
+/// platform probe only borrows its identifier during the call. Run off the UI thread.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn fm_restore_history(app: *const Application, folder: *const c_char) {
+pub unsafe extern "C" fn fm_restore_history(
+    app: *const Application,
+    folder: *const c_char,
+    retry: *const c_char,
+    exists: extern "C" fn(*const c_char) -> bool,
+) {
     let Ok(path) = unsafe { CStr::from_ptr(folder) }.to_str() else {
         return;
     };
-    let items = stage::history(std::path::Path::new(path));
-    unsafe { &*app }.dispatch(Event::Input(Input::History { items }));
+    let retry = if retry.is_null() {
+        None
+    } else {
+        unsafe { CStr::from_ptr(retry) }.to_str().ok()
+    };
+    let app = unsafe { &*app };
+    stage::restore(app, std::path::Path::new(path), retry, |id| {
+        CString::new(id).is_ok_and(|value| exists(value.as_ptr()))
+    });
 }
 
 type Callback = extern "C" fn(*mut c_void, *const c_char, *mut Publication) -> bool;
