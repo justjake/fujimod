@@ -7,14 +7,33 @@ describes recipe and native backup operations.
 
 ## Camera control
 
-Read `Session::device_info` and pass the controls of interest to
-`controls::inspect`. A control missing from the advertised list is unknown.
+Read `Session::device_info` and use `controls::advertised(&info)` for the
+recognized controls in camera order, without additional requests. For example,
+to inspect just the focus controls on the active connection:
+
+```rust
+use fujimod_fuji_ptp::controls::{self, Group};
+
+let info = session.device_info().await?;
+let focus: Vec<_> = controls::advertised(&info)
+    .filter(|control| control.group() == Group::Focus)
+    .collect();
+let observed = controls::inspect(&mut session, &info, &focus).await?;
+```
+
+`Control::ALL` lists the whole catalog. `Control::from_code` resolves individual
+codes from a descriptor or a PTP `DevicePropChanged` event. Keep the raw code
+when the result is `None`. Re-read the descriptor to see what changed.
+A control missing from the advertised list is unknown.
 Some bodies expose a value even when the descriptor request fails. A refused descriptor leaves support unknown.
 Read the returned property for its type, current value, writable flag and range
 or possible values. `controls::change` refreshes that descriptor and checks
 the actual value after a write. Physical dials can constrain exposure controls.
-The codes are documented in [libfuji](https://github.com/petabyt/libfuji/blob/master/lib/fujiptp.h)
-and [libgphoto2](https://github.com/gphoto/libgphoto2/blob/master/camlibs/ptp2/ptp.h).
+The codes are documented in [libfuji](https://github.com/petabyt/libfuji/blob/59034fb7aa26a7a62f9c20e2f5f9442454753c1f/lib/fujiptp.h)
+and [libgphoto2](https://github.com/gphoto/libgphoto2/blob/29e59e2d03620cb65da0ebde4ea4113a697757ca/camlibs/ptp2/ptp.h).
+Live recipe names follow the [live shooting property map](https://github.com/zgrimz/fujifilm-ptp-reference/blob/d78c79b7558169bace8cace483daf6975eb148aa/docs/02-properties.md#live-shooting-properties),
+including D029 (Color Chrome) and D104 (monochrome warm/cool). Use
+[settings](SETTINGS.md) for per-model value encodings and custom slots.
 For legacy wireless aperture, shutter speed and exposure compensation steps,
 use [Shooting::step](../fuji-wireless/REMOTE.md).
 

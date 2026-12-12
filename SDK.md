@@ -270,7 +270,7 @@ camera. Pass `--help` to list commands without connecting.
 cargo run -p fujimod --features camera-sdk,usb --example camera_usb -- inspect
 ```
 
-Use `controls` to list descriptor types and access without printing values.
+Use `controls` to list codes, known names and groups, descriptor types and access without printing values.
 Replace `inspect` with `list`, `slot 1`, `archive slots.json`, `diff slots.json`,
 `backup camera.dat` or `preview frame.jpg` in the corresponding mode.
 Reading a stored slot moves the camera's edit cursor. `shoot DIRECTORY 2`

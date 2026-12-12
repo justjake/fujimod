@@ -643,31 +643,40 @@ impl Capabilities {
         ) {
             return Err("no documented settings profile for this model/firmware".into());
         }
+        use crate::controls::Control;
         use Setting::*;
         let codes = [
-            (FilmSimulation, 0xd192, 0xd001),
-            (DynamicRangePriority, 0xd191, 0xd02e),
-            (WhiteBalance, 0xd199, 0x5005),
-            (Kelvin, 0xd19c, 0xd017),
-            (DynamicRange, 0xd190, 0xd007),
-            (Highlight, 0xd19d, 0xd320),
-            (Shadow, 0xd19e, 0xd321),
-            (Color, 0xd19f, 0xd008),
-            (Sharpness, 0xd1a0, 0x5015),
-            (Clarity, 0xd1a2, 0xd032),
-            (WhiteBalanceRed, 0xd19a, 0xd00b),
-            (WhiteBalanceBlue, 0xd19b, 0xd00c),
-            (Grain, 0xd195, 0xd023),
-            (ColorChrome, 0xd196, 0xd029),
-            (ColorChromeBlue, 0xd197, 0xd030),
-            (NoiseReduction, 0xd1a1, 0xd01c),
-            (MonochromeWarmCool, 0xd193, 0xd104),
-            (MonochromeMagentaGreen, 0xd194, 0xd031),
-            (ImageSize, 0xd18e, 0xd1a5),
-            (ImageQuality, 0xd18f, 0xd018),
-            (SmoothSkin, 0xd198, 0xd189),
-            (LensModulationOptimizer, 0xd1a3, 0xd34d),
-            (ColorSpace, 0xd1a4, 0xd00a),
+            (FilmSimulation, 0xd192, Control::FilmSimulation),
+            (DynamicRangePriority, 0xd191, Control::WideDynamicRange),
+            (WhiteBalance, 0xd199, Control::WhiteBalance),
+            (Kelvin, 0xd19c, Control::ColorTemperature),
+            (DynamicRange, 0xd190, Control::DynamicRange),
+            (Highlight, 0xd19d, Control::HighlightTone),
+            (Shadow, 0xd19e, Control::ShadowTone),
+            (Color, 0xd19f, Control::ColorMode),
+            (Sharpness, 0xd1a0, Control::Sharpness),
+            (Clarity, 0xd1a2, Control::Clarity),
+            (WhiteBalanceRed, 0xd19a, Control::WhiteBalanceTune1),
+            (WhiteBalanceBlue, 0xd19b, Control::WhiteBalanceTune2),
+            (Grain, 0xd195, Control::GrainEffect),
+            (ColorChrome, 0xd196, Control::ColorChrome),
+            (ColorChromeBlue, 0xd197, Control::ColorChromeBlue),
+            (NoiseReduction, 0xd1a1, Control::NoiseReduction),
+            (MonochromeWarmCool, 0xd193, Control::MonochromeWarmCool),
+            (
+                MonochromeMagentaGreen,
+                0xd194,
+                Control::MonochromeMagentaGreen,
+            ),
+            (ImageSize, 0xd18e, Control::FujiImageSize),
+            (ImageQuality, 0xd18f, Control::ImageQuality),
+            (SmoothSkin, 0xd198, Control::SmoothSkin),
+            (
+                LensModulationOptimizer,
+                0xd1a3,
+                Control::LensModulationOptimizer,
+            ),
+            (ColorSpace, 0xd1a4, Control::ColorSpace),
         ];
         let mut properties = BTreeMap::new();
         let choice = |name: &str| Value::Choice(name.into());
@@ -824,7 +833,7 @@ impl Capabilities {
                 setting,
                 Property {
                     slot_code: Some(slot_code),
-                    live_code: Some(live_code),
+                    live_code: Some(live_code as u16),
                     values,
                     requires,
                 },

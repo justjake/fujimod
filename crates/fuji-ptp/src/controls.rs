@@ -3,108 +3,290 @@
 //! that a camera changed its setting.
 use fujimod_ptp::{self as ptp, DeviceInfo, Error, Property, Result, Session, Transport, Value};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[repr(u16)]
-pub enum Control {
-    Battery = 0x5001,
-    ImageSize = 0x5003,
-    WhiteBalance = 0x5005,
-    FNumber = 0x5007,
-    FocalLength = 0x5008,
-    FocusMode = 0x500a,
-    Metering = 0x500b,
-    Flash = 0x500c,
-    ExposureTime = 0x500d,
-    ExposureProgram = 0x500e,
-    Iso = 0x500f,
-    Compensation = 0x5010,
-    Clock = 0x5011,
-    CaptureDelay = 0x5012,
-    Drive = 0x5013,
-    Sharpness = 0x5015,
-    FocusMetering = 0x501c,
-    Artist = 0x501e,
-    Copyright = 0x501f,
-    FilmSimulation = 0xd001,
-    DynamicRange = 0xd007,
-    ColorMode = 0xd008,
-    ColorSpace = 0xd00a,
-    WhiteBalanceTune1 = 0xd00b,
-    WhiteBalanceTune2 = 0xd00c,
-    ColorTemperature = 0xd017,
-    ImageQuality = 0xd018,
-    LiveViewBrightness = 0xd01a,
-    ThroughImageZoom = 0xd01b,
-    NoiseReduction = 0xd01c,
-    FaceDetection = 0xd020,
-    RawCompression = 0xd022,
-    GrainEffect = 0xd023,
-    EyeAf = 0xd024,
-    FocusGrid = 0xd025,
-    ManualFocusAssist = 0xd026,
-    InterlockAeAf = 0xd027,
-    MovieIso = 0xd02b,
-    WideDynamicRange = 0xd02e,
-    Comment = 0xd100,
-    FrameGuideMode = 0xd106,
-    AfIlluminator = 0xd112,
-    AutoExposureLock = 0xd114,
-    FirmwareVersion = 0xd153,
-    ShotCount = 0xd154,
-    WorldClock = 0xd157,
-    UsbMode = 0xd16e,
-    CropMode = 0xd16f,
-    ZoomPosition = 0xd170,
-    FocusPosition = 0xd171,
-    LiveViewQuality = 0xd173,
-    LiveViewSize = 0xd174,
-    LiveViewExposure = 0xd177,
-    LiveViewWhiteBalance = 0xd178,
-    CropAreaFrame = 0xd17e,
-    RawConditionCode = 0xd186,
-    RawCompatibilityCode = 0xd187,
-    ReleaseMode = 0xd201,
-    BracketFrames = 0xd202,
-    BracketStep = 0xd204,
-    ProgramShift = 0xd205,
-    Priority = 0xd207,
-    AfStatus = 0xd209,
-    MediaRecord = 0xd20c,
-    MediaCapacity = 0xd20d,
-    FreeBuffer = 0xd20e,
-    MediaStatus = 0xd211,
-    CopyrightText = 0xd215,
-    Aperture = 0xd218,
-    ShutterSpeed = 0xd219,
-    DeviceError = 0xd21b,
-    RemainingShots = 0xd229,
-    MovieRemaining = 0xd22a,
-    Photographer = 0xd237,
-    AspectRatio = 0xd241,
-    BatteryLevel = 0xd242,
-    ShutterCount = 0xd310,
-    HighlightTone = 0xd320,
-    ShadowTone = 0xd321,
-    LongExposureNoiseReduction = 0xd322,
-    FullTimeManualFocus = 0xd323,
-    LensStabilizationSwitch = 0xd346,
-    FocusPoint = 0xd347,
-    InstantAf = 0xd34a,
-    PreAf = 0xd34b,
-    LensModulationOptimizer = 0xd34d,
-    Stabilization = 0xd351,
-    SilentMode = 0xd355,
-    ExposurePreview = 0xd359,
-    FocusCheck = 0xd35e,
-    FocusScaleUnit = 0xd35f,
-    BatteryInfo = 0xd36a,
-    GripBatteryInfo = 0xd36b,
-    Lens = 0xd36d,
-    LensZoomRange = 0xd38c,
-    LensApertures = 0xd38d,
-    LensFocalLengths = 0xd38e,
-    FocusLimiter = 0xd390,
-    FocusArea = 0xd395,
+macro_rules! controls {
+    ($($group:ident { $($control:ident = $code:literal,)+ })+) => {
+        /// Functional categories for selecting a subset of a camera's controls.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        pub enum Group { $($group,)+ }
+
+        /// Property identifiers, independent of the camera's current access flags.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        #[repr(u16)]
+        pub enum Control { $($($control = $code,)+)+ }
+
+        impl Control {
+            /// Catalog order, across all models. For one session use [advertised].
+            pub const ALL: &'static [Self] = &[$($(Self::$control,)+)+];
+
+            /// Resolve an advertisement, descriptor or DevicePropChanged parameter.
+            /// Keep the original code for unrecognized or mode-specific properties.
+            pub const fn from_code(code: u16) -> Option<Self> {
+                match code {
+                    $($($code => Some(Self::$control),)+)+
+                    _ => None,
+                }
+            }
+            pub const fn group(self) -> Group {
+                match self {
+                    $($(Self::$control => Group::$group,)+)+
+                }
+            }
+        }
+    };
+}
+
+// See README.md for the PTP tables. Keep session actions, bank selectors,
+// password, reset and mode-specific aliases out of the general control API.
+controls! {
+    Exposure {
+        FNumber = 0x5007,
+        Metering = 0x500b,
+        ExposureTime = 0x500d,
+        ExposureProgram = 0x500e,
+        Iso = 0x500f,
+        Compensation = 0x5010,
+        LiveViewIso = 0xd02a,
+        MovieIso = 0xd02b,
+        TNumber = 0xd02f,
+        AutoExposureLock = 0xd114,
+        AutoIso1 = 0xd115,
+        AutoIso2 = 0xd116,
+        AutoIso3 = 0xd117,
+        ExposureStep = 0xd118,
+        CompensationStep = 0xd119,
+        CenterMeteringRange = 0xd11b,
+        ProgramShift = 0xd205,
+        AutoExposureLock2 = 0xd213,
+        Aperture = 0xd218,
+        ShutterSpeed = 0xd219,
+        IsoDialHigh1 = 0xd332,
+        IsoDialHigh2 = 0xd333,
+    }
+    Drive {
+        CaptureDelay = 0x5012,
+        Drive = 0x5013,
+        BurstCount = 0x5018,
+        BurstInterval = 0x5019,
+        TimelapseCount = 0x501a,
+        TimelapseInterval = 0x501b,
+        RecordingMode = 0xd019,
+        ExposureDelay = 0xd102,
+        ShutterPriority1 = 0xd10a,
+        ShutterPriority2 = 0xd10b,
+        Bracketing = 0xd12e,
+        BracketChange = 0xd12f,
+        BracketOrder = 0xd130,
+        BracketSelection = 0xd131,
+        ReleaseMode = 0xd201,
+        BracketFrames = 0xd202,
+        BracketFrames2 = 0xd203,
+        BracketStep = 0xd204,
+    }
+    Flash {
+        Flash = 0x500c,
+        RedEyeCorrection = 0xd021,
+        FlashTuneSpeed = 0xd11f,
+        FlashShutterLimit = 0xd120,
+        BuiltInFlashMode = 0xd121,
+        ManualFlashMode = 0xd122,
+        RepeatingFlash1 = 0xd123,
+        RepeatingFlash2 = 0xd124,
+        RepeatingFlash3 = 0xd125,
+        FlashCommander1 = 0xd126,
+        FlashCommander2 = 0xd127,
+        FlashCommander3 = 0xd128,
+        FlashCommander4 = 0xd129,
+        FlashCommander5 = 0xd12a,
+        FlashCommander6 = 0xd12b,
+        FlashCommander7 = 0xd12c,
+        ModelingFlash = 0xd12d,
+    }
+    Focus {
+        FocusDistance = 0x5009,
+        FocusMode = 0x500a,
+        FocusMetering = 0x501c,
+        MacroMode = 0xd01d,
+        FaceDetection = 0xd020,
+        EyeAf = 0xd024,
+        FocusGrid = 0xd025,
+        ManualFocusAssist = 0xd026,
+        InterlockAeAf = 0xd027,
+        AfIlluminator = 0xd112,
+        FocusPosition = 0xd171,
+        FocusMeteringMode = 0xd17c,
+        FocusAreas = 0xd206,
+        AfStatus = 0xd209,
+        FullTimeManualFocus = 0xd323,
+        FocusPoint = 0xd347,
+        InstantAf = 0xd34a,
+        PreAf = 0xd34b,
+        AfLockMode = 0xd34f,
+        FocusCheck = 0xd35e,
+        FocusScaleUnit = 0xd35f,
+        FocusArea1 = 0xd372,
+        FocusArea2 = 0xd373,
+        FocusArea3 = 0xd374,
+        FocusLimiter = 0xd390,
+        FocusArea = 0xd395,
+    }
+    Lens {
+        FocalLength = 0x5008,
+        DigitalZoom = 0x5016,
+        ZoomPosition = 0xd170,
+        LensStabilizationSwitch = 0xd346,
+        Stabilization = 0xd351,
+        Lens = 0xd36d,
+        LensZoomRange = 0xd38c,
+        LensApertures = 0xd38d,
+        LensFocalLengths = 0xd38e,
+    }
+    Image {
+        ImageSize = 0x5003,
+        Compression = 0x5004,
+        WhiteBalance = 0x5005,
+        RgbGain = 0x5006,
+        Contrast = 0x5014,
+        Sharpness = 0x5015,
+        EffectMode = 0x5017,
+        FilmSimulation = 0xd001,
+        FilmSimulationTune = 0xd002,
+        DynamicRange = 0xd007,
+        ColorMode = 0xd008,
+        ColorSpace = 0xd00a,
+        WhiteBalanceTune1 = 0xd00b,
+        WhiteBalanceTune2 = 0xd00c,
+        ColorTemperature = 0xd017,
+        ImageQuality = 0xd018,
+        NoiseReduction = 0xd01c,
+        RawCompression = 0xd022,
+        GrainEffect = 0xd023,
+        ColorChrome = 0xd029,
+        WideDynamicRange = 0xd02e,
+        ColorChromeBlue = 0xd030,
+        MonochromeMagentaGreen = 0xd031,
+        Clarity = 0xd032,
+        MonochromeWarmCool = 0xd104,
+        CropMode = 0xd16f,
+        SmoothSkin = 0xd189,
+        FujiImageSize = 0xd1a5,
+        AspectRatio = 0xd241,
+        HighlightTone = 0xd320,
+        ShadowTone = 0xd321,
+        LongExposureNoiseReduction = 0xd322,
+        LensModulationOptimizer = 0xd34d,
+    }
+    Display {
+        LiveViewBrightness = 0xd01a,
+        ThroughImageZoom = 0xd01b,
+        LiveViewStyle = 0xd01e,
+        PreviewTime = 0xd103,
+        FrameGuideMode = 0xd106,
+        ViewfinderWarning = 0xd107,
+        AutoImageRotation = 0xd108,
+        DetectImageRotation = 0xd109,
+        LiveViewQuality = 0xd173,
+        LiveViewSize = 0xd174,
+        LiveViewCondition = 0xd175,
+        LiveViewExposure = 0xd177,
+        LiveViewWhiteBalance = 0xd178,
+        LiveViewWhiteBalanceGain = 0xd179,
+        LiveViewTuning = 0xd17a,
+        CropAreaFrame = 0xd17e,
+        ViewMode1 = 0xd33f,
+        ViewMode2 = 0xd340,
+        DisplayInfoMode = 0xd343,
+        DateTimeDisplayFormat = 0xd352,
+        EvfAutoRotate = 0xd358,
+        ExposurePreview = 0xd359,
+        DisplayBrightness1 = 0xd35a,
+        DisplayBrightness2 = 0xd35b,
+        DisplayChroma1 = 0xd35c,
+        DisplayChroma2 = 0xd35d,
+        CustomDisplayInfo = 0xd36e,
+        CustomPreviewTime = 0xd371,
+        FrameGuideGrid1 = 0xd375,
+        FrameGuideGrid2 = 0xd376,
+        FrameGuideGrid3 = 0xd377,
+        FrameGuideGrid4 = 0xd378,
+    }
+    Media {
+        Artist = 0x501e,
+        Copyright = 0x501f,
+        Comment = 0xd100,
+        FrameNumberSequence = 0xd15b,
+        CommentWriteSetting = 0xd161,
+        ExtendedComment = 0xd167,
+        MediaRecord = 0xd20c,
+        MediaCapacity = 0xd20d,
+        FreeBuffer = 0xd20e,
+        MediaStatus = 0xd211,
+        CopyrightText = 0xd215,
+        CopyrightText2 = 0xd216,
+        RemainingShots = 0xd229,
+        MovieRemaining = 0xd22a,
+        Photographer = 0xd237,
+        FileNamePrefix1 = 0xd365,
+        FileNamePrefix2 = 0xd366,
+    }
+    Setup {
+        Clock = 0x5011,
+        CommandDialMode = 0xd028,
+        Illumination = 0xd105,
+        Beep = 0xd113,
+        AeAfLockButton = 0xd132,
+        CenterButton = 0xd133,
+        MultiSelectorButton = 0xd134,
+        CommandDialSetting1 = 0xd147,
+        CommandDialSetting2 = 0xd148,
+        CommandDialSetting3 = 0xd149,
+        CommandDialSetting4 = 0xd14a,
+        ButtonsAndDials = 0xd14b,
+        WorldClock = 0xd157,
+        TimeDifference1 = 0xd158,
+        TimeDifference2 = 0xd159,
+        Language = 0xd15a,
+        VideoMode = 0xd15c,
+        VideoOutput = 0xd168,
+        LockButtonMode = 0xd34e,
+        MicJackMode = 0xd350,
+        AeAfLockKey = 0xd353,
+        CrossKey = 0xd354,
+        SilentMode = 0xd355,
+        PlaybackSound = 0xd356,
+        FunctionButton = 0xd361,
+        SensorCleanTiming = 0xd363,
+        AutoPowerOff = 0xd364,
+    }
+    Device {
+        Battery = 0x5001,
+        FirmwareVersion = 0xd153,
+        ShotCount = 0xd154,
+        ShutterExchangeCount = 0xd155,
+        UsbMode = 0xd16e,
+        RawConditionCode = 0xd186,
+        RawCompatibilityCode = 0xd187,
+        Priority = 0xd207,
+        DeviceName = 0xd20b,
+        DeviceError = 0xd21b,
+        BatteryLevel = 0xd242,
+        ShutterCount = 0xd310,
+        BatteryInfo = 0xd36a,
+        GripBatteryInfo = 0xd36b,
+    }
+}
+
+/// Unique known controls in the order advertised by the camera. No I/O.
+/// Use [visit_descriptors] to include unknown codes or check current access.
+pub fn advertised(info: &DeviceInfo) -> impl Iterator<Item = Control> + '_ {
+    unique_codes(info).filter_map(Control::from_code)
+}
+
+fn unique_codes(info: &DeviceInfo) -> impl Iterator<Item = u16> + '_ {
+    let mut seen = std::collections::BTreeSet::new();
+    info.properties
+        .iter()
+        .copied()
+        .filter(move |code| seen.insert(*code))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -193,11 +375,7 @@ pub async fn visit_descriptors<T: Transport>(
     if !info.operations.contains(&ptp::GET_DEVICE_PROP_DESC) {
         return Err(Error::Protocol("descriptor discovery unavailable".into()));
     }
-    let mut seen = std::collections::BTreeSet::new();
-    for &code in &info.properties {
-        if !seen.insert(code) {
-            continue;
-        }
+    for code in unique_codes(info) {
         let entry = match s
             .call(ptp::GET_DEVICE_PROP_DESC, &[code.into()], None)
             .await
