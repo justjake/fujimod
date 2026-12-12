@@ -7153,14 +7153,17 @@
       "description": "MT5931 module replies.",
       "properties": {
         "capability_reply": {
-          "description": "Capability reply bytes.",
+          "description": "Capability reply bytes. Absent when the body's reply is not\nmeasured: the module then refuses the capability query (command\n0x80).",
           "items": {
             "format": "uint8",
             "maximum": 255,
             "minimum": 0,
             "type": "integer"
           },
-          "type": "array"
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "mac_address": {
           "description": "MAC address bytes.",
@@ -7174,7 +7177,6 @@
         }
       },
       "required": [
-        "capability_reply",
         "mac_address"
       ],
       "type": "object"

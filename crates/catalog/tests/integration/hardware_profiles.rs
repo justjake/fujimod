@@ -98,6 +98,36 @@ fn xe2s_board_answers_the_phase_detection_extractor() {
 }
 
 #[test]
+fn xe2s_board_owns_the_wireless_sdio_host() {
+    // WIRELESS COMMUNICATION and MOUNT ADAPTOR SETTING start the radio: stock
+    // writes 0x2001 to the wireless SD host's clock word 0xfff5102c (PC
+    // 0x1d95bdc). The firmware carries the same 0x215c0-byte MT5931 image as
+    // the X70 and X100T, so the board declares their SDIO host and module, with
+    // no capability reply until one is measured.
+    let value: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../catalog/bodies/xe2s/body.json")).unwrap();
+    let board = &value["hardware"]["board"];
+    let nodes = board["construction"]["nodes"].as_array().unwrap();
+    let owners: Vec<_> = nodes
+        .iter()
+        .filter(|n| {
+            n["windows"].as_array().unwrap().iter().any(|w| {
+                let base = w["base"].as_u64().unwrap();
+                (base..base + w["size"].as_u64().unwrap()).contains(&0xfff5_102c)
+            })
+        })
+        .collect();
+    assert_eq!(owners.len(), 1);
+    let model = &owners[0]["model"];
+    assert_eq!(model["kind"], "sdio-host");
+    assert_eq!(model["module"]["protocol"], "mt5931");
+    assert_eq!(model["module"]["firmware_bytes"], 0x215c0);
+    assert!(model["module"]["mt5931"].get("capability_reply").is_none());
+    assert_eq!(board["native_device_inputs"]["sdio"]["kind"], "sdio-host");
+    body("xe2s").validate("xe2s").unwrap();
+}
+
+#[test]
 fn a_construction_node_input_is_checked_with_its_body() {
     let mut body = body("xe2");
     body.validate("xe2").unwrap();
