@@ -125,9 +125,9 @@ function applicationSession(value: unknown): value is ApplicationSession {
 }
 
 /**
- * Open an X-Processor Pro or X-Processor 4 application from a stock update.
- * The runtime resolves the named run and its application startup from its
- * bundled catalog, including the firmware identity and loader handoff.
+ * Open an X-Processor Pro, 4 or 5 application from a stock update.
+ * The bundled catalog selects an application handoff or X-Processor 5
+ * loader and verifies the firmware identity. A boot ROM is not supplied.
  * After running the guest through startup, call camera.releaseBootInputs([])
  * to connect controls using the loaded calibration, even with no boot holds.
  */
@@ -244,6 +244,32 @@ export function parseEmulatorManifest(value: unknown): EmulatorManifest {
     manifest.output > 0xffffffff
   )
     throw new Error('Unsupported emulator manifest.');
+  const firstBoot = manifest.firstBoot;
+  if (firstBoot !== undefined) {
+    if (
+      manifest.construction !== 'application' ||
+      !record(firstBoot) ||
+      !Number.isSafeInteger(firstBoot.ticks) ||
+      firstBoot.ticks < manifest.bootTicks ||
+      !Array.isArray(firstBoot.presses)
+    )
+      throw new Error('Invalid first boot sequence.');
+    let earliest = manifest.bootTicks;
+    for (const press of firstBoot.presses) {
+      if (
+        !record(press) ||
+        typeof press.id !== 'string' ||
+        press.id.trim().length === 0 ||
+        !Number.isSafeInteger(press.at) ||
+        press.at < earliest ||
+        !Number.isSafeInteger(press.release) ||
+        press.release <= press.at ||
+        press.release > firstBoot.ticks
+      )
+        throw new Error('Invalid first boot press.');
+      earliest = press.release;
+    }
+  }
   if (manifest.observations !== undefined) {
     if (
       !Array.isArray(manifest.observations) ||
@@ -304,6 +330,8 @@ export interface EmulatorManifest {
   ticksPerSecond: number;
   /** Guest ticks run before any REC check; prepared boots stop at REC and run none. */
   bootTicks: number;
+  /** On an unsaved application start, press controls after calibration. All ticks are absolute. */
+  firstBoot?: { ticks: number; presses: { id: string; at: number; release: number }[] };
   /** Prepared boots: the guest tick at which this bundle first reaches REC, for progress. */
   recTicks?: number;
   output: number;
