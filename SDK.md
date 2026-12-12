@@ -105,6 +105,14 @@ recipe and choose ADD TO LIBRARY. The camera reads the display directly.
 For a stock camera, a supported settings write uses USB and a separate
 confirmation. See [QR sharing](crates/qr/README.md) for the reverse direction.
 
+## Direct camera Wi-Fi
+
+With the network already selected, [`wireless::native::open`](crates/fuji-wireless/README.md#direct-wi-fi-sessions)
+connects without Bluetooth. The [Wi-Fi example](crates/fuji-wireless/examples/README.md#direct-wi-fi-commands)
+exposes listing, newest photos, thumbnails, resized JPEGs, original downloads,
+camera selection, live view and legacy capture. Direct and Bluetooth-launched
+sessions share `wireless::client::CameraSession` and its `Access` polling limits.
+
 ## From Bluetooth to a camera network
 
 Use [`handoff::Link`](crates/fujimod/src/camera/handoff.rs) for a camera
@@ -147,7 +155,9 @@ handle partially completed joins. See the [scripted adapter tests](crates/fujimo
   `connect_camera_remote`, then
   `gallery::open_detected` for browsing. For camera-offered legacy
   transfers, use `gallery::receive_selected` instead. Keep handles scoped to the current
-  SD card slot and filter. Use `gallery::inspect_original` for EXIF dates
+  SD card slot and filter. Use [`gallery::Catalog`](crates/fuji-wireless/GALLERY.md#lazy-app-gallery-catalog)
+  for lazy pages, cached sorting, thumbnail requests and original selection.
+  Use `gallery::inspect_original` for EXIF dates
   when the camera reports a placeholder. Its `download` method checks the
   object again before saving it. For multiple photos, convert inspections
   to `BatchItem`s and use `gallery::download_batch` with an explicit time
@@ -155,7 +165,10 @@ handle partially completed joins. See the [scripted adapter tests](crates/fujimo
   or `download_resized` for a bounded XApp JPEG.
 - **Wi-Fi remote shooting.** Choose a [remote entry sequence](crates/fuji-wireless/REMOTE.md)
   for `wireless::remote_session::Shooting`. Supply a connector and deadlines.
-  Read events and video independently. Call `stop` even after a startup error
+  Read events and video independently. For a legacy still, `capture_photo`
+  owns the event reader until preview delivery and completion. Retrieve
+  `take_capture_notifications()` before another capture.
+  Call `stop` even after a startup error
   so a capture opened before the failure can be terminated.
 - **Legacy Wi-Fi location.** For a session already in geotagging mode, use
   [`wireless::geotag`](crates/fuji-wireless/GEOTAG.md) to encode and send
@@ -199,7 +212,9 @@ handle partially completed joins. See the [scripted adapter tests](crates/fujimo
   [`Registered::backup_bound`](crates/fuji-bluetooth/README.md) and save the
   registration separately. Reopen the backup, review it, then use
   `restore_approved` on the matching registered camera.
-  `Camera::sync_location` sends a live fix to the camera. Local GPX matching
+  `Camera::sync_location` sends a live fix to the camera. For XApp prompts
+  or scheduled clock and position updates, use the opt-in
+  [background service](crates/fuji-bluetooth/SYNC.md). Local GPX matching
   works separately on already captured photos. To embed a measured fix
   including UTC, accuracy or direction, use `photo_metadata::write_gps_details`.
   Keep `bluetooth::remote::RemoteButtons` alive across operations and release

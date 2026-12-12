@@ -69,3 +69,40 @@ Synthetic persistence tests run without a camera:
 ```sh
 cargo test -p fujimod-fuji-wireless --example import
 ```
+
+## Direct Wi-Fi commands
+
+Use the `wifi` example after joining the camera's network and choosing the
+corresponding mode on the camera. Supply the camera's IPv4 address, the local
+IPv4 address on that network and the client name shown on the camera. For a
+Bluetooth-registered device use the registered name. Each invocation opens a
+new session. The camera may require restarting wireless communication.
+
+```sh
+cargo run -p fujimod-fuji-wireless --example wifi -- --help
+cargo run -p fujimod-fuji-wireless --example wifi -- "$CAMERA_IP" "$LOCAL_IP" "$CLIENT_NAME" list 0 20
+```
+
+Replace `list 0 20` with one command from the table.
+
+| Command                                                 | Behavior                                                                                                                                                           |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `list OFFSET COUNT`                                     | Read a zero-based page of 1–100 metadata records in camera order.                                                                                                  |
+| `newest COUNT`                                          | Load metadata for the current SD card slot once, then show the newest 1–100 records by capture time. Unknown dates appear last.                                    |
+| `thumbnail HANDLE FILE`                                 | Save a thumbnail up to 4 MiB.                                                                                                                                      |
+| `resized HANDLE RATE FILE`                              | Request a resized XApp JPEG up to 16 MiB. Supply a rate supported by this camera.                                                                                  |
+| `download HANDLE EXPECTED_FILENAME DIRECTORY MAX_BYTES` | Check the current name, inspect the original and save through the resumable file destination.                                                                      |
+| `receive DIRECTORY`                                     | Receive the legacy camera-offered queue in state 1. Start image selection on the camera first.                                                                     |
+| `frame legacy FILE`                                     | Start legacy direct remote shooting and save one live-view frame. Use `gallery` to enter from a legacy remote-capable gallery or `xapp` for direct XApp live view. |
+| `capture legacy PREVIEW_FILE`                           | Request **one exposure** and save the returned preview. Use `gallery` to enter from a legacy remote-capable gallery.                                               |
+
+Handles accept decimal or `0x` hexadecimal. They can change between sessions.
+Use the name from the current listing for a download. A name can repeat across
+folders or SD cards. For a review-and-import UI, retain one
+[gallery catalog](../GALLERY.md#lazy-app-gallery-catalog) throughout selection.
+A global newest query can take substantially longer than a single page.
+The example limits a gallery to 100,000 handles and each invocation's operation
+to 30 minutes. Individual original transfers have a ten-minute deadline.
+Use a private directory for downloads and new paths for previews. A preview
+file is separate from the camera original. If capture fails, check the camera
+before requesting another exposure. The shutter may already have fired.
