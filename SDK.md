@@ -160,6 +160,9 @@ handle partially completed joins. See the [scripted adapter tests](crates/fujimo
   transfers, use `gallery::receive_selected` instead. Keep handles scoped to the current
   SD card slot and filter. Use [`gallery::Catalog`](crates/fuji-wireless/GALLERY.md#lazy-app-gallery-catalog)
   for lazy pages, cached sorting, thumbnail requests and original selection.
+  Apply [date or star filters](crates/fuji-wireless/GALLERY.md#typed-date-and-rating-filters)
+  before building a catalog. A successful change replaces its handle list.
+  `SelectionStatus::changes` retains the full sequence of camera updates.
   Use `gallery::inspect_original` for EXIF dates
   when the camera reports a placeholder. Its `download` method checks the
   object again before saving it. For multiple photos, convert inspections
@@ -200,7 +203,9 @@ handle partially completed joins. See the [scripted adapter tests](crates/fujimo
   check the planned changes and save recovery data before authorizing writes.
   For [RAW development](crates/raw-conversion/README.md#app-sessions), upload
   a RAF with `raw_conversion::development::Development`. Use `preview` for a
-  draft or `start` for final output. Acknowledge each JPEG after saving it. `recipe::from_native_look`
+  JPEG draft or `start` for a final JPEG, TIFF or HEIF image. Use the
+  [returned format](crates/raw-conversion/README.md#output-formats) to choose
+  the file extension. Acknowledge each image after saving it. `recipe::from_native_look`
   in that crate rejects unresolved backup fields.
   A slot archive stores recipes, names and unrecognized values for inspection.
   Use `Archive::slot` to recover the original read bytes. Unknown active
@@ -220,8 +225,10 @@ handle partially completed joins. See the [scripted adapter tests](crates/fujimo
   [background service](crates/fuji-bluetooth/SYNC.md). Local GPX matching
   works separately on already captured photos. To embed a measured fix
   including UTC, accuracy or direction, use `photo_metadata::write_gps_details`.
-  Keep `bluetooth::remote::RemoteButtons` alive across operations and release
-  any held button after cancellation.
+  Use `bluetooth::remote::RemoteButtons::from_registered` to keep the saved
+  binding during remote control. [Cancellable pulses](crates/fuji-bluetooth/README.md#registered-remote-ownership-and-graceful-cancellation)
+  attempt release when the signal fires. Dropping a pending future still
+  requires explicit recovery.
 - **Bluetooth grip.** To act as a TG-BT1 accessory, implement a GATT server
   and use [`bluetooth::grip`](crates/fuji-bluetooth/GRIP.md) for shutter,
   focus, movie and two-speed power zoom. The camera connects to the phone.
