@@ -2,6 +2,7 @@
 //! Receiving sessions supply the matching constructor and external attachments.
 use super::*;
 use fujimod_emulator::board::keyframe::Keyframe;
+use fujimod_emulator_cpu::ExecutionPolicy;
 use fujimod_emulator_devices::checkpoint::Checkpoint as Encoded;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -118,6 +119,14 @@ impl Snapshot {
     }
 }
 impl Session {
+    /// Export this stopped session for a receiving session that runs under
+    /// `policy`. Restoring a checkpoint adopts its execution policy, and a
+    /// receiving backend may refuse other policies (Dynarmic A64 runs only
+    /// Interactive), so the source takes the policy before it is saved.
+    pub fn export_for_receiver(&mut self, policy: ExecutionPolicy) -> Result<Encoded, String> {
+        self.board.set_execution_policy(policy)?;
+        self.checkpoint(None)?.export_checkpoint()
+    }
     pub(super) fn validate_snapshot(&self, saved: &Snapshot) -> Result<(), String> {
         if saved.definition != self.definition
             || saved.nodes != self.nodes

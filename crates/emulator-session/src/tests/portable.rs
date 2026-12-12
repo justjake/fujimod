@@ -1,9 +1,25 @@
 use super::*;
 use crate::contact_driver::{Actuator, Check, ControlInput, Pose, Spec as DriverSpec};
-use fujimod_emulator_cpu::{Register, arm};
+use fujimod_emulator_cpu::{ExecutionPolicy, Register, arm};
 use fujimod_emulator_devices::parts::switch_panel::{Case, Circuit, Control, Signal, Spec};
 use fujimod_emulator_imaging::scene::{Frame, FramePixels, SensorFrames};
 use std::sync::{Arc, Mutex};
+
+#[test]
+fn an_export_for_a_receiver_restores_under_the_requested_policy() {
+    let mut source = card_session();
+    assert_eq!(source.board.execution_policy(), ExecutionPolicy::Exact);
+    let saved = source
+        .export_for_receiver(ExecutionPolicy::Interactive)
+        .unwrap();
+    let mut receiver = card_session();
+    let point = receiver.import_checkpoint(&saved).unwrap();
+    receiver.restore(&point).unwrap();
+    assert_eq!(
+        receiver.board.execution_policy(),
+        ExecutionPolicy::Interactive
+    );
+}
 
 #[test]
 fn durable_media_can_be_installed_before_a_continuing_epoch_runs() {
