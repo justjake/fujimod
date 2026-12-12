@@ -275,7 +275,8 @@ before migration. File links point to the current implementations.
 The root model now outlives the worker. [Companion.swift](apple/Sources/Companion.swift)
 renders the shared destinations and menus. Crux controls registration,
 permission sequencing, location matching and Photos selection. The Apple
-adapter still publishes assets and commits receipts synchronously.
+adapter reports the PhotoKit result synchronously. Rust commits the
+receipt, restores history and selects the current image.
 
 ### Acceptance tests
 
@@ -315,8 +316,8 @@ platforms given the same capabilities. Layout may differ.
       destinations, Camera actions and Settings sections from Rust.
 - [x] Move permission sequencing, receiver policy, photo source selection
       and geotag decisions into shared Rust.
-- [ ] Move durable receipt storage into shared Rust and verify recovery
-      across the platform publication boundary.
+- [x] Move receipt storage and history restoration into shared Rust.
+- [ ] Verify crash recovery across the platform publication boundary.
 - [ ] Pass the [shared acceptance tests](#acceptance-tests) for each
       migrated flow. Keep the new-menu-item test as a permanent check.
 

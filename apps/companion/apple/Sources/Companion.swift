@@ -122,81 +122,86 @@ private struct Camera: View {
   @EnvironmentObject private var session: Session
   private var view: AppView { session.view }
   var body: some View {
-    ScrollView {
-      VStack(spacing: 22) {
-        VStack(spacing: 12) {
-          if let url = Bundle.main.url(forResource: view.illustration, withExtension: "png"),
-            let art = PlatformImage(contentsOfFile: url.path)
-          {
-            Image(platform: art).resizable().scaledToFit()
-              .frame(maxWidth: 302, maxHeight: 210).accessibilityHidden(true)
-          }
-          if let camera = view.camera {
-            Text(camera).font(.title2.weight(.semibold)).multilineTextAlignment(.center)
-          }
-        }.padding(.vertical, 16).frame(maxWidth: .infinity)
-        VStack(alignment: .leading, spacing: 10) {
-          VStack(alignment: .leading, spacing: 0) {
-            Button {
-              session.invoke(view.primary.action)
-            } label: {
-              HStack(spacing: 14) {
-                Image(systemName: "wifi").font(.title3).frame(width: 26)
-                VStack(alignment: .leading, spacing: 4) {
-                  Text(view.status).font(.headline)
-                  Text("PC AUTO SAVE · \(view.destination)").font(.caption).foregroundStyle(
-                    .secondary)
+    GeometryReader { size in
+      ScrollView {
+        VStack(spacing: 22) {
+          VStack(spacing: 12) {
+            if let url = Bundle.main.url(forResource: view.illustration, withExtension: "png"),
+              let art = PlatformImage(contentsOfFile: url.path)
+            {
+              Image(platform: art).resizable().scaledToFit()
+                .frame(maxWidth: size.size.width > 600 ? 390 : 302, maxHeight: 230)
+                .accessibilityHidden(true)
+            }
+            if let camera = view.camera {
+              Text(camera).font(.title2.weight(.semibold)).multilineTextAlignment(.center)
+            }
+          }.padding(.vertical, 16).frame(maxWidth: .infinity)
+          VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 0) {
+              Button {
+                session.invoke(view.primary.action)
+              } label: {
+                HStack(spacing: 14) {
+                  Image(systemName: "wifi").font(.title3).frame(width: 26)
+                  VStack(alignment: .leading, spacing: 4) {
+                    Text(view.status).font(.headline)
+                    Text("PC AUTO SAVE · \(view.destination)").font(.caption).foregroundStyle(
+                      .secondary)
+                  }
+                  Spacer()
+                  Image(systemName: symbol(view.primary.icon))
+                    .font(.subheadline.bold()).frame(width: 36, height: 36)
+                    .background(.white.opacity(0.1), in: Circle())
+                }.contentShape(Rectangle())
+              }.buttonStyle(.plain).disabled(!view.primary.enabled)
+                .accessibilityLabel(view.primary.title).padding(.vertical, 16)
+              if let progress = view.progress { ProgressView(value: progress).padding(.bottom, 12) }
+              Divider().padding(.leading, 40)
+              Toggle(
+                isOn: Binding(
+                  get: { view.geotag.checked == true },
+                  set: { _ in session.invoke(view.geotag.action) })
+              ) {
+                HStack(spacing: 14) {
+                  Image(systemName: symbol(view.geotag.icon)).frame(width: 26)
+                  Text(view.geotag.title)
+                  Spacer()
                 }
-                Spacer()
-                Image(systemName: symbol(view.primary.icon))
-                  .font(.subheadline.bold()).frame(width: 36, height: 36)
-                  .background(.white.opacity(0.1), in: Circle())
-              }.contentShape(Rectangle())
-            }.buttonStyle(.plain).disabled(!view.primary.enabled)
-              .accessibilityLabel(view.primary.title).padding(.vertical, 16)
-            if let progress = view.progress { ProgressView(value: progress).padding(.bottom, 12) }
-            Divider().padding(.leading, 40)
-            Toggle(
-              isOn: Binding(
-                get: { view.geotag.checked == true },
-                set: { _ in session.invoke(view.geotag.action) })
-            ) {
-              HStack(spacing: 14) {
-                Image(systemName: symbol(view.geotag.icon)).frame(width: 26)
-                Text(view.geotag.title)
-              }
-            }.toggleStyle(.switch).tint(.green).padding(.vertical, 13)
-          }.padding(.horizontal, 18).panel()
-          if let issue = view.issue {
-            Text(issue).font(.footnote).foregroundStyle(.orange).padding(.horizontal, 12)
-          } else if let hint = view.hint {
-            Text(hint).font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 12)
+              }.toggleStyle(.switch).tint(.green).padding(.vertical, 13)
+            }.padding(.horizontal, 18).panel()
+            if let issue = view.issue {
+              Text(issue).font(.footnote).foregroundStyle(.orange).padding(.horizontal, 12)
+            } else if let hint = view.hint {
+              Text(hint).font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 12)
+            }
           }
-        }
-        if let last = view.history.first {
-          VStack(alignment: .leading, spacing: 12) {
-            Text("Last import").font(.title3.bold())
-            Button {
-              session.invoke("open", id: last.id)
-            } label: {
-              HStack(spacing: 14) {
-                Thumbnail(url: Library.thumbnail(last.id)).frame(width: 74, height: 74)
-                  .clipShape(.rect(cornerRadius: 12))
-                VStack(alignment: .leading, spacing: 5) {
-                  Text(last.item.photo.filename).font(.headline)
-                  Text(last.saved, format: .dateTime.month().day().hour().minute()).font(
-                    .subheadline
-                  ).foregroundStyle(.secondary)
-                }
-                Spacer()
-                if last.tagged { Image(systemName: "location.fill").foregroundStyle(.secondary) }
-                Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)
-              }.padding(12).panel().contentShape(Rectangle())
-            }.buttonStyle(.plain)
+          if let last = view.history.first {
+            VStack(alignment: .leading, spacing: 12) {
+              Text("Last import").font(.title3.bold())
+              Button {
+                session.invoke("open", id: last.id)
+              } label: {
+                HStack(spacing: 14) {
+                  Thumbnail(url: Library.thumbnail(last.id)).frame(width: 74, height: 74)
+                    .clipShape(.rect(cornerRadius: 12))
+                  VStack(alignment: .leading, spacing: 5) {
+                    Text(last.item.photo.filename).font(.headline)
+                    Text(last.saved, format: .dateTime.month().day().hour().minute()).font(
+                      .subheadline
+                    ).foregroundStyle(.secondary)
+                  }
+                  Spacer()
+                  if last.tagged { Image(systemName: "location.fill").foregroundStyle(.secondary) }
+                  Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(
+                    .tertiary)
+                }.padding(12).panel().contentShape(Rectangle())
+              }.buttonStyle(.plain)
+            }
           }
-        }
-      }.frame(maxWidth: 540).padding(.horizontal, 20).padding(.bottom, 24).frame(
-        maxWidth: .infinity)
+        }.frame(maxWidth: 540).padding(.horizontal, 20).padding(.bottom, 24).frame(
+          maxWidth: .infinity, minHeight: size.size.width > 600 ? size.size.height * 0.91 : 0)
+      }
     }.background(.black).navigationTitle("Camera")
       .toolbar {
         Button("Session activity", systemImage: "waveform.path.ecg") { session.invoke("activity") }

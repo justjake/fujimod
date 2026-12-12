@@ -39,6 +39,14 @@ pub(super) struct Item {
     photo: Photo,
     saved: bool,
     preview: bool,
+    #[serde(flatten)]
+    state: CellState,
+}
+#[derive(Default, Clone, Serialize)]
+struct CellState {
+    selected: bool,
+    enabled: bool,
+    accessibility: &'static str,
 }
 #[derive(Default, Clone, Serialize)]
 pub(super) struct Gallery {
@@ -196,6 +204,7 @@ async fn select<S: AsyncRead + AsyncWrite + Unpin>(
                     photo,
                     saved,
                     preview,
+                    state: CellState::default(),
                 }),
             );
             continue;
@@ -284,6 +293,26 @@ pub(super) async fn receive<S: AsyncRead + AsyncWrite + Unpin>(
 }
 
 impl View {
+    pub(crate) fn project(&self, interactive: bool) -> Self {
+        let mut view = self.clone();
+        if let Some(g) = &mut view.gallery {
+            for item in &mut g.items {
+                let selected = g.selected.contains_key(&item.handle);
+                item.state = CellState {
+                    selected,
+                    enabled: interactive && !item.saved && !g.loading && !g.done,
+                    accessibility: if item.saved {
+                        "Imported"
+                    } else if selected {
+                        "Selected"
+                    } else {
+                        "Not selected"
+                    },
+                };
+            }
+        }
+        view
+    }
     pub(crate) fn action(&self, action: crate::app::Action, handle: Option<u32>) -> Option<Action> {
         use crate::app::Action as A;
         if action == A::Choose && matches!(self.phase, Phase::Listening | Phase::Complete) {
@@ -336,6 +365,7 @@ mod tests {
             },
             saved,
             preview: false,
+            state: CellState::default(),
         }
     }
 

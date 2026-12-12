@@ -78,7 +78,9 @@ pub struct AppView {
     offer: Option<Control>,
     gallery_controls: Vec<Control>,
     page: String,
-    history: Vec<Receipt>,
+    pub history_version: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub receipts: Option<std::sync::Arc<Vec<Receipt>>>,
     detail: Option<PhotoView>,
     slots: Vec<String>,
 }
@@ -240,7 +242,7 @@ impl Model {
             })
         });
         AppView {
-            receiver: self.status.clone(),
+            receiver: self.status.project(self.run == Run::Running),
             tab: self.tab,
             destinations: vec![
                 Destination {
@@ -315,7 +317,11 @@ impl Model {
             issue,
             hint,
             activity: self.activity,
-            log: self.log.iter().rev().cloned().collect(),
+            log: if self.activity {
+                self.log.iter().rev().cloned().collect()
+            } else {
+                Vec::new()
+            },
             sources: vec![
                 button(OnCamera, "On Camera", "camera", true),
                 button(Imported, "Imported", "photos", true),
@@ -325,7 +331,8 @@ impl Model {
             offer,
             gallery_controls,
             page,
-            history: self.history.clone(),
+            history_version: self.history_version,
+            receipts: Some(self.history.clone()),
             detail,
             slots: if registered {
                 (1..=7).map(|n| format!("C{n}")).collect()

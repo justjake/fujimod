@@ -1,7 +1,10 @@
-use crate::Shell;
+use crate::{
+    Event, Publication, Shell,
+    app::{Delivery, Input, Receipt},
+};
 use fujimod_fuji_wireless::{Error, Photo, Result, import::Destination};
-use serde_json::json;
 use sha2::{Digest, Sha256};
+use std::time::{SystemTime, UNIX_EPOCH};
 use std::{
     fs::{self, File},
     io::Write,
@@ -82,13 +85,40 @@ impl Destination for Inbox<'_> {
         if self.shell.stopped() {
             return Err(Error::Canceled);
         }
-        if !self
-            .shell
-            .emit(json!({"id":key,"camera":camera,"photo":photo}))
-            || !self.saved(camera, photo)
-        {
+        let item = Delivery {
+            id: key.clone(),
+            camera: camera.to_owned(),
+            photo: photo.clone(),
+        };
+        let pending = self.folder.join(format!("{key}.pending"));
+        // Check that a receipt can be staged before publishing to the system library.
+        let mut file = File::create(&pending).map_err(fail)?;
+        let mut result = Publication::default();
+        let success = self.shell.emit(&item, &mut result);
+        let Some((asset_id, tagged)) = result.committed.filter(|_| success) else {
+            drop(file);
+            let _ = fs::remove_file(pending);
             return Err(fail("Could not save to Photos"));
-        }
+        };
+        // The initial Apple release encodes Date relative to 2001-01-01 UTC.
+        let saved = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(fail)?
+            .as_secs_f64()
+            - 978_307_200.0;
+        let receipt = Receipt {
+            item,
+            saved,
+            tagged,
+            asset_id,
+        };
+        serde_json::to_writer(&mut file, &receipt).map_err(fail)?;
+        file.sync_all().map_err(fail)?;
+        drop(file);
+        fs::rename(pending, self.folder.join(format!("{key}.saved"))).map_err(fail)?;
+        self.shell
+            .core
+            .dispatch(Event::Input(Input::Saved { item: receipt }));
         Ok(())
     }
 }
@@ -96,6 +126,27 @@ impl Drop for Inbox<'_> {
     fn drop(&mut self) {
         let _ = fs::remove_file(self.folder.join("incoming.part"));
     }
+}
+
+pub(super) fn history(folder: &Path) -> Vec<Receipt> {
+    let Ok(files) = fs::read_dir(folder) else {
+        return vec![];
+    };
+    files
+        .flatten()
+        .filter_map(|file| {
+            let path = file.path();
+            if path.extension()? != "saved" {
+                return None;
+            }
+            let receipt: Receipt = serde_json::from_slice(&fs::read(&path).ok()?).ok()?;
+            let item = &receipt.item;
+            if path.file_stem()?.to_str()? != item.id || item.id != id(&item.camera, &item.photo) {
+                return None;
+            }
+            Some(receipt)
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -108,8 +159,46 @@ mod tests {
         sync::atomic::AtomicBool,
     };
 
-    extern "C" fn without_receipt(_: *mut c_void, _: *const c_char) -> bool {
+    extern "C" fn without_receipt(_: *mut c_void, _: *const c_char, _: *mut Publication) -> bool {
         true
+    }
+    #[test]
+    fn receipt_reopens_only_for_the_committed_camera_and_photo() {
+        extern "C" fn publish(_: *mut c_void, _: *const c_char, output: *mut Publication) -> bool {
+            unsafe { crate::fm_photo_saved(output, c"asset".as_ptr(), true) };
+            true
+        }
+        let folder = std::env::temp_dir().join(format!("companion-receipt-{}", std::process::id()));
+        let shell = Shell {
+            context: std::ptr::null_mut(),
+            callback: publish,
+            core: &Application::default(),
+            canceled: &AtomicBool::new(false),
+        };
+        let photo = Photo {
+            filename: "a.jpg".into(),
+            capture_date: "20261212T120000".into(),
+            size: 3,
+        };
+        block_on(async {
+            let mut inbox = Inbox::new(&folder, &shell).unwrap();
+            inbox.resume("camera", &photo).await.unwrap();
+            inbox.write(0, b"abc").await.unwrap();
+            assert!(history(&folder).is_empty());
+            inbox.complete("camera", &photo).await.unwrap();
+        });
+        let path = folder.join(format!("{}.saved", id("camera", &photo)));
+        let contents = fs::read(&path).unwrap();
+        let bad = folder.join("wrong.saved");
+        fs::write(&bad, contents).unwrap();
+        let items = history(&folder);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].item.photo, photo);
+        assert!(items[0].tagged);
+        assert_eq!(items[0].asset_id.as_deref(), Some("asset"));
+        fs::remove_file(path).unwrap();
+        fs::remove_file(bad).unwrap();
+        fs::remove_dir(folder).unwrap();
     }
     #[test]
     fn requires_receipt_and_restarts_an_interrupted_file() {
