@@ -160,12 +160,15 @@ struct PhaseSink<'a, S> {
     kind: Option<ContainerKind>,
     code: u16,
     control: Vec<u8>,
-    length: usize,
-    received: usize,
+    length: u64,
+    received: u64,
     event_transaction: u32,
 }
 impl<S: crate::ChunkSink> crate::ChunkSink for PhaseSink<'_, S> {
     fn begin(&mut self, h: Container<usize>) -> Result<()> {
+        if self.kind.is_some() {
+            return Err(Error::Protocol("duplicate streamed header".into()));
+        }
         if h.kind != ContainerKind::Event && h.transaction != self.transaction {
             return Err(Error::Protocol("stream transaction mismatch".into()));
         }
@@ -189,13 +192,33 @@ impl<S: crate::ChunkSink> crate::ChunkSink for PhaseSink<'_, S> {
         self.event_transaction = h.transaction;
         self.kind = Some(h.kind);
         self.code = h.code;
-        self.length = h.payload;
+        self.length = h.payload as u64;
         Ok(())
     }
+    fn begin_unknown(&mut self, h: Container<()>) -> Result<u64> {
+        if self.kind.is_some()
+            || !self.allow_data
+            || self.operation != crate::GET_OBJECT
+            || h.kind != ContainerKind::Data
+            || h.transaction != self.transaction
+            || !matches!(h.code, 0 | crate::GET_OBJECT)
+        {
+            return Err(Error::Protocol(
+                "unexpected size sentinel in streamed container".into(),
+            ));
+        }
+        self.kind = Some(h.kind);
+        self.code = h.code;
+        self.length = self.sink.begin_unknown(h)?;
+        Ok(self.length)
+    }
     fn write(&mut self, bytes: &[u8]) -> Result<()> {
+        if self.kind.is_none() {
+            return Err(Error::Protocol("payload before streamed header".into()));
+        }
         self.received = self
             .received
-            .checked_add(bytes.len())
+            .checked_add(bytes.len() as u64)
             .ok_or_else(|| Error::Protocol("stream size overflow".into()))?;
         if self.received > self.length {
             return Err(Error::Protocol("streamed data overrun".into()));
@@ -203,9 +226,6 @@ impl<S: crate::ChunkSink> crate::ChunkSink for PhaseSink<'_, S> {
         if self.kind == Some(ContainerKind::Data) {
             self.sink.write(bytes)
         } else {
-            if self.control.len() + bytes.len() > self.length {
-                return Err(Error::Protocol("streamed control overrun".into()));
-            }
             self.control.extend_from_slice(bytes);
             Ok(())
         }

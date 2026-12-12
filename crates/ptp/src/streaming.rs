@@ -6,6 +6,14 @@ use futures_lite::io::AsyncRead;
 /// header. Returning an error from either method aborts without draining data.
 pub trait ChunkSink {
     fn begin(&mut self, header: Container<usize>) -> Result<()>;
+    /// USB GetObject may use a length sentinel. Accept only when an independent
+    /// source establishes the exact payload length. Check application limits
+    /// here before returning the length. No ordinary begin call follows.
+    fn begin_unknown(&mut self, _: Container<()>) -> Result<u64> {
+        Err(Error::Protocol(
+            "unknown data length requires an exact object size".into(),
+        ))
+    }
     fn write(&mut self, bytes: &[u8]) -> Result<()>;
 }
 #[allow(async_fn_in_trait)]
