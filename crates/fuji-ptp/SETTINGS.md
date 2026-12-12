@@ -209,9 +209,9 @@ fields and unverified values have not been added to the write allowlist.
 `SettingsFile::inspect_look("1.31", slot)` converts the observed X100VI file
 encodings to a partial `Recipe`. File values and PTP codes differ. For example,
 Classic Chrome is byte 15 in the file and value 11 in a PTP slot. White balance
-uses a separate shift pair per mode. Kelvin uses pair 6 and daylight uses pair
-7. The decoder omits inactive Kelvin, color controls on known ACROS variants
-and tone values unless D-Range Priority is known to be off.
+uses a separate shift pair per mode. Kelvin uses pair 6 and daylight uses pair 7.
+The decoder includes Kelvin only when active. It omits color controls on known
+ACROS variants and only includes tone values when D-Range Priority is off.
 
 `NativeLook::unresolved` retains unsupported codes for the fields the decoder
 examines. Keep the full backup to preserve all other fields. The mapping uses
