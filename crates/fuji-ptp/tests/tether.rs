@@ -2,6 +2,8 @@
 mod autofocus;
 #[path = "tether/manual_focus.rs"]
 mod manual_focus;
+#[path = "tether/recording.rs"]
+mod recording;
 
 use fujimod_fuji_ptp::{
     controls::{self, Control},
