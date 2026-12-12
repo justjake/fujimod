@@ -1,8 +1,8 @@
 # fujimod-fuji-wireless
 
 Fujifilm's Wi-Fi protocols use byte streams the caller opens. Native apps can
-also use the synchronous [discovery listener](LISTENER.md) and file destination
-on a worker thread. The protocol code requires no specific async runtime.
+run the [PC AUTO SAVE receiver](RECEIVER.md) on a worker thread or use the
+[discovery listener](LISTENER.md) and file destination separately. The protocol code requires no specific async runtime.
 
 ## Connection
 

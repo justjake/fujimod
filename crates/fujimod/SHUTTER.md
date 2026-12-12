@@ -34,10 +34,11 @@ drop(action); // return the borrow to the caller-owned buttons
 **not** proof of one exposure, a new object, a saved SD card file, or a durable
 host file. Camera mode and drive settings remain caller choices. For tether,
 continue through `pending` and `save`/`save_streamed`, and eventually `release`.
-For legacy Wi-Fi applications needing the complete event→preview→acknowledgment
-workflow, use `Shooting::capture_photo` instead of this trigger-only action:
-that method initiates its own shutter and must not be called to retry a pending
-trigger. The unified action never clears a pending capture or deletes an image.
+After an acknowledged legacy Wi-Fi trigger, drop the action and call
+[`shooting.finish_photo(&mut streams.events, max_preview, timeout, canceled)`](../fuji-wireless/REMOTE.md#legacy-still-capture-and-preview)
+to receive the preview without a second exposure. Drain
+`take_capture_notifications()` before the next shot. Use `capture_photo` to
+start a new exposure and receive its preview in a single operation.
 
 `Action` moves to Attempted before polling camera I/O, removes its operation,
 and cannot fire again after success, failure or a dropped in-flight `fire`

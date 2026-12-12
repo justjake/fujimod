@@ -26,7 +26,8 @@ receipt contract. Progress includes current photo size/bytes and batch counts.
 The overall deadline spans discovery and import. Discovery and PTP introduction
 also have a handshake bound. Cancellation is checked while idle (up to 250 ms),
 at 10 ms intervals during native connections/import, and between import
-transactions. Returning false from progress requests cancellation too. Existing
+transactions. Returning false from progress requests cancellation while
+work remains. The notification after publishing the last photo is informational. Existing
 import code attempts its protocol abort for cooperative cancellation and
 transfer failures. A cleanup grace period bounds stalled cancellation/abort;
 a hard timeout drops the owned session/socket. A blocked caller callback or
@@ -38,7 +39,7 @@ error retain their receipts. Check the destination before retrying.
 
 Loopback tests cover pre-approval, registration, cancellation during handshake,
 deadlines, and a full synthetic photo transfer through Disk, including the
-original camera-name receipt. No hardware compatibility claims are added.
+GPS readback and a second import with zero new photos after reopening the store. No hardware compatibility claims are added.
 
 Cancellation from discovery, the atomic flag or progress is normalized to
 `Error::Canceled`; expired operation/handshake deadlines produce `TimedOut`.

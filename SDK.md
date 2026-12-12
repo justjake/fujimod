@@ -6,16 +6,19 @@ also depend on the individual crates. The caller manages platform permissions,
 command sockets, USB or Bluetooth access and timeouts. Native apps can use
 the provided listener and file destination or supply their own.
 
-| Module                                              | Where it runs                      | What it does                                                                                                                          |
-| --------------------------------------------------- | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| [`ptp`](crates/ptp/README.md)                       | USB or TCP                         | Sessions, [events](crates/ptp/EVENTS.md), [object lists](crates/ptp/OBJECT_LIST.md), capture and [streaming](crates/ptp/STREAMING.md) |
-| [`fuji`](crates/fuji-ptp/README.md)                 | Over a PTP session                 | Fujifilm controls, [media](crates/fuji-ptp/MEDIA.md), tether capture, [recipes and backups](crates/fuji-ptp/SETTINGS.md)              |
-| [`wireless`](crates/fuji-wireless/README.md)        | Wi-Fi                              | PC AUTO SAVE, [gallery, remote shooting, video and tethering](crates/fuji-wireless/GALLERY.md)                                        |
-| [`handoff`](#from-bluetooth-to-a-camera-network)    | Bluetooth LE and Wi-Fi             | Network association, gallery and remote sessions, coordinated teardown                                                                |
-| [`bluetooth`](crates/fuji-bluetooth/README.md)      | Bluetooth LE                       | Pairing, reconnect, Wi-Fi launch, shutter, clock, location and settings transfer                                                      |
-| [`photo_metadata`](crates/photo-metadata/README.md) | Local files                        | EXIF, Fujifilm MakerNotes, GPS, capture clocks and GPX interpolation                                                                  |
-| [`qr`](crates/qr/README.md)                         | Local, for cameras running FujiMod | FujiMod v1 recipe and settings links, QR symbols and scanner input                                                                    |
-| [`raw_conversion`](crates/raw-conversion/README.md) | Local profiles and USB             | X RAW Studio FP1–FP3 import, recipe conversion and in-camera RAF development                                                          |
+| Module                                              | Where it runs                        | What it does                                                                                                                          |
+| --------------------------------------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
+| [`receiver`](crates/fuji-wireless/RECEIVER.md)      | Wi-Fi                                | Register a PC AUTO SAVE destination or receive photos on a worker thread                                                              |
+| [`photos`](#browse-and-save-selected-photos)        | USB or Wi-Fi                         | Browse, request thumbnails and save selected originals                                                                                |
+| [`shutter`](crates/fujimod/SHUTTER.md)              | Bluetooth LE, legacy Wi-Fi or tether | Trigger once on the chosen connection                                                                                                 |
+| [`ptp`](crates/ptp/README.md)                       | USB or TCP                           | Sessions, [events](crates/ptp/EVENTS.md), [object lists](crates/ptp/OBJECT_LIST.md), capture and [streaming](crates/ptp/STREAMING.md) |
+| [`fuji`](crates/fuji-ptp/README.md)                 | Over a PTP session                   | Fujifilm controls, [media](crates/fuji-ptp/MEDIA.md), tether capture, [recipes and backups](crates/fuji-ptp/SETTINGS.md)              |
+| [`wireless`](crates/fuji-wireless/README.md)        | Wi-Fi                                | PC AUTO SAVE, [gallery, remote shooting, video and tethering](crates/fuji-wireless/GALLERY.md)                                        |
+| [`handoff`](#from-bluetooth-to-a-camera-network)    | Bluetooth LE and Wi-Fi               | Network association, gallery and remote sessions, coordinated teardown                                                                |
+| [`bluetooth`](crates/fuji-bluetooth/README.md)      | Bluetooth LE                         | Pairing, reconnect, Wi-Fi launch, shutter, clock, location and settings transfer                                                      |
+| [`photo_metadata`](crates/photo-metadata/README.md) | Local files                          | EXIF, Fujifilm MakerNotes, GPS, capture clocks and GPX interpolation                                                                  |
+| [`qr`](crates/qr/README.md)                         | Local, for cameras running FujiMod   | FujiMod v1 recipe and settings links, QR symbols and scanner input                                                                    |
+| [`raw_conversion`](crates/raw-conversion/README.md) | Local profiles and USB               | X RAW Studio FP1–FP3 import, recipe conversion and in-camera RAF development                                                          |
 
 The `fuji` prefix identifies a Fujifilm protocol. PTP itself is shared across
 vendors. Bluetooth uses GATT, independent of PTP. After Bluetooth launches Wi-Fi,
@@ -78,6 +81,16 @@ restore each have their own model and firmware requirements.
 
 ## Receive and geotag photos
 
+For PC AUTO SAVE on Unix or Windows, run [`receiver::Receiver`](crates/fuji-wireless/RECEIVER.md)
+on a worker thread. Bind for `Purpose::Register` when adding a camera, then
+bind for `Purpose::Import` with the same client identity to receive photos.
+Pass a geotagging destination to `receive`. Your approval callback decides
+which offers to answer and which camera requests to accept. This workflow
+handles discovery, connection, progress and completion, including the case
+where every offered original has a receipt.
+
+If the app owns the sockets, use the individual steps below.
+
 1. Follow [PC AUTO SAVE discovery](crates/fuji-wireless/README.md#pc-auto-save)
    to register the destination and accept an import. Keep the registered name.
    On a worker thread, [`Listener`](crates/fuji-wireless/LISTENER.md) can
@@ -107,6 +120,53 @@ cargo run -p fujimod-fuji-wireless --example import -- --listen DIRECTORY
 cargo run -p fujimod-fuji-wireless --example import -- HOST:PORT DIRECTORY track.gpx -18000 -30
 cargo run -p fujimod-photo-metadata --bin geotag -- track.gpx input.jpg output.jpg -18000 -30
 ```
+
+## Browse and save selected photos
+
+Use `camera::photos::Library` when the user chooses photos. Open one library
+for the current connection and keep it while paging.
+
+- **USB storage** — call `Library::storage(&mut session, camera_name, storage_id, 0, limits).await?`.
+  The camera must support listing objects and reading partial objects. Parent
+  zero includes all objects. A folder cannot be downloaded as a photo.
+- **Direct Wi-Fi** — after `open_gallery`, call
+  `Library::connected(&mut direct.session, &direct.camera, limits)?`.
+- **Wi-Fi launched over Bluetooth** — after `link.open_gallery`, call
+  `link.photos(limits)?`. The link supplies the PTP camera name.
+
+All three take `CatalogLimits` for object count, page length and thumbnail bytes.
+The same calls work after opening any of them.
+
+```rust,ignore
+let page = library.page(0, 12, || canceled()).await?;
+if let Some(first) = page.first() {
+    let preview = library.thumbnail(first, || canceled()).await?;
+    show_thumbnail(first.filename(), &preview);
+}
+let selected = choose_entries(&page);
+if !selected.is_empty() {
+    let result = library.download(&selected, &mut disk, batch_limits, |progress| {
+        show_progress(progress);
+        !canceled()
+    }).await?;
+    show_counts(result.saved, result.skipped);
+}
+```
+
+The app supplies the selection, display and cancellation callbacks. Page
+and thumbnail callbacks return true to cancel. Download callbacks return
+true to continue. `battery_level().await?` returns a coarse fraction where
+the camera reports a known scale. USB storage and older Wi-Fi return `None`.
+The app never needs to select a phone protocol to read the battery.
+
+Keep entries only for the library that listed them. Use `size_hint()` for
+display. The SDK checks the original metadata before delivery and rejects
+ambiguous receipts in a selection. Set `BatchLimits` for count, per-file
+and total bytes, item timeout and cleanup timeout. Use the same camera name
+and `Disk` as PC AUTO SAVE to share receipts, resume and local geotagging.
+A failed connection can leave completed files. Reopen the session and select
+again using the current list. See [gallery transfers](crates/fuji-wireless/GALLERY.md#lazy-app-gallery-catalog)
+for the Wi-Fi protocol details.
 
 ## Import a look and review a custom slot
 
@@ -385,7 +445,7 @@ GPS mode negotiation and resized transfer lack qualified sequences. Sources and 
 are recorded with each protocol.
 
 ```sh
-cargo test --locked -p fujimod --features camera-sdk --test handoff
+cargo test --locked -p fujimod --features camera-sdk --test handoff --test photos --test shutter
 cargo test --locked --all-targets -p fujimod-ptp -p fujimod-fuji-ptp -p fujimod-fuji-wireless -p fujimod-fuji-bluetooth -p fujimod-photo-metadata -p fujimod-qr -p fujimod-raw-conversion
 cargo test --locked -p fujimod --features camera-sdk,usb --example camera_usb
 cargo test --locked -p fujimod-mcp-camera --features dynarmic --lib pc_auto_save
