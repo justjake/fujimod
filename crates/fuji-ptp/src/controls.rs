@@ -278,19 +278,6 @@ pub async fn usb_mode<T: Transport>(s: &mut Session<T>) -> Result<UsbMode> {
     })
 }
 
-/// Older camera-remote sessions expose relative steps instead of descriptors.
-#[derive(Clone, Copy, Debug)]
-#[repr(u16)]
-pub enum Step {
-    Shutter = 0x902c,
-    Aperture = 0x902d,
-    Compensation = 0x902e,
-}
-pub async fn step<T: Transport>(s: &mut Session<T>, control: Step, increase: bool) -> Result<()> {
-    s.call(control as u16, &[increase.into()], None).await?;
-    Ok(())
-}
-
 /// Fujifilm tether shutter duration uses microseconds, unlike generic PTP's
 /// conventional exposure-time unit. No rounding or automatic speed snapping.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

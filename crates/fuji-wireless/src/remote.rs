@@ -220,6 +220,30 @@ pub async fn unlock_focus<T: Transport>(s: &mut Session<T>) -> Result<()> {
     s.call(0x9027, &[], None).await?;
     Ok(())
 }
+/// Relative exposure commands on legacy Camera Remote bodies.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u16)]
+pub enum Step {
+    ShutterSpeed = 0x902c,
+    Aperture = 0x902d,
+    Compensation = 0x902e,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u32)]
+pub enum Direction {
+    Decrement = 0,
+    Increment = 1,
+}
+/// Request one step. Poll changed properties to observe the resulting value.
+pub async fn step<T: Transport>(
+    s: &mut Session<T>,
+    control: Step,
+    direction: Direction,
+) -> Result<()> {
+    s.call(control as u16, &[direction as u32], None).await?;
+    Ok(())
+}
+
 /// Request a still in the legacy remote session. Wait for camera events
 /// separately before requesting the preview. An ACK alone is not a new photo.
 pub async fn shutter<T: Transport>(s: &mut Session<T>) -> Result<()> {

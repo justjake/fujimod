@@ -15,8 +15,8 @@ or possible values. `controls::change` refreshes that descriptor and checks
 the actual value after a write. Physical dials can constrain exposure controls.
 The codes are documented in [libfuji](https://github.com/petabyt/libfuji/blob/master/lib/fujiptp.h)
 and [libgphoto2](https://github.com/gphoto/libgphoto2/blob/master/camlibs/ptp2/ptp.h).
-The [legacy wireless protocol](https://github.com/hkr/fuji-cam-wifi-tool)
-uses relative steps for aperture, shutter and exposure compensation.
+For legacy wireless aperture, shutter speed and exposure compensation steps,
+use [Shooting::step](../fuji-wireless/REMOTE.md).
 
 For a complete inventory in the active mode, use `controls::visit_descriptors`.
 It visits each advertised code once, including vendor controls without names.

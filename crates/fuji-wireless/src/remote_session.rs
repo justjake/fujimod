@@ -51,6 +51,8 @@ pub async fn bounded<T>(
 /// Dedicated readers may be scheduled independently of command operations.
 /// Dropping these closes sockets when the caller's stream owns its socket.
 pub struct Streams<S> {
+    /// D212 changes reported just after open capture, in camera order.
+    pub initial_changes: Vec<(u16, u32)>,
     pub events: remote::EventStream<S>,
     pub video: remote::VideoStream<S>,
 }
@@ -125,12 +127,13 @@ impl<T: Transport> Shooting<T> {
                 }
                 Entry::XApp => remote::start(&mut self.session, Profile::XApp).await?,
             });
-            crate::events(&mut self.session).await?;
+            let initial_changes = crate::events(&mut self.session).await?;
             futures_timer::Delay::new(Duration::from_millis(50)).await;
             let events = connector.connect(remote::EVENT_PORT).await?;
             let video = connector.connect(remote::VIDEO_PORT).await?;
             self.ready = true;
             Ok(Streams {
+                initial_changes,
                 events: remote::EventStream::new(events),
                 video: remote::VideoStream::new(video, max_frame),
             })
@@ -173,6 +176,32 @@ impl<T: Transport> Shooting<T> {
             self.session.set_property(&property, value).await?;
             Ok(self.session.value(code, property.data_type).await?)
         })
+        .await
+    }
+    /// Read D212 on the command session independently of the event socket.
+    /// Unknown property codes and duplicate entries retain camera order.
+    pub async fn poll_changes(
+        &mut self,
+        timeout: Duration,
+        canceled: impl Future<Output = ()>,
+    ) -> Result<Vec<(u16, u32)>> {
+        self.require_ready()?;
+        bounded(timeout, canceled, crate::events(&mut self.session)).await
+    }
+    /// Request one relative exposure adjustment on a legacy remote session.
+    pub async fn step(
+        &mut self,
+        control: remote::Step,
+        direction: remote::Direction,
+        timeout: Duration,
+        canceled: impl Future<Output = ()>,
+    ) -> Result<()> {
+        self.require_legacy()?;
+        bounded(
+            timeout,
+            canceled,
+            remote::step(&mut self.session, control, direction),
+        )
         .await
     }
     /// Legacy still request. Success acknowledges the request, not exposure
