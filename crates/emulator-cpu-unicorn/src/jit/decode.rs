@@ -9,6 +9,7 @@ enum Opcode {
     Compare,
     CompareDouble,
     Branch,
+    Debit,
     BranchIf,
     BranchIfDouble,
     Deposit,
@@ -52,6 +53,7 @@ impl Opcode {
             "setcond_i32" => Self::Compare,
             "setcond2_i32" => Self::CompareDouble,
             "br" => Self::Branch,
+            "embedder_debit" => Self::Debit,
             "brcond_i32" => Self::BranchIf,
             "brcond2_i32" => Self::BranchIfDouble,
             "deposit_i32" => Self::Deposit,
@@ -223,6 +225,16 @@ impl Cursor<'_> {
             Opcode::Branch => Operation::Branch {
                 target: self.word()?,
             },
+            Opcode::Debit => Operation::Debit {
+                base: self.register()?,
+                count: self.word()?,
+                local: match self.byte()? {
+                    0 => false,
+                    1 if guest == Guest::Aarch64 => true,
+                    _ => return Err("invalid TCI private block flag".into()),
+                },
+                target: self.word()?,
+            },
             Opcode::BranchIf => Operation::BranchIf {
                 lhs: self.register()?,
                 rhs: self.value()?,
@@ -334,6 +346,28 @@ mod tests {
             }
         );
         assert!(a64.decode(&[0, 8, 1, 2, 0x21, 0, 0, 0], 0).is_err());
+    }
+    #[test]
+    fn budget_bytecode_limits_private_blocks_to_aarch64() {
+        let names = ["embedder_debit"];
+        let arm = Compiler::new(Guest::Arm, &names).unwrap();
+        let a64 = Compiler::new(Guest::Aarch64, &names).unwrap();
+        let mut bytes = [0, 12, 3, 4, 3, 2, 1, 1, 0x10, 0x50, 0, 0];
+        assert_eq!(
+            a64.decode(&bytes, 0x5000).unwrap()[0].operation,
+            Operation::Debit {
+                base: r(3),
+                count: 0x01020304,
+                local: true,
+                target: 0x5010
+            }
+        );
+        assert!(arm.decode(&bytes, 0x5000).is_err());
+        bytes[7] = 2;
+        assert!(a64.decode(&bytes, 0x5000).is_err());
+        bytes[7] = 0;
+        assert!(arm.decode(&bytes, 0x5000).is_ok());
+        assert!(arm.decode(&bytes[..11], 0x5000).is_err());
     }
     #[test]
     fn byte_stream_keeps_immediate_tags_and_exact_extents() {

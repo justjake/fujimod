@@ -18,7 +18,7 @@ get_filename_component(STAGING_PARENT "${OUTPUT_DIR}" DIRECTORY)
 # to EXCP_ATOMIC, which Unicorn never steps, so the instruction runs forever.
 set(patches translated-code-backing atomic64-probe)
 if(WASM_GUESTS)
-    list(APPEND patches wasm-guest-address)
+    list(APPEND patches wasm-guest-address wasm-block-budget)
 endif()
 foreach(patch IN LISTS patches)
     execute_process(

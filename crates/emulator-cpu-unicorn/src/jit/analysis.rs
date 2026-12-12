@@ -64,6 +64,7 @@ fn effects(operation: &Operation) -> Result<Effects, String> {
             }
             e.writes.insert(*dst);
         }
+        Operation::Debit { base, .. } => e.reads.insert(*base),
         Operation::BranchIf { lhs, rhs, .. } => {
             e.reads.insert(*lhs);
             e.reads.value(*rhs);
@@ -200,6 +201,9 @@ impl PreparedBlock {
             modified.0 |= effects(&instruction.operation)?.writes.0;
             match instruction.operation {
                 Operation::Branch { target: address }
+                | Operation::Debit {
+                    target: address, ..
+                }
                 | Operation::BranchIf {
                     target: address, ..
                 }
@@ -211,6 +215,7 @@ impl PreparedBlock {
             if matches!(
                 instruction.operation,
                 Operation::Branch { .. }
+                    | Operation::Debit { .. }
                     | Operation::BranchIf { .. }
                     | Operation::BranchIfDouble { .. }
                     | Operation::Exit { .. }
@@ -253,6 +258,9 @@ impl PreparedBlock {
             let mut successors = Vec::new();
             match *last {
                 Operation::Branch { target: address }
+                | Operation::Debit {
+                    target: address, ..
+                }
                 | Operation::BranchIf {
                     target: address, ..
                 }

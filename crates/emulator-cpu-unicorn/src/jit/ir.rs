@@ -136,6 +136,12 @@ pub enum Operation {
     Branch {
         target: u32,
     },
+    Debit {
+        base: Register,
+        count: u32,
+        local: bool,
+        target: u32,
+    },
     BranchIf {
         lhs: Register,
         rhs: Value,
