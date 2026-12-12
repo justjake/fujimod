@@ -79,26 +79,38 @@ confirmation. See [QR sharing](crates/qr/README.md) for the reverse direction.
   `connect_camera_remote`, then
   `gallery::open_detected` for browsing. For camera-offered legacy
   transfers, use `gallery::receive_selected` instead. Keep handles scoped to the current
-  SD card slot and filter. Use `download_original` with the import destination,
-  or `download_resized` for a bounded XApp JPEG. For remote shooting, service
-  the event and video sockets independently and stop the active capture.
+  SD card slot and filter. Use `gallery::inspect_original` for EXIF dates
+  when the camera reports a placeholder. Its `download` method checks the
+  object again before saving it. Use `download_original` for direct transfers
+  or `download_resized` for a bounded XApp JPEG.
+- **Wi-Fi remote shooting.** Choose a [remote entry sequence](crates/fuji-wireless/REMOTE.md)
+  for `wireless::remote_session::Shooting`. Supply a connector and deadlines.
+  Read events and video independently. Call `stop` even after a startup error
+  so a capture opened before the failure can be terminated.
 - **USB SD card reader.** Use storage IDs and `fuji::media` for browsing,
   pairing RAW and JPEG files, previews, checked ranges and resumable downloads.
   Confirm protection, rating and deletion support on the active connection.
 - **Tether shooting.** Use `fuji::tether::Tether` over USB or a negotiated
   wireless tether session. Supply frames for timed shooting, exposure brackets
-  or focus stacking. Save every volatile image durably before releasing it.
-  Call `release` on all exits. Wireless PCSS discovery alone does not identify
+  or focus stacking. On a streaming transport, `save_streamed` and
+  `sequence_streamed` deliver chunks to a `CaptureSink`. A successful `finish`
+  means the file is durable. The SDK checks the object again before deleting
+  it from the camera. Call `release` on all exits. Wireless PCSS discovery alone does not identify
   the framing on the command port. Use [standard PTP/IP](crates/ptp/IP.md)
   only with a peer known to speak it.
 - **USB RAW CONV./BACKUP RESTORE.** Use `settings::Target::Live` for current
   settings and `Slot(1)` through `Slot(7)` for stored looks. Read a snapshot,
   check the planned changes and save recovery data before authorizing writes.
-  A semantic slot archive stores recipes and names. A native backup is a
+  A slot archive stores recipes, names and unrecognized values for inspection.
+  Use `Archive::slot` to recover the original read bytes. Unknown active
+  settings block restore. A native backup is a
   body-specific binary that may also contain pairing and network secrets.
   Keep both private. Follow the [settings restrictions](crates/fuji-ptp/SETTINGS.md).
-- **Bluetooth.** Implement `GattClient`, choose basic or secure registration
-  from advertisements, and persist the appropriate token or bond identity.
+- **Bluetooth.** Implement `GattClient` and `workflow::BlePlatform` for discovery,
+  connection and bonding. Use `connect_registered` for a BLE session or
+  `prepare_wifi_handoff` to launch the camera access point. Persist the
+  registration even if Wi-Fi launch fails after successful pairing. Keep the
+  BLE connection open through the handoff.
   `Camera::sync_location` sends a live fix to the camera. Local GPX matching
   works separately on already captured photos.
 

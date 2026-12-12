@@ -1,3 +1,6 @@
+#[path = "gallery/inspect.rs"]
+mod inspect;
+
 use fujimod_fuji_wireless::{CLIENT_STATE, EVENTS, OBJECT_COUNT, gallery::*};
 use fujimod_ptp::{
     Container, ContainerKind, GET_DEVICE_PROP_VALUE, RESPONSE_OK, SET_DEVICE_PROP_VALUE, Session,
@@ -391,9 +394,9 @@ fn original_uses_shared_receipts_and_resets_transfer_flags() {
             if pending {
                 steps.push(Step {
                     code: fujimod_ptp::GET_PARTIAL_OBJECT,
-                    params: vec![9, 2, PART],
+                    params: vec![9, 0, PART],
                     write: None,
-                    reply: vec![3, 4],
+                    reply: vec![1, 2, 3, 4],
                 });
             }
             steps.extend([
@@ -795,5 +798,126 @@ fn folder_enumeration_and_rating_range_are_checked_before_filter_writes() {
             assert_eq!(gallery.handles, [5]);
         }
         s.into_inner().done();
+    });
+}
+
+#[test]
+fn originals_align_xapp_resume_and_short_answers_without_duplicate_writes() {
+    use fujimod_fuji_wireless::{CORRECT_FILE_SIZE, PART, Photo, Result, import::Destination};
+    struct Disk {
+        bytes: Vec<u8>,
+        writes: Vec<(u32, usize)>,
+        complete: bool,
+    }
+    impl Destination for Disk {
+        fn saved(&self, _: &str, _: &Photo) -> bool {
+            false
+        }
+        async fn resume(&mut self, _: &str, _: &Photo) -> Result<u32> {
+            Ok(self.bytes.len() as u32)
+        }
+        async fn write(&mut self, offset: u32, data: &[u8]) -> Result<()> {
+            assert_eq!(offset as usize, self.bytes.len());
+            self.writes.push((offset, data.len()));
+            self.bytes.extend_from_slice(data);
+            Ok(())
+        }
+        async fn complete(&mut self, _: &str, _: &Photo) -> Result<()> {
+            self.complete = true;
+            Ok(())
+        }
+    }
+    block_on(async {
+        let original: Vec<u8> = (0..1200).map(|n| (n % 251) as u8).collect();
+        for profile in [Profile::XApp, Profile::Legacy, Profile::LegacyRemote] {
+            let mut steps = if profile == Profile::XApp {
+                vec![set(COMPRESS_SMALL, vec![2, 0])]
+            } else {
+                vec![get(EVENTS, vec![0, 0])]
+            };
+            steps.extend([
+                set(CORRECT_FILE_SIZE, vec![1, 0]),
+                operation(fujimod_ptp::GET_OBJECT_INFO, vec![9], info(1200)),
+            ]);
+            let first = if profile == Profile::XApp { 512 } else { 513 };
+            let second = if profile == Profile::XApp { 512 } else { 777 };
+            steps.extend([
+                operation(
+                    fujimod_ptp::GET_PARTIAL_OBJECT,
+                    vec![9, first, PART],
+                    original[first as usize..777].to_vec(),
+                ),
+                operation(
+                    fujimod_ptp::GET_PARTIAL_OBJECT,
+                    vec![9, second, PART],
+                    original[second as usize..].to_vec(),
+                ),
+            ]);
+            steps.push(if profile == Profile::XApp {
+                set(COMPRESS_SMALL, vec![2, 0])
+            } else {
+                get(EVENTS, vec![0, 0])
+            });
+            steps.push(set(CORRECT_FILE_SIZE, vec![0, 0]));
+            let mut s = Session::attached(Script::new(steps), 1);
+            let mut disk = Disk {
+                bytes: original[..513].to_vec(),
+                writes: vec![],
+                complete: false,
+            };
+            let progress = download_original(&mut s, profile, 9, "camera", &mut disk, |_| true)
+                .await
+                .unwrap();
+            assert_eq!(disk.bytes, original);
+            assert_eq!(disk.writes, [(513, 264), (777, 423)]);
+            assert!(disk.complete);
+            assert_eq!((progress.saved, progress.bytes), (1, 1200));
+            s.into_inner().done();
+        }
+    });
+}
+
+#[test]
+fn xapp_aligned_original_refuses_overlap_only_empty_and_oversized_answers() {
+    use fujimod_fuji_wireless::{CORRECT_FILE_SIZE, PART, Photo, Result, import::Destination};
+    struct Disk;
+    impl Destination for Disk {
+        fn saved(&self, _: &str, _: &Photo) -> bool {
+            false
+        }
+        async fn resume(&mut self, _: &str, _: &Photo) -> Result<u32> {
+            Ok(777)
+        }
+        async fn write(&mut self, _: u32, _: &[u8]) -> Result<()> {
+            panic!("invalid response must not write")
+        }
+        async fn complete(&mut self, _: &str, _: &Photo) -> Result<()> {
+            panic!("incomplete original must not publish")
+        }
+    }
+    block_on(async {
+        for length in [0, 264, 265, 689] {
+            let mut s = Session::attached(
+                Script::new(vec![
+                    set(COMPRESS_SMALL, vec![2, 0]),
+                    set(CORRECT_FILE_SIZE, vec![1, 0]),
+                    operation(fujimod_ptp::GET_OBJECT_INFO, vec![9], info(1200)),
+                    operation(
+                        fujimod_ptp::GET_PARTIAL_OBJECT,
+                        vec![9, 512, PART],
+                        vec![1; length],
+                    ),
+                    set(COMPRESS_SMALL, vec![2, 0]),
+                    set(CORRECT_FILE_SIZE, vec![0, 0]),
+                ]),
+                1,
+            );
+            assert!(
+                download_original(&mut s, Profile::XApp, 9, "camera", &mut Disk, |_| true)
+                    .await
+                    .is_err()
+            );
+            s.into_inner().done();
+        }
     });
 }
