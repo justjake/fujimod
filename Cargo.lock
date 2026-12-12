@@ -1944,6 +1944,11 @@ dependencies = [
  "fujimod-emulator-cpu-hvf",
  "fujimod-emulator-cpu-unicorn",
  "fujimod-emulator-devices",
+ "fujimod-fuji-bluetooth",
+ "fujimod-fuji-ptp",
+ "fujimod-fuji-wireless",
+ "fujimod-photo-metadata",
+ "fujimod-ptp",
  "fujimod-remote",
  "fujimod-usb",
  "fujimod-workflows",
@@ -3630,6 +3635,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "fujimod-fuji-bluetooth"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "futures",
+ "thiserror 2.0.21",
+ "uuid",
+]
+
+[[package]]
+name = "fujimod-fuji-ptp"
+version = "0.1.0"
+dependencies = [
+ "fujimod-ptp",
+ "futures-lite",
+ "futures-timer",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "fujimod-fuji-wireless"
 version = "0.1.0"
 dependencies = [
@@ -3755,6 +3781,10 @@ dependencies = [
  "serde",
  "serde_json",
 ]
+
+[[package]]
+name = "fujimod-photo-metadata"
+version = "0.1.0"
 
 [[package]]
 name = "fujimod-ptp"

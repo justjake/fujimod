@@ -12,6 +12,13 @@ test = false
 doctest = false
 
 [features]
+camera-sdk = [
+  "dep:fujimod-ptp",
+  "dep:fujimod-fuji-ptp",
+  "dep:fujimod-fuji-wireless",
+  "dep:fujimod-fuji-bluetooth",
+  "dep:fujimod-photo-metadata",
+]
 remote = ["dep:fujimod-remote"]
 default = []
 catalog = ["dep:fujimod-catalog"]
@@ -35,6 +42,12 @@ emulator-cpu-unicorn = ["emulator-cpu", "dep:fujimod-emulator-cpu-unicorn"]
 emulator-cpu-hvf = ["emulator-cpu", "dep:fujimod-emulator-cpu-hvf"]
 
 [dependencies]
+fujimod-ptp = { workspace = true, optional = true }
+fujimod-fuji-ptp = { workspace = true, optional = true }
+fujimod-fuji-wireless = { workspace = true, optional = true }
+fujimod-fuji-bluetooth = { workspace = true, optional = true }
+fujimod-photo-metadata = { workspace = true, optional = true }
+
 fujimod-remote = { workspace = true, optional = true }
 fujimod-catalog = { workspace = true, optional = true }
 fujimod-catalog-workflows = { workspace = true, optional = true }
