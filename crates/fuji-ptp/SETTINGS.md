@@ -303,3 +303,34 @@ diff. Unrecognized combinations have no meaning, rather than treating one byte
 as authoritative. AF mode has no portable recipe `Setting`, so it remains in
 readouts. The pair tables and extraction facts follow the same pinned MIT helios
 [reader and compound mappings](https://github.com/KyleOndy/dotfiles/blob/c3455dda025d9c834d5a357bdb9e8923743a05c6/nix/pkgs/helios/fuji_backup.py).
+
+## X-E5 1.12 custom slots
+
+The X-E5 profile uses the public native-USB qualification in
+[FujiKit's compatibility report](https://github.com/maam00/fujikit/blob/becd89398116602c0a6151a02d1cdb528f758c91/docs/COMPATIBILITY.md#verified-usb-value-coverage-x-e5-112):
+C7 write/readback, restart persistence and restoration of all seven slots.
+It addresses C1–C7 with `D18C` in USB mode 6. Live/C0 controls, other firmware,
+monochrome tint, image size/quality, color space and lens modulation settings
+are outside this profile. Native settings-file editing is unchanged.
+
+The allowed values follow the exact
+[qualification test look and coverage loop](https://github.com/maam00/fujikit/blob/becd89398116602c0a6151a02d1cdb528f758c91/Sources/FujiKit/SlotWrite/USBQualification.swift),
+[encoder](https://github.com/maam00/fujikit/blob/becd89398116602c0a6151a02d1cdb528f758c91/Sources/FujiKit/SlotEncoder.swift), and
+[wire code table](https://github.com/maam00/fujikit/blob/becd89398116602c0a6151a02d1cdb528f758c91/Sources/FujiKit/FujiCodes.swift)
+(MIT): all 20 film simulations, five grain choices and three choices for each
+chrome effect. The nine tested white balances are Auto, Auto Ambience Priority
+(`0x8021`), Daylight, Shade, Fluorescent 1/2/3 (`0x8001/2/3`), Incandescent and
+Kelvin. Underwater, Auto White Priority and custom white balances are excluded.
+The numeric subset is DR100, Kelvin 5600, WB R +2/B −3, Highlight −0.5,
+Shadow +1, Color +1, Sharpness −1, Noise Reduction −2 and Clarity 0;
+D-Range Priority and Smooth Skin are OFF only. WB shifts and color/chrome
+writes require a color film, following the upstream writer's monochrome gate
+(including Sepia). Kelvin requires Kelvin WB. DR and tones require Priority OFF.
+
+Unlisted numeric values remain opaque when read and are not silently converted.
+Consequently a film switch or edit can be refused when its original values
+cannot be restored within this narrow map. The profile starts read-only and
+still requires caller qualification, a matching serial identity, an explicit
+write permit, a recoverable snapshot and exact readback. Synthetic tests verify
+encodings, prerequisites and refusal boundaries. They do not constitute a new
+hardware qualification.

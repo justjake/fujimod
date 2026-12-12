@@ -585,6 +585,7 @@ impl Capabilities {
             ("X100VI", "1.31" | "1.32")
                 | ("X-T5", "4.00" | "4.20")
                 | ("X-H2", "5.20")
+                | ("X-E5", "1.12")
                 | ("X-T30 II", "2.04")
                 | ("GFX100RF", _)
         ) {
@@ -778,6 +779,69 @@ impl Capabilities {
             );
         }
         let mut write_order: Vec<_> = codes.into_iter().map(|(setting, _, _)| setting).collect();
+        if identity.model == "X-E5" {
+            // FujiKit (MIT), becd89398116602c0a6151a02d1cdb528f758c91:
+            // docs/COMPATIBILITY.md, SlotWrite/USBQualification.swift testLook /
+            // coverageLooks, SlotEncoder.swift and FujiCodes.swift. Only the
+            // reported 1.12 qualification values, not the X100VI numeric ranges.
+            write_order = vec![
+                FilmSimulation,
+                DynamicRangePriority,
+                DynamicRange,
+                Grain,
+                ColorChrome,
+                ColorChromeBlue,
+                SmoothSkin,
+                WhiteBalance,
+                Kelvin,
+                WhiteBalanceRed,
+                WhiteBalanceBlue,
+                Highlight,
+                Shadow,
+                Color,
+                Sharpness,
+                NoiseReduction,
+                Clarity,
+            ];
+            properties.retain(|setting, _| write_order.contains(setting));
+            for property in properties.values_mut() {
+                property.live_code = None;
+            }
+            let wb = &mut properties.get_mut(&WhiteBalance).unwrap().values;
+            // The nine exercised Recipe.WhiteBalance cases include Ambience,
+            // not Underwater (which exists only in the upstream raw code table).
+            wb.remove(&choice("UNDERWATER"));
+            wb.insert(
+                choice("AUTO AMBIENCE PRIORITY"),
+                0x8021u16.to_le_bytes().to_vec(),
+            );
+            for (setting, value) in [
+                (DynamicRangePriority, choice("OFF")),
+                (DynamicRange, Value::Integer(100)),
+                (SmoothSkin, choice("OFF")),
+                (Kelvin, Value::Integer(5600)),
+                (WhiteBalanceRed, Value::Integer(2)),
+                (WhiteBalanceBlue, Value::Integer(-3)),
+                (Highlight, Value::HalfSteps(-1)),
+                (Shadow, Value::HalfSteps(2)),
+                (Color, Value::Integer(1)),
+                (Sharpness, Value::Integer(-1)),
+                (NoiseReduction, Value::Integer(-2)),
+                (Clarity, Value::Integer(0)),
+            ] {
+                properties
+                    .get_mut(&setting)
+                    .unwrap()
+                    .values
+                    .retain(|key, _| key == &value);
+            }
+            // FujiKit excludes WB shifts as well as color/chrome under every
+            // monochrome film (including Sepia). Do not widen that tested path.
+            let color_requires = documented_requirements(Color);
+            for setting in [WhiteBalanceRed, WhiteBalanceBlue] {
+                properties.get_mut(&setting).unwrap().requires = color_requires.clone();
+            }
+        }
         if identity.model == "X-T30 II" {
             write_order.retain(|setting| {
                 matches!(
