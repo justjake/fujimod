@@ -9,6 +9,12 @@
       "address": 0,
       "size": 1073741824,
       "constant": false
+    },
+    {
+      "name": "boot-rom",
+      "address": 4293918720,
+      "size": 32768,
+      "constant": true
     }
   ]
 }
