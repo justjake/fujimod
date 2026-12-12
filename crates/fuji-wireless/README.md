@@ -1,8 +1,8 @@
 # fujimod-fuji-wireless
 
-Fujifilm's Wi-Fi protocols over byte streams the caller opens. The crate holds
-no sockets and no runtime, so the same code runs in a phone app, on a desktop
-and in tests.
+Fujifilm's Wi-Fi protocols use byte streams the caller opens. Native apps can
+also use the synchronous [discovery listener](LISTENER.md) and file destination
+on a worker thread. The protocol code requires no specific async runtime.
 
 ## Connection
 
@@ -27,8 +27,9 @@ The PC connects to the camera's TCP 51540 and sends `NOTIFY` with its name;
 the camera then connects to the PC's TCP port of the broadcast's number and
 sends `REGISTER` or `IMPORT`, which the PC answers before closing. Cameras
 write raw bytes into some header values (X70 1.10 ends `HOST` with one), so
-the messages are read leniently. The `discovery` module holds these messages
-without the sockets that carry them; the emulator's virtual PC uses it too.
+the messages are read leniently. The emulator's virtual PC uses the same
+`discovery` codec. The `discovery::listener` adapter binds both sockets before
+answering, checks peer addresses and returns the camera's parsed request.
 
 After an import request the PC connects to the camera's PTP port. Once the
 camera offers the import, its state is 3 and `0xD222` holds the number of
@@ -76,6 +77,30 @@ may change the local size, so keep the original identity from the listing.
 The progress callback can return false to abort between transactions. If the
 camera ends the stream, reconnect for a fresh listing. Never reuse an old
 handle. An error during abort is returned alongside the original error.
+
+On Unix and Windows, `storage::Disk` implements `Destination` for an
+application-controlled local directory. The store holds a writer lock until
+dropped. Use one store per directory and avoid unrelated writers. The store
+keeps the [example's file and receipt layout](examples/README.md) across runs.
+
+```rust,ignore
+let mut destination = Disk::open(folder)?
+    .with_geotagging(track, options, max_photo_bytes)
+    .on_published(|file, tagging| {
+        // Enqueue the durable path and GPS outcome for the application.
+        published.send((file.clone(), tagging.clone())).ok();
+    });
+let progress = import::receive(session, &camera.name, &mut destination, |_| true).await?;
+```
+
+Omit `with_geotagging` to publish the original. Allow memory for the input
+and rewritten output in addition to the transfer buffer. Above-limit files,
+unrecognized extensions, missing track matches and metadata errors keep the
+original bytes. The callback reports the outcome after receipt persistence.
+Use `lookup(camera, photo)` to obtain the durable path, byte count and stored
+SHA-256 on later runs. It checks the receipt, output name and size. It does
+not read the file to detect same-size edits. A missing output can be downloaded
+again. Preserve a corrupt checkpoint or mismatched receipt for inspection.
 
 The [import example](examples/import.rs) accepts a destination directory and
 an optional GPX track. See [gallery and tethering](GALLERY.md) for other

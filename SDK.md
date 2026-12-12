@@ -2,14 +2,16 @@
 
 Use the Rust SDK to talk to a stock camera or share documents with FujiMod. The `camera-sdk` feature of
 `fujimod` exposes the following modules under `fujimod::camera`. An app can
-also depend on the individual crates. The caller supplies sockets, USB or
-Bluetooth access, timeouts, durable storage and permission dialogs.
+also depend on the individual crates. The caller manages platform permissions,
+command sockets, USB or Bluetooth access and timeouts. Native apps can use
+the provided listener and file destination or supply their own.
 
 | Module                                              | Where it runs                      | What it does                                                                                                                          |
 | --------------------------------------------------- | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
 | [`ptp`](crates/ptp/README.md)                       | USB or TCP                         | Sessions, [events](crates/ptp/EVENTS.md), [object lists](crates/ptp/OBJECT_LIST.md), capture and [streaming](crates/ptp/STREAMING.md) |
 | [`fuji`](crates/fuji-ptp/README.md)                 | Over a PTP session                 | Fujifilm controls, [media](crates/fuji-ptp/MEDIA.md), tether capture, [recipes and backups](crates/fuji-ptp/SETTINGS.md)              |
 | [`wireless`](crates/fuji-wireless/README.md)        | Wi-Fi                              | PC AUTO SAVE, [gallery, remote shooting, video and tethering](crates/fuji-wireless/GALLERY.md)                                        |
+| [`handoff`](#from-bluetooth-to-a-camera-network)    | Bluetooth LE and Wi-Fi             | Network association, gallery and remote sessions, coordinated teardown                                                                |
 | [`bluetooth`](crates/fuji-bluetooth/README.md)      | Bluetooth LE                       | Pairing, reconnect, Wi-Fi launch, shutter, clock, location and settings transfer                                                      |
 | [`photo_metadata`](crates/photo-metadata/README.md) | Local files                        | EXIF, Fujifilm MakerNotes, GPS, capture clocks and GPX interpolation                                                                  |
 | [`qr`](crates/qr/README.md)                         | Local, for cameras running FujiMod | FujiMod v1 recipe and settings links, QR symbols and scanner input                                                                    |
@@ -39,13 +41,15 @@ mode, firmware and active controls determine what a session can do.
 
 1. Follow [PC AUTO SAVE discovery](crates/fuji-wireless/README.md#pc-auto-save)
    to register the destination and accept an import. Keep the registered name.
+   On a worker thread, [`Listener`](crates/fuji-wireless/LISTENER.md) can
+   handle the UDP and TCP exchange, including cancellation and deadlines.
 2. Call `wireless::connect` on the command stream. Keep TCP Nagle enabled.
    The camera needs the command and data phase in separate reads.
 3. Pass the returned session and camera name to `wireless::import::receive`.
-   Implement `Destination` to check receipts, verify a saved prefix, write
-   chunks at the specified offsets and publish a completed file. The progress
-   callback can cancel between transactions.
-4. Before publishing, use `photo_metadata::Track::geotag` with a recorded
+   Use [`wireless::storage::Disk`](crates/fuji-wireless/README.md#resumable-imports)
+   on a worker thread, or implement `Destination` for another storage system.
+   The progress callback can cancel between transactions.
+4. Configure `Disk::with_geotagging` or call `photo_metadata::Track::geotag` with a recorded
    location track. Provide a time zone offset when EXIF lacks one. Positive
    clock correction moves capture times forward. Keep the original on a skip
    or unsupported layout. A camera with no Bluetooth can use this entire flow.
@@ -100,6 +104,42 @@ On a camera with FujiMod QR sharing, choose DRIVE → QR CODE SCANNER, review th
 recipe and choose ADD TO LIBRARY. The camera reads the display directly.
 For a stock camera, a supported settings write uses USB and a separate
 confirmation. See [QR sharing](crates/qr/README.md) for the reverse direction.
+
+## From Bluetooth to a camera network
+
+Use [`handoff::Link`](crates/fujimod/src/camera/handoff.rs) for a camera
+that launches its own access point. PC AUTO SAVE instead joins an existing
+network and uses the listener above.
+
+1. Call `bluetooth::workflow::connect_registered`. Persist `registered.saved()`
+   before calling `registered.launch_wifi` so cancellation cannot lose a
+   successful pairing. Choose a name that fits both introductions (at most
+   29 UTF-8 bytes and 26 UTF-16 units). If the registration is already saved,
+   `prepare_wifi_handoff` can perform both steps together.
+2. Choose the intended `WifiFunction` and [network policy](crates/fuji-bluetooth/README.md#open-and-protected-camera-access-points).
+   An open access point requires opt-in. Discovery and password errors fail
+   the handoff. Keep credentials out of logs.
+3. Pass the handoff and a `handoff::Network` adapter to `Link::new`.
+   The adapter joins the requested network, returns the local IPv4 address,
+   and provides `Connector` sockets bound to that network and camera. Use
+   native deadlines and keep Nagle enabled. The PTP acknowledgment alone
+   cannot verify network identity.
+4. Call `link.connect(timeout, canceled)` once. The link keeps the BLE
+   connection alive and uses the name registered with the camera.
+
+| Bluetooth function | Wi-Fi operation                                                                                                                                                                 |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `InCameraViewing`  | Call `open_gallery` and use `gallery()` for the session and negotiated listing. A remote-capable legacy gallery can transition with `Entry::LegacyGallery`.                     |
+| `RemoteShooting`   | Call `start_remote` with the supported direct entry. Access negotiation checks the profile before mode writes. Borrow `remote()` for shooting controls and event/video streams. |
+| `ImportImage`      | Use `import()` to obtain the command session before its first event read. Use `receive_selected` only for a camera offering the legacy selection protocol.                      |
+
+Always call `link.close(&mut platform, per_step_timeout)` after use, failed
+startup or a dropped operation. Retain the operation error alongside any
+cleanup errors. Close attempts capture termination, PTP close, network release
+and BLE disconnect in that order. Each gets a separate deadline. A subsequent
+close can retry outstanding network or BLE cleanup. A poisoned command socket
+must be discarded. The platform must also release abandoned connections and
+handle partially completed joins. See the [scripted adapter tests](crates/fujimod/tests/handoff.rs).
 
 ## Other connection modes
 
@@ -230,6 +270,7 @@ GPS mode negotiation and resized transfer lack qualified sequences. Sources and 
 are recorded with each protocol.
 
 ```sh
+cargo test --locked -p fujimod --features camera-sdk --test handoff
 cargo test --locked --all-targets -p fujimod-ptp -p fujimod-fuji-ptp -p fujimod-fuji-wireless -p fujimod-fuji-bluetooth -p fujimod-photo-metadata -p fujimod-qr -p fujimod-raw-conversion
 cargo test --locked -p fujimod --features camera-sdk,usb --example camera_usb
 cargo test --locked -p fujimod-mcp-camera --features dynarmic --lib pc_auto_save
