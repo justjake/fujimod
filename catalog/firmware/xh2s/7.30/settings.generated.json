@@ -968,6 +968,15 @@
         ]
       }
     },
+    "auto_power_off": {
+      "store": "settings",
+      "offset": 884,
+      "values": {
+        "off": [
+          5
+        ]
+      }
+    },
     "debug": {
       "store": "configuration",
       "offset": 247,
