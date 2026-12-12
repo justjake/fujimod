@@ -54,6 +54,9 @@ impl WritePermit {
 }
 #[derive(Debug)]
 pub struct ApplyFailure {
+    /// A recipe/name write was attempted, even if recovery later succeeded.
+    /// False means callers must not restore over a rejected/stale destination.
+    pub mutation_attempted: bool,
     pub cause: String,
     pub rollback_errors: Vec<String>,
 }
@@ -193,26 +196,106 @@ impl Snapshot {
         }
     }
 }
-/// Plan all writes before touching the device. Unknown values and unsatisfied gates fail closed.
+fn applies(property: &Property, values: &BTreeMap<Setting, Value>) -> bool {
+    property.requires.iter().all(|(dependency, allowed)| {
+        values
+            .get(dependency)
+            .is_some_and(|value| allowed.contains(value))
+    })
+}
+/// Expand a film change to preserve every known, active writable look field.
+/// Film selection can reset tone/color even when the desired value matched the
+/// old value. Reapplying dependent values must therefore not be optimized away.
+fn effective_recipe(
+    caps: &Capabilities,
+    before: &Snapshot,
+    desired: &Recipe,
+) -> Result<(Recipe, bool), String> {
+    let previous = before.recipe(caps);
+    let film_changes = desired
+        .settings
+        .get(&Setting::FilmSimulation)
+        .is_some_and(|film| previous.settings.get(&Setting::FilmSimulation) != Some(film));
+    let mut result = desired.clone();
+    if film_changes {
+        let mut final_values = previous.settings.clone();
+        final_values.extend(desired.settings.clone());
+        for setting in before.values.keys() {
+            if *setting == Setting::FilmSimulation || !caps.write_order.contains(setting) {
+                continue;
+            }
+            let property = caps
+                .properties
+                .get(setting)
+                .ok_or("unknown snapshot property")?;
+            if !applies(property, &final_values) {
+                continue;
+            }
+            if !result.settings.contains_key(setting) {
+                result.settings.insert(
+                    *setting,
+                    previous
+                        .settings
+                        .get(setting)
+                        .ok_or("film change cannot preserve an opaque active setting")?
+                        .clone(),
+                );
+            }
+        }
+    }
+    Ok((result, film_changes))
+}
+/// Plan all writes before touching the device. Film changes include dependent
+/// values even when their bytes matched before the film switch.
 pub fn plan(
     caps: &Capabilities,
     before: &Snapshot,
     desired: &Recipe,
 ) -> Result<Vec<(Setting, Vec<u8>)>, String> {
+    plan_inner(caps, before, desired, true)
+}
+fn plan_inner(
+    caps: &Capabilities,
+    before: &Snapshot,
+    desired: &Recipe,
+    require_recoverable: bool,
+) -> Result<Vec<(Setting, Vec<u8>)>, String> {
     if caps.identity != before.identity {
         return Err("snapshot identity mismatch".into());
     }
+    let previous = before.recipe(caps).settings;
+    let (effective, film_changes) = effective_recipe(caps, before, desired)?;
+    if require_recoverable && film_changes {
+        for setting in before.values.keys() {
+            if caps.write_order.contains(setting)
+                && applies(
+                    caps.properties
+                        .get(setting)
+                        .ok_or("unknown snapshot property")?,
+                    &previous,
+                )
+                && !previous.contains_key(setting)
+            {
+                return Err(format!(
+                    "film change cannot recover opaque active {setting:?}"
+                ));
+            }
+        }
+    }
     let unique: BTreeSet<_> = caps.write_order.iter().copied().collect();
     if unique.len() != caps.write_order.len()
-        || !desired.settings.keys().all(|s| unique.contains(s))
+        || !effective.settings.keys().all(|s| unique.contains(s))
     {
         return Err("invalid capability write order".into());
     }
+    if film_changes && caps.write_order.first() != Some(&Setting::FilmSimulation) {
+        return Err("film must precede settings it can reset".into());
+    }
     let mut resulting = before.recipe(caps).settings;
-    resulting.extend(desired.settings.clone());
+    resulting.extend(effective.settings.clone());
     let mut writes = Vec::new();
     for setting in &caps.write_order {
-        let Some(value) = desired.settings.get(setting) else {
+        let Some(value) = effective.settings.get(setting) else {
             continue;
         };
         let property = caps.properties.get(setting).ok_or("unsupported setting")?;
@@ -223,21 +306,130 @@ pub fn plan(
             .ok_or("unsupported setting value")?;
         let old = before.values.get(setting).ok_or("missing recovery value")?;
         let raw = encoded(*setting, value, raw, old.len())?;
-        for (dependency, allowed) in &property.requires {
-            if !resulting
-                .get(dependency)
-                .is_some_and(|v| allowed.contains(v))
-            {
-                return Err(format!("unsatisfied prerequisite for {setting:?}"));
-            }
+        if !applies(property, &resulting) {
+            return Err(format!("unsatisfied prerequisite for {setting:?}"));
         }
-        if *old != raw {
+        if *old != raw || film_changes {
+            if require_recoverable && !previous.contains_key(setting) {
+                return Err(format!("cannot recover opaque original {setting:?}"));
+            }
             writes.push((*setting, raw));
         }
     }
     Ok(writes)
 }
-/// Rechecks the snapshot before writes. On any failure, attempts recovery and reports every recovery failure.
+fn expected(caps: &Capabilities, before: &Snapshot, desired: &Recipe) -> Result<Snapshot, String> {
+    let (effective, _) = effective_recipe(caps, before, desired)?;
+    let mut values = before.values.clone();
+    for (setting, value) in effective.settings {
+        let property = caps.properties.get(&setting).ok_or("unsupported setting")?;
+        let raw = property
+            .values
+            .get(&value)
+            .ok_or("unsupported setting value")?;
+        values.insert(
+            setting,
+            encoded(
+                setting,
+                &value,
+                raw,
+                before
+                    .values
+                    .get(&setting)
+                    .ok_or("missing recovery value")?
+                    .len(),
+            )?,
+        );
+    }
+    Ok(Snapshot {
+        identity: before.identity.clone(),
+        target: before.target,
+        values,
+    })
+}
+fn verify(caps: &Capabilities, want: &Snapshot, actual: &Snapshot) -> Result<(), String> {
+    let semantic = want.recipe(caps).settings;
+    let actual_semantic = actual.recipe(caps).settings;
+    for (setting, bytes) in &want.values {
+        let property = caps
+            .properties
+            .get(setting)
+            .ok_or("unknown expected setting")?;
+        // Unknown dependencies do not prove a field inactive: preserve/check its
+        // bytes unless a known gate positively makes it inapplicable.
+        if property.requires.iter().any(|(dependency, allowed)| {
+            semantic
+                .get(dependency)
+                .is_some_and(|value| !allowed.contains(value))
+        }) {
+            continue;
+        }
+        let same = if *setting == Setting::Grain {
+            semantic.get(setting) == actual_semantic.get(setting) && semantic.contains_key(setting)
+        } else {
+            actual.values.get(setting) == Some(bytes)
+        };
+        if !same {
+            return Err(format!("final verification mismatch for {setting:?}"));
+        }
+    }
+    Ok(())
+}
+async fn execute<T: Transport>(
+    s: &mut Session<T>,
+    caps: &Capabilities,
+    target: Target,
+    writes: &[(Setting, Vec<u8>)],
+) -> Result<(), String> {
+    for (setting, bytes) in writes {
+        put_setting(s, *setting, code(&caps.properties[setting], target)?, bytes).await?;
+    }
+    Ok(())
+}
+async fn recover_snapshot<T: Transport>(
+    s: &mut Session<T>,
+    caps: &Capabilities,
+    before: &Snapshot,
+) -> Vec<String> {
+    let current = match read(s, caps, before.target).await {
+        Ok(snapshot) => snapshot,
+        Err(error) => return vec![error],
+    };
+    let mut errors = Vec::new();
+    let mut desired = before.recipe(caps);
+    let all = desired.settings.clone();
+    // Unknown unrelated values are never written. Known values can still be
+    // recovered, and final verification checks opaque active bytes unchanged.
+    desired.settings.retain(|setting, _| {
+        caps.write_order.contains(setting) && applies(&caps.properties[setting], &all)
+    });
+    match plan_inner(caps, &current, &desired, false) {
+        Ok(writes) => {
+            for (setting, bytes) in writes {
+                match code(&caps.properties[&setting], before.target) {
+                    Ok(code) => {
+                        if let Err(error) = put_setting(s, setting, code, &bytes).await {
+                            errors.push(error);
+                        }
+                    }
+                    Err(error) => errors.push(error),
+                }
+            }
+        }
+        Err(error) => errors.push(error),
+    }
+    match read(s, caps, before.target).await {
+        Ok(actual) => {
+            if let Err(error) = verify(caps, before, &actual) {
+                errors.push(format!("recovery {error}"));
+            }
+        }
+        Err(error) => errors.push(format!("recovery verification: {error}")),
+    }
+    errors
+}
+/// Rechecks before writes and verifies the complete resulting active state.
+/// Recovery uses forward dependency order, then verifies the recovered state.
 pub async fn apply<T: Transport>(
     s: &mut Session<T>,
     caps: &Capabilities,
@@ -246,6 +438,7 @@ pub async fn apply<T: Transport>(
     permit: &WritePermit,
 ) -> Result<(), ApplyFailure> {
     let failure = |cause| ApplyFailure {
+        mutation_attempted: false,
         cause,
         rollback_errors: Vec::new(),
     };
@@ -256,26 +449,26 @@ pub async fn apply<T: Transport>(
         ));
     }
     let writes = plan(caps, before, desired).map_err(failure)?;
+    let want = expected(caps, before, desired).map_err(failure)?;
     let current = read(s, caps, before.target).await.map_err(failure)?;
     if current.values != before.values {
         return Err(failure("settings changed since snapshot".into()));
     }
-    let mut attempted = Vec::new();
-    for (setting, bytes) in writes {
-        let code = code(&caps.properties[&setting], before.target).map_err(failure)?;
-        attempted.push((setting, code));
-        if let Err(cause) = put_setting(s, setting, code, &bytes).await {
-            let mut rollback_errors = Vec::new();
-            for (setting, code) in attempted.iter().rev() {
-                if let Err(error) = put_setting(s, *setting, *code, &before.values[setting]).await {
-                    rollback_errors.push(error);
-                }
-            }
-            return Err(ApplyFailure {
-                cause,
-                rollback_errors,
-            });
-        }
+    if writes.is_empty() {
+        return Ok(());
+    }
+    let result = async {
+        execute(s, caps, before.target, &writes).await?;
+        let actual = read(s, caps, before.target).await?;
+        verify(caps, &want, &actual)
+    }
+    .await;
+    if let Err(cause) = result {
+        return Err(ApplyFailure {
+            mutation_attempted: true,
+            cause,
+            rollback_errors: recover_snapshot(s, caps, before).await,
+        });
     }
     Ok(())
 }
@@ -689,6 +882,7 @@ pub async fn rename_slot<T: Transport>(
     permit: &WritePermit,
 ) -> Result<(), ApplyFailure> {
     let fail = |cause| ApplyFailure {
+        mutation_attempted: false,
         cause,
         rollback_errors: Vec::new(),
     };
@@ -715,6 +909,7 @@ pub async fn rename_slot<T: Transport>(
         ptp::write_string(&mut original, &before.name);
         let rollback_errors = put(s, 0xd18d, &original).await.err().into_iter().collect();
         return Err(ApplyFailure {
+            mutation_attempted: true,
             cause,
             rollback_errors,
         });
@@ -745,31 +940,45 @@ async fn transfer_slot<T: Transport>(
     destination: &SavedSlot,
     permit: &WritePermit,
 ) -> Result<(), ApplyFailure> {
-    let mut desired = active_recipe(source, caps).map_err(|cause| ApplyFailure {
+    let fail = |cause| ApplyFailure {
+        mutation_attempted: false,
         cause,
         rollback_errors: Vec::new(),
-    })?;
+    };
+    let Target::Slot(slot) = destination.snapshot.target else {
+        return Err(fail("destination is not a slot".into()));
+    };
+    let mut desired = active_recipe(source, caps).map_err(fail)?;
     let current = destination.snapshot.recipe(caps);
+    // Unchanged read-only fields need no write; film-dependent values are expanded
+    // again by plan, including values that appeared unchanged before the switch.
     desired
         .settings
         .retain(|setting, value| current.settings.get(setting) != Some(value));
+    let changed = !plan(caps, &destination.snapshot, &desired)
+        .map_err(fail)?
+        .is_empty();
+    let want = expected(caps, &destination.snapshot, &desired).map_err(fail)?;
     apply(s, caps, &destination.snapshot, &desired, permit).await?;
-    let Target::Slot(slot) = destination.snapshot.target else {
-        return Err(ApplyFailure {
-            cause: "destination is not a slot".into(),
-            rollback_errors: Vec::new(),
-        });
+    let after = |cause| ApplyFailure {
+        mutation_attempted: changed,
+        cause,
+        rollback_errors: Vec::new(),
     };
-    let now = read_slot(s, caps, slot)
-        .await
-        .map_err(|cause| ApplyFailure {
-            cause,
-            rollback_errors: Vec::new(),
-        })?;
+    let now = read_slot(s, caps, slot).await.map_err(after)?;
+    verify(caps, &want, &now.snapshot).map_err(after)?;
+    if now.name != destination.name {
+        return Err(after("slot name changed before rename".into()));
+    }
     if now.name == source.name {
         return Ok(());
     }
-    rename_slot(s, caps, &now, &source.name, permit).await
+    rename_slot(s, caps, &now, &source.name, permit)
+        .await
+        .map_err(|mut error| {
+            error.mutation_attempted |= changed;
+            error
+        })
 }
 /// Copies the source's active recipe and name. Inapplicable remembered controls
 /// remain at their destination values; they are not part of the active look.
@@ -781,6 +990,7 @@ pub async fn copy_slot<T: Transport>(
     permit: &WritePermit,
 ) -> Result<(), ApplyFailure> {
     let fail = |cause| ApplyFailure {
+        mutation_attempted: false,
         cause,
         rollback_errors: Vec::new(),
     };
@@ -806,6 +1016,9 @@ pub async fn copy_slot<T: Transport>(
     }
 
     if let Err(mut error) = transfer_slot(s, caps, source, destination, permit).await {
+        if !error.mutation_attempted {
+            return Err(error);
+        }
         if let Target::Slot(slot) = destination.snapshot.target {
             match read_slot(s, caps, slot).await {
                 Ok(current) => {
@@ -831,6 +1044,7 @@ pub async fn swap_slots<T: Transport>(
 ) -> Result<(), ApplyFailure> {
     if a.snapshot.target == b.snapshot.target {
         return Err(ApplyFailure {
+            mutation_attempted: false,
             cause: "swap requires two distinct slots".into(),
             rollback_errors: Vec::new(),
         });
@@ -847,6 +1061,7 @@ pub async fn swap_slots<T: Transport>(
                 Err(e) => error.rollback_errors.push(e),
             }
         }
+        error.mutation_attempted = true; // The first slot copy succeeded.
         return Err(error);
     }
     Ok(())

@@ -10,7 +10,7 @@ pub use autosave::{
     PART, Photo, abort, begin_import, download, download_part, finish, object_info, progress,
     unsaved,
 };
-pub use connection::{Camera, Client, Connection, PTP_PORT, connect};
+pub use connection::{Camera, Client, Connection, PTP_PORT, connect, connect_camera_remote};
 pub use state::{
     AUTOSAVE_VERSION, CAMERA_STATE, CLIENT_STATE, CORRECT_FILE_SIZE, CameraState, EVENTS,
     OBJECT_COUNT, PROGRESS, events,

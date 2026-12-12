@@ -19,44 +19,91 @@ pub enum Control {
     Iso = 0x500f,
     Compensation = 0x5010,
     Clock = 0x5011,
+    CaptureDelay = 0x5012,
     Drive = 0x5013,
+    Sharpness = 0x5015,
     FocusMetering = 0x501c,
     Artist = 0x501e,
     Copyright = 0x501f,
     FilmSimulation = 0xd001,
+    DynamicRange = 0xd007,
+    ColorMode = 0xd008,
+    ColorSpace = 0xd00a,
+    WhiteBalanceTune1 = 0xd00b,
+    WhiteBalanceTune2 = 0xd00c,
     ColorTemperature = 0xd017,
     ImageQuality = 0xd018,
+    LiveViewBrightness = 0xd01a,
+    ThroughImageZoom = 0xd01b,
+    NoiseReduction = 0xd01c,
+    FaceDetection = 0xd020,
     RawCompression = 0xd022,
+    GrainEffect = 0xd023,
+    EyeAf = 0xd024,
     FocusGrid = 0xd025,
+    ManualFocusAssist = 0xd026,
+    InterlockAeAf = 0xd027,
+    MovieIso = 0xd02b,
+    WideDynamicRange = 0xd02e,
     Comment = 0xd100,
+    FrameGuideMode = 0xd106,
+    AfIlluminator = 0xd112,
+    AutoExposureLock = 0xd114,
+    FirmwareVersion = 0xd153,
+    ShotCount = 0xd154,
+    WorldClock = 0xd157,
     UsbMode = 0xd16e,
+    CropMode = 0xd16f,
     ZoomPosition = 0xd170,
     FocusPosition = 0xd171,
     LiveViewQuality = 0xd173,
     LiveViewSize = 0xd174,
     LiveViewExposure = 0xd177,
     LiveViewWhiteBalance = 0xd178,
+    CropAreaFrame = 0xd17e,
+    RawConditionCode = 0xd186,
+    RawCompatibilityCode = 0xd187,
     ReleaseMode = 0xd201,
     BracketFrames = 0xd202,
     BracketStep = 0xd204,
+    ProgramShift = 0xd205,
     Priority = 0xd207,
     AfStatus = 0xd209,
     MediaRecord = 0xd20c,
+    MediaCapacity = 0xd20d,
     FreeBuffer = 0xd20e,
     MediaStatus = 0xd211,
     CopyrightText = 0xd215,
     Aperture = 0xd218,
     ShutterSpeed = 0xd219,
+    DeviceError = 0xd21b,
     RemainingShots = 0xd229,
     MovieRemaining = 0xd22a,
     Photographer = 0xd237,
+    AspectRatio = 0xd241,
     BatteryLevel = 0xd242,
     ShutterCount = 0xd310,
+    HighlightTone = 0xd320,
+    ShadowTone = 0xd321,
+    LongExposureNoiseReduction = 0xd322,
+    FullTimeManualFocus = 0xd323,
+    LensStabilizationSwitch = 0xd346,
     FocusPoint = 0xd347,
+    InstantAf = 0xd34a,
+    PreAf = 0xd34b,
+    LensModulationOptimizer = 0xd34d,
+    Stabilization = 0xd351,
+    SilentMode = 0xd355,
     ExposurePreview = 0xd359,
+    FocusCheck = 0xd35e,
+    FocusScaleUnit = 0xd35f,
     BatteryInfo = 0xd36a,
     GripBatteryInfo = 0xd36b,
     Lens = 0xd36d,
+    LensZoomRange = 0xd38c,
+    LensApertures = 0xd38d,
+    LensFocalLengths = 0xd38e,
+    FocusLimiter = 0xd390,
     FocusArea = 0xd395,
 }
 
@@ -123,6 +170,58 @@ pub async fn inspect<T: Transport>(
         );
     }
     Ok(out)
+}
+
+/// Result for one advertised property. A refusal or an opaque vendor type
+/// does not imply that the rest of the camera's controls are unavailable.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Descriptor {
+    Known(Property),
+    Refused(u16),
+    /// A vendor descriptor for which the SDK has no reliable decoder.
+    Opaque(Vec<u8>),
+}
+
+/// Visit each unique advertised property once. Break between transactions by
+/// returning false. The visitor owns the descriptor so large catalogs can be
+/// processed incrementally. Treat all values as private camera data.
+pub async fn visit_descriptors<T: Transport>(
+    s: &mut Session<T>,
+    info: &DeviceInfo,
+    mut visit: impl FnMut(u16, Descriptor) -> bool,
+) -> Result<()> {
+    if !info.operations.contains(&ptp::GET_DEVICE_PROP_DESC) {
+        return Err(Error::Protocol("descriptor discovery unavailable".into()));
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    for &code in &info.properties {
+        if !seen.insert(code) {
+            continue;
+        }
+        let entry = match s
+            .call(ptp::GET_DEVICE_PROP_DESC, &[code.into()], None)
+            .await
+        {
+            Ok(reply) => {
+                if !reply.data.starts_with(&code.to_le_bytes()) {
+                    return Err(Error::Protocol("wrong property descriptor".into()));
+                }
+                match Property::parse(&reply.data) {
+                    Ok(p) => Descriptor::Known(p),
+                    Err(_) => Descriptor::Opaque(reply.data),
+                }
+            }
+            Err(Error::Response {
+                code: reason @ (ptp::DEVICE_PROP_NOT_SUPPORTED | 0x2002),
+                ..
+            }) => Descriptor::Refused(reason),
+            Err(e) => return Err(e),
+        };
+        if !visit(code, entry) {
+            break;
+        }
+    }
+    Ok(())
 }
 
 pub async fn change<T: Transport>(

@@ -116,11 +116,18 @@ fn filters_refresh_real_handles() {
         let mut gallery = Gallery {
             profile: Profile::XApp,
             sd_card_slot: SdCardSlot::One,
+            import: Some(import_metadata()),
             handles: vec![7],
         };
-        apply_filter(&mut s, &mut gallery, Filter::StarRating, &[0x3c, 0], 10)
-            .await
-            .unwrap();
+        apply_filter(
+            &mut s,
+            &mut gallery,
+            Filter::StarRating,
+            &fujimod_ptp::Value::U16(0x3c),
+            10,
+        )
+        .await
+        .unwrap();
         assert_eq!(gallery.handles, [0x10000009]);
         s.into_inner().done();
     });
@@ -207,6 +214,7 @@ fn sd_card_switch_commits_slot_but_invalidates_old_list_on_error() {
         let mut gallery = Gallery {
             profile: Profile::XApp,
             sd_card_slot: SdCardSlot::One,
+            import: Some(import_metadata()),
             handles: vec![7],
         };
         assert!(
@@ -461,4 +469,331 @@ fn named_camera_remote_client_encodes_its_local_address() {
     assert_eq!(&client.guid[12..], &[3, 0, 168, 192]);
     assert!(Client::camera_remote(&"a".repeat(27), ip).is_err());
     assert!(Client::camera_remote("a\0b", ip).is_err());
+}
+
+fn operation(code: u16, params: Vec<u32>, reply: Vec<u8>) -> Step {
+    Step {
+        code,
+        params,
+        write: None,
+        reply,
+    }
+}
+#[test]
+fn malformed_filtered_handles_fall_back_to_standard_real_handles() {
+    block_on(async {
+        let mut s = Session::attached(
+            Script::new(vec![
+                get(FILTER_COUNT, vec![1, 0, 0, 0]),
+                get(FILTER_HANDLES, vec![1, 0, 0]),
+                operation(
+                    fujimod_ptp::GET_OBJECT_HANDLES,
+                    vec![u32::MAX, 0, 0],
+                    vec![1, 0, 0, 0, 9, 0, 0, 16],
+                ),
+            ]),
+            1,
+        );
+        assert_eq!(
+            list_handles(&mut s, Profile::XApp, 10).await.unwrap(),
+            vec![0x10000009]
+        );
+        s.into_inner().done();
+    });
+}
+#[test]
+fn filtered_fallback_never_bypasses_limits_or_filter_scope() {
+    block_on(async {
+        let mut s = Session::attached(Script::new(vec![get(FILTER_COUNT, vec![100, 0, 0, 0])]), 1);
+        assert!(list_handles(&mut s, Profile::XApp, 10).await.is_err());
+        s.into_inner().done();
+        let mut s = Session::attached(
+            Script::new(vec![
+                set(0xd603, vec![1, 0]),
+                get(FILTER_COUNT, vec![1, 0, 0, 0]),
+                get(FILTER_HANDLES, vec![1]),
+            ]),
+            1,
+        );
+        let mut gallery = Gallery {
+            profile: Profile::XApp,
+            sd_card_slot: SdCardSlot::One,
+            import: Some(import_metadata()),
+            handles: vec![4],
+        };
+        assert!(
+            apply_filter(
+                &mut s,
+                &mut gallery,
+                Filter::StarRating,
+                &fujimod_ptp::Value::U16(1),
+                10
+            )
+            .await
+            .is_err()
+        );
+        assert!(gallery.handles.is_empty());
+        s.into_inner().done();
+    });
+}
+#[test]
+fn thumbnail_primes_the_exact_handle() {
+    block_on(async {
+        for (profile, code) in [
+            (Profile::Legacy, fujimod_ptp::GET_THUMB),
+            (Profile::XApp, GET_PREVIEW_THUMB),
+        ] {
+            let mut s = Session::attached(
+                Script::new(vec![
+                    operation(fujimod_ptp::GET_OBJECT_INFO, vec![9], info(3)),
+                    operation(code, vec![9], vec![1, 2, 3]),
+                ]),
+                1,
+            );
+            assert_eq!(thumbnail(&mut s, profile, 9).await.unwrap(), vec![1, 2, 3]);
+            s.into_inner().done();
+        }
+    });
+}
+fn selected_event(state: u32) -> Vec<u8> {
+    let mut b = vec![1, 0];
+    b.extend(0xdf00u16.to_le_bytes());
+    b.extend(state.to_le_bytes());
+    b
+}
+#[derive(Default)]
+struct SelectedDisk {
+    bytes: Vec<u8>,
+    saved: Vec<fujimod_fuji_wireless::Photo>,
+}
+impl fujimod_fuji_wireless::import::Destination for SelectedDisk {
+    fn saved(&self, _: &str, p: &fujimod_fuji_wireless::Photo) -> bool {
+        self.saved.contains(p)
+    }
+    async fn resume(
+        &mut self,
+        _: &str,
+        _: &fujimod_fuji_wireless::Photo,
+    ) -> fujimod_fuji_wireless::Result<u32> {
+        self.bytes.clear();
+        Ok(0)
+    }
+    async fn write(&mut self, offset: u32, bytes: &[u8]) -> fujimod_fuji_wireless::Result<()> {
+        assert_eq!(offset as usize, self.bytes.len());
+        self.bytes.extend(bytes);
+        Ok(())
+    }
+    async fn complete(
+        &mut self,
+        _: &str,
+        p: &fujimod_fuji_wireless::Photo,
+    ) -> fujimod_fuji_wireless::Result<()> {
+        self.saved.push(p.clone());
+        Ok(())
+    }
+}
+fn limits() -> SelectedLimits {
+    SelectedLimits {
+        max_offers: 3,
+        max_event_polls: 10,
+        poll_interval: std::time::Duration::ZERO,
+        max_object_bytes: 100,
+    }
+}
+fn selected_transfer(size: u32, next: u32) -> Vec<Step> {
+    vec![
+        get(EVENTS, vec![0, 0]),
+        set(0xd227, vec![1, 0]),
+        operation(fujimod_ptp::GET_OBJECT_INFO, vec![1], info(size)),
+        operation(
+            fujimod_ptp::GET_PARTIAL_OBJECT,
+            vec![1, 0, fujimod_fuji_wireless::PART],
+            vec![7; size as usize],
+        ),
+        get(EVENTS, selected_event(next)),
+        set(0xd227, vec![0, 0]),
+    ]
+}
+#[test]
+fn selected_queue_reuses_handle_one_and_keeps_end_events() {
+    block_on(async {
+        let mut steps = vec![
+            get(EVENTS, selected_event(1)),
+            set(CLIENT_STATE, vec![1, 0]),
+        ];
+        steps.extend(selected_transfer(3, 1));
+        steps.extend(selected_transfer(4, 2));
+        let mut s = Session::attached(Script::new(steps), 1);
+        let mut disk = SelectedDisk::default();
+        let result = receive_selected(&mut s, "camera", &mut disk, limits(), |_| true)
+            .await
+            .unwrap();
+        assert_eq!((result.offers, result.saved, result.skipped), (2, 2, 0));
+        assert_eq!(disk.saved.len(), 2);
+        s.into_inner().done();
+    });
+}
+#[test]
+fn selected_duplicate_is_consumed_without_duplicate_write() {
+    block_on(async {
+        let mut steps = vec![
+            get(EVENTS, selected_event(1)),
+            set(CLIENT_STATE, vec![1, 0]),
+        ];
+        steps.extend(selected_transfer(3, 1));
+        steps.extend(selected_transfer(3, 2));
+        let mut s = Session::attached(Script::new(steps), 1);
+        let mut disk = SelectedDisk::default();
+        let result = receive_selected(&mut s, "camera", &mut disk, limits(), |_| true)
+            .await
+            .unwrap();
+        assert_eq!((result.saved, result.skipped), (1, 1));
+        assert_eq!(disk.saved.len(), 1);
+        s.into_inner().done();
+    });
+}
+#[test]
+fn selected_cancel_and_oversize_restore_transfer_property() {
+    block_on(async {
+        for cancel in [false, true] {
+            let mut steps = vec![
+                get(EVENTS, selected_event(1)),
+                set(CLIENT_STATE, vec![1, 0]),
+                get(EVENTS, vec![0, 0]),
+                set(0xd227, vec![1, 0]),
+                operation(
+                    fujimod_ptp::GET_OBJECT_INFO,
+                    vec![1],
+                    info(if cancel { 3 } else { 101 }),
+                ),
+                get(EVENTS, vec![0, 0]),
+                set(0xd227, vec![0, 0]),
+            ];
+            let mut s = Session::attached(Script::new(std::mem::take(&mut steps)), 1);
+            assert!(
+                receive_selected(&mut s, "c", &mut SelectedDisk::default(), limits(), |p| p
+                    .offers
+                    == 0)
+                .await
+                .is_err()
+            );
+            s.into_inner().done();
+        }
+    });
+}
+#[test]
+fn selected_offer_and_poll_budgets_are_enforced() {
+    block_on(async {
+        let mut steps = vec![
+            get(EVENTS, selected_event(1)),
+            set(CLIENT_STATE, vec![1, 0]),
+        ];
+        steps.extend(selected_transfer(3, 1));
+        let mut s = Session::attached(Script::new(steps), 1);
+        assert!(
+            receive_selected(
+                &mut s,
+                "c",
+                &mut SelectedDisk::default(),
+                SelectedLimits {
+                    max_offers: 1,
+                    ..limits()
+                },
+                |_| true
+            )
+            .await
+            .is_err()
+        );
+        s.into_inner().done();
+        let mut s = Session::attached(Script::new(vec![get(EVENTS, vec![0, 0])]), 1);
+        assert!(
+            receive_selected(
+                &mut s,
+                "c",
+                &mut SelectedDisk::default(),
+                SelectedLimits {
+                    max_event_polls: 1,
+                    ..limits()
+                },
+                |_| true
+            )
+            .await
+            .is_err()
+        );
+        s.into_inner().done();
+    });
+}
+
+#[test]
+fn selection_withdrawn_before_download_does_not_touch_handle_one() {
+    block_on(async {
+        let steps = vec![
+            get(EVENTS, selected_event(1)),
+            set(CLIENT_STATE, vec![1, 0]),
+            get(EVENTS, selected_event(2)),
+        ];
+        let mut s = Session::attached(Script::new(steps), 1);
+        let mut disk = SelectedDisk::default();
+        let status = receive_selected(&mut s, "camera", &mut disk, limits(), |_| true)
+            .await
+            .unwrap();
+        assert_eq!(status.offers, 0);
+        assert!(disk.saved.is_empty());
+        s.into_inner().done();
+    });
+}
+
+fn import_metadata() -> ImportMetadata {
+    let mut bytes = vec![
+        2, 0, 0, 0, 20, 0, 0, 0, 3, 0xd6, 4, 0, 1, 0, 0, 0, 0, 1, 0, 0, 63, 0, 1, 0,
+    ];
+    let mut folder = vec![2, 0xd6, 0xff, 0xff, 1, 1, 0, 0, 1, 0, 0, 2, 2, 0];
+    for name in ["100_TEST", "101_TEST"] {
+        fujimod_ptp::write_string(&mut folder, name);
+    }
+    bytes.extend(((folder.len() + 4) as u32).to_le_bytes());
+    bytes.extend(folder);
+    ImportMetadata {
+        filter_properties: bytes,
+        dates: vec![],
+    }
+}
+
+#[test]
+fn folder_enumeration_and_rating_range_are_checked_before_filter_writes() {
+    use fujimod_ptp::Value;
+    let metadata = import_metadata();
+    let properties = metadata.descriptors().unwrap();
+    assert!(properties[&0xd602].accepts(&Value::String("101_TEST".into())));
+    assert!(!properties[&0xd602].accepts(&Value::String("102_TEST".into())));
+    assert!(properties[&0xd603].accepts(&Value::U16(63)));
+    for len in 0..metadata.filter_properties.len() {
+        let mut cut = metadata.clone();
+        cut.filter_properties.truncate(len);
+        assert!(cut.descriptors().is_err(), "{len}");
+    }
+    let mut bad = metadata.clone();
+    bad.filter_properties[4] = 3;
+    assert!(bad.descriptors().is_err());
+    bad = metadata.clone();
+    bad.filter_properties[28] = 3;
+    assert!(bad.descriptors().is_err());
+    block_on(async {
+        let mut s = Session::attached(Script::new(vec![]), 1);
+        let mut gallery = Gallery {
+            profile: Profile::XApp,
+            sd_card_slot: SdCardSlot::One,
+            handles: vec![5],
+            import: Some(metadata),
+        };
+        for value in [Value::U32(1), Value::U16(64)] {
+            assert!(
+                apply_filter(&mut s, &mut gallery, Filter::StarRating, &value, 10)
+                    .await
+                    .is_err()
+            );
+            assert_eq!(gallery.handles, [5]);
+        }
+        s.into_inner().done();
+    });
 }

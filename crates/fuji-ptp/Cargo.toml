@@ -13,6 +13,8 @@ test = false
 doctest = false
 
 [dependencies]
+base64.workspace = true
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 fujimod-ptp.workspace = true
 futures-lite.workspace = true
 futures-timer.workspace = true

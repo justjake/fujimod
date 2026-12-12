@@ -5,19 +5,34 @@ Use the Rust SDK to talk to a stock camera. The `camera-sdk` feature of
 also depend on the individual crates. The caller supplies sockets, USB or
 Bluetooth access, timeouts, durable storage and permission dialogs.
 
-| Module | Where it runs | What it does |
-| --- | --- | --- |
-| [`ptp`](crates/ptp/README.md) | USB or TCP | Sessions, descriptors, events, objects, capture and [streaming](crates/ptp/STREAMING.md) |
-| [`fuji`](crates/fuji-ptp/README.md) | Over a PTP session | Fujifilm controls, [media](crates/fuji-ptp/MEDIA.md), tether capture, [recipes and backups](crates/fuji-ptp/SETTINGS.md) |
-| [`wireless`](crates/fuji-wireless/README.md) | Wi-Fi | PC AUTO SAVE, [gallery, remote shooting, video and tether discovery](crates/fuji-wireless/GALLERY.md) |
-| [`bluetooth`](crates/fuji-bluetooth/README.md) | Bluetooth LE | Pairing, reconnect, Wi-Fi launch, shutter, clock, location and settings transfer |
-| [`photo_metadata`](crates/photo-metadata/README.md) | Local files | EXIF, Fujifilm MakerNotes, GPS, capture clocks and GPX interpolation |
-| [`raw_conversion`](crates/raw-conversion/README.md) | Local profiles and USB | X RAW Studio FP1–FP3 import, recipe conversion and in-camera RAF development |
+| Module                                              | Where it runs          | What it does                                                                                                             |
+| --------------------------------------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| [`ptp`](crates/ptp/README.md)                       | USB or TCP             | Sessions, descriptors, events, objects, capture and [streaming](crates/ptp/STREAMING.md)                                 |
+| [`fuji`](crates/fuji-ptp/README.md)                 | Over a PTP session     | Fujifilm controls, [media](crates/fuji-ptp/MEDIA.md), tether capture, [recipes and backups](crates/fuji-ptp/SETTINGS.md) |
+| [`wireless`](crates/fuji-wireless/README.md)        | Wi-Fi                  | PC AUTO SAVE, [gallery, remote shooting, video and tether discovery](crates/fuji-wireless/GALLERY.md)                    |
+| [`bluetooth`](crates/fuji-bluetooth/README.md)      | Bluetooth LE           | Pairing, reconnect, Wi-Fi launch, shutter, clock, location and settings transfer                                         |
+| [`photo_metadata`](crates/photo-metadata/README.md) | Local files            | EXIF, Fujifilm MakerNotes, GPS, capture clocks and GPX interpolation                                                     |
+| [`raw_conversion`](crates/raw-conversion/README.md) | Local profiles and USB | X RAW Studio FP1–FP3 import, recipe conversion and in-camera RAF development                                             |
 
 The `fuji` prefix identifies a Fujifilm protocol. PTP itself is shared across
 vendors. Bluetooth uses GATT, independent of PTP. After Bluetooth launches Wi-Fi,
 the host joins the network and opens new sockets. A camera's connection mode
 determines which operations are available, even on the same cable.
+
+## Relation to Fujifilm software
+
+Fujifilm's [Camera Control SDK](https://www.fujifilm-x.com/global/camera-control-sdk/)
+provides remote controls and image delivery during tethered shooting on
+supported cameras. Fujifilm lists desktop USB and network connections, and
+USB only for Android. This Rust implementation uses the camera protocols
+directly. It has no dependency on Fujifilm's libraries. An SDK function
+number and a camera PTP operation or property code are separate identifiers.
+
+A tethered capture delivers a new exposure. PC AUTO SAVE imports existing
+photos. Camera Remote and XApp provide other modes for browsing and selection.
+For settings backup, see [X Acquire](https://www.fujifilm-x.com/global/support/download/software/x-acquire/)
+and the [native file restrictions](crates/fuji-ptp/SETTINGS.md). The camera
+mode, firmware and active controls determine what a session can do.
 
 ## Receive and geotag photos
 
@@ -51,8 +66,10 @@ cargo run -p fujimod-photo-metadata --bin geotag -- track.gpx input.jpg output.j
 
 ## Other connection modes
 
-- **Camera Remote and XApp.** Use `Client::camera_remote`, then
-  `gallery::open_detected` for browsing. Keep handles scoped to the current
+- **Camera Remote and XApp.** Use `Client::camera_remote` with
+  `connect_camera_remote`, then
+  `gallery::open_detected` for browsing. For camera-offered legacy
+  transfers, use `gallery::receive_selected` instead. Keep handles scoped to the current
   SD card slot and filter. Use `download_original` with the import destination,
   or `download_resized` for a bounded XApp JPEG. For remote shooting, service
   the event and video sockets independently and stop the active capture.
@@ -89,6 +106,7 @@ camera. Pass `--help` to list commands without connecting.
 cargo run -p fujimod --features camera-sdk,usb --example camera_usb -- inspect
 ```
 
+Use `controls` to list descriptor types and access without printing values.
 Replace `inspect` with `list`, `slot 1`, `archive slots.json`, `diff slots.json`,
 `backup camera.dat` or `preview frame.jpg` in the corresponding mode.
 Reading a stored slot moves the camera's edit cursor. `shoot DIRECTORY 2`

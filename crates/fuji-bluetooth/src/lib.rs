@@ -379,3 +379,6 @@ pub use extensions::*;
 
 mod payload;
 pub use payload::*;
+
+mod telemetry;
+pub use telemetry::*;

@@ -53,12 +53,31 @@ pub type Connection<S> = Session<StreamTransport<S>>;
 
 /// Introduce `client` on a stream to the camera's PTP port and open the session.
 pub async fn connect<S: AsyncRead + AsyncWrite + Unpin>(
+    stream: S,
+    client: &Client,
+) -> Result<(Connection<S>, Camera)> {
+    connect_with_delay(stream, client, std::time::Duration::ZERO).await
+}
+
+/// Camera Remote and XApp require a settling interval after the introduction
+/// acknowledgment. PC AUTO SAVE continues using `connect` without this delay.
+pub async fn connect_camera_remote<S: AsyncRead + AsyncWrite + Unpin>(
+    stream: S,
+    client: &Client,
+) -> Result<(Connection<S>, Camera)> {
+    connect_with_delay(stream, client, std::time::Duration::from_millis(50)).await
+}
+async fn connect_with_delay<S: AsyncRead + AsyncWrite + Unpin>(
     mut stream: S,
     client: &Client,
+    delay: std::time::Duration,
 ) -> Result<(Connection<S>, Camera)> {
     stream.write_all(&request(client)).await.map_err(io)?;
     stream.flush().await.map_err(io)?;
     let camera = acknowledgement(&mut stream).await?;
+    if !delay.is_zero() {
+        futures_timer::Delay::new(delay).await;
+    }
     let session = Session::open_at(StreamTransport::new(stream), 1).await?;
     Ok((session, camera))
 }

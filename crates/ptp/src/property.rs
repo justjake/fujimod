@@ -228,16 +228,19 @@ pub struct Property {
 }
 impl Property {
     pub fn parse(data: &[u8]) -> Result<Self> {
-        let mut r = Reader::new(data);
+        Self::read(&mut Reader::new(data))
+    }
+    /// Consume one descriptor in a larger dataset.
+    pub fn read(r: &mut Reader<'_>) -> Result<Self> {
         let code = r.u16()?;
         let data_type = DataType::from_code(r.u16()?)?;
         Ok(Self {
             code,
             data_type,
             writable: r.u8()? == 1,
-            default: data_type.read(&mut r)?,
-            current: data_type.read(&mut r)?,
-            form: PropertyForm::read(&mut r, data_type)?,
+            default: data_type.read(r)?,
+            current: data_type.read(r)?,
+            form: PropertyForm::read(r, data_type)?,
         })
     }
     pub fn accepts(&self, value: &Value) -> bool {

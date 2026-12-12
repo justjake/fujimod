@@ -42,7 +42,6 @@ Tests construct small synthetic containers and check metadata readback, byte
 preservation, truncation handling, calendar validation and track matching. They do
 not assert compatibility with every camera or HEIF producer.
 
-
 ## Track geotagging
 
 `Track::from_gpx` imports GPX track points and keeps segment boundaries: it never
