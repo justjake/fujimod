@@ -1,3 +1,9 @@
+// Gradle's embedded Kotlin pins annotations 13 on the plugin classpath.
+// Android Gradle Plugin 9.2.1 requires 23. Keep this out of app dependencies.
+buildscript {
+    configurations.classpath { resolutionStrategy.force("org.jetbrains:annotations:23.0.0") }
+}
+
 plugins {
     id("com.android.library") version "9.2.1"
     kotlin("plugin.serialization") version "2.4.21"

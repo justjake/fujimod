@@ -22,7 +22,7 @@ struct Status: Decodable {
   }
 }
 
-struct GalleryAction: Codable {
+struct GalleryAction: Codable, Equatable {
   let action: String
   var handle: UInt32?
   var enabled: Bool?
@@ -161,10 +161,10 @@ struct AppView: Decodable {
 }
 
 // Control IDs are opaque. A new menu item using existing effects needs no shell change.
-enum ReadAccess: String, Encodable { case undetermined, denied, limited, full }
-enum AssetFailure: String, Encodable { case missing, denied, unavailable }
+enum ReadAccess: String, Codable { case undetermined, denied, limited, full }
+enum AssetFailure: String, Codable { case missing, denied, unavailable }
 
-enum Input: Encodable {
+enum Input: Codable {
   case recipes(event: RecipeEvent)
   case refresh
   case transferExpired(request: UInt64)
@@ -190,7 +190,7 @@ enum Input: Encodable {
   case activity(message: String)
 }
 
-enum Operation: Decodable {
+enum Operation: Decodable, Equatable {
   case loadRecipes
   case saveRecipes(request: UInt64, content: String)
   case renderCode(request: UInt64)

@@ -69,7 +69,10 @@ targets:
   CompanionTests:
     type: bundle.unit-test
     platform: iOS
-    sources: [Tests]
+    sources:
+      - Tests
+      - path: ../contracts/receiver.json
+        buildPhase: resources
     dependencies:
       - target: Companion
     settings:

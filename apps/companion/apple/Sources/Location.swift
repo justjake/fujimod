@@ -2,7 +2,7 @@ import Combine
 import CoreLocation
 import Foundation
 
-struct Fix: Codable {
+struct Fix: Codable, Equatable {
   let time: Date
   let latitude: Double
   let longitude: Double
