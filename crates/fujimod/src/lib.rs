@@ -48,6 +48,16 @@ pub use fujimod_remote as remote;
 /// Stock-camera protocols for platform adapters and applications.
 #[cfg(feature = "camera-sdk")]
 pub mod camera {
+    #[cfg(all(
+        feature = "camera-ble",
+        any(
+            target_vendor = "apple",
+            target_os = "android",
+            target_os = "linux",
+            target_os = "windows"
+        )
+    ))]
+    pub mod ble_native;
     pub mod clock;
     pub mod handoff;
     pub mod photos;
