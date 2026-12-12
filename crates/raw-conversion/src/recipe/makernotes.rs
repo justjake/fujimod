@@ -10,6 +10,11 @@ pub(super) fn extend(m: &Metadata, out: &mut ExtractedRecipe) {
     ];
     out.unmapped
         .extend(TAGS.iter().filter(|tag| m.recipe.contains_key(tag)));
+    // X100 stores 0x100 ("not applicable") in the legacy NR field
+    // alongside the real numeric setting in 0x100e.
+    if m.recipe_integer(0x100b) == Some(0x100) {
+        out.unmapped.retain(|&tag| tag != 0x100b);
+    }
     let mut apply = |tags: &[u16], setting, value| {
         out.recipe.settings.insert(setting, value);
         out.unmapped.retain(|tag| !tags.contains(tag));

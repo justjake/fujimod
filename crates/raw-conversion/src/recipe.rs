@@ -232,6 +232,7 @@ impl MetadataMapping {
                     (0x000, "PROVIA"),
                     (0x120, "Astia"),
                     (0x200, "Velvia"),
+                    (0x400, "Velvia"),
                     (0x500, "PRO Neg. Std"),
                     (0x501, "PRO Neg. Hi"),
                     (0x600, "Classic Chrome"),
@@ -272,6 +273,8 @@ impl MetadataMapping {
                 WhiteBalance,
                 [
                     (0, "AUTO"),
+                    (1, "AUTO WHITE PRIORITY"),
+                    (2, "AUTO AMBIENCE PRIORITY"),
                     (0x100, "DAYLIGHT"),
                     (0x200, "SHADE"),
                     (0x300, "FLUORESCENT_1"),

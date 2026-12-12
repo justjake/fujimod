@@ -76,7 +76,7 @@ impl Film {
         self as u32 + 1
     }
     /// Films whose words 22 and 25 hold MONOCHROMATIC COLOR.
-    fn monochromatic(self) -> bool {
+    pub(crate) fn monochromatic(self) -> bool {
         use Film::*;
         matches!(
             self,

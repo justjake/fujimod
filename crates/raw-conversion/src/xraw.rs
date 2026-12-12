@@ -284,19 +284,7 @@ pub fn parse(xml: &str, format: Format) -> Result<Imported, String> {
     }
     // These controls are dormant on color films. Preserve their original text
     // for review without making an otherwise valid RAW job fail validation.
-    if !matches!(
-        settings.film,
-        Some(
-            Film::Monochrome
-                | Film::MonochromeYe
-                | Film::MonochromeR
-                | Film::MonochromeG
-                | Film::Acros
-                | Film::AcrosYe
-                | Film::AcrosR
-                | Film::AcrosG
-        )
-    ) {
+    if !settings.film.is_some_and(Film::monochromatic) {
         if settings.monochrome_warm_cool == Some(0) {
             settings.monochrome_warm_cool = None;
             raw_only.insert("BlackImageTone".into(), "0".into());
