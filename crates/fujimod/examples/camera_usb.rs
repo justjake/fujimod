@@ -4,8 +4,9 @@ use fujimod::{
         fuji::{
             archive, backup,
             controls::{self, Control},
+            focus::Cell,
             media, settings,
-            tether::{CaptureSink, Frame, Tether, Timing},
+            tether::{CaptureSink, FocusArea, Frame, Tether, Timing},
         },
         ptp::{self, Session, UsbTransport},
     },
@@ -13,7 +14,7 @@ use fujimod::{
 };
 use std::{io::Write, num::NonZeroU32, path::Path, time::Duration};
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-const HELP: &str = "camera_usb inspect | controls | list | slot N | archive FILE | diff FILE | backup FILE | preview JPEG | shoot DIRECTORY FILES_PER_EXPOSURE | drain DIRECTORY";
+const HELP: &str = "camera_usb inspect | controls | list | slot N | archive FILE | diff FILE | backup FILE | focus-area [X Y SIZE] | autofocus | preview JPEG | shoot DIRECTORY FILES_PER_EXPOSURE | drain DIRECTORY";
 
 #[derive(Debug)]
 enum Task<'a> {
@@ -24,6 +25,8 @@ enum Task<'a> {
     Archive(&'a Path),
     Diff(&'a Path),
     Backup(&'a Path),
+    FocusArea(Option<FocusArea>),
+    Autofocus,
     Preview(&'a Path),
     Shoot(&'a Path, usize),
     Drain(&'a Path),
@@ -43,6 +46,15 @@ fn parse(args: &[String]) -> Result<Task<'_>> {
         ["archive", file] => Task::Archive(Path::new(*file)),
         ["diff", file] => Task::Diff(Path::new(*file)),
         ["backup", file] => Task::Backup(Path::new(*file)),
+        ["focus-area"] => Task::FocusArea(None),
+        ["focus-area", x, y, size] => Task::FocusArea(Some(FocusArea {
+            cell: Cell {
+                horizontal: x.parse()?,
+                vertical: y.parse()?,
+            },
+            size: size.parse()?,
+        })),
+        ["autofocus"] => Task::Autofocus,
         ["preview", file] => Task::Preview(Path::new(*file)),
         ["shoot", dir, n] => Task::Shoot(
             Path::new(*dir),
@@ -251,6 +263,9 @@ async fn run<T: ptp::StreamingTransport>(s: &mut Session<T>, task: Task<'_>) -> 
             let mut tether = Tether::usb(s, timing).await?;
             let result: Result<()> = async {
                 match exposure {
+                    Task::FocusArea(None) => println!("{:?}", tether.focus_area().await?),
+                    Task::FocusArea(Some(area)) => tether.set_focus_area(area).await?,
+                    Task::Autofocus => println!("{:?}", tether.autofocus().await?),
                     Task::Preview(file) => {
                         tether.start_live_view().await?;
                         for _ in 0..timing.attempts {
@@ -303,6 +318,9 @@ fn invalid_requests_do_not_connect() {
         vec!["slot", "8"],
         vec!["shoot", "dir", "0"],
         vec!["drain"],
+        vec!["focus-area", "1", "2"],
+        vec!["focus-area", "-1", "2", "-1"],
+        vec!["autofocus", "shoot"],
     ] {
         assert!(parse(&args.into_iter().map(String::from).collect::<Vec<_>>()).is_err());
     }
@@ -345,4 +363,20 @@ fn partial_captures_stay_private_and_publication_never_clobbers() {
         };
         assert!(open_capture(dir.path(), &unsafe_info).is_err());
     }
+}
+
+#[test]
+fn signed_focus_area_is_distinct_from_an_autofocus_request() {
+    let request = ["focus-area", "-2", "1", "3"].map(String::from);
+    assert!(matches!(
+        parse(&request),
+        Ok(Task::FocusArea(Some(FocusArea {
+            cell: Cell {
+                horizontal: -2,
+                vertical: 1
+            },
+            size: 3
+        })))
+    ));
+    assert!(matches!(parse(&["autofocus".into()]), Ok(Task::Autofocus)));
 }

@@ -81,7 +81,9 @@ confirmation. See [QR sharing](crates/qr/README.md) for the reverse direction.
   transfers, use `gallery::receive_selected` instead. Keep handles scoped to the current
   SD card slot and filter. Use `gallery::inspect_original` for EXIF dates
   when the camera reports a placeholder. Its `download` method checks the
-  object again before saving it. Use `download_original` for direct transfers
+  object again before saving it. For multiple photos, convert inspections
+  to `BatchItem`s and use `gallery::download_batch` with an explicit time
+  and byte budget. Use `download_original` for direct transfers
   or `download_resized` for a bounded XApp JPEG.
 - **Wi-Fi remote shooting.** Choose a [remote entry sequence](crates/fuji-wireless/REMOTE.md)
   for `wireless::remote_session::Shooting`. Supply a connector and deadlines.
@@ -110,7 +112,10 @@ confirmation. See [QR sharing](crates/qr/README.md) for the reverse direction.
   connection and bonding. Use `connect_registered` for a BLE session or
   `prepare_wifi_handoff` to launch the camera access point. Persist the
   registration even if Wi-Fi launch fails after successful pairing. Keep the
-  BLE connection open through the handoff.
+  BLE connection open through the handoff. For settings, use
+  [`Registered::backup_bound`](crates/fuji-bluetooth/README.md) and save the
+  registration separately. Reopen the backup, review it, then use
+  `restore_approved` on the matching registered camera.
   `Camera::sync_location` sends a live fix to the camera. Local GPX matching
   works separately on already captured photos.
 
@@ -135,6 +140,24 @@ requests one exposure and expects two files, for example RAW plus JPEG.
 Choose the count for the current camera configuration. `drain DIRECTORY`
 saves pending tether captures. Both capture commands release volatile
 camera objects only after saving them. Outputs are created without overwriting.
+
+In USB tether mode, `focus-area` lists the current AF position, size and
+allowed range. `focus-area -2 1 3` moves the area if all three values are
+supported. `autofocus` runs one focus cycle and releases the lock without
+taking a photo.
+
+## Inspect settings offline
+
+The [settings file example](crates/fuji-ptp/examples/settings_file.rs)
+works with a local X100VI 1.31 backup. It never connects to the camera.
+Use `slot` for a human-readable listing or `look` for a partial recipe in JSON.
+Unresolved values go to standard error. The diff covers mapped editable fields.
+
+```sh
+cargo run -p fujimod-fuji-ptp --example settings_file -- slot 1.31 camera.dat 1
+cargo run -p fujimod-fuji-ptp --example settings_file -- look 1.31 camera.dat 1
+cargo run -p fujimod-fuji-ptp --example settings_file -- diff 1.31 before.dat after.dat
+```
 
 ## Coverage and verification
 
