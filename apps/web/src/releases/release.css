@@ -1,13 +1,13 @@
-.latest-release {
+.release-page {
   max-width: 640px;
   margin: 16px auto 0;
 }
-.latest-release h1 {
+.release-page h1 {
   margin: 0 0 4px;
   font-size: clamp(28px, 6vw, 36px);
   letter-spacing: -0.02em;
 }
-.latest-release time {
+.release-page time {
   display: block;
   font-size: 14px;
   color: var(--dim);
@@ -30,28 +30,28 @@
 .release-heading a:hover {
   text-decoration: underline;
 }
-.latest-release .home-release-notes,
-.latest-release #installation {
+.release-page .home-release-notes,
+.release-page #installation {
   border-top: 1px solid var(--line);
   padding-top: 20px;
   scroll-margin-top: 12px;
 }
-.latest-release .home-release-notes {
+.release-page .home-release-notes {
   font-size: 15px;
   margin-bottom: 32px;
 }
-.latest-release .home-release-notes > h2,
+.release-page .home-release-notes > h2,
 #installation-title {
   font-size: 20px;
   line-height: 1.25;
   margin: 0 0 16px;
   color: var(--text);
 }
-.latest-release .home-release-notes .release-notes h4 {
+.release-page .home-release-notes .release-notes h4 {
   color: var(--text);
   font-size: 16px;
 }
-.latest-release .home-download {
+.release-page .home-download {
   position: static;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -94,10 +94,10 @@
   transform: rotate(225deg);
   margin-bottom: 0;
 }
-.latest-release .home-download > :not(.release-selection, .release-options) {
+.release-page .home-download > :not(.release-selection, .release-options) {
   grid-column: 1 / -1;
 }
-.latest-release .home-download-button {
+.release-page .home-download-button {
   display: flex;
   gap: 8px;
   align-items: center;
@@ -110,27 +110,27 @@
 .release-selection a:hover {
   text-decoration: underline;
 }
-.latest-release .home-download-disclaimer {
+.release-page .home-download-disclaimer {
   padding-bottom: 16px;
   border-bottom: 1px solid var(--line);
   margin-bottom: 26px;
 }
-.latest-release .home-download-disclaimer a {
+.release-page .home-download-disclaimer a {
   color: #64d2ff;
   text-underline-offset: 3px;
 }
-.latest-release .home-sd-card {
+.release-page .home-sd-card {
   background: none;
   border: none;
   padding: 8px 0;
 }
-.latest-release .home-sd-card::after {
+.release-page .home-sd-card::after {
   display: none;
 }
-.latest-release .home-sd-card label {
+.release-page .home-sd-card label {
   min-height: 44px;
 }
-.latest-release .firmware-error {
+.release-page .firmware-error {
   color: #ff6961;
 }
 .release-picker h2 {
@@ -144,14 +144,14 @@
   text-decoration: none;
 }
 @media (max-width: 660px) {
-  .latest-release {
+  .release-page {
     margin-top: 0;
   }
-  .latest-release .recovery-steps {
+  .release-page .recovery-steps {
     --indent: 32px;
     --badge: 22px;
   }
-  .latest-release .recovery-steps h2 {
+  .release-page .recovery-steps h2 {
     font-size: 16px;
   }
 }

@@ -552,10 +552,20 @@ try {
         releaseDates,
         [...releaseDates].sort((a, b) => b.localeCompare(a)),
       );
-      assert.equal(
-        await releases.getByRole('navigation', { name: 'On this page' }).getByRole('link').count(),
-        releaseDates.length,
-      );
+      const versions = await releases
+        .locator('main a:has(time)')
+        .evaluateAll((links) =>
+          links.map((link) => ({
+            path: link.getAttribute('href')!,
+            title: link.querySelector('strong')!.textContent!,
+          })),
+        );
+      assert.equal(new Set(versions.map((v) => v.path)).size, releaseDates.length);
+      for (const { path, title } of versions) {
+        assert.ok(path.startsWith('/releases/') && path !== '/releases/latest/');
+        assert.equal((await releases.goto(base + path))?.status(), 200);
+        assert.equal(await releases.locator('main h1').innerText(), title);
+      }
       await releases.close();
 
       const docs = await noJs.newPage();

@@ -1,3 +1,4 @@
+import { releasePageTag, releasePath } from './patch/releases';
 import { bodyAt } from './bodies/routes.ts';
 import { fluidKitPageAt, fluidKitPlayground, fluidKitRoot } from './docs/fluid-kit-pages';
 import { componentHref, isFluidKit } from './docs/sdk-routes';
@@ -84,6 +85,13 @@ export function pageMetadata(path: string) {
     };
   }
   const normalized = path.endsWith('/') ? path : path + '/';
+  const tag = releasePageTag(path);
+  if (tag && tag !== 'latest')
+    return {
+      title: 'Fujimod ' + tag + ' · Release notes',
+      description: 'Release notes for Fujimod ' + tag + '.',
+      canonical: siteOrigin + releasePath(tag),
+    };
   const body = bodyAt(normalized);
   if (body)
     return {

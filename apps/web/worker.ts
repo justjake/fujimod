@@ -1,6 +1,6 @@
 import { runtimeHeaders } from './src/security.ts';
 import {
-  isLatestReleasePage,
+  releasePageTag,
   releaseRoute,
   validateReleaseInfo,
   type ReleaseInfo,
@@ -608,11 +608,16 @@ async function route(
       fetch,
       env.GITHUB_TOKEN,
     );
-  if (
-    isLatestReleasePage(url.pathname) ||
-    url.pathname === '/releases/' ||
-    !url.pathname.startsWith('/releases/')
-  )
+  const tag = releasePageTag(url.pathname);
+  if (tag) {
+    const page = await env.ASSETS.fetch(request);
+    if (page.status !== 404 || tag === 'latest') return page;
+    // A release may have been published since the last static site build.
+    // The same client shell resolves the tag from the original browser URL.
+    url.pathname = '/releases/latest/';
+    return env.ASSETS.fetch(new Request(url, request));
+  }
+  if (url.pathname === '/releases/' || !url.pathname.startsWith('/releases/'))
     return env.ASSETS.fetch(request);
   return serveRelease(
     request,
