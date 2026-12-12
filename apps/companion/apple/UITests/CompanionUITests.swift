@@ -198,6 +198,38 @@ import XCTest
   }
 
   #if targetEnvironment(simulator)
+    func testUnregisteredCameraAndPairingHaveNoAssumedModel() throws {
+      try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone)
+      let app = XCUIApplication()
+      // Override any stock registration remembered by the loopback test.
+      app.launchArguments = ["-camera", "", "-receive", "NO", "-ShowTab", "0"]
+      app.launch()
+      let pair = app.buttons["receiverAction"]
+      XCTAssertTrue(pair.waitForExistence(timeout: 7))
+      XCTAssertEqual(pair.label, "Pair Camera")
+      let model = app.staticTexts.matching(
+        NSPredicate(format: "label CONTAINS 'X70' OR label CONTAINS 'X100T'"))
+      XCTAssertEqual(model.count, 0)
+      XCTAssertFalse(app.buttons["latestImport"].exists)
+      pair.tap()
+      XCTAssertTrue(app.textFields["networkName"].waitForExistence(timeout: 6))
+      XCTAssertEqual(model.count, 0)
+    }
+
+    func testReleaseInterruptedTestPeerOffer() throws {
+      let app = XCUIApplication()
+      app.launchArguments = ["-LiveTestPeer", "YES", "-receive", "NO", "-ShowTab", "0"]
+      app.launch()
+      let retry = app.buttons["Allow Reimport"]
+      try XCTSkipUnless(
+        retry.firstMatch.waitForExistence(timeout: 6) && retry.count == 1
+          && app.staticTexts["DSCF8181.JPG"].exists,
+        "Requires one interrupted DSCF8181.JPG offer from the simulator peer.")
+      retry.element.tap()
+      XCTAssertTrue(retry.firstMatch.waitForNonExistence(timeout: 6))
+      XCTAssertTrue(app.buttons["receiverAction"].exists)
+    }
+
     func testLocationRoundTripOnTestPeerPhoto() throws {
       let app = launch()
       let first = app.buttons.matching(identifier: "importedPhoto").firstMatch

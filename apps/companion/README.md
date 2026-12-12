@@ -253,6 +253,12 @@ interrupted filename, the same offer is declined and a different filename
 still transfers. Grant Photos read access and relaunch. Offer the first
 shot again with the original timestamp. Expect one saved receipt for
 that shot and zero image bytes sent.
+
+For the explicit retry path, repeat the interruption with the simulator
+peer and filename `DSCF8181.JPG` while keeping add-only access. Run
+`testReleaseInterruptedTestPeerOffer` with only this one offer pending.
+The action removes its hold. Check for an existing copy in Photos before
+resending the original.
 The test uses its own Keychain entry and bypasses stock registration.
 Only the Debug simulator exports a test key to this directory. The file
 contains a 32-byte secret
