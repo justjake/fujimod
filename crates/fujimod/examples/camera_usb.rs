@@ -344,13 +344,17 @@ async fn run<T: ptp::StreamingTransport>(s: &mut Session<T>, task: Task<'_>) -> 
         Task::Controls => {
             use controls::Descriptor;
             controls::visit_descriptors(s, &info, |code, entry| {
+                print!("{code:#06x} ");
+                if let Some(control) = Control::from_code(code) {
+                    print!("{:?}/{control:?} ", control.group());
+                }
                 match entry {
                     Descriptor::Known(p) => {
-                        println!("{code:#06x} {:?} writable={}", p.data_type, p.writable)
+                        println!("{:?} writable={}", p.data_type, p.writable)
                     }
-                    Descriptor::Refused(reason) => println!("{code:#06x} refused {reason:#06x}"),
+                    Descriptor::Refused(reason) => println!("refused {reason:#06x}"),
                     Descriptor::Opaque(bytes) => {
-                        println!("{code:#06x} opaque ({} bytes)", bytes.len())
+                        println!("opaque ({} bytes)", bytes.len())
                     }
                 }
                 true
