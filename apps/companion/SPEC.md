@@ -7,7 +7,8 @@ what's in C1–C7. Take those favorites to another camera without rebuilding
 the set by hand.
 
 This is the product and implementation plan. The [runbook](README.md) covers
-what works today. Start with [the implementation checklist](#implementation-checklist).
+what works today. The [Crux architecture](#crux-application-architecture)
+defines how all four platforms share behavior. Start with [the implementation checklist](#implementation-checklist).
 The first targets are X70 1.10 and X100T 1.11.
 
 ## Where we are
@@ -16,7 +17,7 @@ The first targets are X70 1.10 and X100T 1.11.
 | --- | --- | --- |
 | Apple | SwiftUI on iPhone and iPad, four destinations, recipe placeholders | A working library on compact and wide screens, then a native Mac target |
 | Android | No shell yet | Render and interact with the same library in Kotlin and Compose |
-| Shared core | Crux 0.17 tracks one receiver run, paging and selection. Render is its only effect. Swift calls Rust through a JSON callback interface. | Keep the app model alive across receiver runs and drive one asynchronous operation from both languages |
+| Shared core | Crux 0.17 tracks one receiver run, paging and selection. Render is its only effect. Swift calls Rust through a JSON callback interface. | Drive all destinations, menus and actions from one [Crux app model](#crux-application-architecture) |
 | Transfers | Stock PC AUTO SAVE registration, automatic or selective import, local receipts, optional location matching | Verify both bodies, including zero new photos. Prove uninterrupted shooting separately. |
 | FujiMod | Recipe QR, camera control and transfer building blocks exist in the [SDK](../../SDK.md) | Establish which operations each body and connection can actually perform |
 
@@ -183,36 +184,126 @@ When the OS suspends a receiver, show the last confirmed state and catch up
 when execution resumes. Test locked-screen transfer with location both on
 and off. Never rely on location permission for uninterrupted execution.
 
-## Crux implementation plan
+## Crux application architecture
 
-Start from [the current core](core/src/lib.rs) and the [Apple bridge](apple/Sources/Bridge.h).
-Use the [pinned Crux API](https://docs.rs/crux_core/0.17.0/crux_core/) and
-[upstream examples](https://github.com/redbadger/crux) to evaluate this split
-before committing to a bridge.
+**Decision** — One long-lived Crux application owns all product state,
+screens, menu definitions and behavior. This applies to the existing Apple
+app and every new shell. The choice of Swift and Kotlin bindings remains
+open. It cannot change who owns a decision.
 
-| Owner | Responsibility |
+Follow the [Crux Elm architecture](https://docs.rs/crux_core/0.17.0/crux_core/).
+The root composes Camera, Photos, Settings and Recipes modules. Each can
+have its own model, events, update and view functions. They participate in
+one event loop and share the same camera identity, capabilities and history.
+
+1. The shell forwards an interaction or OS observation as a typed event.
+2. Rust `update` validates it against the current model, changes state and
+   issues commands. Only this path decides what happens next.
+3. Rust `view` projects an immutable `AppViewModel` for the shell. Rendering
+   the same model again must never start a transfer or request permission.
+4. An adapter performs each requested effect and reports the outcome to
+   Crux. Serialize updates from all windows and workers. Keep blocking I/O
+   off the event loop and UI thread.
+
+### What the shell receives
+
+| Shared view data | Native rendering |
 | --- | --- |
-| Crux app in Rust | Long-lived model, events, decisions, commands and view projections. Own copy status, edit rules, selection, retry and conflict decisions. |
-| Shared Rust services | SDK sessions, protocol adapters, codecs, persistence and comparisons. One owner per command channel. |
-| SwiftUI and Compose shells | Render native views, route input, preserve focus and navigation, execute OS effects and return typed outcomes. |
+| Ordered destinations, IDs, labels, icon roles, active destination and route path per window | Tabs, sidebar or rail. Present a detail in a stack or adjacent pane. |
+| Typed screens and ordered sections, rows, menus and toolbar actions | Native list, picker, toggle, button, grid, live view or comparison columns |
+| Values, choices, constraints, selected state, labels, accessibility semantics, enabled state and reason | Platform typography, icons, focus, scrolling, animation and accessibility APIs |
+| Action with a stable ID, target and typed input, plus any pending confirmation | Forward a tap, change, keyboard command, Back or dismissal to Crux |
+| Loading, progress, empty, failure and recovery states | Native progress and error presentation |
 
-**First end-to-end interaction** — Tap **Save to iPhone** on a camera-only C2.
-The shell sends the item identity. The core requests a save and exposes
-pending state. A service returns the result with the operation ID, camera
-identity and version. On confirmed success, the core shows **On both**.
-Failure preserves the source and offers retry. Switching to a different
-camera before completion must leave its C2 untouched. Repeat in Compose.
+Define reusable control types and feature-specific views in Rust. A live
+view can have a dedicated native renderer. The shutter action and its
+availability still come from Crux. Use shared text resources and typed
+format arguments so adding a menu label requires one definition. A shell
+may adapt layout to its window, never reconstruct a menu by inspecting
+firmware, permissions or connection phase.
 
-Keep image bytes, live frames, sockets and secrets out of view models. Pass
-handles or staged file references with explicit ownership. Stopping a
-receiver must leave recipe drafts, paired devices and import history intact.
+**Example** — The Camera screen exposes one primary action. Crux chooses
+Register Camera, Start Receiving or Stop and supplies its label, icon role,
+availability and event. SwiftUI and Compose render the supplied action.
+While stopping, Crux disables it and rejects a stale tap. The same action
+can also appear in a Mac menu without a second implementation.
+
+### State and effects
+
+- **App model** owns paired devices, preferences, registration, receiver
+  lifetime, permission decisions, history, geotag matching, selections,
+  drafts, validation, confirmation and recovery. Scope navigation and
+  presentation state by window. A second window shares the receiver.
+- **Shared Rust services** own SDK handles, codecs, files and durable storage.
+  Crux decides when to load, save, retry, resume or cancel. Report results
+  with operation and camera identities. Reconcile completed writes even
+  when the initiating screen has closed.
+- **Native adapters** report OS facts and execute requests such as asking
+  for permission, observing location, accessing secure storage, publishing
+  a photo or presenting the system share UI. Return typed outcomes including
+  denial and cancellation. Crux decides the next step.
+- **Local UI state** covers transient mechanics such as gesture progress,
+  text composition, focus and scroll position. If a value changes what the
+  user can do, which screen they see or what survives a restart, Crux owns
+  it. Native bindings project the latest view and send edits back as events.
+- Keep image bytes, live frames, sockets and secrets out of view models.
+  Use handles with explicit lifetimes. Stopping a receiver leaves the app
+  model, recipe drafts, paired devices and import history intact.
+
+### Existing import path and migration
+
+The current implementation predates this decision. Trace of one automatic
+import on Apple platforms with a registered camera.
+
+1. [Session.swift](apple/Sources/Session.swift) loads preferences, decides
+   whether to resume, requests Photos access and starts a worker on a utility
+   queue. Stop sets a Rust cancellation flag and clears the resume preference.
+2. [fm_receive](core/src/lib.rs) creates a Crux core for that call.
+   [The receiver](core/src/receiver.rs) handles discovery, PTP and retry.
+   Crux renders progress through a synchronous JSON callback. Swift dispatches
+   status changes to the main queue.
+3. [Staging](core/src/stage.rs) checks the file size, flushes the file and
+   sends a delivery through the same callback. [Library.swift](apple/Sources/Library.swift)
+   uses [Location.swift](apple/Sources/Location.swift) to match the fix,
+   writes a pending receipt, commits to PhotoKit and renames the receipt.
+   The worker waits for this callback. Rust checks the saved receipt before
+   acknowledging delivery.
+4. Swift updates history. [Photos.swift](apple/Sources/Photos.swift) selects
+   Imported after an import completes with saved photos. When the worker
+   exits its Crux core disappears. Swift decides whether to listen again.
+
+Move the root model outside the worker first. Replace the routing and
+action decisions in [Companion.swift](apple/Sources/Companion.swift) with
+the shared view. Then migrate session transitions and photo delivery,
+preserving the receipt check. Remove each superseded Swift decision in the
+same change that puts it in Crux.
+
+### Acceptance tests
+
+Run these as Rust event sequences with controlled effect results. Replay
+the same inputs through Swift and Kotlin bindings. Assert equivalent
+destinations, menu order, enabled actions, effects and outcomes across
+platforms given the same capabilities. Layout may differ.
+
+- Add a settings row using an existing control and effect. Both shells
+  render it and dispatch its action with no handwritten platform changes.
+- Register successfully and authorize photo access. Start exactly one
+  receiver. Stop while authorization is pending, then grant it. Stay stopped.
+- Finish an import with saved photos and select Imported. A zero-photo
+  completion leaves the current selection unchanged. A failed publication
+  must never produce a saved receipt.
+- Tap **Save to iPhone** on a camera-only C2. Show pending, then **On both**
+  after durable save. Failure offers retry. Switch cameras before completion
+  and verify the second camera's C2 stays unchanged.
+- Open a protected recipe. Offer Remix, preserve the original and reject
+  an obsolete Edit action even if a shell sends it. Back and Cancel follow
+  the same draft policy in a compact stack and a split view.
 
 ## Implementation checklist
 
-### 1. Test how Swift and Kotlin talk to Crux
+### 1. Move the app into Crux
 
-- [ ] Trace one current import from Swift through Rust to PhotoKit and back.
-      Record where state, threads, cancellation and durable data live.
+- [x] [Trace an import](#existing-import-path-and-migration) from Swift through Rust to PhotoKit and back.
 - [ ] Compare the current JSON/C interface with Crux type generation and
       bridge support for Swift and Kotlin. Exercise one asynchronous success,
       error, cancellation and late completion in both languages.
@@ -221,8 +312,15 @@ receiver must leave recipe drafts, paired devices and import history intact.
       versions, CI checks and the cost of keeping bindings current.
 - [ ] Record the decision, rejected options and incremental migration in a
       short architecture note. Keep the existing receiver working throughout.
+- [ ] Introduce the app-lifetime core and window routes. Render all four
+      destinations, Camera actions and Settings sections from Rust.
+- [ ] Move permission sequencing, receiver policy, photo source selection,
+      geotag decisions and receipt handling into shared Rust. Remove the
+      corresponding Swift state and branches.
+- [ ] Pass the [shared acceptance tests](#acceptance-tests) for each
+      migrated flow. Keep the new-menu-item test as a permanent check.
 
-### 2. Build the first native screen
+### 2. Build Recipes on the shared model
 
 - [ ] Define fixture inventories using valid recipe files, linked custom
       films, protected originals, remixes, empty slots and conflicting edits.

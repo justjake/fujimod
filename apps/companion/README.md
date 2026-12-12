@@ -76,7 +76,11 @@ It excludes image contents and coordinates.
 
 ## Architecture
 
-Crux tracks receiver state, paging and selection for one receiver run.
+The [architecture decision](SPEC.md#crux-application-architecture) puts
+all application state, screens, menus and behavior in one Crux app.
+Native shells render the shared view model and execute platform effects.
+
+Today Crux tracks receiver state, paging and selection for one receiver run.
 The Rust worker uses [fuji-wireless](../../crates/fuji-wireless/README.md)
 for discovery and transfers. The shell sends actions and receives views
 and file deliveries as JSON over a C interface. Swift manages permissions,
