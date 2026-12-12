@@ -382,15 +382,25 @@ try {
           );
         }
         assert.deepEqual(await header.locator('nav a').allTextContents(), [
+          'Cameras',
+          'Releases',
           'Manual',
-          'SDK',
           'Emulator',
           'Safety',
-          'Dev Tools',
           'Recovery',
+          'SDK',
+          'Dev Tools',
           'GitHub',
           'Discord',
         ]);
+        assert.equal(
+          await header.getByRole('link', { name: 'Cameras', exact: true }).getAttribute('href'),
+          '/#camera-table',
+        );
+        assert.equal(
+          await header.getByRole('link', { name: 'Releases', exact: true }).getAttribute('href'),
+          '/releases',
+        );
         assert.equal(
           await header.getByRole('link', { name: 'Discord' }).getAttribute('href'),
           'https://discord.gg/jWvFPakw7X',
