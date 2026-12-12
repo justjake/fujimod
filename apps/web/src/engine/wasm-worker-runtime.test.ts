@@ -434,6 +434,33 @@ test('live cameras forward browser languages and local wall time', async () => {
   }
 });
 
+test('application startup uses the catalog run, fixed boot ticks and normal physical controls', async () => {
+  const f = setup();
+  const application = { configurationId: 'xt2-441', overlays: [] };
+  f.manifest.construction = 'application';
+  f.manifest.session = application;
+  f.manifest.bootTicks = 3_000_000;
+  f.manifest.ticksPerSecond = 54_000_000;
+  let request: unknown;
+  f.prepared((text) => {
+    request = JSON.parse(JSON.parse(text).document).prepared.application;
+  });
+  const boot = await f.send({
+    action: 'boot',
+    config: { ...f.config, firmwareId: 'xt2-441' },
+    dat: new ArrayBuffer(1),
+    files: [],
+    seedIdentity: [],
+  });
+  assert.equal(boot.type, 'reply', JSON.stringify(boot));
+  assert.deepEqual(request, application);
+  assert.equal(f.ticks(), BigInt(f.manifest.bootTicks));
+  assert(!f.calls.some(({ action }) => action === 'boot_to_rec' || action === 'preview'));
+  assert.equal((await f.send({ action: 'press', id: 'menu' })).type, 'reply');
+  assert.equal((await f.send({ action: 'release', id: 'menu' })).type, 'reply');
+  assert.equal((await f.send({ action: 'save' })).type, 'reply');
+});
+
 test('prepared cameras expose controls, card storage, preview and replay through the Camera bindings', async () => {
   const f = setup();
   f.manifest.construction = 'prepared';

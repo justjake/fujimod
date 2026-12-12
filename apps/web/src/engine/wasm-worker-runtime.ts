@@ -622,7 +622,7 @@ export class WasmWorkerRuntime {
       create = () =>
         createCamera(
           module,
-          manifest.construction === 'resolved'
+          manifest.construction === 'resolved' || manifest.construction === 'application'
             ? manifest.session
             : {
                 schema: 1,
@@ -850,7 +850,8 @@ export class WasmWorkerRuntime {
   private inspectSource(tick: bigint) {
     if (this.manifest!.construction === 'resolved' || tick < this.nextInspection) return;
     this.sourceFrames =
-      this.manifest!.construction === 'prepared' || this.manifest!.session.preview
+      this.manifest!.construction === 'prepared' ||
+      (this.manifest!.construction === 'session' && this.manifest!.session.preview)
         ? this.require().previewState().frames
         : undefined;
     this.sourceTicks = tick;
