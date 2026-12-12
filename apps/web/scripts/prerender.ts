@@ -1,3 +1,4 @@
+import { bodyPages, bodyAt } from '../src/bodies/routes.ts';
 import { access, mkdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -26,6 +27,7 @@ export function siteRoutes(client: string) {
     '/device/',
     ...Object.keys(textPages),
     ...manualRoutes(),
+    ...bodyPages.map((body) => body.path),
     '/docs/',
     // Cloudflare serves 404.html for every address without a page; the
     // Worker serves these pages for failed browser requests.
@@ -53,30 +55,33 @@ export async function prerender(output = 'dist') {
     );
     if (!response.ok) throw Error(`Prerender ${route}: HTTP ${response.status}`);
     const html = await response.text();
-    const expected = textPagePath(route)
-      ? 'class="text-page'
-      : isManualPath(route)
-        ? 'class="shell manual"'
-        : route.startsWith('/docs/sdk/focal/') || route.startsWith(fluidKitRoot)
-          ? 'class="shell sdk-docs"'
-          : tools.includes(route)
-            ? 'Dev Tools'
-            : {
-                '/': 'id="workspace"',
-                '/dev-tools/': 'Dev Tools',
-                '/bug/': 'class="shell bug-report"',
-                '/recovery/': 'class="shell recovery"',
-                '/device/': 'class="shell device"',
-                '/docs/': 'class="shell docs-overview"',
-                '/404': 'data-status="404"',
-                '/500': 'data-status="500"',
-                '/503': 'data-status="503"',
-                '/docs/design/': 'class="shell design-index"',
-                '/docs/design/custom-settings-editor/': 'class="shell design-page"',
-                '/docs/design/kit/': 'class="shell design-page"',
-                '/features/custom-settings-editor/': 'class="feature-page"',
-                '/features/playback/': 'class="feature-page playback-page"',
-              }[route];
+    const body = bodyAt(route);
+    const expected = body
+      ? 'data-body="' + body.model + '"'
+      : textPagePath(route)
+        ? 'class="text-page'
+        : isManualPath(route)
+          ? 'class="shell manual"'
+          : route.startsWith('/docs/sdk/focal/') || route.startsWith(fluidKitRoot)
+            ? 'class="shell sdk-docs"'
+            : tools.includes(route)
+              ? 'Dev Tools'
+              : {
+                  '/': 'id="workspace"',
+                  '/dev-tools/': 'Dev Tools',
+                  '/bug/': 'class="shell bug-report"',
+                  '/recovery/': 'class="shell recovery"',
+                  '/device/': 'class="shell device"',
+                  '/docs/': 'class="shell docs-overview"',
+                  '/404': 'data-status="404"',
+                  '/500': 'data-status="500"',
+                  '/503': 'data-status="503"',
+                  '/docs/design/': 'class="shell design-index"',
+                  '/docs/design/custom-settings-editor/': 'class="shell design-page"',
+                  '/docs/design/kit/': 'class="shell design-page"',
+                  '/features/custom-settings-editor/': 'class="feature-page"',
+                  '/features/playback/': 'class="feature-page playback-page"',
+                }[route];
     if (
       !html.includes('class="site-header"') ||
       !html.includes(expected) ||

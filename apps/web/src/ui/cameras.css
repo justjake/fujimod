@@ -1,10 +1,13 @@
-#camera-table {
+#camera-table,
+.body-progress {
   /* Dark categorical slots 5 and 1–4, in bar order, validated for color-vision deficiency on black. */
   --phase-research: #d55181;
   --phase-emulator: #3987e5;
   --phase-camera: #d95926;
   --phase-mods: #199e70;
   --phase-sd-card: #c98500;
+}
+#camera-table {
   /* The outline around bodies the next release ships. */
   --next-release-outline: rgb(255 255 255 / 30%);
   display: grid;
@@ -309,4 +312,14 @@
   #camera-table {
     grid-template-columns: 1fr;
   }
+}
+
+#camera-table .name,
+#camera-table .rest a {
+  text-decoration: none;
+}
+#camera-table .name:hover,
+#camera-table .rest a:hover,
+#camera-table .camera-illustration:hover + .progress-heading .name {
+  text-decoration: underline;
 }

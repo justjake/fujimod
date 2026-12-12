@@ -1,3 +1,4 @@
+import { bodyPages } from '../bodies/routes';
 import { render } from '@solidjs/web';
 import { flush } from 'solid-js';
 import { afterEach, expect, test } from 'vite-plus/test';
@@ -20,6 +21,7 @@ function homepageTable() {
     () => (
       <CameraTable
         columns={generations}
+        allBodies
         progress={cameraProgress}
         nextRelease={new Set(releaseBodies)}
       />
@@ -96,9 +98,17 @@ test('every listed camera gets its own decorative drawing, including models with
     const filename = model.replaceAll(' ', '-') + '.generated.svg';
     const image = host.querySelector<HTMLImageElement>(`img[src*="/${filename}"]`);
     expect(image?.getAttribute('alt'), model).toBe('');
-    expect(image?.closest('button')?.getAttribute('aria-label'), model).toBe(
-      'Explore ' + model + ' controls',
+    expect(image?.closest('a')?.getAttribute('href'), model).toBe(
+      '/bodies/' + model.toLowerCase().replaceAll(' ', '-') + '/',
     );
     expect(image?.closest('.progress-row, .rest span')?.textContent, model).toContain(model);
   }
+});
+
+test('all illustrated bodies are discoverable from the homepage including ungrouped models', () => {
+  const host = homepageTable();
+  const links = [...host.querySelectorAll('a.camera-illustration')].map(
+    (a) => a.getAttribute('href') ?? '',
+  );
+  expect(links.sort()).toEqual(bodyPages.map((b) => b.path).sort());
 });

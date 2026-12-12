@@ -22,7 +22,11 @@ import { InstallSteps } from '../../install/InstallSteps';
 import { InstallDialog } from '../../install/InstallDialog';
 import './sd-card.css';
 
-export function SdBootV2Download(props: { release?: LoadedRelease; catalog: readonly Firmware[] }) {
+export function SdBootV2Download(props: {
+  initialModel?: string;
+  release?: LoadedRelease;
+  catalog: readonly Firmware[];
+}) {
   const card = () => props.release?.sd_card_files ?? [];
   const cameras = createMemo(() =>
     props.release ? releaseCameras(props.release.firmwares, props.catalog, card()) : [],
@@ -89,8 +93,8 @@ export function SdBootV2Download(props: { release?: LoadedRelease; catalog: read
   createEffect(cameras, (list) => {
     if (preselected || !list.length) return;
     preselected = true;
-    const x70 = list.find((camera) => camera.model === 'X70');
-    if (x70) choose(x70, true);
+    const initial = list.find((camera) => camera.model === (props.initialModel ?? 'X70'));
+    if (initial) choose(initial, true);
   });
   function setExcluded(paths: readonly string[], value: boolean) {
     setExcludedPaths((set) => {

@@ -1,13 +1,5 @@
-import {
-  lazy,
-  Loading,
-  For,
-  Show,
-  createEffect,
-  createSignal,
-  onCleanup,
-  onSettled,
-} from 'solid-js';
+import { bodyPath, bodyPages } from '../bodies/routes';
+import { For, Show, createEffect, createSignal, onCleanup, onSettled } from 'solid-js';
 import { phases, started, stepPassed, type FirmwareProgress, type Phase } from './camera-progress';
 import './cameras.css';
 export interface Generation {
@@ -15,8 +7,7 @@ export interface Generation {
   years: string;
   models: string[];
 }
-/** Placeholder until each camera has its own page. */
-const CONTRIBUTE = 'dev-tools/';
+const CONTRIBUTE = '/dev-tools/';
 /** Letters whose names start with a vowel sound take "an": an X-E2, an F… */
 const AN = /^[AEFHILMNORSX]/;
 function help(model: string, phase: Phase) {
@@ -190,30 +181,16 @@ const illustrations = import.meta.glob<string>('./camera-illustrations/*.generat
   import: 'default',
   query: '?url&no-inline',
 });
-const CameraDialog = lazy(() => import('./camera-views/Explorer'));
+export function illustration(model: string) {
+  return illustrations['./camera-illustrations/' + model.replaceAll(' ', '-') + '.generated.svg'];
+}
 function CameraThumbnail(props: { model: string }) {
-  const [open, setOpen] = createSignal(false);
-  const src = () =>
-    illustrations[`./camera-illustrations/${props.model.replaceAll(' ', '-')}.generated.svg`];
   return (
-    <Show when={src()}>
+    <Show when={illustration(props.model)}>
       {(url) => (
-        <>
-          <button
-            type="button"
-            class="camera-illustration"
-            aria-label={'Explore ' + props.model + ' controls'}
-            aria-haspopup="dialog"
-            onClick={() => setOpen(true)}
-          >
-            <img src={url()} width="76" height="55" loading="lazy" alt="" />
-          </button>
-          <Show when={open()}>
-            <Loading>
-              <CameraDialog model={props.model} close={() => setOpen(false)} />
-            </Loading>
-          </Show>
-        </>
+        <a href={bodyPath(props.model)} class="camera-illustration" aria-label={props.model}>
+          <img src={url()} width="76" height="55" loading="lazy" alt="" />
+        </a>
       )}
     </Show>
   );
@@ -223,7 +200,9 @@ function ProgressRow(props: { progress: FirmwareProgress; tips: Tips; nextReleas
     <div class={{ 'progress-row': true, 'next-release': props.nextRelease }}>
       <CameraThumbnail model={props.progress.model} />
       <div class="progress-heading">
-        <span class="name">{props.progress.model}</span>
+        <a class="name" href={bodyPath(props.progress.model)}>
+          {props.progress.model}
+        </a>
         <span class="version">{props.progress.version}</span>
       </div>
       <div class="bar">
@@ -267,7 +246,7 @@ function GenerationGroup(props: {
             {(model) => (
               <span>
                 <CameraThumbnail model={model} />
-                {model}
+                <a href={bodyPath(model)}>{model}</a>
               </span>
             )}
           </For>
@@ -280,6 +259,7 @@ export function CameraTable(props: {
   columns: Generation[][];
   progress: Record<string, FirmwareProgress>;
   nextRelease?: ReadonlySet<string>;
+  allBodies?: boolean;
 }) {
   const tips = createTips();
   const legend = () => {
@@ -290,9 +270,15 @@ export function CameraTable(props: {
   };
   const listed = () => new Set(props.columns.flat().flatMap((group) => group.models));
   const unlisted = () =>
-    Object.values(props.progress)
-      .filter((progress) => !listed().has(progress.model) && started(progress))
-      .map((progress) => progress.model)
+    [
+      ...new Set([
+        ...Object.values(props.progress)
+          .filter(started)
+          .map((progress) => progress.model),
+        ...(props.allBodies ? bodyPages.map((b) => b.model) : []),
+      ]),
+    ]
+      .filter((model) => !listed().has(model))
       .sort();
   return (
     <section class="gens" id="camera-table" aria-labelledby="cameras-heading">

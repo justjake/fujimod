@@ -4,7 +4,11 @@ import { isDevToolsPath } from '../dev-tools/routes';
 import { isManualPath, manualRoot } from '../docs/manual-routes';
 import './site-frame.css';
 
-export function SiteFrame(props: { class?: string; children: JSX.Element }) {
+export function SiteFrame(props: {
+  class?: string;
+  localEmulator?: boolean;
+  children: JSX.Element;
+}) {
   const path = new URL(getRequestEvent()?.request.url ?? window.location.href).pathname;
   const pages = [
     { label: 'Manual', href: manualRoot, current: isManualPath(path) },
@@ -13,7 +17,12 @@ export function SiteFrame(props: { class?: string; children: JSX.Element }) {
       href: '/docs/',
       current: /^\/docs(?:\/?$|\/(?:sdk|fluid-kit)(?:\/|$))/.test(path),
     },
-    { label: 'Emulator', href: '/#software' },
+    {
+      label: 'Emulator',
+      get href() {
+        return props.localEmulator ? path + '#software' : '/#software';
+      },
+    },
     { label: 'Safety', href: '/safety', current: /^\/safety\/?$/.test(path) },
     { label: 'Dev Tools', href: '/dev-tools/', current: isDevToolsPath(path) },
     { label: 'Recovery', href: '/recovery/', current: /^\/recovery\/?$/.test(path) },

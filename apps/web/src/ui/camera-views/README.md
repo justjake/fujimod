@@ -1,6 +1,6 @@
 # Camera illustrations
 
-Each row in `front.ts` defines one body. Its width, height, depth and lens axis are in millimeters. Widths and heights follow Fujifilm specifications. Positions, dial engravings and profiles are illustrations estimated from reference views. Use these for identification, not mechanical measurements.
+Each row in `specs.ts` defines one body. Its width, height, depth and lens axis are in millimeters. Widths and heights follow Fujifilm specifications. Positions, dial engravings and profiles are illustrations estimated from reference views. Use these for identification, not mechanical measurements.
 
 The origin is the upper left of each elevation. For the top and rear, the lens center is measured from the opposite end of the body. Left and right follow the photographer's perspective. Side outlines use the same plate setbacks as the top. Use the same SVG span for all drawings in a comparison to keep the scale constant.
 
