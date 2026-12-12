@@ -13,6 +13,39 @@ or type 5 to refuse. From then on the stream carries PTP containers exactly as
 USB does (`fujimod_ptp::StreamTransport`), and the session opens with
 transaction 1.
 
+## Direct Wi-Fi sessions
+
+After joining a camera network, use [the native example](examples/README.md#direct-wi-fi-commands)
+or call `native::open` on Unix or Windows. Pass the camera IPv4 address,
+optional expected local IPv4 address, client name, purpose, deadline and a
+cancellation future. The connector checks the chosen local address before
+sending the introduction. It checks that address again on the same peer's
+event and video sockets. TCP Nagle stays enabled. Address checks do not bind a
+specific interface or authenticate the access point. For per-socket network
+selection supply the platform's own streams and `remote_session::Connector`.
+
+The returned `Direct` owns camera metadata, a `client::CameraSession` and
+the connector. An app with its own streams can use `connect_camera_remote`
+and `CameraSession::new`. Select the purpose when connecting.
+
+- `Purpose::Browse` supports `open_gallery`. Use `gallery()` for the session
+  and current listing. Borrow them for a [Catalog](GALLERY.md#lazy-app-gallery-catalog).
+  A remote-capable legacy gallery can switch to `Entry::LegacyGallery`.
+- `Purpose::Receive` leaves the initial events untouched. Use `import()`
+  with `gallery::receive_selected` for the legacy camera-selected queue.
+- `Purpose::Remote` supports direct `Entry::LegacyDirect` or `Entry::XApp`
+  through `start_remote`. Supply the connector from this connection. Borrow
+  `remote()` for [live view and shooting](REMOTE.md). The SDK verifies the
+  profile before mode writes.
+
+Pass `client::Access` to bound access polling. Use operation deadlines and
+always call `session.close(per_step_timeout)` after a successful introduction,
+including on a failed or canceled mode change. Preserve operation and cleanup
+errors separately. Shutdown stops active capture, drops the auxiliary readers
+and closes the PTP session. Interrupted transactions require reconnection.
+A second close does not repeat completed commands. PC AUTO SAVE uses its own
+introduction and finish/abort sequence.
+
 ## Camera state
 
 `GetDevicePropValue(0xD212)` returns the properties that changed since the

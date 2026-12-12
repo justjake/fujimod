@@ -52,6 +52,13 @@ non-OK responses and cancellation follow the same rules as `download_to`.
 An oversize rejection abandons the unread payload and requires reconnecting.
 GetObjectPropList uses this helper before its typed dataset decoding.
 
+## Collected TCP replies
+
+`StreamTransport` checks a 64 MiB default payload cap per container before
+reading its body. Configure `with_max_buffered_payload` before session setup
+when a different reply budget is needed. Streaming sinks have independent
+limits. A rejected length leaves the body unread and requires reconnecting.
+
 ## USB transfer boundaries and large objects
 
 A completed bulk read shorter than the request ends that transfer, even if its
