@@ -1,8 +1,13 @@
 //! Native USB backup files. File bytes remain separate from serializable metadata.
 mod look;
 mod original;
+mod recipe;
+mod verification;
 pub use look::NativeLook;
 pub use original::Receipt;
+pub use recipe::{RecipeDependency, RecipePlan};
+
+pub use verification::{Differences, RestorePlan, RestoreRequest, Verification};
 
 pub mod legacy;
 pub mod xe5;
@@ -445,6 +450,7 @@ pub struct BackupCapability {
 }
 #[derive(Debug, Clone)]
 pub struct Backup {
+    downloaded: bool,
     identity: Identity,
     file: SettingsFile,
 }
@@ -460,6 +466,7 @@ impl Backup {
     /// Build a restore candidate only from qualified edits to a known backup.
     pub fn edit(&self, changes: &[FileEdit]) -> Result<Self, String> {
         Ok(Self {
+            downloaded: false,
             identity: self.identity.clone(),
             file: self.file.edit(&self.identity.firmware, changes)?,
         })
@@ -478,6 +485,7 @@ impl Backup {
             return Err("saved header or checksum differs from this body and firmware".into());
         }
         Ok(Self {
+            downloaded: false,
             identity: self.identity.clone(),
             file: saved,
         })
@@ -534,6 +542,7 @@ pub async fn download<T: Transport>(
         return Err("backup model mismatch".into());
     }
     Ok(Backup {
+        downloaded: true,
         identity: caps.identity.clone(),
         file,
     })
