@@ -401,3 +401,64 @@ fn original_uses_shared_receipts_and_resets_transfer_flags() {
         }
     });
 }
+
+#[test]
+fn remote_shooting_focus_movie_and_preview() {
+    use fujimod_fuji_wireless::remote::*;
+    let command = |code, params| Step {
+        code,
+        params,
+        write: None,
+        reply: vec![],
+    };
+    let mut descriptors = 0u32.to_le_bytes().to_vec();
+    descriptors.extend(14u32.to_le_bytes());
+    descriptors.extend([0x0f, 0x50, 4, 0, 1, 100, 0, 200, 0, 0]);
+    let mut steps = vec![
+        set(CLIENT_STATE, vec![5, 0]),
+        get(REMOTE_VERSION, vec![1, 0, 0, 0]),
+        set(REMOTE_VERSION, vec![255, 0, 2, 0]),
+        Step {
+            reply: descriptors.clone(),
+            ..command(GET_PROPERTY_DESCRIPTORS, vec![])
+        },
+        command(0x101c, vec![0, 0]),
+        command(0x9026, vec![0x03020d07]),
+        command(0x9027, vec![]),
+        command(0x100e, vec![0, 0]),
+        Step {
+            reply: jpeg(),
+            ..command(0x9022, vec![])
+        },
+        command(0x9020, vec![0, 0]),
+        command(0x9021, vec![10]),
+        command(0x1018, vec![5]),
+    ];
+    block_on(async {
+        let mut s = Session::attached(Script::new(std::mem::take(&mut steps)), 1);
+        let view = start_legacy(&mut s).await.unwrap();
+        assert_eq!(
+            view.properties().unwrap()[0].current,
+            fujimod_ptp::Value::U16(200)
+        );
+        assert!(parse_properties(&descriptors[..descriptors.len() - 1]).is_err());
+        assert!(FocusGrid::X_T100.focus(&mut s, 0, 7).await.is_err());
+        FocusGrid::X_T100.focus(&mut s, 13, 7).await.unwrap();
+        unlock_focus(&mut s).await.unwrap();
+        shutter(&mut s).await.unwrap();
+        assert_eq!(last_preview(&mut s).await.unwrap(), jpeg());
+        let recording = start_movie(&mut s).await.unwrap();
+        stop_movie(&mut s, &recording).await.unwrap();
+        stop(&mut s, view).await.unwrap();
+        s.into_inner().done()
+    })
+}
+#[test]
+fn named_camera_remote_client_encodes_its_local_address() {
+    use fujimod_fuji_wireless::Client;
+    let ip = [192, 168, 0, 3].into();
+    let client = Client::camera_remote("Phone", ip).unwrap();
+    assert_eq!(&client.guid[12..], &[3, 0, 168, 192]);
+    assert!(Client::camera_remote(&"a".repeat(27), ip).is_err());
+    assert!(Client::camera_remote("a\0b", ip).is_err());
+}

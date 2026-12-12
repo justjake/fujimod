@@ -51,6 +51,31 @@ camera tests. Sources do not establish a complete legacy D500 location-write
 handshake; no location encoder is claimed here. BLE GPS synchronization lives
 in `fujimod-fuji-bluetooth`.
 
+## Remote photography
+
+Use `Client::camera_remote` with the BLE client name and local IPv4 address
+for Camera Remote or XApp. The response marker can be constant across cameras.
+Never treat it as a unique camera identifier. PC AUTO SAVE still accepts a
+caller-chosen client GUID.
+
+For direct legacy entry after access is granted, use `remote::start_legacy`.
+For switching from the gallery use `remote::start`. Both retain the returned
+descriptor bytes and offer legacy decoding through `LiveView::properties`.
+Unsupported layouts leave the original bytes accessible. Call
+`FocusGrid::focus` with one-based coordinates, then `unlock_focus` to release.
+The X-T100 grid is 13 × 7. Other bodies need their own measured dimensions.
+Use `shutter`, wait for the camera's capture events, then request
+`last_preview`. Keep the token from `start_movie` for `stop_movie`.
+An acknowledged command alone cannot establish that the shutter fired.
+
+These legacy packet layouts follow the public
+[command definitions](https://github.com/hkr/fuji-cam-wifi-tool/blob/master/lib/include/message.hpp),
+[transactions](https://github.com/hkr/fuji-cam-wifi-tool/blob/master/lib/src/commands.cpp)
+and [X-T100 grid](https://github.com/hkr/fuji-cam-wifi-tool/blob/master/tool/src/main.cpp)
+from fuji-cam-wifi-tool. The fixed client prefix and IPv4 byte order follow
+[FujiKit section 5](https://github.com/maam00/fujikit/blob/main/docs/FUJIFILM-PROTOCOL.md).
+These are wire-level examples with scripted tests.
+
 ## SDK tether discovery variant
 
 `DiscoveryProfile::Sdk` adds the NUL-terminated beacon and six-line PCSS

@@ -24,6 +24,24 @@ pub struct Client {
     pub guid: [u8; 16],
 }
 
+impl Client {
+    /// Camera Remote / XApp introduction. Use the name supplied during BLE
+    /// registration. Some clients send an unspecified local address.
+    pub fn camera_remote(name: &str, local: std::net::Ipv4Addr) -> Result<Self> {
+        if name.is_empty() || name.contains('\0') || name.encode_utf16().count() > NAME_UNITS {
+            return Err(Error::Protocol("invalid Camera Remote client name".into()));
+        }
+        let mut guid = [
+            0xad, 0xa5, 0x48, 0x5d, 0x87, 0xb2, 0x7f, 0x0b, 0xd3, 0xd5, 0xde, 0xd0, 0, 0, 0, 0,
+        ];
+        guid[12..].copy_from_slice(&u32::from(local).to_le_bytes());
+        Ok(Self {
+            name: name.to_owned(),
+            guid,
+        })
+    }
+}
+
 /// The camera, as its acknowledgement names it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Camera {
