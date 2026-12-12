@@ -7,6 +7,8 @@ pub mod discovery;
 pub mod import;
 #[cfg(any(unix, windows))]
 pub mod native;
+#[cfg(any(unix, windows))]
+pub mod receiver;
 mod state;
 #[cfg(any(unix, windows))]
 pub mod storage;

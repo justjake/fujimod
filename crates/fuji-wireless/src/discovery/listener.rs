@@ -93,6 +93,22 @@ impl Listener {
         &mut self,
         timeout: Duration,
         handshake_timeout: Duration,
+        canceled: impl FnMut() -> bool,
+    ) -> io::Result<Camera> {
+        self.wait_approved(timeout, handshake_timeout, |_, _, _| true, canceled)
+    }
+
+    /// Approval runs for the offer before NOTIFY (request=None), and again for
+    /// the parsed callback before answering it. Denied offers are ignored;
+    /// denied callbacks return PermissionDenied without an answer. Approval must
+    /// return promptly. Existing wait methods retain unconditional acceptance.
+    /// Notification uses one cancellable connection attempt on native platforms;
+    /// it is never retried after a possibly accepted connection.
+    pub fn wait_approved(
+        &mut self,
+        timeout: Duration,
+        handshake_timeout: Duration,
+        mut approve: impl FnMut(&Discover, SocketAddr, Option<&Request>) -> bool,
         mut canceled: impl FnMut() -> bool,
     ) -> io::Result<Camera> {
         let deadline = Instant::now()
@@ -110,6 +126,10 @@ impl Listener {
                         && offer.is_for(&self.name)
                         && peer.ip() == offer.camera
                     {
+                        if !approve(&offer, peer, None) {
+                            continue;
+                        }
+                        check(deadline, &mut canceled)?;
                         break (offer, peer);
                     }
                 }
@@ -120,25 +140,13 @@ impl Listener {
         let deadline = deadline.min(Instant::now().checked_add(handshake_timeout).ok_or_else(
             || io::Error::new(io::ErrorKind::InvalidInput, "handshake timeout overflow"),
         )?);
-        let remaining = check(deadline, &mut canceled)?;
-        let mut notify = TcpStream::connect_timeout(
-            &SocketAddr::from((offer.camera, self.notify_port)),
-            remaining,
-        )?;
-        notify.set_nonblocking(true)?;
-        send(
-            &mut notify,
-            &offer.notify(&self.name),
+        notify_camera(
+            &offer,
+            &self.name,
+            self.notify_port,
             deadline,
             &mut canceled,
         )?;
-        if !accepted(&message(&mut notify, None, deadline, &mut canceled)?) {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "camera refused destination",
-            ));
-        }
-        drop(notify);
         loop {
             check(deadline, &mut canceled)?;
             match self.listener.accept() {
@@ -165,6 +173,13 @@ impl Listener {
                     if request.purpose != self.purpose {
                         continue;
                     }
+                    if !approve(&offer, peer, Some(&request)) {
+                        return Err(io::Error::new(
+                            io::ErrorKind::PermissionDenied,
+                            "camera callback not approved",
+                        ));
+                    }
+                    check(deadline, &mut canceled)?;
                     send(&mut stream, request.answer(), deadline, &mut canceled)?;
                     return Ok(Camera {
                         offer,
@@ -281,5 +296,82 @@ fn message(
         {
             return Ok(result);
         }
+    }
+}
+
+#[cfg(any(unix, windows))]
+fn notify_camera(
+    offer: &Discover,
+    name: &str,
+    port: u16,
+    deadline: Instant,
+    canceled: &mut impl FnMut() -> bool,
+) -> io::Result<()> {
+    use futures_lite::{
+        future,
+        io::{AsyncReadExt, AsyncWriteExt},
+    };
+    future::block_on(future::or(
+        async {
+            loop {
+                check(deadline, canceled)?;
+                futures_timer::Delay::new(POLL).await;
+            }
+        },
+        async {
+            let mut stream = async_net::TcpStream::connect((offer.camera, port)).await?;
+            stream.write_all(&offer.notify(name)).await?;
+            let mut bytes = Vec::new();
+            let mut part = [0; 512];
+            loop {
+                let n = stream.read(&mut part).await?;
+                if n == 0 {
+                    return Err(io::Error::new(
+                        io::ErrorKind::UnexpectedEof,
+                        "incomplete notify response",
+                    ));
+                }
+                bytes.extend_from_slice(&part[..n]);
+                if bytes.len() > MAX_MESSAGE {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "notify response too large",
+                    ));
+                }
+                if complete(&bytes) {
+                    return if accepted(&bytes) {
+                        Ok(())
+                    } else {
+                        Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            "camera refused destination",
+                        ))
+                    };
+                }
+            }
+        },
+    ))
+}
+#[cfg(not(any(unix, windows)))]
+fn notify_camera(
+    offer: &Discover,
+    name: &str,
+    port: u16,
+    deadline: Instant,
+    canceled: &mut impl FnMut() -> bool,
+) -> io::Result<()> {
+    let mut stream = TcpStream::connect_timeout(
+        &SocketAddr::from((offer.camera, port)),
+        check(deadline, canceled)?,
+    )?;
+    stream.set_nonblocking(true)?;
+    send(&mut stream, &offer.notify(name), deadline, canceled)?;
+    if accepted(&message(&mut stream, None, deadline, canceled)?) {
+        Ok(())
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "camera refused destination",
+        ))
     }
 }
