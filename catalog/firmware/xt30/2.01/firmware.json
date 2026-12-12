@@ -14,5 +14,11 @@
   "update": {
     "size": 50119956,
     "sha256": "68388ed62e4900955d0b617b90396262f01c32e3ea08ff1412025ae285435914"
+  },
+  "generated_facts": {
+    "cfgdata_location": {
+      "address": 22202004,
+      "kind": "pointer"
+    }
   }
 }
