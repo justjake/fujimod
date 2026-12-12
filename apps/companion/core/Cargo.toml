@@ -10,7 +10,11 @@ publish = false
 [lib]
 crate-type = ["staticlib", "rlib"]
 
+[features]
+jvm = ["dep:jni"]
+
 [dependencies]
+jni = { version = "0.21.1", optional = true }
 base64 = "0.22"
 qrcodegen = "1.8"
 fujimod-qr = { path = "../../../crates/qr" }

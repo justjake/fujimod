@@ -1,0 +1,59 @@
+plugins {
+    id("com.android.library") version "9.2.1"
+    kotlin("plugin.serialization") version "2.4.21"
+}
+
+val ndkRelease = "29.0.14206865"
+val rustTarget = "aarch64-linux-android"
+val output = layout.buildDirectory.dir("rust")
+val jniLibs = layout.buildDirectory.dir("generated/jniLibs")
+val nativeArgs = listOf(
+    "mise", "exec", "--", "cargo", "rustc", "--locked", "--lib",
+    "--features", "jvm", "--crate-type", "cdylib", "--target-dir", output.get().asFile.path
+)
+
+// Cargo checks its own dependency graph, including path dependencies outside this module.
+val hostCore by tasks.registering(Exec::class) {
+    workingDir("../core")
+    commandLine(nativeArgs)
+}
+
+val deviceCore by tasks.registering(Exec::class) {
+    workingDir("../core")
+    commandLine(nativeArgs + listOf("--target", rustTarget, "--release"))
+    doFirst {
+        val sdk = checkNotNull(System.getenv("ANDROID_HOME")) { "Set ANDROID_HOME" }
+        val bin = file("$sdk/ndk/$ndkRelease/toolchains/llvm/prebuilt").listFiles()
+            ?.single { it.isDirectory }?.resolve("bin") ?: error("Install NDK $ndkRelease")
+        environment("CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER", bin.resolve("aarch64-linux-android26-clang"))
+    }
+}
+
+val packageCore by tasks.registering(Sync::class) {
+    dependsOn(deviceCore)
+    from(output.map { it.file("$rustTarget/release/libfujimod_companion.so") })
+    into(jniLibs.map { it.dir("arm64-v8a") })
+}
+
+android {
+    namespace = "com.fujimod.companion"
+    compileSdk = 37
+    ndkVersion = ndkRelease
+    defaultConfig {
+        minSdk = 26
+        consumerProguardFiles("consumer-rules.pro")
+    }
+    sourceSets["main"].jniLibs.srcDir(jniLibs)
+    sourceSets["test"].resources.srcDir("../contracts")
+}
+
+tasks.named("preBuild") { dependsOn(packageCore) }
+tasks.withType<Test>().configureEach {
+    dependsOn(hostCore)
+    systemProperty("java.library.path", output.get().dir("debug").asFile.path)
+}
+
+dependencies {
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
+    testImplementation("junit:junit:4.13.2")
+}
