@@ -59,26 +59,24 @@ final class AppCoreTests: XCTestCase {
   }
 
   #if targetEnvironment(simulator)
-    func testTrialRequiresNetworkAndNeverReplacesPairing() throws {
+    @MainActor func testCodeTrustRequiresExplicitSave() throws {
       let pair = TransferPairing(account: UUID().uuidString)
-      let other = TransferPairing(account: UUID().uuidString)
-      let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
-      let folder = root.appending(path: "FUJIMOD")
-      defer {
-        try? pair.forget()
-        try? other.forget()
-        try? FileManager.default.removeItem(at: root)
-      }
-      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-      XCTAssertThrowsError(try pair.writePairing(in: folder))
+      let entry = PairingEntry()
+      defer { try? pair.forget() }
+      entry.name = "Test Hotspot"
+      entry.password = "short"
+      XCTAssertEqual(entry.render(for: pair), -2)
+      XCTAssertNil(entry.image)
+      entry.password = "test1234"
+      XCTAssertEqual(entry.render(for: pair), 0)
+      XCTAssertNotNil(entry.image)
+      XCTAssertTrue(entry.password.isEmpty)
       XCTAssertFalse(try pair.exists())
-      try Data().write(to: folder.appending(path: "NETWORKS.JSN"))
-      try pair.writePairing(in: folder)
+      try entry.save(in: pair)
+      entry.clear()
+      XCTAssertNil(entry.image)
       XCTAssertTrue(try pair.exists())
-      XCTAssertThrowsError(try other.writePairing(in: folder))
-      XCTAssertFalse(try other.exists())
-      let data = try Data(contentsOf: folder.appending(path: "RECEIVE.BIN"))
-      XCTAssertTrue(try data == Data(pair.key() + [0, 0, 0, 0]))
+      XCTAssertEqual(try pair.key().count, 32)
     }
 
     func testPairingIsIndependentOfDiscoveryAndRevocable() throws {
@@ -93,7 +91,7 @@ final class AppCoreTests: XCTestCase {
       let key = try pairing.key()
       XCTAssertEqual(key.count, 32)
       XCTAssertThrowsError(try other.key())
-      XCTAssertThrowsError(try pairing.create())
+      XCTAssertThrowsError(try pairing.store(key))
       try pairing.prepareTestPeer(in: folder)
       let handoff = try Data(contentsOf: folder.appending(path: "RECEIVE.BIN"))
       XCTAssertTrue(handoff == Data(key + [0, 0, 0, 0]))

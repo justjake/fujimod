@@ -12,21 +12,30 @@ import XCTest
     return app
   }
 
-  func testCancelTrialPairing() {
-    continueAfterFailure = false
-    let app = XCUIApplication()
-    app.launchArguments = ["-X70Trial", "YES", "-ShowTab", "0"]
-    app.launch()
-    let pair = app.buttons["receiverAction"]
+  func testPairingCodeAndBack() {
+    let app = launch(tab: 2)
+    let pair = app.buttons["Pair X70"].firstMatch
     XCTAssertTrue(pair.waitForExistence(timeout: 6))
-    XCTAssertEqual(pair.label, "Pair X70")
     pair.tap()
-    let cancel = app.buttons["Cancel"].firstMatch
-    XCTAssertTrue(cancel.waitForExistence(timeout: 8))
-    cancel.tap()
+    let name = app.textFields["networkName"]
+    XCTAssertTrue(name.waitForExistence(timeout: 6))
+    let password = app.secureTextFields["networkPassword"]
+    name.tap()
+    name.typeText("Test Hotspot")
+    password.tap()
+    password.typeText("test1234")
+    let show = app.buttons["Show QR Code"]
+    XCTAssertTrue(show.isHittable)
+    show.tap()
+    let done = app.buttons["Done"]
+    XCTAssertTrue(done.waitForExistence(timeout: 6))
+    XCTAssertTrue(app.descendants(matching: .any)["pairQR"].exists)
+    app.navigationBars.buttons.element(boundBy: 0).tap()
+    XCTAssertFalse(done.exists)
+    XCTAssertTrue(app.buttons["Settings"].firstMatch.waitForExistence(timeout: 5))
+    app.buttons["Settings"].firstMatch.tap()
     XCTAssertTrue(pair.waitForExistence(timeout: 5))
     XCTAssertTrue(pair.isEnabled)
-    XCTAssertEqual(pair.label, "Pair X70")
   }
 
   func testPairedReceiverHasSeparateStatusAndStop() {

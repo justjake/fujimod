@@ -132,6 +132,17 @@ pub struct PhotoView {
 }
 
 #[derive(Serialize)]
+struct PairingView {
+    title: &'static str,
+    code: bool,
+    instruction: &'static str,
+    name: &'static str,
+    password: &'static str,
+    submit: Control,
+    cancel: Control,
+}
+
+#[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppView {
     pub receiver: View,
@@ -143,6 +154,8 @@ pub struct AppView {
     destination: String,
     status: String,
     primary: Control,
+    setup: Option<PairingView>,
+    alternative: Option<Control>,
     progress: Option<f64>,
     geotag: Control,
     issue: Option<String>,
@@ -190,7 +203,7 @@ impl Model {
         let status = match self.run {
             Run::Stopping => "Stopping…".into(),
             Run::Permission => "Checking Photos access…".into(),
-            Run::Idle if self.live && !registered => "Pair X70".into(),
+            Run::Idle if self.hotspot && !registered => "Pair X70".into(),
             Run::Idle if !registered => "Register camera".into(),
             Run::Idle => "Start receiving".into(),
             Run::Running => match self.status.phase {
@@ -219,17 +232,16 @@ impl Model {
                 true,
             )
         };
-        let primary = if self.live && !registered {
-            button(Pair, "Pair X70", "add", self.pairing.is_none())
+        let pair = || button(Pair, "Pair X70", "qr", idle && self.setup.is_none());
+        let primary = if idle && self.hotspot && !registered {
+            pair()
         } else if idle {
             start()
         } else {
             button(Stop, "Stop", "stop", self.run != Run::Stopping)
         };
         let issue = self.issue.clone().or_else(|| self.location_issue.clone());
-        let hint = if self.live && !registered && issue.is_none() {
-            Some("Choose the FUJIMOD folder on the X70 SD card.".into())
-        } else if issue.is_some() || self.live {
+        let hint = if issue.is_some() || self.live || (self.hotspot && !registered && idle) {
             None
         } else if !registered || self.status.phase == Phase::Registering {
             Some(if self.hotspot {
@@ -412,7 +424,7 @@ impl Model {
                         .camera
                         .clone()
                         .map(|camera| ("Transfer while shooting", camera)),
-                    controls: if self.trial && registered {
+                    controls: if self.hotspot && registered {
                         vec![
                             primary.clone(),
                             button(
@@ -436,7 +448,7 @@ impl Model {
                     Section {
                         title: "Requires FujiMod",
                         value: None,
-                        controls: vec![
+                        controls: self.hotspot.then(pair).into_iter().chain([
                             button(
                                 TransferWhileShooting,
                                 "Transfer while shooting",
@@ -445,7 +457,7 @@ impl Model {
                             ),
                             button(ShootingSettings, "Shooting settings", "adjust", false),
                             button(Install, "FujiMod", "external", true),
-                        ],
+                        ]).collect(),
                     },
                 ]
             },
@@ -461,6 +473,28 @@ impl Model {
             },
             destination: self.name.clone(),
             status,
+            setup: self.setup.map(|stage| {
+                let code = stage == crate::app::Setup::Code;
+                PairingView {
+                    title: "Pair X70",
+                    code,
+                    instruction: if code {
+                        "On the X70, open DRIVE → QR CODE SCANNER and select PAIR. Tap Done after the camera confirms."
+                    } else {
+                        "Turn on Personal Hotspot and Allow Others to Join. Use your iPhone’s name and Wi-Fi password."
+                    },
+                    name: "Hotspot name",
+                    password: "Wi-Fi password",
+                    submit: if code {
+                        button(ConfirmPairing, "Done", "save", self.pairing.is_none())
+                    } else {
+                        button(ShowCode, "Show QR Code", "qr", self.pairing.is_none())
+                    },
+                    cancel: button(CancelPairing, "Cancel", "dismiss", true),
+                }
+            }),
+            alternative: (idle && self.hotspot && !registered)
+                .then(|| button(Register, "Register for PC AUTO SAVE", "transfer", true)),
             primary,
             progress: (self.status.phase == Phase::Importing).then_some(self.status.fraction),
             geotag: Control {
@@ -487,7 +521,7 @@ impl Model {
             open: Open,
             source_label: "Source",
             no_imports: "No imports",
-            connection: if self.live {
+            connection: if self.live || (idle && self.hotspot && !registered) {
                 "Transfer while shooting".into()
             } else {
                 format!("PC AUTO SAVE · {}", self.name)

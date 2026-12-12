@@ -133,39 +133,9 @@ private final class Worker: @unchecked Sendable {
   private let defaults = UserDefaults.standard
   private let guid: UUID
   private var pairing: TransferPairing?
-  @Published var choosingFolder = false
-  private var folderRequest: UInt64?
-  private var resumeKey = "receive"
-
-  func finishPairing(_ result: Result<[URL], Error>?) {
-    guard let request = folderRequest else { return }
-    folderRequest = nil
-    guard let result else {
-      send(.pairingResult(request: request, success: false))
-      return
-    }
-    #if DEBUG && os(iOS)
-      if let pairing, let url = try? result.get().first {
-        Task {
-          let error = await Task.detached(priority: .userInitiated) { () -> String? in
-            do {
-              try pairing.provision(url)
-              return nil
-            } catch CocoaError.fileWriteFileExists {
-              return "RECEIVE.BIN already exists."
-            } catch CocoaError.fileNoSuchFile {
-              return "Choose FUJIMOD on an SD card with a saved network."
-            } catch {
-              return "Couldn’t pair with this SD card."
-            }
-          }.value
-          send(.pairingResult(request: request, success: error == nil, error: error))
-        }
-        return
-      }
-    #endif
-    send(.pairingResult(request: request, success: false, error: "Couldn’t open the folder."))
-  }
+  let entry = PairingEntry()
+  private var phonePair: TransferPairing { TransferPairing(account: "hotspot-" + guid.uuidString) }
+  private var resumeKey: String? = "receive"
 
   private var pending: [Input] = []
   private var dispatching = false
@@ -202,39 +172,29 @@ private final class Worker: @unchecked Sendable {
     #if os(iOS)
       UIDevice.current.isBatteryMonitoringEnabled = true
     #endif
-    var trial = false
-    var paired = false
-    #if DEBUG && os(iOS)
-      if defaults.bool(forKey: "X70Trial") {
-        trial = true
-        let pair = TransferPairing(account: "trial-" + guid.uuidString)
-        do { paired = try pair.exists() } catch {
-          send(.failure(message: "Couldn’t access the pairing key."))
-          return
-        }
-        pairing = pair
-        resumeKey = "trialReceive"
-      }
-    #endif
-    #if DEBUG && targetEnvironment(simulator)
-      if !trial && defaults.bool(forKey: "LiveTestPeer") {
-        let pair = TransferPairing(account: "test-" + guid.uuidString)
-        do {
+    do {
+      #if DEBUG && targetEnvironment(simulator)
+        if defaults.bool(forKey: "LiveTestPeer") {
+          let pair = TransferPairing(account: "test-" + guid.uuidString)
           try pair.prepareTestPeer(in: URL.cachesDirectory.appending(path: "Peer"))
           pairing = pair
-          paired = true
-        } catch {
-          send(.failure(message: error.localizedDescription))
-          return
+          resumeKey = nil
         }
+      #endif
+      if pairing == nil, hotspot, try phonePair.exists() {
+        pairing = phonePair
+        resumeKey = "pairedReceive"
       }
-    #endif
+    } catch {
+      send(.failure(message: "Couldn’t access the pairing key."))
+      return
+    }
     send(
       .launch(
         name: "FUJI-" + guid.uuidString.prefix(6),
-        hotspot: hotspot, suspends: suspends, live: paired, trial: trial,
+        hotspot: hotspot, suspends: suspends, live: pairing != nil,
         camera: defaults.string(forKey: "camera"),
-        resume: defaults.bool(forKey: resumeKey)))
+        resume: defaults.bool(forKey: resumeKey ?? "receive")))
     #if DEBUG
       let index = defaults.integer(forKey: "ShowTab")
       if defaults.object(forKey: "ShowTab") != nil,
@@ -242,6 +202,16 @@ private final class Worker: @unchecked Sendable {
       {
         send(.navigate(tab: view.destinations[index].id))
       }
+      #if targetEnvironment(simulator)
+        if defaults.bool(forKey: "ShowPairing") {
+          invoke("pair")
+          if defaults.bool(forKey: "ShowTestCode") {
+            entry.name = "Test Hotspot"
+            entry.password = "test1234"
+            invoke("showCode")
+          }
+        }
+      #endif
       if defaults.bool(forKey: "ShowImported") { invoke("imported") }
       if defaults.bool(forKey: "Geotag") { invoke("geotag") }
       if defaults.bool(forKey: "Register") { invoke("register") }
@@ -272,15 +242,29 @@ private final class Worker: @unchecked Sendable {
 
   private func execute(_ command: Operation) {
     switch command {
-    case .choosePairingFolder(let request):
-      folderRequest = request
-      choosingFolder = true
+    case .renderCode(let request):
+      let status = entry.render(for: phonePair)
+      send(.pairingResult(request: request, status: status))
+    case .clearCode:
+      entry.clear()
+    case .savePairing(let request):
+      do {
+        try entry.save(in: phonePair)
+        pairing = phonePair
+        resumeKey = "pairedReceive"
+        send(.pairingResult(request: request, status: 0))
+      } catch {
+        send(.pairingResult(request: request, status: -3))
+      }
     case .forgetPairing(let request):
       do {
         try pairing?.forget()
-        send(.pairingResult(request: request, success: true))
+        pairing = nil
+        defaults.removeObject(forKey: "pairedReceive")
+        resumeKey = "receive"
+        send(.pairingResult(request: request, status: 0))
       } catch {
-        send(.pairingResult(request: request, success: false, error: "Couldn’t remove pairing."))
+        send(.pairingResult(request: request, status: -3))
       }
     case .beginTransfer(let request):
       runtime.begin(request) { [weak self] id in self?.send(.transferExpired(request: id)) }
@@ -303,7 +287,7 @@ private final class Worker: @unchecked Sendable {
       if pairing == nil {
         defaults.set(camera, forKey: "camera")
       }
-      if pairing == nil || resumeKey != "receive" { defaults.set(resume, forKey: resumeKey) }
+      if let resumeKey { defaults.set(resume, forKey: resumeKey) }
     case .authorizePhotos(let run):
       Task {
         let result = await PHPhotoLibrary.requestAuthorization(for: .addOnly)

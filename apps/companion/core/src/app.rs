@@ -42,6 +42,9 @@ pub struct Receipt {
 #[serde(rename_all = "camelCase")]
 pub enum Action {
     Pair,
+    ShowCode,
+    ConfirmPairing,
+    CancelPairing,
     Forget,
     Register,
     Start,
@@ -115,15 +118,12 @@ pub enum Input {
         suspends: bool,
         #[serde(default)]
         live: bool,
-        #[serde(default)]
-        trial: bool,
         camera: Option<String>,
         resume: bool,
     },
     PairingResult {
         request: u64,
-        success: bool,
-        error: Option<String>,
+        status: i32,
     },
     Navigate {
         tab: Tab,
@@ -186,7 +186,11 @@ pub enum Input {
 #[serde(rename_all = "camelCase")]
 pub enum Operation {
     LoadHistory {},
-    ChoosePairingFolder {
+    ClearCode {},
+    SavePairing {
+        request: u64,
+    },
+    RenderCode {
         request: u64,
     },
     ForgetPairing {
@@ -274,6 +278,12 @@ pub struct Detail {
     pub issue: Option<String>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Setup {
+    Network,
+    Code,
+}
+
 #[derive(Default)]
 pub struct Model {
     pub status: View,
@@ -284,7 +294,8 @@ pub struct Model {
     pub hotspot: bool,
     pub suspends: bool,
     pub live: bool,
-    pub trial: bool,
+    pub setup: Option<Setup>,
+    stock_camera: Option<String>,
     pub pairing: Option<u64>,
     pub run: Run,
     generation: u64,
@@ -335,7 +346,8 @@ impl Model {
         }
     }
     fn begin(&mut self, register: bool, ops: &mut Vec<Operation>) {
-        if self.pairing.is_some()
+        if self.setup.is_some()
+            || self.pairing.is_some()
             || self.run != Run::Idle
             || (register && self.live)
             || (!register && self.camera.is_none())
@@ -397,7 +409,6 @@ impl Model {
                 hotspot,
                 suspends,
                 live,
-                trial,
                 camera,
                 resume,
             } if !self.launched => {
@@ -405,11 +416,11 @@ impl Model {
                 self.name = name;
                 self.hotspot = hotspot;
                 self.suspends = suspends;
-                self.trial = trial;
-                self.live = live || trial;
-                self.imported = self.live;
-                self.camera = if self.live {
-                    live.then(|| "FUJIFILM-X70".into())
+                self.live = live;
+                self.imported = live;
+                self.stock_camera = camera.clone();
+                self.camera = if live {
+                    Some("FUJIFILM-X70".into())
                 } else {
                     camera
                 };
@@ -418,24 +429,42 @@ impl Model {
                     self.begin(false, ops);
                 }
             }
-            PairingResult {
-                request,
-                success,
-                error,
-            } if self.pairing == Some(request) => {
+            PairingResult { request, status } if self.pairing == Some(request) => {
                 self.pairing = None;
-                self.issue = error;
-                if success && self.issue.is_none() {
-                    if self.camera.is_some() {
-                        self.camera = None;
-                        ops.push(self.preferences(false));
-                    } else {
-                        self.camera = Some("FUJIFILM-X70".into());
-                        self.begin(false, ops);
+                if status != 0 {
+                    self.issue = Some(
+                        match status {
+                            -1 => "Use a hotspot name of 1–32 bytes.",
+                            -2 => "Use 8–63 printable ASCII characters for the password.",
+                            _ => "Couldn’t update pairing. Try again.",
+                        }
+                        .into(),
+                    );
+                } else {
+                    self.issue = None;
+                    match self.setup {
+                        Some(Setup::Network) => self.setup = Some(Setup::Code),
+                        Some(Setup::Code) => {
+                            self.setup = None;
+                            ops.push(Operation::ClearCode {});
+                            self.stock_camera = self.camera.replace("FUJIFILM-X70".into());
+                            self.live = true;
+                            self.imported = true;
+                            self.begin(false, ops);
+                        }
+                        None if self.live => {
+                            self.live = false;
+                            self.camera = self.stock_camera.take();
+                            ops.push(self.preferences(false));
+                        }
+                        _ => {}
                     }
                 }
             }
             Navigate { tab } => {
+                if self.setup.is_some() && self.tab != tab {
+                    self.cancel_pairing(ops);
+                }
                 self.tab = tab;
                 self.close_photo(ops);
                 self.activity = false;
@@ -619,6 +648,13 @@ impl Model {
         }
     }
 
+    fn cancel_pairing(&mut self, ops: &mut Vec<Operation>) {
+        self.setup = None;
+        self.pairing = None;
+        self.issue = None;
+        ops.push(Operation::ClearCode {});
+    }
+
     fn invoke(
         &mut self,
         action: Action,
@@ -628,21 +664,31 @@ impl Model {
     ) {
         use Action::*;
         match action {
-            Pair | Forget
-                if self.trial
-                    && self.run == Run::Idle
+            Pair if self.hotspot && !self.live && self.run == Run::Idle && self.setup.is_none() => {
+                self.issue = None;
+                self.tab = Tab::Camera;
+                self.setup = Some(Setup::Network);
+            }
+            CancelPairing if self.setup.is_some() => self.cancel_pairing(ops),
+            ShowCode | ConfirmPairing | Forget
+                if self.hotspot
                     && self.pairing.is_none()
-                    && (action == Forget) == self.camera.is_some() =>
+                    && self.run == Run::Idle
+                    && matches!(
+                        (action, self.setup, self.live),
+                        (ShowCode, Some(Setup::Network), false)
+                            | (ConfirmPairing, Some(Setup::Code), false)
+                            | (Forget, None, true)
+                    ) =>
             {
                 self.sequence += 1;
                 let request = self.sequence;
                 self.issue = None;
-                self.tab = Tab::Camera;
                 self.pairing = Some(request);
-                ops.push(if action == Forget {
-                    Operation::ForgetPairing { request }
-                } else {
-                    Operation::ChoosePairingFolder { request }
+                ops.push(match action {
+                    Forget => Operation::ForgetPairing { request },
+                    ShowCode => Operation::RenderCode { request },
+                    _ => Operation::SavePairing { request },
                 });
             }
             Register => self.begin(true, ops),
@@ -1043,42 +1089,54 @@ mod tests {
     }
 
     #[test]
-    fn trial_requires_explicit_pairing_and_rejects_stale_completions() {
+    fn qr_pairing_does_not_reuse_canceled_codes_or_replace_stock_registration() {
         let app = Application::default();
-        let frame = send(
+        send(
             &app,
-            json!({"launch":{"name":"FUJI-TEST","trial":true,"resume":true,"camera":"OLD"}}),
+            json!({"launch":{"name":"FUJI-TEST","hotspot":true,"resume":false,"camera":"OLD"}}),
         );
-        assert_eq!(frame.effects.len(), 1);
-        assert_eq!(view(frame)["primary"]["action"], "pair");
-        assert!(invoke(&app, "register").effects.is_empty());
-        assert!(invoke(&app, "start").effects.is_empty());
-        let complete = |request: u64, success: bool| {
+        let complete = |request: u64, status: i32| {
             send(
                 &app,
-                json!({"pairingResult":{"request":request,"success":success}}),
+                json!({"pairingResult":{"request":request,"status":status}}),
             )
         };
-        assert!(matches!(
-            invoke(&app, "pair").effects[..],
-            [Operation::ChoosePairingFolder { request: 1 }]
-        ));
-        assert!(invoke(&app, "pair").effects.is_empty());
-        assert!(complete(1, false).effects.is_empty());
+        assert!(invoke(&app, "confirmPairing").effects.is_empty());
         invoke(&app, "pair");
-        assert!(complete(1, true).effects.is_empty());
+        assert!(invoke(&app, "register").effects.is_empty());
+        assert!(invoke(&app, "start").effects.is_empty());
         assert!(matches!(
-            complete(2, true).effects[..],
-            [Operation::AuthorizePhotos { .. }]
+            invoke(&app, "showCode").effects[..],
+            [Operation::RenderCode { request: 1 }]
+        ));
+        assert!(invoke(&app, "showCode").effects.is_empty());
+        assert!(matches!(
+            invoke(&app, "cancelPairing").effects[..],
+            [Operation::ClearCode {}]
+        ));
+        invoke(&app, "pair");
+        invoke(&app, "showCode");
+        assert!(complete(1, 0).effects.is_empty());
+        assert_eq!(view(complete(2, -2))["setup"]["code"], false);
+        assert!(invoke(&app, "confirmPairing").effects.is_empty());
+        invoke(&app, "showCode");
+        assert_eq!(view(complete(3, 0))["setup"]["code"], true);
+        assert!(matches!(
+            invoke(&app, "confirmPairing").effects[..],
+            [Operation::SavePairing { request: 4 }]
+        ));
+        assert!(matches!(
+            complete(4, 0).effects[..],
+            [Operation::ClearCode {}, Operation::AuthorizePhotos { .. }]
         ));
         assert!(invoke(&app, "forget").effects.is_empty());
         invoke(&app, "stop");
         assert!(matches!(
             invoke(&app, "forget").effects[..],
-            [Operation::ForgetPairing { request: 3 }]
+            [Operation::ForgetPairing { request: 5 }]
         ));
         assert!(invoke(&app, "start").effects.is_empty());
-        assert_eq!(view(complete(3, true))["primary"]["action"], "pair");
+        assert_eq!(view(complete(5, 0))["camera"], "OLD");
     }
 
     #[test]
