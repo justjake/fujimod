@@ -45,9 +45,18 @@ test('the release identity is the firmware id in upper case', () => {
   expect(sdBootV2Firmware('x70-110')).toBe('X70-110');
 });
 
-test('the card directory is an 8.3 name', () => {
+test('the SD card directory is an 8.3 name', () => {
   expect(sdBootV2SystemFolder('X70-110')).toBe('X70-110');
   expect(sdBootV2SystemFolder('XE2S-111')).toBe('XE2S-111');
   expect(sdBootV2SystemFolder('X100T-111')).toBe('X100T111');
-  expect(() => sdBootV2SystemFolder('X100VI-131')).toThrow('no SD card folder name');
+  expect(sdBootV2SystemFolder('XT5-431')).toBe('XT5-431');
+  expect(sdBootV2SystemFolder('XH2-533')).toBe('XH2-533');
+  expect(sdBootV2SystemFolder('XE5-112')).toBe('XE5-112');
+  expect(sdBootV2SystemFolder('X100VI-131')).toBe('X100VI');
+  expect(sdBootV2SystemFolder('GFX100RF-113')).toBe('GFX100RF');
+});
+
+test('invalid release names cannot select an SD card directory', () => {
+  for (const name of ['X100VI.131', 'X100VI-13A', 'ABCDEFGHI-111', 'X/Y', '-A', ''])
+    expect(() => sdBootV2SystemFolder(name)).toThrow('no SD card folder name');
 });

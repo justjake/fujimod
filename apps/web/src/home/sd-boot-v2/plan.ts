@@ -76,20 +76,25 @@ export function conflicting(
   chosen: readonly CardCamera[],
   card: readonly SdCardFile[],
 ) {
+  const folders = new Map(chosen.map(({ id }) => [sdBootV2SystemFolder(id), id]));
   const required = new Map<string, string>();
   for (const camera of chosen)
     for (const file of card)
       if (file.processor === camera.processor) required.set(file.path, file.sha256);
   return new Set(
     cameras
-      .filter((camera) =>
-        card.some(
-          (file) =>
-            file.processor === camera.processor &&
-            required.has(file.path) &&
-            required.get(file.path) !== file.sha256,
-        ),
-      )
+      .filter((camera) => {
+        const owner = folders.get(sdBootV2SystemFolder(camera.id));
+        return (
+          (owner !== undefined && owner !== camera.id) ||
+          card.some(
+            (file) =>
+              file.processor === camera.processor &&
+              required.has(file.path) &&
+              required.get(file.path) !== file.sha256,
+          )
+        );
+      })
       .map((camera) => camera.id),
   );
 }
@@ -144,14 +149,20 @@ export function sdBootV2Plan(input: CardPlanInput): { files: PlannedFile[]; prob
       offered(file, input.cameras)
     )
       files.push({ ...file, from: 'release' });
+  const folders = new Set<string>();
   const store = new Map<string, PlannedFile>();
   for (const camera of input.cameras) {
     const release = input.releases.get(camera.id);
-    if (!release) {
+    if (!release || release.firmware !== camera.id) {
       problems.push(`The ${camera.model} release files are unavailable.`);
       continue;
     }
     const system = `FUJIMOD/SYSTEM/${sdBootV2SystemFolder(camera.id)}`;
+    if (folders.has(system)) {
+      problems.push(`Choose one firmware version for ${camera.model}.`);
+      continue;
+    }
+    folders.add(system);
     files.push(
       { path: `${system}/A.JSN`, from: 'data', data: json(sdBootV2FirstInstallManifest(release)) },
       { path: `${system}/STATE.JSN`, from: 'data', data: json(sdBootV2FirstInstallState()) },
