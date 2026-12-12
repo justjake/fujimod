@@ -1195,6 +1195,7 @@ impl Cpu for Core {
                 && e.features & ffi::FEATURE_THUMB_BLOCK_RECOVERY != 0
                 && e.features & ffi::FEATURE_THUMB_PAGE_BITMAP != 0,
             watched_stores: e.hook_watched.is_some() && e.watch.is_some(),
+            completed_store_hooks: false,
             backing_observation: e.observe_backings.is_some(),
             store_pc_control: e.write_hook_pc_sync.is_some(),
             code_store_observation: e.set_code_store.is_some(),

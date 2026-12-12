@@ -132,6 +132,7 @@ impl Cpu for Core {
             tighten_instruction_limit: true,
             backing_observation: true,
             watched_stores: true,
+            completed_store_hooks: true,
             store_pc_control: true,
             ..Features::default()
         }

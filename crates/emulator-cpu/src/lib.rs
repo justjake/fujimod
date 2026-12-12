@@ -997,6 +997,8 @@ pub struct Features {
     /// Thumb precharged blocks publish exact span metadata for recovery.
     pub thumb_block_recovery: bool,
     pub watched_stores: bool,
+    /// Supports post-instruction `Hook::CompletedStore` notifications.
+    pub completed_store_hooks: bool,
     pub backing_observation: bool,
     pub store_pc_control: bool,
     /// The backend reports each store that covers translated bytes
