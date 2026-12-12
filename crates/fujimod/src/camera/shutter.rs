@@ -138,8 +138,8 @@ pub fn bluetooth<G: bluetooth::GattClient>(
 }
 
 /// Use the existing started legacy remote owner. XApp is rejected by Shooting;
-/// no alternate opcode, fallback or retry is attempted. photo_pending stays set:
-/// retain the owner/events to complete delivery or stop/disconnect explicitly.
+/// no alternate opcode, fallback or retry is attempted. After acknowledgment,
+/// use Shooting::finish_photo on the same owner and event stream.
 pub fn legacy_wifi<T: ptp::Transport>(
     shooting: &mut wireless::remote_session::Shooting<T>,
     timeout: Duration,
