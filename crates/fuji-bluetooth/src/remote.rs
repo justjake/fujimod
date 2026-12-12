@@ -1,6 +1,12 @@
 //! Stateful remote button ownership, not camera focus/recording-status inference.
 use crate::{Camera, Error, GattClient, ShutterAction};
-use std::{fmt, time::Duration};
+use std::{
+    fmt,
+    future::{Future, poll_fn},
+    pin::pin,
+    task::Poll,
+    time::Duration,
+};
 
 /// Host-side state of commands owned by this controller. Idle means no owned
 /// button is held; it does not assert the camera's physical button state.
@@ -56,6 +62,7 @@ pub struct PulseTiming {
 /// I/O must have deadlines. Hold limits bound each requested pulse delay.
 pub struct RemoteButtons<G> {
     camera: Camera<G>,
+    registration: Option<Box<(crate::workflow::SavedCamera, String)>>,
     state: ButtonState,
     max_hold: Duration,
 }
@@ -73,8 +80,48 @@ impl<G: GattClient> RemoteButtons<G> {
         }
         Ok(Self {
             camera,
+            registration: None,
             state: ButtonState::Idle,
             max_hold,
+        })
+    }
+    /// Keep the exact saved identity and client name while owning remote buttons.
+    /// Invalid configuration returns the untouched registered link without I/O.
+    pub fn from_registered(
+        registered: crate::workflow::Registered<G>,
+        max_hold: Duration,
+    ) -> Result<Self, Box<(Error, crate::workflow::Registered<G>)>> {
+        if max_hold.is_zero() {
+            return Err(Box::new((
+                Error::Invalid("maximum pulse hold must be nonzero"),
+                registered,
+            )));
+        }
+        let crate::workflow::Registered {
+            camera,
+            saved,
+            client_name,
+        } = registered;
+        Ok(Self {
+            camera,
+            registration: Some(Box::new((saved, client_name))),
+            state: ButtonState::Idle,
+            max_hold,
+        })
+    }
+    pub fn saved(&self) -> Option<&crate::workflow::SavedCamera> {
+        self.registration.as_deref().map(|(saved, _)| saved)
+    }
+    /// Return the original registration only with no owned or uncertain hold.
+    pub fn into_registered(mut self) -> Result<crate::workflow::Registered<G>, Box<Self>> {
+        if self.state != ButtonState::Idle || self.registration.is_none() {
+            return Err(Box::new(self));
+        }
+        let (saved, client_name) = *self.registration.take().expect("checked registration");
+        Ok(crate::workflow::Registered {
+            camera: self.camera,
+            saved,
+            client_name,
         })
     }
     pub fn state(&self) -> ButtonState {
@@ -168,14 +215,7 @@ impl<G: GattClient> RemoteButtons<G> {
     /// retain both errors if cleanup fails; cancellation requires explicit release.
     pub async fn pulse(&mut self, timing: PulseTiming) -> Result<(), RemoteError> {
         self.require_state(&[ButtonState::Idle])?;
-        if timing.shutter_hold.is_zero()
-            || timing.shutter_hold > self.max_hold
-            || timing.focus_hold.is_some_and(|d| d > self.max_hold)
-        {
-            return Err(RemoteError::new(Error::Invalid(
-                "pulse timing exceeds configured hold limit",
-            )));
-        }
+        self.validate_timing(timing)?;
         if let Some(duration) = timing.focus_hold {
             self.focus().await?;
             self.hold(duration, ButtonState::FocusHeld).await?;
@@ -184,6 +224,54 @@ impl<G: GattClient> RemoteButtons<G> {
         self.hold(timing.shutter_hold, ButtonState::ShutterHeld)
             .await?;
         self.release().await
+    }
+    fn validate_timing(&self, timing: PulseTiming) -> Result<(), RemoteError> {
+        if timing.shutter_hold.is_zero()
+            || timing.shutter_hold > self.max_hold
+            || timing.focus_hold.is_some_and(|d| d > self.max_hold)
+        {
+            return Err(RemoteError::new(Error::Invalid(
+                "pulse timing exceeds configured hold limit",
+            )));
+        }
+        Ok(())
+    }
+    /// Race a pulse against a caller-owned cancellation signal. Cancellation is
+    /// checked before polling any action. Once I/O may have started, drop the
+    /// action future and attempt release without racing cleanup against the same
+    /// signal. The adapter must quiesce dropped GATT operations before later
+    /// writes and enforce I/O deadlines. Dropping this future during cleanup
+    /// leaves ReleaseRequired; explicit release is still required.
+    pub async fn pulse_cancellable(
+        &mut self,
+        timing: PulseTiming,
+        canceled: impl Future<Output = ()>,
+    ) -> Result<(), RemoteError> {
+        self.require_state(&[ButtonState::Idle])?;
+        self.validate_timing(timing)?;
+        let result = race_cancel(canceled, self.pulse(timing)).await;
+        match result {
+            Some(result) => result,
+            None if self.state == ButtonState::Idle => Err(RemoteError::new(Error::Canceled)),
+            None => Err(self.cleanup(Error::Canceled).await),
+        }
+    }
+    /// Cancellable ordinary shutter pulse in caller-selected camera movie mode.
+    /// An error never establishes whether recording started or stopped. Never
+    /// retry a toggle automatically, even if cleanup succeeds.
+    pub async fn toggle_movie_in_camera_movie_mode_cancellable(
+        &mut self,
+        shutter_hold: Duration,
+        canceled: impl Future<Output = ()>,
+    ) -> Result<(), RemoteError> {
+        self.pulse_cancellable(
+            PulseTiming {
+                focus_hold: None,
+                shutter_hold,
+            },
+            canceled,
+        )
+        .await
     }
     /// Ordinary shutter pulse while the user has selected movie mode on the
     /// camera. This toggles recording where supported; it does not set mode or
@@ -198,4 +286,20 @@ impl<G: GattClient> RemoteButtons<G> {
         })
         .await
     }
+}
+
+// The operation is dropped before returning cancellation to the controller.
+async fn race_cancel<T>(
+    canceled: impl Future<Output = ()>,
+    operation: impl Future<Output = T>,
+) -> Option<T> {
+    let mut canceled = pin!(canceled);
+    let mut operation = pin!(operation);
+    poll_fn(|cx| {
+        if canceled.as_mut().poll(cx).is_ready() {
+            return Poll::Ready(None);
+        }
+        operation.as_mut().poll(cx).map(Some)
+    })
+    .await
 }

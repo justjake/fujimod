@@ -14,6 +14,8 @@ pub const STANDBY_ADVERT: Uuid = Uuid::from_u128(0x731893f9_744e_4899_b7e3_17410
 
 #[derive(Debug, thiserror::Error, Clone, PartialEq, Eq)]
 pub enum Error {
+    #[error("operation canceled")]
+    Canceled,
     #[error("GATT transport: {0}")]
     Transport(String),
     #[error("pairing confirmation pending")]

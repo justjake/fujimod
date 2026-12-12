@@ -354,3 +354,35 @@ Use the opt-in [`background_sync::Service`](SYNC.md) for independently enabled
 XApp clock/location prompts, fair bounded waiting, fresh caller snapshots and
 permission/freshness checks. Registration itself does not enable these prompt
 subscriptions.
+
+### Registered remote ownership and graceful cancellation
+
+`RemoteButtons::from_registered(registered, max_hold)` preserves the exact saved
+camera identity/bond and client name without cloning those secrets. Invalid
+limits return the original registration. After release, `into_registered()`
+returns it for another workflow. A held or uncertain button keeps the
+controller in charge of release. `saved()` borrows the binding. Debug does not expose it. `into_camera()`
+is still an explicit way to discard the registration and return to low-level I/O.
+
+`pulse_cancellable(timing, canceled)` and
+`toggle_movie_in_camera_movie_mode_cancellable(hold, canceled)` accept a caller's
+`Future<Output = ()>` cancellation signal. Cancellation wins if ready before an
+action is polled. If action I/O may have started, the method drops that operation
+and attempts release, reporting `Error::Canceled`, uncertainty and any release
+error. Cleanup is not canceled by the already-fired signal. The adapter must
+finish or cancel dropped GATT operations before subsequent writes and bound
+all I/O. Disconnect if the adapter cannot guarantee this ordering. Dropping the whole
+method during I/O or cleanup still requires explicit `release()` or disconnect.
+No asynchronous cleanup runs from Drop.
+
+A canceled or failed movie pulse does not establish whether recording changed.
+Successful release confirms completion of the button command. No pulse is automatically retried. The user must select
+movie mode on the body first.
+
+These additions compose the existing documented shutter commands, without new
+wire values. The current public [libfuji shutter implementation](https://github.com/petabyt/libfuji/blob/59034fb7aa26a7a62f9c20e2f5f9442454753c1f/lib/bluetooth.c#L186-L217)
+independently uses the same focus, full-press and release pairs. Its command
+handler supplies no dedicated movie/zoom/standby command. The existing pinned
+slr-remote movie-mode evidence above remains the basis for movie pulses.
+Synthetic tests cover each focus/press/hold/release cancellation window, cleanup
+failure and cancellation during cleanup, plus registration ownership/privacy.

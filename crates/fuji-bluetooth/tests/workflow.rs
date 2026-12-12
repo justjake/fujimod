@@ -687,3 +687,45 @@ fn clock_service_returns_the_same_registration_for_wifi_handoff() {
         script.done();
     })
 }
+
+#[test]
+fn remote_buttons_preserve_registration_and_refuse_return_until_release() {
+    use remote::{ButtonState, RemoteButtons};
+    block_on(async {
+        let (script, registered) = registered_script(vec![
+            write(SHUTTER, &[1, 0]),
+            write(SHUTTER, &[3, 0]),
+            write(SHUTTER, &[1, 0]),
+            Op::Write(SHUTTER, vec![0, 0], Err(Error::Busy)),
+            write(SHUTTER, &[1, 0]),
+            write(SHUTTER, &[0, 0]),
+        ])
+        .await;
+        let saved = registered.saved().clone();
+        let name = registered.client_name().to_owned();
+        let (_, registered) =
+            *RemoteButtons::from_registered(registered, Duration::ZERO).unwrap_err();
+        let mut remote =
+            RemoteButtons::from_registered(registered, Duration::from_secs(1)).unwrap();
+        assert_eq!(remote.saved(), Some(&saved));
+        assert!(!format!("{remote:?}").contains(&name));
+        remote.focus().await.unwrap();
+        let mut remote = *remote.into_registered().unwrap_err();
+        assert_eq!(remote.state(), ButtonState::FocusHeld);
+        remote.release().await.unwrap_err();
+        let mut remote = *remote.into_registered().unwrap_err();
+        assert_eq!(remote.state(), ButtonState::ReleaseRequired);
+        remote.release().await.unwrap();
+        let registered = remote.into_registered().unwrap();
+        assert_eq!(registered.saved(), &saved);
+        assert_eq!(registered.client_name(), name);
+        let (camera, _) = registered.into_parts();
+        assert!(
+            RemoteButtons::new(camera, Duration::from_secs(1))
+                .unwrap()
+                .into_registered()
+                .is_err()
+        );
+        script.done();
+    });
+}

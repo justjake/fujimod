@@ -9,6 +9,7 @@ use std::{
 };
 #[derive(Debug)]
 enum Op {
+    BlockHas,
     Write(Vec<u8>, Result<(), Error>),
     Delay(Duration, Result<(), Error>),
     BlockWrite(Vec<u8>),
@@ -28,6 +29,18 @@ impl Script {
 impl GattClient for Script {
     async fn has(&self, id: Uuid) -> Result<bool, Error> {
         assert_eq!(id, SHUTTER);
+        let block = {
+            let mut ops = self.0.lock().unwrap();
+            if matches!(ops.front(), Some(Op::BlockHas)) {
+                ops.pop_front();
+                true
+            } else {
+                false
+            }
+        };
+        if block {
+            pending::<()>().await;
+        }
         Ok(true)
     }
     async fn secure(&self) -> Result<(), Error> {
@@ -259,5 +272,169 @@ fn timing_validation_has_no_io_and_failed_release_is_not_retried() {
         assert_eq!(remote.release().await.unwrap_err().cause, Error::Busy);
         assert_eq!(remote.state(), ButtonState::ReleaseRequired);
         script.done();
+    });
+}
+
+#[test]
+fn explicit_cancellation_cleans_every_pulse_window_without_repeating_press() {
+    block_on(async {
+        let operations = || {
+            vec![
+                write(1),
+                write(3),
+                Op::Delay(duration(), Ok(())),
+                write(1),
+                write(2),
+                Op::Delay(duration(), Ok(())),
+                write(1),
+                write(0),
+            ]
+        };
+        for window in 0..8 {
+            let mut ops = operations();
+            ops.truncate(window + 1);
+            ops[window] = match &ops[window] {
+                Op::Write(bytes, _) => Op::BlockWrite(bytes.clone()),
+                Op::Delay(d, _) => Op::BlockDelay(*d),
+                _ => unreachable!(),
+            };
+            ops.extend([write(1), write(0)]);
+            let (mut remote, script) = controller(ops);
+            let (send, receive) = futures::channel::oneshot::channel();
+            let mut pulse = Box::pin(remote.pulse_cancellable(
+                PulseTiming {
+                    focus_hold: Some(duration()),
+                    shutter_hold: duration(),
+                },
+                async {
+                    let _ = receive.await;
+                },
+            ));
+            assert!(poll!(&mut pulse).is_pending());
+            send.send(()).unwrap();
+            let error = pulse.await.unwrap_err();
+            assert_eq!(error.cause, Error::Canceled);
+            assert!(error.action_may_have_run);
+            assert!(error.release_error.is_none());
+            assert_eq!(remote.state(), ButtonState::Idle);
+            script.done();
+        }
+    });
+}
+
+#[test]
+fn cancellation_before_io_is_certain_and_cancellation_cleanup_can_fail() {
+    block_on(async {
+        let (mut remote, script) = controller(vec![]);
+        let error = remote
+            .toggle_movie_in_camera_movie_mode_cancellable(duration(), async {})
+            .await
+            .unwrap_err();
+        assert_eq!(error.cause, Error::Canceled);
+        assert!(!error.action_may_have_run);
+        assert_eq!(remote.state(), ButtonState::Idle);
+        script.done();
+        let (mut remote, script) = controller(vec![
+            write(1),
+            Op::BlockWrite(vec![2, 0]),
+            write(1),
+            Op::Write(vec![0, 0], Err(Error::Busy)),
+            write(1),
+            write(0),
+        ]);
+        let (send, receive) = futures::channel::oneshot::channel();
+        let mut movie = Box::pin(remote.toggle_movie_in_camera_movie_mode_cancellable(
+            duration(),
+            async {
+                let _ = receive.await;
+            },
+        ));
+        assert!(poll!(&mut movie).is_pending());
+        send.send(()).unwrap();
+        let error = movie.await.unwrap_err();
+        assert_eq!(error.cause, Error::Canceled);
+        assert!(error.action_may_have_run);
+        assert_eq!(error.release_error, Some(Error::Busy));
+        assert_eq!(remote.state(), ButtonState::ReleaseRequired);
+        assert!(remote.press().await.is_err());
+        remote.release().await.unwrap();
+        script.done();
+    });
+}
+
+#[test]
+fn dropping_cancellation_cleanup_keeps_recovery_obligation() {
+    block_on(async {
+        let (mut remote, script) = controller(vec![
+            Op::BlockWrite(vec![1, 0]),
+            Op::BlockWrite(vec![1, 0]),
+            write(1),
+            write(0),
+        ]);
+        let (send, receive) = futures::channel::oneshot::channel();
+        let mut movie = Box::pin(remote.toggle_movie_in_camera_movie_mode_cancellable(
+            duration(),
+            async {
+                let _ = receive.await;
+            },
+        ));
+        assert!(poll!(&mut movie).is_pending());
+        send.send(()).unwrap();
+        assert!(poll!(&mut movie).is_pending());
+        drop(movie);
+        assert_eq!(remote.state(), ButtonState::ReleaseRequired);
+        remote.release().await.unwrap();
+        script.done();
+    });
+}
+
+#[test]
+fn a_pending_cancellation_signal_does_not_change_successful_movie_pulse() {
+    block_on(async {
+        let (mut remote, script) = controller(vec![
+            write(1),
+            write(2),
+            Op::Delay(duration(), Ok(())),
+            write(1),
+            write(0),
+        ]);
+        remote
+            .toggle_movie_in_camera_movie_mode_cancellable(duration(), pending())
+            .await
+            .unwrap();
+        assert_eq!(remote.state(), ButtonState::Idle);
+        script.done();
+    });
+}
+
+#[test]
+fn cancellation_during_discovery_and_error_cleanup_is_explicitly_released() {
+    block_on(async {
+        for prefix in [
+            vec![Op::BlockHas],
+            vec![
+                Op::Write(vec![1, 0], Err(Error::Busy)),
+                Op::BlockWrite(vec![1, 0]),
+            ],
+        ] {
+            let mut ops = prefix;
+            ops.extend([write(1), write(0)]);
+            let (mut remote, script) = controller(ops);
+            let (send, receive) = futures::channel::oneshot::channel();
+            let mut movie = Box::pin(remote.toggle_movie_in_camera_movie_mode_cancellable(
+                duration(),
+                async {
+                    let _ = receive.await;
+                },
+            ));
+            assert!(poll!(&mut movie).is_pending());
+            send.send(()).unwrap();
+            let error = movie.await.unwrap_err();
+            assert_eq!(error.cause, Error::Canceled);
+            assert!(error.action_may_have_run);
+            assert!(error.release_error.is_none());
+            assert_eq!(remote.state(), ButtonState::Idle);
+            script.done();
+        }
     });
 }
