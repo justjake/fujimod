@@ -1451,32 +1451,42 @@ mod tests {
     }
 
     #[test]
-    fn native_board_uses_declared_shutter_and_touch_bus() {
+    fn native_board_uses_declared_shutter_battery_and_touch_buses() {
         let mut catalog = xt3();
         let xt2 = ResolvedConfiguration::bundled("xt2-441").unwrap();
         catalog.board["shutter"] =
             serde_json::to_value(xt2.hardware_inputs().unwrap().shutter.as_ref().unwrap()).unwrap();
         let fields = catalog.body_fields().unwrap();
         assert_eq!(fields["xpp_shutter"]["sensors"], json!([[0, 3], [10, 2]]));
-        assert_eq!(fields["byte_i2c"][0]["base"], json!(0xfff3_f000u64));
-        assert_eq!(fields["byte_i2c"][0]["peer"]["Touch"]["address"], json!(85));
+        let buses = fields["byte_i2c"].as_array().unwrap();
+        assert_eq!(buses.len(), 2);
+        let gauge = &buses[0];
+        assert_eq!(gauge["base"], json!(0xfff3_e000u64));
+        assert_eq!(gauge["irq"], json!(66));
+        assert_eq!(gauge["peer"]["Register"]["address"], json!(0x36));
+        assert_eq!(gauge["peer"]["Register"]["registers"]["4"], json!(0x60));
+        assert_eq!(gauge["peer"]["Register"]["registers"]["5"], json!(0));
+        assert_eq!(buses[1]["base"], json!(0xfff3_f000u64));
+        assert_eq!(buses[1]["peer"]["Touch"]["address"], json!(85));
+        assert!(catalog.builds(catalog.block("byte-i2c-1").unwrap()));
         assert!(catalog.builds(catalog.block("byte-i2c-2").unwrap()));
-        assert_eq!(fields["byte_i2c"].as_array().unwrap().len(), 1);
     }
 
     #[test]
     fn byte_i2c_channel_one_without_a_bus_keeps_register_storage() {
-        // X-T3 5.11 and X-E4 2.01 boot write 0xfff3e018 and declare no bus 1.
-        let held = |id: &str| {
-            let catalog = Catalog::new(&ResolvedConfiguration::bundled(id).unwrap()).unwrap();
+        // X-E4 2.01 boot writes 0xfff3e018 without declaring a bus 1.
+        let held = |catalog: &Catalog| {
             catalog
                 .register_storage()
                 .unwrap()
                 .iter()
                 .any(|&(lo, hi)| lo <= 0xfff3_e018 && hi >= 0xfff3_e01c)
         };
-        assert!(held("xt3-511"));
-        assert!(!held("xs10-311"));
+        let xe4 = ResolvedConfiguration::from_records("xe4-201").unwrap();
+        assert!(held(&Catalog::new(&xe4).unwrap()));
+        assert!(!held(&xt3()));
+        let xs10 = ResolvedConfiguration::bundled("xs10-311").unwrap();
+        assert!(!held(&Catalog::new(&xs10).unwrap()));
     }
 
     #[test]
