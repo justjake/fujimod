@@ -1,6 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="40" height="30" viewBox="0 0 45 30">
   <path fill="currentColor" fill-rule="evenodd" d="M3 0 H41 Q44 0 44 3 V27 Q44 30 41 30 H3 Q0 30 0 27 V3 Q0 0 3 0 Z
-    M5 4 H37 V11 H34 V7 H8 V22 H26 L29 25 H5 Z
-    M10 20 L16 11 L22 18 L24 16 V20 Z M22 11 A2 2 0 1 0 26 11 A2 2 0 1 0 22 11 Z
-    M26 13 H34 L41 20 L34 27 L26 19 Z M28 15 H31 V18 H28 Z"/>
+    M4 6 Q4 4 6 4 H36 Q38 4 38 6 V11 L36 10 H35 V7 H7 V22 H23 L26 25 H6 Q4 25 4 23 Z
+    M9 20 L15 11 Q16 9.5 17 11 L21 17 L23 15 V20 Z
+    M20.5 11 A2 2 0 1 1 24.5 11 A2 2 0 1 1 20.5 11 Z
+    M25 13 H34 L41 20 L34 27 L25 19 Z
+    M27.5 17 A1.5 1.5 0 1 0 30.5 17 A1.5 1.5 0 1 0 27.5 17 Z"/>
 </svg>
