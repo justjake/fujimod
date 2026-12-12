@@ -99,14 +99,11 @@ pub struct HelperLayout {
     pub(super) pause: u32,
     pub(super) mode: u32,
     pub(super) budget: u32,
-    pub(super) head: u32,
-    pub(super) mask: u32,
-    pub(super) ring: u32,
 }
 impl HelperLayout {
     pub fn new(raw: &[u32]) -> Result<Self, String> {
         let &[
-            3,
+            2,
             pc,
             uc,
             pending,
@@ -117,9 +114,6 @@ impl HelperLayout {
             pause,
             mode,
             budget,
-            head,
-            mask,
-            ring,
         ] = raw
         else {
             return Err("invalid TCI helper layout".into());
@@ -135,9 +129,6 @@ impl HelperLayout {
             pause,
             mode,
             budget,
-            head,
-            mask,
-            ring,
         })
     }
 }
