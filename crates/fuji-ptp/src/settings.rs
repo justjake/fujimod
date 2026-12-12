@@ -1,5 +1,7 @@
 //! Capability-driven live and custom-slot settings, with explicit write authorization.
+mod owner_reports;
 mod review;
+mod xt50;
 pub use review::{DependencyConsequence, Omission, PlannedChange, Review, ReviewIssue, review};
 
 use crate::recipe::{Recipe, Setting, Value};
@@ -586,6 +588,9 @@ impl Capabilities {
                 | ("X-T5", "4.00" | "4.20")
                 | ("X-H2", "5.20")
                 | ("X-E5", "1.12")
+                | ("X-T50", "1.31" | "1.32")
+                | ("X-M5", "1.30")
+                | ("GFX100S", "2.13")
                 | ("X-T30 II", "2.04")
                 | ("GFX100RF", _)
         ) {
@@ -930,7 +935,7 @@ impl Capabilities {
             }
             properties.remove(&Clarity); // JPEG/HEIF gate has no undisputed slot selector.
         }
-        Ok(Self {
+        let mut caps = Self {
             identity,
             slots: 7,
             selector: Some(0xd18c),
@@ -938,7 +943,13 @@ impl Capabilities {
             properties,
             write_order,
             qualification: String::new(),
-        })
+        };
+        match caps.identity.model.as_str() {
+            "X-T50" => xt50::configure(&mut caps)?,
+            "X-M5" | "GFX100S" => owner_reports::configure(&mut caps)?,
+            _ => {}
+        }
+        Ok(caps)
     }
 }
 
@@ -1002,11 +1013,14 @@ pub async fn read_slot<T: Transport>(
     Ok(SavedSlot { snapshot, name })
 }
 pub(crate) fn write_authorized(caps: &Capabilities, permit: &WritePermit) -> Result<(), String> {
-    Capabilities::documented(caps.identity.clone())?;
-    if caps.identity.model == "GFX100RF" {
-        return Err(
-            "GFX100RF measurements lack exact firmware qualification; read-only profile".into(),
-        );
+    if Capabilities::documented(caps.identity.clone())?
+        .write_order
+        .is_empty()
+    {
+        return Err(format!(
+            "{} {} read-only profile",
+            caps.identity.model, caps.identity.firmware
+        ));
     }
     if caps.qualification.trim().is_empty()
         || permit.identity != caps.identity
