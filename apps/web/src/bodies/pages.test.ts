@@ -3,7 +3,7 @@ import firmwareVersions from '../../../../catalog/firmware-versions.generated.js
 import generations from '../../devices/generations.generated.json';
 import { manualPageAt } from '../docs/manual-data';
 import { pageMetadata } from '../page-metadata';
-import { bodyAt, bodyPages, bodyPath } from './routes';
+import { bodyAt, bodyPages, bodyPath, latestReleasePath } from './routes';
 import { features, bodyFeatures } from './features';
 
 test('every firmware and camera group has a unique illustrated body route', () => {
@@ -13,6 +13,9 @@ test('every firmware and camera group has a unique illustrated body route', () =
     ...generations.flat().flatMap((g) => g.models),
   ]) {
     const path = bodyPath(model);
+    const release = new URL(latestReleasePath(model), 'https://fujimod.com');
+    expect(release.pathname).toBe('/releases/latest/');
+    expect(release.searchParams.get('camera')).toBe(path.split('/')[2]);
     expect(bodyAt(path)?.model).toBe(model);
     expect(bodyAt(path.slice(0, -1))).toBe(bodyAt(path));
     expect(pageMetadata(path).title).toBe(model + ' · Fujimod');

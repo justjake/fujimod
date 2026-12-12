@@ -1,5 +1,10 @@
 import { runtimeHeaders } from './src/security.ts';
-import { releaseRoute, validateReleaseInfo, type ReleaseInfo } from './src/patch/releases.ts';
+import {
+  isLatestReleasePage,
+  releaseRoute,
+  validateReleaseInfo,
+  type ReleaseInfo,
+} from './src/patch/releases.ts';
 import { createAuth } from './src/auth/runtime.ts';
 import type { AuthEnv } from './src/auth/options.ts';
 import { serveDeviceToken, serveGoogleToken, type ProviderTokenApi } from './src/devices/routes.ts';
@@ -603,7 +608,11 @@ async function route(
       fetch,
       env.GITHUB_TOKEN,
     );
-  if (url.pathname === '/releases/' || !url.pathname.startsWith('/releases/'))
+  if (
+    isLatestReleasePage(url.pathname) ||
+    url.pathname === '/releases/' ||
+    !url.pathname.startsWith('/releases/')
+  )
     return env.ASSETS.fetch(request);
   return serveRelease(
     request,

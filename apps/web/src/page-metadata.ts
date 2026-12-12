@@ -57,6 +57,11 @@ const pages = {
     description:
       'Retrieve a Fujimod bug report from your camera over USB or from its SD card, then download or submit it.',
   },
+  '/releases/latest/': {
+    title: 'Latest release · Fujimod',
+    description:
+      'Fujimod release notes, SD card downloads and installation instructions for your camera.',
+  },
   '/recovery/': {
     title: 'Recover your camera · Fujimod',
     description:
