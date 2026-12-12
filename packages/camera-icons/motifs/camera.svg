@@ -1,7 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 45 30">
-  <path id="subject" fill-rule="evenodd" d="M5 10 Q5 8 7 8 H9 L11 4 H20 L22 8 H24 V6 H29 V8 H30 V14 H24 V25 H7 Q5 25 5 23 Z
-    M9 16.5 C9 8 22 8 22 16.5 C22 25 9 25 9 16.5 Z
-    M12 16.5 C12 12 19 12 19 16.5 C19 21 12 21 12 16.5 Z"/>
-  <path id="shoulder" fill-rule="evenodd" d="M30 8 H36 Q38 8 38 10 V14 H30 Z M32 10 H36 V12 H32 Z"/>
-  <path id="corner" fill-rule="evenodd" d="M24 14 H38 V23 Q38 25 36 25 H24 Z"/>
+  <path id="subject" fill-rule="evenodd" d="M7 10 q0 -3 3 -3 h6 l1 -3 q0.25 -1 1.5 -1 h7 q1.25 0 1.5 1 l1 3 h1 v15 q0 3 -3 3 h-16 q-3 0 -3 -3 z
+    m9.5 6 a5.5 5.5 0 1 1 11 0 a5.5 5.5 0 1 1 -11 0 z"/>
+  <path id="corner" fill-rule="evenodd" d="M29 7 h5 q3 0 3 3 v12 q0 3 -3 3 h-8 q3 0 3 -3 z"/>
+  <defs>
+    <path id="under-hidden" fill-rule="evenodd" d="M29 7 h5 q3 0 3 3 v6 q-2.5 -0.5 -4 -2 q-2.5 -1.5 -4 1 z"/>
+    <path id="under-wrench" fill-rule="evenodd" d="M29 7 h5 q1.5 0 2 1.5 q-3 3 -2.5 8 l-4.5 4.5 z"/>
+  </defs>
 </svg>

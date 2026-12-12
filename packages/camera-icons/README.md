@@ -12,7 +12,7 @@ gaps about two pixels wide. Use lettering only for familiar abbreviations.
 
 Keep the subject at full size. Place the modifier over its lower-right
 corner and clear the ink behind it. Leave the distinctive parts visible.
-For example, every film plate keeps the spindle, hollow canister and
+For example, every film plate keeps the spindle, end caps and
 perforations. A tall pencil covers more of the leader than a closed eye.
 
 | Subject | Modifier | Result |
@@ -25,8 +25,9 @@ perforations. A tall pencil covers more of the leader than a closed eye.
 | Mountains or sun | Split disk | Shadow Hue or Highlight Hue |
 
 Each reusable drawing in `motifs/` uses paths in the same coordinate system.
-The `subject` stays fixed. The optional `shoulder` extends the top edge.
-Replace the `corner` with a modifier's `mark` in compound icons. Keep the
+The `subject` stays fixed. For a compound icon, replace the `corner` with the
+modifier's `mark`. Use an `under-<modifier>` contour to follow its outline
+where the edge of the subject would otherwise show through. Keep the
 outlines disjoint so the even-odd fill preserves the intended silhouette.
 
 Declare combinations in `generate.ts`. Run `node packages/camera-icons/generate.ts`
