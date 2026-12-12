@@ -497,3 +497,208 @@ fn camera_remote_waits_before_open_session() {
         &fujimod_ptp::OPEN_SESSION.to_le_bytes()
     );
 }
+
+mod tether {
+    use super::*;
+    use fujimod_fuji_wireless::tether::*;
+    use fujimod_ptp::{ObjectInfo, Session, StreamTransport};
+    use std::{future::pending, net::Ipv4Addr, time::Duration};
+
+    const PEER: Ipv4Addr = Ipv4Addr::new(192, 0, 2, 30);
+    const INVITE: &[u8] =
+        b"NOTIFY * HTTP/1.1\r\nDSC: 192.0.2.30\r\nDSCPORT: 55601\r\nCAMERANAME: Camera Name\r\n";
+    const TIMEOUT: Duration = Duration::from_secs(5);
+
+    fn stream(bytes: impl Into<Vec<u8>>) -> Camera {
+        Camera {
+            replies: Cursor::new(bytes.into()),
+            sent: Arc::default(),
+        }
+    }
+
+    #[test]
+    fn advertised_session_opens_without_mode_changes_and_receives_only_selected_object() {
+        block_on(async {
+            let incoming = stream(INVITE);
+            let ack = incoming.sent.clone();
+            let changes = [(0xd20e, 0), (0xd001, 2), (0xd20e, 9)];
+            let info = object_info("DSCF0001.JPG", "20261212T101500", PART + 3);
+            let camera = stream(
+                [
+                    acknowledgement("Body"),
+                    ok(1),
+                    data(2, &events(&[(0xd001, 1)])),
+                    data(3, &events(&changes)),
+                    data(4, &params(&[2, 40, 9])),
+                    data(5, &info),
+                    data(6, &info),
+                    data(7, &vec![2; PART as usize]),
+                    data(8, b"end"),
+                    data(9, &info),
+                    data(10, &events(&[(0xd20e, 4)])),
+                    data(11, &params(&[0])),
+                ]
+                .concat(),
+            );
+            let sent = camera.sent.clone();
+            let mut opened = connect_advertised(
+                incoming,
+                PEER,
+                "PC",
+                |i| i.name == "Camera Name" && i.camera.port() == 55601,
+                |addr| async move {
+                    assert_eq!(addr.to_string(), "192.0.2.30:55601");
+                    assert_eq!(&*ack.lock().unwrap(), b"HTTP/1.1 200 OK\r\n\0");
+                    assert_eq!(Arc::strong_count(&ack), 1);
+                    Ok(camera)
+                },
+                TIMEOUT,
+                pending(),
+            )
+            .await
+            .unwrap();
+            assert_eq!(opened.camera.name, "Body");
+            assert_eq!(opened.invitation.name, "Camera Name");
+            let s = &mut opened.session;
+            assert_eq!(poll(s, 2).await.unwrap().handles, None);
+            let update = poll(s, 2).await.unwrap();
+            assert_eq!(update.changes, changes);
+            assert_eq!(update.handles, Some(vec![40, 9]));
+            let frame = inspect(s, 9).await.unwrap();
+            let mut dest = Vec::new();
+            receive(s, 9, &frame, &mut dest).await.unwrap();
+            assert_eq!(&dest[PART as usize..], b"end");
+            assert!(dest[..PART as usize].iter().all(|&b| b == 2));
+            assert_eq!(poll(s, 2).await.unwrap().handles, Some(vec![]));
+            let bytes = sent.lock().unwrap();
+            let mut intro = params(&[82, 1, 0x8f53e4f2, 0x5d48a5ad, 0x0b7fb287, 0xd0ded5d3, 0]);
+            intro.extend(b"P\0C\0");
+            intro.resize(82, 0);
+            assert_eq!(&bytes[..82], intro);
+            assert_eq!(
+                sent_containers(&bytes),
+                vec![
+                    (1, 0x1002, 1, p(1)),
+                    (1, 0x1015, 2, p(EVENTS)),
+                    (1, 0x1015, 3, p(EVENTS)),
+                    (1, 0x1007, 4, params(&[u32::MAX, 0, 0])),
+                    (1, 0x1008, 5, p(9)),
+                    (1, 0x1008, 6, p(9)),
+                    (1, 0x101b, 7, params(&[9, 0, PART])),
+                    (1, 0x101b, 8, params(&[9, PART, PART])),
+                    (1, 0x1008, 9, p(9)),
+                    (1, 0x1015, 10, p(EVENTS)),
+                    (1, 0x1007, 11, params(&[u32::MAX, 0, 0])),
+                ]
+            );
+        });
+    }
+
+    #[test]
+    fn no_acknowledgement_or_connection_on_rejection_cancellation_or_timeout() {
+        block_on(async {
+            for (peer, name, allowed, timeout, cancel) in [
+                (Ipv4Addr::LOCALHOST, "PC", true, TIMEOUT, false),
+                (PEER, "PC", false, TIMEOUT, false),
+                (PEER, "", true, TIMEOUT, false),
+                (PEER, "PC", true, Duration::ZERO, false),
+                (PEER, "PC", true, TIMEOUT, true),
+            ] {
+                let incoming = stream(INVITE);
+                let ack = incoming.sent.clone();
+                let r = connect_advertised(
+                    incoming,
+                    peer,
+                    name,
+                    |_| allowed,
+                    |_| std::future::ready(Ok(stream([]))),
+                    timeout,
+                    async {
+                        if !cancel {
+                            pending::<()>().await
+                        }
+                    },
+                )
+                .await;
+                assert!(r.is_err());
+                if cancel {
+                    assert!(matches!(r, Err(Error::Canceled)));
+                }
+                if timeout.is_zero() {
+                    assert!(matches!(r, Err(Error::Timeout(_))));
+                }
+                assert!(ack.lock().unwrap().is_empty());
+            }
+        });
+    }
+
+    #[test]
+    fn connector_failure_after_ack_is_propagated_once() {
+        block_on(async {
+            let incoming = stream(INVITE);
+            let ack = incoming.sent.clone();
+            let r = connect_advertised(
+                incoming,
+                PEER,
+                "PC",
+                |_| true,
+                |_| async { Err::<Camera, _>(Error::Protocol("offline".into())) },
+                TIMEOUT,
+                pending(),
+            )
+            .await;
+            assert!(matches!(r,Err(Error::Protocol(e)) if e=="offline"));
+            assert_eq!(&*ack.lock().unwrap(), b"HTTP/1.1 200 OK\r\n\0");
+        });
+    }
+
+    fn attached(replies: Vec<u8>) -> Session<StreamTransport<Camera>> {
+        Session::attached(StreamTransport::new(stream(replies)), 1)
+    }
+
+    #[test]
+    fn refresh_checks_count_handles_and_change_records() {
+        block_on(async {
+            for list in [&[2, 1, 2][..], &[1, 0], &[1, u32::MAX], &[1], &[0, 1]] {
+                assert!(
+                    refresh(&mut attached(data(1, &params(list))), 1)
+                        .await
+                        .is_err()
+                );
+            }
+            assert!(
+                refresh(&mut attached(data(1, &params(&[2, 8, 8]))), 2)
+                    .await
+                    .is_err()
+            );
+            assert!(poll(&mut attached(data(1, &[0, 0, 1])), 1).await.is_err());
+            assert!(poll(&mut attached(data(1, &[1, 0])), 1).await.is_err());
+        });
+    }
+
+    #[test]
+    fn changed_or_incomplete_capture_is_never_reported_as_saved() {
+        block_on(async {
+            let info = object_info("DSCF0001.JPG", "A", 3);
+            let other = object_info("DSCF0001.JPG", "B", 3);
+            let expected = ObjectInfo::parse(&info).unwrap();
+            for (replies, written) in [
+                (data(1, &other), 0),
+                ([data(1, &info), data(2, b"")].concat(), 0),
+                ([data(1, &info), data(2, b"over")].concat(), 0),
+                (
+                    [data(1, &info), data(2, b"abc"), data(3, &other)].concat(),
+                    3,
+                ),
+            ] {
+                let mut out = Vec::new();
+                assert!(
+                    receive(&mut attached(replies), 4, &expected, &mut out)
+                        .await
+                        .is_err()
+                );
+                assert_eq!(out.len(), written);
+            }
+        });
+    }
+}

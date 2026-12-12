@@ -1,7 +1,7 @@
 //! Typed MTP GetObjectPropList. Caller-supplied advertisements gate requests.
 use crate::{
-    ChunkSink, Container, DataType, DeviceInfo, Error, Reader, Result, Session, StreamingTransport,
-    Transport, Value, ValueLimits,
+    DataType, DeviceInfo, Error, Reader, Result, Session, StreamingTransport, Transport, Value,
+    ValueLimits,
 };
 use std::collections::BTreeSet;
 pub const GET_OBJECT_PROP_LIST: u16 = 0x9805;
@@ -167,33 +167,11 @@ impl<T: StreamingTransport> Session<T> {
         limits: Limits,
     ) -> Result<Vec<Entry>> {
         let params = request(info, query, limits)?;
-        let mut sink = Buffer {
-            bytes: Vec::new(),
-            maximum: limits.max_bytes,
-        };
-        self.download_to(GET_OBJECT_PROP_LIST, &params, &mut sink)
+        let reply = self
+            .download_bounded(GET_OBJECT_PROP_LIST, &params, limits.max_bytes)
             .await?;
-        let entries = decode(&sink.bytes, limits)?;
+        let entries = decode(&reply.data, limits)?;
         query.check(&entries)?;
         Ok(entries)
-    }
-}
-struct Buffer {
-    bytes: Vec<u8>,
-    maximum: usize,
-}
-impl ChunkSink for Buffer {
-    fn begin(&mut self, header: Container<usize>) -> Result<()> {
-        if header.payload > self.maximum {
-            return Err(invalid("object list byte limit"));
-        }
-        Ok(())
-    }
-    fn write(&mut self, bytes: &[u8]) -> Result<()> {
-        if bytes.len() > self.maximum.saturating_sub(self.bytes.len()) {
-            return Err(invalid("object list byte limit"));
-        }
-        self.bytes.extend_from_slice(bytes);
-        Ok(())
     }
 }

@@ -41,3 +41,13 @@ buffers large objects.
 Synthetic tests cover fragmented stream reads/writes, bounded multi-chunk
 transfers, packet-aligned USB uploads and downloads, ZLP consumption, cancellation,
 transaction mismatches, invalid endpoint sizes and short sources.
+
+For a small response that must be collected, use
+`Session::download_bounded(operation, params, max_bytes) -> Result<Reply>`.
+It checks the advertised data length against the caller's limit before allocating
+payload storage, checks each delivered chunk, and returns both `Reply::data` and
+response parameters. A zero limit accepts only an empty data phase. Interleaved
+events remain queued on the session. Missing data, malformed transactions,
+non-OK responses and cancellation follow the same rules as `download_to`.
+An oversize rejection abandons the unread payload and requires reconnecting.
+GetObjectPropList uses this helper before its typed dataset decoding.
