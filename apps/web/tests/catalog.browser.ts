@@ -14,6 +14,10 @@ declare global {
 const url = process.env.FUJIMOD_WEB_URL;
 const manifest = process.env.FUJIMOD_TEST_CATALOG;
 const files: Record<string, string> = JSON.parse(process.env.FUJIMOD_TEST_FIRMWARE_FILES || '{}');
+type MenuCheck = { sha256: string; rec: number; mode: number; active: number; cursor: number };
+const checks: Record<string, MenuCheck | null> | undefined = process.env.FUJIMOD_TEST_MENU
+  ? JSON.parse(process.env.FUJIMOD_TEST_MENU)
+  : undefined;
 const output = process.env.FUJIMOD_TEST_OUTPUT;
 const installed = process.env.FUJIMOD_TEST_INSTALLED_CATALOG === '1';
 const runtime = process.env.FUJIMOD_TEST_RUNTIME;
@@ -29,6 +33,9 @@ let failures = 0;
 try {
   for (const firmware of catalog.firmwares.filter((entry) => entry.emulate)) {
     assert.ok(files[firmware.id], `Missing DAT input for ${firmware.id}`);
+    const check = checks?.[firmware.id];
+    if (checks) assert.notEqual(check, undefined, 'Missing qualification for ' + firmware.id);
+    if (check) assert.equal(check.sha256, firmware.sha256);
     const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
     await context.routeWebSocket('**/*', () => {});
     // This workflow captures errors directly; the preview's diagnostic collector is separate.
@@ -36,13 +43,28 @@ try {
       route.fulfill({ contentType: 'text/javascript', body: '' }),
     );
     await context.route('**/__browser-diagnostics', (route) => route.fulfill({ status: 204 }));
-    if (runtime) {
-      const directory = resolve(runtime);
-      await context.route('**/runtime/**', async (route) => {
+    if (runtime || check) {
+      await context.route(runtime ? '**/runtime/**' : '**/runtime/**/wasm.json', async (route) => {
         const pathname = new URL(route.request().url()).pathname;
-        const file = resolve(directory, decodeURIComponent(pathname.split('/runtime/')[1]!));
-        assert.ok(file.startsWith(directory + sep), 'Runtime request escaped its directory');
-        await route.fulfill({ path: file });
+        let file: string | undefined;
+        if (runtime) {
+          const directory = resolve(runtime);
+          file = resolve(directory, decodeURIComponent(pathname.split('/runtime/')[1]!));
+          assert.ok(file.startsWith(directory + sep), 'Runtime request escaped its directory');
+          if (!check || !pathname.endsWith('/wasm.json')) return route.fulfill({ path: file });
+        }
+        // Sample confirmed firmware words through the worker's existing profiler.
+        // These observations are confined to this test's browser context.
+        assert.ok(check);
+        const source: Record<string, unknown> = file
+          ? JSON.parse(await readFile(file, 'utf8'))
+          : await (await route.fetch()).json();
+        source.observations = (['mode', 'active', 'cursor'] as const).map((name) => ({
+          name,
+          address: String(check[name]),
+          size: 4,
+        }));
+        await route.fulfill({ json: source });
       });
     }
     if (!installed)
@@ -159,15 +181,44 @@ try {
             .map((byte) => byte.toString(16).padStart(2, '0'))
             .join('');
         });
+      async function menuState() {
+        const values = await page.evaluate(async () => {
+          const profile = await window.cameraEngine!.profile(0);
+          return profile.observations as Record<string, number[]>;
+        });
+        const word = (name: string) => {
+          const bytes = Uint8Array.from(values[name]!);
+          assert.equal(bytes.length, 4);
+          return new DataView(bytes.buffer).getUint32(0, true);
+        };
+        return { mode: word('mode'), active: word('active'), cursor: word('cursor') };
+      }
       const shooting = await pixels();
+      const rec = check && (await menuState());
+      if (rec && check) {
+        assert.equal(rec.mode, check.rec, 'Camera did not reach REC');
+        assert.equal(rec.active, 0, 'A menu was already open before MENU');
+      }
       await press(menuId);
       const menu = await pixels();
+      const opened = check && (await menuState());
+      if (opened) assert.equal(opened.active, 1, 'MENU did not open the camera menu');
       assert.notEqual(menu, shooting, 'MENU did not change the guest LCD');
       await page.screenshot({ path: `${output}/${firmware.id}-menu.png`, fullPage: true });
       await press('selector.down');
       const selection = await pixels();
+      const moved = check && (await menuState());
+      if (moved && opened) {
+        assert.equal(moved.active, 1, 'DOWN closed the camera menu');
+        assert.equal(moved.cursor, opened.cursor + 1, 'DOWN did not advance one row');
+      }
       assert.notEqual(menu, selection, 'Selector did not change the guest LCD');
       await press('disp_back_button');
+      const back = check && (await menuState());
+      if (back && check) {
+        assert.equal(back.active, 0, 'BACK left a menu open');
+        assert.equal(back.mode, check.rec, 'BACK did not restore REC');
+      }
       assert.deepEqual(errors, []);
       assert.equal(await page.evaluate(() => window.catalogError), undefined);
       await writeFile(
@@ -177,10 +228,11 @@ try {
           browser: browserName,
           sha256: firmware.sha256,
           pixels: { shooting, menu, selection },
+          menuState: check ? { rec, opened, moved, back } : undefined,
           passed: true,
         }),
       );
-      console.log(`${firmware.id}: browser boot, first-start, MENU, cursor and BACK passed`);
+      console.log(`${firmware.id}: browser boot, MENU, cursor and BACK passed`);
     } catch (error) {
       await page.screenshot({ path: `${output}/${firmware.id}-failure.png`, fullPage: true });
       console.error(await page.locator('body').innerText());
