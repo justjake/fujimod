@@ -413,12 +413,40 @@ async fn execute<T: Transport>(
     caps: &Capabilities,
     target: Target,
     writes: &[(Setting, Vec<u8>)],
+    grain: Option<u8>,
 ) -> Result<(), String> {
     for (setting, bytes) in writes {
-        put_setting(s, *setting, code(&caps.properties[setting], target)?, bytes).await?;
+        put_setting(
+            s,
+            *setting,
+            code(&caps.properties[setting], target)?,
+            bytes,
+            grain,
+        )
+        .await?;
     }
     Ok(())
 }
+// In these measured bank profiles OFF retains the last grain size. Sending
+// the saved 6/7 directly is refused. See XT50.md and BANK_REPORTS.md.
+fn remembered_grain(caps: &Capabilities, source: &Snapshot) -> Option<u8> {
+    if !matches!(source.target, Target::Slot(_))
+        || !matches!(
+            (
+                caps.identity.model.as_str(),
+                caps.identity.firmware.as_str()
+            ),
+            ("X-T50", "1.32") | ("X-M5", "1.30") | ("GFX100S", "2.13")
+        )
+    {
+        return None;
+    }
+    match source.values.get(&Setting::Grain)?.as_slice() {
+        [size @ (6 | 7), 0] => Some(*size),
+        _ => None,
+    }
+}
+
 async fn recover_snapshot<T: Transport>(
     s: &mut Session<T>,
     caps: &Capabilities,
@@ -441,7 +469,10 @@ async fn recover_snapshot<T: Transport>(
             for (setting, bytes) in writes {
                 match code(&caps.properties[&setting], before.target) {
                     Ok(code) => {
-                        if let Err(error) = put_setting(s, setting, code, &bytes).await {
+                        if let Err(error) =
+                            put_setting(s, setting, code, &bytes, remembered_grain(caps, before))
+                                .await
+                        {
                             errors.push(error);
                         }
                     }
@@ -453,6 +484,11 @@ async fn recover_snapshot<T: Transport>(
     }
     match read(s, caps, before.target).await {
         Ok(actual) => {
+            if remembered_grain(caps, before).is_some()
+                && remembered_grain(caps, before) != remembered_grain(caps, &actual)
+            {
+                errors.push("recovery changed remembered grain size".into());
+            }
             if let Err(error) = verify(caps, before, &actual) {
                 errors.push(format!("recovery {error}"));
             }
@@ -469,6 +505,17 @@ pub async fn apply<T: Transport>(
     before: &Snapshot,
     desired: &Recipe,
     permit: &WritePermit,
+) -> Result<(), ApplyFailure> {
+    apply_recipe(s, caps, before, desired, permit, None).await
+}
+
+async fn apply_recipe<T: Transport>(
+    s: &mut Session<T>,
+    caps: &Capabilities,
+    before: &Snapshot,
+    desired: &Recipe,
+    permit: &WritePermit,
+    grain: Option<u8>,
 ) -> Result<(), ApplyFailure> {
     let failure = |cause| ApplyFailure {
         mutation_attempted: false,
@@ -491,7 +538,7 @@ pub async fn apply<T: Transport>(
         return Ok(());
     }
     let result = async {
-        execute(s, caps, before.target, &writes).await?;
+        execute(s, caps, before.target, &writes, grain).await?;
         let actual = read(s, caps, before.target).await?;
         verify(caps, &want, &actual)
     }
@@ -1129,7 +1176,15 @@ async fn transfer_slot<T: Transport>(
         .map_err(fail)?
         .is_empty();
     let want = expected(caps, &destination.snapshot, &desired).map_err(fail)?;
-    apply(s, caps, &destination.snapshot, &desired, permit).await?;
+    apply_recipe(
+        s,
+        caps,
+        &destination.snapshot,
+        &desired,
+        permit,
+        remembered_grain(caps, &source.snapshot),
+    )
+    .await?;
     let after = |cause| ApplyFailure {
         mutation_attempted: changed,
         cause,
@@ -1245,15 +1300,29 @@ async fn put_setting<T: Transport>(
     setting: Setting,
     code: u16,
     bytes: &[u8],
+    grain: Option<u8>,
 ) -> Result<(), String> {
     if setting != Setting::Grain || !matches!(bytes, [1, 0] | [6, 0] | [7, 0]) {
         return put(s, code, bytes).await;
     }
+    // Even a refused seed may have changed the property. Always attempt to
+    // return to OFF after a camera-level refusal or a readback mismatch.
+    let seed_result = if let Some(size) = grain {
+        let seed = if size == 6 { 2 } else { 5 };
+        put(s, code, &[seed, 0]).await
+    } else {
+        Ok(())
+    };
     s.call(ptp::SET_DEVICE_PROP_VALUE, &[code.into()], Some(&[1, 0]))
         .await
         .map_err(|e| e.to_string())?;
     let readback = get(s, code).await?;
-    if !matches!(readback.as_slice(), [1, 0] | [6, 0] | [7, 0]) {
+    seed_result?;
+    if let Some(size) = grain {
+        if readback != [size, 0] {
+            return Err("grain OFF remembered size mismatch".into());
+        }
+    } else if !matches!(readback.as_slice(), [1, 0] | [6, 0] | [7, 0]) {
         return Err("grain OFF readback mismatch".into());
     }
     Ok(())

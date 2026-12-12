@@ -60,8 +60,14 @@ pub(super) fn configure(caps: &mut Capabilities) -> Result<(), String> {
     };
     caps.slots = if gfx { 6 } else { 4 };
     caps.selector = Some(0xd18c);
-    caps.properties
-        .retain(|key, _| allowed.iter().any(|(setting, _)| key == setting));
+    // All 23 bank properties were readable. Preserve opaque values in snapshots
+    // even when the report does not establish a semantic mapping.
+    for (setting, property) in &mut caps.properties {
+        property.live_code = None;
+        if !allowed.iter().any(|(known, _)| known == setting) {
+            property.values.clear();
+        }
+    }
     for &(setting, raw_values) in allowed {
         let p = caps
             .properties
@@ -91,8 +97,18 @@ pub(super) fn configure(caps: &mut Capabilities) -> Result<(), String> {
             ));
         }
     }
-    caps.write_order
-        .retain(|setting| caps.properties.contains_key(setting));
+    caps.write_order.retain(|setting| {
+        allowed.iter().any(|(known, _)| known == setting)
+            && !matches!(
+                setting,
+                FilmSimulation
+                    | WhiteBalance
+                    | Kelvin
+                    | DynamicRange
+                    | DynamicRangePriority
+                    | Clarity
+            )
+    });
     // The common order already puts priority before DR and tones, and film
     // before dependent color/monochrome controls. Do not sort by property code.
     caps.qualification.clear();
