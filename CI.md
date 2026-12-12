@@ -1,6 +1,6 @@
 # Continuous integration
 
-[CI](.github/workflows/ci.yml) runs on every push to `main` and can also be started by
+Each push to `main` requests [CI](.github/workflows/ci.yml). You can also start it by
 hand. It shares its [checks](.github/workflows/checks.yml) with
 [PR CI](.github/workflows/pr-ci.yml). Its jobs check Python, JavaScript/TypeScript and Rust
 independently and run the native and browser suites. The Rust tests build once
@@ -78,10 +78,14 @@ The Rust test archive is a separate artifact shared within a run for one day.
 
 ## Main branch packages
 
-A passing main run publishes an exact-revision GitHub prerelease tagged
-`build-<full Git commit>`. One main run runs at a time, including its publish
-step. Linux ARM64, Linux x86-64 and macOS ARM64 build in parallel. A manual
-CI run on a topic branch rehearses the package builds with read-only access.
+A build of `main` runs to completion, including publication if all checks pass.
+While it runs, GitHub keeps one waiting run for `main`. A new request replaces
+the waiting run, so intermediate commits may have no package.
+
+Each successful run on `main` publishes a GitHub prerelease tagged
+`build-<full Git commit>` for the revision it tested. Linux ARM64, Linux x86-64
+and macOS ARM64 build in parallel. Manual rehearsals on topic branches have separate queues per branch
+and read-only access.
 
 Each release includes a native Python wheel and CLI archive for each host,
 one JavaScript package with its WebAssembly runtimes, and
