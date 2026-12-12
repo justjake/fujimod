@@ -733,6 +733,41 @@ fn a53_write_watch_ignores_read_spin_and_bounds_matching_stores() {
 }
 
 #[test]
+fn a_profile_write_watch_records_stores_but_no_fetches_from_a_watched_range() {
+    // mov r1, #0x11; str r1, [r0]: the code itself lies inside the watched range.
+    let mut board = a7_board();
+    words(&board, CODE, &[0xe3a0_1011, 0xe580_1000]);
+    board.write_register(0, arm::CORE[0], CODE + 0x80).unwrap();
+    let mut watch = board
+        .memory_write_watch_begin(vec![(CODE, CODE + 0x100)], 8, board.mappings().to_vec())
+        .unwrap();
+    run(&mut board, 2);
+    let rows = records(&watch);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0]["source"], "cpu-write");
+    assert_eq!(rows[0]["physical"], CODE + 0x80);
+    assert_eq!(rows[0]["value"], 0x11);
+    board.memory_watch_end(&mut watch).unwrap();
+
+    // The read watch still records both fetches before the store.
+    board.write_register(0, Register::Pc, CODE).unwrap();
+    let mut watch = board
+        .memory_watch_begin(vec![(CODE, CODE + 0x100)], 8, board.mappings().to_vec())
+        .unwrap();
+    run(&mut board, 2);
+    let sources: Vec<_> = records(&watch)
+        .iter()
+        .map(|row| row["source"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(
+        sources,
+        ["cpu-fetch", "cpu-fetch", "cpu-write"],
+        "{sources:?}"
+    );
+    board.memory_watch_end(&mut watch).unwrap();
+}
+
+#[test]
 fn range_digest_reports_the_hash_and_the_nonzero_page_runs_of_bus_memory() {
     use sha2::{Digest, Sha256};
     let board = a7_board();

@@ -511,10 +511,17 @@ impl Board {
         }
         Ok(())
     }
-    /// Observe bounded CPU writes, without reads, including on AArch64
-    /// cores. `memory_watch_state` and `memory_watch_end` read and end it.
-    #[pyo3(signature=(ranges,limit=1_000_000))]
-    fn memory_write_watch_begin(&mut self, ranges: Vec<(u64, u64)>, limit: usize) -> PyResult<()> {
+    /// Observe bounded CPU writes, without reads or instruction fetches,
+    /// including on AArch64 cores. `exclude_pcs` drops stores made by code in
+    /// those ranges, as in `memory_watch_begin`. `memory_watch_state` and
+    /// `memory_watch_end` read and end it.
+    #[pyo3(signature=(ranges,limit=1_000_000,exclude_pcs=None))]
+    fn memory_write_watch_begin(
+        &mut self,
+        ranges: Vec<(u64, u64)>,
+        limit: usize,
+        exclude_pcs: Option<Vec<(u64, u64)>>,
+    ) -> PyResult<()> {
         if self.memory_watch.is_some() {
             return Err(error("Another memory watch is active".into()));
         }
@@ -526,6 +533,20 @@ impl Board {
                 .memory_write_watch_begin(ranges, limit, maps)
                 .map_err(error)?,
         );
+        if let Some(spans) = exclude_pcs {
+            let excluded = self
+                .memory_watch
+                .as_ref()
+                .unwrap()
+                .records
+                .borrow_mut()
+                .exclude_pcs(spans);
+            if let Err(message) = excluded {
+                let mut watch = self.memory_watch.take().unwrap();
+                self.board()?.memory_watch_end(&mut watch).map_err(error)?;
+                return Err(error(message));
+            }
+        }
         Ok(())
     }
     fn memory_watch_enabled(&self) -> bool {
