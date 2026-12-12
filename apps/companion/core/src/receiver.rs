@@ -180,7 +180,7 @@ fn receive_offer(offer: &Discover, opts: &Options, shell: &Shell, actions: &Acti
     };
     let result = block_on(async {
         let (session, _) = connect(AssertAsync::new(stream), &client).await?;
-        if shell.core.view().choose {
+        if shell.core.receiver().choose {
             return browse::receive(session, &name, &mut inbox, shell, actions).await;
         }
         import::receive(session, &name, &mut inbox, |p| {

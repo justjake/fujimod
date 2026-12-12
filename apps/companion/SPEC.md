@@ -15,9 +15,9 @@ The first targets are X70 1.10 and X100T 1.11.
 
 | Area | In the app today | Next proof |
 | --- | --- | --- |
-| Apple | SwiftUI on iPhone and iPad, four destinations, recipe placeholders | A working library on compact and wide screens, then a native Mac target |
+| Apple | Shared SwiftUI on iPhone, iPad and Mac, four destinations, recipe placeholders | A working library on compact and wide screens |
 | Android | No shell yet | Render and interact with the same library in Kotlin and Compose |
-| Shared core | Crux 0.17 tracks one receiver run, paging and selection. Render is its only effect. Swift calls Rust through a JSON callback interface. | Drive all destinations, menus and actions from one [Crux app model](#crux-application-architecture) |
+| Shared core | Crux 0.17 owns the [app model](#crux-application-architecture), screen state, receiver policy and platform commands. | Exercise the same contract from Kotlin |
 | Transfers | Stock PC AUTO SAVE registration, automatic or selective import, local receipts, optional location matching | Verify both bodies, including zero new photos. Prove uninterrupted shooting separately. |
 | FujiMod | Recipe QR, camera control and transfer building blocks exist in the [SDK](../../SDK.md) | Establish which operations each body and connection can actually perform |
 
@@ -250,10 +250,10 @@ can also appear in a Mac menu without a second implementation.
   Use handles with explicit lifetimes. Stopping a receiver leaves the app
   model, recipe drafts, paired devices and import history intact.
 
-### Existing import path and migration
+### Original import path and migration
 
-The current implementation predates this decision. Trace of one automatic
-import on Apple platforms with a registered camera.
+The following trace describes the original receiver-only implementation,
+before migration. File links point to the current implementations.
 
 1. [Session.swift](apple/Sources/Session.swift) loads preferences, decides
    whether to resume, requests Photos access and starts a worker on a utility
@@ -272,11 +272,10 @@ import on Apple platforms with a registered camera.
    Imported after an import completes with saved photos. When the worker
    exits its Crux core disappears. Swift decides whether to listen again.
 
-Move the root model outside the worker first. Replace the routing and
-action decisions in [Companion.swift](apple/Sources/Companion.swift) with
-the shared view. Then migrate session transitions and photo delivery,
-preserving the receipt check. Remove each superseded Swift decision in the
-same change that puts it in Crux.
+The root model now outlives the worker. [Companion.swift](apple/Sources/Companion.swift)
+renders the shared destinations and menus. Crux controls registration,
+permission sequencing, location matching and Photos selection. The Apple
+adapter still publishes assets and commits receipts synchronously.
 
 ### Acceptance tests
 
@@ -303,7 +302,7 @@ platforms given the same capabilities. Layout may differ.
 
 ### 1. Move the app into Crux
 
-- [x] [Trace an import](#existing-import-path-and-migration) from Swift through Rust to PhotoKit and back.
+- [x] [Trace an import](#original-import-path-and-migration) from Swift through Rust to PhotoKit and back.
 - [ ] Compare the current JSON/C interface with Crux type generation and
       bridge support for Swift and Kotlin. Exercise one asynchronous success,
       error, cancellation and late completion in both languages.
@@ -312,11 +311,12 @@ platforms given the same capabilities. Layout may differ.
       versions, CI checks and the cost of keeping bindings current.
 - [ ] Record the decision, rejected options and incremental migration in a
       short architecture note. Keep the existing receiver working throughout.
-- [ ] Introduce the app-lifetime core and window routes. Render all four
+- [x] Introduce the app-lifetime core and single-window navigation. Render all four
       destinations, Camera actions and Settings sections from Rust.
-- [ ] Move permission sequencing, receiver policy, photo source selection,
-      geotag decisions and receipt handling into shared Rust. Remove the
-      corresponding Swift state and branches.
+- [x] Move permission sequencing, receiver policy, photo source selection
+      and geotag decisions into shared Rust.
+- [ ] Move durable receipt storage into shared Rust and verify recovery
+      across the platform publication boundary.
 - [ ] Pass the [shared acceptance tests](#acceptance-tests) for each
       migrated flow. Keep the new-menu-item test as a permanent check.
 

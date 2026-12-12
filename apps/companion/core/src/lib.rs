@@ -1,5 +1,8 @@
-//! Portable receiver state and the synchronous shell boundary.
-//! The shell owns one Receiver for the lifetime of its worker thread.
+//! One Crux application for the process. Each receiver borrows it until its worker exits.
+mod app;
+mod presentation;
+use app::{Input, Model, Operations};
+use presentation::AppView;
 mod browse;
 mod receiver;
 mod stage;
@@ -45,6 +48,7 @@ enum Phase {
 }
 
 enum Event {
+    Input(Input),
     Listen(bool),
     Registered(String),
     Connecting(String),
@@ -57,18 +61,41 @@ enum Event {
 #[effect]
 enum Effect {
     Render(RenderOperation),
+    Platform(Operations),
 }
 
 #[derive(Default)]
 struct Companion;
 impl App for Companion {
-    type Model = View;
+    type Model = Model;
     type Event = Event;
-    type ViewModel = View;
+    type ViewModel = AppView;
     type Effect = Effect;
 
-    fn update(&self, event: Event, model: &mut View) -> Command<Effect, Event> {
+    fn update(&self, event: Event, model: &mut Model) -> Command<Effect, Event> {
+        let mut operations = Vec::new();
         match event {
+            Event::Input(input) => model.update(input, &mut operations),
+            event => model.receiver(event),
+        }
+        if operations.is_empty() {
+            render::render()
+        } else {
+            Command::notify_shell(Operations(operations))
+                .build()
+                .and(render::render())
+        }
+    }
+    fn view(&self, model: &Model) -> AppView {
+        model.view()
+    }
+}
+
+impl View {
+    fn receive(&mut self, event: Event) {
+        let model = self;
+        match event {
+            Event::Input(_) => unreachable!("application input"),
             Event::Listen(register) => {
                 *model = View {
                     phase: if register {
@@ -122,11 +149,70 @@ impl App for Companion {
                 model.error = error;
             }
         }
-        render::render()
     }
-    fn view(&self, model: &View) -> View {
-        model.clone()
+}
+
+/// Keep processing and projecting a single frame atomic across platform and SDK threads.
+/// Native callbacks always run after releasing the lock.
+#[derive(Default)]
+pub struct Application(std::sync::Mutex<Core<Companion>>);
+
+impl Application {
+    fn dispatch(&self, event: Event) -> Frame {
+        let core = self.0.lock().expect("application event");
+        let mut effects = Vec::new();
+        for effect in core.process_event(event) {
+            if let Effect::Platform(request) = effect {
+                effects.extend(request.operation.0);
+            }
+        }
+        Frame {
+            view: core.view(),
+            effects,
+        }
     }
+    fn receiver(&self) -> View {
+        self.0.lock().expect("receiver snapshot").view().receiver
+    }
+}
+
+#[derive(Serialize)]
+struct Frame {
+    view: AppView,
+    effects: Vec<app::Operation>,
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn fm_app_new() -> *mut Application {
+    Box::into_raw(Box::default())
+}
+
+/// # Safety
+/// Release once after all events and workers have returned.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fm_app_free(app: *mut Application) {
+    drop(unsafe { Box::from_raw(app) });
+}
+
+/// # Safety
+/// Keep app and NUL-terminated event live for this call. Free a non-null result with fm_frame_free.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fm_dispatch(app: *const Application, event: *const c_char) -> *mut c_char {
+    let Ok(input) = serde_json::from_slice(unsafe { CStr::from_ptr(event) }.to_bytes()) else {
+        return std::ptr::null_mut();
+    };
+    let frame = unsafe { &*app }.dispatch(Event::Input(input));
+    serde_json::to_vec(&frame)
+        .ok()
+        .and_then(|v| CString::new(v).ok())
+        .map_or(std::ptr::null_mut(), CString::into_raw)
+}
+
+/// # Safety
+/// Pass the result of fm_dispatch exactly once.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fm_frame_free(frame: *mut c_char) {
+    drop(unsafe { CString::from_raw(frame) });
 }
 
 type Callback = extern "C" fn(*mut c_void, *const c_char) -> bool;
@@ -134,7 +220,7 @@ type Callback = extern "C" fn(*mut c_void, *const c_char) -> bool;
 struct Shell<'a> {
     context: *mut c_void,
     callback: Callback,
-    core: Core<Companion>,
+    core: &'a Application,
     canceled: &'a AtomicBool,
 }
 
@@ -149,9 +235,12 @@ impl Shell<'_> {
         (self.callback)(self.context, message.as_ptr())
     }
     fn event(&self, event: Event) {
-        for Effect::Render(_) in self.core.process_event(event) {
-            self.emit(self.core.view());
-        }
+        let frame = self.core.dispatch(event);
+        debug_assert!(
+            frame.effects.is_empty(),
+            "worker events only invalidate the view"
+        );
+        self.emit(frame.view.receiver);
     }
     fn stopped(&self) -> bool {
         self.canceled.load(Ordering::Acquire)
@@ -199,10 +288,11 @@ pub unsafe extern "C" fn fm_receiver_free(handle: *mut Receiver) {
 }
 
 /// # Safety
-/// The caller keeps the handle, callback, context and UTF-8 JSON live for this
+/// The caller keeps the app, handle, callback, context and UTF-8 JSON live for this
 /// call. Callback arguments are borrowed only for the duration of the callback.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fm_receive(
+    app: *const Application,
     handle: *const Receiver,
     options: *const c_char,
     context: *mut c_void,
@@ -212,7 +302,7 @@ pub unsafe extern "C" fn fm_receive(
     let shell = Shell {
         context,
         callback,
-        core: Core::new(),
+        core: unsafe { &*app },
         canceled: &receiver.stopped,
     };
     let input = unsafe { CStr::from_ptr(options) }.to_bytes();

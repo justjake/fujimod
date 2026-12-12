@@ -3,6 +3,7 @@ cd "$SRCROOT/../core"
 case "$PLATFORM_NAME" in
     iphonesimulator) target=aarch64-apple-ios-sim ;;
     iphoneos) target=aarch64-apple-ios ;;
+    macosx) target=aarch64-apple-darwin ;;
     *) exit 1 ;;
 esac
 export PATH="$HOME/.local/bin:/opt/homebrew/bin:$PATH"
