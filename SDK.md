@@ -332,8 +332,10 @@ narrower profiles for X-T30 II 2.04 and [X-E5 1.12](crates/fuji-ptp/SETTINGS.md#
 The [X-T50](crates/fuji-ptp/XT50.md) has seven slots (1.31 read-only, 1.32
 limited writes). The [GFX100S 2.13 and X-M5 1.30](crates/fuji-ptp/BANK_REPORTS.md)
 have six and four respectively. These three profiles cover stored looks only.
-Native backup editing and USB restore are restricted to the documented
-X100VI 1.31 layout. Other bodies can use generic operations and advertised
+The [USB restore API](crates/fuji-ptp/SETTINGS.md#native-usb-backup-and-restore)
+supports original downloads for X100F, X-T3, X-T5, X-S20, X-E5 and X100VI 1.31
+with explicit firmware qualification. X100VI 1.31 also supports restoring
+reviewed edits. X100F and X-T3 edits are [offline only](crates/fuji-ptp/LEGACY_BACKUP.md). Other bodies can use generic operations and advertised
 controls without inheriting these write maps. In the BLE client role, movie,
 zoom, standby, activity and vitals need caller-supplied profiles. Legacy Wi-Fi
 GPS mode negotiation and resized transfer lack qualified sequences. Sources and test boundaries

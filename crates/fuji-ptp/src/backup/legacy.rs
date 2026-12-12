@@ -1,8 +1,10 @@
-//! Read-only X100F and X-T3 sample-layout inspection. Firmware was not recorded
+//! X100F and X-T3 sample-layout inspection and reviewed offline editing. Firmware was not recorded
 //! by the public layout source. Numeric protocol facts are independently encoded
-//! from grawji 7cd98fe46b48ee0112b784b12019fbfd78a77838; see SETTINGS.md.
+//! from grawji 7cd98fe46b48ee0112b784b12019fbfd78a77838; see LEGACY_BACKUP.md.
+mod edit;
 use super::{NativeLook, SettingsFile};
 use crate::recipe::{Recipe, Setting, Value};
+pub use edit::{Consequence, EditPlan, NameEdit, SlotEdit};
 use std::collections::BTreeMap;
 
 pub const SOURCE: &str = "https://github.com/p5k369/grawji/blob/7cd98fe46b48ee0112b784b12019fbfd78a77838/src/grawji/camera/backup_recipe.py";
@@ -76,7 +78,7 @@ pub enum Difference {
     },
 }
 /// Immutable inspector. Model and exact size must both match the published
-/// body; no generation-based aliasing, editing, or restore authorization.
+/// body; no generation-based aliasing or device restore authorization.
 pub struct Inspector<'a> {
     file: &'a SettingsFile,
     layout: Layout,
@@ -94,7 +96,7 @@ impl<'a> Inspector<'a> {
         self.layout
     }
     pub fn firmware_evidence(&self) -> &'static str {
-        "Unrecorded in public layout source; read-only inspection"
+        "Unrecorded in public layout source; sample layout only"
     }
     fn anchor(&self, slot: u8) -> Result<usize, String> {
         if !(1..=7).contains(&slot) {

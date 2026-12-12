@@ -41,22 +41,38 @@ GetObject, checks format and declared size, and parses the backup header.
 Bytes stay binary, separate from recipe JSON. Save `backup.file().bytes()` in
 private storage because the file can include pairing and network settings.
 
-1. Start with a download. Use `Backup::edit` to apply qualified edits, or
-   `reopen_trusted` to compare a saved camera backup against the download.
-   The full header, including the opaque body identifier, must match. The
-   checksum comparison accounts for two volatile spans. This check detects
-   accidental corruption. Use only backups from trusted storage.
-2. Create a `RestorePermit` for the exact reviewed bytes. In a fresh power-on
-   session, `restore` sends a 1,076-byte vendor ObjectInfo and the whole file.
-   It requires X100VI 1.31, 70,524 bytes, nonempty camera and file identities,
-   and explicit qualification. Success means the camera accepted the transfer.
-3. Power cycle, reconnect and download again. Use `verify_fields` to compare
-   requested edits to the new download. This checks only the listed fields.
+1. Save the original file and serialize `Backup::receipt()` into trusted app
+   storage. The SHA-256 receipt covers the full file and the PTP model, firmware
+   and serial. Protect the receipt separately from imported files. Someone who
+   can replace both can forge a matching pair.
+2. Before restoring a saved original, download the current settings for
+   recovery. Call `current.reopen_original(saved, &receipt)`. It checks the
+   current camera, file identity, size and receipt. X100F and X-T3 also require
+   the published file sizes. X-T3 requires its known checksum. X-T5, X-S20 and
+   X-E5 use whole-file transfers without assuming a slot layout. X100VI
+   requires the 1.31 layout described below.
+3. Close the download session. After reviewing the exact candidate, create a
+   `RestorePermit` and pass an explicit camera and firmware qualification.
+   In a fresh power-on session call `restore` first. It checks the camera
+   identity and USB mode, sends a 1,076-byte ObjectInfo and uploads the file.
+   The SDK refuses reused sessions and sessions already used for other
+   commands. When attaching to an OS session, the adapter must ensure that
+   the session is fresh.
+4. Camera acceptance confirms transfer. Power cycle, reconnect and download
+   again to verify persistence. For X100VI edits, `verify_fields` compares
+   the requested fields with the new download.
 
-File parsing retains unknown payload bytes. Editing is limited to X100VI 1.31,
-70,524-byte files and qualified single-byte look, AF, shutter and setup fields. Other
-layouts remain readable but uneditable. Incremental checksum validation is
-relative to the trusted original: it preserves the checksum high half and adds
+The [transport report](https://github.com/zgrimz/fujifilm-ptp-reference/blob/d78c79b7558169bace8cace483daf6975eb148aa/docs/01-transport.md#settings-backup-and-restore)
+summarizes published round trips. See also [fujicli's body table](https://github.com/karaolidis/fujicli/blob/10fdc2120ec25dc73fa94676e226d92f23f3db73/README.md#L73-L101)
+and [grawji's session handling](https://github.com/p5k369/grawji/blob/7cd98fe46b48ee0112b784b12019fbfd78a77838/src/grawji/camera/camera_backup.py#L309-L316).
+These sources report body-level support. The application must qualify its
+specific firmware before uploading. Tests use scripted cameras.
+
+For **X100VI 1.31** only, `Backup::edit` can also create an upload candidate.
+`reopen_trusted` compares an existing trusted file with the fresh download,
+including the full header and checksum bias. This path supports 70,524-byte
+files and qualified single-byte look, AF, shutter and setup fields. Incremental
+checksum validation preserves the checksum high half and adds
 only covered-byte deltas to its low half. It does not claim an independently
 known body-specific checksum constant. Global, name, and speculative offsets are not writable. AUTO ISO edits accept only the documented observed default/max/shutter encodings. Subject detection requires face/eye detection off. Unit tests use synthetic files, never camera captures.
 
@@ -275,10 +291,8 @@ validation of another camera/firmware's checksum behavior.
 These facts come from the MIT-licensed helios
 [format notes](https://github.com/KyleOndy/dotfiles/blob/c3455dda025d9c834d5a357bdb9e8923743a05c6/nix/pkgs/helios/FUJI_BLOB_FORMAT.md)
 and [reader](https://github.com/KyleOndy/dotfiles/blob/c3455dda025d9c834d5a357bdb9e8923743a05c6/nix/pkgs/helios/fuji_backup.py).
-The source records X-T5 observations but no exact firmware version. Consequently
-this inspector has no edit, checksum-repair or restore API, and does not expand
-the existing X100VI-only native write qualification. Tests use synthetic bytes;
-they verify implementation behavior, not physical-camera compatibility.
+The source records X-T5 observations but no exact firmware version. The inspector
+is read-only. Restoring an original download uses the separate USB backup API.
 
 `backup::xt5::Inspector::inspect_look(slot)` returns the shared `NativeLook`
 partial recipe plus unresolved source bytes. It uses canonical `Setting`/`Value`
@@ -363,7 +377,8 @@ Copying an active look leaves an already inactive destination size alone.
 `backup::legacy::Inspector::new(&file)` expects an X100F file of exactly 5,660 bytes
 or an X-T3 file of exactly 33,404 bytes after the normal `SettingsFile` header
 and payload bounds checks. The published samples have no recorded firmware
-version. Both inspectors are read-only.
+version. See [reviewed offline edits](LEGACY_BACKUP.md) to create a local copy.
+The USB restore path accepts original downloads for these two bodies.
 
 `slot(1..=7)` returns field bytes, absolute offsets and known meanings. Use
 `Display` for a human-readable report. The layouts use different field offsets
