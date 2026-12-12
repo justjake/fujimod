@@ -8,3 +8,6 @@ pub mod run;
 
 #[cfg(test)]
 mod fake_camera;
+
+pub mod recipe;
+pub mod xraw;

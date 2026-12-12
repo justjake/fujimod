@@ -7,3 +7,6 @@ repository.workspace = true
 publish.workspace = true
 license.workspace = true
 description = "Bounded EXIF parsing, Fujifilm recipes and lossless JPEG geotagging"
+
+[dependencies]
+quick-xml = "0.42.0"

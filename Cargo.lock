@@ -1949,10 +1949,10 @@ dependencies = [
  "fujimod-fuji-wireless",
  "fujimod-photo-metadata",
  "fujimod-ptp",
+ "fujimod-raw-conversion",
  "fujimod-remote",
  "fujimod-usb",
  "fujimod-workflows",
- "fujimod-workspace-hack",
 ]
 
 [[package]]
@@ -3785,6 +3785,9 @@ dependencies = [
 [[package]]
 name = "fujimod-photo-metadata"
 version = "0.1.0"
+dependencies = [
+ "quick-xml 0.42.0",
+]
 
 [[package]]
 name = "fujimod-ptp"
@@ -4029,11 +4032,13 @@ dependencies = [
 name = "fujimod-raw-conversion"
 version = "0.1.0"
 dependencies = [
+ "fujimod-fuji-ptp",
+ "fujimod-photo-metadata",
  "fujimod-ptp",
  "fujimod-usb",
- "fujimod-workspace-hack",
  "futures-lite",
  "futures-timer",
+ "quick-xml 0.42.0",
  "serde",
  "serde_json",
  "sha2 0.10.9",

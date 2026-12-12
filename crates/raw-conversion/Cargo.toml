@@ -11,17 +11,24 @@ description = "Batch RAW conversion on a Fujifilm camera over PTP"
 [lib]
 doctest = false
 
+[features]
+default = ["cli"]
+cli = ["dep:fujimod-usb"]
+
 [[bin]]
+required-features = ["cli"]
 name = "fujimod-raw-convert"
 path = "src/bin/raw_convert.rs"
 test = false
 
 [dependencies]
 fujimod-ptp.workspace = true
-fujimod-usb = { path = "../usb" }
+fujimod-fuji-ptp.workspace = true
+fujimod-photo-metadata.workspace = true
+fujimod-usb = { workspace = true, optional = true }
 futures-lite.workspace = true
 futures-timer.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 sha2.workspace = true
-fujimod-workspace-hack.workspace = true
+quick-xml = "0.42.0"

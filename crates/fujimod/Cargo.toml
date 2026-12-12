@@ -18,6 +18,7 @@ camera-sdk = [
   "dep:fujimod-fuji-wireless",
   "dep:fujimod-fuji-bluetooth",
   "dep:fujimod-photo-metadata",
+  "dep:fujimod-raw-conversion",
 ]
 remote = ["dep:fujimod-remote"]
 default = []
@@ -42,6 +43,7 @@ emulator-cpu-unicorn = ["emulator-cpu", "dep:fujimod-emulator-cpu-unicorn"]
 emulator-cpu-hvf = ["emulator-cpu", "dep:fujimod-emulator-cpu-hvf"]
 
 [dependencies]
+fujimod-raw-conversion = { workspace = true, optional = true }
 fujimod-ptp = { workspace = true, optional = true }
 fujimod-fuji-ptp = { workspace = true, optional = true }
 fujimod-fuji-wireless = { workspace = true, optional = true }
@@ -61,7 +63,6 @@ fujimod-emulator = { workspace = true, optional = true }
 fujimod-emulator-devices = { workspace = true, optional = true }
 fujimod-emulator-cpu = { workspace = true, optional = true }
 fujimod-emulator-cpu-unicorn = { workspace = true, optional = true }
-fujimod-workspace-hack.workspace = true
 
 [target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
 fujimod-emulator-cpu-hvf = { workspace = true, optional = true }

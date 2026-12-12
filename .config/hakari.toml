@@ -16,6 +16,15 @@ platforms = [
 
 # The desktop app's Tauri stack only builds on native hosts. Unifying it into
 # the hack would put GTK, WebView and their helpers in every Wasm build.
-# Keep PTP and Fujifilm Wi-Fi usable without the workspace hack's network stack.
+# The camera SDK also builds for mobile targets without the desktop stack.
 [traversal-excludes]
-workspace-members = ["fujimod-emulator-gui-app", "fujimod-fuji-wireless", "fujimod-ptp"]
+workspace-members = [
+  "fujimod-emulator-gui-app",
+  "fujimod",
+  "fujimod-ptp",
+  "fujimod-fuji-ptp",
+  "fujimod-fuji-wireless",
+  "fujimod-fuji-bluetooth",
+  "fujimod-photo-metadata",
+  "fujimod-raw-conversion",
+]

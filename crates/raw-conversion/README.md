@@ -200,3 +200,44 @@ Not yet confirmed on a camera:
 - That USB CARD READER is PTP, not USB mass storage, on each body.
 - Whether a loaded RAF converts more than once. `--upload-each` is the
   fallback if the second job on a RAF produces no image.
+
+## Recipe and X RAW Studio adapters
+
+The library exposes `recipe::to_settings` for portable SDK recipes and
+`recipe::from_snapshot` for saved custom slots. The result is the same typed
+`profile::Settings` used by conversion jobs; `Settings::words` validates values
+before `Profile::patch` changes the camera-supplied D185 buffer. Image sizes
+cover L/M/S at 3:2, 16:9 and 1:1. FINE+RAW and NORMAL+RAW slot quality select the
+corresponding JPEG output quality; RAW-only slots require an explicit output
+quality instead of silently choosing one. Recipe names are descriptive metadata,
+not output file names or slot rename commands.
+
+`xraw::parse(xml, Format::Fp1/Fp2/Fp3)` imports X RAW Studio's XRFC XML vocabulary
+(version 1.10, 1.11 or 1.12). Pass the file format explicitly because FP2 and FP3
+can share an XML version. It reads the profile's body and label, translates the
+supported controls and lists unsupported active fields. `Imported::into_settings`
+refuses to discard those fields. Empty controls and `RejectedValue` are not
+applied; serial numbers and source file names are not retained. The parser
+limits input to 1 MiB, rejects DTDs and duplicate controls, and does not load
+external entities. Importing a profile does not establish that its settings
+exist on the connected camera: the camera-reported D185 layout still determines
+which fields can be patched.
+
+`recipe::from_metadata` accepts `fujimod_photo_metadata::Metadata` and an explicit
+MakerNote mapping for the caller's camera. It reports undecodable mapped tags.
+MakerNote enum numbers are deliberately separate from PTP property codes; an
+unrecognized value is never substituted with another film simulation.
+
+The XRFC vocabulary and size codes follow the public MIT-licensed
+[libfuji profile parser and tables](https://github.com/petabyt/libfuji/tree/master/fp/src)
+(copyright 2025 Daniel C). This importer is an independent Rust implementation;
+its tests use synthetic XML and do not embed source profile files or camera
+identifiers. In particular, it does not reproduce libfuji's fallback of
+Nostalgic Negative to Classic Chrome.
+
+`recipe::from_fujifilm_metadata` supplies a documented mapping for film mode,
+sharpness, saturation, white balance and highlight/shadow tones. It handles the
+separate Saturation encodings for monochrome and ACROS filters. Its tag facts
+follow the public [ExifTool Fujifilm tag documentation](https://exiftool.org/TagNames/FujiFilm.html);
+this independently written adapter includes no ExifTool implementation code.
+Absent values remain absent and unrecognized mapped values are reported.
