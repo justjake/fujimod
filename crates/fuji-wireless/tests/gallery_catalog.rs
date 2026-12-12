@@ -63,6 +63,8 @@ impl Transport for Peer {
             }
             GET_DEVICE_PROP_VALUE => match params[0] {
                 0xd222 => 3u32.to_le_bytes().to_vec(),
+                0xd620 => 1u32.to_le_bytes().to_vec(),
+                0xd621 => vec![1, 0, 0, 0, 1, 0, 0, 0],
                 0xd212 => 0u16.to_le_bytes().to_vec(),
                 _ => panic!("unknown property"),
             },
@@ -302,5 +304,59 @@ fn thumbnail_checks_unchanged_representation_size() {
         assert!(c.thumbnail(&e, || false).await.is_err());
         drop(c);
         assert!(!s.into_inner().calls.iter().any(|(op, _)| *op == GET_THUMB));
+    });
+}
+
+#[test]
+fn applying_a_filter_expires_entries_and_refresh_never_broadens_a_filtered_list() {
+    block_on(async {
+        let mut s = session();
+        let mut g = gallery(Profile::XApp);
+        g.import = Some(ImportMetadata {
+            require_filtered_handles: false,
+            filter_properties: vec![
+                1, 0, 0, 0, 20, 0, 0, 0, 3, 0xd6, 4, 0, 1, 0, 0, 0, 0, 1, 0, 0, 63, 0, 1, 0,
+            ],
+            dates: vec![],
+        });
+        let mut c = Catalog::new(&mut s, &mut g, limits()).unwrap();
+        let old = c.load_page(0, 1, || false).await.unwrap().entries.remove(0);
+        let filter = TypedFilter::StarRatings(StarRatings::new([5]).unwrap());
+        assert!(matches!(
+            c.apply_filter(filter, || true).await,
+            Err(Error::Canceled)
+        ));
+        let date = DateRange::new(FilterDate::new(2026, 1, 1).unwrap(), None).unwrap();
+        assert!(
+            c.apply_filter(TypedFilter::DateRange(date), || false)
+                .await
+                .is_err()
+        );
+        assert_eq!(c.gallery().handles, [1, 2, 3]);
+        assert!(c.entry_by_handle(1).unwrap().is_some());
+        c.apply_filter(filter, || false).await.unwrap();
+        assert_eq!(c.gallery().handles, [1]);
+        assert!(c.entry_by_handle(1).unwrap().is_none());
+        assert!(c.select(&old, || false).await.is_err());
+        let (_, g) = c.into_parts();
+        assert!(g.import.as_ref().unwrap().require_filtered_handles);
+        let mut peer = s.into_inner();
+        peer.refuse = true;
+        let mut s = Session::attached(peer, 100);
+        let mut c = Catalog::new(&mut s, g, limits()).unwrap();
+        assert!(
+            c.refresh(|| false)
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("unfiltered")
+        );
+        assert!(c.gallery().handles.is_empty());
+        assert!(
+            !s.into_inner()
+                .calls
+                .iter()
+                .any(|(op, _)| *op == GET_OBJECT_HANDLES)
+        );
     });
 }

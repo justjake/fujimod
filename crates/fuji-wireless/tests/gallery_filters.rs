@@ -93,6 +93,7 @@ fn gallery(code: u16, kind: u16, current: fujimod_ptp::Value, writable: bool) ->
         sd_card_slot: SdCardSlot::One,
         handles: vec![7],
         import: Some(ImportMetadata {
+            require_filtered_handles: false,
             filter_properties: bytes,
             dates: vec![0xab],
         }),

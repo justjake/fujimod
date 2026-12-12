@@ -132,6 +132,14 @@ pub enum TypedFilter {
     DateRange(DateRange),
     StarRatings(StarRatings),
 }
+impl TypedFilter {
+    pub(super) fn parts(self) -> (Filter, Value) {
+        match self {
+            Self::DateRange(range) => (Filter::DateRange, range.value()),
+            Self::StarRatings(ratings) => (Filter::StarRating, ratings.value()),
+        }
+    }
+}
 /// Reuses descriptor validation and filtered-only relisting. The active gallery
 /// schema must accept the type and value; a typed value alone grants no support.
 pub async fn apply_typed_filter<T: Transport>(
@@ -140,10 +148,7 @@ pub async fn apply_typed_filter<T: Transport>(
     filter: TypedFilter,
     max_objects: usize,
 ) -> Result<()> {
-    let (code, value) = match filter {
-        TypedFilter::DateRange(range) => (Filter::DateRange, range.value()),
-        TypedFilter::StarRatings(ratings) => (Filter::StarRating, ratings.value()),
-    };
+    let (code, value) = filter.parts();
     apply_filter(session, gallery, code, &value, max_objects).await
 }
 fn invalid(message: &str) -> Error {

@@ -406,8 +406,13 @@ of an empty set is unknown.
 
 Use `apply_typed_filter(session, gallery, TypedFilter::DateRange(range), max_objects)`
 or pass `TypedFilter::StarRatings(ratings)`. The active SD card slot's
-descriptor must allow the operation. A successful write invalidates the old
-handle list and requests the filtered handles. Tests cover descriptor refusals
+descriptor must allow the operation. With an active catalog use
+`Catalog::apply_filter`. A local validation failure keeps the current page.
+A write attempt invalidates the old handles, cached entries and selection
+tokens before sending the command. Subsequent refreshes require D620 and
+D621 for that SD card slot, including when rebuilding the catalog from
+the same gallery. This prevents an unfiltered fallback after a failed write
+or an unavailable filtered list. Tests cover descriptor refusals
 before writes and handle refreshes after writes. The date forms and rating
 mask follow [libfuji's property definitions](https://github.com/petabyt/libfuji/blob/59034fb7aa26a7a62f9c20e2f5f9442454753c1f/lib/fujiptp.h#L78-L87).
 The `GetImageImportDates` response remains opaque.
