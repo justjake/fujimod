@@ -131,7 +131,9 @@ fn discover_and_register_through_the_station_fifo() {
     s.write(&data(2, &tcp(1001, ack, register)), 300).unwrap();
     assert!(reply(&mut s, 3).ack());
     assert_eq!(
-        reply(&mut s, 4).payload(),
+        TcpPacket::new_checked(reply(&mut s, 4).into_inner().as_slice())
+            .unwrap()
+            .payload(),
         b"HTTP/1.1 200 OK\r\nFOLDER: guest\r\nServiceName: PCAUTOSAVE/1.0\r\n"
     );
     assert!(reply(&mut s, 5).fin());
