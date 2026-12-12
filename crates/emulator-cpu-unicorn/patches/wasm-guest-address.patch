@@ -79,3 +79,27 @@
 +            tci_write_reg32(regs, t0, (int16_t)lduw_le_p((void *)(t1 + t2)));
              break;
          case INDEX_op_ld_i32:
+--- a/include/uc_priv.h
++++ b/include/uc_priv.h
+@@ -124,4 +124,4 @@
+ typedef MemoryRegion *(*uc_memory_map_io_t)(struct uc_struct *uc,
+-                                            ram_addr_t begin, size_t size,
++                                            hwaddr begin, size_t size,
+                                             uc_cb_mmio_read_t read_cb,
+                                             uc_cb_mmio_write_t write_cb,
+--- a/qemu/include/exec/memory.h
++++ b/qemu/include/exec/memory.h
+@@ -1214,5 +1214,5 @@
+ MemoryRegion *memory_map(struct uc_struct *uc, hwaddr begin, size_t size, uint32_t perms);
+ MemoryRegion *memory_map_ptr(struct uc_struct *uc, hwaddr begin, size_t size, uint32_t perms, void *ptr);
+- MemoryRegion *memory_map_io(struct uc_struct *uc, ram_addr_t begin, size_t size, uc_cb_mmio_read_t read_cb,
++ MemoryRegion *memory_map_io(struct uc_struct *uc, hwaddr begin, size_t size, uc_cb_mmio_read_t read_cb,
+                              uc_cb_mmio_write_t write_cb, void *user_data_read, void *user_data_write);
+ MemoryRegion *memory_cow(struct uc_struct *uc, MemoryRegion *parrent, hwaddr begin, size_t size);
+--- a/qemu/softmmu/memory.c
++++ b/qemu/softmmu/memory.c
+@@ -160,3 +160,3 @@
+-MemoryRegion *memory_map_io(struct uc_struct *uc, ram_addr_t begin, size_t size,
++MemoryRegion *memory_map_io(struct uc_struct *uc, hwaddr begin, size_t size,
+                             uc_cb_mmio_read_t read_cb, uc_cb_mmio_write_t write_cb,
+                             void *user_data_read, void *user_data_write)

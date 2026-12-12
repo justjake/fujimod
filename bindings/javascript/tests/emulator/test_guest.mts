@@ -370,7 +370,7 @@ async function run(scenario: string, jit: boolean, options: RunOptions) {
     camera.close();
   }
 }
-async function narrowVectorLoads(jit: boolean) {
+async function aarch64VectorAndMmio(jit: boolean) {
   // Scalar SIMD shifts exercise halfword loads from the vector register
   // file. The first visit runs in TCI even when the JIT takes over the loop.
   const image = new Uint8Array(0x30000);
@@ -379,12 +379,17 @@ async function narrowVectorLoads(jit: boolean) {
     0x52900020, // mov w0, #0x8001
     0x1e270000, // fmov s0, w0
     0xb27107e3, // mov x3, #0x18000
+    0xb26107e4, // mov x4, #0x180000000
+    0x52806005, // mov w5, #0x300
     0x5f117401, // sqshl h1, h0, #1
     0x0e023c21, // umov w1, v1.h[0]
     0x7f117402, // uqshl h2, h0, #1
     0x0e023c42, // umov w2, v2.h[0]
     0x29000861, // stp w1, w2, [x3]
-    0x17fffffb, // b back to sqshl
+    0xb9000085, // str w5, [x4]
+    0xb9400086, // ldr w6, [x4]
+    0xb9000866, // str w6, [x3, #8]
+    0x17fffff8, // b back to sqshl
   ].forEach((word, n) => view.setUint32(n * 4, word, true));
   const config = configuration(image, 1, false, {
     ratio: 1,
@@ -410,7 +415,9 @@ async function narrowVectorLoads(jit: boolean) {
     },
     execution: {
       ...execution,
-      peripherals: [],
+      // X-H2S uses this high port. Keep the output register at its
+      // physical address and exercise the full 64-bit CPU mapping.
+      peripherals: [{ core: 0, address: 0x1_8000_0000, physical: 0xfff86000, size: 4096 }],
       processors: [{ ...execution.processors[0], model: 'armv8a', rprofile: null }],
     },
   };
@@ -421,15 +428,16 @@ async function narrowVectorLoads(jit: boolean) {
   const camera = module.Camera.fromGraph(JSON.stringify({ ...config, graph }), image);
   try {
     camera.runUntil(1000n);
-    const words = new DataView(camera.memoryRead(0x18000n, 8).slice().buffer);
+    const words = new DataView(camera.memoryRead(0x18000n, 12).slice().buffer);
     assert.equal(words.getUint32(0, true), 0x8000);
     assert.equal(words.getUint32(4, true), 0xffff);
+    assert.equal(words.getUint32(8, true), 0x300);
   } finally {
     camera.close();
   }
 }
-await narrowVectorLoads(false);
-await narrowVectorLoads(true);
+await aarch64VectorAndMmio(false);
+await aarch64VectorAndMmio(true);
 for (const options of [
   { ratio: 1, quantum: 100 },
   { ratio: 24, quantum: 17 },
