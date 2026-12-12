@@ -96,6 +96,8 @@ pub(crate) struct RunFacts {
     pub outputs: crate::output::Outputs,
     /// The loader start's card images, written back at the end of a run.
     pub card_write_back: Vec<loader_card::WriteBack>,
+    /// The flash-storage medium, for host read-back after a run.
+    pub flash: Option<fujimod_emulator_xp5_storage::flash_storage::Medium>,
 }
 
 /// Power wiring resolved as part of an XP5 board's construction.
@@ -309,6 +311,7 @@ pub(super) fn open_startup(
         ticks_per_second,
         quantum,
         read_limit,
+        flash,
     } = opened;
     let latest_inputs = if let Some(binding) = power_cycle {
         if binding.alarm_controller.is_some() && ticks_per_second != 1_000_000_000 {
@@ -379,6 +382,7 @@ pub(super) fn open_startup(
             latest_inputs,
             outputs,
             card_write_back,
+            flash,
         }),
     })
 }

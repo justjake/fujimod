@@ -169,6 +169,15 @@ impl Pins {
     pub fn output_rising_edges(&self, port: usize, pin: usize) -> u64 {
         self.ports[port].output_rising_edges[pin]
     }
+    /// Whether the pin's output driver is on, where the pad model establishes the enable
+    /// register (`DataLatch`: +4). `None` for `Legacy`, whose enable register is not established
+    /// for chip selects.
+    pub fn output_enabled(&self, port: usize, pin: usize) -> Option<bool> {
+        match self.pad_model {
+            PadModel::Legacy => None,
+            PadModel::DataLatch => Some((self.ports[port].registers[1] >> pin) & 1 != 0),
+        }
+    }
     pub fn level(&self, port: usize, pin: usize) -> u32 {
         (self.word(port) >> pin) & 1
     }

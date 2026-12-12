@@ -175,6 +175,9 @@ pub struct Run {
     pub settings: Option<String>,
     /// Named camera settings of the user profile the loader start boots with.
     pub camera_settings: std::collections::BTreeMap<String, String>,
+    /// Flash-storage contents laid over the installed image before the start: `(offset, file)`.
+    /// A power cycle reopens the run with the pages the previous run left (`RunHost::flash_read`).
+    pub flash_seeds: Vec<(u64, PathBuf)>,
     /// Route unmodeled register accesses to the bus instead of stopping.
     pub discovery: bool,
     /// Discovery callee stubs: `NAME@ADDRESS=VALUE`.
@@ -238,6 +241,7 @@ impl Run {
             press: None,
             settings: None,
             camera_settings: std::collections::BTreeMap::new(),
+            flash_seeds: Vec::new(),
             discovery: false,
             stubs: Vec::new(),
             patch_file: None,
@@ -286,6 +290,28 @@ const INTERACTIVE_QUANTUM: usize = 1000;
 /// Host-time cadence of status lines, so a slow run is visibly alive.
 const WALL_STATUS_EVERY: Duration = Duration::from_secs(10);
 
+/// The interrupt flag of the run being opened. The process installs one Ctrl-C handler; it sets
+/// the flag of the latest run, so a frontend can open runs one after another (a power cycle).
+fn interrupt_flag() -> Result<Arc<AtomicBool>, String> {
+    static CURRENT: std::sync::Mutex<Option<Arc<AtomicBool>>> = std::sync::Mutex::new(None);
+    static INSTALLED: std::sync::OnceLock<Result<(), String>> = std::sync::OnceLock::new();
+    INSTALLED
+        .get_or_init(|| {
+            ctrlc::set_handler(|| {
+                if let Ok(current) = CURRENT.lock()
+                    && let Some(flag) = current.as_ref()
+                {
+                    flag.store(true, Ordering::Release);
+                }
+            })
+            .map_err(|error| error.to_string())
+        })
+        .clone()?;
+    let flag = Arc::new(AtomicBool::new(false));
+    *CURRENT.lock().map_err(|_| "interrupt flag poisoned")? = Some(flag.clone());
+    Ok(flag)
+}
+
 /// The stopped state of one prepared XP5 run, driven by a native frontend.
 pub struct RunHost {
     configuration: ResolvedConfiguration,
@@ -317,6 +343,7 @@ pub struct RunHost {
     dumps: Vec<(u64, usize)>,
     hashes: Vec<(u64, u64)>,
     card_write_back: Vec<super::loader_card::WriteBack>,
+    flash: Option<fujimod_emulator_xp5_storage::flash_storage::Medium>,
     timed_gpio: VecDeque<(u64, u64, (u8, u8, bool))>,
     hdmi_connect_at: Option<u64>,
     usb_connect_at: Option<u64>,
@@ -364,6 +391,7 @@ impl RunHost {
             press,
             settings,
             camera_settings,
+            flash_seeds,
             discovery,
             stubs,
             patch_file,
@@ -466,7 +494,7 @@ impl RunHost {
             execution_policy: policy,
             quantum: quantum_override.or_else(|| interactive_quantum(policy)),
             camera_settings,
-            flash_seeds: Vec::new(),
+            flash_seeds,
             handover: None,
         };
         let snapshot = load_snapshot
@@ -521,6 +549,7 @@ impl RunHost {
             latest_inputs,
             outputs,
             card_write_back,
+            flash,
         } = facts;
         let inputs = inputs.ok_or("XP5 camera has no physical input handle")?;
         for change in &scene_start {
@@ -646,10 +675,7 @@ impl RunHost {
         let usb_connect_at = usb_connect_at_ms.map(millisecond_tick);
         let usb_enumerate_at = usb_enumerate_at_ms.map(millisecond_tick);
         let watch_after = watch_after_ms.map(|ms| (millisecond_tick(ms), ms));
-        let interrupted = Arc::new(AtomicBool::new(false));
-        let signal = interrupted.clone();
-        ctrlc::set_handler(move || signal.store(true, Ordering::Release))
-            .map_err(|error| error.to_string())?;
+        let interrupted = interrupt_flag()?;
         let limits = match &origin {
             // The EL3 stages already spent part of the wall budget.
             Some(((tick, counts), deadline)) => {
@@ -708,6 +734,7 @@ impl RunHost {
             dumps,
             hashes,
             card_write_back,
+            flash,
             timed_gpio,
             hdmi_connect_at,
             usb_connect_at,
@@ -973,6 +1000,22 @@ impl RunHost {
 
     pub fn session_mut(&mut self) -> &mut Session {
         &mut self.session
+    }
+
+    /// The flash storage's size in bytes, when the run has one.
+    pub fn flash_bytes(&self) -> Option<u64> {
+        self.flash
+            .as_ref()
+            .map(|_| fujimod_emulator_xp5_storage::flash_storage::SIZE)
+    }
+
+    /// The flash storage's contents now (`n` bytes from `offset`), as the next power-on finds
+    /// them: the installed image with every page the run seeded, erased or programmed.
+    pub fn flash_read(&self, offset: u64, n: usize) -> Result<Vec<u8>, String> {
+        self.flash
+            .as_ref()
+            .ok_or("this XP5 run has no flash storage")?
+            .read(offset, n)
     }
 
     pub fn inputs(&self) -> &fujimod_emulator_xp5_board::session::Inputs {
