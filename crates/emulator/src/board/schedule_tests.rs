@@ -747,3 +747,13 @@ fn read_watch_reports_loads_in_range_without_changing_execution() {
     assert!(notes.iter().all(|n| n.lr.is_some() && n.tick.is_some()));
     assert!(watched.take_read_notes().0.is_empty());
 }
+
+#[test]
+fn pc_witnesses_accept_the_total_bound_and_refuse_one_more() {
+    let (mut board, _) = board(true);
+    let addresses: Vec<u64> = (0..super::observe::MAX_WATCHED_PCS as u64)
+        .map(|i| 0x10_0000 + i * 4)
+        .collect();
+    board.watch_pcs(&addresses).unwrap();
+    assert!(board.watch_pcs(&[0x8_0000]).is_err());
+}
