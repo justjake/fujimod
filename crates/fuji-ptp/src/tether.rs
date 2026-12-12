@@ -468,7 +468,20 @@ impl<T: Transport> Tether<'_, T> {
                 break;
             }
             for (control, value) in &frame.changes {
-                self.change(*control, value).await?;
+                if let (Control::FocusPosition, Value::I16(target)) = (control, value) {
+                    let position = self.set_focus_position(*target).await?;
+                    if !position.reached() {
+                        return Err(Error::Protocol(format!(
+                            "frame {index} requested focus {target}, observed {}",
+                            position.observed
+                        )));
+                    }
+                } else {
+                    self.change(*control, value).await?;
+                }
+            }
+            if !frame.changes.is_empty() && canceled() {
+                break;
             }
             self.shoot().await?;
             let mut saved = 0;

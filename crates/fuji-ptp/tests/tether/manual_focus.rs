@@ -101,3 +101,51 @@ fn manual_focus_rejects_invalid_requests_and_propagates_read_failure() {
         assert!(s.into_inner().into_inner().0.is_empty());
     })
 }
+
+#[test]
+fn focus_stack_stops_before_shutter_on_mismatch_or_cancellation() {
+    block_on(async {
+        let mut s = session(vec![
+            get(0xd16e, 5),
+            get(0xd207, 2),
+            handles(STILL, &[]),
+            descriptor(0, true),
+            set(0xd171, 10),
+            get(0xd171, 4),
+            get(0xd171, 8),
+            get(0xd171, 8),
+            handles(STILL, &[]),
+            descriptor(8, true),
+            set(0xd171, 10),
+            get(0xd171, 8),
+            get(0xd171, 10),
+            get(0xd207, 1),
+        ]);
+        let mut t = Tether::usb(&mut s, timing()).await.unwrap();
+        let frames = [Frame {
+            changes: vec![(Control::FocusPosition, Value::I16(10))],
+            ..Frame::default()
+        }];
+        let error = t
+            .sequence(&frames, 1, || false, |_, _, _| unreachable!())
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("requested focus 10, observed 8"));
+        let mut checks = 0;
+        let count = t
+            .sequence(
+                &frames,
+                1,
+                || {
+                    checks += 1;
+                    checks == 3
+                },
+                |_, _, _| unreachable!(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(count, 0);
+        t.release().await.unwrap();
+        assert!(s.into_inner().into_inner().0.is_empty());
+    })
+}
