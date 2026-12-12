@@ -99,6 +99,17 @@ struct AppView: Decodable {
   let illustration: String
   let destination: String
   let status: String
+  struct Pairing: Decodable {
+    let title: String
+    let code: Bool
+    let instruction: String
+    let name: String
+    let password: String
+    let submit: Control
+    let cancel: Control
+  }
+  let setup: Pairing?
+  let alternative: Control?
   let primary: Control
   let progress: Double?
   let geotag: Control
@@ -149,9 +160,9 @@ enum Input: Encodable {
   case refresh
   case transferExpired(request: UInt64)
   case launch(
-    name: String, hotspot: Bool, suspends: Bool = false, live: Bool = false, trial: Bool = false,
+    name: String, hotspot: Bool, suspends: Bool = false, live: Bool = false,
     camera: String? = nil, resume: Bool)
-  case pairingResult(request: UInt64, success: Bool, error: String? = nil)
+  case pairingResult(request: UInt64, status: Int32)
   case navigate(tab: Screen)
   case invoke(action: String, id: String? = nil, handle: UInt32? = nil)
   case permission(run: UInt64, granted: Bool)
@@ -171,7 +182,9 @@ enum Input: Encodable {
 }
 
 enum Operation: Decodable {
-  case choosePairingFolder(request: UInt64)
+  case renderCode(request: UInt64)
+  case clearCode
+  case savePairing(request: UInt64)
   case forgetPairing(request: UInt64)
   case loadHistory
   case beginTransfer(request: UInt64)

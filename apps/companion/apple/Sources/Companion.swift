@@ -1,5 +1,4 @@
 import SwiftUI
-import UniformTypeIdentifiers
 
 @main
 struct Companion: App {
@@ -29,6 +28,7 @@ struct Companion: App {
 
 func symbol(_ role: String) -> String {
   switch role {
+  case "qr": "qrcode"
   case "info": "info.circle"
   case "infoFilled": "info.circle.fill"
   case "activity": "waveform.path.ecg"
@@ -76,10 +76,6 @@ struct Root: View {
 
   var body: some View {
     layout.environmentObject(session)
-      .fileImporter(
-        isPresented: $session.choosingFolder, allowedContentTypes: [.folder],
-        allowsMultipleSelection: false, onCompletion: { session.finishPairing($0) },
-        onCancellation: { session.finishPairing(nil) })
   }
   @ViewBuilder private var layout: some View {
     #if os(macOS)
@@ -114,21 +110,36 @@ struct Root: View {
         case .settings: CameraSettings()
         case .recipes: Recipes()
         }
-      }.navigationTitle(screen.heading).navigationDestination(
-        isPresented: Binding(
-          get: { view.tab == screen.id && view.detail != nil },
-          set: {
-            if !$0, view.tab == screen.id, let detail = view.detail { session.invoke(detail.close) }
-          })
-      ) {
-        if let detail = view.detail, let receipt = view.history.first(where: { $0.id == detail.id })
-        {
-          PhotoDetail(receipt: receipt, detail: detail, assets: session.assets)
-            #if os(iOS)
-              .navigationTransition(.zoom(sourceID: screen.id.rawValue + "-" + detail.id, in: zoom))
-            #endif
+      }.navigationTitle(screen.heading)
+        .navigationDestination(
+          isPresented: Binding(
+            get: { screen.id == .camera && view.setup != nil },
+            set: { if !$0, let setup = view.setup { session.invoke(setup.cancel.action) } }
+          )
+        ) {
+          if let setup = view.setup {
+            PairCamera(entry: session.entry, form: setup)
+          }
         }
-      }
+        .navigationDestination(
+          isPresented: Binding(
+            get: { view.tab == screen.id && view.detail != nil },
+            set: {
+              if !$0, view.tab == screen.id, let detail = view.detail {
+                session.invoke(detail.close)
+              }
+            })
+        ) {
+          if let detail = view.detail,
+            let receipt = view.history.first(where: { $0.id == detail.id })
+          {
+            PhotoDetail(receipt: receipt, detail: detail, assets: session.assets)
+              #if os(iOS)
+                .navigationTransition(
+                  .zoom(sourceID: screen.id.rawValue + "-" + detail.id, in: zoom))
+              #endif
+          }
+        }
     }
   }
 }
@@ -252,6 +263,9 @@ private struct Camera: View {
             }
           }.toggleStyle(.switch).tint(.green).disabled(!view.geotag.enabled).padding(.vertical, 13)
         }.padding(.horizontal, 18).panel()
+        if let alternate = view.alternative {
+          CommandButton(alternate).frame(maxWidth: .infinity).padding(.vertical, 12)
+        }
         if let issue = view.issue {
           Text(issue).font(.footnote).foregroundStyle(.orange).padding(.horizontal, 12)
         } else if let hint = view.hint {

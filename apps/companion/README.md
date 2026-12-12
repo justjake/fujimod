@@ -2,7 +2,7 @@
 
 The iPhone, iPad and Mac app listens for PC AUTO SAVE on the same Wi-Fi network as
 the camera. The initial targets are X70 1.10 and X100T 1.11. Stock cameras
-start each import from playback. Debug builds can also receive
+start each import from playback. Paired iPhones can also receive
 encrypted JPEGs directly from a paired sender. Pairing on a physical device and
 shooting-mode transfers on a camera still need qualification.
 
@@ -210,7 +210,8 @@ mise exec -- cargo run --locked --example live -- 127.0.0.1 "$peer" "$JPEG" "$st
 
 Expect one original in Photos and zero image bytes on the second offer.
 The test uses its own Keychain entry and bypasses stock registration.
-Only the Debug simulator exports a test key to this directory. It contains a 32-byte secret
+Only the Debug simulator exports a test key to this directory. The file
+contains a 32-byte secret
 and four destination address bytes. Keep it inside the test sandbox and
 out of logs, backups and version control. Relaunch without the test argument
 to return to PC AUTO SAVE.
@@ -221,31 +222,27 @@ With geotagging off, a separate offer waited until the app returned to the
 foreground. Repeat both conditions on hardware before relying on background
 delivery.
 
-### X70 developer trial on iPhone
+### Pair an X70 with an iPhone
 
-Use a signed Debug build with the scheme argument `-X70Trial YES` and an
-X70 with shooting-mode transfer support. This trial uses one camera and a
-removable SD card reader. It is separate from the stock receiver and from
-the planned QR and USB setup.
+Use an X70 with FujiMod shooting-mode transfers and QR pairing support.
 
-1. Save the phone’s Personal Hotspot as the first camera network. Enable the
-   hotspot. Confirm the SD card already contains `FUJIMOD/NETWORKS.JSN`.
-2. With the camera off, connect its SD card to the iPhone. In Camera, tap +
-   beside Pair X70 and select the FUJIMOD folder. Allow Photos additions
-   and local network access. The app creates a new Keychain secret and
-   writes `RECEIVE.BIN` with that key and a zero address for the hotspot
-   gateway. It refuses to replace an existing file.
-3. Return the SD card to the camera. Start with the app open. Take a second
-   shot during the first transfer. Verify both originals in Photos. Keep the
-   trial argument enabled on subsequent launches to resume this receiver.
-4. To revoke trust, stop receiving and choose Forget X70 in Camera Settings.
-   This removes the phone key. Remove the old pairing file separately before
-   pairing again. Treat both SD card files as secrets. A copied pairing
-   key can impersonate either device.
+1. Enable Personal Hotspot and Allow Others to Join. On Camera choose Pair X70.
+   If a stock receiver is running, stop it and choose Pair X70 in Camera Settings.
+2. Enter the iPhone’s hotspot name and Wi-Fi password. Show QR Code creates
+   a fresh transfer secret. Keep the code private. It contains the network
+   credentials and a reusable key that can impersonate either device.
+3. On the camera choose DRIVE → QR CODE SCANNER. Frame the code, review
+   the network and choose PAIR. When the camera confirms, tap Done on the
+   phone. This saves the secret in Keychain and requests Photos access.
+   Going back discards the unsaved key. The app never stores the Wi-Fi
+   password in preferences, Keychain or session activity.
+4. With the app open, shoot two JPEGs in succession. Verify both originals
+   in Photos. Stop receiving before choosing Forget X70 in Camera Settings.
+   Forget removes the iPhone’s trust key. The camera retains its own copy.
 
-The folder picker, removable-volume identification and wireless path still
-need a physical iPhone trial. The simulator tests the file writer in an
-isolated directory, including duplicate refusal and Keychain rollback.
+This setup supports one X70. The phone relies on the user’s confirmation of
+the scan. A successful authenticated transfer verifies the connection.
+Actual hotspot association and locked-phone delivery still need a device trial.
 
 ## Locked phone and battery trial
 

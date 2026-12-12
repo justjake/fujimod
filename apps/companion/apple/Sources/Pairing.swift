@@ -1,5 +1,6 @@
 import Foundation
 import Security
+import SwiftUI
 
 // Discovery exposes the destination name. Trust requires a separate, device-bound secret.
 // The key never appears in the Crux view, preferences, activity log or launch arguments.
@@ -30,9 +31,16 @@ struct TransferPairing {
     return Array(data)
   }
 
-  func create() throws {
+  func randomKey() throws -> [UInt8] {
     var bytes = [UInt8](repeating: 0, count: 32)
     try check(SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes))
+    return bytes
+  }
+
+  func store(_ bytes: [UInt8]) throws {
+    guard bytes.count == 32, bytes.contains(where: { $0 != 0 }) else {
+      throw CocoaError(.fileReadCorruptFile)
+    }
     var item = query
     item[kSecValueData as String] = Data(bytes)
     item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
@@ -44,56 +52,19 @@ struct TransferPairing {
     if status != errSecItemNotFound { try check(status) }
   }
 
-  #if DEBUG && os(iOS)
-    func exists() throws -> Bool {
-      let result = SecItemCopyMatching(query as CFDictionary, nil)
-      if result == errSecItemNotFound { return false }
-      try check(result)
-      return true
-    }
-
-    func provision(_ folder: URL) throws {
-      guard folder.startAccessingSecurityScopedResource() else {
-        throw CocoaError(.fileWriteNoPermission)
-      }
-      defer { folder.stopAccessingSecurityScopedResource() }
-      let info = try folder.resourceValues(forKeys: [
-        .isUbiquitousItemKey, .volumeIsLocalKey, .volumeIsRemovableKey,
-      ])
-      guard info.isUbiquitousItem != true, info.volumeIsLocal == true,
-        info.volumeIsRemovable == true
-      else { throw CocoaError(.fileWriteNoPermission) }
-      var failure: NSError?
-      var result: Result<Void, Error>?
-      NSFileCoordinator().coordinate(writingItemAt: folder, options: [], error: &failure) { url in
-        result = Result { try writePairing(in: url) }
-      }
-      if let failure { throw failure }
-      guard let result else { throw CocoaError(.fileWriteUnknown) }
-      try result.get()
-    }
-
-    func writePairing(in folder: URL) throws {
-      guard folder.lastPathComponent.uppercased() == "FUJIMOD",
-        FileManager.default.fileExists(atPath: folder.appending(path: "NETWORKS.JSN").path)
-      else { throw CocoaError(.fileNoSuchFile) }
-      try create()
-      do {
-        let target = folder.appending(path: "RECEIVE.BIN")
-        try Data(key() + [0, 0, 0, 0]).write(to: target, options: .withoutOverwriting)
-      } catch {
-        try forget()
-        throw error
-      }
-    }
-  #endif
+  func exists() throws -> Bool {
+    let result = SecItemCopyMatching(query as CFDictionary, nil)
+    if result == errSecItemNotFound { return false }
+    try check(result)
+    return true
+  }
 
   #if DEBUG && targetEnvironment(simulator)
     // Give the local camera peer the same 36-byte input as a hotspot camera.
     // Keep the handoff inside the simulator sandbox and out of backups.
     func prepareTestPeer(in folder: URL) throws {
       try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-      do { try create() } catch let error as NSError
+      do { try store(randomKey()) } catch let error as NSError
         where error.domain == NSOSStatusErrorDomain && error.code == Int(errSecDuplicateItem)
       {}
       let file = folder.appending(path: "RECEIVE.BIN")
@@ -101,4 +72,105 @@ struct TransferPairing {
       try data.write(to: file, options: [.atomic, .completeFileProtection])
     }
   #endif
+}
+
+// Ephemeral secure inputs and pixels stay native. Crux owns the pairing steps.
+@MainActor final class PairingEntry: ObservableObject {
+  @Published var name = ""
+  @Published var password = ""
+  @Published private(set) var image: CGImage?
+  private var key = [UInt8]()
+
+  func render(for pair: TransferPairing) -> Int32 {
+    guard let bytes = try? pair.randomKey() else { return -3 }
+    var pixels = [UInt8](repeating: 255, count: 128 * 128)
+    let capacity = pixels.count
+    let side = fm_pairing_qr(
+      Array(name.utf8), name.utf8.count, Array(password.utf8),
+      password.utf8.count, bytes, &pixels, capacity)
+    guard side > 0 else { return side }
+    let width = Int(side)
+    guard let provider = CGDataProvider(data: Data(pixels.prefix(width * width)) as CFData),
+      let symbol = CGImage(
+        width: width, height: width, bitsPerComponent: 8, bitsPerPixel: 8,
+        bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: [],
+        provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+    else { return -3 }
+    key = bytes
+    image = symbol
+    password = ""
+    return 0
+  }
+
+  func save(in pair: TransferPairing) throws { try pair.store(key) }
+
+  func clear() {
+    image = nil
+    key.removeAll()
+    name = ""
+    password = ""
+  }
+}
+
+struct PairCamera: View {
+  @EnvironmentObject private var session: Session
+  @Environment(\.displayScale) private var scale
+  @Environment(\.scenePhase) private var phase
+  @ObservedObject var entry: PairingEntry
+  let form: AppView.Pairing
+  @FocusState private var focus: Field?
+  private enum Field { case name, password }
+
+  var body: some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 22) {
+        if form.code {
+          if let symbol = entry.image {
+            GeometryReader { proxy in
+              let modules = CGFloat(symbol.width)
+              let size = floor(proxy.size.width * scale / modules) * modules / scale
+              ZStack {
+                Color.white
+                if phase == .active {
+                  Image(decorative: symbol, scale: 1).interpolation(.none).resizable()
+                    .frame(width: size, height: size)
+                }
+              }.clipShape(.rect(cornerRadius: 22))
+            }.aspectRatio(1, contentMode: .fit).privacySensitive()
+              .accessibilityElement().accessibilityLabel(form.title).accessibilityIdentifier(
+                "pairQR")
+          }
+          Text(entry.name).font(.headline).privacySensitive()
+          Text(form.instruction).foregroundStyle(.secondary)
+        } else {
+          Text(form.instruction).foregroundStyle(.secondary)
+          VStack(spacing: 0) {
+            TextField(form.name, text: $entry.name)
+              .focused($focus, equals: .name).submitLabel(.next)
+              .onSubmit { focus = .password }.padding(.vertical, 17)
+              .accessibilityIdentifier("networkName")
+            Divider()
+            SecureField(form.password, text: $entry.password)
+              .focused($focus, equals: .password).submitLabel(.done)
+              .onSubmit { submit() }.padding(.vertical, 17)
+              .accessibilityIdentifier("networkPassword")
+          }.padding(.horizontal, 18).panel().autocorrectionDisabled()
+            #if os(iOS)
+              .textInputAutocapitalization(.never)
+            #endif
+        }
+        if let issue = session.view.issue { Text(issue).foregroundStyle(.orange).font(.footnote) }
+        Button(action: submit) {
+          Label(form.submit.title, systemImage: symbol(form.submit.icon))
+            .font(.headline).frame(maxWidth: .infinity).padding(.vertical, 8)
+        }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(.white)
+          .foregroundStyle(.black).disabled(!form.submit.enabled)
+      }.frame(maxWidth: 520).padding(20).frame(maxWidth: .infinity)
+    }.background(.black).navigationTitle(form.title)
+  }
+
+  private func submit() {
+    focus = nil
+    session.invoke(form.submit.action)
+  }
 }
