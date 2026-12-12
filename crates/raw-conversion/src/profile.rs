@@ -318,7 +318,7 @@ impl Settings {
         if let Some(v) = self.exposure_bias_mev {
             // Thirds of an EV up to ±3, as libfuji fp.h FujiExposureBias spells them.
             let thirds = [0, 333, 667, 1000, 1333, 1667, 2000, 2333, 2667, 3000];
-            if !thirds.contains(&v.abs()) {
+            if !thirds.contains(&v.unsigned_abs()) {
                 return Err(format!(
                     "exposure bias {v} is not a third of an EV in -3000..=3000"
                 ));

@@ -88,6 +88,19 @@ pub fn to_settings(recipe: &Recipe) -> Result<Settings, String> {
     Ok(settings)
 }
 
+/// Convert an inspected native backup only when all reported fields have
+/// known meanings. For partial extraction, review the raw fields and pass
+/// an explicit edited recipe to `to_settings` instead.
+pub fn from_native_look(look: &fujimod_fuji_ptp::backup::NativeLook) -> Result<Settings, String> {
+    if !look.unresolved.is_empty() {
+        return Err(format!(
+            "unresolved backup settings: {:?}",
+            look.unresolved.keys().collect::<Vec<_>>()
+        ));
+    }
+    to_settings(&look.recipe)
+}
+
 /// Decode every saved value before applying it to a RAW profile. Unknown values
 /// are returned as an error instead of silently omitted from the look.
 pub fn from_snapshot(snapshot: &Snapshot, caps: &Capabilities) -> Result<Settings, String> {
