@@ -1,0 +1,105 @@
+{
+  "$schema": "https://fujimod.com/schemas/sd-boot-v2.generated.schema.json",
+  "schema": 1,
+  "id": "xs20-330-sd-boot-v2",
+  "firmware_id": "xs20-330",
+  "update_sha256": "ca1c02452f8eb7763a5a4d2b042665dd10156d63dfa63b8da316e0385889ea8b",
+  "update_offset": 628,
+  "header": {
+    "flash_offset": 0,
+    "size": 2048,
+    "crc32": 1553159280
+  },
+  "setup": {
+    "flash_offset": 2048,
+    "size": 73728,
+    "load_address": 4286578688,
+    "crc32": 4247474790
+  },
+  "initializer_call": {
+    "address": 4286578804,
+    "word": 2483027973
+  },
+  "reset_stage": {
+    "flash_offset": 163840,
+    "size": 81920,
+    "load_address": 0,
+    "crc32": 2857176969
+  },
+  "section4_load": {
+    "decode": 11924,
+    "call_site": 9948,
+    "call_word": 2483028462,
+    "padding": {
+      "address": 452,
+      "size": 1596
+    }
+  },
+  "section4": {
+    "load_address": 17829888,
+    "size": 12013568,
+    "flash_offset": 3145728,
+    "flash_size": 5505024
+  },
+  "sections": [
+    {
+      "id": "0",
+      "address": 262144,
+      "size": 123520
+    },
+    {
+      "id": "0 bss",
+      "address": 385664,
+      "size": 4586880
+    },
+    {
+      "id": "1",
+      "address": 5767168,
+      "size": 7395384
+    },
+    {
+      "id": "2",
+      "address": 15335424,
+      "size": 688086
+    },
+    {
+      "id": "4",
+      "address": 17829888,
+      "size": 12013568
+    },
+    {
+      "id": "4 bss",
+      "address": 29843456,
+      "size": 13258752
+    },
+    {
+      "id": "5",
+      "address": 43102208,
+      "size": 15470592
+    },
+    {
+      "id": "5 bss",
+      "address": 58572800,
+      "size": 23887872
+    },
+    {
+      "id": "6 bss",
+      "address": 58572800,
+      "size": 23887872
+    },
+    {
+      "id": "3 bss",
+      "address": 206720,
+      "size": 103360
+    },
+    {
+      "id": "overlays",
+      "address": 82460672,
+      "size": 14548992
+    }
+  ],
+  "resident_region": {
+    "address": 13172736,
+    "size": 262144
+  }
+}

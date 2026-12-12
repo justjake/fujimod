@@ -276,6 +276,20 @@ fn startup_stop(command: &str) -> StartupStop {
     }
 }
 
+/// Write `files` into a directory this creates and list them.
+fn write_files(
+    files: Vec<fujimod_recovery::image::File>,
+    output: &std::path::Path,
+) -> Result<(), Box<dyn std::error::Error>> {
+    fs::create_dir(output)?;
+    let mut rows = Vec::new();
+    for file in files {
+        fs::write(output.join(&file.name), &file.bytes)?;
+        rows.push(serde_json::json!({"name":file.name,"size":file.bytes.len(),"sha256":fujimod_firmware::sha256(&file.bytes)}));
+    }
+    println!("{}", serde_json::to_string_pretty(&rows)?);
+    Ok(())
+}
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = env::args().skip(1);
     let command = args.next();
@@ -293,6 +307,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .map(|r| availability(&r.firmware_id))
                 .collect::<Result<Vec<_>, _>>()?;
             println!("{}", serde_json::to_string_pretty(&rows)?);
+        }
+        Some("sd-boot-v2") => {
+            let [firmware, output] = &inputs[..] else {
+                return Err("Usage: fujimod-sd-card sd-boot-v2 FIRMWARE NEW_DIRECTORY".into());
+            };
+            let firmware: &String = firmware;
+            let recipe = Recipe::bundled(firmware)?.ok_or("Unknown firmware")?;
+            write_files(recipe.build_sd_boot_v2()?, &PathBuf::from(output))?;
         }
         Some(
             command @ ("sd-card-recovery-build"
@@ -430,18 +452,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if let Some(options) = speed_options {
                 fujimod_recovery::apply_speed_options(&mut files, options)?;
             }
-            let output = PathBuf::from(output);
-            fs::create_dir(&output)?;
-            let mut rows = Vec::new();
-            for file in files {
-                fs::write(output.join(&file.name), &file.bytes)?;
-                rows.push(serde_json::json!({"name":file.name,"size":file.bytes.len(),"sha256":fujimod_firmware::sha256(&file.bytes)}));
-            }
-            println!("{}", serde_json::to_string_pretty(&rows)?);
+            write_files(files, &PathBuf::from(output))?;
         }
         _ => {
             return Err(
-                "Usage: fujimod-sd-card list | sd-card-recovery-build|green-led|sd-boot-v1-startup|sd-boot-v1-stage-one|sd-boot-v1-ram-startup|sd-card-recovery-baseline|sd-boot-v2-sd-card|sd-boot-v1-debug-gate|sd-boot-v1-card-init-check|sd-boot-v1-card-error-check|sd-boot-v1-setup-check|sd-boot-v1-read-check|sd-boot-v1-card-read-check FIRMWARE DAT NEW_DIRECTORY [--device-selector N (type-5 XPP sd-boot-v1-startup)] [--success-hold-seconds N | --success-hold-units N] [--fallback-wait-seconds N (sd-boot-v1-ram-startup)] [--ram-overlay FILE (sd-boot-v1-startup, sd-boot-v1-ram-startup)] [--ram-patches FILE (sd-boot-v1-startup)] [--speed-loader [--speed-options lz4,hs,sdma] (sd-boot-v1-startup)] [--prepare-installed-flash (sd-boot-v1-startup and the checks)] [--dram-header alternate (X-Processor Pro sd-boot-v1-startup)] | sd-boot-v1-sd-card-startup FIRMWARE DAT STORAGE_IMAGE NEW_DIRECTORY"
+                "Usage: fujimod-sd-card list | sd-card-recovery-build|green-led|sd-boot-v1-startup|sd-boot-v1-stage-one|sd-boot-v1-ram-startup|sd-card-recovery-baseline|sd-boot-v2-sd-card|sd-boot-v1-debug-gate|sd-boot-v1-card-init-check|sd-boot-v1-card-error-check|sd-boot-v1-setup-check|sd-boot-v1-read-check|sd-boot-v1-card-read-check FIRMWARE DAT NEW_DIRECTORY [--device-selector N (type-5 XPP sd-boot-v1-startup)] [--success-hold-seconds N | --success-hold-units N] [--fallback-wait-seconds N (sd-boot-v1-ram-startup)] [--ram-overlay FILE (sd-boot-v1-startup, sd-boot-v1-ram-startup)] [--ram-patches FILE (sd-boot-v1-startup)] [--speed-loader [--speed-options lz4,hs,sdma] (sd-boot-v1-startup)] [--prepare-installed-flash (sd-boot-v1-startup and the checks)] [--dram-header alternate (X-Processor Pro sd-boot-v1-startup)] | sd-boot-v2 FIRMWARE NEW_DIRECTORY | sd-boot-v1-sd-card-startup FIRMWARE DAT STORAGE_IMAGE NEW_DIRECTORY"
                     .into(),
             );
         }
