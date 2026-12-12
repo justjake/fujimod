@@ -27,13 +27,13 @@ strip. A tall pencil leaves room for two holes across the top, while a
 closed eye leaves room for three. Center the lens under the raised finder
 and move the camera as one piece when an action needs space.
 
-| Subject | Modifier | Result |
-| --- | --- | --- |
-| Film canister | Closed eye | Hide Films |
-| Camera | Closed eye | Hide Features |
-| Film canister | Pencil | Film Editor |
-| Film canister | Four tiles | Film Icons |
-| Camera | Wrench | FujiMod |
+| Subject          | Modifier   | Result                      |
+| ---------------- | ---------- | --------------------------- |
+| Film canister    | Closed eye | Hide Films                  |
+| Camera           | Closed eye | Hide Features               |
+| Film canister    | Pencil     | Film Editor                 |
+| Film canister    | Four tiles | Film Icons                  |
+| Camera           | Wrench     | FujiMod                     |
 | Mountains or sun | Split disk | Shadow Hue or Highlight Hue |
 
 Each reusable drawing in `motifs/` uses paths in the same coordinate system.
