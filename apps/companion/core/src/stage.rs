@@ -16,6 +16,30 @@ pub(super) struct Inbox<'a> {
     shell: &'a Shell<'a>,
     active: Option<File>,
     offset: u32,
+    prefix: Vec<u8>,
+}
+
+fn camera_model(prefix: &[u8]) -> Option<String> {
+    let metadata = fujimod_photo_metadata::read_jpeg_prefix(prefix).ok()?;
+    let field = |tag| {
+        let value = metadata.image.get(&tag)?;
+        if value.kind != 2 {
+            return None;
+        }
+        Some(
+            std::str::from_utf8(&value.bytes)
+                .ok()?
+                .trim_end_matches([' ', char::from(0)]),
+        )
+    };
+    if !field(0x010f)?.eq_ignore_ascii_case("FUJIFILM") {
+        return None;
+    }
+    let name = field(0x0110)?.trim();
+    if name.is_empty() || name.len() > 48 || !name.bytes().all(|b| (32..=126).contains(&b)) {
+        return None;
+    }
+    Some(name.strip_prefix("FUJIFILM ").unwrap_or(name).to_owned())
 }
 
 fn fail(e: impl std::fmt::Display) -> Error {
@@ -40,6 +64,7 @@ impl<'a> Inbox<'a> {
             shell,
             active: None,
             offset: 0,
+            prefix: Vec::new(),
         })
     }
 }
@@ -59,6 +84,7 @@ impl Destination for Inbox<'_> {
         // A disconnected camera can reuse handles. Restart only the unfinished file.
         self.active = Some(File::create(self.folder.join("incoming.part")).map_err(fail)?);
         self.offset = 0;
+        self.prefix.clear();
         Ok(0)
     }
     async fn write(&mut self, offset: u32, bytes: &[u8]) -> Result<()> {
@@ -70,6 +96,11 @@ impl Destination for Inbox<'_> {
             .ok_or_else(|| fail("No file open"))?
             .write_all(bytes)
             .map_err(fail)?;
+        // An APP1 segment may span many network records. Bound the header
+        // copy and parse it only once, after the entire file has arrived.
+        let remaining = (128 * 1024usize).saturating_sub(self.prefix.len());
+        self.prefix
+            .extend_from_slice(&bytes[..bytes.len().min(remaining)]);
         self.offset += bytes.len() as u32;
         Ok(())
     }
@@ -106,6 +137,7 @@ impl Destination for Inbox<'_> {
             .as_secs_f64()
             - 978_307_200.0;
         let receipt = Receipt {
+            model: camera_model(&self.prefix),
             item,
             saved,
             tagged,
@@ -164,6 +196,27 @@ mod tests {
     extern "C" fn without_receipt(_: *mut c_void, _: *const c_char, _: *mut Publication) -> bool {
         true
     }
+    #[test]
+    fn only_use_a_complete_fujifilm_model() {
+        let mut jpeg = vec![0xff, 0xd8, 0xff, 0xe1, 0, 0];
+        jpeg.extend_from_slice(b"Exif\0\0II*\0");
+        jpeg.extend_from_slice(&8u32.to_le_bytes());
+        jpeg.extend_from_slice(&2u16.to_le_bytes());
+        for (tag, count, offset) in [(0x010fu16, 9u32, 38u32), (0x0110, 6, 47)] {
+            jpeg.extend_from_slice(&tag.to_le_bytes());
+            jpeg.extend_from_slice(&2u16.to_le_bytes());
+            jpeg.extend_from_slice(&count.to_le_bytes());
+            jpeg.extend_from_slice(&offset.to_le_bytes());
+        }
+        jpeg.extend_from_slice(b"\0\0\0\0FUJIFILM\0X100T\0");
+        let length = (jpeg.len() - 4) as u16;
+        jpeg[4..6].copy_from_slice(&length.to_be_bytes());
+        assert_eq!(camera_model(&jpeg).as_deref(), Some("X100T"));
+        assert!(camera_model(&jpeg[..24]).is_none());
+        jpeg[50] = b'Z';
+        assert!(camera_model(&jpeg).is_none());
+    }
+
     #[test]
     fn receipt_reopens_only_for_the_committed_camera_and_photo() {
         extern "C" fn publish(_: *mut c_void, _: *const c_char, output: *mut Publication) -> bool {

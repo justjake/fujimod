@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Security
 import SwiftUI
@@ -29,6 +30,12 @@ struct TransferPairing {
       throw CocoaError(.fileReadCorruptFile)
     }
     return Array(data)
+  }
+
+  // Namespace receipts by this trust relationship without exposing the secret.
+  func identity() throws -> String {
+    let scope = Data("FujiMod receipt scope".utf8) + Data(try key())
+    return SHA256.hash(data: scope).prefix(16).map { String(format: "%02x", $0) }.joined()
   }
 
   func randomKey() throws -> [UInt8] {

@@ -187,7 +187,8 @@ private struct Camera: View {
   }
 
   @ViewBuilder private var illustration: some View {
-    if let url = Bundle.main.url(forResource: view.illustration, withExtension: "png"),
+    if let model = view.illustration,
+      let url = Bundle.main.url(forResource: model, withExtension: "png"),
       let art = PlatformImage(contentsOfFile: url.path)
     {
       Image(platform: art).resizable().scaledToFit().accessibilityHidden(true)
@@ -235,13 +236,13 @@ private struct Camera: View {
     VStack(spacing: compact ? 18 : 24) {
       if compact, let name = view.camera, !typeSize.isAccessibilitySize {
         HStack(spacing: 17) {
-          illustration.frame(width: 90, height: 56)
+          if view.illustration != nil { illustration.frame(width: 90, height: 56) }
           Text(name).font(.title3.weight(.semibold))
           Spacer(minLength: 0)
         }
-      } else {
+      } else if view.camera != nil {
         VStack(spacing: 12) {
-          illustration.frame(maxWidth: 300, maxHeight: 200)
+          if view.illustration != nil { illustration.frame(maxWidth: 300, maxHeight: 200) }
           if let camera = view.camera {
             Text(camera).font(.title2.weight(.semibold)).multilineTextAlignment(.center)
           }
@@ -250,7 +251,9 @@ private struct Camera: View {
       VStack(alignment: .leading, spacing: 10) {
         VStack(alignment: .leading, spacing: 0) {
           if view.primaryRow {
-            Button { session.invoke(view.primary.action) } label: {
+            Button {
+              session.invoke(view.primary.action)
+            } label: {
               receiverRow {
                 Image(systemName: symbol(view.primary.icon))
                   .font(.title3.weight(.medium)).frame(width: 48, height: 48)

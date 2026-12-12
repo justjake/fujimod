@@ -134,7 +134,7 @@ ownership, who opens a socket and who initiates an import are separate choices.
 | Path | User experience | Contract |
 | --- | --- | --- |
 | Stock PC AUTO SAVE | Register a destination once. Start each batch from camera playback. | Camera announces itself, app connects back over PTP. Registration checks names and addresses. |
-| FujiMod pairing on iPhone | Pair X70 → enter hotspot credentials → Show QR Code → PAIR on camera → Done on phone | A private code provisions one reusable device key. Forget X70 revokes it locally. A future one-use exchange should limit the impact of copied codes. |
+| FujiMod pairing on iPhone | Pair Camera → enter hotspot credentials → Show QR Code → PAIR on camera → Done on phone | A private code provisions one reusable device key. Forget Camera revokes it locally. A future one-use exchange should limit the impact of copied codes. |
 | USB, proposed | Connect by cable for supported direct operations or choose to pair for wireless use | Verify device identity and approve provisioning. Unplug and reconnect wirelessly without a second pairing. |
 | FujiMod live transfer | Start receiving once and continue shooting in REC | A paired sender offers each JPEG over authenticated TCP. The receiver checks its receipt before requesting the body. Measure capture latency, battery use and recovery on hardware. |
 | Direct Wi-Fi gallery or remote | Explicitly enter a compatible camera-hosted session | Explain any network change before switching. Restore the previous session when finished. |

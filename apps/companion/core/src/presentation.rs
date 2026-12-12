@@ -67,13 +67,35 @@ struct Metadata {
     value: Value,
 }
 
+fn paired_label(model: Option<&str>) -> String {
+    model.map_or_else(
+        || "FujiMod Camera".into(),
+        |name| format!("FUJIFILM {name}"),
+    )
+}
+
+fn illustration(name: &str) -> Option<&'static str> {
+    let upper = name.to_ascii_uppercase();
+    upper
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .find_map(|word| match word {
+            "X70" => Some("X70"),
+            "X100T" => Some("X100T"),
+            _ => None,
+        })
+}
+
 fn metadata(r: &Receipt) -> Vec<Metadata> {
     use Value::*;
     vec![
         Metadata {
             title: "Camera",
             value: Text {
-                value: r.item.camera.clone(),
+                value: if r.item.camera.starts_with("pair/") {
+                    paired_label(r.model.as_deref())
+                } else {
+                    r.item.camera.clone()
+                },
             },
         },
         Metadata {
@@ -150,7 +172,7 @@ pub struct AppView {
     tab: Tab,
     settings: Vec<Section>,
     camera: Option<String>,
-    illustration: &'static str,
+    illustration: Option<&'static str>,
     destination: String,
     status: String,
     primary: Control,
@@ -191,6 +213,16 @@ impl Model {
     pub fn view(&self) -> AppView {
         use Action::*;
         let registered = self.camera.is_some();
+        let camera = if self.live {
+            let model = self
+                .history
+                .iter()
+                .filter(|r| self.camera.as_ref() == Some(&r.item.camera))
+                .find_map(|r| r.model.as_deref());
+            Some(paired_label(model))
+        } else {
+            self.camera.clone()
+        };
         let recent: Vec<_> = self
             .history
             .iter()
@@ -204,7 +236,7 @@ impl Model {
         let status = match self.run {
             Run::Stopping => "Stopping…".into(),
             Run::Permission => "Checking Photos access…".into(),
-            Run::Idle if self.hotspot && !registered => "Pair X70".into(),
+            Run::Idle if self.hotspot && !registered => "Pair Camera".into(),
             Run::Idle if !registered => "Register camera".into(),
             Run::Idle => "Start receiving".into(),
             Run::Running => match self.status.phase {
@@ -233,7 +265,7 @@ impl Model {
                 true,
             )
         };
-        let pair = || button(Pair, "Pair X70", "qr", idle && self.setup.is_none());
+        let pair = || button(Pair, "Pair Camera", "qr", idle && self.setup.is_none());
         let primary = if idle && self.hotspot && !registered {
             pair()
         } else if idle {
@@ -281,7 +313,7 @@ impl Model {
         } else if self.status.choose {
             "Waiting for camera".into()
         } else if ready {
-            self.camera.clone().unwrap_or_default()
+            camera.clone().unwrap_or_default()
         } else {
             status.clone()
         };
@@ -421,8 +453,7 @@ impl Model {
             settings: if self.live {
                 vec![Section {
                     title: "FujiMod",
-                    value: self
-                        .camera
+                    value: camera
                         .clone()
                         .map(|camera| ("Transfer while shooting", camera)),
                     controls: if self.hotspot && registered {
@@ -430,7 +461,7 @@ impl Model {
                             primary.clone(),
                             button(
                                 Forget,
-                                "Forget X70",
+                                "Forget Camera",
                                 "remove",
                                 idle && self.pairing.is_none(),
                             ),
@@ -466,25 +497,17 @@ impl Model {
                     },
                 ]
             },
-            camera: self.camera.clone(),
-            illustration: if self
-                .camera
-                .as_ref()
-                .is_some_and(|s| s.to_uppercase().contains("X100T"))
-            {
-                "X100T"
-            } else {
-                "X70"
-            },
+            illustration: camera.as_deref().and_then(illustration),
+            camera,
             destination: self.name.clone(),
             status,
             setup: self.setup.map(|stage| {
                 let code = stage == crate::app::Setup::Code;
                 PairingView {
-                    title: "Pair X70",
+                    title: "Pair Camera",
                     code,
                     instruction: if code {
-                        "On the X70, open DRIVE → QR CODE SCANNER. Scan this code and select PAIR. Tap Done when the camera confirms."
+                        "On the camera, open DRIVE → QR CODE SCANNER. Scan this code and select PAIR. Tap Done when the camera confirms."
                     } else {
                         "In Settings → Personal Hotspot, turn on Allow Others to Join and Maximize Compatibility if available."
                     },
