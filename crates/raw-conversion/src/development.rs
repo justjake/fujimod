@@ -1,7 +1,7 @@
 //! In-camera RAF development without a filesystem or a batch manifest.
 //! One exclusive RAW conversion session owns the camera's working image.
 use crate::{
-    profile::{Profile, Settings},
+    profile::{Profile, ProfilePass, Settings},
     run::{self, Camera, RAW_CONVERSION_PROFILE, SEND_OBJECT, START_RAW_CONVERSION},
 };
 use fujimod_fuji_ptp::controls::{UsbMode, usb_mode};
@@ -27,6 +27,7 @@ pub struct Development<'a, T> {
     session: &'a mut Session<T>,
     camera: Camera,
     original: Profile,
+    pass: ProfilePass,
     before: BTreeSet<u32>,
     state: State,
 }
@@ -57,6 +58,7 @@ impl<'a, T: Transport> Development<'a, T> {
             session,
             camera,
             original,
+            pass: ProfilePass::Initial,
             before: BTreeSet::new(),
             state: State::Ready,
         })
@@ -74,6 +76,16 @@ impl<'a, T: Transport> Development<'a, T> {
     /// Require every requested setting, including JPEG output. Refuse a
     /// missing or camera-adjusted word before issuing the start command.
     pub async fn start(&mut self, settings: &Settings) -> Result<(), String> {
+        self.render(settings, 1).await
+    }
+
+    /// Request a camera-sized draft JPEG (D183 = 0). It follows the same
+    /// wait, download and explicit save acknowledgment as a full conversion.
+    pub async fn preview(&mut self, settings: &Settings) -> Result<(), String> {
+        self.render(settings, 0).await
+    }
+
+    async fn render(&mut self, settings: &Settings, mode: u16) -> Result<(), String> {
         if self.state != State::Ready {
             return Err("previous conversion has not been resolved".into());
         }
@@ -82,6 +94,7 @@ impl<'a, T: Transport> Development<'a, T> {
         if !missing.is_empty() {
             return Err(format!("profile does not support {missing:?}"));
         }
+        let sent = sent.for_write(self.pass)?;
         self.session
             .call(
                 ptp::SET_DEVICE_PROP_VALUE,
@@ -90,11 +103,9 @@ impl<'a, T: Transport> Development<'a, T> {
             )
             .await
             .map_err(|e| e.to_string())?;
+        self.pass = ProfilePass::Edit;
         let readback = run::get_profile(self.session).await?;
-        readback.validate_layout()?;
-        if readback.count() != self.original.count() {
-            return Err("conversion profile layout changed".into());
-        }
+        self.original.validate_readback(&sent, &readback)?;
         for (field, value) in words {
             if readback.get(field) != Some(value) {
                 return Err(format!("camera did not accept {field:?}"));
@@ -107,7 +118,7 @@ impl<'a, T: Transport> Development<'a, T> {
             .call(
                 ptp::SET_DEVICE_PROP_VALUE,
                 &[START_RAW_CONVERSION],
-                Some(&1u16.to_le_bytes()),
+                Some(&mode.to_le_bytes()),
             )
             .await
         {

@@ -7,7 +7,8 @@
 //! camera reported it.
 use serde::{Deserialize, Serialize};
 
-/// Byte offset of the first property word.
+// The complete table starts at 0x1fd. Field uses the libfuji numbering,
+// which skips cell zero. The byte positions do not depend on the header count.
 const PROPERTIES: usize = 0x201;
 
 /// Property index in the D185 word list.
@@ -496,14 +497,89 @@ fn on_off(v: OnOff) -> u32 {
     }
 }
 
+/// Position in the sequence of accepted profile writes for a single uploaded RAF.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ProfilePass {
+    #[default]
+    Initial,
+    Edit,
+}
+
 /// A D185 value as the camera reported it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Profile(pub Vec<u8>);
 
 impl Profile {
+    /// The eight-character conversion dialect in the captured D185 headers.
+    /// Both lengths occur on reads because some cameras count the terminator.
+    pub fn iop_code(&self) -> Option<String> {
+        if !matches!(self.0.get(2), Some(8 | 9)) || self.0.get(19..21)? != [0, 0] {
+            return None;
+        }
+        self.0
+            .get(3..19)?
+            .chunks_exact(2)
+            .map(|pair| {
+                (pair[1] == 0 && pair[0].is_ascii_alphanumeric()).then_some(char::from(pair[0]))
+            })
+            .collect()
+    }
+
     pub(crate) fn validate_layout(&self) -> Result<(), String> {
-        if self.get(Field::FileType).is_none() || self.0.len() < PROPERTIES + self.count() * 4 {
+        if self.get(Field::FileType).is_none() {
             return Err("truncated or empty D185 profile".into());
+        }
+        let full = PROPERTIES + self.count() * 4;
+        // A first read can count cell zero. A host write counts from cell one.
+        if self.0.len() >= full
+            || (matches!(self.0.len(), 601 | 605 | 621 | 625)
+                && self.0.len() + 4 == full
+                && self.iop_code().is_some())
+        {
+            Ok(())
+        } else {
+            Err("inconsistent D185 profile length and count".into())
+        }
+    }
+
+    /// Serialize an already patched camera profile for a D185 write.
+    /// Missing settings must be checked on the original, before expansion.
+    /// Preserve uncharacterized dialects and longer profiles byte for byte.
+    pub fn for_write(&self, pass: ProfilePass) -> Result<Self, String> {
+        self.validate_layout()?;
+        // Published X RAW Studio pairs and editor captures, listed in README.md.
+        let tail: &[u32] = match (self.iop_code().as_deref(), self.0.len(), self.count(), pass) {
+            (Some("FF129506"), 601, 23, _) => &[0, 0, 1, 0, 0, 2, 1],
+            (Some("FF129504"), 601, 23, _) => &[0; 7],
+            (Some("FF159503"), 621, 28, _) => &[0; 2],
+            (Some("FF159502"), 605, 24, ProfilePass::Initial) => &[0, 1, 0, 0, 2, 1],
+            (Some("FF159502"), 605, 24, ProfilePass::Edit) => &[0; 6],
+            (Some("FF189504"), 625, 29, ProfilePass::Initial) => &[1],
+            (Some("FF189504"), 625, 29, ProfilePass::Edit) => &[0],
+            _ => return Ok(self.clone()),
+        };
+        let mut out = self.clone();
+        out.0[..2].copy_from_slice(&29u16.to_le_bytes());
+        out.0[2] = 9;
+        out.0
+            .extend(tail.iter().flat_map(|word| word.to_le_bytes()));
+        Ok(out)
+    }
+
+    /// Compare the post-write layout to the upload and the actual host write.
+    /// Some cameras echo the host count in a shorter camera-sized readback.
+    pub fn validate_readback(&self, sent: &Self, readback: &Self) -> Result<(), String> {
+        self.validate_layout()?;
+        sent.validate_layout()?;
+        let length = readback.0.len();
+        let same_layout = length == self.0.len() && readback.count() == self.count();
+        let host_count =
+            readback.count() == sent.count() && (length == self.0.len() || length == sent.0.len());
+        if !(same_layout || host_count)
+            || self.iop_code() != readback.iop_code()
+            || self.iop_code() != sent.iop_code()
+        {
+            return Err("conversion profile layout or IOP code changed".into());
         }
         Ok(())
     }
