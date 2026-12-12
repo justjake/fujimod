@@ -500,7 +500,7 @@ fn camera_remote_waits_before_open_session() {
 
 mod tether {
     use super::*;
-    use fujimod_fuji_wireless::tether::*;
+    use fujimod_fuji_wireless::tether::{connect_advertised, inspect, poll, receive, refresh};
     use fujimod_ptp::{ObjectInfo, Session, StreamTransport};
     use std::{future::pending, net::Ipv4Addr, time::Duration};
 

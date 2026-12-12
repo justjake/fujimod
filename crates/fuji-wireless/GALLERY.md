@@ -79,6 +79,50 @@ from fuji-cam-wifi-tool. The fixed client prefix and IPv4 byte order follow
 [FujiKit section 5](https://github.com/maam00/fujikit/blob/main/docs/FUJIFILM-PROTOCOL.md).
 These are wire-level examples with scripted tests.
 
+## Advertised-port wireless tethering
+
+For the libfuji flow, create a `DiscoveryPlan` with
+`DiscoveryProfile::AdvertisedPort`. Bind the TCP listener before broadcasting
+the beacon. Supply the accepted stream, its actual IPv4 peer, a client name,
+an approval predicate, a command connector, a deadline and cancellation to
+`tether::connect_advertised`. Check the expected peer and allowed port in the
+predicate. Names and the introduction GUID are untrusted. Use nonblocking
+streams and keep TCP Nagle enabled.
+
+The helper requires DSC to match the accepted peer before approval. It replies
+with HTTP 200 and a trailing NUL, closes the invitation, waits 100 ms, then
+connects once to DSCPORT. It sends the 82-byte introduction with a zero final
+GUID word and opens session 1 with transaction 1. The returned `Advertised`
+keeps both names and the session. It sends no gallery setup writes.
+
+1. Call `tether::refresh` for the initial handles. Call `tether::poll` on your
+   own schedule. A D20E change in D212 triggers one full handle refresh.
+   `None` means no refresh and `Some(vec![])` means an empty result. Include
+   existing objects when reconciling a missed notification. Apply an explicit
+   object-count limit and a deadline to each call. Reconnect on an interrupted
+   transaction or a rejected data header.
+2. For each desired handle, call `tether::inspect`, check the size against
+   free space and create a fresh temporary destination. Camera filenames can
+   repeat. Treat them as display text and choose a unique local path.
+3. Call `tether::receive` with the inspected metadata and the destination.
+   The receiver checks the metadata before and after reading 1 MiB parts.
+   On success, sync and publish the file. On error or cancellation, discard
+   the temporary output. Matching metadata alone cannot detect a replacement
+   with identical fields.
+4. This passive flow leaves files in place. A list covering every store
+   cannot establish that an object lives in a volatile buffer. Use
+   `fuji::tether::Tether` for host-controlled shooting and explicit release
+   of verified volatile captures.
+
+Public protocol references include libfuji's
+[invitation](https://github.com/petabyt/libfuji/blob/59034fb7aa26a7a62f9c20e2f5f9442454753c1f/lib/discovery.c#L429-L484),
+[connection timing and transport](https://github.com/petabyt/libfuji/blob/59034fb7aa26a7a62f9c20e2f5f9442454753c1f/lib/cli.c#L265-L291),
+[session setup](https://github.com/petabyt/libfuji/blob/59034fb7aa26a7a62f9c20e2f5f9442454753c1f/lib/fuji.c#L468-L521),
+[introduction](https://github.com/petabyt/libfuji/blob/59034fb7aa26a7a62f9c20e2f5f9442454753c1f/lib/fuji.c#L625-L657),
+[notification](https://github.com/petabyt/libfuji/blob/59034fb7aa26a7a62f9c20e2f5f9442454753c1f/lib/fuji.c#L207-L221)
+and [download](https://github.com/petabyt/libfuji/blob/59034fb7aa26a7a62f9c20e2f5f9442454753c1f/lib/fuji.c#L137-L159).
+This sequence applies only to the explicitly selected advertised-port flow.
+
 ## SDK tether discovery variant
 
 `DiscoveryProfile::Sdk` adds the NUL-terminated beacon and six-line PCSS
