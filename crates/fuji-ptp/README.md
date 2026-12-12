@@ -88,3 +88,21 @@ constraints. Neither source establishes portable XY focus-coordinate packing;
 `Control::FocusPoint` and `Control::FocusArea` therefore retain descriptor-typed
 raw values rather than inventing a coordinate conversion. These are synthetic
 protocol tests, not new physical-camera qualification.
+
+### Large tethered files
+
+On USB and streaming TCP sessions, use `Tether::save_streamed` for a pending
+handle or `sequence_streamed` for new exposures. Open one `CaptureSink` per
+file. The callback receives ObjectInfo before GetObject, so it can reject a
+filename or size without transferring the file. Write into unpublished storage.
+Commit it durably in `finish`, which runs only after the full expected data
+phase and an OK camera response. The [USB example](../fujimod/examples/camera_usb.rs)
+uses temporary files and refuses to replace an existing destination.
+
+A local write error drains the remaining bytes and response without further
+sink calls. A malformed length or interrupted transfer requires reconnection.
+A failed write or publication leaves the camera object pending. Both collected
+and streamed saves recheck ObjectInfo after publication before deleting a
+volatile object. If that check or deletion fails, reconcile the saved file with
+the pending queue before retrying. A reused handle with identical metadata
+cannot be distinguished by this check.

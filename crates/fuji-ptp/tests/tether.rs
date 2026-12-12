@@ -465,3 +465,191 @@ fn host_priority_inspection_uses_current_advertisements() {
         assert!(s.into_inner().into_inner().0.is_empty());
     });
 }
+
+// Drive the production USB container reader. Only the endpoint is scripted.
+struct Bulk {
+    steps: VecDeque<Exchange>,
+    reads: VecDeque<Vec<u8>>,
+}
+impl Bulk {
+    fn push(&mut self, kind: ContainerKind, code: u16, transaction: &[u8], bytes: &[u8]) {
+        let mut packet = ((bytes.len() + 12) as u32).to_le_bytes().to_vec();
+        packet.extend((kind as u16).to_le_bytes());
+        packet.extend(code.to_le_bytes());
+        packet.extend(transaction);
+        packet.extend(bytes);
+        self.reads
+            .extend(packet.chunks(1 << 20).map(|chunk| chunk.to_vec()));
+    }
+}
+impl UsbPipe for Bulk {
+    fn packet_size(&self) -> usize {
+        512
+    }
+    async fn write(&mut self, data: &[u8]) -> std::result::Result<(), String> {
+        assert!(
+            self.reads.is_empty(),
+            "new command before draining the preceding response"
+        );
+        let step = self.steps.front_mut().expect("unexpected command");
+        assert_eq!(u16::from_le_bytes(data[6..8].try_into().unwrap()), step.op);
+        match u16::from_le_bytes(data[4..6].try_into().unwrap()) {
+            1 => {
+                let params = step
+                    .params
+                    .iter()
+                    .flat_map(|v| v.to_le_bytes())
+                    .collect::<Vec<_>>();
+                assert_eq!(params, data[12..]);
+                if step.write.is_some() {
+                    return Ok(());
+                }
+            }
+            2 => assert_eq!(step.write.take().unwrap(), data[12..]),
+            _ => panic!("unexpected container"),
+        }
+        let step = self.steps.pop_front().unwrap();
+        if let Some(bytes) = step.read {
+            self.push(ContainerKind::Data, step.op, &data[8..12], &bytes);
+        }
+        self.push(ContainerKind::Response, step.code, &data[8..12], &[]);
+        Ok(())
+    }
+    async fn read(&mut self, n: usize) -> std::result::Result<Vec<u8>, String> {
+        let chunk = self.reads.pop_front().unwrap();
+        assert!(chunk.len() <= n);
+        Ok(chunk)
+    }
+}
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Outcome {
+    Success,
+    DiskFull,
+    PublishFailed,
+    CameraRefused,
+    HandleReused,
+    WrongSize,
+}
+struct Destination<'a> {
+    received: &'a std::cell::Cell<usize>,
+    published: &'a std::cell::Cell<bool>,
+    outcome: Outcome,
+}
+impl fujimod_fuji_ptp::tether::CaptureSink for Destination<'_> {
+    fn write(&mut self, bytes: &[u8]) -> Result<()> {
+        assert!(bytes.len() <= 1 << 20);
+        assert!(bytes.iter().all(|&b| b == 42));
+        self.received.set(self.received.get() + bytes.len());
+        if self.outcome == Outcome::DiskFull {
+            return Err(Error::Transport("disk full".into()));
+        }
+        Ok(())
+    }
+    fn finish(self) -> Result<()> {
+        if self.outcome == Outcome::PublishFailed {
+            return Err(Error::Transport("rename failed".into()));
+        }
+        self.published.set(true);
+        Ok(())
+    }
+}
+#[test]
+fn streaming_capture_only_releases_after_verified_durable_publication() {
+    use Outcome::*;
+    use std::cell::Cell;
+    block_on(async {
+        for outcome in [
+            Success,
+            DiskFull,
+            PublishFailed,
+            CameraRefused,
+            HandleReused,
+            WrongSize,
+        ] {
+            let size = (2 << 20) + 37;
+            let object = |store| {
+                read(
+                    GET_OBJECT_INFO,
+                    &[33],
+                    ObjectInfo {
+                        storage: store,
+                        size,
+                        filename: "IMG.RAF".into(),
+                        ..Default::default()
+                    }
+                    .encode()
+                    .unwrap(),
+                )
+            };
+            let mut steps = vec![
+                get(0xd16e, 5),
+                get(0xd207, 2),
+                handles(STILL, &[]),
+                set(0xd208, 0x200),
+                capture(),
+                get(0xd209, 2),
+                set(0xd208, 0x304),
+                capture(),
+                get(0xd209, 2),
+                handles(STILL, &[33]),
+                handles(STILL, &[33]),
+                object(STILL),
+                Exchange {
+                    code: if outcome == CameraRefused {
+                        0x2002
+                    } else {
+                        RESPONSE_OK
+                    },
+                    ..read(
+                        GET_OBJECT,
+                        &[33],
+                        vec![42; size as usize - usize::from(outcome == WrongSize)],
+                    )
+                },
+            ];
+            match outcome {
+                Success => steps.extend([object(STILL), call(DELETE_OBJECT, &[33, 0])]),
+                HandleReused => steps.push(object(0x10001)),
+                _ => {}
+            }
+            if outcome != WrongSize {
+                steps.extend([get(0xd207, 2), set(0xd207, 1), get(0xd207, 1)]);
+            }
+            let pipe = Bulk {
+                steps: steps.into(),
+                reads: VecDeque::new(),
+            };
+            let mut s = Session::attached(UsbTransport::new(pipe), 1);
+            let mut tether = Tether::usb(&mut s, timing()).await.unwrap();
+            let received = Cell::new(0);
+            let published = Cell::new(false);
+            let saved = tether
+                .sequence_streamed(
+                    &[Frame::default()],
+                    1,
+                    || false,
+                    |index, info| {
+                        assert_eq!(index, 0);
+                        assert_eq!(info.filename, "IMG.RAF");
+                        Ok(Destination {
+                            received: &received,
+                            published: &published,
+                            outcome,
+                        })
+                    },
+                )
+                .await;
+            assert_eq!(saved.is_ok(), outcome == Success, "{outcome:?}");
+            assert_eq!(published.get(), matches!(outcome, Success | HandleReused));
+            match outcome {
+                WrongSize => assert_eq!(received.get(), 0),
+                DiskFull => assert_eq!(received.get(), (1 << 20) - 12),
+                _ => assert_eq!(received.get(), size as usize),
+            }
+            assert_eq!(tether.release().await.is_err(), outcome == WrongSize);
+            let pipe = s.into_inner().into_inner();
+            assert!(pipe.steps.is_empty());
+            assert_eq!(pipe.reads.is_empty(), outcome != WrongSize);
+        }
+    });
+}

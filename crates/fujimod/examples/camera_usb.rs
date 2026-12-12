@@ -315,3 +315,34 @@ fn publication_refuses_overwrite() {
     assert!(publish(&path, b"second").is_err());
     assert_eq!(std::fs::read(path).unwrap(), b"first");
 }
+#[test]
+fn partial_captures_stay_private_and_publication_never_clobbers() {
+    let dir = tempfile::tempdir().unwrap();
+    let info = ptp::ObjectInfo {
+        filename: "IMG.RAF".into(),
+        ..Default::default()
+    };
+    let dest = dir.path().join("IMG.RAF");
+    {
+        let mut partial = open_capture(dir.path(), &info).unwrap();
+        partial.write(b"partial").unwrap();
+        assert!(!dest.exists());
+    }
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    let mut first = open_capture(dir.path(), &info).unwrap();
+    let mut rival = open_capture(dir.path(), &info).unwrap();
+    first.write(b"one").unwrap();
+    first.write(b"two").unwrap();
+    rival.write(b"other").unwrap();
+    first.finish().unwrap();
+    assert!(rival.finish().is_err());
+    assert_eq!(std::fs::read(&dest).unwrap(), b"onetwo");
+    assert!(open_capture(dir.path(), &info).is_err());
+    for name in ["..", "/.", "a/b", "a\\b", ""] {
+        let unsafe_info = ptp::ObjectInfo {
+            filename: name.into(),
+            ..Default::default()
+        };
+        assert!(open_capture(dir.path(), &unsafe_info).is_err());
+    }
+}
