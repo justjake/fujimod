@@ -165,3 +165,55 @@ fn unexpected_handle_sets_never_select_an_output() {
         }
     });
 }
+
+#[test]
+fn a_resolved_xt5_slot_develops_and_an_ambiguous_one_stops_before_upload() {
+    use fujimod_fuji_ptp::backup::{SettingsFile, xt5::Inspector};
+    let mut bytes = vec![0; 0x977c];
+    bytes[..24].copy_from_slice(b"FUJIFILMX-BACKUP0100X-T5");
+    bytes[0x98..0x9c].copy_from_slice(&0xa8u32.to_le_bytes());
+    bytes[0xa0..0xa4].copy_from_slice(&(0x977cu32 - 0xa8).to_le_bytes());
+    let c1 = &mut bytes[0x7c00..];
+    for (at, value) in [
+        (0x06, 9),
+        (0x08, 9),
+        (0x22, 4),
+        (0x25, 6),
+        (0x28, 1),
+        (0x4c, 15),
+        (0x5c, 1),
+        (0x5e, 4),
+        (0x5f, 7),
+        (0x61, 4),
+        (0x63, 7),
+        (0x65, 4),
+        (0x69, 2),
+    ] {
+        c1[at] = value;
+    }
+    let file = SettingsFile::parse(bytes).unwrap();
+    let inspector = Inspector::new(&file).unwrap();
+    let settings = crate::recipe::from_native_look(&inspector.inspect_look(1).unwrap()).unwrap();
+    assert_eq!(settings.film, Some(Film::ClassicChrome));
+    assert_eq!(settings.highlight, Some(1.5));
+    assert!(crate::recipe::from_native_look(&inspector.inspect_look(7).unwrap()).is_err());
+    block_on(async {
+        let mut s = Session::open(UsbTransport::new(FakeCamera::new(512)))
+            .await
+            .unwrap();
+        let mut dev = Development::upload(&mut s, &[5; 128]).await.unwrap();
+        let invalid = Settings {
+            exposure_bias_mev: Some(i32::MIN),
+            ..Default::default()
+        };
+        assert!(dev.start(&invalid).await.is_err());
+        dev.start(&settings).await.unwrap();
+        dev.wait(Duration::ZERO).await.unwrap();
+        let jpeg = dev.download().await.unwrap();
+        let summary = crate::jpeg::inspect(&jpeg).unwrap();
+        assert_eq!(summary.maker_note["0x1401"], 11);
+        let camera = s.close().await.unwrap().into_inner();
+        assert_eq!(camera.conversions, 1);
+        assert_eq!(camera.profile.get(Field::Highlight), Some(15));
+    });
+}
