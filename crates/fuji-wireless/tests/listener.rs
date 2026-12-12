@@ -1,0 +1,238 @@
+use fujimod_fuji_wireless::discovery::{Purpose, Request, listener::Listener};
+use std::{
+    io::{self, Read, Write},
+    net::{Ipv4Addr, SocketAddrV4, TcpListener, TcpStream, UdpSocket},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant},
+};
+const LIMIT: Duration = Duration::from_secs(3);
+fn bind(purpose: Purpose, port: u16) -> Listener {
+    Listener::bind_at(
+        purpose,
+        "FUJIMOD",
+        SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0),
+        port,
+    )
+    .unwrap()
+}
+fn offer(name: &str, addr: &str) -> String {
+    format!("DISCOVER {name} HTTP/1.1\r\nDSCADDR:{addr}\r\nSERVICE:PCAUTOSAVE/1.0\r\n")
+}
+fn request(p: Purpose) -> &'static str {
+    match p {
+        Purpose::Register => "REGISTER * HTTP/1.1\r\nDSCNAME:FUJIFILM-X100T\r\nDSCMODEL:X100T\r\n",
+        Purpose::Import => "IMPORT /guest HTTP/1.1\r\nDSCNAME:FUJIFILM-X70\r\nDSCPORT:12345\r\n",
+    }
+}
+fn accept(listener: &TcpListener) -> TcpStream {
+    listener.set_nonblocking(true).unwrap();
+    let start = Instant::now();
+    loop {
+        match listener.accept() {
+            Ok((stream, _)) => {
+                stream.set_nonblocking(false).unwrap();
+                return stream;
+            }
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock && start.elapsed() < LIMIT => {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(e) => panic!("notify did not connect: {e}"),
+        }
+    }
+}
+fn notify(responder: TcpListener) {
+    let mut s = accept(&responder);
+    s.set_read_timeout(Some(LIMIT)).unwrap();
+    let expected = b"NOTIFY * HTTP/1.1\r\nHOST: 127.0.0.1:51540\r\nIMPORTER: FUJIMOD\r\n";
+    let mut bytes = vec![0; expected.len()];
+    s.read_exact(&mut bytes).unwrap();
+    assert_eq!(bytes, expected);
+    s.write_all(b"HTTP/1.1 200 OK\r\n").unwrap();
+}
+#[test]
+fn registration_import_fragmentation_and_wrong_peers() {
+    for purpose in [Purpose::Register, Purpose::Import] {
+        let responder = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let mut listener = bind(purpose, responder.local_addr().unwrap().port());
+        let dest = listener.local_addr().unwrap();
+        let peer = std::thread::spawn(move || {
+            let sender = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            for text in [
+                offer("FUJIMOD", "192.0.2.1"),
+                offer("OTHER", "127.0.0.1"),
+                offer(
+                    if purpose == Purpose::Register {
+                        "*"
+                    } else {
+                        "FUJIMOD"
+                    },
+                    "127.0.0.1",
+                ),
+            ] {
+                sender.send_to(text.as_bytes(), dest).unwrap();
+            }
+            notify(responder);
+            // Wrong-purpose callback must not answer or finish the wait.
+            let mut wrong = TcpStream::connect(dest).unwrap();
+            wrong.set_read_timeout(Some(LIMIT)).unwrap();
+            wrong
+                .write_all(
+                    request(if purpose == Purpose::Import {
+                        Purpose::Register
+                    } else {
+                        Purpose::Import
+                    })
+                    .as_bytes(),
+                )
+                .unwrap();
+            let mut rejected = vec![];
+            wrong.read_to_end(&mut rejected).unwrap();
+            assert!(rejected.is_empty());
+            // Incomplete earlier-header boundary and oversize data cannot
+            // complete a callback. A later valid connection must still work.
+            for bad in [
+                b"IMPORT /guest HTTP/1.1\r\nDSCNAME:X70\r\n".to_vec(),
+                vec![b'a'; 4097],
+            ] {
+                let mut malformed = TcpStream::connect(dest).unwrap();
+                malformed.set_read_timeout(Some(LIMIT)).unwrap();
+                malformed.write_all(&bad).unwrap();
+                malformed.shutdown(std::net::Shutdown::Write).unwrap();
+                let mut answer = Vec::new();
+                let result = malformed.read_to_end(&mut answer);
+                assert!(
+                    result.is_ok() || result.unwrap_err().kind() == io::ErrorKind::ConnectionReset
+                );
+                assert!(answer.is_empty());
+            }
+            let mut s = TcpStream::connect(dest).unwrap();
+            s.set_read_timeout(Some(LIMIT)).unwrap();
+            let text = request(purpose);
+            let split = text.rfind('\n').unwrap();
+            s.write_all(&text.as_bytes()[..split]).unwrap();
+            std::thread::sleep(Duration::from_millis(20));
+            s.write_all(&text.as_bytes()[split..]).unwrap();
+            let mut response = vec![];
+            s.read_to_end(&mut response).unwrap();
+            assert_eq!(response, Request::parse(text.as_bytes()).unwrap().answer());
+        });
+        let camera = listener.wait(LIMIT, || false).unwrap();
+        assert_eq!(camera.offer.camera, Ipv4Addr::LOCALHOST);
+        assert_eq!(camera.request.purpose, purpose);
+        assert!(camera.request.camera_name.unwrap().starts_with("FUJIFILM-"));
+        assert_eq!(camera.callback_peer.ip(), Ipv4Addr::LOCALHOST);
+        assert_eq!(camera.discovery_peer.ip(), Ipv4Addr::LOCALHOST);
+        peer.join().unwrap();
+    }
+}
+#[test]
+fn idle_cancellation_and_timeout() {
+    let mut listener = bind(Purpose::Import, 51540);
+    assert_eq!(
+        listener.wait(LIMIT, || true).unwrap_err().kind(),
+        io::ErrorKind::Interrupted
+    );
+    let canceled = Arc::new(AtomicBool::new(false));
+    let flag = canceled.clone();
+    let worker = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(30));
+        flag.store(true, Ordering::Relaxed);
+    });
+    let started = Instant::now();
+    assert_eq!(
+        listener
+            .wait(LIMIT, || canceled.load(Ordering::Relaxed))
+            .unwrap_err()
+            .kind(),
+        io::ErrorKind::Interrupted
+    );
+    assert!(started.elapsed() < Duration::from_secs(1));
+    worker.join().unwrap();
+    assert_eq!(
+        listener.wait(Duration::ZERO, || false).unwrap_err().kind(),
+        io::ErrorKind::TimedOut
+    );
+}
+#[test]
+fn slow_notify_obeys_overall_and_handshake_deadlines() {
+    for (overall, handshake) in [
+        (Duration::from_millis(80), LIMIT),
+        (LIMIT, Duration::from_millis(80)),
+    ] {
+        let responder = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let mut listener = bind(Purpose::Import, responder.local_addr().unwrap().port());
+        let dest = listener.local_addr().unwrap();
+        let sender = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        sender
+            .send_to(offer("FUJIMOD", "127.0.0.1").as_bytes(), dest)
+            .unwrap();
+        let peer = std::thread::spawn(move || {
+            let mut s = accept(&responder);
+            for _ in 0..30 {
+                if s.write_all(b"H").is_err() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        });
+        let started = Instant::now();
+        assert_eq!(
+            listener
+                .wait_with_handshake_timeout(overall, handshake, || false)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::TimedOut
+        );
+        assert!(started.elapsed() < Duration::from_secs(1));
+        peer.join().unwrap();
+    }
+}
+#[test]
+fn invalid_names_are_rejected_before_binding() {
+    for name in [
+        "",
+        "*",
+        "has space",
+        "x\r\nINJECT:y",
+        "a\0b",
+        "é",
+        "012345678901234567890123456",
+    ] {
+        assert!(
+            Listener::bind_at(
+                Purpose::Import,
+                name,
+                SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0),
+                51540
+            )
+            .is_err()
+        );
+    }
+}
+
+#[test]
+fn notify_refusal_is_not_a_callback_success() {
+    let responder = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let mut listener = bind(Purpose::Import, responder.local_addr().unwrap().port());
+    let dest = listener.local_addr().unwrap();
+    let peer = std::thread::spawn(move || {
+        let sender = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        sender
+            .send_to(offer("FUJIMOD", "127.0.0.1").as_bytes(), dest)
+            .unwrap();
+        let mut s = accept(&responder);
+        s.set_read_timeout(Some(LIMIT)).unwrap();
+        let mut request =
+            vec![0; b"NOTIFY * HTTP/1.1\r\nHOST: 127.0.0.1:51540\r\nIMPORTER: FUJIMOD\r\n".len()];
+        s.read_exact(&mut request).unwrap();
+        s.write_all(b"HTTP/1.1 403 Forbidden\r\n").unwrap();
+    });
+    assert_eq!(
+        listener.wait(LIMIT, || false).unwrap_err().kind(),
+        io::ErrorKind::InvalidData
+    );
+    peer.join().unwrap();
+}

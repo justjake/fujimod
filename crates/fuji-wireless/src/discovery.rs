@@ -12,6 +12,8 @@
 //!    line ([`complete`]). The PC writes [`Request::answer`] and closes.
 //! 4. After an import request, the PC opens the PTP connection to the
 //!    camera's [`crate::PTP_PORT`].
+pub mod listener;
+
 use crate::{Error, Result};
 use std::net::Ipv4Addr;
 

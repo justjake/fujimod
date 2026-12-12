@@ -1,0 +1,285 @@
+//! Synchronous PC AUTO SAVE listener. No sockets are opened until `bind`.
+use super::{Discover, Purpose, Request, accepted, complete};
+use std::{
+    io::{self, Read, Write},
+    net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener, TcpStream, UdpSocket},
+    time::{Duration, Instant},
+};
+
+const POLL: Duration = Duration::from_millis(10);
+const MAX_MESSAGE: usize = 4096;
+
+/// Validated discovery and callback identities. DSCPORT is not interpreted
+/// as a PTP connection address.
+#[derive(Debug)]
+pub struct Camera {
+    pub offer: Discover,
+    pub request: Request,
+    pub discovery_peer: SocketAddr,
+    pub callback_peer: SocketAddr,
+}
+
+/// TCP callback and UDP discovery sockets bound to the same local IPv4 port.
+pub struct Listener {
+    purpose: Purpose,
+    name: String,
+    listener: TcpListener,
+    udp: UdpSocket,
+    notify_port: u16,
+}
+impl Listener {
+    /// Bind both sockets on all IPv4 interfaces using the standard purpose port.
+    pub fn bind(purpose: Purpose, name: &str) -> io::Result<Self> {
+        Self::bind_at(
+            purpose,
+            name,
+            SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, purpose.port()),
+            super::NOTIFY_PORT,
+        )
+    }
+
+    /// Use `purpose.port()` and `super::NOTIFY_PORT` for camera operation.
+    /// Port zero selects one local port for both sockets, useful for tests.
+    /// `notify_port` changes the connection destination only: the codec's
+    /// observed NOTIFY HOST header remains unchanged.
+    pub fn bind_at(
+        purpose: Purpose,
+        name: &str,
+        bind: SocketAddrV4,
+        notify_port: u16,
+    ) -> io::Result<Self> {
+        if name.is_empty()
+            || name.len() > crate::connection::NAME_UNITS
+            || name == "*"
+            || !name.bytes().all(|b| b.is_ascii_graphic())
+            || notify_port == 0
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid importer name or notify port",
+            ));
+        }
+        let listener = TcpListener::bind(bind)?;
+        let udp = UdpSocket::bind(listener.local_addr()?)?;
+        listener.set_nonblocking(true)?;
+        Ok(Self {
+            purpose,
+            name: name.into(),
+            listener,
+            udp,
+            notify_port,
+        })
+    }
+    pub fn local_addr(&self) -> io::Result<SocketAddr> {
+        self.listener.local_addr()
+    }
+
+    /// Wait with one overall deadline, including fragmented/slow messages.
+    /// Cancellation returns `Interrupted`; deadline expiry returns `TimedOut`.
+    /// Callbacks from other IPs, malformed callbacks and wrong purposes are
+    /// ignored. Notify refusal is `InvalidData`. No socket option changes Nagle.
+    /// The TCP connect uses the remaining deadline. Idle UDP waits check for
+    /// cancellation every 250 ms, and stream I/O checks every 10 ms.
+    pub fn wait(
+        &mut self,
+        timeout: Duration,
+        canceled: impl FnMut() -> bool,
+    ) -> io::Result<Camera> {
+        self.wait_with_handshake_timeout(timeout, Duration::from_secs(30), canceled)
+    }
+    /// Like `wait`, with an explicit bound on the combined notification and
+    /// callback handshake after accepting an offer. The overall bound still applies.
+    pub fn wait_with_handshake_timeout(
+        &mut self,
+        timeout: Duration,
+        handshake_timeout: Duration,
+        mut canceled: impl FnMut() -> bool,
+    ) -> io::Result<Camera> {
+        let deadline = Instant::now()
+            .checked_add(timeout)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "timeout overflow"))?;
+        let mut bytes = [0; MAX_MESSAGE + 1];
+        let (offer, discovery_peer) = loop {
+            let remaining = check(deadline, &mut canceled)?;
+            self.udp
+                .set_read_timeout(Some(remaining.min(Duration::from_millis(250))))?;
+            match self.udp.recv_from(&mut bytes) {
+                Ok((length, peer)) => {
+                    if length <= MAX_MESSAGE
+                        && let Ok(offer) = Discover::parse(self.purpose.port(), &bytes[..length])
+                        && offer.is_for(&self.name)
+                        && peer.ip() == offer.camera
+                    {
+                        break (offer, peer);
+                    }
+                }
+                Err(e) if transient(&e) || e.kind() == io::ErrorKind::TimedOut => continue,
+                Err(e) => return Err(e),
+            }
+        };
+        let deadline = deadline.min(Instant::now().checked_add(handshake_timeout).ok_or_else(
+            || io::Error::new(io::ErrorKind::InvalidInput, "handshake timeout overflow"),
+        )?);
+        let remaining = check(deadline, &mut canceled)?;
+        let mut notify = TcpStream::connect_timeout(
+            &SocketAddr::from((offer.camera, self.notify_port)),
+            remaining,
+        )?;
+        notify.set_nonblocking(true)?;
+        send(
+            &mut notify,
+            &offer.notify(&self.name),
+            deadline,
+            &mut canceled,
+        )?;
+        if !accepted(&message(&mut notify, None, deadline, &mut canceled)?) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "camera refused destination",
+            ));
+        }
+        drop(notify);
+        loop {
+            check(deadline, &mut canceled)?;
+            match self.listener.accept() {
+                Ok((mut stream, peer)) if peer.ip() == offer.camera => {
+                    stream.set_nonblocking(true)?;
+                    let request_bytes =
+                        match message(&mut stream, Some(self.purpose), deadline, &mut canceled) {
+                            Ok(bytes) => bytes,
+                            Err(e)
+                                if matches!(
+                                    e.kind(),
+                                    io::ErrorKind::InvalidData
+                                        | io::ErrorKind::UnexpectedEof
+                                        | io::ErrorKind::ConnectionReset
+                                ) =>
+                            {
+                                continue;
+                            }
+                            Err(e) => return Err(e),
+                        };
+                    let Ok(request) = Request::parse(&request_bytes) else {
+                        continue;
+                    };
+                    if request.purpose != self.purpose {
+                        continue;
+                    }
+                    send(&mut stream, request.answer(), deadline, &mut canceled)?;
+                    return Ok(Camera {
+                        offer,
+                        request,
+                        discovery_peer,
+                        callback_peer: peer,
+                    });
+                }
+                Ok(_) => (),
+                Err(e) if transient(&e) => pause(deadline, &mut canceled)?,
+                Err(e) => return Err(e),
+            }
+        }
+    }
+}
+fn transient(e: &io::Error) -> bool {
+    matches!(
+        e.kind(),
+        io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+    )
+}
+fn check(deadline: Instant, canceled: &mut impl FnMut() -> bool) -> io::Result<Duration> {
+    if canceled() {
+        return Err(io::Error::new(
+            io::ErrorKind::Interrupted,
+            "discovery canceled",
+        ));
+    }
+    let left = deadline.saturating_duration_since(Instant::now());
+    if left.is_zero() {
+        return Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "discovery timed out",
+        ));
+    }
+    Ok(left)
+}
+fn pause(deadline: Instant, canceled: &mut impl FnMut() -> bool) -> io::Result<()> {
+    std::thread::sleep(check(deadline, canceled)?.min(POLL));
+    Ok(())
+}
+fn send(
+    stream: &mut TcpStream,
+    mut bytes: &[u8],
+    deadline: Instant,
+    canceled: &mut impl FnMut() -> bool,
+) -> io::Result<()> {
+    while !bytes.is_empty() {
+        check(deadline, canceled)?;
+        match stream.write(bytes) {
+            Ok(0) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::WriteZero,
+                    "closed discovery stream",
+                ));
+            }
+            Ok(n) => bytes = &bytes[n..],
+            Err(e) if transient(&e) => pause(deadline, canceled)?,
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
+}
+/// Camera requests end at their last field, not a blank line. Once a request
+/// line is available, use its purpose so wrong-purpose peers can be discarded
+/// promptly rather than waiting for a header they will never send.
+fn message(
+    stream: &mut TcpStream,
+    purpose: Option<Purpose>,
+    deadline: Instant,
+    canceled: &mut impl FnMut() -> bool,
+) -> io::Result<Vec<u8>> {
+    let mut result = Vec::new();
+    let mut part = [0; 512];
+    loop {
+        check(deadline, canceled)?;
+        match stream.read(&mut part) {
+            Ok(0) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "incomplete discovery message",
+                ));
+            }
+            Ok(n) => result.extend_from_slice(&part[..n]),
+            Err(e) if transient(&e) => {
+                pause(deadline, canceled)?;
+                continue;
+            }
+            Err(e) => return Err(e),
+        }
+        if result.len() > MAX_MESSAGE {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "discovery message too large",
+            ));
+        }
+        let purpose = if purpose.is_some() {
+            Request::parse(&result)
+                .map(|r| Some(r.purpose))
+                .unwrap_or(purpose)
+        } else {
+            None
+        };
+        let last: &[u8] = match purpose {
+            None => b"",
+            Some(Purpose::Register) => b"DSCMODEL:",
+            Some(Purpose::Import) => b"DSCPORT:",
+        };
+        if complete(&result)
+            && result.split(|b| *b == b'\n').any(|line| {
+                line.get(..last.len())
+                    .is_some_and(|key| key.eq_ignore_ascii_case(last))
+            })
+        {
+            return Ok(result);
+        }
+    }
+}

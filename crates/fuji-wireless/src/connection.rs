@@ -13,7 +13,7 @@ const REFUSE: u32 = 5;
 const PROTOCOL: u32 = 0x8f53_e4f2;
 const NAME_OFFSET: usize = 28;
 /// UTF-16 units of the name, leaving room for its terminator.
-const NAME_UNITS: usize = (REQUEST_LENGTH - NAME_OFFSET - 1) / 2;
+pub(crate) const NAME_UNITS: usize = (REQUEST_LENGTH - NAME_OFFSET - 1) / 2;
 /// The longest acknowledgement accepted.
 const ACKNOWLEDGE_LIMIT: usize = 1024;
 
