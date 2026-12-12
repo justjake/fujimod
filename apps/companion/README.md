@@ -5,6 +5,9 @@ the camera. The initial targets are X70 1.10 and X100T 1.11. Stock cameras
 start each import from playback. Sending new shots while staying in REC
 requires camera support that is still under development.
 
+See the [product specification and implementation checklist](SPEC.md) for
+the native apps and shared Crux core.
+
 ## Build
 
 Use an Apple silicon Mac, Xcode with the iOS 18 or newer SDK, XcodeGen,
