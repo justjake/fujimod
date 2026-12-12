@@ -3,6 +3,9 @@ use fujimod_ptp::{DataType, Error, ObjectInfo, Result, Session, Transport, Value
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+mod whole;
+pub use whole::{WholeDownload, WholeDownloadOptions, WholeDownloadOutcome, download_whole};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Kind {
     Jpeg,
@@ -247,6 +250,9 @@ pub async fn download<T: Transport, S: DownloadSink>(
     mut canceled: impl FnMut() -> bool,
 ) -> Result<DownloadOutcome> {
     single(checkpoint.identity.handle)?;
+    if checkpoint.identity.size == u32::MAX {
+        return Err(protocol("unresolved ObjectInfo size; use whole-object transfer with independent size metadata"));
+    }
     if checkpoint.identity.camera.is_empty()
         || options.alignment == 0
         || options.chunk_size == 0
