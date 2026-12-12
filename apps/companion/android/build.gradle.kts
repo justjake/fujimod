@@ -12,7 +12,6 @@ plugins {
 val ndkRelease = "29.0.14206865"
 val rustTarget = "aarch64-linux-android"
 val output = layout.buildDirectory.dir("rust")
-val jniLibs = layout.buildDirectory.dir("generated/jniLibs")
 val nativeArgs = listOf(
     "mise", "exec", "--", "cargo", "rustc", "--locked", "--lib",
     "--features", "jvm", "--crate-type", "cdylib", "--target-dir", output.get().asFile.path
@@ -35,10 +34,22 @@ val deviceCore = tasks.register<Exec>("deviceCore") {
     }
 }
 
-val packageCore = tasks.register<Sync>("packageCore") {
-    dependsOn(deviceCore)
-    from(output.map { it.file("$rustTarget/release/libfujimod_companion.so") })
-    into(jniLibs.map { it.dir("arm64-v8a") })
+abstract class PackageCore : DefaultTask() {
+    @get:InputFile abstract val library: RegularFileProperty
+    @get:OutputDirectory abstract val directory: DirectoryProperty
+
+    @TaskAction fun copyLibrary() {
+        val source = library.get().asFile
+        source.copyTo(directory.file("arm64-v8a/" + source.name).get().asFile, overwrite = true)
+    }
+}
+
+androidComponents.onVariants { variant ->
+    val native = tasks.register<PackageCore>("packageCore_" + variant.name) {
+        dependsOn(deviceCore)
+        library.set(output.map { it.file("$rustTarget/release/libfujimod_companion.so") })
+    }
+    variant.sources.jniLibs?.addGeneratedSourceDirectory(native, PackageCore::directory)
 }
 
 extensions.configure<com.android.build.api.dsl.LibraryExtension> {
@@ -49,11 +60,9 @@ extensions.configure<com.android.build.api.dsl.LibraryExtension> {
         minSdk = 26
         consumerProguardFiles("consumer-rules.pro")
     }
-    sourceSets["main"].jniLibs.srcDir(jniLibs)
-    sourceSets["test"].resources.srcDir("../contracts")
+    sourceSets["test"].resources.directories.add(file("../contracts").path)
 }
 
-tasks.named("preBuild") { dependsOn(packageCore) }
 tasks.withType<Test>().configureEach {
     dependsOn(hostCore)
     systemProperty("java.library.path", output.get().dir("debug").asFile.path)
