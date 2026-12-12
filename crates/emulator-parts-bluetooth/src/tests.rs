@@ -240,3 +240,36 @@ fn checkpoint_validation_rejects_impossible_states() {
     bad.outgoing = (0..=QUEUE).map(|_| Frame(frame(1))).collect();
     assert!(!bad.valid());
 }
+
+#[test]
+fn informational_commands_report_only_the_virtual_le_peripheral() {
+    let mut c = controller();
+    let before = c.clone();
+    let complete = command(&mut c, 0x1002, &[]);
+    assert_eq!(complete.len(), Controller::MAX_RESPONSE_BYTES);
+    assert_eq!(&complete[..7], &[4, 14, 68, 1, 2, 16, 0]);
+    let bits: Vec<_> = (0..512)
+        .filter(|bit| complete[7 + bit / 8] & (1 << (bit % 8)) != 0)
+        .collect();
+    assert_eq!(
+        bits,
+        [
+            5, 46, 47, 115, 117, 119, 121, 200, 201, 202, 205, 207, 208, 209, 227
+        ]
+    );
+    for (opcode, data) in [
+        (0x1001, &[6, 0, 0, 6, 255, 255, 0, 0][..]),
+        (0x1003, &[0, 0, 0, 0, 0x60, 0, 0, 0]),
+        (0x1005, &[0; 7]),
+        (0x2003, &[0; 8]),
+        (0x201c, &[0x84, 0, 0, 0, 0, 0, 0, 0]),
+    ] {
+        let reply = command(&mut c, opcode, &[]);
+        assert_eq!(&reply[7..], data);
+        assert_eq!(usize::from(reply[2]), data.len() + 4);
+        assert_eq!(reply[6], 0);
+        assert_eq!(command(&mut c, opcode, &[0])[6], 0x12);
+    }
+    assert_eq!(command(&mut c, 0x1002, &[0])[6], 0x12);
+    assert_eq!(c, before);
+}
