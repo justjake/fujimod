@@ -104,8 +104,8 @@ fn valid_parameters([low, high]: [u16; 2], channels: u8) -> bool {
 }
 
 impl Controller {
-    /// Disconnect returns both Command Status and Disconnection Complete.
-    pub const MAX_RESPONSE_BYTES: usize = 7 + 7;
+    /// H4 Command Complete with status and the supported command mask.
+    pub const MAX_RESPONSE_BYTES: usize = 7 + 64;
 
     pub fn new(config: Config) -> Result<Self, String> {
         if !address_valid(config.address) {
@@ -231,6 +231,27 @@ impl Controller {
                     self.le_mask = mask;
                 }
             }
+            // Virtual LE-only controller, HCI and LL version 4.0. No physical
+            // manufacturer or firmware revision is inferred from the UART.
+            0x1001 if args.is_empty() => response.extend([6, 0, 0, 6, 0xff, 0xff, 0, 0]),
+            0x1002 if args.is_empty() => {
+                // Core Vol 4 Part E §6.27. Octet 14 bit 4 is reserved.
+                let mut mask = [0u8; 64];
+                mask[0] = 1 << 5; // Disconnect
+                mask[5] = 0xc0; // Set Event Mask, Reset
+                mask[14] = 0xa8; // Version, features, buffer size
+                mask[15] = 1 << 1; // BD_ADDR
+                mask[25] = 0xa7; // LE mask, buffers, features, advertising parameters and data
+                mask[26] = 3; // Scan response and advertising enable
+                mask[28] = 1 << 3; // LE Read Supported States
+                response.extend(mask);
+            }
+            // BR/EDR Not Supported and LE Supported (Controller).
+            0x1003 if args.is_empty() => response.extend([0, 0, 0, 0, 0x60, 0, 0, 0]),
+            0x1005 if args.is_empty() => response.extend([0; 7]), // Only dedicated LE buffers.
+            0x2003 if args.is_empty() => response.extend([0; 8]), // No optional LE features.
+            // Connectable undirected advertising and peripheral role, separately.
+            0x201c if args.is_empty() => response.extend(0x84u64.to_le_bytes()),
             0x1009 if args.is_empty() => response.extend(self.config.address),
             0x2002 if args.is_empty() => {
                 response.extend((ACL_BYTES as u16).to_le_bytes());
@@ -283,7 +304,7 @@ impl Controller {
                 return Ok(result);
             }
             0x0c03 | 0x0c01 | 0x2001 | 0x1009 | 0x2002 | 0x2006 | 0x2008 | 0x2009 | 0x200a
-            | 0x0406 => response[6] = 0x12,
+            | 0x0406 | 0x1001 | 0x1002 | 0x1003 | 0x1005 | 0x2003 | 0x201c => response[6] = 0x12,
             _ => return Err(format!("unsupported Bluetooth HCI command {opcode:#06x}")),
         }
         response[2] = (response.len() - 3) as u8;
