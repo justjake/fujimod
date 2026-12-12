@@ -1192,6 +1192,23 @@ pub struct BackingObserver {
     pub summary: Option<NonNull<AtomicU64>>,
 }
 
+/// One contiguous guest view of board-owned RAM. Aliases must return the
+/// same canonical physical address and pointer for each underlying byte.
+#[derive(Clone, Copy, Debug)]
+pub struct RamMapping {
+    pub address: u64,
+    pub physical: u64,
+    pub bytes: usize,
+    pub permissions: u32,
+    pub backing: NonNull<u8>,
+}
+
+/// Resolve only declared physical RAM. A missing view leaves an unmapped
+/// access to the normal fault path. Implementations run on the CPU owner.
+pub trait RamPager {
+    fn resolve(&self, address: u64) -> Result<Option<RamMapping>, String>;
+}
+
 pub trait Cpu {
     fn identity(&self) -> Identity;
     /// Start optional per-block guest instruction profiling. Backends without
@@ -1519,6 +1536,16 @@ pub trait Cpu {
         _backing: NonNull<u8>,
     ) -> Result<(), String> {
         Err("backend does not support frozen backing mappings".into())
+    }
+    /// Resolve missing physical RAM on first use, before retrying the access.
+    /// A pager may be installed once, before execution.
+    ///
+    /// # Safety
+    /// Every mapping returned by the pager must satisfy the lifetime, alias
+    /// identity, and serialization requirements of map_physical. Resolution
+    /// must not reenter CPU execution or alter existing mappings.
+    unsafe fn install_ram_pager(&self, _pager: std::rc::Rc<dyn RamPager>) -> Result<(), String> {
+        Err("backend does not support on-demand physical RAM".into())
     }
     /// Map backing with its canonical physical RAM identity. Address aliases
     /// must preserve that identity for code writes and exclusive reservations.
