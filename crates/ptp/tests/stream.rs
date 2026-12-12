@@ -122,3 +122,35 @@ fn either_side_ends_the_session_with_the_end_marker() {
         assert_eq!(stream.sent.into_inner(), END);
     });
 }
+
+#[test]
+fn buffered_limit_rejects_before_reading_payload_and_leaves_streaming_independent() {
+    block_on(async {
+        let data = [15, 0, 0, 0, 2, 0, 9, 0x10, 1, 0, 0, 0, 6, 7, 8];
+        let reply = [12, 0, 0, 0, 3, 0, 1, 0x20, 1, 0, 0, 0];
+        let memory = || MemoryStream {
+            replies: Cursor::new([&data[..], &reply[..]].concat()),
+            ..Default::default()
+        };
+        let transport = || StreamTransport::new(memory()).with_max_buffered_payload(2);
+        let mut session = Session::attached(transport(), 1);
+        assert!(matches!(session.object(1).await, Err(Error::Protocol(_))));
+        assert!(session.object(1).await.is_err());
+        assert_eq!(session.into_inner().into_inner().replies.position(), 12);
+
+        let mut session = Session::attached(transport(), 1);
+        assert_eq!(
+            session
+                .download_bounded(fujimod_ptp::GET_OBJECT, &[1], 3)
+                .await
+                .unwrap()
+                .data,
+            [6, 7, 8]
+        );
+        let mut session = Session::attached(
+            StreamTransport::new(memory()).with_max_buffered_payload(3),
+            1,
+        );
+        assert_eq!(session.object(1).await.unwrap(), [6, 7, 8]);
+    })
+}

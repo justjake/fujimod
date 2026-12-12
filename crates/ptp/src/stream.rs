@@ -15,11 +15,22 @@ use futures_lite::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 /// leaves only after the camera acknowledges the command.
 pub struct StreamTransport<S> {
     stream: S,
+    max_buffered_payload: usize,
 }
 
 impl<S> StreamTransport<S> {
     pub fn new(stream: S) -> Self {
-        Self { stream }
+        Self {
+            stream,
+            max_buffered_payload: 64 * 1024 * 1024,
+        }
+    }
+
+    /// Limit the payload of each collected container before reading its body.
+    /// Streaming reads use the destination's separate limit.
+    pub fn with_max_buffered_payload(mut self, bytes: usize) -> Self {
+        self.max_buffered_payload = bytes;
+        self
     }
 
     pub fn into_inner(self) -> S {
@@ -65,6 +76,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Transport for StreamTransport<S> {
             .map_err(io_error)?;
         let header = Header::decode(&bytes)?;
         let length = header.length - HEADER_LEN;
+        if length > self.max_buffered_payload {
+            return Err(Error::Protocol(
+                "stream container exceeds buffered payload limit".into(),
+            ));
+        }
         // Grow with the bytes received, so a length field alone cannot force
         // a large allocation.
         let mut payload = Vec::new();
