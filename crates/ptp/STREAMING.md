@@ -51,3 +51,23 @@ events remain queued on the session. Missing data, malformed transactions,
 non-OK responses and cancellation follow the same rules as `download_to`.
 An oversize rejection abandons the unread payload and requires reconnecting.
 GetObjectPropList uses this helper before its typed dataset decoding.
+
+## USB transfer boundaries and large objects
+
+A completed bulk read shorter than the request ends that transfer, even if its
+byte count is packet aligned. A camera can send a zero-length packet (ZLP) at
+that point. Both collected and streamed reads fail on early termination so the
+next response cannot be mistaken for image bytes. `UsbPipe::input_packet_size`
+can differ from the OUT size. Collected USB replies default to a 64 MiB payload
+cap. The native adapter uses the connection's `TransferOptions.max_reply_bytes`.
+A streaming sink chooses its own bound.
+
+Some devices use `0xffffffff` as the USB GetObject container length for a
+[large object](https://github.com/gphoto/libgphoto2/blob/29e59e2d03620cb65da0ebde4ea4113a697757ca/camlibs/ptp2/usb.c#L409-L442).
+`ChunkSink::begin_unknown` rejects this by default. A sink can opt in by
+returning an exact, independently established u64 size. The session checks
+the operation and actual byte count, and the transport checks the terminator.
+A maximum alone cannot establish the expected length. No additional partial
+read opcode is assumed. See [media downloads](../fuji-ptp/MEDIA.md#whole-object-streaming-and-large-movies)
+for ObjectSize lookup and post-transfer validation. Tests simulate more than
+4 GiB with short-packet and ZLP endings without storing a movie.

@@ -251,7 +251,9 @@ pub async fn download<T: Transport, S: DownloadSink>(
 ) -> Result<DownloadOutcome> {
     single(checkpoint.identity.handle)?;
     if checkpoint.identity.size == u32::MAX {
-        return Err(protocol("unresolved ObjectInfo size; use whole-object transfer with independent size metadata"));
+        return Err(protocol(
+            "unresolved ObjectInfo size; use whole-object transfer with independent size metadata",
+        ));
     }
     if checkpoint.identity.camera.is_empty()
         || options.alignment == 0

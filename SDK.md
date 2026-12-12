@@ -162,6 +162,8 @@ handle partially completed joins. See the [scripted adapter tests](crates/fujimo
   a single fix. PC AUTO SAVE geotags files locally.
 - **USB SD card reader.** Use storage IDs and `fuji::media` for browsing,
   pairing RAW and JPEG files, previews, checked ranges and resumable downloads.
+  Use [`download_whole`](crates/fuji-ptp/MEDIA.md#whole-object-streaming-and-large-movies)
+  for GetObject transfers, including movies with an independently resolved size.
   Confirm protection, rating and deletion support on the active connection.
 - **Camera-initiated wireless capture.** For [advertised-port PCSS](crates/fuji-wireless/GALLERY.md#advertised-port-wireless-tethering),
   use `wireless::tether::connect_advertised`, then `refresh` and `poll` for
@@ -211,6 +213,14 @@ Use one owner for each command channel. If an in-flight transaction is
 interrupted, reconnect. An OS camera framework that owns the PTP session can
 use `Session::attached` with `ManagedTransport` and a `TransactionHandler`.
 
+## USB access
+
+For an OS-owned session, implement [`ptp::PacketHandler`](crates/ptp/MANAGED.md)
+and attach to the existing session. The app supplies the platform binding,
+such as ImageCaptureCore on Apple platforms. For native bulk USB access,
+[`Connection::into_ptp`](crates/usb/README.md#native-stock-camera-ptp-endpoints)
+returns a bulk pipe and an optional interrupt reader sharing one interface.
+
 ## Native USB example
 
 Run the [USB adapter](crates/fujimod/examples/camera_usb.rs) with one connected
@@ -229,7 +239,16 @@ Choose the count for the current camera configuration. `drain DIRECTORY`
 saves pending tether captures. Both capture commands release volatile
 camera objects only after saving them. Outputs are created without overwriting.
 
-In USB tether mode, `focus-area` lists the current AF position, size and
+Use `list` to find a handle, then `download 0x1a photo.raf 100000000` to
+stream one file with a 100,000,000-byte limit. Handles accept decimal or
+hexadecimal. The example publishes a new file only after the transfer,
+size and identity checks succeed. It leaves the original on the camera.
+`event` waits up to 30 seconds for one interrupt event on native USB.
+
+In USB tether mode, `histogram` reports channel diagnostics from live view.
+`focus-position` reads the current lens position. `focus-position -20` requests
+a move in signed lens units and checks the reported position.
+`focus-area` lists the current AF position, size and
 allowed range. `focus-area -2 1 3` moves the area if all three values are
 supported. `autofocus` runs one focus cycle and releases the lock without
 taking a photo.
@@ -260,8 +279,8 @@ The X70 1.10 emulator tests exercise registration, one new photo and an
 already-saved photo. The X100T 1.11 is also a PC AUTO SAVE target. Scripted
 peers test wire behavior without establishing physical-camera compatibility.
 
-Settings maps include X100VI 1.31/1.32, X-T5 4.00/4.20, X-H2 5.20 and a
-narrower X-T30 II 2.04 profile. GFX100RF measurements are read-only.
+Settings maps include X100VI 1.31/1.32, X-T5 4.00/4.20, X-H2 5.20 and
+narrower profiles for X-T30 II 2.04 and [X-E5 1.12](crates/fuji-ptp/SETTINGS.md#x-e5-112-custom-slots). GFX100RF measurements are read-only.
 Native backup editing and USB restore are restricted to the documented
 X100VI 1.31 layout. Other bodies can use generic operations and advertised
 controls without inheriting these write maps. In the BLE client role, movie,

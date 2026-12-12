@@ -8,7 +8,9 @@ has no USB or network dependency; a transport is a trait.
 - **Containers:** the little-endian container of length, type (command, data,
   response, event), code and transaction id.
 - **`Transport`:** sends one whole container and receives one whole
-  container. Two implementations live here:
+  container. Choose a transport for the connection.
+  - [Managed callbacks](MANAGED.md) carry commands through an OS camera session.
+  - [Standard PTP/IP](IP.md) uses separate command and event sockets.
   - `UsbTransport<P: UsbPipe>` splits containers into bulk transfers, ends a
     transfer that fills its last packet with a zero-length packet and reads
     containers back by their length. `UsbPipe` is one bulk endpoint pair
@@ -28,7 +30,7 @@ has no USB or network dependency; a transport is a trait.
 ## Camera protocols
 
 Use `Session::attached` for a session opened by an OS camera framework and
-`ManagedTransport` to implement its whole-command callback. Use `Event::parse`
+[`ManagedTransport`](MANAGED.md) to implement its whole-command callback. Use `Event::parse`
 for USB interrupt packets, `EventSource` for a separate stream and
 `Session::take_event` for events interleaved on the command channel.
 For [standard events](EVENTS.md), use `Event::kind` and a separate
