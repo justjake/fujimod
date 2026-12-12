@@ -102,10 +102,20 @@ export interface PreparedInputs {
   camera?: Record<string, Uint8Array>;
 }
 
-function applicationSession(value: unknown): value is { configurationId: string; overlays?: string[] } {
+interface ApplicationSession {
+  configurationId: string;
+  overlays?: string[];
+  settings?: Record<string, string>;
+}
+
+function applicationSession(value: unknown): value is ApplicationSession {
   return (
     record(value) &&
-    Object.keys(value).every((key) => key === 'configurationId' || key === 'overlays') &&
+    Object.keys(value).every((key) => ['configurationId', 'overlays', 'settings'].includes(key)) &&
+    (value.settings === undefined ||
+      (record(value.settings) &&
+        !Array.isArray(value.settings) &&
+        Object.values(value.settings).every((setting) => typeof setting === 'string'))) &&
     typeof value.configurationId === 'string' &&
     value.configurationId.trim().length > 0 &&
     (value.overlays === undefined ||
@@ -118,16 +128,19 @@ function applicationSession(value: unknown): value is { configurationId: string;
  * Open an X-Processor Pro or X-Processor 4 application from a stock update.
  * The runtime resolves the named run and its application startup from its
  * bundled catalog, including the firmware identity and loader handoff.
+ * After running the guest through startup, call camera.releaseBootInputs([])
+ * to connect controls using the loaded calibration, even with no boot holds.
  */
 export function createApplicationCamera(
   module: EmulatorModule,
   configurationId: string,
   update: Uint8Array,
   overlays: readonly string[] = [],
+  settings?: Readonly<Record<string, string>>,
 ): Camera {
   const document = JSON.stringify({
     schema: 1,
-    prepared: { application: { configurationId, overlays } },
+    prepared: { application: { configurationId, overlays, settings } },
     browser: {},
   });
   return module.Camera.fromPrepared(JSON.stringify({ document }), update, new Uint8Array());
@@ -145,7 +158,13 @@ export function createCamera(
     case 'application':
       if (!applicationSession(config)) throw new Error('Invalid application session.');
       if (inputs) throw new Error('Application startup accepts only the firmware update.');
-      return createApplicationCamera(module, config.configurationId, dat, config.overlays);
+      return createApplicationCamera(
+        module,
+        config.configurationId,
+        dat,
+        config.overlays,
+        config.settings,
+      );
     case 'resolved':
       return module.Camera.fromResolved(JSON.stringify(config), dat);
     case 'session':
@@ -280,7 +299,7 @@ export interface EmulatorManifest {
   executionPolicy?: ExecutionPolicyName;
   /** Select the CPU rasterizer for DMP command lists. */
   dmpCpuRenderer?: boolean;
-  /** Application sessions name a bundled configurationId and optional catalog overlays. */
+  /** Application sessions name a bundled configurationId, optional overlays and initial settings. */
   session: Record<string, unknown>;
   ticksPerSecond: number;
   /** Guest ticks run before any REC check; prepared boots stop at REC and run none. */
