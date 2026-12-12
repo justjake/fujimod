@@ -13,7 +13,7 @@ pub struct Destination {
     icon: &'static str,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub struct Control {
     action: Action,
     title: String,
@@ -196,6 +196,7 @@ impl Model {
                 Phase::Registering => "Waiting for camera".into(),
                 Phase::Connecting => "Connecting".into(),
                 Phase::Browsing => "Choosing photos".into(),
+                Phase::Importing if self.live => "Saving photo".into(),
                 Phase::Importing if self.status.total == 0 => "Checking photos".into(),
                 Phase::Importing => {
                     format!("Saving {} of {}", self.status.saved, self.status.total)
@@ -222,7 +223,7 @@ impl Model {
             button(Stop, "Stop", "stop", self.run != Run::Stopping)
         };
         let issue = self.issue.clone().or_else(|| self.location_issue.clone());
-        let hint = if issue.is_some() {
+        let hint = if issue.is_some() || self.live {
             None
         } else if !registered || self.status.phase == Phase::Registering {
             Some(if self.hotspot {
@@ -238,7 +239,9 @@ impl Model {
         } else {
             None
         };
-        let offer = if ready {
+        let offer = if self.live {
+            None
+        } else if ready {
             Some(button(
                 Choose,
                 if self.status.choose {
@@ -396,27 +399,38 @@ impl Model {
                     icon: "recipes",
                 },
             ],
-            settings: vec![
-                Section {
-                    title: "PC AUTO SAVE",
-                    value: Some(("Destination", self.name.clone())),
-                    controls: vec![button(Register, "Register camera", "camera", idle)],
-                },
-                Section {
-                    title: "Requires FujiMod",
-                    value: None,
-                    controls: vec![
-                        button(
-                            TransferWhileShooting,
-                            "Transfer while shooting",
-                            "transfer",
-                            false,
-                        ),
-                        button(ShootingSettings, "Shooting settings", "adjust", false),
-                        button(Install, "FujiMod", "external", true),
-                    ],
-                },
-            ],
+            settings: if self.live {
+                vec![Section {
+                    title: "FujiMod",
+                    value: Some((
+                        "Transfer while shooting",
+                        self.camera.clone().unwrap_or_default(),
+                    )),
+                    controls: vec![primary.clone()],
+                }]
+            } else {
+                vec![
+                    Section {
+                        title: "PC AUTO SAVE",
+                        value: Some(("Destination", self.name.clone())),
+                        controls: vec![button(Register, "Register camera", "camera", idle)],
+                    },
+                    Section {
+                        title: "Requires FujiMod",
+                        value: None,
+                        controls: vec![
+                            button(
+                                TransferWhileShooting,
+                                "Transfer while shooting",
+                                "transfer",
+                                false,
+                            ),
+                            button(ShootingSettings, "Shooting settings", "adjust", false),
+                            button(Install, "FujiMod", "external", true),
+                        ],
+                    },
+                ]
+            },
             camera: self.camera.clone(),
             illustration: if self
                 .camera
@@ -455,7 +469,11 @@ impl Model {
             open: Open,
             source_label: "Source",
             no_imports: "No imports",
-            connection: format!("PC AUTO SAVE · {}", self.name),
+            connection: if self.live {
+                "Transfer while shooting".into()
+            } else {
+                format!("PC AUTO SAVE · {}", self.name)
+            },
             favorites: "Favorites",
             unavailable: "Unavailable",
             no_recipes: "No recipes",
@@ -464,10 +482,14 @@ impl Model {
             } else {
                 Vec::new()
             },
-            sources: vec![
-                button(OnCamera, "On Camera", "camera", true),
-                button(Imported, "Imported", "photos", true),
-            ],
+            sources: if self.live {
+                vec![button(Imported, "Imported", "photos", true)]
+            } else {
+                vec![
+                    button(OnCamera, "On Camera", "camera", true),
+                    button(Imported, "Imported", "photos", true),
+                ]
+            },
             source: if self.imported { Imported } else { OnCamera },
             waiting,
             offer,

@@ -109,6 +109,8 @@ pub enum Input {
         name: String,
         #[serde(default)]
         hotspot: bool,
+        #[serde(default)]
+        live: bool,
         camera: Option<String>,
         resume: bool,
     },
@@ -184,6 +186,7 @@ pub enum Operation {
     },
     Receive {
         run: u64,
+        live: bool,
         camera: Option<String>,
     },
     Stop {},
@@ -262,6 +265,7 @@ pub struct Model {
     pub camera: Option<String>,
     pub name: String,
     pub hotspot: bool,
+    pub live: bool,
     pub run: Run,
     generation: u64,
     pub issue: Option<String>,
@@ -311,7 +315,8 @@ impl Model {
         }
     }
     fn begin(&mut self, register: bool, ops: &mut Vec<Operation>) {
-        if self.run != Run::Idle || (!register && self.camera.is_none()) {
+        if self.run != Run::Idle || (register && self.live) || (!register && self.camera.is_none())
+        {
             return;
         }
         self.generation += 1;
@@ -321,7 +326,11 @@ impl Model {
             self.tab = Tab::Camera;
             self.run = Run::Running;
             self.status.receive(Event::Listen(true));
-            ops.push(Operation::Receive { run, camera: None });
+            ops.push(Operation::Receive {
+                run,
+                camera: None,
+                live: false,
+            });
         } else {
             self.run = Run::Permission;
             ops.push(Operation::AuthorizePhotos { run });
@@ -363,13 +372,20 @@ impl Model {
             Launch {
                 name,
                 hotspot,
+                live,
                 camera,
                 resume,
             } if !self.launched => {
                 self.launched = true;
                 self.name = name;
                 self.hotspot = hotspot;
-                self.camera = camera;
+                self.live = live;
+                self.imported = live;
+                self.camera = if live {
+                    Some("FUJIFILM-X70".into())
+                } else {
+                    camera
+                };
                 ops.push(Operation::LoadHistory {});
                 if resume {
                     self.begin(false, ops);
@@ -390,6 +406,7 @@ impl Model {
                     self.status.receive(Event::Listen(false));
                     ops.push(Operation::Receive {
                         run,
+                        live: self.live,
                         camera: self.camera.clone(),
                     });
                 } else {
@@ -589,7 +606,7 @@ impl Model {
             }
             Activity => self.activity = true,
             Dismiss => self.activity = false,
-            Imported | OnCamera => self.imported = action == Imported,
+            Imported | OnCamera if !self.live => self.imported = action == Imported,
             ShowImports if self.tab == Tab::Camera && self.detail.is_none() && !self.activity => {
                 self.tab = Tab::Photos;
                 self.imported = true;
@@ -696,7 +713,9 @@ impl Model {
                     _ => {}
                 }
             }
-            Choose | Done | Next | Previous | Toggle | Download if self.run == Run::Running => {
+            Choose | Done | Next | Previous | Toggle | Download
+                if !self.live && self.run == Run::Running =>
+            {
                 if let Some(input) = self.status.action(action, handle) {
                     ops.push(Operation::Gallery { input });
                 }
@@ -890,6 +909,7 @@ mod tests {
             frame.effects[..],
             [Operation::Receive {
                 run: 1,
+                live: false,
                 camera: None
             }]
         ));
@@ -913,6 +933,34 @@ mod tests {
         assert_eq!(v["slots"][6], "C7");
         assert_eq!(v["illustration"], "X100T");
         assert_eq!(v["destinations"].as_array().unwrap().len(), 4);
+    }
+
+    #[test]
+    fn live_pairing_never_falls_back_to_name_based_registration_or_gallery() {
+        let app = Application::default();
+        let launch = send(
+            &app,
+            json!({"launch":{"name":"FUJI-TEST","camera":"OLD","live":true,"resume":true}}),
+        );
+        assert_eq!(view(launch)["camera"], "FUJIFILM-X70");
+        let frame = send(&app, json!({"permission":{"run":1,"granted":true}}));
+        assert!(
+            matches!(frame.effects.last(), Some(Operation::Receive{live:true, camera:Some(c),..}) if c=="FUJIFILM-X70")
+        );
+        let v = view(frame);
+        assert_eq!(v["source"], "imported");
+        assert!(v["hint"].is_null());
+        assert!(v["offer"].is_null());
+        assert_eq!(v["sources"].as_array().unwrap().len(), 1);
+        assert!(invoke(&app, "choose").effects.is_empty());
+        assert_eq!(view(invoke(&app, "onCamera"))["source"], "imported");
+        invoke(&app, "stop");
+        send(&app, json!({"ended":{"run":1}}));
+        assert!(invoke(&app, "register").effects.is_empty());
+        assert!(matches!(
+            invoke(&app, "start").effects[..],
+            [Operation::AuthorizePhotos { .. }]
+        ));
     }
 
     #[test]

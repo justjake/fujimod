@@ -58,6 +58,28 @@ final class AppCoreTests: XCTestCase {
     XCTAssertNil(runtime.request)
   }
 
+  #if targetEnvironment(simulator)
+    func testPairingIsIndependentOfDiscoveryAndRevocable() throws {
+      let pairing = TransferPairing(account: UUID().uuidString)
+      let other = TransferPairing(account: UUID().uuidString)
+      let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
+      defer {
+        try? pairing.forget()
+        try? FileManager.default.removeItem(at: folder)
+      }
+      try pairing.prepareTestPeer(in: folder)
+      let key = try pairing.key()
+      XCTAssertEqual(key.count, 32)
+      XCTAssertThrowsError(try other.key())
+      XCTAssertThrowsError(try pairing.create())
+      try pairing.prepareTestPeer(in: folder)
+      let handoff = try Data(contentsOf: folder.appending(path: "RECEIVE.BIN"))
+      XCTAssertTrue(handoff == Data(key + [0, 0, 0, 0]))
+      try pairing.forget()
+      XCTAssertThrowsError(try pairing.key())
+    }
+  #endif
+
   func testMenusAndAuthorizationAcrossBridge() {
     let app = AppCore()
     let first = app.dispatch(
@@ -67,7 +89,7 @@ final class AppCoreTests: XCTestCase {
     let register = first.settings[0].controls[0]
     XCTAssertTrue(register.enabled)
     let started = app.dispatch(.invoke(action: register.action))
-    guard case .receive(let run, nil) = started.effects.first else {
+    guard case .receive(let run, false, nil) = started.effects.first else {
       return XCTFail("Expect registration")
     }
     XCTAssertFalse(started.view.settings[0].controls[0].enabled)
