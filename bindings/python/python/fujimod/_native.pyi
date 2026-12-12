@@ -331,7 +331,8 @@ class emulator:
             /,
             ranges: SupportsGetItem[int, tuple[SupportsIndex, SupportsIndex]],
             limit: SupportsIndex = 1000000,
-            exclude_pcs: SupportsGetItem[int, tuple[SupportsIndex, SupportsIndex]] | None = None,
+            exclude_pcs: SupportsGetItem[int, tuple[SupportsIndex, SupportsIndex]]
+            | None = None,
         ) -> None: ...
         def memory_watch_enabled(self, /) -> bool: ...
         def memory_watch_end(self, /) -> None: ...
