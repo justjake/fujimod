@@ -1,4 +1,3 @@
-import { SegmentedControl } from '@fujimod/emulator-ui/ui/SegmentedControl';
 import { createSignal, For, onSettled, Show } from 'solid-js';
 import { requestedBodies, latestReleasePath, setReleaseBodies } from '../bodies/routes';
 import { ReleaseNotes } from '../cameras/ReleaseNotes';
@@ -6,7 +5,7 @@ import { validateCatalog, type Catalog } from '../catalog';
 import { conflicting, releaseCameras } from '../home/sd-boot-v2/plan';
 import { SdBootV2Download } from '../home/sd-boot-v2/SdBootV2Download';
 import { loadRelease, type LoadedRelease } from '../patch/release';
-import { releaseDate } from '../release-data';
+import { loadLiveReleases, releaseData, releaseDate } from '../release-data';
 import { Breadcrumb } from '../ui/Breadcrumb';
 import { SiteFrame } from '../ui/SiteFrame';
 import '../home/site.css';
@@ -24,31 +23,47 @@ function Release(props: { release: LoadedRelease }) {
   );
   const chosen = cameras.filter((c) => selected?.includes(c.model));
   const conflict = conflicting(chosen, chosen, release.sd_card_files ?? []).size > 0;
+  const [installHref, setInstallHref] = createSignal(
+    location.pathname + location.search + '#installation',
+  );
+  const notes = () => {
+    if (release.notesText?.trim()) return release.notesText;
+    const { current, past } = releaseData();
+    return [current, ...past].find((entry) => entry?.version === release.tag)?.notes;
+  };
+  onSettled(() => {
+    if (!release.notesText?.trim()) void loadLiveReleases();
+    if (location.hash === '#installation')
+      document.getElementById('installation')?.scrollIntoView();
+  });
   function updateSelection(models: readonly string[]) {
     const url = new URL(location.href);
     setReleaseBodies(url.searchParams, models);
+    setInstallHref(url.pathname + url.search + '#installation');
     if (url.href !== location.href) history.replaceState(history.state, '', url);
   }
-  const [notes, setNotes] = createSignal(false);
   return (
     <>
       <Breadcrumb parent={{ href: '/releases', label: 'Releases' }} current={release.release} />
-      <h1>Fujimod {release.release}</h1>
-      <time datetime={release.published_at}>
-        {releaseDate.format(new Date(release.published_at))}
-      </time>
-      <Show when={release.notesText}>
-        <SegmentedControl
-          label="Release"
-          options={[
-            { value: false, label: 'Installation' },
-            { value: true, label: 'Release notes' },
-          ]}
-          value={notes()}
-          onSelect={setNotes}
-        />
+      <div class="release-heading">
+        <div>
+          <h1>Fujimod {release.release}</h1>
+          <time datetime={release.published_at}>
+            {releaseDate.format(new Date(release.published_at))}
+          </time>
+        </div>
+        <a href={installHref()}>Download &amp; install ↓</a>
+      </div>
+      <Show when={notes()}>
+        {(text) => (
+          <article class="home-release-notes">
+            <h2>Release notes</h2>
+            <ReleaseNotes title={'Fujimod ' + release.release} text={text()} />
+          </article>
+        )}
       </Show>
-      <div hidden={notes()}>
+      <section id="installation" aria-labelledby="installation-title">
+        <h2 id="installation-title">Download &amp; install</h2>
         <Show
           keyed
           when={selected?.length && !conflict ? selected : undefined}
@@ -62,7 +77,7 @@ function Release(props: { release: LoadedRelease }) {
                     : 'Choose your camera'}
               </h2>
               <For each={cameras} fallback={<p>No SD card downloads available.</p>}>
-                {(c) => <a href={latestReleasePath(c.model)}>{c.model} ›</a>}
+                {(c) => <a href={latestReleasePath(c.model) + '#installation'}>{c.model} ›</a>}
               </For>
             </section>
           }
@@ -75,14 +90,7 @@ function Release(props: { release: LoadedRelease }) {
             />
           )}
         </Show>
-      </div>
-      <Show when={notes() && release.notesText}>
-        {(text) => (
-          <article class="home-release-notes">
-            <ReleaseNotes title={'Fujimod ' + release.release} text={text()} />
-          </article>
-        )}
-      </Show>
+      </section>
     </>
   );
 }

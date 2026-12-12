@@ -3,7 +3,7 @@
   margin: 16px auto 0;
 }
 .latest-release h1 {
-  margin: 14px 0 4px;
+  margin: 0 0 4px;
   font-size: clamp(28px, 6vw, 36px);
   letter-spacing: -0.02em;
 }
@@ -11,16 +11,45 @@
   display: block;
   font-size: 14px;
   color: var(--dim);
-  margin-bottom: 24px;
 }
-.latest-release .segmented {
+.release-heading {
   display: flex;
-  margin-bottom: 22px;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 12px;
+  margin: 14px 0 22px;
 }
-.latest-release .segmented-option {
-  flex: 1;
-  min-height: 32px;
+.release-heading a {
+  color: #64b4ff;
   font-size: 14px;
+  font-weight: 500;
+  text-decoration: none;
+  padding-block: 14px;
+}
+.release-heading a:hover {
+  text-decoration: underline;
+}
+.latest-release .home-release-notes,
+.latest-release #installation {
+  border-top: 1px solid var(--line);
+  padding-top: 20px;
+  scroll-margin-top: 12px;
+}
+.latest-release .home-release-notes {
+  font-size: 15px;
+  margin-bottom: 32px;
+}
+.latest-release .home-release-notes > h2,
+#installation-title {
+  font-size: 20px;
+  line-height: 1.25;
+  margin: 0 0 16px;
+  color: var(--text);
+}
+.latest-release .home-release-notes .release-notes h4 {
+  color: var(--text);
+  font-size: 16px;
 }
 .latest-release .home-download {
   position: static;
