@@ -237,7 +237,7 @@ jobs:
             expected=$(jq -er '.update.sha256' "catalog/firmware/$version/firmware.json")
             dir="target/ci-firmware/firmware/$version"
             test -s "$dir/firmware.json"
-            echo "$expected  $dir/original/$expected.DAT" | sha256sum --check
+            echo "$expected  $dir/original/$expected.DAT" | sha256sum -c -
           done
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
