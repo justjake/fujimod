@@ -66,6 +66,7 @@ pub enum Action {
     SaveLocation,
     RemoveLocation,
     FullSize,
+    CancelFetch,
     PreviousPhoto,
     NextPhoto,
 }
@@ -165,6 +166,7 @@ pub enum Operation {
     OpenUrl {
         url: String,
     },
+    CancelFetch,
     Fetch {
         id: String,
     },
@@ -402,6 +404,7 @@ impl Model {
             } => {
                 if let Some(d) = &mut self.detail
                     && d.id == id
+                    && d.loading
                 {
                     d.loading = false;
                     d.available = available;
@@ -497,6 +500,15 @@ impl Model {
                 self.detail = Some(detail);
             }
             Close => self.detail = None,
+            CancelFetch => {
+                if let Some(d) = &mut self.detail
+                    && d.loading
+                    && !d.available
+                {
+                    d.loading = false;
+                    ops.push(Operation::CancelFetch);
+                }
+            }
             Info | FullSize | EditLocation | CancelLocation | SaveLocation | RemoveLocation => {
                 let Some(d) = &mut self.detail else {
                     return;
@@ -513,7 +525,7 @@ impl Model {
                 };
                 match action {
                     FullSize => d.fetch(r, ops),
-                    EditLocation if d.editable => {
+                    EditLocation if d.editable && !d.loading => {
                         d.editing = true;
                         d.center = None;
                     }
@@ -722,6 +734,17 @@ mod tests {
         ));
         assert_eq!(current["detail"]["loading"], true);
         assert_eq!(current["detail"]["next"]["enabled"], false);
+        assert_eq!(current["detail"]["fullSize"]["action"], "cancelFetch");
+        assert!(matches!(
+            invoke(&app, "cancelFetch").effects[..],
+            [Operation::CancelFetch]
+        ));
+        let late = view(send(
+            &app,
+            json!({"event":"asset","id":"second","available":true,"editable":true,"located":false}),
+        ));
+        assert_eq!(late["detail"]["fullSize"]["action"], "fullSize");
+        assert!(late["detail"]["edit"].is_null());
         assert_eq!(view(invoke(&app, "nextPhoto"))["detail"]["id"], "second");
         assert_eq!(view(invoke(&app, "previousPhoto"))["detail"]["id"], "first");
     }

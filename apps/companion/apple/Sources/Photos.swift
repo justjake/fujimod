@@ -86,6 +86,7 @@ struct PhotosGrid: View {
                   }
                 }
             }.buttonStyle(.plain).accessibilityLabel(receipt.item.photo.filename)
+              .accessibilityIdentifier("importedPhoto")
           }
         }
       }
@@ -196,7 +197,9 @@ struct PhotoDetail: View {
         CommandButton(detail.previous).labelStyle(.iconOnly).frame(width: 44, height: 44)
           .keyboardShortcut(.leftArrow, modifiers: [])
         Spacer(minLength: 0)
-        Text(detail.position).monospacedDigit().font(.subheadline).foregroundStyle(.secondary)
+        Text(detail.position).accessibilityIdentifier("photoPosition").monospacedDigit().font(
+          .subheadline
+        ).foregroundStyle(.secondary)
         Spacer(minLength: 0)
         CommandButton(detail.next).labelStyle(.iconOnly).frame(width: 44, height: 44)
           .keyboardShortcut(.rightArrow, modifiers: [])
@@ -265,7 +268,9 @@ private struct Filmstrip: View {
                   }
                 }.opacity(selected ? 1 : 0.72)
             }.buttonStyle(.plain).id(item.id)
-              .accessibilityLabel(item.item.photo.filename)
+              .accessibilityLabel(item.item.photo.filename).accessibilityIdentifier(
+                "filmstripPhoto"
+              )
               .accessibilityAddTraits(selected ? .isSelected : [])
           }
         }.padding(.horizontal, 12)
