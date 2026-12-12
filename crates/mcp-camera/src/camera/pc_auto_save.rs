@@ -87,8 +87,6 @@ fn the_x70_sends_a_photo_to_the_registered_pc() {
         camera: serde_json::from_value(json!({
             "body": "x70",
             "firmware": "1.10",
-            // Presses confirm through completed-store hooks, which Dynarmic lacks.
-            "engine": "unicorn",
             "boot_cache": false,
             "sd_card": {"directory": directory.display().to_string()},
             "access_point": {
