@@ -186,7 +186,7 @@ impl Destination for Inbox<'_> {
         let mut publication = Publication::new(self.folder, receipt).map_err(fail)?;
         if !self
             .shell
-            .emit(&publication.receipt.item.clone(), &mut publication)
+            .emit(publication.receipt.item.clone(), &mut publication)
             || !publication.prepared
         {
             // The platform explicitly reported a failed transaction. If the
