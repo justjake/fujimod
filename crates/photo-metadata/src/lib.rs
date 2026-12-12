@@ -83,6 +83,30 @@ fn ascii(f: &Field) -> Result<&str> {
 pub fn read(bytes: &[u8]) -> Result<Metadata> {
     read_tiff(&containers::extract(bytes)?)
 }
+/// Read the first complete EXIF APP1 in a JPEG prefix. Bytes after that
+/// segment are not inspected: this does not validate the complete image or
+/// detect later duplicate EXIF segments. Truncation before its end is an error.
+pub fn read_jpeg_prefix(bytes: &[u8]) -> Result<Metadata> {
+    let (start, end) = containers::jpeg_prefix_exif(bytes)?.ok_or(Error::MissingExif)?;
+    read_tiff(&bytes[start + 10..end])
+}
+/// Locate RAF's embedded JPEG using at least the first 92 header bytes and
+/// the advertised complete file size. Validates the RAF signature and range;
+/// the caller must fetch and validate the JPEG itself separately.
+pub fn raf_preview_range(header: &[u8], file_size: u32) -> Result<std::ops::Range<u32>> {
+    if !header.starts_with(b"FUJIFILMCCD-RAW ") {
+        return Err(Error::Invalid("RAF header"));
+    }
+    let start = u32::from_be_bytes(slice(header, 84, 4)?.try_into().unwrap());
+    let len = u32::from_be_bytes(slice(header, 88, 4)?.try_into().unwrap());
+    let end = start
+        .checked_add(len)
+        .ok_or(Error::Invalid("RAF preview range"))?;
+    if start < 92 || len < 2 || end > file_size {
+        return Err(Error::Invalid("RAF preview range"));
+    }
+    Ok(start..end)
+}
 pub fn read_tiff(bytes: &[u8]) -> Result<Metadata> {
     let t = Tiff::new(bytes)?;
     let image = t.fields(t.u32(4)? as usize)?;
