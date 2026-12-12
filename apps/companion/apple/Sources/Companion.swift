@@ -140,22 +140,16 @@ private struct Camera: View {
       let wide = width >= 800 && !typeSize.isAccessibilitySize
       ScrollView {
         Group {
-          if let latest = view.recent.first,
-            let receipt = view.history.first(where: { $0.id == latest })
-          {
-            if wide {
-              HStack(alignment: .center, spacing: 42) {
-                controls(compact: false).frame(width: min(350, width * 0.36))
-                imports(receipt)
-              }.frame(maxWidth: 1320, minHeight: max(0, proxy.size.height - 52))
-            } else {
-              VStack(spacing: 24) {
-                controls(compact: true)
-                imports(receipt)
-              }.frame(maxWidth: 600)
-            }
+          if wide, view.camera != nil {
+            HStack(alignment: .top, spacing: 42) {
+              controls(compact: false).frame(width: min(350, width * 0.36))
+              latestImport.frame(maxWidth: .infinity)
+            }.frame(maxWidth: 1320)
           } else {
-            controls(compact: false).frame(maxWidth: 520)
+            VStack(spacing: 24) {
+              controls(compact: view.camera != nil)
+              latestImport
+            }.frame(maxWidth: 600)
           }
         }
         .padding(.horizontal, wide ? 32 : 20)
@@ -184,6 +178,31 @@ private struct Camera: View {
     }
   }
 
+  @ViewBuilder private var latestImport: some View {
+    if let latest = view.recent.first,
+      let receipt = view.history.first(where: { $0.id == latest })
+    {
+      imports(receipt)
+    } else if view.camera != nil {
+      ContentUnavailableView(view.noImports, systemImage: "photo.stack")
+        .frame(maxWidth: .infinity).aspectRatio(1.5, contentMode: .fit)
+    }
+  }
+
+  @ViewBuilder private var receiverButton: some View {
+    let action = CommandButton(view.primary).labelStyle(.iconOnly)
+      .accessibilityIdentifier("receiverAction")
+    #if compiler(>=6.2)
+      if #available(iOS 26, macOS 26, *) {
+        action.buttonStyle(.glass).buttonBorderShape(.circle).controlSize(.large)
+      } else {
+        action.buttonStyle(.bordered).buttonBorderShape(.circle).controlSize(.large)
+      }
+    #else
+      action.buttonStyle(.bordered).buttonBorderShape(.circle).controlSize(.large)
+    #endif
+  }
+
   private func controls(compact: Bool) -> some View {
     VStack(spacing: compact ? 18 : 24) {
       if compact, let name = view.camera, !typeSize.isAccessibilitySize {
@@ -202,26 +221,20 @@ private struct Camera: View {
       }
       VStack(alignment: .leading, spacing: 10) {
         VStack(alignment: .leading, spacing: 0) {
-          Button {
-            session.invoke(view.primary.action)
-          } label: {
-            HStack(spacing: 14) {
-              Image(systemName: "wifi").font(.title3).frame(width: 26)
-              VStack(alignment: .leading, spacing: 4) {
-                Text(view.status).font(.headline).monospacedDigit()
-                Text(view.connection).font(.caption).foregroundStyle(
-                  .secondary)
-              }
-              Spacer()
-              Image(systemName: symbol(view.primary.icon))
-                .font(.subheadline.bold()).frame(width: 36, height: 36)
-                .background(.white.opacity(0.1), in: Circle())
-            }.contentShape(Rectangle())
-          }.buttonStyle(.plain).disabled(!view.primary.enabled)
-            .accessibilityLabel(view.primary.title).accessibilityValue(view.status).padding(
-              .vertical, 11)
-          if let progress = view.progress { ProgressView(value: progress).padding(.bottom, 12) }
-          Divider().padding(.leading, 40)
+          HStack(spacing: 14) {
+            Image(systemName: "wifi").font(.title3).frame(width: 26).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+              Text(view.status).font(.headline).monospacedDigit()
+              Text(view.connection).font(.caption).foregroundStyle(.secondary)
+            }.accessibilityElement(children: .combine).accessibilityIdentifier("receiverStatus")
+            Spacer(minLength: 0)
+            receiverButton
+          }.padding(.vertical, 9).frame(minHeight: 64)
+          Divider().padding(.leading, 40).overlay(alignment: .leading) {
+            if let progress = view.progress {
+              ProgressView(value: progress).padding(.leading, 40)
+            }
+          }
           Toggle(
             isOn: Binding(
               get: { view.geotag.checked == true },

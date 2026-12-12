@@ -148,7 +148,9 @@ enum AssetFailure: String, Encodable { case missing, denied, unavailable }
 enum Input: Encodable {
   case refresh
   case transferExpired(request: UInt64)
-  case launch(name: String, hotspot: Bool, live: Bool = false, camera: String? = nil, resume: Bool)
+  case launch(
+    name: String, hotspot: Bool, suspends: Bool = false, live: Bool = false, camera: String? = nil,
+    resume: Bool)
   case navigate(tab: Screen)
   case invoke(action: String, id: String? = nil, handle: UInt32? = nil)
   case permission(run: UInt64, granted: Bool)

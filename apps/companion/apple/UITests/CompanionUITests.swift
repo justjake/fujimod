@@ -12,6 +12,28 @@ import XCTest
     return app
   }
 
+  func testPairedReceiverHasSeparateStatusAndStop() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = [
+      "-LiveTestPeer", "YES", "-receive", "YES", "-Geotag", "NO", "-ShowTab", "0",
+    ]
+    app.launch()
+    let action = app.buttons["receiverAction"]
+    let status = app.staticTexts["receiverStatus"]
+    XCTAssertTrue(status.waitForExistence(timeout: 7))
+    XCTAssertTrue(status.label.contains("Keep app open"))
+    status.tap()
+    XCTAssertEqual(action.label, "Stop")
+    action.tap()
+    XCTAssertTrue(
+      app.buttons.matching(NSPredicate(format: "label == 'Start receiving'"))
+        .firstMatch.waitForExistence(timeout: 5))
+    action.tap()
+    XCTAssertTrue(status.waitForExistence(timeout: 3))
+    XCTAssertEqual(action.label, "Stop")
+  }
+
   func testCameraOpensLatestPhotoAndAllImports() throws {
     let app = launch(tab: 0)
     let latest = app.buttons["latestImport"]

@@ -110,6 +110,8 @@ pub enum Input {
         #[serde(default)]
         hotspot: bool,
         #[serde(default)]
+        suspends: bool,
+        #[serde(default)]
         live: bool,
         camera: Option<String>,
         resume: bool,
@@ -265,6 +267,7 @@ pub struct Model {
     pub camera: Option<String>,
     pub name: String,
     pub hotspot: bool,
+    pub suspends: bool,
     pub live: bool,
     pub run: Run,
     generation: u64,
@@ -372,6 +375,7 @@ impl Model {
             Launch {
                 name,
                 hotspot,
+                suspends,
                 live,
                 camera,
                 resume,
@@ -379,6 +383,7 @@ impl Model {
                 self.launched = true;
                 self.name = name;
                 self.hotspot = hotspot;
+                self.suspends = suspends;
                 self.live = live;
                 self.imported = live;
                 self.camera = if live {
@@ -961,6 +966,24 @@ mod tests {
             invoke(&app, "start").effects[..],
             [Operation::AuthorizePhotos { .. }]
         ));
+    }
+
+    #[test]
+    fn paired_receiver_distinguishes_foreground_listening_from_active_geotagging() {
+        let app = Application::default();
+        send(
+            &app,
+            json!({"launch":{"name":"FUJI-TEST","suspends":true,"live":true,"resume":true}}),
+        );
+        let frame = send(&app, json!({"permission":{"run":1,"granted":true}}));
+        assert_eq!(view(frame)["status"], "Keep app open");
+        assert_eq!(view(invoke(&app, "geotag"))["status"], "Keep app open");
+        let frame = send(&app, json!({"locationPermission":{"granted":true}}));
+        assert_eq!(view(frame)["status"], "Ready to receive");
+        assert_eq!(view(invoke(&app, "geotag"))["status"], "Keep app open");
+        invoke(&app, "stop");
+        let frame = send(&app, json!({"ended":{"run":1}}));
+        assert_eq!(view(frame)["status"], "Start receiving");
     }
 
     #[test]
