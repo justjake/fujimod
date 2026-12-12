@@ -2,6 +2,8 @@
 mod batch;
 #[path = "gallery/inspect.rs"]
 mod inspect;
+#[path = "gallery/metadata.rs"]
+mod metadata;
 
 use fujimod_fuji_wireless::{CLIENT_STATE, EVENTS, OBJECT_COUNT, gallery::*};
 use fujimod_ptp::{

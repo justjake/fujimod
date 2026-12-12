@@ -256,3 +256,38 @@ handle enumeration, completion or acknowledgment for automatic transfer. The
 low-level request/status methods remain available, with no inferred automatic
 loop. Batch tests are synthetic and cover state/identity changes, receipts,
 partial resume, cancellation, aggregate bounds and timeout cleanup.
+
+## Fast browsing metadata
+
+`MetadataReader::new(&mut session, Profile::XApp)` binds a fast-path decision to
+that session. Keep the reader across the browsing loop and use `reader.session()`
+for other operations on the same connection. `read(handle)` first requests
+GetObjectPropValue (`9803`) for size (`DC04`), filename (`DC07`) and creation date
+(`DC08`). Sizes accept exact 32- or 64-bit little-endian values; strings require
+complete, valid PTP UTF-16 encoding. Names remain untrusted camera text, including
+any path separators. An unsupported or malformed required property switches that
+reader permanently to ObjectInfo. An unavailable date disables only date queries;
+missing dates remain absent. Access, invalid-handle, busy and transport errors
+propagate rather than silently changing strategy. Legacy profiles use ObjectInfo.
+Use the caller's transport deadlines or `remote_session::bounded` to bound reads.
+
+`BrowseMetadata` is only for browsing. It does not fabricate ObjectInfo fields or
+replace the fresh original identity used by inspection, batch download, resume
+and receipts. Its size reflects the current transfer representation; an
+ObjectInfo fallback can report the camera's placeholder size until D227 is set.
+Thumbnail and transfer APIs retain their existing ObjectInfo priming.
+
+After configuring a resized XApp transfer, `resized_size_hint` optionally reads
+`D802` through `9803`. It returns a hint only when positive and smaller than the
+reported original. Unsupported/malformed values return `None`; unrelated camera
+errors propagate. The caller can use this for display estimates. It neither
+changes transfer settings nor shortens reads: `download_resized` continues to
+require bounded reads and a parsed JPEG end marker.
+
+Independent implementation references:
+[fuji-bridge property reads and quick description](https://github.com/Th0rgal/fuji-bridge/blob/66721e82345b637f8c1e045cc381708189dcf859/crates/fuji-core/src/session.rs#L511-L580),
+[per-session fallback](https://github.com/Th0rgal/fuji-bridge/blob/66721e82345b637f8c1e045cc381708189dcf859/crates/fuji-core/src/session.rs#L1979-L2008),
+and [resized-size hint](https://github.com/Th0rgal/fuji-bridge/blob/66721e82345b637f8c1e045cc381708189dcf859/crates/fuji-core/src/session.rs#L2128-L2149).
+These are optional XApp behavior, not evidence for legacy camera resizing.
+Synthetic tests cover fast reads, 64-bit sizes, per-session and date-only fallback,
+strict text decoding, response classification, legacy behavior and hint bounds.
