@@ -236,3 +236,44 @@ fn notify_refusal_is_not_a_callback_success() {
     );
     peer.join().unwrap();
 }
+
+#[test]
+fn approval_denies_offer_before_notify_and_callback_before_answer() {
+    let responder = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    responder.set_nonblocking(true).unwrap();
+    let mut listener = bind(Purpose::Register, responder.local_addr().unwrap().port());
+    let udp = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    udp.send_to(
+        offer("*", "127.0.0.1").as_bytes(),
+        listener.local_addr().unwrap(),
+    )
+    .unwrap();
+    let error = listener
+        .wait_approved(Duration::from_millis(50), LIMIT, |_, _, _| false, || false)
+        .unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+    assert_eq!(
+        responder.accept().unwrap_err().kind(),
+        io::ErrorKind::WouldBlock
+    );
+
+    let dest = listener.local_addr().unwrap();
+    let peer = std::thread::spawn(move || {
+        udp.send_to(offer("*", "127.0.0.1").as_bytes(), dest)
+            .unwrap();
+        notify(responder);
+        let mut socket = TcpStream::connect(dest).unwrap();
+        socket.set_read_timeout(Some(LIMIT)).unwrap();
+        socket
+            .write_all(request(Purpose::Register).as_bytes())
+            .unwrap();
+        let mut answer = Vec::new();
+        socket.read_to_end(&mut answer).unwrap();
+        assert!(answer.is_empty());
+    });
+    let error = listener
+        .wait_approved(LIMIT, LIMIT, |_, _, request| request.is_none(), || false)
+        .unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+    peer.join().unwrap();
+}

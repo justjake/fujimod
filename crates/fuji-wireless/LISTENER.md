@@ -35,8 +35,9 @@ slow/fragmented reads and writes. After a matching offer, `wait` additionally
 limits the combined notification/callback handshake to 30 seconds.
 `wait_with_handshake_timeout` lets the caller choose that limit. Idle UDP waits check cancellation every 250 ms.
 Nonblocking stream reads and writes check every 10 ms. The
-blocking TCP connect is bounded by the remaining deadline; cancellation is
-checked again afterward. The cancellation callback itself must return promptly.
+native notification connection is async and checks cancellation every 10 ms;
+its single connection attempt shares the handshake deadline. On non-native
+platforms the blocking connect remains bounded by the remaining deadline. The cancellation callback itself must return promptly.
 
 Cancellation is `io::ErrorKind::Interrupted`, deadline expiration is `TimedOut`,
 and camera notification refusal is `InvalidData`. A call does not retry failed
@@ -48,3 +49,10 @@ Loopback tests cover registration/import, fragmented headers, mismatched offers,
 wrong-purpose callbacks, name rejection, idle cancellation, and overall versus
 handshake deadlines during a slow notification response. They exercise synthetic
 protocol peers, not hardware qualification.
+
+`wait_approved(timeout, handshake_timeout, approve, canceled)` adds caller
+approval. `approve(&Discover, peer, None)` runs before NOTIFY; returning false
+ignores that offer without contacting the peer. After parsing the callback,
+`approve(&Discover, peer, Some(&Request))` runs before its answer; denial returns
+PermissionDenied and closes without accepting registration/import. Both hooks
+must return promptly. Existing wait methods intentionally accept both stages.
