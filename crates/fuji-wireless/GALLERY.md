@@ -335,3 +335,57 @@ and [resized-size hint](https://github.com/Th0rgal/fuji-bridge/blob/66721e82345b
 These are optional XApp behavior, not evidence for legacy camera resizing.
 Synthetic tests cover fast reads, 64-bit sizes, per-session and date-only fallback,
 strict text decoding, response classification, legacy behavior and hint bounds.
+
+## Lazy app gallery catalog
+
+`Catalog::new(&mut session, &mut gallery, CatalogLimits { max_objects, max_page,
+max_thumbnail_bytes })` borrows an already-open gallery and its streaming-capable
+session. Construction validates the bounded handle snapshot and does no camera
+I/O. The caller retains the updated Gallery when the catalog is dropped.
+
+`load_page(offset, count, canceled)` loads only missing metadata at those indices
+in the camera's handle list. Repeating a loaded page does no I/O. The existing
+`MetadataReader` fast-path/fallback decision is retained for this session, even
+across refresh and SD card changes. `entry_at` and `entry_by_handle` retrieve
+loaded entries without I/O. No thumbnail is fetched implicitly.
+
+`cached_page(offset, count, CatalogOrder::Newest)` orders loaded entries by valid
+PTP basic capture wall clock (`YYYYMMDDThhmmss`), newest first; absent, malformed
+or unsupported date forms appear last. Ties retain list order. Camera handle
+ordering is never interpreted as time. Pages report `total`, `loaded`, and
+`complete`: until complete, newest means newest **among loaded metadata**, not
+newest across the whole camera. To obtain a global newest page, explicitly load
+the bounded metadata pages once; subsequent sorting and paging reuse the cache.
+`CatalogOrder::Camera` preserves the original list order among loaded entries.
+
+`thumbnail(&entry, canceled)` freshly primes the handle, compares its filename
+and available capture date, then performs the existing profile-specific thumbnail
+operation with a preallocation byte cap. Known finite ObjectInfo sizes are also
+compared while the catalog has not changed transfer representation; DC04 sizes
+and sizes after an original-mode inspection are not compared against default
+thumbnail-priming sizes. `select(&entry, canceled)` performs a
+fresh `inspect_original`, including its existing transfer-property cleanup, and
+returns a `BatchItem` carrying the original ObjectInfo identity. Browsing size is
+not used as original identity because transfer settings can change the reported
+representation size. Batch download rechecks this identity again. Metadata cannot
+detect replacement by an object with identical metadata.
+
+`refresh(canceled)` invalidates cached entries before relisting. SD card switching
+also invalidates before mutation; failed switches leave an unusable snapshot.
+Successful refresh/switch updates the borrowed Gallery. Entry tokens belong to
+one catalog revision and cannot be reused after refresh, across catalogs or after
+metadata errors. Legacy handles remain positional and session-local; XApp handles
+come from the camera's current list. Do not persist either as camera-global IDs.
+After any error that interrupts a PTP transaction, reconnect and reopen the gallery;
+refresh alone is for completed transactions whose snapshot became stale.
+
+Cancellation is checked between metadata reads and before explicit operations;
+completed metadata remains cached when paging is canceled. The caller supplies
+transport deadlines or cancels an in-flight future, which requires reconnection.
+For transfer, either drop the catalog or call `into_parts()` to obtain the borrowed
+session and Gallery, then pass the freshly selected BatchItems to `download_batch`.
+
+The catalog adds no wire constants or protocol assumptions: it composes the
+existing listing, metadata, thumbnail, inspection and SD card operations documented
+and sourced above. Synthetic tests cover caching, date ordering, explicit previews,
+selection, revision invalidation, fallback, cancellation and byte/page limits.

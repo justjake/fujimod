@@ -1,6 +1,8 @@
 //! Legacy Camera Remote and XApp gallery negotiation and transfer preparation.
 //! Wire references: libfuji `fuji.c` / `fujiptp.h`; see GALLERY.md.
 mod batch;
+mod catalog;
+pub use catalog::{Catalog, CatalogEntry, CatalogLimits, CatalogOrder, CatalogPage};
 mod inspect;
 mod metadata;
 pub use batch::{BatchItem, BatchLimits, BatchProgress, BatchSelection, download_batch};
