@@ -85,6 +85,12 @@ Check `reached()` before advancing a focus stack. A mismatch may indicate
 motion or lens clamping. The SDK leaves the focus mode unchanged and keeps
 the requested and observed values separate.
 
+For focus stacks, select manual focus first so half-press does not refocus.
+Use `(Control::FocusPosition, Value::I16(target))` in each frame's changes.
+Both sequence methods wait for that position and stop before the exposure
+if the camera fails to report it. A reported position alone cannot confirm
+optical sharpness.
+
 `Tether::histogram` reads a [four-channel live histogram](HISTOGRAM.md)
 without changing the current live view state. Use numbered channels until
 the color order is established.
