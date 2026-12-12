@@ -754,11 +754,17 @@ mod tests {
 
         let mut restored = x70("stock");
         restored.camera.snapshot = Some(file.display().to_string());
-        let (restored, (summary, _)) = Camera::open(restored).unwrap();
+        let (mut restored, (summary, _)) = Camera::open(restored).unwrap();
         assert_eq!(summary["opened"]["stage"], "REC");
         assert_eq!(summary["opened"]["snapshot"], file.display().to_string());
         assert_eq!(summary["opened"]["cpu_backend"], cpu_backend);
         assert_eq!(boot::status(&restored.session).unwrap().status, "rec");
+        // A restored camera must still accept both edges of successive buttons
+        // on its saved CPU backend. Check the firmware's own menu state.
+        restored.press("menu_ok_button", 100).unwrap();
+        assert_ne!(boot::status(&restored.session).unwrap().menu_active, 0);
+        restored.press("disp_back_button", 100).unwrap();
+        assert_eq!(boot::status(&restored.session).unwrap().menu_active, 0);
         drop(restored);
 
         if dynarmic {
