@@ -50,7 +50,7 @@ impl CameraHost {
         let mut peer = Self {
             uart: Pl011::with_bluetooth(
                 BASE,
-                Some(297),
+                Some(298),
                 BluetoothConfig {
                     model: BluetoothModel::Standard,
                     address: [1, 2, 3, 4, 5, 6],

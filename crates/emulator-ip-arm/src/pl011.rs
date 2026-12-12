@@ -754,7 +754,7 @@ mod bluetooth_tests {
     use super::*;
     use fujimod_emulator_devices::test_host::recording::RecordingHost;
     const BASE: u64 = 0xff921000;
-    const IRQ: u32 = 297;
+    const IRQ: u32 = 298;
     fn config() -> BluetoothConfig {
         BluetoothConfig {
             address: [1, 2, 3, 4, 5, 6],
