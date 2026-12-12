@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createMemo, createSignal } from 'solid-js';
+import { For, Show, createEffect, createMemo, createSignal, onSettled } from 'solid-js';
 import { Icon } from '@fujimod/emulator-ui/ui/icons';
 import { formatBytes } from '@fujimod/emulator-ui/ui/file-list';
 import { downloadBlob } from '@fujimod/emulator-ui/ui/download';
@@ -21,6 +21,29 @@ import { buildCard } from './build';
 import { InstallSteps } from '../../install/InstallSteps';
 import { InstallDialog } from '../../install/InstallDialog';
 import './sd-card.css';
+
+function Installation(props: Parameters<typeof InstallDialog>[0] & { inline: boolean }) {
+  if (!props.inline) return <InstallDialog {...props} />;
+  let heading!: HTMLHeadingElement;
+  onSettled(() => {
+    heading.focus({ preventScroll: true });
+    heading.scrollIntoView({ block: 'start' });
+  });
+  return (
+    <section id="installation" class="body-install" aria-busy={props.busy ? 'true' : 'false'}>
+      <h2
+        tabindex={-1}
+        ref={(el) => {
+          heading = el;
+        }}
+      >
+        {props.title}
+      </h2>
+      <p class="install-dialog-identity">{props.identity}</p>
+      {props.children}
+    </section>
+  );
+}
 
 export function SdBootV2Download(props: {
   initialModel?: string;
@@ -76,6 +99,7 @@ export function SdBootV2Download(props: {
   );
   const pending = () => chosen().some((camera) => !releases().has(camera.id));
   function choose(camera: CardCamera, checked: boolean) {
+    if (!checked && chosen().length === 1) setInstalling(false);
     setChosenIds((ids) => {
       const next = new Set(ids);
       if (checked) next.add(camera.id);
@@ -108,7 +132,7 @@ export function SdBootV2Download(props: {
   }
   async function download() {
     const release = props.release;
-    if (!release || plan().problems.length || busy()) return;
+    if (!release || !chosen().length || plan().problems.length || busy()) return;
     setBusy(true);
     setError('');
     try {
@@ -135,107 +159,116 @@ export function SdBootV2Download(props: {
   };
 
   return (
-    <section class="home-download" id="download" aria-label="SD card download">
-      <div class="home-sd-card">
-        <img src="/brand.png" alt="Fujimod" width="88" height="22" />
-        <p>
-          Fujimod lives on your SD card. Running Fujimod does not change the firmware on your
-          camera’s built-in storage.
-        </p>
-        <fieldset>
-          <legend>Cameras</legend>
-          <Show
-            when={cameras().length}
-            fallback={<p role="status">No SD card downloads available.</p>}
-          >
-            <For each={cameras()} keyed={(camera) => camera.id}>
-              {(camera) => (
-                <label class="sd-camera">
-                  <input
-                    type="checkbox"
-                    checked={chosenIds().has(camera().id)}
-                    disabled={blocked().has(camera().id)}
-                    onChange={(event) => choose(camera(), event.currentTarget.checked)}
-                  />
-                  <span>{camera().model}</span>
-                  <small>Requires firmware {camera().version}</small>
-                </label>
-              )}
-            </For>
-          </Show>
-        </fieldset>
-        <Show when={recipes().length}>
-          <fieldset aria-label="Recipes">
-            <label>
-              <input
-                type="checkbox"
-                checked={included() === recipes().length}
-                ref={setRecipeToggle}
-                onChange={(event) =>
-                  setExcluded(
-                    recipes().map((recipe) => recipe.path),
-                    !event.currentTarget.checked,
-                  )
-                }
-              />
-              <span>Recipes</span>
-              <small>{recipes().length}</small>
-            </label>
-            <div class="home-recipe-list">
-              <For each={recipes()}>
-                {(recipe) => (
-                  <label>
+    <>
+      <section class="home-download" id="download" aria-label="SD card download">
+        <Show when={props.initialModel}>
+          <h2 class="body-download-title">Fujimod {props.release?.release}</h2>
+        </Show>
+        <div class="home-sd-card">
+          <img src="/brand.png" alt="Fujimod" width="88" height="22" />
+          <p>
+            Fujimod lives on your SD card. Running Fujimod does not change the firmware on your
+            camera’s built-in storage.
+          </p>
+          <fieldset disabled={busy()}>
+            <legend>Cameras</legend>
+            <Show
+              when={cameras().length}
+              fallback={<p role="status">No SD card downloads available.</p>}
+            >
+              <For each={cameras()} keyed={(camera) => camera.id}>
+                {(camera) => (
+                  <label class="sd-camera">
                     <input
                       type="checkbox"
-                      checked={!excluded().has(recipe.path)}
-                      onChange={(event) => setExcluded([recipe.path], !event.currentTarget.checked)}
+                      checked={chosenIds().has(camera().id)}
+                      disabled={busy() || blocked().has(camera().id)}
+                      onChange={(event) => choose(camera(), event.currentTarget.checked)}
                     />
-                    <span class="home-recipe">
-                      <span>{recipe.title ?? recipe.path.split('/').at(-1)}</span>
-                      <Show when={recipe.author}>
-                        {(author) => (
-                          <Show when={recipe.source} fallback={<small>{author()}</small>}>
-                            {(source) => (
-                              <a
-                                class="sd-source"
-                                href={source()}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                              >
-                                {author()}
-                              </a>
-                            )}
-                          </Show>
-                        )}
-                      </Show>
-                    </span>
+                    <span>{camera().model}</span>
+                    <small>Requires firmware {camera().version}</small>
                   </label>
                 )}
               </For>
-            </div>
+            </Show>
           </fieldset>
-        </Show>
-      </div>
-      <button
-        type="button"
-        class="home-download-button"
-        disabled={!chosen().length}
-        onClick={() => setInstalling(true)}
-      >
-        Download
-      </button>
-      <div class="home-download-disclaimer">
-        <p>
-          Please read <a href="/safety">safety</a> so you can make an informed decision about using
-          Fujimod.
-        </p>
-        <p>
-          Fujimod is not approved or endorsed by Fujifilm in any way, and using it will probably
-          void your warranty. We are not responsible for any damages to your camera.
-        </p>
-      </div>
+          <Show when={recipes().length}>
+            <fieldset aria-label="Recipes" disabled={busy()}>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={included() === recipes().length}
+                  ref={setRecipeToggle}
+                  onChange={(event) =>
+                    setExcluded(
+                      recipes().map((recipe) => recipe.path),
+                      !event.currentTarget.checked,
+                    )
+                  }
+                />
+                <span>Recipes</span>
+                <small>{recipes().length}</small>
+              </label>
+              <div class="home-recipe-list">
+                <For each={recipes()}>
+                  {(recipe) => (
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={!excluded().has(recipe.path)}
+                        onChange={(event) =>
+                          setExcluded([recipe.path], !event.currentTarget.checked)
+                        }
+                      />
+                      <span class="home-recipe">
+                        <span>{recipe.title ?? recipe.path.split('/').at(-1)}</span>
+                        <Show when={recipe.author}>
+                          {(author) => (
+                            <Show when={recipe.source} fallback={<small>{author()}</small>}>
+                              {(source) => (
+                                <a
+                                  class="sd-source"
+                                  href={source()}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                >
+                                  {author()}
+                                </a>
+                              )}
+                            </Show>
+                          )}
+                        </Show>
+                      </span>
+                    </label>
+                  )}
+                </For>
+              </div>
+            </fieldset>
+          </Show>
+        </div>
+        <button
+          type="button"
+          class="home-download-button"
+          aria-expanded={props.initialModel ? (installing() ? 'true' : 'false') : undefined}
+          disabled={busy() || (!chosen().length && !installing())}
+          onClick={() => setInstalling(!installing())}
+        >
+          {props.initialModel && installing() ? 'Hide installation steps' : 'Download'}
+        </button>
+        <div class="home-download-disclaimer">
+          <p>
+            Please read <a href="/safety">safety</a> so you can make an informed decision about
+            using Fujimod.
+          </p>
+          <p>
+            Fujimod is not approved or endorsed by Fujifilm in any way, and using it will probably
+            void your warranty. We are not responsible for any damages to your camera.
+          </p>
+        </div>
+      </section>
       <Show when={installing()}>
-        <InstallDialog
+        <Installation
+          inline={!!props.initialModel}
           title="FujiMod SD boot v2"
           identity={`${chosen()
             .map((camera) => `${camera.model} ${camera.version}`)
@@ -258,7 +291,7 @@ export function SdBootV2Download(props: {
                 <button
                   type="button"
                   class="mod-download"
-                  disabled={pending() || !!problem() || busy()}
+                  disabled={!chosen().length || pending() || !!problem() || busy()}
                   onClick={() => void download()}
                 >
                   <Icon name="download" />
@@ -275,8 +308,8 @@ export function SdBootV2Download(props: {
               </>
             }
           />
-        </InstallDialog>
+        </Installation>
       </Show>
-    </section>
+    </>
   );
 }
