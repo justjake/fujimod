@@ -591,7 +591,9 @@ impl Board {
                     }
                 }
             }
-            if cpu.model() == Model::CortexA7 {
+            // A fetch is a read: a write-only watch records none, so code
+            // running from a watched range does not fill its record bound.
+            if cpu.model() == Model::CortexA7 && observe_reads {
                 let hook = Hook::Instruction {
                     callback: translated_fetch,
                     data,
