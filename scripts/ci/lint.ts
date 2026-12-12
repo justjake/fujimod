@@ -10,7 +10,8 @@ function run(command: string, args: string[], cwd = root): number {
   return result.status ?? 1;
 }
 const compiler = resolve(root, 'node_modules/typescript/bin/tsc');
-let status = run(process.execPath, ['scripts/build.ts', '--testing'], bindings);
+let status = run(process.execPath, ['packages/camera-icons/generate.ts', '--check']);
+if (status === 0) status = run(process.execPath, ['scripts/build.ts', '--testing'], bindings);
 try {
   if (status === 0) status = run(process.execPath, [compiler], bindings);
   if (status === 0)

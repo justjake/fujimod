@@ -5,7 +5,7 @@ import { bodyAt } from './bodies/routes';
 import { Errored, lazy, Loading } from 'solid-js';
 import { getRequestEvent, type JSX } from '@solidjs/web';
 import { isDevToolsPath } from './dev-tools/routes';
-import { fluidKitRoot } from './docs/sdk-routes';
+import { cameraIconsRoot, fluidKitRoot } from './docs/sdk-routes';
 import { isManualPath } from './docs/manual-routes';
 import { textPagePath } from './text/routes';
 import { CrashPage, ErrorPage } from './error-pages/ErrorPage';
@@ -20,6 +20,7 @@ const Device = lazy(() => import('./device/Page'));
 const ReleasePersonalNotePreview = import.meta.env.DEV
   ? lazy(() => import('./development/release-personal-note'))
   : undefined;
+const CameraIcons = lazy(() => import('./docs/CameraIcons'));
 const SdkDocs = lazy(() => import('./docs/Page'));
 const FluidKitCompare = lazy(() => import('./docs/FluidKitCompare'));
 const Manual = lazy(() => import('./docs/Manual'));
@@ -61,6 +62,9 @@ export default function App() {
   }
   if (ReleasePersonalNotePreview && path === '/__dev/release-personal-note') {
     return <Guarded page={() => <ReleasePersonalNotePreview />} />;
+  }
+  if (path === cameraIconsRoot || path + '/' === cameraIconsRoot) {
+    return <Guarded page={() => <CameraIcons />} />;
   }
   const Page = isDevToolsPath(path)
     ? DevTools

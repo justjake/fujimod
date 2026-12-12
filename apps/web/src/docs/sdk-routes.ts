@@ -1,5 +1,6 @@
 import type { FocalComponent } from './sdk-data';
 
+export const cameraIconsRoot = '/docs/sdk/icons/';
 export const focalRoot = '/docs/sdk/focal/';
 export const fluidKitRoot = '/docs/fluid-kit/';
 
