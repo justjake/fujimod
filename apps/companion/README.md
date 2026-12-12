@@ -7,17 +7,19 @@ requires camera support that is still under development.
 
 ## Build
 
-Use an Apple silicon Mac, Xcode with the iOS 18 or newer SDK, XcodeGen and
-Rust via rustup. From this directory run
+Use an Apple silicon Mac, Xcode with the iOS 18 or newer SDK, XcodeGen,
+mise and Rust via rustup. From this directory run
 
 ```sh
+mise install resvg@0.51.0
 rustup target add aarch64-apple-ios-sim aarch64-apple-ios
 cd apple
 xcodegen generate
 open Companion.xcodeproj
 ```
 
-The Companion scheme builds the Rust static library before linking Swift.
+The Companion scheme renders the website’s [camera SVGs](../web/src/ui/camera-illustrations)
+into the app bundle and builds the Rust static library before linking Swift.
 Use the same Rust toolchain in Xcode as the one with the targets installed.
 Run the scheme's tests for clock parsing and location matching. For a device,
 select a signing team and bundle identifier. Stock broadcast discovery also
