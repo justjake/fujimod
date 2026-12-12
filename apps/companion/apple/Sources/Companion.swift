@@ -58,7 +58,7 @@ struct CommandButton: View {
   init(_ control: Control) { self.control = control }
   var body: some View {
     Button(control.title, systemImage: symbol(control.icon)) { session.invoke(control.action) }
-      .disabled(!control.enabled)
+      .disabled(!control.enabled).opacity(control.enabled ? 1 : 0.42)
   }
 }
 

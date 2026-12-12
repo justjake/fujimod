@@ -209,6 +209,7 @@ private final class Worker: @unchecked Sendable {
     case .authorizeLocation: location.request()
     case .track: location.track(command.enabled == true)
     case .matched: break
+    case .cancelFetch: assets.reset()
     case .fetch, .setLocation:
       if let photo = view.detail { assets.execute(command, photo: photo.id) }
     case .openUrl:

@@ -55,6 +55,17 @@ targets:
     settings:
       base:
         COMBINE_HIDPI_IMAGES: YES
+  CompanionUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies:
+      - target: Companion
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.fujimod.companion.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: Companion
   CompanionTests:
     type: bundle.unit-test
     platform: iOS
@@ -73,7 +84,7 @@ schemes:
       targets:
         Companion: all
     test:
-      targets: [CompanionTests]
+      targets: [CompanionTests, CompanionUITests]
     run:
       config: Debug
   CompanionMac:
