@@ -5,6 +5,7 @@ use fujimod_fuji_ptp::{
     recipe::{Recipe, Setting, Value},
     settings::{Capabilities, Snapshot},
 };
+pub use makernotes::{ExtractionOptions, WbShiftScale, from_fujifilm_metadata_with_options};
 use std::collections::BTreeMap;
 
 /// Converts semantic values, never copying slot wire codes into D185 blindly.
@@ -371,6 +372,7 @@ mod documented_metadata_tests {
             count: 1,
             bytes: value.to_le_bytes().to_vec(),
         };
+        m.recipe.insert(0x1003, field(0x1003, 0));
         m.recipe.insert(0x1401, field(0x1401, 0x700));
         assert_eq!(
             from_fujifilm_metadata(&m).recipe.settings[&Setting::FilmSimulation],
@@ -387,7 +389,13 @@ mod documented_metadata_tests {
             Value::Choice("ACROS+Ye".into())
         );
         m.recipe.insert(0x1003, field(0x1003, 0xffff));
-        assert_eq!(from_fujifilm_metadata(&m).unmapped, [0x1003]);
+        assert_eq!(from_fujifilm_metadata(&m).unmapped, [0x1003, 0x1401]);
+        assert!(
+            !from_fujifilm_metadata(&m)
+                .recipe
+                .settings
+                .contains_key(&Setting::FilmSimulation)
+        );
         assert!(
             !from_fujifilm_metadata(&m)
                 .recipe

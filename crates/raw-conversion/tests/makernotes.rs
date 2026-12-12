@@ -1,6 +1,9 @@
 use fujimod_fuji_ptp::recipe::{Setting, Value};
 use fujimod_photo_metadata::{Field, Metadata};
-use fujimod_raw_conversion::recipe::{from_fujifilm_metadata, to_settings};
+use fujimod_raw_conversion::recipe::{
+    ExtractionOptions, WbShiftScale, from_fujifilm_metadata, from_fujifilm_metadata_with_options,
+    to_settings,
+};
 use std::collections::BTreeMap;
 fn metadata() -> Metadata {
     Metadata {
@@ -67,7 +70,12 @@ fn extended_color_recipe_reaches_raw_settings() {
             bytes: [40i32.to_le_bytes(), (-100i32).to_le_bytes()].concat(),
         },
     );
-    let out = from_fujifilm_metadata(&m);
+    let out = from_fujifilm_metadata_with_options(
+        &m,
+        ExtractionOptions {
+            wb_shift_scale: WbShiftScale::Times20,
+        },
+    );
     assert!(out.unmapped.is_empty(), "{:?}", out.unmapped);
     assert_eq!(out.recipe.settings[&Setting::Grain], choice("WEAK LARGE"));
     let raw = to_settings(&out.recipe).unwrap();
@@ -204,6 +212,7 @@ fn x100_legacy_nr_sentinel_and_white_priority_modes() {
     scalar(&mut m, 0x100b, 0x100);
     scalar(&mut m, 0x100e, 0);
     scalar(&mut m, 0x1401, 0x400);
+    scalar(&mut m, 0x1003, 0);
     for (code, name) in [
         (0, "AUTO"),
         (1, "AUTO WHITE PRIORITY"),
@@ -228,5 +237,78 @@ fn x100_legacy_nr_sentinel_and_white_priority_modes() {
             .recipe
             .settings
             .contains_key(&Setting::NoiseReduction)
+    );
+}
+
+#[test]
+fn explicit_wb_policy_and_safe_default() {
+    for (pair, scale, expected) in [
+        ([60, -40], WbShiftScale::Times20, Some([3, -2])),
+        ([-2, 5], WbShiftScale::Direct, Some([-2, 5])),
+        ([0, 0], WbShiftScale::Unknown, None),
+        ([9, 180], WbShiftScale::Heuristic, None),
+        ([21, 0], WbShiftScale::Times20, None),
+        ([200, 0], WbShiftScale::Times20, None),
+    ] {
+        let mut m = metadata();
+        m.recipe.insert(
+            0x100a,
+            Field {
+                tag: 0x100a,
+                kind: 9,
+                count: 2,
+                bytes: pair.into_iter().flat_map(i32::to_le_bytes).collect(),
+            },
+        );
+        let default = from_fujifilm_metadata(&m);
+        let options = from_fujifilm_metadata_with_options(&m, ExtractionOptions::default());
+        assert_eq!(default.recipe.settings, options.recipe.settings);
+        assert_eq!(default.unmapped, options.unmapped);
+        assert_eq!(default.unmapped, [0x100a]);
+        let out = from_fujifilm_metadata_with_options(
+            &m,
+            ExtractionOptions {
+                wb_shift_scale: scale,
+            },
+        );
+        for (index, setting) in [Setting::WhiteBalanceRed, Setting::WhiteBalanceBlue]
+            .into_iter()
+            .enumerate()
+        {
+            assert_eq!(
+                out.recipe.settings.get(&setting),
+                expected.map(|p| Value::Integer(p[index])).as_ref()
+            );
+        }
+    }
+}
+#[test]
+fn color_film_needs_saturation_and_toning_uses_first_signed_byte() {
+    let mut m = metadata();
+    scalar(&mut m, 0x1401, 0x600);
+    assert!(
+        !from_fujifilm_metadata(&m)
+            .recipe
+            .settings
+            .contains_key(&Setting::FilmSimulation)
+    );
+    scalar(&mut m, 0x1003, 0xffff);
+    assert_eq!(from_fujifilm_metadata(&m).unmapped, [0x1003, 0x1401]);
+    scalar(&mut m, 0x1003, 0);
+    assert_eq!(
+        from_fujifilm_metadata(&m).recipe.settings[&Setting::FilmSimulation],
+        choice("Classic Chrome")
+    );
+    scalar(&mut m, 0x1003, 0x502);
+    scalar(&mut m, 0x1049, 238);
+    scalar(&mut m, 0x104b, 18);
+    let out = from_fujifilm_metadata(&m);
+    assert_eq!(
+        out.recipe.settings[&Setting::MonochromeWarmCool],
+        Value::Integer(-18)
+    );
+    assert_eq!(
+        out.recipe.settings[&Setting::FilmSimulation],
+        choice("ACROS+Ye")
     );
 }

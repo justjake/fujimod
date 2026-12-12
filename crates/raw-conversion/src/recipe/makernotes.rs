@@ -61,21 +61,6 @@ pub(super) fn extend(m: &Metadata, out: &mut ExtractedRecipe) {
     if let Some(v) = noise {
         apply(&[0x100e], NoiseReduction, Value::Integer(v));
     }
-    if let Some(f) = m.recipe.get(&0x100a)
-        && f.kind == 9
-        && f.count == 2
-        && f.bytes.len() == 8
-    {
-        let red = i32::from_le_bytes(f.bytes[..4].try_into().unwrap());
-        let blue = i32::from_le_bytes(f.bytes[4..].try_into().unwrap());
-        if [red, blue]
-            .iter()
-            .all(|v| (-180..=180).contains(v) && v % 20 == 0)
-        {
-            apply(&[0x100a], WhiteBalanceRed, Value::Integer(red / 20));
-            apply(&[0x100a], WhiteBalanceBlue, Value::Integer(blue / 20));
-        }
-    }
     if m.recipe_integer(0x1002) == Some(0xff0)
         && let Some(k) = m.recipe_integer(0x1005)
         && (2500..=10000).contains(&k)
@@ -93,9 +78,11 @@ pub(super) fn extend(m: &Metadata, out: &mut ExtractedRecipe) {
             (0x104b, MonochromeMagentaGreen),
         ] {
             if let Some(f) = m.recipe.get(&tag)
-                && matches!(f.kind, 1 | 6)
                 && f.count == 1
-                && f.bytes.len() == 1
+                && matches!(
+                    (f.kind, f.bytes.len()),
+                    (1 | 6 | 7, 1) | (3 | 8, 2) | (4 | 9, 4)
+                )
             {
                 let value = i32::from(f.bytes[0] as i8);
                 if (-18..=18).contains(&value) {
@@ -169,9 +156,93 @@ pub(super) fn extend(m: &Metadata, out: &mut ExtractedRecipe) {
         out.recipe.settings.remove(&WhiteBalance);
         out.unmapped.push(0x1002);
     }
+    if !matches!(
+        m.recipe_integer(0x1003),
+        Some(
+            0
+            | 0x80
+            | 0x100
+            | 0xc0
+            | 0xe0
+            | 0x180
+            | 0x400
+            | 0x4c0
+            | 0x4e0
+            | 0x300..=0x303
+            | 0x310
+            | 0x500..=0x503,
+        )
+    ) {
+        out.recipe.settings.remove(&FilmSimulation);
+        if m.recipe.contains_key(&0x1401) {
+            out.unmapped.push(0x1401);
+        }
+    }
     out.unmapped.sort_unstable();
     out.unmapped.dedup();
 }
 fn choice(value: &str) -> Value {
     Value::Choice(value.into())
+}
+
+/// The caller chooses scale from external evidence; models are not guessed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum WbShiftScale {
+    #[default]
+    Unknown,
+    Direct,
+    Times20,
+    /// Explicit convenience policy, not evidence of a camera's encoding.
+    Heuristic,
+}
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ExtractionOptions {
+    pub wb_shift_scale: WbShiftScale,
+}
+
+/// Extract with explicit WB interpretation and conservative color-film intent.
+/// Unknown/missing Saturation cannot rule out a monochrome override. Custom WB
+/// slots remain unmapped because their measured calibration is not in these tags.
+pub fn from_fujifilm_metadata_with_options(
+    m: &Metadata,
+    options: ExtractionOptions,
+) -> ExtractedRecipe {
+    let mut out = super::from_fujifilm_metadata(m);
+    use Setting::*;
+    if let Some(f) = m.recipe.get(&0x100a)
+        && f.kind == 9
+        && f.count == 2
+        && f.bytes.len() == 8
+    {
+        let pair = [
+            i32::from_le_bytes(f.bytes[..4].try_into().unwrap()),
+            i32::from_le_bytes(f.bytes[4..].try_into().unwrap()),
+        ];
+        let divisor = match options.wb_shift_scale {
+            WbShiftScale::Unknown => None,
+            WbShiftScale::Direct => Some(1),
+            WbShiftScale::Times20 => Some(20),
+            WbShiftScale::Heuristic => Some(if pair.iter().any(|n| !(-9..=9).contains(n)) {
+                20
+            } else {
+                1
+            }),
+        };
+        if let Some(d) = divisor
+            && pair
+                .iter()
+                .all(|n| n % d == 0 && (-9..=9).contains(&(n / d)))
+        {
+            out.recipe
+                .settings
+                .insert(WhiteBalanceRed, Value::Integer(pair[0] / d));
+            out.recipe
+                .settings
+                .insert(WhiteBalanceBlue, Value::Integer(pair[1] / d));
+            out.unmapped.retain(|&tag| tag != 0x100a);
+        }
+    }
+    out.unmapped.sort_unstable();
+    out.unmapped.dedup();
+    out
 }
