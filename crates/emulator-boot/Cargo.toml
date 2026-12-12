@@ -36,6 +36,12 @@ xp5-startup = [
 ]
 
 [dependencies]
+fujimod-emulator-parts-controls = { workspace = true, optional = true }
+fujimod-emulator-xp5-board = { workspace = true, optional = true }
+fujimod-emulator-xp5-display = { workspace = true, optional = true }
+fujimod-emulator-xp5-io = { workspace = true, optional = true }
+fujimod-emulator-xp5-storage = { workspace = true, optional = true }
+fujimod-framebuffer = { workspace = true, optional = true }
 fujimod-firmware = { workspace = true, optional = true }
 fujimod-emulator-xpp = { workspace = true, optional = true }
 fujimod-emulator-xp4-board = { path = "../emulator-xp4-board", optional = true }
@@ -72,13 +78,6 @@ fujimod-workspace-hack.workspace = true
 
 [target.'cfg(target_arch = "aarch64")'.dependencies]
 sha2 = { workspace = true, features = ["asm-aarch64"] }
-
-fujimod-emulator-parts-controls = { workspace = true, optional = true }
-fujimod-emulator-xp5-board = { workspace = true, optional = true }
-fujimod-emulator-xp5-display = { workspace = true, optional = true }
-fujimod-emulator-xp5-io = { workspace = true, optional = true }
-fujimod-emulator-xp5-storage = { workspace = true, optional = true }
-fujimod-framebuffer = { workspace = true, optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 ctrlc = { version = "3", optional = true }
