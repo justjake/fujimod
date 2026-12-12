@@ -17,12 +17,8 @@ struct Recipes: View {
   }
 
   var body: some View {
-    let slots = session.view.slots
-    let empty =
-      slots.isEmpty && browser.rows.isEmpty && browser.query.isEmpty
-      && browser.filter == browser.filters.first
     Group {
-      if empty {
+      if browser.showWelcome {
         ContentUnavailableView {
           Label(browser.error ?? browser.empty, systemImage: "camera.filters")
         } actions: {
@@ -33,10 +29,10 @@ struct Recipes: View {
       } else {
         List {
           if let error = browser.error { Text(error).foregroundStyle(.red) }
-          if !slots.isEmpty && browser.query.isEmpty && browser.filter == browser.filters.first {
-            Section(session.view.favorites) {
-              ForEach(slots, id: \.self) { slot in
-                LabeledContent(slot, value: session.view.unavailable).monospacedDigit()
+          if !browser.slots.isEmpty {
+            Section(browser.favorites) {
+              ForEach(browser.slots, id: \.self) { slot in
+                LabeledContent(slot, value: browser.unavailable).monospacedDigit()
               }
             }
           }

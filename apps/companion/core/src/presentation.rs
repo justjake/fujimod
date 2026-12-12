@@ -193,8 +193,6 @@ pub struct AppView {
     source_label: &'static str,
     no_imports: &'static str,
     connection: String,
-    favorites: &'static str,
-    unavailable: &'static str,
     recipes: Option<crate::recipes::Browser>,
     log: Vec<String>,
     sources: Vec<Control>,
@@ -206,7 +204,6 @@ pub struct AppView {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub receipts: Option<std::sync::Arc<Vec<Receipt>>>,
     detail: Option<PhotoView>,
-    slots: Vec<String>,
 }
 
 impl Model {
@@ -555,9 +552,7 @@ impl Model {
             } else {
                 format!("PC AUTO SAVE · {}", self.name)
             },
-            favorites: "Favorites",
-            unavailable: "Unavailable",
-            recipes: (self.tab == Tab::Recipes).then(|| self.recipes.view()),
+            recipes: (self.tab == Tab::Recipes).then(|| self.recipes.view(registered)),
             log: if self.activity {
                 self.log.iter().rev().cloned().collect()
             } else {
@@ -578,11 +573,6 @@ impl Model {
             history_version: self.history_version,
             receipts: Some(self.history.clone()),
             detail,
-            slots: if registered {
-                (1..=7).map(|n| format!("C{n}")).collect()
-            } else {
-                vec![]
-            },
         }
     }
 }

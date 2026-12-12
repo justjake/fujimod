@@ -367,6 +367,10 @@ struct Detail {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Browser {
+    favorites: &'static str,
+    unavailable: &'static str,
+    slots: Vec<String>,
+    show_welcome: bool,
     library: &'static str,
     create: &'static str,
     import: &'static str,
@@ -382,7 +386,7 @@ pub struct Browser {
     detail: Option<Detail>,
 }
 impl Library {
-    pub fn view(&self) -> Browser {
+    pub fn view(&self, registered: bool) -> Browser {
         let query = self.query.trim().to_lowercase();
         let filters = ["All", "My Recipes", "Custom Film Simulations"];
         let filter = if self.filter.is_empty() {
@@ -444,7 +448,16 @@ impl Library {
                 can_save: can_save(item) && self.pending.is_none(),
                 export: if editing { None } else { self.export.clone() },
             });
+        let browsing = self.query.is_empty() && filter == filters[0];
         Browser {
+            favorites: "Favorites",
+            unavailable: "Unavailable",
+            slots: if registered && browsing {
+                (1..=7).map(|n| format!("C{n}")).collect()
+            } else {
+                vec![]
+            },
+            show_welcome: !registered && browsing && self.items.is_empty(),
             library: "Library",
             create: "New Recipe",
             import: "Import",

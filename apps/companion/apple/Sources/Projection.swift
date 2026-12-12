@@ -128,8 +128,6 @@ struct AppView: Decodable {
   let sourceLabel: String
   let noImports: String
   let connection: String
-  let favorites: String
-  let unavailable: String
   let recipes: RecipeBrowser?
   let source: String
   let waiting: String
@@ -150,7 +148,6 @@ struct AppView: Decodable {
   var receipts: [Receipt]?
   var history: [Receipt] { receipts ?? [] }
   let detail: Detail?
-  let slots: [String]
 }
 
 // Control IDs are opaque. A new menu item using existing effects needs no shell change.
