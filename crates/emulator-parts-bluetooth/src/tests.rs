@@ -254,7 +254,8 @@ fn informational_commands_report_only_the_virtual_le_peripheral() {
     assert_eq!(
         bits,
         [
-            5, 46, 47, 115, 117, 118, 119, 121, 197, 198, 200, 201, 202, 205, 207, 208, 209, 227
+            5, 46, 47, 115, 117, 118, 119, 121, 197, 198, 200, 201, 202, 204, 205, 207, 208, 209,
+            222, 223, 227
         ]
     );
     for (opcode, data) in [
@@ -299,4 +300,81 @@ fn local_feature_pages_track_le_host_support_through_reset() {
     assert_eq!(command(&mut c, 0x1004, &[])[6], 0x12);
     command(&mut c, 0x0c03, &[]);
     assert_eq!(&command(&mut c, 0x0c6c, &[])[7..], &[0, 0]);
+}
+
+#[test]
+fn encrypt_nist_vector_in_hci_octet_order() {
+    let mut c = controller();
+    let mut args: Vec<u8> = (0..16).rev().collect();
+    args.extend((0..16).rev().map(|n| n * 17));
+    let response = command(&mut c, 0x2017, &args);
+    assert_eq!(&response[..7], &[4, 14, 20, 1, 0x17, 0x20, 0]);
+    assert_eq!(
+        &response[7..],
+        &[
+            0x5a, 0xc5, 0xb4, 0x70, 0x80, 0xb7, 0xcd, 0xd8, 0x30, 0x04, 0x7b, 0x6a, 0xd8, 0xe0,
+            0xc4, 0x69
+        ]
+    );
+    assert_eq!(command(&mut c, 0x2017, &[0; 31])[6], 0x12);
+}
+#[test]
+fn random_stream_replays_checkpoints_but_does_not_restart_on_reset() {
+    let mut c = controller();
+    let first = command(&mut c, 0x2018, &[]);
+    assert_eq!(first.len(), 15);
+    let mut restored: Controller =
+        serde_json::from_value(serde_json::to_value(&c).unwrap()).unwrap();
+    command(&mut c, 0x0c03, &[]);
+    let second = command(&mut c, 0x2018, &[]);
+    assert_ne!(first, second);
+    assert_eq!(second, command(&mut restored, 0x2018, &[]));
+    assert!(restored.valid());
+    assert_eq!(command(&mut c, 0x2018, &[0])[6], 0x12);
+}
+#[test]
+fn random_address_advertising_and_reset() {
+    let mut c = controller();
+    let parameters = [0x20, 0, 0x20, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 7, 0];
+    assert_eq!(command(&mut c, 0x2006, &parameters)[6], 0);
+    assert_eq!(command(&mut c, 0x200a, &[1])[6], 0x12);
+    let address = [1, 2, 3, 4, 5, 0xc6];
+    for bad in [
+        [0; 6],
+        [255; 6],
+        [1, 2, 3, 4, 5, 0x80],
+        [0, 0, 0, 0, 0, 0xc0],
+    ] {
+        assert_eq!(command(&mut c, 0x2005, &bad)[6], 0x12);
+    }
+    assert_eq!(command(&mut c, 0x2005, &address)[6], 0);
+    assert_eq!(command(&mut c, 0x200a, &[1])[6], 0);
+    let advert = c.advertisement().unwrap();
+    assert_eq!((advert.address_type, advert.address), (1, address));
+    assert_eq!(command(&mut c, 0x2005, &[1, 2, 3, 4, 5, 0xc7])[6], 0x0c);
+    assert_eq!(c.advertisement().unwrap(), advert);
+    let restored: Controller = serde_json::from_value(serde_json::to_value(&c).unwrap()).unwrap();
+    assert!(restored.valid());
+    assert_eq!(restored.advertisement().unwrap(), advert);
+    command(&mut c, 0x0c03, &[]);
+    assert!(c.random_address.is_none());
+    assert_eq!(c.own_address_type, 0);
+    command(&mut c, 0x200a, &[1]);
+    assert_eq!(c.advertisement().unwrap().address_type, 0);
+}
+
+#[test]
+fn random_counter_exhaustion_and_invalid_checkpoint_state_are_refused() {
+    let mut c = controller();
+    c.rand_counter = u64::MAX;
+    assert!(feed(&mut c, &[1, 0x18, 0x20, 0]).is_err());
+    assert_eq!(c.rand_counter, u64::MAX);
+    let mut c = controller();
+    c.own_address_type = 2;
+    assert!(!c.valid());
+    c.own_address_type = 1;
+    c.advertising = true;
+    assert!(!c.valid());
+    c.random_address = Some([1, 2, 3, 4, 5, 0xc6]);
+    assert!(c.valid());
 }
