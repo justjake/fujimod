@@ -271,6 +271,16 @@ impl PreparedBlock {
                 | Operation::BranchIfDouble {
                     target: address, ..
                 } => successors.push(owner[target(address)?]),
+                // A direct TCI link resets to the first instruction after its
+                // aligned displacement. Keep that path in the same function.
+                Operation::Goto { link }
+                    if instructions.get(end).is_some_and(|next| {
+                        link.checked_add(4) == Some(next.address)
+                            && instructions[end - 1].next == next.address
+                    }) =>
+                {
+                    successors.push(owner[end])
+                }
                 _ => {}
             }
             if !matches!(
@@ -289,20 +299,21 @@ impl PreparedBlock {
             }
             block.successors = successors;
         }
-        // Backward liveness includes the existing goto publication contract:
-        // every possibly modified bank register must have a valid value there,
-        // even on a path that skipped its write. Exit tokens do not publish it.
+        // A link with a decoded reset path uses its successor's live set.
+        // Only open-ended gotos return to arbitrary bytecode, so retain the
+        // full bank there, including writes skipped on a conditional path.
         let mut queue: VecDeque<_> = (0..blocks.len()).rev().collect();
         let mut queued = vec![true; blocks.len()];
         while let Some(index) = queue.pop_front() {
             queued[index] = false;
             let block = &blocks[index];
             let last = &instructions[block.instructions.end - 1].operation;
-            let mut live_out = if matches!(last, Operation::Goto { .. }) {
-                modified.0
-            } else {
-                0
-            };
+            let mut live_out =
+                if matches!(last, Operation::Goto { .. }) && block.successors.is_empty() {
+                    modified.0
+                } else {
+                    0
+                };
             for successor in &block.successors {
                 live_out |= blocks[*successor].live_in.0;
             }

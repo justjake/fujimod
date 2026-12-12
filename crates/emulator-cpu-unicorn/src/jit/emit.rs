@@ -1,5 +1,5 @@
 //! Wasm emission from admitted TCI. Host functions are imports, never JS objects.
-use super::{BasicBlock, Binary, Compiler, Environment, PreparedBlock, Registers, ir::*};
+use super::{Binary, Compiler, Environment, PreparedBlock, Registers, ir::*};
 use std::{collections::BTreeMap, sync::Arc};
 
 #[derive(Debug)]
@@ -128,7 +128,7 @@ impl Body {
         &mut self,
         instruction: &Instruction,
         targets: &BTreeMap<u32, u32>,
-        modified: Registers,
+        publish: Option<Registers>,
         environment: &Environment,
     ) -> Result<bool, String> {
         let r = |n| Register::new(n).expect("fixed TCI register");
@@ -422,12 +422,27 @@ impl Body {
                 return Ok(true);
             }
             Operation::Goto { link } => {
-                self.spill(modified.iter());
                 let offset = self.source_offset(*link)?;
+                if let Some(registers) = publish {
+                    self.spill(registers.iter());
+                }
                 self.get(CODE_BASE);
                 self.mem(0x28, 0, offset);
+                if publish.is_none() {
+                    // Zero continues locally. A patched link starts a fresh
+                    // TB, whose only initialized TCI registers are the fixed
+                    // environment and stack (tcg_qemu_tb_exec in tci.c).
+                    self.set(ADDRESS);
+                    self.get(ADDRESS);
+                    self.emit(&[0x04, 0x40]);
+                    self.get(ADDRESS);
+                }
                 self.source_address(link.checked_add(4).ok_or("TCI link address overflow")?)?;
                 self.emit(&[0x6a, 0xad, 0x0f]);
+                if publish.is_none() {
+                    self.emit(&[0x0b]);
+                    return Ok(false);
+                }
                 return Ok(true);
             }
             Operation::Exit { .. } => {
@@ -530,8 +545,9 @@ fn function_body(prepared: &PreparedBlock, environment: &Environment) -> Result<
                 body.emit(&[0x0b]);
             }
             body.forward_block = Some(index as u32);
+            let publish = block.successors.is_empty().then_some(prepared.modified);
             for instruction in &prepared.instructions[block.instructions.clone()] {
-                if body.operation(instruction, &targets, prepared.modified, environment)? {
+                if body.operation(instruction, &targets, publish, environment)? {
                     break;
                 }
             }
@@ -542,13 +558,14 @@ fn function_body(prepared: &PreparedBlock, environment: &Environment) -> Result<
     body.constant(0);
     body.set(DISPATCH);
     body.emit(&[0x03, 0x40]);
-    for (n, BasicBlock { instructions, .. }) in prepared.blocks.iter().enumerate() {
+    for (n, block) in prepared.blocks.iter().enumerate() {
+        let publish = block.successors.is_empty().then_some(prepared.modified);
         body.get(DISPATCH);
         body.constant(n as u32);
         body.emit(&[0x46, 0x04, 0x40]);
         let mut terminated = false;
-        for instruction in &prepared.instructions[instructions.clone()] {
-            terminated = body.operation(instruction, &targets, prepared.modified, environment)?;
+        for instruction in &prepared.instructions[block.instructions.clone()] {
+            terminated = body.operation(instruction, &targets, publish, environment)?;
             if terminated {
                 break;
             }
