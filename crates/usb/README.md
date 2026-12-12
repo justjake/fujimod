@@ -658,7 +658,7 @@ transfer behavior.
 `max_buffered_payload()` carries `TransferOptions.max_reply_bytes` into the
 portable PTP transport. Streaming payload bounds remain the PTP caller's policy.
 
-This implementation uses the [nusb endpoint API](https://docs.rs/nusb/0.2.8/nusb/struct.Endpoint.html)
+This implementation uses the [nusb endpoint API](https://docs.rs/nusb/0.2.9/nusb/struct.Endpoint.html)
 for separate bulk/interrupt queues and explicit cancellation. Protocol framing
 and event interpretation remain in `fujimod-ptp`. Synthetic tests exercise the
 same interrupt reader with scripted completions, buffer alignment, malformed

@@ -322,14 +322,28 @@ pub async fn download<T: Transport, S: DownloadSink>(
     }
     Ok(DownloadOutcome::Complete(checkpoint))
 }
-/// Incremental IEEE CRC32; initialize with zero. Detects corruption, not forgery.
+/// Incremental IEEE CRC32. Initialize with zero for the first chunk.
 pub fn crc32(previous: u32, bytes: &[u8]) -> u32 {
-    let mut crc = !previous;
-    for b in bytes {
-        crc ^= u32::from(*b);
-        for _ in 0..8 {
-            crc = (crc >> 1) ^ if crc & 1 != 0 { 0xedb88320 } else { 0 };
+    // Build the reflected polynomial table at compile time so even a movie
+    // transfer needs only one lookup per byte and no second pass.
+    const TABLE: [u32; 256] = {
+        let mut table = [0; 256];
+        let mut i = 0;
+        while i < table.len() {
+            let mut value = i as u32;
+            let mut bit = 0;
+            while bit < 8 {
+                value = (value >> 1) ^ if value & 1 != 0 { 0xedb88320 } else { 0 };
+                bit += 1;
+            }
+            table[i] = value;
+            i += 1;
         }
+        table
+    };
+    let mut crc = !previous;
+    for &byte in bytes {
+        crc = (crc >> 8) ^ TABLE[usize::from(crc as u8 ^ byte)];
     }
     !crc
 }
