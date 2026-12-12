@@ -3,8 +3,9 @@
 //! A loader on the SD card copies the installed header and setup from serial NOR,
 //! runs them and redirects the reset stage's section 4 load to a stub that patches
 //! the loaded section. Nothing writes internal flash and the SD card holds no
-//! firmware bytes: this document records only addresses, sizes, stock words and
-//! CRC-32 values. Flash controller, lamp, SD board, stack and continuation stay in
+//! firmware image: this document records only addresses, sizes, stock words and
+//! CRC-32 values, and the card's mod file carries the stock value of each word it
+//! changes. Flash controller, lamp, SD board, stack and continuation stay in
 //! the XP5 recovery recipe.
 use serde::{Deserialize, Serialize};
 
