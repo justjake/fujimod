@@ -352,9 +352,13 @@ fn failed_button_release_remains_retryable_after_camera_priority_restored() {
             get(0xd207, 1),
         ]);
         let mut tether = Tether::usb(&mut s, timing()).await.unwrap();
+        assert!(!tether.has_held_button());
         tether.half_press().await.unwrap();
+        assert!(tether.has_held_button());
         assert!(tether.release().await.is_err());
+        assert!(tether.has_held_button());
         tether.release().await.unwrap();
+        assert!(!tether.has_held_button());
         tether.release().await.unwrap();
         assert!(s.into_inner().into_inner().0.is_empty());
     });

@@ -131,6 +131,12 @@ impl<'a, T: Transport> Tether<'a, T> {
             active: true,
         })
     }
+    /// Whether a button or exposure owned by this session still needs release.
+    /// A failed cleanup can leave an obligation even after priority changes.
+    pub fn has_held_button(&self) -> bool {
+        self.held != Held::None
+    }
+
     fn active(&self) -> Result<()> {
         if self.active {
             Ok(())
