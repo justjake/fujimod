@@ -1,5 +1,5 @@
 //! Run the public X-E5 loader path with an explicitly modeled Bluetooth controller.
-//! Usage: bluetooth FWUP0036.DAT INSTRUCTIONS [--dynarmic|--hypervisor] [--press CONTROL AT_MS HOLD_MS]... [--screen FILE.png] [--until-ms MS]
+//! Usage: bluetooth FWUP0036.DAT INSTRUCTIONS [--dynarmic|--hypervisor] [--press CONTROL AT_MS HOLD_MS]... [--screen FILE.png] [--until-ms MS] [--expect startup|advertising]
 //! Dynarmic requires a build with that backend enabled. Hypervisor requires
 //! supported macOS hardware and an executable with the required entitlement.
 //! Interactive execution stops at block boundaries and can exceed a slice.
@@ -18,7 +18,7 @@ const SLICE: u64 = 1_000_000;
 
 fn run() -> Result<(), String> {
     let mut args = std::env::args_os().skip(1);
-    let usage = "usage: bluetooth FWUP0036.DAT INSTRUCTIONS [--dynarmic|--hypervisor] [--press CONTROL AT_MS HOLD_MS]... [--screen FILE.png] [--until-ms MS]";
+    let usage = "usage: bluetooth FWUP0036.DAT INSTRUCTIONS [--dynarmic|--hypervisor] [--press CONTROL AT_MS HOLD_MS]... [--screen FILE.png] [--until-ms MS] [--expect startup|advertising]";
     let update = PathBuf::from(args.next().ok_or(usage)?);
     let budget: u64 = args
         .next()
@@ -34,6 +34,7 @@ fn run() -> Result<(), String> {
     let mut presses = Vec::new();
     let mut screen = None;
     let mut until_ms = None;
+    let mut expect = None;
     while let Some(flag) = args.next() {
         match flag.to_str() {
             Some("--dynarmic") if backend == "unicorn" => backend = "dynarmic",
@@ -48,6 +49,13 @@ fn run() -> Result<(), String> {
                     .filter(|n| *n > 0)
                     .ok_or(usage)?;
                 until_ms = Some(ms);
+            }
+            Some("--expect") if expect.is_none() => {
+                expect = Some(match args.next().as_deref().and_then(|s| s.to_str()) {
+                    Some("startup") => "startup",
+                    Some("advertising") => "advertising",
+                    _ => return Err(usage.into()),
+                });
             }
             Some("--press") => {
                 let id = args.next().ok_or(usage)?.into_string().map_err(|_| usage)?;
@@ -152,6 +160,7 @@ fn run() -> Result<(), String> {
     let mut guest_ms = 0u64;
     let mut next_report = 0u64;
     let mut previous = Value::Null;
+    let mut reached = false;
     let mut stop = "instruction budget exhausted".to_string();
     while executed < budget {
         let count = SLICE.min(budget - executed);
@@ -208,7 +217,15 @@ fn run() -> Result<(), String> {
             stop = "emulation stopped".into();
             break;
         }
+        // Check only externally observable UART/controller state. The final
+        // baud change follows launch and the post-download HCI reset.
+        if expect == Some("startup") && startup_complete(&previous) {
+            reached = true;
+            stop = "controller startup complete".into();
+            break;
+        }
         if previous["advertising"] == true {
+            reached = expect == Some("advertising");
             stop = "controller advertising".into();
             break;
         }
@@ -249,11 +266,27 @@ fn run() -> Result<(), String> {
             "backend":backend,"uart":previous,"frames":frames
         })
     );
+    if let Some(goal) = expect
+        && !reached
+        && failure.is_none()
+    {
+        return Err(format!("did not reach {goal}: {stop}"));
+    }
     match failure {
         Some(error) => Err(error),
         None => Ok(()),
     }
 }
+fn startup_complete(uart: &Value) -> bool {
+    let chip = &uart["bluetooth"]["broadcom"];
+    uart["first_command"] == "0x0c03"
+        && chip["writes"] == 285
+        && chip["bytes"] == 54_539
+        && chip["launched"] == true
+        && chip["baud"] == 1_500_000
+        && uart["rx_bytes"] == 0
+}
+
 fn main() {
     if let Err(error) = run() {
         eprintln!("{error}");
