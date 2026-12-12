@@ -197,16 +197,17 @@ private struct PhotoInspector: View {
 
   var body: some View {
     ViewThatFits(in: .vertical) {
-      rows.fixedSize(horizontal: false, vertical: true)
-      ScrollView { rows }.scrollBounceBehavior(.basedOnSize)
+      rows(compact: false).fixedSize(horizontal: false, vertical: true)
+      rows(compact: true).fixedSize(horizontal: false, vertical: true)
+      ScrollView { rows(compact: false) }.scrollBounceBehavior(.basedOnSize)
     }
     .clipShape(.rect(cornerRadius: 22)).panel()
     .accessibilityElement(children: .contain).accessibilityIdentifier("photoInspector")
     .id(detail.id)
   }
 
-  private var rows: some View {
-    VStack(alignment: .leading, spacing: 14) {
+  private func rows(compact: Bool) -> some View {
+    VStack(alignment: .leading, spacing: compact ? 8 : 14) {
       if !detail.exposure.isEmpty {
         ViewThatFits(in: .horizontal) {
           HStack(spacing: 0) {
@@ -228,7 +229,7 @@ private struct PhotoInspector: View {
         }
         Divider()
       }
-      VStack(spacing: 9) {
+      VStack(spacing: compact ? 4 : 9) {
         ForEach(detail.metadata) { row in
           switch row.value {
           case .text(let value): LabeledContent(row.title, value: value)
@@ -241,9 +242,9 @@ private struct PhotoInspector: View {
             LabeledContent(row.title, value: Int64(count), format: .byteCount(style: .file))
           }
         }
-      }.font(.subheadline)
+      }.font(compact ? .footnote : .subheadline)
     }
-    .padding(typeSize.isAccessibilitySize ? 12 : 16)
+    .padding(compact || typeSize.isAccessibilitySize ? 12 : 16)
   }
 }
 
@@ -295,7 +296,7 @@ struct PhotoDetail: View {
                 maxHeight: wide ? nil : min(size.height * 0.49, detail.exposure.isEmpty ? 204 : 322)
               )
               .padding(.horizontal, 16)
-              .padding(.vertical, wide ? 12 : 4)
+              .padding(.vertical, wide && !compact ? 12 : 4)
           }
         }.frame(width: size.width, height: size.height)
       }
