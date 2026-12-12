@@ -64,3 +64,16 @@ Here the fallback timezone is UTC-5 and the camera was 30 seconds fast. The CLI
 uses a maximum five-minute track interval; `--overwrite-gps` permits replacing
 existing GPS. An embedded EXIF timezone takes precedence over the fallback. The
 input and an existing output file are never overwritten.
+
+For bounded remote reads, `read_jpeg_prefix(bytes)` stops at the first complete
+EXIF APP1 segment. Later JPEG markers may be absent or truncated. The complete
+APP1 and all referenced TIFF metadata must be present; this helper does not
+validate subsequent segments or detect later duplicate EXIF. `read` keeps its
+whole-header validation and duplicate detection.
+
+`raf_preview_range(header, file_size)` accepts at least 92 RAF header bytes and
+the advertised complete object size, returning the embedded JPEG's checked
+`Range<u32>`. It validates the signature, minimum offset/length, addition overflow
+and end against that size, without requiring preview bytes in the header. Fetch
+that range (or a bounded prefix of it), then use `read_jpeg_prefix` to validate
+and decode its EXIF. The range alone does not verify the preview's JPEG content.

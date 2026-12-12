@@ -2,6 +2,12 @@ use crate::{Error, Result, slice};
 use std::borrow::Cow;
 
 pub(crate) fn jpeg_exif(b: &[u8]) -> Result<Option<(usize, usize)>> {
+    scan_jpeg_exif(b, false)
+}
+pub(crate) fn jpeg_prefix_exif(b: &[u8]) -> Result<Option<(usize, usize)>> {
+    scan_jpeg_exif(b, true)
+}
+fn scan_jpeg_exif(b: &[u8], first_only: bool) -> Result<Option<(usize, usize)>> {
     if !b.starts_with(&[255, 216]) {
         return Err(Error::Invalid("JPEG header"));
     }
@@ -32,6 +38,9 @@ pub(crate) fn jpeg_exif(b: &[u8]) -> Result<Option<(usize, usize)>> {
                 return Err(Error::Invalid("multiple EXIF segments"));
             }
             found = Some((p - 2, p + len));
+            if first_only {
+                return Ok(found);
+            }
         }
         p += len;
     }
@@ -45,10 +54,10 @@ pub(crate) fn extract(b: &[u8]) -> Result<Cow<'_, [u8]>> {
         return Ok(Cow::Borrowed(&b[a + 10..z]));
     }
     if b.starts_with(b"FUJIFILMCCD-RAW ") {
-        let offset = u32::from_be_bytes(slice(b, 84, 4)?.try_into().unwrap()) as usize;
-        let len = u32::from_be_bytes(slice(b, 88, 4)?.try_into().unwrap()) as usize;
-        let preview = slice(b, offset, len)?;
-        if offset < 92 || !preview.starts_with(&[255, 216]) {
+        let range =
+            crate::raf_preview_range(b, u32::try_from(b.len()).map_err(|_| Error::TooLarge)?)?;
+        let preview = &b[range.start as usize..range.end as usize];
+        if !preview.starts_with(&[255, 216]) {
             return Err(Error::Invalid("RAF preview must be JPEG"));
         }
         return extract(preview);
