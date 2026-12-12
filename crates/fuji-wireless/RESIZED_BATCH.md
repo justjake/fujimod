@@ -33,6 +33,7 @@ The final progress notification reports completion. Its return value cannot
 cancel an already completed batch.
 
 Public evidence:
+
 - [fuji-bridge import sizes and rates](https://github.com/Th0rgal/fuji-bridge/blob/66721e82345b637f8c1e045cc381708189dcf859/crates/fuji-core/src/session.rs#L30-L46)
 - [FujiKit setup and size limitations](https://github.com/maam00/fujikit/blob/becd89398116602c0a6151a02d1cdb528f758c91/docs/FUJIFILM-PROTOCOL.md#L718-L755).
   Its resized path is labeled CODE and remains unqualified on hardware. Rates remain explicit
