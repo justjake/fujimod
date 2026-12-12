@@ -1,13 +1,13 @@
 .body-page {
   padding-top: 16px;
 }
-.all-cameras,
+.body-breadcrumb a,
 .body-feature-heading a {
   color: var(--dim);
   text-decoration: none;
   font-size: 14px;
 }
-.all-cameras:hover,
+.body-breadcrumb a:hover,
 .body-feature-heading a:hover {
   color: white;
 }
@@ -59,7 +59,7 @@
   line-height: 1.1;
   margin: 0 0 12px;
 }
-.body-portrait p {
+.body-portrait > div > p {
   font-size: 14px;
   line-height: 1.55;
   margin: 0;
@@ -67,12 +67,15 @@
 }
 .body-portrait .body-release {
   color: #eee;
-  margin: 12px 0 16px;
+  margin: 6px 0 12px;
+  font-weight: 600;
+  font-size: 13px;
+  line-height: 1.5;
 }
-.body-portrait .pill {
+.body-actions .pill {
   cursor: pointer;
 }
-.body-portrait .pill:hover {
+.body-actions .pill:hover {
   background: var(--key);
 }
 .body-progress .section-heading {
@@ -301,7 +304,7 @@
   .body-portrait > div {
     flex: 0 0 46%;
   }
-  .body-portrait p {
+  .body-portrait > div > p {
     font-size: 12px;
   }
   .body-portrait h1 {
@@ -319,11 +322,11 @@
   letter-spacing: normal;
   text-transform: none;
 }
-.body-portrait p a {
+.body-portrait > div > p a {
   text-decoration-color: var(--edge);
   text-underline-offset: 3px;
 }
-.body-portrait p a:hover {
+.body-portrait > div > p a:hover {
   color: white;
 }
 .body-tests {
@@ -370,19 +373,65 @@
   }
 }
 
-.body-feature-jump {
-  display: inline-block;
+.body-breadcrumb {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  font-size: 14px;
+  color: var(--faint);
+}
+.body-breadcrumb [aria-current] {
+  color: #eee;
+}
+.body-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 18px;
+}
+.body-portrait .body-release span {
+  display: block;
+  font-weight: 400;
   color: var(--dim);
   font-size: 13px;
+}
+.body-feature-jump {
+  font-size: 13px;
   text-decoration: none;
-  margin: 8px 0 0 12px;
+  color: var(--dim);
+  padding: 7px;
 }
 .body-feature-jump:hover {
   color: #eee;
 }
 @media (max-width: 660px) {
-  .body-feature-jump {
-    display: block;
-    margin-left: 0;
+  .body-actions {
+    grid-column: 1 / -1;
+    margin-top: 8px;
+  }
+  .body-actions .pill {
+    padding: 7px 10px;
+  }
+  .body-portrait {
+    display: grid;
+    grid-template-columns: 52% 48%;
+    row-gap: 8px;
+  }
+  .body-portrait > div {
+    display: contents;
+  }
+  .body-portrait > div > h1,
+  .body-portrait > div > p {
+    grid-column: 2;
+    margin: 0;
+  }
+  .body-art {
+    grid-column: 1;
+    grid-row: 1 / 6;
+  }
+  .body-art img {
+    margin-top: -18%;
   }
 }

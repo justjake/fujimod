@@ -323,3 +323,41 @@
 #camera-table .camera-illustration:hover + .progress-heading .name {
   text-decoration: underline;
 }
+
+.camera-status {
+  margin-left: auto;
+  color: var(--dim);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.body-portrait .body-release[data-status='available'],
+.camera-status[data-status='available'] {
+  color: #30d158;
+}
+.body-portrait .body-release[data-status='planned'],
+.camera-status[data-status='planned'] {
+  color: #64a8ff;
+}
+.body-portrait .body-release::before,
+.camera-status::before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  margin: 0 7px 1px 0;
+  background: currentColor;
+}
+.body-portrait .body-release[data-status='unplanned']::before,
+.camera-status[data-status='unplanned']::before {
+  background: none;
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+@media (max-width: 390px) {
+  .camera-status {
+    font-size: 10px;
+  }
+  .camera-status::before {
+    display: none;
+  }
+}

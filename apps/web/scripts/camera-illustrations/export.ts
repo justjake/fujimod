@@ -1,8 +1,8 @@
+import { bodyId } from '../../src/ui/camera-views/specs.ts';
 /** Export self-contained SVGs for use outside the website. */
 import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import type { PhysicalControls } from 'fujimod';
 import {
-  bodyId,
   chordViews,
   drawings,
   markup,

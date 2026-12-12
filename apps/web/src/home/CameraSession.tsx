@@ -9,7 +9,7 @@ import { createHomeState } from './state';
 import { startHome, type HomeController } from './controller';
 import { FaultPanel } from '@fujimod/emulator-ui/ui/fault';
 import { SiteFrame } from '../ui/SiteFrame';
-import { createFirmwareLibrary } from '../cameras/firmware-library';
+import { createFirmwareLibrary, type FirmwareLibrary } from '../cameras/firmware-library';
 import { sha256 } from '../patch/patcher';
 import { initialize } from 'fujimod';
 import { identify } from '../recovery/identify';
@@ -19,7 +19,7 @@ import '../home/site.css';
 
 export function CameraSession(props: {
   model?: string;
-  children: (state: HomeState, emulator: JSX.Element) => JSX.Element;
+  children: (state: HomeState, emulator: JSX.Element, library: FirmwareLibrary) => JSX.Element;
 }) {
   const [state, setState] = createHomeState();
   const [runtime, setRuntime] = createSignal<HomeController>();
@@ -38,7 +38,7 @@ export function CameraSession(props: {
     }
     await initialize();
     return identify(bytes);
-  });
+  }, props.model);
   let viewer!: HTMLDivElement, workspace!: HTMLElement, lcd!: HTMLCanvasElement;
   onSettled(() => {
     const app = startHome(state, setState, { viewer, workspace, lcd }, library, props.model);
@@ -159,7 +159,7 @@ export function CameraSession(props: {
                       (!props.model || state.catalogReady)
                     }
                     target={target()}
-                    busy={state.cameraBusy}
+                    busy={state.cameraBusy || library.busy()}
                     message={state.storageMessage}
                     error={state.storageError}
                     launch={(firmware, enabled) => void runtime()?.launch(firmware, enabled)}
@@ -167,6 +167,7 @@ export function CameraSession(props: {
                 </Show>
               </EmulatorWorkspace>
             </div>,
+            library,
           )}
         </main>
         <footer id="preview-credit" hidden={!state.idle}>

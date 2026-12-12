@@ -4,18 +4,29 @@ import { createMemo, createSignal, For, lazy, Loading, Show } from 'solid-js';
 import generations from '../../devices/generations.generated.json';
 import releaseBodies from '../../devices/release-bodies.generated.json';
 import { CameraSession } from '../home/CameraSession';
-import { releaseCameras } from '../home/sd-boot-v2/plan';
+import { downloadableModels, releaseStatus } from './availability';
+import { bodyId } from '../ui/camera-views/specs';
+import type { FirmwareLibrary } from '../cameras/firmware-library';
 import { SdBootV2Download } from '../home/sd-boot-v2/SdBootV2Download';
 import { FeatureIcon } from '../home/FeatureIcon';
 import { catalog } from '../home/catalog';
 import { manualRoot } from '../docs/manual-routes';
 import { cameraProgress } from '../ui/catalog-progress';
-import { phases, stepPassed, type FirmwareProgress } from '../ui/camera-progress';
+import { phases, stepPassed, outcomeLabel, type FirmwareProgress } from '../ui/camera-progress';
 import { illustration } from '../ui/cameras';
 import '../ui/feature-hover-card.css';
 import { bodyFeatures, features } from './features';
 import type { Body } from './routes';
 import './body.css';
+
+const RecoveryDialog = lazy(async () => ({
+  default: (await import('../recovery/Page')).RecoveryDialog,
+}));
+const controlFiles = import.meta.glob<string>('../../../../catalog/bodies/*/controls.json', {
+  eager: true,
+  query: '?url&no-inline',
+  import: 'default',
+});
 
 const CameraDialog = lazy(() => import('../ui/camera-views/Explorer'));
 
@@ -24,9 +35,12 @@ function Portrait(props: {
   progress?: FirmwareProgress;
   release?: string;
   ready: boolean;
+  library: FirmwareLibrary;
 }) {
   const [open, setOpen] = createSignal(false);
   const { model, width, height, depth } = props.body;
+  const [recovering, setRecovering] = createSignal(false);
+  const controls = controlFiles['../../../../catalog/bodies/' + bodyId(model) + '/controls.json'];
   const generation = generations.flat().find((group) => group.models.includes(model));
   const firmware = firmwareVersions.releases.find((r) => r.product === model);
   const planned = props.progress && releaseBodies.includes(props.progress.firmware_id);
@@ -43,6 +57,15 @@ function Portrait(props: {
       </button>
       <div>
         <h1>{model}</h1>
+        <Show when={props.ready}>
+          <p
+            class="body-release"
+            data-status={props.release ? 'available' : planned ? 'planned' : 'unplanned'}
+          >
+            {releaseStatus(!!props.release, !!planned)}
+            <Show when={props.release}>{(version) => <span>Fujimod {version()}</span>}</Show>
+          </p>
+        </Show>
         <Show when={generation}>
           <p>{generation?.name}</p>
         </Show>
@@ -56,24 +79,45 @@ function Portrait(props: {
             </p>
           )}
         </Show>
-        <p class="body-release">
-          {props.release
-            ? 'Fujimod ' + props.release
-            : !props.ready
-              ? ''
-              : planned
-                ? 'Next release'
-                : 'No release yet'}
-        </p>
-        <button type="button" class="pill" aria-haspopup="dialog" onClick={() => setOpen(true)}>
-          Explore controls <span aria-hidden="true">›</span>
-        </button>
-        <Show when={props.release}>
-          <a class="body-feature-jump" href={props.body.path + '#features'}>
-            Features ↓
-          </a>
-        </Show>
+        <div class="body-actions">
+          <button type="button" class="pill" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+            Explore controls <span aria-hidden="true">›</span>
+          </button>
+          <Show when={controls}>
+            <a
+              class="pill"
+              href={controls}
+              download={model.replaceAll(' ', '-') + '-controls.json'}
+            >
+              Export controls
+            </a>
+          </Show>
+          <Show when={firmware}>
+            <button
+              type="button"
+              class="pill"
+              aria-haspopup="dialog"
+              onClick={() => setRecovering(true)}
+            >
+              Recovery image <span aria-hidden="true">›</span>
+            </button>
+          </Show>
+          <Show when={props.release}>
+            <a class="body-feature-jump" href={props.body.path + '#features'}>
+              Features ↓
+            </a>
+          </Show>
+        </div>
       </div>
+      <Show when={recovering()}>
+        <Loading>
+          <RecoveryDialog
+            model={model}
+            library={props.library}
+            close={() => setRecovering(false)}
+          />
+        </Loading>
+      </Show>
       <Show when={open()}>
         <Loading>
           <CameraDialog model={model} close={() => setOpen(false)} />
@@ -111,10 +155,7 @@ function Progress(props: { progress?: FirmwareProgress }) {
                     return (
                       <li class={{ passed: stepPassed(step) }}>
                         <span>{mod ? mod.title + ' builds' : step.label}</span>
-                        <small>
-                          {step.detail ??
-                            (stepPassed(step) ? 'Passed' : step.result.replaceAll('-', ' '))}
-                        </small>
+                        <small>{outcomeLabel(step)}</small>
                       </li>
                     );
                   }}
@@ -154,8 +195,7 @@ function EmulatorResults(props: { progress: FirmwareProgress }) {
               <div>
                 <dt>{test.label}</dt>
                 <dd>
-                  {test.passed ?? 0} / {test.total}{' '}
-                  {test.result === 'stale' ? 'previously passed' : 'passed'}
+                  {test.passed ?? 0} / {test.total} · {outcomeLabel(test)}
                 </dd>
               </div>
             )}
@@ -256,22 +296,24 @@ export default function BodyPage(props: { body: Body }) {
   const progress = cameraProgress[model];
   return (
     <CameraSession model={model}>
-      {(state, emulator) => {
-        const release = () => state.release?.firmwares.find((f) => f.model === model);
-        const available = () =>
-          state.release &&
-          releaseCameras(
-            state.release.firmwares,
-            state.catalog.firmwares,
-            state.release.sd_card_files ?? [],
-          ).some((camera) => camera.model === model);
+      {(state, emulator, library) => {
+        const available = createMemo(() => downloadableModels(state)?.has(model));
+        const release = () =>
+          available() ? state.release?.firmwares.find((f) => f.model === model) : undefined;
         return (
           <div class="body-page" data-body={model}>
-            <a class="all-cameras" href="/#camera-table">
-              ‹ All cameras
-            </a>
+            <nav aria-label="Breadcrumb" class="body-breadcrumb">
+              <a href="/">Fujimod</a>
+              <span aria-hidden="true">›</span>
+              <a class="all-cameras" href="/#camera-table">
+                Cameras
+              </a>
+              <span aria-hidden="true">›</span>
+              <span aria-current="page">{model}</span>
+            </nav>
             <div class={{ 'body-overview': true, 'with-download': !!available() }}>
               <Portrait
+                library={library}
                 body={props.body}
                 progress={progress}
                 ready={state.catalogReady}

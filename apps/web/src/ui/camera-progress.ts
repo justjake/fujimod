@@ -56,11 +56,26 @@ export interface Phase {
   steps: StepProgress[];
 }
 
+type Outcome = Pick<StepProgress, 'result'> & Partial<Pick<StepProgress, 'passed' | 'total'>>;
+
+// The catalog marks results for rechecking independently of their recorded grade.
+function grade(step: Outcome) {
+  if (step.result !== 'stale') return step.result;
+  if (step.total && step.passed === step.total) return 'pass';
+  return step.passed ? 'partial' : 'fail';
+}
+
 export function stepPassed(step: StepProgress): boolean {
-  return (
-    step.result === 'pass' ||
-    (step.result === 'stale' && step.total > 0 && step.passed === step.total)
-  );
+  return grade(step) === 'pass';
+}
+
+export function outcomeLabel(step: Outcome & { detail?: string }) {
+  const result = grade(step);
+  if (result === 'fail') return 'Failed';
+  if (step.detail) return step.detail;
+  if (result === 'pass') return 'Passed';
+  if (result === 'partial') return 'Partial';
+  return result === 'not-run' ? 'Not run' : 'Unavailable';
 }
 
 export function phases(progress: FirmwareProgress): Phase[] {
@@ -82,7 +97,10 @@ export function phases(progress: FirmwareProgress): Phase[] {
 /** A body with any verified engineering work is shown even before a milestone passes. */
 export function started(progress: FirmwareProgress): boolean {
   return progress.tracks.some((track) =>
-    track.steps.some((step) => stepPassed(step) || step.result === 'partial'),
+    track.steps.some((step) => {
+      const result = grade(step);
+      return result === 'pass' || result === 'partial';
+    }),
   );
 }
 

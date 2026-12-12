@@ -1,7 +1,14 @@
 import { render } from '@solidjs/web';
 import { flush } from 'solid-js';
 import { afterEach, expect, test } from 'vite-plus/test';
-import { byModel, phases, started, type FirmwareProgress, type TrackId } from './camera-progress';
+import {
+  byModel,
+  outcomeLabel,
+  phases,
+  started,
+  type FirmwareProgress,
+  type TrackId,
+} from './camera-progress';
 import { CameraTable } from './cameras';
 let dispose: (() => void) | undefined;
 afterEach(() => {
@@ -136,6 +143,7 @@ function table(
   columns: Parameters<typeof CameraTable>[0]['columns'],
   documents: FirmwareProgress[],
   nextRelease: string[] = [],
+  downloadable?: ReadonlySet<string>,
 ) {
   const host = document.createElement('div');
   document.body.append(host);
@@ -145,6 +153,7 @@ function table(
         columns={columns}
         progress={byModel(documents)}
         nextRelease={new Set(nextRelease)}
+        downloadable={downloadable}
       />
     ),
     host,
@@ -201,7 +210,11 @@ test('stale outcomes display their last passing credit without a freshness label
   expect(host.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('2');
   const rows = [...host.querySelectorAll('.tip-group li')].slice(0, 2);
   expect(rows.map((row) => row.classList.contains('todo'))).toEqual([false, true]);
-  expect(host.querySelector('.tip')?.textContent).not.toContain('Stale');
+  expect(rows.map((row) => row.querySelector('.step-detail')?.textContent)).toEqual([
+    'Passed',
+    'Failed',
+  ]);
+  expect(host.querySelector('.tip')?.textContent).not.toMatch(/stale|previously/i);
 });
 
 test('a body in the next release keeps the engineering count as recorded', () => {
@@ -220,6 +233,8 @@ test('a model is started once any stage, stock feature or mod passes', () => {
   const partial = progress('X30', []);
   const film = partial.tracks[1]!.steps.find((step) => step.id === 'stock/film-simulations')!;
   Object.assign(film, { result: 'partial', passed: 1, total: 2, detail: '1 of 2' });
+  expect(started(partial)).toBe(true);
+  Object.assign(film, { result: 'stale' });
   expect(started(partial)).toBe(true);
   Object.assign(film, { result: 'fail', passed: 0, total: 1, detail: undefined });
   expect(started(partial)).toBe(false);
@@ -376,4 +391,36 @@ test('a newly reported model can show progress before it has a drawing', () => {
   expect(host.querySelector('.progress-row .name')?.textContent).toBe('Future model');
   expect(host.querySelector('.progress-row img')).toBeNull();
   expect(host.querySelector('[role=progressbar]')).not.toBeNull();
+});
+
+test('public results retain recorded grades when inputs need refreshing', () => {
+  for (const [passed, total, expected] of [
+    [0, 1, 'Failed'],
+    [1, 1, 'Passed'],
+    [3, 4, 'Partial'],
+    [51, 51, 'Passed'],
+  ] as const) {
+    expect(outcomeLabel({ result: 'stale', passed, total })).toBe(expected);
+  }
+  expect(outcomeLabel({ result: 'stale', passed: 2, total: 11, detail: '2 of 11' })).toBe(
+    '2 of 11',
+  );
+  expect(outcomeLabel({ result: 'not-run' })).toBe('Not run');
+});
+
+test('available downloads take priority over plans, independently of progress', () => {
+  const models = ['X70', 'X-E2', 'X-T5'];
+  const docs = models.map((m) => progress(m, ['research']));
+  const host = table(
+    [[{ name: 'Cameras', years: '', models }]],
+    docs,
+    docs.slice(0, 2).map((d) => d.firmware_id),
+    new Set(['X70']),
+  );
+  expect([...host.querySelectorAll('.camera-status')].map((el) => el.textContent)).toEqual([
+    'Download available',
+    'Release planned',
+    'No release planned',
+  ]);
+  expect(host.querySelector('.next-release .name')?.textContent).toBe('X-E2');
 });

@@ -1,6 +1,7 @@
+import { bodyId } from '../src/ui/camera-views/specs';
 // @vitest-environment jsdom
 import { expect, test } from 'vite-plus/test';
-import { bodyId, chordViews, drawings, markup, models } from '../src/ui/camera-views/library';
+import { chordViews, drawings, markup, models } from '../src/ui/camera-views/library';
 import type { PhysicalControls } from 'fujimod';
 import { label } from '../src/ui/camera-views/labels';
 

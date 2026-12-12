@@ -92,3 +92,27 @@
 .recovery .recovery-led-download:hover:not(:disabled) {
   background: rgb(118 118 128 / 35%);
 }
+
+.install-dialog .recovery .recovery-mirror {
+  gap: 12px;
+}
+.install-dialog .recovery .recovery-mirror select {
+  max-width: 100%;
+}
+.install-dialog .recovery .launcher-button {
+  cursor: pointer;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 0;
+  font-size: 14px;
+  font-weight: 600;
+  background: #0065d1;
+  color: white;
+}
+.install-dialog .recovery .launcher-button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.install-dialog .recovery .recovery-led-download {
+  background: var(--key2);
+}

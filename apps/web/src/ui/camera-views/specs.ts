@@ -60,3 +60,7 @@ export const specs = [
   ['X half', 105.8, 64.3, 45.8, 56.9, 'pocket'],
   ['X-S1', 135, 107, 149, 80.4, 'bridge'],
 ] as const;
+
+export function bodyId(model: string) {
+  return /^XQ[12]$/.test(model) ? 'xq' : model.replace(/[- ]/g, '').toLowerCase();
+}
