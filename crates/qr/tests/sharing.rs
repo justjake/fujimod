@@ -75,6 +75,15 @@ fn minification_preserves_utf8_escapes_and_key_order() {
     );
 }
 #[test]
+fn scanner_requires_a_fujimod_link_even_for_valid_recipe_data() {
+    let (_, payload) = RECIPE_LINK.split_once("v1=").unwrap();
+    let unrelated = format!("https://example.org/recipe#?v1={payload}");
+    for input in [RECIPE, SETTINGS, payload, &unrelated] {
+        assert!(matches!(Document::parse(input), Err(Error::Link)));
+    }
+}
+
+#[test]
 fn checked_bounds_and_malformed_links() {
     let max = format!(r#"{{"x":"{}"}}"#, "a".repeat(MAX_JSON - 8));
     let d = Document::new(Kind::Recipe, &max).unwrap();

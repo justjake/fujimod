@@ -2,7 +2,11 @@
 
 [FujiMod QR sharing](https://fujimod.com/qr) works through the camera display
 and lens. The Rust library handles the two FujiMod v1 links without USB, Wi-Fi
-or Bluetooth.
+or Bluetooth. A camera needs the FujiMod scanner to read a phone display.
+Stock camera recipe writes use a separate [USB workflow](../fuji-ptp/SETTINGS.md).
+
+The scanner accepts only FujiMod v1 links. Reject bare encoded data, plain
+JSON and unrelated links without opening a browser or sending a camera command.
 
 - To share from the app, construct a `Document` from a FujiMod recipe or
   settings file. Draw `symbol()` with square, unscaled modules at an integer
