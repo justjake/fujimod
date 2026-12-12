@@ -1,17 +1,18 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 174 126" width="1044" height="756" role="img" aria-label="Fujifilm X100V">
 <title>Fujifilm X100V</title>
 <style>
-svg{stroke-linejoin:round;stroke-linecap:round;fill:#010101;stroke:#c7c7cc;stroke-width:.78}
-.out{stroke:#ddd;stroke-width:.98}
-.mid{stroke:#a7a7ac;stroke-width:.7}
-.shade{stroke:#606065;stroke-width:.63}
-.thin{stroke:#85858a;stroke-width:.44}
-.light{stroke:#e3e3e7;stroke-width:.6}
+svg{stroke-linejoin:round;stroke-linecap:round;fill:#010101;stroke:#c7c7cc;stroke-width:0.78}
+.out{stroke:#ddd;stroke-width:0.98}
+.mid{stroke:#a7a7ac;stroke-width:0.7}
+.shade{stroke:#606065;stroke-width:0.63}
+.thin{stroke:#85858a;stroke-width:0.44}
+.light{stroke:#e3e3e7;stroke-width:0.6}
 .solid{fill:#d1d1d6;stroke:none}
 .dot{fill:#959599;stroke:none}
 .ink{fill:none}
-.fine{stroke:#87878d;stroke-width:.36;fill:none}
-text{font-family:Arial,Helvetica,sans-serif;fill:#eee;stroke:none;font-weight:600;letter-spacing:.14px;text-anchor:middle}
+.fine{stroke:#87878d;stroke-width:0.36;fill:none}
+.halo{display:none}
+text{font-family:Arial, Helvetica, sans-serif;fill:#eee;stroke:none;font-weight:600;letter-spacing:0.14px;text-anchor:middle}
 @media(max-width:255px){
  .micro{display:none}
  .out{stroke-width:1.16}
@@ -61,11 +62,13 @@ text{font-family:Arial,Helvetica,sans-serif;fill:#eee;stroke:none;font-weight:60
 <path class="fine sm" d="M14.86 1.35v2"/>
 <path class="light micro" d="M8 .3v1.6"/>
 </g>
+<g data-part="shutter_button">
 <g transform="translate(23.5 1) ">
 <rect class="mid" x="-6" y="2.6" width="13.5" height="2.6" rx="0.7"/>
 <rect class="mid" x="-4.6" y="0.9" width="9.2" height="2.6" rx="0.6"/>
 <rect class="thin sm" x="-2.5" y="0" width="5" height="1.1" rx="0.5"/>
 <path class="thin sm" d="M-4.4 2.1h8.8"/>
+</g>
 </g>
 <g transform="translate(32 0.65) ">
 <rect class="need" x="0" y="0" width="19.5" height="6" rx="1"/>
@@ -93,6 +96,7 @@ text{font-family:Arial,Helvetica,sans-serif;fill:#eee;stroke:none;font-weight:60
 <path class="mid ink" d="M0 21.2H128M0 71.6H128"/>
 <path class="thin sm ink" d="M3 6.5V21.2M124 1.7V70.8M21.3 7V20.2"/>
 <path class="shade ink" d="M23 6V21.2Q20 34 21 51L23 71.6"/>
+<g data-part="front_command_dial.press">
 <g transform="translate(22.4 14) ">
 <rect class="shade" x="-7" y="-1.95" width="14" height="4.1" rx="1"/>
 <rect class="mid sm" x="-6" y="-1.5" width="12" height="3" rx="0.75"/>
@@ -107,12 +111,20 @@ text{font-family:Arial,Helvetica,sans-serif;fill:#eee;stroke:none;font-weight:60
 <path class="fine sm" d="M3.5-.95V1"/>
 <path class="fine sm" d="M4.5-.95V1"/>
 </g>
+<g class="halo">
+<rect class="ink" x="14.2" y="10.45" width="16.4" height="7.1" rx="2"/>
+</g>
+</g>
 <g transform="translate(41.5 15.8) ">
+<g data-part="viewfinder_selector">
 <rect class="mid" x="-1.65" y="-10.3" width="3.3" height="9" rx="1.2"/>
+</g>
 <path class="light sm" d="M0-9v2.7"/>
+<g data-part="fn2_button">
 <circle class="mid" cx="0" cy="0" r="4.95"/>
 <circle class="thin sm" cx="0" cy="0" r="4"/>
 <path class="light micro ink" d="M-4.15 0a4.15 4.15 0 0 1 4.15 -4.15"/>
+</g>
 <path class="shade sm" d="M-2.6-1.4L0-3V3l-2.6-1.4Z"/>
 </g>
 <circle class="mid" cx="54" cy="7.5" r="2.05"/>
@@ -148,7 +160,9 @@ text{font-family:Arial,Helvetica,sans-serif;fill:#eee;stroke:none;font-weight:60
 </g>
 <g transform="translate(74.8 43) ">
 <path class="mid" d="M-26-7l-4 1.8V5.2l4 1.8m52 0 4-1.8V-5.2L26-7"/>
+<g data-part="aperture_ring">
 <circle class="mid" cx="0" cy="0" r="28.3"/>
+</g>
 <circle class="thin sm" cx="0" cy="0" r="26.85"/>
 <g transform="translate(0 0) rotate(0)">
 <path class="fine micro" d="M0-27v-.87"/>
@@ -510,9 +524,13 @@ text{font-family:Arial,Helvetica,sans-serif;fill:#eee;stroke:none;font-weight:60
 <g transform="translate(0 0) rotate(357)">
 <path class="fine micro" d="M0-27v-.87"/>
 </g>
+<g data-part="focus_ring">
 <circle class="out" cx="0" cy="0" r="24.4"/>
+</g>
 <circle class="thin sm" cx="0" cy="0" r="23.1"/>
+<g data-part="front_ring">
 <circle class="mid" cx="0" cy="0" r="20.2"/>
+</g>
 <circle class="thin micro" cx="0" cy="0" r="19.25"/>
 <circle class="shade" cx="0" cy="0" r="14.6"/>
 <g class="sm">

@@ -1,17 +1,18 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 174 126" width="1044" height="756" role="img" aria-label="Fujifilm X-T50">
 <title>Fujifilm X-T50</title>
 <style>
-svg{stroke-linejoin:round;stroke-linecap:round;fill:#010101;stroke:#c7c7cc;stroke-width:.78}
-.out{stroke:#ddd;stroke-width:.98}
-.mid{stroke:#a7a7ac;stroke-width:.7}
-.shade{stroke:#606065;stroke-width:.63}
-.thin{stroke:#85858a;stroke-width:.44}
-.light{stroke:#e3e3e7;stroke-width:.6}
+svg{stroke-linejoin:round;stroke-linecap:round;fill:#010101;stroke:#c7c7cc;stroke-width:0.78}
+.out{stroke:#ddd;stroke-width:0.98}
+.mid{stroke:#a7a7ac;stroke-width:0.7}
+.shade{stroke:#606065;stroke-width:0.63}
+.thin{stroke:#85858a;stroke-width:0.44}
+.light{stroke:#e3e3e7;stroke-width:0.6}
 .solid{fill:#d1d1d6;stroke:none}
 .dot{fill:#959599;stroke:none}
 .ink{fill:none}
-.fine{stroke:#87878d;stroke-width:.36;fill:none}
-text{font-family:Arial,Helvetica,sans-serif;fill:#eee;stroke:none;font-weight:600;letter-spacing:.14px;text-anchor:middle}
+.fine{stroke:#87878d;stroke-width:0.36;fill:none}
+.halo{display:none}
+text{font-family:Arial, Helvetica, sans-serif;fill:#eee;stroke:none;font-weight:600;letter-spacing:0.14px;text-anchor:middle}
 @media(max-width:255px){
  .micro{display:none}
  .out{stroke-width:1.16}
@@ -109,17 +110,20 @@ text{font-family:Arial,Helvetica,sans-serif;fill:#eee;stroke:none;font-weight:60
 <path class="fine sm" d="M12.83 1.35v0.6"/>
 <path class="light micro" d="M7 .3v1.6"/>
 </g>
+<g data-part="shutter_button">
 <g transform="translate(19.7 7.800) ">
 <rect class="mid" x="-6" y="2.6" width="13.5" height="2.6" rx="0.7"/>
 <rect class="mid" x="-4.6" y="0.9" width="9.2" height="2.6" rx="0.6"/>
 <rect class="thin sm" x="-2.5" y="0" width="5" height="1.1" rx="0.5"/>
 <path class="thin sm" d="M-4.4 2.1h8.8"/>
 </g>
+</g>
 <path class="out" d="M0 30.7L3.5 14.8Q3.5 13.4 5.5 13.4H118.3Q120.3 13.4 120.3 14.8L123.8 30.7V82Q123.8 84 121.8 84H2Q0 84 0 82Z"/>
 <path class="mid ink" d="M0 30.7H123.8M0 79.35H123.8"/>
 <path class="thin sm ink" d="M6.5 14.4L3 30M117.3 14.4L120.8 30M4 82.6H119.8"/>
 <path class="shade ink" d="M32 30.7C31 36.7 20 37.7 20 53.7V79.35M29 30.7C27 34.7 18 35.7 18 52.7V79.35"/>
 <path class="thin sm ink" d="M11 13.5l2 10q1 3 7 3t7-3l2-10"/>
+<g data-part="front_command_dial.press">
 <g transform="translate(20 21.85) ">
 <rect class="shade" x="-8" y="-1.95" width="16" height="4.1" rx="1"/>
 <rect class="mid sm" x="-7" y="-1.5" width="14" height="3" rx="0.75"/>
@@ -136,6 +140,10 @@ text{font-family:Arial,Helvetica,sans-serif;fill:#eee;stroke:none;font-weight:60
 <path class="fine sm" d="M4.5-.95V1"/>
 <path class="fine sm" d="M5.5-.95V1"/>
 </g>
+<g class="halo">
+<rect class="ink" x="10.8" y="18.3" width="18.4" height="7.1" rx="2"/>
+</g>
+</g>
 <circle class="mid" cx="42.6" cy="22.3" r="2.25"/>
 <circle class="solid" cx="42.6" cy="22.3" r="1.349"/>
 <circle class="dot micro" cx="43" cy="22.7" r="0.652"/>
@@ -149,9 +157,11 @@ text{font-family:Arial,Helvetica,sans-serif;fill:#eee;stroke:none;font-weight:60
 <text class="" x="108.8" y="24" font-size="5.2" textLength="15.6" lengthAdjust="spacingAndGlyphs">X-T50</text>
 <g transform="translate(71.8 50.8) ">
 <path class="shade" d="M-26 9l-5.2 9.6a5.7 5.7 0 0 0 7 8.1l10.4-3.5Z"/>
+<g data-part="lens_release_button">
 <circle class="mid" cx="-26.1" cy="21.25" r="4.1"/>
 <circle class="thin sm" cx="-26.1" cy="21.25" r="3.149"/>
 <path class="light micro ink" d="M-29.400 21.25a3.3 3.3 0 0 1 3.3 -3.3"/>
+</g>
 <path class="mid ink" d="M-27.7 19.6l3.2 3.3"/>
 <circle class="out" cx="0" cy="0" r="28.7"/>
 <circle class="thin sm" cx="0" cy="0" r="27.65"/>
@@ -234,6 +244,7 @@ text{font-family:Arial,Helvetica,sans-serif;fill:#eee;stroke:none;font-weight:60
 <path class="fine micro" d="M-8.7-21.2A23 23 0 0 1 8.7-21.2"/>
 </g>
 </g>
+<g data-part="focus_mode_selector">
 <g transform="translate(107.1 68.6) ">
 <circle class="mid" cx="0" cy="0" r="6.3"/>
 <circle class="thin sm" cx="0" cy="0" r="4.7"/>
@@ -244,6 +255,7 @@ text{font-family:Arial,Helvetica,sans-serif;fill:#eee;stroke:none;font-weight:60
 <text class="sm" x="-5.5" y="-5.1" font-size="2.5" textLength="2.25" lengthAdjust="spacingAndGlyphs">M</text>
 <text class="sm" x="-2.25" y="-6.85" font-size="2.5" textLength="1.9" lengthAdjust="spacingAndGlyphs">C</text>
 <text class="sm" x="1.1" y="-7.15" font-size="2.5" textLength="1.8" lengthAdjust="spacingAndGlyphs">S</text>
+</g>
 </g>
 </g>
 </svg>

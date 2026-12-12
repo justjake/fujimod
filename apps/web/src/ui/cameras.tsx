@@ -1,4 +1,13 @@
-import { For, Show, createEffect, createSignal, onCleanup, onSettled } from 'solid-js';
+import {
+  lazy,
+  Loading,
+  For,
+  Show,
+  createEffect,
+  createSignal,
+  onCleanup,
+  onSettled,
+} from 'solid-js';
 import { phases, started, stepPassed, type FirmwareProgress, type Phase } from './camera-progress';
 import './cameras.css';
 export interface Generation {
@@ -181,13 +190,30 @@ const illustrations = import.meta.glob<string>('./camera-illustrations/*.generat
   import: 'default',
   query: '?url&no-inline',
 });
-function CameraIllustration(props: { model: string }) {
+const CameraDialog = lazy(() => import('./camera-views/Explorer'));
+function CameraThumbnail(props: { model: string }) {
+  const [open, setOpen] = createSignal(false);
   const src = () =>
     illustrations[`./camera-illustrations/${props.model.replaceAll(' ', '-')}.generated.svg`];
   return (
     <Show when={src()}>
       {(url) => (
-        <img class="camera-illustration" src={url()} width="76" height="55" loading="lazy" alt="" />
+        <>
+          <button
+            type="button"
+            class="camera-illustration"
+            aria-label={'Explore ' + props.model + ' controls'}
+            aria-haspopup="dialog"
+            onClick={() => setOpen(true)}
+          >
+            <img src={url()} width="76" height="55" loading="lazy" alt="" />
+          </button>
+          <Show when={open()}>
+            <Loading>
+              <CameraDialog model={props.model} close={() => setOpen(false)} />
+            </Loading>
+          </Show>
+        </>
       )}
     </Show>
   );
@@ -195,7 +221,7 @@ function CameraIllustration(props: { model: string }) {
 function ProgressRow(props: { progress: FirmwareProgress; tips: Tips; nextRelease: boolean }) {
   return (
     <div class={{ 'progress-row': true, 'next-release': props.nextRelease }}>
-      <CameraIllustration model={props.progress.model} />
+      <CameraThumbnail model={props.progress.model} />
       <div class="progress-heading">
         <span class="name">{props.progress.model}</span>
         <span class="version">{props.progress.version}</span>
@@ -240,7 +266,7 @@ function GenerationGroup(props: {
           <For each={rest()}>
             {(model) => (
               <span>
-                <CameraIllustration model={model} />
+                <CameraThumbnail model={model} />
                 {model}
               </span>
             )}

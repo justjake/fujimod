@@ -1,17 +1,18 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 174 126" width="1044" height="756" role="img" aria-label="Fujifilm X-S1">
 <title>Fujifilm X-S1</title>
 <style>
-svg{stroke-linejoin:round;stroke-linecap:round;fill:#010101;stroke:#c7c7cc;stroke-width:.78}
-.out{stroke:#ddd;stroke-width:.98}
-.mid{stroke:#a7a7ac;stroke-width:.7}
-.shade{stroke:#606065;stroke-width:.63}
-.thin{stroke:#85858a;stroke-width:.44}
-.light{stroke:#e3e3e7;stroke-width:.6}
+svg{stroke-linejoin:round;stroke-linecap:round;fill:#010101;stroke:#c7c7cc;stroke-width:0.78}
+.out{stroke:#ddd;stroke-width:0.98}
+.mid{stroke:#a7a7ac;stroke-width:0.7}
+.shade{stroke:#606065;stroke-width:0.63}
+.thin{stroke:#85858a;stroke-width:0.44}
+.light{stroke:#e3e3e7;stroke-width:0.6}
 .solid{fill:#d1d1d6;stroke:none}
 .dot{fill:#959599;stroke:none}
 .ink{fill:none}
-.fine{stroke:#87878d;stroke-width:.36;fill:none}
-text{font-family:Arial,Helvetica,sans-serif;fill:#eee;stroke:none;font-weight:600;letter-spacing:.14px;text-anchor:middle}
+.fine{stroke:#87878d;stroke-width:0.36;fill:none}
+.halo{display:none}
+text{font-family:Arial, Helvetica, sans-serif;fill:#eee;stroke:none;font-weight:600;letter-spacing:0.14px;text-anchor:middle}
 @media(max-width:255px){
  .micro{display:none}
  .out{stroke-width:1.16}
@@ -93,11 +94,14 @@ text{font-family:Arial,Helvetica,sans-serif;fill:#eee;stroke:none;font-weight:60
 <text class="" x="78" y="20.7" font-size="6.15" textLength="30" lengthAdjust="spacingAndGlyphs">FUJIFILM</text>
 <path class="mid" d="M.2 47H32Q27 59 27 77V103L23 106H4Q0 106 .2 103ZM4 52H25M3 101H25"/>
 <rect class="mid" x="4" y="35" width="20" height="9" rx="4"/>
+<g data-part="shutter_button">
 <rect class="need" x="7" y="33" width="14" height="7" rx="3.4"/>
+</g>
 <circle class="mid" cx="37.5" cy="44.7" r="2.25"/>
 <circle class="solid" cx="37.5" cy="44.7" r="1.349"/>
 <circle class="dot micro" cx="37.9" cy="45.1" r="0.652"/>
 <text class="" x="124" y="44" font-size="5.15" textLength="14.65" lengthAdjust="spacingAndGlyphs">X-S1</text>
+<g data-part="focus_mode_selector">
 <g transform="translate(126 72) ">
 <circle class="mid" cx="0" cy="0" r="6.3"/>
 <circle class="thin sm" cx="0" cy="0" r="4.7"/>
@@ -109,12 +113,15 @@ text{font-family:Arial,Helvetica,sans-serif;fill:#eee;stroke:none;font-weight:60
 <text class="sm" x="-2.25" y="-6.85" font-size="2.5" textLength="1.9" lengthAdjust="spacingAndGlyphs">C</text>
 <text class="sm" x="1.1" y="-7.15" font-size="2.5" textLength="1.8" lengthAdjust="spacingAndGlyphs">S</text>
 </g>
+</g>
 <circle class="mid" cx="56" cy="36" r="3.6"/>
 <circle class="thin sm" cx="56" cy="36" r="2.650"/>
 <path class="light micro ink" d="M53.199 36a2.8 2.8 0 0 1 2.8 -2.8"/>
 <path class="shade" d="M43 52L50 38Q70 26 100 34Q112 36 115 55L121 77L116 106H49L42 91Z"/>
 <g transform="translate(80.4 69) ">
+<g data-part="control_ring">
 <circle class="mid" cx="0" cy="0" r="38"/>
+</g>
 <circle class="thin sm" cx="0" cy="0" r="36.8"/>
 <g transform="translate(0 0) rotate(0)">
 <path class="fine micro" d="M0 -37.67v.63"/>

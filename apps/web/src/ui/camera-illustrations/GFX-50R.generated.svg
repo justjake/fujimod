@@ -1,17 +1,18 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 174 126" width="1044" height="756" role="img" aria-label="Fujifilm GFX 50R">
 <title>Fujifilm GFX 50R</title>
 <style>
-svg{stroke-linejoin:round;stroke-linecap:round;fill:#010101;stroke:#c7c7cc;stroke-width:.78}
-.out{stroke:#ddd;stroke-width:.98}
-.mid{stroke:#a7a7ac;stroke-width:.7}
-.shade{stroke:#606065;stroke-width:.63}
-.thin{stroke:#85858a;stroke-width:.44}
-.light{stroke:#e3e3e7;stroke-width:.6}
+svg{stroke-linejoin:round;stroke-linecap:round;fill:#010101;stroke:#c7c7cc;stroke-width:0.78}
+.out{stroke:#ddd;stroke-width:0.98}
+.mid{stroke:#a7a7ac;stroke-width:0.7}
+.shade{stroke:#606065;stroke-width:0.63}
+.thin{stroke:#85858a;stroke-width:0.44}
+.light{stroke:#e3e3e7;stroke-width:0.6}
 .solid{fill:#d1d1d6;stroke:none}
 .dot{fill:#959599;stroke:none}
 .ink{fill:none}
-.fine{stroke:#87878d;stroke-width:.36;fill:none}
-text{font-family:Arial,Helvetica,sans-serif;fill:#eee;stroke:none;font-weight:600;letter-spacing:.14px;text-anchor:middle}
+.fine{stroke:#87878d;stroke-width:0.36;fill:none}
+.halo{display:none}
+text{font-family:Arial, Helvetica, sans-serif;fill:#eee;stroke:none;font-weight:600;letter-spacing:0.14px;text-anchor:middle}
 @media(max-width:255px){
  .micro{display:none}
  .out{stroke-width:1.16}
@@ -58,11 +59,13 @@ text{font-family:Arial,Helvetica,sans-serif;fill:#eee;stroke:none;font-weight:60
 <path class="fine sm" d="M11.82 1.35v1"/>
 <path class="light micro" d="M6.5 .3v1.6"/>
 </g>
+<g data-part="shutter_button">
 <g transform="translate(24 0.6) ">
 <rect class="mid" x="-6" y="2.6" width="13.5" height="2.6" rx="0.7"/>
 <rect class="mid" x="-4.6" y="0.9" width="9.2" height="2.6" rx="0.6"/>
 <rect class="thin sm" x="-2.5" y="0" width="5" height="1.1" rx="0.5"/>
 <path class="thin sm" d="M-4.4 2.1h8.8"/>
+</g>
 </g>
 <g transform="translate(34 0.7) ">
 <rect class="need" x="0" y="0" width="24" height="7" rx="1"/>
@@ -106,9 +109,11 @@ text{font-family:Arial,Helvetica,sans-serif;fill:#eee;stroke:none;font-weight:60
 <path class="light micro ink" d="M144.55 31a3.45 3.45 0 0 1 3.45 -3.45"/>
 <g transform="translate(89.25 53) ">
 <path class="shade" d="M-36 11l-6 15q-2 10 10 8l13-3Z"/>
+<g data-part="lens_release_button">
 <circle class="mid" cx="-35.8" cy="28.5" r="4.85"/>
 <circle class="thin sm" cx="-35.8" cy="28.5" r="3.899"/>
 <path class="light micro ink" d="M-39.85 28.5a4.05 4.05 0 0 1 4.05 -4.05"/>
+</g>
 <circle class="shade" cx="0" cy="0" r="40.4"/>
 <circle class="out" cx="0" cy="0" r="39"/>
 <circle class="thin sm" cx="0" cy="0" r="37.9"/>

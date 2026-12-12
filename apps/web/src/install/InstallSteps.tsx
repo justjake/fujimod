@@ -1,4 +1,13 @@
-import { For, Show, createEffect, createMemo, createSignal, onSettled } from 'solid-js';
+import {
+  lazy,
+  Loading,
+  For,
+  Show,
+  createEffect,
+  createMemo,
+  createSignal,
+  onSettled,
+} from 'solid-js';
 import type { JSX } from '@solidjs/web';
 import { catalog, initialize, type PhysicalControls } from 'fujimod';
 import { PowerComboKeys } from '@fujimod/emulator-ui/ui/power-combo';
@@ -20,6 +29,8 @@ export interface InstallCamera {
   /** Model and version as the step text names them: `X70 version 1.10`. */
   name: string;
 }
+
+const CameraBootChord = lazy(() => import('../ui/camera-views/BootChord'));
 
 interface CameraControls {
   camera: InstallCamera;
@@ -85,6 +96,11 @@ export function InstallSteps(props: {
             <b>{entry.camera.name}</b>
           </Show>
           <PowerComboKeys controls={entry.controls} modes={[mode]} />
+          <Show when={mode === 'sd'}>
+            <Loading>
+              <CameraBootChord controls={entry.controls} />
+            </Loading>
+          </Show>
         </div>
       )}
     </For>
