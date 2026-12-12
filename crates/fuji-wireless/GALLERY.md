@@ -1,5 +1,10 @@
 # Gallery, remote view and wireless tether
 
+Camera Remote and XApp are Fujifilm app names used here to identify the
+older and newer camera-side Wi-Fi protocols. The SDK connects directly to
+the camera. Neither app is required. Use `open_detected` when the protocol is
+unknown. [PC AUTO SAVE](README.md#pc-auto-save) uses a separate transfer flow.
+
 These modules operate on an already-open `fujimod_ptp::Session`. Platform code
 owns BLE handoff, Wi-Fi association, sockets, deadlines and reconnection. Keep
 Nagle enabled on the command TCP socket: the existing `StreamTransport` writes
@@ -458,7 +463,7 @@ and [libfuji's download implementation](https://github.com/petabyt/libfuji/blob/
 Legacy resizing, legacy GPS negotiation, and an automatic XApp queue receiver
 still need verified wire sequences.
 
-## XApp battery gauge
+## Camera battery level over XApp Wi-Fi
 
 `Negotiation::xapp_battery` retains the last battery-bearing D212 response
 seen while waiting for gallery access when the negotiated profile is XApp.
