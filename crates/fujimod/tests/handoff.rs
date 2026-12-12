@@ -168,12 +168,20 @@ fn gallery_keeps_ble_name_and_bound_interface_and_releases_once() {
                 .await
                 .is_err()
         );
+        let limits = fujimod::camera::photos::CatalogLimits {
+            max_objects: 5,
+            max_page: 2,
+            max_thumbnail_bytes: 1024,
+        };
+        assert!(link.photos(limits).is_err());
         link.open_gallery(ACCESS, 5, TIME, pending()).await.unwrap();
+        assert_eq!(link.photos(limits).unwrap().len(), 2);
         assert_eq!(link.gallery().unwrap().1.gallery.handles, [1, 2]);
         assert_eq!(platform.disconnects, 0);
         link.close(&mut platform, TIME).await.unwrap();
         link.close(&mut platform, TIME).await.unwrap();
         assert!(link.gallery().is_none());
+        assert!(link.photos(limits).is_err());
         assert_eq!(platform.disconnects, 1);
         let log = history.lock().unwrap();
         assert_eq!((log.joins, log.departures), (1, 1));
