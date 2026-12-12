@@ -43,3 +43,22 @@ After review, persist recovery data and obtain explicit application-level approv
 before creating a `WritePermit`. `apply` still performs its own strict plan,
 authorization, identity/mode and stale-state checks. A favorable review does not
 replace any of those checks.
+
+## Apply one reviewed patch
+
+1. Capture the destination with `archive::capture` or load its recovery archive
+   using `Archive::from_json` and the destination's trusted capability map.
+2. Call `archive.prepare_recipe(&caps, slot, &requested)`. The resulting
+   `SlotPatch` retains the archived destination and borrows the exact recipe
+   and capabilities. Present `destination()`, `requested()` and `review()`.
+   The requested recipe name labels the source. The patch leaves the
+   destination slot name alone.
+3. If the review succeeds, persist the recovery archive to durable storage
+   before obtaining the user's approval. A caller must already have qualified
+   this body and firmware. A string supplied to the SDK cannot establish the
+   underlying evidence.
+4. Call `patch.apply(&mut session, permit)`. This consumes the patch and
+   permit. The writer checks the current camera identity, USB mode and
+   destination property values again. The slot number identifies the target,
+   independently of the displayed name. Inspect `ApplyFailure` for the
+   mutation and rollback outcomes before preparing another review.

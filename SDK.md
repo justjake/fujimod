@@ -65,6 +65,34 @@ cargo run -p fujimod-fuji-wireless --example import -- HOST:PORT DIRECTORY track
 cargo run -p fujimod-photo-metadata --bin geotag -- track.gpx input.jpg output.jpg -18000 -30
 ```
 
+## Import a look and review a custom slot
+
+Use [`raw_conversion::look::Source`](crates/raw-conversion/README.md#import-a-portable-camera-recipe)
+to extract one portable recipe from a local photo, X RAW Studio profile, FujiKit
+document or supported backup. This step runs offline. Inspect `unresolved()`
+before accepting a subset. A photograph only records some of the original settings.
+
+```sh
+cargo run -p fujimod-raw-conversion --example recipe_file -- photo DSCF0001.JPG
+cargo run -p fujimod-raw-conversion --example recipe_file -- fp3 look.FP3
+cargo run -p fujimod-raw-conversion --example recipe_file -- fujikit looks.json 2
+```
+
+The example prints portable JSON on success. Use a fresh file for saved output.
+To send settings to a stock camera, select USB RAW CONV./BACKUP RESTORE,
+read the destination, and [review compatibility](crates/fuji-ptp/REVIEW.md).
+The USB example supports `export-recipe 2 look.json` and
+`review-recipe 2 look.json`. Reading a slot changes the camera's edit cursor.
+The review displays changes and any incompatibilities with C2. It uses the
+read-only profile, so it also reports the missing write qualification.
+
+For a qualified body, `apply-recipe 2 look.json recovery.json --qualification REFERENCE`
+requires the caller's qualification reference for that exact body and firmware.
+It captures every slot, checks the requested patch, saves a new recovery
+archive, and prompts for `APPLY C2` in a terminal before changing C2. The
+destination name stays unchanged. See [the example](crates/fujimod/examples/camera_usb.rs)
+for the same sequence an application can use with its own storage and approval UI.
+
 ## Share a recipe with FujiMod
 
 Use `qr::Document` with a FujiMod recipe file to display a code on the phone.
