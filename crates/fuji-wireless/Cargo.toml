@@ -16,3 +16,10 @@ doctest = false
 fujimod-ptp.workspace = true
 futures-lite.workspace = true
 futures-timer.workspace = true
+serde = { workspace = true, features = ["derive"] }
+
+[dev-dependencies]
+serde_json.workspace = true
+fujimod-photo-metadata.workspace = true
+sha2.workspace = true
+tempfile = "3"

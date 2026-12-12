@@ -37,8 +37,8 @@ photos on the SD card. The client sets its own state to 3, echoes `0xDF23`
 1). Handles are positions `1..=N`, newest last, and change from one import to
 the next. The camera keeps no record of what it sent, so the PC keeps its own
 list of saved photos, keyed by the camera's name, file name, capture date and
-size; `unsaved` reads from the newest photo back and stops at the first saved
-one. The client reads each photo in 1 MiB parts (`GetPartialObject`) and
+size. `unsaved` checks every position newest first. If an import stopped after
+saving only the newest photo, older files are still eligible on the next run. The client reads each photo in 1 MiB parts (`GetPartialObject`) and
 shows its progress on the camera as `0xD228` text, `saved/total`.
 
 After the last photo, the client sets `0xD227` to 0 and the camera answers
@@ -62,7 +62,21 @@ alone, with the emulator's virtual PC on the access point and a photo on the
 SD card. It registers the PC through the camera's menus, starts PC AUTO SAVE
 and imports the photo with this library through the virtual PC's loopback
 bridge to the camera's port 55740; the camera then ends the session and
-closes the connection.
+closes the connection. A second test verifies the same completion screen when
+the single offered photo has already been saved.
 
-`examples/import.rs` runs the same import against any camera address and
-saves the photos its directory lacks.
+## Resumable imports
+
+Pass the session and camera name returned by `connect` to `import::receive`.
+Its `Destination` supplies a receipt lookup, a validated resume offset, a writer
+and a completion callback. Persist the receipt after the file is durable. Use
+`SavedList` for a serializable index or provide your own database. Geotagging
+may change the local size, so keep the original identity from the listing.
+
+The progress callback can return false to abort between transactions. If the
+camera ends the stream, reconnect for a fresh listing. Never reuse an old
+handle. An error during abort is returned alongside the original error.
+
+The [import example](examples/import.rs) accepts a destination directory and
+an optional GPX track. See [gallery and tethering](GALLERY.md) for other
+connection modes.

@@ -18,8 +18,7 @@ use crate::state::{
 };
 use crate::{Error, Result};
 use fujimod_ptp::{
-    GET_DEVICE_PROP_VALUE, GET_OBJECT_INFO, GET_PARTIAL_OBJECT, ObjectInfo, SET_DEVICE_PROP_VALUE,
-    Session, Transport, write_string,
+    GET_DEVICE_PROP_VALUE, ObjectInfo, SET_DEVICE_PROP_VALUE, Session, Transport, write_string,
 };
 use futures_lite::io::{AsyncRead, AsyncWrite};
 use std::time::Duration;
@@ -74,7 +73,9 @@ pub async fn begin_import<T: Transport>(session: &mut Session<T>) -> Result<u32>
 }
 
 /// What identifies a photo from one import to the next.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub struct Photo {
     pub filename: String,
     pub capture_date: String,
@@ -90,20 +91,30 @@ impl From<&ObjectInfo> for Photo {
     }
 }
 
-/// The photos newer than the newest saved one, newest first, with their
-/// handles. Reading stops at the first photo `saved` accepts, so a new photo
-/// behind it (one written where a deleted photo was) needs a full listing with
-/// [`object_info`].
+/// Reconcile every offered position, newest first. A previous interrupted
+/// import may already have saved the newest files but missed older ones.
 pub async fn unsaved<T: Transport>(
     session: &mut Session<T>,
     count: u32,
     saved: impl Fn(&Photo) -> bool,
 ) -> Result<Vec<(u32, ObjectInfo)>> {
+    scan(session, count, saved, || true).await
+}
+
+pub(crate) async fn scan<T: Transport>(
+    session: &mut Session<T>,
+    count: u32,
+    saved: impl Fn(&Photo) -> bool,
+    mut proceed: impl FnMut() -> bool,
+) -> Result<Vec<(u32, ObjectInfo)>> {
     let mut photos = Vec::new();
     for handle in (1..=count).rev() {
+        if !proceed() {
+            return Err(Error::Canceled);
+        }
         let info = object_info(session, handle).await?;
         if saved(&Photo::from(&info)) {
-            break;
+            continue;
         }
         photos.push((handle, info));
     }
@@ -114,8 +125,7 @@ pub async fn object_info<T: Transport>(
     session: &mut Session<T>,
     handle: u32,
 ) -> Result<ObjectInfo> {
-    let data = session.call(GET_OBJECT_INFO, &[handle], None).await?.data;
-    Ok(ObjectInfo::parse(&data)?)
+    Ok(session.object_info(handle).await?)
 }
 
 /// The photo's bytes, read in parts of [`PART`] bytes.
@@ -127,6 +137,9 @@ pub async fn download<T: Transport>(
     let mut bytes = Vec::new();
     while bytes.len() < info.size as usize {
         let part = download_part(session, handle, bytes.len() as u32).await?;
+        if part.len() > info.size as usize - bytes.len() {
+            return Err(Error::Protocol("photo exceeded its advertised size".into()));
+        }
         if part.is_empty() {
             return Err(Error::Protocol(format!(
                 "{} ended at {} of {} bytes",
@@ -146,10 +159,7 @@ pub async fn download_part<T: Transport>(
     handle: u32,
     offset: u32,
 ) -> Result<Vec<u8>> {
-    Ok(session
-        .call(GET_PARTIAL_OBJECT, &[handle, offset, PART], None)
-        .await?
-        .data)
+    Ok(session.partial(handle, offset, PART).await?)
 }
 
 /// Show on the camera that `saved` of `total` photos are saved.

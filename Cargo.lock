@@ -3659,9 +3659,14 @@ dependencies = [
 name = "fujimod-fuji-wireless"
 version = "0.1.0"
 dependencies = [
+ "fujimod-photo-metadata",
  "fujimod-ptp",
  "futures-lite",
  "futures-timer",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
 ]
 
 [[package]]

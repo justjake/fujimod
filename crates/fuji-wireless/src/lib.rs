@@ -3,6 +3,7 @@
 mod autosave;
 mod connection;
 pub mod discovery;
+pub mod import;
 mod state;
 
 pub use autosave::{
@@ -19,6 +20,12 @@ use std::fmt;
 
 #[derive(Debug)]
 pub enum Error {
+    Canceled,
+    Destination(String),
+    Cleanup {
+        cause: Box<Error>,
+        cleanup: Box<Error>,
+    },
     Ptp(fujimod_ptp::Error),
     /// The camera refused the connection, with its reason code.
     Refused(u32),
@@ -29,6 +36,9 @@ pub enum Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Canceled => write!(f, "import canceled"),
+            Self::Destination(e) => write!(f, "destination: {e}"),
+            Self::Cleanup { cause, cleanup } => write!(f, "{cause}. Cleanup failed: {cleanup}"),
             Self::Ptp(e) => write!(f, "{e}"),
             Self::Refused(code) => write!(f, "the camera refused the connection ({code:#x})"),
             Self::Protocol(e) => write!(f, "Fujifilm Wi-Fi protocol error: {e}"),
@@ -43,3 +53,7 @@ impl From<fujimod_ptp::Error> for Error {
     }
 }
 pub type Result<T> = std::result::Result<T, Error>;
+
+pub mod gallery;
+pub mod remote;
+pub mod tether;
