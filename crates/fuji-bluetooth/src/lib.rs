@@ -43,6 +43,8 @@ pub enum Error {
 /// zero timeout is a nonblocking drain. All I/O must have caller-enforced deadlines.
 #[async_trait]
 pub trait GattClient: Send + Sync {
+    /// Return false only after successful service discovery establishes absence.
+    /// Incomplete/failed discovery must return an error, never false.
     async fn has(&self, characteristic: Uuid) -> Result<bool, Error>;
     async fn secure(&self) -> Result<(), Error>;
     async fn read(&self, characteristic: Uuid) -> Result<Vec<u8>, Error>;
@@ -231,29 +233,41 @@ impl<G: GattClient> Camera<G> {
         Ok(())
     }
     /// Wait for positive AP readiness, then read fresh credentials (secure bodies rotate them).
-    pub async fn wake_wifi(&mut self, function: WifiFunction) -> Result<WifiCredentials, Error> {
-        self.require(&[
-            FujiBle::INDICATION_1,
-            FujiBle::WIFI_WAKE,
-            FujiBle::SSID,
-            FujiBle::PASSWORD,
-        ])
-        .await?;
+    pub async fn wake_wifi(&mut self, request: WifiRequest) -> Result<WifiCredentials, Error> {
+        self.require(&[FujiBle::INDICATION_1, FujiBle::WIFI_WAKE, FujiBle::SSID])
+            .await?;
+        let password_present = self.gatt.has(FujiBle::PASSWORD).await?;
+        if !password_present && request.open_network == OpenNetworkPolicy::Reject {
+            return Err(Error::Invalid(
+                "open camera network requires explicit opt-in",
+            ));
+        }
         self.gatt.subscribe(FujiBle::INDICATION_1, true).await?;
         self.drain(FujiBle::INDICATION_1).await?;
         self.gatt
-            .write(FujiBle::WIFI_WAKE, &(function as u16).to_le_bytes())
+            .write(FujiBle::WIFI_WAKE, &(request.function as u16).to_le_bytes())
             .await?;
         for _ in 0..self.options.max_events {
             let state = self.value(FujiBle::INDICATION_1).await?;
             match word(&state)? {
                 1 | 0x8001 | 0x8003 => {
                     let ssid = text(&self.gatt.read(FujiBle::SSID).await?)?;
-                    let password = text(&self.gatt.read(FujiBle::PASSWORD).await?)?;
+                    let authentication = if password_present {
+                        let password = text(&self.gatt.read(FujiBle::PASSWORD).await?)?;
+                        if password.is_empty() {
+                            return Err(Error::Malformed("empty camera Wi-Fi passphrase"));
+                        }
+                        WifiAuthentication::Passphrase(password)
+                    } else {
+                        WifiAuthentication::Open
+                    };
                     if ssid.is_empty() {
                         return Err(Error::Malformed("empty SSID"));
                     }
-                    return Ok(WifiCredentials { ssid, password });
+                    return Ok(WifiCredentials {
+                        ssid,
+                        authentication,
+                    });
                 }
                 0 | 0x8000 => return Err(Error::Busy),
                 0x8002 => {}
@@ -282,17 +296,47 @@ impl<G: GattClient> Camera<G> {
             .await
     }
 }
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u16)]
 pub enum WifiFunction {
     ImportImage = 1,
     InCameraViewing = 3,
     RemoteShooting = 4,
 }
-/// Credentials deliberately do not implement Debug.
+/// Open networks require a deliberate choice by the calling application.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum OpenNetworkPolicy {
+    #[default]
+    Reject,
+    Allow,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WifiRequest {
+    pub function: WifiFunction,
+    pub open_network: OpenNetworkPolicy,
+}
+/// Authentication inferred only from successfully discovered GATT capabilities.
+#[derive(Clone, PartialEq, Eq)]
+pub enum WifiAuthentication {
+    Open,
+    Passphrase(String),
+}
+impl std::fmt::Debug for WifiAuthentication {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Open => f.write_str("Open"),
+            Self::Passphrase(_) => f.write_str("Passphrase(<redacted>)"),
+        }
+    }
+}
 pub struct WifiCredentials {
     pub ssid: String,
-    pub password: String,
+    pub authentication: WifiAuthentication,
+}
+impl std::fmt::Debug for WifiCredentials {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("WifiCredentials { <redacted> }")
+    }
 }
 #[derive(Debug, Clone, Copy)]
 #[repr(u16)]
