@@ -3,7 +3,8 @@ use crate::recipe::{Recipe, Setting, Value};
 use fujimod_ptp::{self as ptp, DeviceInfo, Session, Transport};
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Identity {
     pub model: String,
     pub firmware: String,
@@ -626,7 +627,12 @@ impl Capabilities {
 }
 
 /// Numeric wire widths are learned from the camera; preserve signed extension.
-fn encoded(setting: Setting, value: &Value, raw: &[u8], width: usize) -> Result<Vec<u8>, String> {
+pub(crate) fn encoded(
+    setting: Setting,
+    value: &Value,
+    raw: &[u8],
+    width: usize,
+) -> Result<Vec<u8>, String> {
     if raw.len() == width {
         return Ok(raw.to_vec());
     }
@@ -660,7 +666,7 @@ pub async fn read_slot<T: Transport>(
     let name = ptp::Reader::new(&raw).string().map_err(|e| e.to_string())?;
     Ok(SavedSlot { snapshot, name })
 }
-fn write_authorized(caps: &Capabilities, permit: &WritePermit) -> Result<(), String> {
+pub(crate) fn write_authorized(caps: &Capabilities, permit: &WritePermit) -> Result<(), String> {
     Capabilities::documented(caps.identity.clone())?;
     if caps.identity.model == "GFX100RF" {
         return Err(
@@ -715,7 +721,7 @@ pub async fn rename_slot<T: Transport>(
     }
     Ok(())
 }
-fn active_recipe(slot: &SavedSlot, caps: &Capabilities) -> Result<Recipe, String> {
+pub(crate) fn active_recipe(slot: &SavedSlot, caps: &Capabilities) -> Result<Recipe, String> {
     let mut recipe = slot.snapshot.recipe(caps);
     if recipe.settings.len() != slot.snapshot.values.len() {
         return Err("slot contains unknown encodings".into());
@@ -739,10 +745,14 @@ async fn transfer_slot<T: Transport>(
     destination: &SavedSlot,
     permit: &WritePermit,
 ) -> Result<(), ApplyFailure> {
-    let desired = active_recipe(source, caps).map_err(|cause| ApplyFailure {
+    let mut desired = active_recipe(source, caps).map_err(|cause| ApplyFailure {
         cause,
         rollback_errors: Vec::new(),
     })?;
+    let current = destination.snapshot.recipe(caps);
+    desired
+        .settings
+        .retain(|setting, value| current.settings.get(setting) != Some(value));
     apply(s, caps, &destination.snapshot, &desired, permit).await?;
     let Target::Slot(slot) = destination.snapshot.target else {
         return Err(ApplyFailure {
@@ -756,6 +766,9 @@ async fn transfer_slot<T: Transport>(
             cause,
             rollback_errors: Vec::new(),
         })?;
+    if now.name == source.name {
+        return Ok(());
+    }
     rename_slot(s, caps, &now, &source.name, permit).await
 }
 /// Copies the source's active recipe and name. Inapplicable remembered controls

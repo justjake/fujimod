@@ -1953,6 +1953,10 @@ dependencies = [
  "fujimod-remote",
  "fujimod-usb",
  "fujimod-workflows",
+ "futures-lite",
+ "futures-timer",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

@@ -66,3 +66,13 @@ fujimod-emulator-cpu-unicorn = { workspace = true, optional = true }
 
 [target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
 fujimod-emulator-cpu-hvf = { workspace = true, optional = true }
+
+[dev-dependencies]
+futures-lite.workspace = true
+futures-timer.workspace = true
+serde_json.workspace = true
+tempfile = "3"
+
+[[example]]
+name = "camera_usb"
+required-features = ["camera-sdk", "usb"]

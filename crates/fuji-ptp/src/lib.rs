@@ -6,3 +6,4 @@ pub mod media;
 pub mod recipe;
 pub mod settings;
 pub mod tether;
+pub mod archive;
