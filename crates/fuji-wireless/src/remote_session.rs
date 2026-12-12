@@ -216,9 +216,9 @@ impl<T: Transport> Shooting<T> {
         canceled: impl Future<Output = ()>,
     ) -> Result<()> {
         self.require_legacy()?;
-        if self.photo_pending {
+        if self.photo_pending || self.recording.is_some() {
             return Err(Error::Protocol(
-                "capture outcome is pending; reconnect before another exposure".into(),
+                "still capture requires an idle camera".into(),
             ));
         }
         bounded(timeout, canceled, async {
@@ -357,8 +357,10 @@ impl<T: Transport> Shooting<T> {
         canceled: impl Future<Output = ()>,
     ) -> Result<()> {
         self.require_legacy()?;
-        if self.recording.is_some() {
-            return Err(Error::Protocol("movie is already recording".into()));
+        if self.recording.is_some() || self.photo_pending {
+            return Err(Error::Protocol(
+                "movie capture requires an idle camera".into(),
+            ));
         }
         bounded(timeout, canceled, async {
             self.recording = Some(remote::start_movie(&mut self.session).await?);
