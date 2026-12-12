@@ -224,6 +224,12 @@ for (const engine of [chromium, webkit]) {
         new URL(page.url()).searchParams.getAll('body').length,
         release.firmwares.length,
       );
+      const notes = page.locator('.home-release-notes');
+      await notes.waitFor();
+      const install = page.locator('#installation');
+      assert.ok((await notes.boundingBox())!.y < (await install.boundingBox())!.y);
+      await page.locator('.release-heading a').click();
+      assert.ok(await install.evaluate((el) => el.getBoundingClientRect().top < 30));
       await page.locator('.release-options').click();
       assert.equal(
         await page.locator('.sd-camera input:checked').count(),
@@ -265,10 +271,7 @@ for (const engine of [chromium, webkit]) {
       await recipeList.first().uncheck();
       assert.ok(await recipeToggle.evaluate((el: HTMLInputElement) => el.indeterminate));
 
-      await page.getByRole('button', { name: 'Release notes' }).click();
-      await page.locator('.home-release-notes').waitFor();
-      await page.getByRole('button', { name: 'Installation' }).click();
-      assert.equal(await recipeList.first().isChecked(), false);
+      assert.ok(await notes.isVisible());
       await page.locator('.release-options').click();
       if (engine === chromium && !mobile) {
         const button = page.getByRole('button', { name: /Download SD card files/ });
