@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 mod banks;
 pub use banks::Banks;
 mod card_boot;
+mod debug_gate;
 pub use card_boot::CardBoot;
 pub mod handoff_result;
 pub use handoff_result::HandoffRange;
