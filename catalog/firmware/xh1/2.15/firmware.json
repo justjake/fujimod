@@ -1,0 +1,21 @@
+{
+  "$schema": "https://fujimod.com/schemas/firmware.schema.json",
+  "schema": 1,
+  "id": "xh1-215",
+  "body_id": "xh1",
+  "version": "2.15",
+  "start": {
+    "kind": "loader"
+  },
+  "update": {
+    "size": 54407600,
+    "sha256": "98187635e5b3e8356fbd9ad91d2d9b45863f2b451d8ce04f3a418d06e99646d0"
+  },
+  "boot_rom": {
+    "content": {
+      "size": 65536,
+      "sha256": "781bd91b2fd60f659016f9070bc03dec5e0325064d649d00f8016f38ead9c1e6"
+    },
+    "address": 4293918720
+  }
+}
