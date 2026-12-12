@@ -60,3 +60,49 @@ await test('application startup passes the selected catalog run and update witho
     assert.throws(() => parseEmulatorManifest({ ...manifest, session: invalid }), /Unsupported/);
   }
 });
+
+await test('a fresh application boot accepts ordered control presses after calibration', () => {
+  const press = { id: 'display_back_button', at: 100, release: 110 };
+  const next = { id: 'menu_ok_button', at: 110, release: 120 };
+  const firstBoot = { ticks: 120, presses: [press, next] };
+  const manifest = parseEmulatorManifest({
+    schema: 1,
+    abi: 1,
+    module: 'camera.mjs',
+    wasm: 'camera.wasm',
+    construction: 'application',
+    session: { configurationId: 'xs10-311' },
+    ticksPerSecond: 54_000_000,
+    bootTicks: 100,
+    firstBoot,
+    output: 1,
+  });
+  assert.deepEqual(manifest.firstBoot, firstBoot);
+  assert.throws(
+    () => parseEmulatorManifest({ ...manifest, construction: 'session' }),
+    /first boot/,
+  );
+  for (const invalid of [
+    null,
+    { ticks: 99, presses: [] },
+    { ...firstBoot, ticks: Number.MAX_SAFE_INTEGER + 1 },
+    { ...firstBoot, presses: {} },
+    { ...firstBoot, presses: [press, { ...next, at: 109 }] },
+    { ...firstBoot, presses: [next, press] },
+  ]) {
+    assert.throws(() => parseEmulatorManifest({ ...manifest, firstBoot: invalid }), /first boot/);
+  }
+  for (const invalid of [
+    null,
+    { ...press, id: ' ' },
+    { ...press, at: 99 },
+    { ...press, at: 100.5 },
+    { ...press, release: 100 },
+    { ...press, release: 120.5 },
+    { ...press, release: 121 },
+    { ...press, release: NaN },
+  ]) {
+    const sequence = { ...firstBoot, presses: [invalid] };
+    assert.throws(() => parseEmulatorManifest({ ...manifest, firstBoot: sequence }), /first boot/);
+  }
+});
