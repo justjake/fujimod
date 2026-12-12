@@ -3,6 +3,7 @@
 //! Facts: helios (MIT), KyleOndy/dotfiles at
 //! c3455dda025d9c834d5a357bdb9e8923743a05c6/nix/pkgs/helios/FUJI_BLOB_FORMAT.md.
 use super::SettingsFile;
+mod look;
 
 pub const SOURCE: &str = "https://github.com/KyleOndy/dotfiles/blob/c3455dda025d9c834d5a357bdb9e8923743a05c6/nix/pkgs/helios/FUJI_BLOB_FORMAT.md";
 const FIRST: usize = 0x7c00;
@@ -126,7 +127,7 @@ impl<'a> Inspector<'a> {
                 meaning: decode(raw),
             });
         };
-        add("Film simulation", 0x4c, film);
+        add("Film simulation", 0x4c, |r| film_name(r).map(str::to_owned));
         add("White balance", -0x18, |r| {
             choice(
                 r,
@@ -265,6 +266,22 @@ impl<'a> Inspector<'a> {
                 },
             );
         }
+        for (name, first, second, decode) in [
+            (
+                "Image quality",
+                anchor + 0x29,
+                anchor - 0x4c,
+                image_quality as fn(u8, u8) -> Option<&'static str>,
+            ),
+            ("AF mode", anchor + 0x6c, anchor + 0x70, af_mode),
+        ] {
+            fields.push(Field {
+                name: name.into(),
+                offset: first,
+                raw: u16::from_le_bytes([bytes[first], bytes[second]]),
+                meaning: decode(bytes[first], bytes[second]).map(str::to_owned),
+            });
+        }
         // Keep the same field ordering in every slot, even when a setting
         // is inactive. A diff compares stored values, independently of mode.
         let offset = anchor - 0x74;
@@ -309,31 +326,47 @@ impl<'a> Inspector<'a> {
 fn choice(raw: u8, values: &[&str]) -> Option<String> {
     values.get(usize::from(raw)).map(|s| (*s).into())
 }
-fn film(raw: u8) -> Option<String> {
-    Some(
-        match raw {
-            1 => "Provia",
-            2 => "Astia",
-            4 => "Velvia",
-            6 => "Sepia",
-            9 => "Monochrome",
-            10 => "Monochrome+R",
-            11 => "Monochrome+Ye",
-            12 => "Monochrome+G",
-            13 => "Pro Neg Std",
-            14 => "Pro Neg Hi",
-            15 => "Classic Chrome",
-            16 => "Classic Neg",
-            17 => "Nostalgic Neg",
-            18 => "Eterna",
-            19 => "Eterna Bleach Bypass",
-            21 => "Acros",
-            22 => "Acros+R",
-            23 => "Acros+Ye",
-            24 => "Acros+G",
-            25 => "Reala Ace",
-            _ => return None,
-        }
-        .into(),
-    )
+fn film_name(raw: u8) -> Option<&'static str> {
+    match raw {
+        1 => Some("PROVIA"),
+        2 => Some("Astia"),
+        4 => Some("Velvia"),
+        6 => Some("Sepia"),
+        9 => Some("Monochrome"),
+        10 => Some("Monochrome+R"),
+        11 => Some("Monochrome+Ye"),
+        12 => Some("Monochrome+G"),
+        13 => Some("PRO Neg. Std"),
+        14 => Some("PRO Neg. Hi"),
+        15 => Some("Classic Chrome"),
+        16 => Some("Classic Neg."),
+        17 => Some("Nostalgic Neg."),
+        18 => Some("ETERNA"),
+        19 => Some("ETERNA Bleach Bypass"),
+        21 => Some("ACROS"),
+        22 => Some("ACROS+R"),
+        23 => Some("ACROS+Ye"),
+        24 => Some("ACROS+G"),
+        25 => Some("REALA ACE"),
+        _ => None,
+    }
+}
+fn image_quality(body: u8, companion: u8) -> Option<&'static str> {
+    match (body, companion) {
+        (0, 0) => Some("FINE"),
+        (1, 0) => Some("NORMAL"),
+        (2, 2) => Some("FINE+RAW"),
+        (3, 2) => Some("NORMAL+RAW"),
+        (4, 1) => Some("RAW"),
+        _ => None,
+    }
+}
+fn af_mode(body: u8, all: u8) -> Option<&'static str> {
+    match (body, all) {
+        (2, 0) => Some("Single point"),
+        (3, 0) => Some("Zone"),
+        (0, 0) => Some("Wide/Tracking"),
+        (0, 1) => Some("All"),
+        _ => None,
+    }
 }
