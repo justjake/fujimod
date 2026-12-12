@@ -1,3 +1,4 @@
+import { releaseStatus } from '../bodies/availability';
 import { render } from '@solidjs/web';
 import { flush } from 'solid-js';
 import { afterEach, expect, test } from 'vite-plus/test';
@@ -420,7 +421,14 @@ test('available downloads take priority over plans, independently of progress', 
   expect([...host.querySelectorAll('.camera-status')].map((el) => el.textContent)).toEqual([
     'Download available',
     'Release planned',
-    'No release planned',
+    'Work in progress',
   ]);
   expect(host.querySelector('.next-release .name')?.textContent).toBe('X-E2');
+});
+
+test('a body without recorded development has its own status', () => {
+  expect(releaseStatus(false, false)).toBe('Not started');
+  expect(releaseStatus(false, false, progress('X30', []))).toBe('Not started');
+  expect(releaseStatus(false, true)).toBe('Release planned');
+  expect(releaseStatus(true, true)).toBe('Download available');
 });

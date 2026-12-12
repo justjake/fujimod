@@ -59,17 +59,14 @@
 .body-identity {
   display: grid;
   grid-template-columns: 1fr 49%;
-  align-items: center;
-  padding: 0 0 20px;
-}
-.body-identity > div {
-  padding-top: min(10cqw, 76px);
+  align-items: last baseline;
+  padding-bottom: 24px;
 }
 .body-identity h1 {
   font-size: min(13cqw, 102px);
   line-height: 1;
   letter-spacing: -0.028em;
-  margin: 0 0 16px -0.045em;
+  margin: 0 0 0 -0.045em;
 }
 .body-identity h1.long-model {
   font-size: min(9cqw, 76px);
@@ -81,20 +78,21 @@
   border: 0;
   background: none;
   justify-self: end;
+  line-height: 0;
   cursor: pointer;
 }
 .body-art img {
-  display: block;
+  display: inline-block;
+  vertical-align: baseline;
   width: 100%;
   height: auto;
+  /* The shared SVG ground line is at y=121 on the 126-unit canvas. */
+  transform: translateY(calc(100% * 5 / 126));
 }
 .body-portrait .body-release {
   color: var(--dim);
-  font-weight: 600;
-  font-size: 14px;
-  line-height: 1.5;
-  margin: 0;
-  min-height: 1.5em;
+  white-space: nowrap;
+  min-height: 1.2em;
 }
 .body-specs {
   border-block: 1px solid var(--line);
@@ -368,23 +366,22 @@
     column-gap: 24px;
   }
 }
-@container (max-width: 560px) {
+@container (max-width: 660px) {
   .body-specs {
     display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 14px;
-    padding: 14px 0;
-  }
-  .body-specs > div:last-child {
-    grid-column: 1/-1;
+    grid-template-columns: 1.2fr 1fr;
+    gap: 16px 10px;
+    padding: 16px 0;
   }
   .body-specs dd {
     font-size: 14px;
   }
-  .body-identity h1 {
-    margin-bottom: 10px;
+  .body-identity {
+    padding-bottom: 18px;
   }
-  .body-portrait .body-release {
+}
+@container (max-width: 340px) {
+  .body-specs dd {
     font-size: 12px;
   }
 }
