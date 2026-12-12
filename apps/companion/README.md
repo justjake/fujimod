@@ -12,7 +12,7 @@ mise and Rust via rustup. From this directory run
 
 ```sh
 mise install resvg@0.51.0
-rustup target add aarch64-apple-ios-sim aarch64-apple-ios
+mise exec -- rustup target add aarch64-apple-ios-sim aarch64-apple-ios
 cd apple
 xcodegen generate
 open Companion.xcodeproj
@@ -20,7 +20,7 @@ open Companion.xcodeproj
 
 The Companion scheme renders the website’s [camera SVGs](../web/src/ui/camera-illustrations)
 into the app bundle and builds the Rust static library before linking Swift.
-Use the same Rust toolchain in Xcode as the one with the targets installed.
+The build script uses the Rust toolchain pinned in the repository’s mise.toml.
 Run the scheme's tests for clock parsing and location matching. For a device,
 select a signing team and bundle identifier. Stock broadcast discovery also
 requires an approved multicast capability on the identifier, a profile that
@@ -30,8 +30,12 @@ The default build accepts a directed test offer without that entitlement.
 
 ## Import
 
-1. On a trusted network, start registration on Camera. Allow local network
-   access. Open PC AUTO SAVE SETTING on the camera and choose the same network.
+1. Enable Personal Hotspot on the iPhone. Start registration on Camera. Allow
+   local network access. In PC AUTO SAVE SETTING on the camera, select the
+   phone’s hotspot and enter its password. A shared trusted Wi-Fi network
+   can also be used. The app never joins a network hosted by the camera.
+   The camera announces itself and the app opens the PTP connection back
+   to the camera over the same network.
    Check the destination name on both screens. This protocol checks names and
    source addresses but provides no cryptographic authentication.
 2. Allow Photos additions. The app remembers one registered camera and
@@ -42,8 +46,23 @@ The default build accepts a directed test offer without that entitlement.
    The app requests approximate location by default and enables background
    updates only during this session. iOS can suspend or terminate an app.
 4. In PLAYBACK MENU, select PC AUTO SAVE and the registered destination.
-   The app listens for another offer after the import ends. Its Photos tab
-   shows local receipts and previews. The originals are in Apple Photos.
+   By default the receiver imports all unsaved photos and listens again.
+
+### Photos
+
+For a selective import, open **Photos → On Camera → Choose photos** before
+step 4. This applies to the next offer only. The receiver reads up to 24
+entries per page, newest first. It requests advertised thumbnails and shows
+filenames when no preview is available. Selections carry across pages.
+Choose Import to download the selected originals or Done to leave. The
+receiver aborts after two minutes without input. The camera may time out
+sooner. Unselected photos remain eligible for future automatic imports.
+
+**Imported** shows local previews and receipts. New imports store the
+Apple Photos identifier when available. Viewing a full-size photo or
+changing its location requires read/write permission for that asset.
+Location edits affect Apple Photos. The receipt retains the import-time
+geotag status.
 
 The Swift shell matches the nearest usable fix within five minutes of capture,
 with a reported horizontal uncertainty up to 5 km. Samples stay in memory and
@@ -52,7 +71,14 @@ asset. The original bytes and the camera's location settings are unchanged.
 The activity log records session events and available battery readings.
 It excludes image contents and coordinates.
 
-The Crux core uses [fuji-wireless](../../crates/fuji-wireless/README.md).
+## Architecture
+
+Crux tracks receiver state, paging and selection for one receiver run.
+The Rust worker uses [fuji-wireless](../../crates/fuji-wireless/README.md)
+for discovery and transfers. The shell sends actions and receives views
+and file deliveries as JSON over a C interface. Swift manages permissions,
+session lifetime, registration preferences, location matching and PhotoKit.
+An Android shell and its platform integrations are still needed.
 Each completed file requires a PhotoKit commit and a receipt keyed by camera
 name, filename, capture date and size. A failed file starts from byte zero
 on the next offer. Killing the app between Photos commit and receipt rename
@@ -69,7 +95,7 @@ cargo clippy --locked --all-targets -- -D warnings
 ```
 
 The second command runs real sockets through the app's C interface. It sends
-one multi-part object to a test destination and offers the same object again.
+two entries, imports one selected multi-part object and offers it again.
 
 For the Photos test, use a JPEG you own. Start registration, then substitute
 the phone's Wi-Fi IPv4 address (127.0.0.1 on a simulator) and the destination
@@ -85,6 +111,15 @@ cargo run --locked --example camera -- "$PHONE" "$DESTINATION" "$JPEG" "$stamp" 
 Expect one asset and zero image bytes on the repeat. Check the location and
 capture time in Photos. For a stale-clock test, send a date from last year
 and check that the current location was omitted.
+
+For a selective import, tap Choose photos, then run
+
+```sh
+cargo run --locked --example camera -- gallery "$PHONE" "$DESTINATION" "$(date +%Y%m%dT%H%M%S)" "$JPEG" "$OTHER_JPEG"
+```
+
+Select one thumbnail. Verify that only the corresponding original is sent
+and that Imported shows the new receipt.
 
 ## Locked phone and battery trial
 

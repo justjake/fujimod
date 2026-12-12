@@ -1,4 +1,4 @@
-//! A single-object LAN peer for measuring delayed reception with a real JPEG.
+//! A LAN peer for measuring delayed reception with a real JPEG.
 //! Uses directed discovery so a device without the multicast entitlement can participate.
 use fujimod_fuji_wireless::{
     PTP_PORT,
@@ -134,7 +134,7 @@ fn word(buf: &[u8]) -> u32 {
     u32::from_le_bytes(buf[..4].try_into().unwrap())
 }
 
-fn serve(mut stream: TcpStream, jpeg: &[u8], date: &str) -> Result<()> {
+fn serve(mut stream: TcpStream, photos: &[&[u8]], date: &str) -> Result<()> {
     stream.read_exact(&mut [0; 82])?;
     stream.write_all(&acknowledgement("X70"))?;
     let mut first = true;
@@ -152,12 +152,24 @@ fn serve(mut stream: TcpStream, jpeg: &[u8], date: &str) -> Result<()> {
         let tx = word(&header[8..]);
         let kind = u16::from_le_bytes([header[4], header[5]]);
         let op = u16::from_le_bytes([header[6], header[7]]);
+        let object = || -> Result<(u32, &[u8])> {
+            if body.len() < 4 {
+                return Err("missing handle".into());
+            }
+            let handle = word(&body);
+            Ok((
+                handle,
+                *photos
+                    .get(handle.wrapping_sub(1) as usize)
+                    .ok_or("unknown handle")?,
+            ))
+        };
         let reply = match (kind, op) {
             (1, 0x1002) => ok(tx),
             (1, 0x1015) if body.len() == 4 => match word(&body) {
                 0xd212 if first => {
                     first = false;
-                    data(tx, &events(&[(0xdf00, 3), (0xd222, 1)]))
+                    data(tx, &events(&[(0xdf00, 3), (0xd222, photos.len() as u32)]))
                 }
                 0xd212 => data(tx, &events(&[])),
                 0xdf23 => data(tx, &2u32.to_le_bytes()),
@@ -173,8 +185,18 @@ fn serve(mut stream: TcpStream, jpeg: &[u8], date: &str) -> Result<()> {
                 return Ok(());
             }
             (2, 0x1016) => ok(tx),
-            (1, 0x1008) => data(tx, &object_info("DSCF0001.JPG", date, jpeg.len() as u32)),
+            (1, 0x1008) => {
+                let (handle, jpeg) = object()?;
+                let mut info =
+                    object_info(&format!("DSCF{handle:04}.JPG"), date, jpeg.len() as u32);
+                info[12..14].copy_from_slice(&0x3801u16.to_le_bytes());
+                info[14..18].copy_from_slice(&(jpeg.len() as u32).to_le_bytes());
+                data(tx, &info)
+            }
+            (1, 0x100a) => data(tx, object()?.1),
             (1, 0x101b) if body.len() == 12 => {
+                let (handle, jpeg) = object()?;
+                println!("Original {handle}");
                 let offset = word(&body[4..]) as usize;
                 let count = word(&body[8..]) as usize;
                 let part = jpeg
@@ -192,6 +214,22 @@ fn main() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
     match args.as_slice() {
         [ip, action] if action == "register" => offer(ip.parse()?, "*"),
+        [mode, ip, target, date, files @ ..] if mode == "gallery" && !files.is_empty() => {
+            let phone = ip.parse()?;
+            let data = files.iter().map(fs::read).collect::<io::Result<Vec<_>>>()?;
+            if data
+                .iter()
+                .any(|bytes| !bytes.starts_with(&[255, 216]) || bytes.len() > 4 * 1024 * 1024)
+            {
+                return Err("Use small JPEGs for the test thumbnails".into());
+            }
+            let images: Vec<_> = data.iter().map(Vec::as_slice).collect();
+            let listener = TcpListener::bind((Ipv4Addr::UNSPECIFIED, PTP_PORT))?;
+            offer(phone, target)?;
+            let stream = accept(&listener, phone)?;
+            stream.set_read_timeout(Some(Duration::from_secs(140)))?;
+            serve(stream, &images, date)
+        }
         [ip, target, file, date, delay] => {
             let phone = ip.parse()?;
             let jpeg = fs::read(file)?;
@@ -201,7 +239,7 @@ fn main() -> Result<()> {
             thread::sleep(Duration::from_secs(delay.parse()?));
             let listener = TcpListener::bind((Ipv4Addr::UNSPECIFIED, PTP_PORT))?;
             offer(phone, target)?;
-            serve(accept(&listener, phone)?, &jpeg, date)
+            serve(accept(&listener, phone)?, &[&jpeg], date)
         }
         _ => Err(
             "Use PHONE_IP register | PHONE_IP DESTINATION FILE.JPG YYYYMMDDTHHMMSS DELAY_SECONDS"
@@ -213,7 +251,9 @@ fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fujimod_companion::{fm_receive, fm_receiver_free, fm_receiver_new, fm_receiver_stop};
+    use fujimod_companion::{
+        fm_gallery_action, fm_receive, fm_receiver_free, fm_receiver_new, fm_receiver_stop,
+    };
     use serde_json::{Value, json};
     use std::{
         ffi::{CStr, CString, c_char, c_void},
@@ -243,6 +283,29 @@ mod tests {
             let phase = message["phase"].as_str().unwrap();
             if phase == "failed" {
                 eprintln!("{message}");
+            }
+            let action = |json: &str| unsafe {
+                fm_gallery_action(sink.token.cast(), CString::new(json).unwrap().as_ptr())
+            };
+            if phase == "listening" {
+                if message["choose"] == true {
+                    return true;
+                }
+                action(r#"{"action":"choose","enabled":true}"#);
+            }
+            if phase == "browsing" {
+                let g = &message["gallery"];
+                if g["loading"] == false {
+                    if g["selected"]["1"].is_null() {
+                        if g["items"][0]["handle"] != 2 {
+                            sink.events.send("bad order".into()).unwrap();
+                        }
+                        action(r#"{"action":"toggle","handle":1}"#);
+                    } else {
+                        action(r#"{"action":"download"}"#);
+                    }
+                }
+                return true;
             }
             if phase == "complete" {
                 sink.completed += 1;
@@ -295,12 +358,12 @@ mod tests {
         for attempt in 0..2 {
             offer(ip, "FUJI-TEST").unwrap();
             assert_eq!(receive(), "connecting");
-            serve(
-                accept(&ptp, ip).unwrap(),
-                &vec![55; 1_048_601],
-                "20261212T090000",
-            )
-            .unwrap();
+            let original = vec![55; 1_048_601];
+            let mut images = vec![original.as_slice()];
+            if attempt == 0 {
+                images.push(&[255, 216, 99, 98]);
+            }
+            serve(accept(&ptp, ip).unwrap(), &images, "20261212T090000").unwrap();
             if attempt == 0 {
                 assert_eq!(receive(), "delivered");
             }

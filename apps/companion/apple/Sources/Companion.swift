@@ -71,6 +71,7 @@ private struct Camera: View {
     switch session.status.phase {
     case .registering: return "Waiting for camera"
     case .connecting: return "Connecting"
+    case .browsing: return "Choosing photos"
     case .importing where session.status.total == 0: return "Checking photos"
     case .importing: return "Saving \(session.status.saved) of \(session.status.total)"
     case .complete, .listening: return "Ready to receive"
@@ -122,7 +123,7 @@ private struct Camera: View {
             Text(issue).foregroundStyle(.orange)
           } else if session.camera == nil || session.status.phase == .registering {
             Text(
-              "On the camera, open PC AUTO SAVE SETTING and choose the same Wi-Fi network as this device."
+              "Turn on Personal Hotspot. On the camera, open PC AUTO SAVE SETTING and select this hotspot."
             )
           } else if session.status.phase == .listening && session.history.isEmpty {
             Text("On the camera, open PLAYBACK MENU → PC AUTO SAVE and select \(session.name).")
@@ -167,7 +168,7 @@ private struct Camera: View {
   }
 }
 
-private struct Thumbnail: View {
+struct Thumbnail: View {
   let receipt: Receipt
   @State private var image: UIImage?
   var body: some View {
@@ -180,57 +181,5 @@ private struct Thumbnail: View {
         }
       }.clipped().contentShape(Rectangle())
       .task(id: receipt.id) { image = UIImage(contentsOfFile: Library.thumbnail(receipt.id).path) }
-  }
-}
-
-private struct PhotosGrid: View {
-  @ObservedObject var session: Session
-  var body: some View {
-    NavigationStack {
-      ScrollView {
-        LazyVGrid(
-          columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 3), spacing: 2
-        ) {
-          ForEach(session.history) { receipt in
-            NavigationLink {
-              PhotoDetail(receipt: receipt)
-            } label: {
-              Thumbnail(receipt: receipt).overlay(alignment: .bottomTrailing) {
-                if receipt.tagged {
-                  Image(systemName: "location.fill").font(.caption).shadow(radius: 3).padding(7)
-                }
-              }
-            }
-          }
-        }
-      }.overlay {
-        if session.history.isEmpty {
-          ContentUnavailableView("No imports", systemImage: "photo.stack")
-        }
-      }.navigationTitle("Photos")
-    }
-  }
-}
-
-private struct PhotoDetail: View {
-  let receipt: Receipt
-  var body: some View {
-    ScrollView {
-      if let image = UIImage(contentsOfFile: Library.thumbnail(receipt.id).path) {
-        Image(uiImage: image).resizable().scaledToFit()
-      }
-      VStack(spacing: 15) {
-        LabeledContent("Camera", value: receipt.item.camera)
-        if let date = receipt.item.photo.time {
-          LabeledContent("Captured", value: date.formatted())
-        }
-        LabeledContent("Saved", value: receipt.saved.formatted())
-        LabeledContent("Geotag", value: receipt.tagged ? "Added" : "None")
-        LabeledContent(
-          "Size",
-          value: ByteCountFormatter.string(
-            fromByteCount: Int64(receipt.item.photo.size), countStyle: .file))
-      }.padding()
-    }.navigationTitle(receipt.item.photo.filename).navigationBarTitleDisplayMode(.inline)
   }
 }

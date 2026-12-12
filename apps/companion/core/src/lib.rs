@@ -1,5 +1,6 @@
 //! Portable receiver state and the synchronous shell boundary.
 //! The shell owns one Receiver for the lifetime of its worker thread.
+mod browse;
 mod receiver;
 mod stage;
 
@@ -24,6 +25,8 @@ struct View {
     total: u32,
     fraction: f64,
     error: String,
+    choose: bool,
+    gallery: Option<browse::Gallery>,
 }
 
 #[derive(Default, Clone, Copy, PartialEq, Debug, Serialize)]
@@ -35,6 +38,7 @@ enum Phase {
     Registering,
     Registered,
     Connecting,
+    Browsing,
     Importing,
     Complete,
     Failed,
@@ -44,6 +48,7 @@ enum Event {
     Listen(bool),
     Registered(String),
     Connecting(String),
+    Browse(browse::Event),
     Transfer(Progress),
     Finished(Progress),
     Failed(String),
@@ -79,11 +84,16 @@ impl App for Companion {
                 model.phase = Phase::Registered;
             }
             Event::Connecting(camera) => {
-                *model = View::default();
+                *model = View {
+                    choose: model.choose,
+                    ..Default::default()
+                };
                 model.camera = camera;
                 model.phase = Phase::Connecting;
             }
+            Event::Browse(event) => browse::update(model, event),
             Event::Transfer(p) => {
+                model.gallery = None;
                 model.phase = Phase::Importing;
                 model.total = p.total;
                 model.saved = p.saved;
@@ -98,12 +108,16 @@ impl App for Companion {
                     .min(1.0);
             }
             Event::Finished(p) => {
+                model.gallery = None;
+                model.choose = false;
                 model.phase = Phase::Complete;
                 model.saved = p.saved;
                 model.total = p.total;
                 model.fraction = 1.0;
             }
             Event::Failed(error) => {
+                model.gallery = None;
+                model.choose = false;
                 model.phase = Phase::Failed;
                 model.error = error;
             }
@@ -144,22 +158,43 @@ impl Shell<'_> {
     }
 }
 
+pub struct Receiver {
+    stopped: AtomicBool,
+    send: std::sync::mpsc::SyncSender<browse::Action>,
+    actions: std::sync::Mutex<std::sync::mpsc::Receiver<browse::Action>>,
+}
+
 #[unsafe(no_mangle)]
-pub extern "C" fn fm_receiver_new() -> *mut AtomicBool {
-    Box::into_raw(Box::new(AtomicBool::new(false)))
+pub extern "C" fn fm_receiver_new() -> *mut Receiver {
+    let (send, actions) = std::sync::mpsc::sync_channel(64);
+    Box::into_raw(Box::new(Receiver {
+        stopped: AtomicBool::new(false),
+        send,
+        actions: std::sync::Mutex::new(actions),
+    }))
+}
+
+/// # Safety
+/// The handle and the NUL-terminated JSON action must remain live for this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fm_gallery_action(handle: *const Receiver, json: *const c_char) -> bool {
+    let Ok(action) = serde_json::from_slice(unsafe { CStr::from_ptr(json) }.to_bytes()) else {
+        return false;
+    };
+    unsafe { &*handle }.send.try_send(action).is_ok()
 }
 
 /// # Safety
 /// The handle must be live until this call returns.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn fm_receiver_stop(handle: *const AtomicBool) {
-    unsafe { &*handle }.store(true, Ordering::Release);
+pub unsafe extern "C" fn fm_receiver_stop(handle: *const Receiver) {
+    unsafe { &*handle }.stopped.store(true, Ordering::Release);
 }
 
 /// # Safety
 /// Release once after the worker and any stop calls have returned.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn fm_receiver_free(handle: *mut AtomicBool) {
+pub unsafe extern "C" fn fm_receiver_free(handle: *mut Receiver) {
     drop(unsafe { Box::from_raw(handle) });
 }
 
@@ -168,20 +203,25 @@ pub unsafe extern "C" fn fm_receiver_free(handle: *mut AtomicBool) {
 /// call. Callback arguments are borrowed only for the duration of the callback.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fm_receive(
-    handle: *const AtomicBool,
+    handle: *const Receiver,
     options: *const c_char,
     context: *mut c_void,
     callback: Callback,
 ) {
+    let receiver = unsafe { &*handle };
     let shell = Shell {
         context,
         callback,
         core: Core::new(),
-        canceled: unsafe { &*handle },
+        canceled: &receiver.stopped,
     };
     let input = unsafe { CStr::from_ptr(options) }.to_bytes();
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        receiver::run(serde_json::from_slice(input)?, &shell)
+        receiver::run(
+            serde_json::from_slice(input)?,
+            &shell,
+            &receiver.actions.lock().expect("one receiver worker"),
+        )
     }));
     match outcome {
         Ok(Ok(())) => (),
