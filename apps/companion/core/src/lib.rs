@@ -1,5 +1,6 @@
 //! One Crux application for the process. Each receiver borrows it until its worker exits.
 mod app;
+mod pairing;
 mod presentation;
 use app::{Input, Model, Operations};
 use presentation::AppView;
