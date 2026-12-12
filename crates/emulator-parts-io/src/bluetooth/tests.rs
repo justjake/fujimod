@@ -80,7 +80,7 @@ fn central_fragments_preserve_l2cap_bytes_and_boundaries() {
         );
         let length = usize::from(word(&packets[at + 3..]));
         assert_eq!(length, if index < 2 { 251 } else { 19 });
-        recovered.extend(&packets[at + 5..at + 5 + length]);
+        recovered.extend_from_slice(&packets[at + 5..at + 5 + length]);
         at += 5 + length;
         index += 1;
     }
