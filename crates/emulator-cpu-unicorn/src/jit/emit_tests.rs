@@ -508,3 +508,33 @@ fn structured_forward_paths_and_backward_loops_preserve_the_bank() {
     }
     run("control", compile(operations), &[]);
 }
+
+#[test]
+fn reset_links_keep_live_temporaries_local_and_reread_the_displacement() {
+    let mut programs = Vec::new();
+    for dispatch in [false, true] {
+        let mut ops = vec![
+            Operation::BranchIf {
+                lhs: r(0),
+                rhs: Value::Constant(0),
+                condition: Condition::Equal,
+                target: 0x5020,
+            },
+            Operation::Constant {
+                dst: r(9),
+                value: 42,
+            },
+            Operation::Goto { link: 0x502c },
+            store(9, 0),
+            Operation::Exit { value: 0x1234 },
+        ];
+        if dispatch {
+            ops.push(Operation::Branch { target: 0x5000 });
+        }
+        let analyzed = block(ops.clone());
+        assert_eq!(analyzed.blocks[2].successors(), &[3]);
+        assert!(analyzed.incoming().contains(r(9)));
+        programs.push(ops);
+    }
+    run("links", compile(programs), &[]);
+}

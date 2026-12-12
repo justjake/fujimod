@@ -206,6 +206,23 @@ if (name === 'budget') {
       expected,
     );
   }
+} else if (name === 'links') {
+  for (const fn of [f.b0, f.b1])
+    for (const base of [0x5000, 0x7000])
+      for (const choice of [0, 1])
+        for (const delta of [0, 0x100, -0x100, 0]) {
+          reg(0, choice);
+          reg(9, 77);
+          reg(14, env);
+          view.setUint32(env, 0, true);
+          view.setInt32(base + 0x2c, delta, true);
+          assert.equal(
+            fn(env, bank, scratch, base),
+            delta === 0 ? 0x123400000000n : BigInt(base + 0x30 + delta),
+          );
+          assert.equal(view.getUint32(env, true), delta === 0 ? (choice ? 42 : 77) : 0);
+          assert.equal(view.getUint32(bank + 9 * 4, true), 77);
+        }
 } else if (name === 'control') {
   for (const [fn, offset, count] of [
     [f.b0, 0x64, 0],
