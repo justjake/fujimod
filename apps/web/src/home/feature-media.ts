@@ -19,7 +19,12 @@ export type Media = {
   photos?: Photo[];
 };
 
-export type ReelCue = { start: number; end: number; text: string };
+export type ReelCue = {
+  start: number;
+  end: number;
+  text: string;
+  dial?: { thirds: number; ratio: string };
+};
 export type ReelMedia = Pick<Media, 'video' | 'still'> & { cues: ReelCue[] };
 
 /** artifacts/docs/media.json carries the newest card and homepage recordings. */
@@ -73,7 +78,14 @@ export function validateFeatureMedia(value: unknown): FeatureMedia {
           cue.start < (reel.cues[i - 1]?.end ?? 0) ||
           cue.end <= cue.start ||
           typeof cue.text !== 'string' ||
-          !cue.text.trim(),
+          !cue.text.trim() ||
+          (cue.dial !== undefined &&
+            (id !== 'controls' ||
+              cue.text !== 'EV DIAL' ||
+              !Number.isInteger(cue.dial?.thirds) ||
+              Math.abs(cue.dial.thirds) > 9 ||
+              typeof cue.dial.ratio !== 'string' ||
+              !/^\d+(?:\.\d+)?:\d+$/.test(cue.dial.ratio))),
       )
     )
       throw Error(`Invalid reel media: ${id}`);
