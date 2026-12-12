@@ -175,6 +175,7 @@ fn ambiguous_capture_never_retries_shutter_and_keeps_notifications() {
                     .is_err()
             );
             assert!(owner.shutter(LIMIT, pending()).await.is_err());
+            assert!(owner.start_movie(LIMIT, pending()).await.is_err());
             let commands = owner.into_session().into_inner().commands;
             assert_eq!(commands.iter().filter(|c| c.0 == 0x100e).count(), 1);
             if size > 10 || out_of_order {
@@ -287,6 +288,7 @@ fn in_flight_timeout_and_cancel_latch_exposure() {
             });
             assert!(owner.capture_pending());
             assert!(owner.shutter(LIMIT, pending()).await.is_err());
+            assert!(owner.start_movie(LIMIT, pending()).await.is_err());
             assert!(
                 events
                     .next_notification()
