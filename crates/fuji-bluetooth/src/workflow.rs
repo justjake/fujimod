@@ -120,8 +120,18 @@ impl WorkflowError {
     }
 }
 pub struct Registered<G> {
-    pub camera: Camera<G>,
-    pub saved: SavedCamera,
+    pub(crate) camera: Camera<G>,
+    pub(crate) saved: SavedCamera,
+}
+impl<G> Registered<G> {
+    /// The immutable identity originally registered on this link.
+    pub fn saved(&self) -> &SavedCamera {
+        &self.saved
+    }
+    /// Consume the binding when returning to low-level camera operations.
+    pub fn into_parts(self) -> (Camera<G>, SavedCamera) {
+        (self.camera, self.saved)
+    }
 }
 /// AP readiness and fresh credentials; caller owns network selection/socket setup.
 /// The registered BLE link remains open, so callers can retain it as their platform requires.

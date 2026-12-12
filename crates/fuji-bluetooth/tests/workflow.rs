@@ -15,6 +15,7 @@ enum Op {
     Write(Uuid, Vec<u8>, Result<(), Error>),
     Read(Uuid, Vec<u8>),
     Next(Option<Vec<u8>>),
+    Value(Uuid, Option<Vec<u8>>),
     Disconnect(Result<(), Error>),
 }
 #[derive(Clone)]
@@ -62,9 +63,15 @@ impl GattClient for Script {
         Ok(())
     }
     async fn next_value(&self, id: Uuid, _: Duration) -> Result<Option<Vec<u8>>, Error> {
-        assert_eq!(id, FujiBle::INDICATION_1);
         match self.pop() {
-            Op::Next(v) => Ok(v),
+            Op::Next(v) => {
+                assert_eq!(id, FujiBle::INDICATION_1);
+                Ok(v)
+            }
+            Op::Value(expected, v) => {
+                assert_eq!(id, expected);
+                Ok(v)
+            }
             o => panic!("{o:?}"),
         }
     }
@@ -190,7 +197,7 @@ fn standby_rediscovery_uses_saved_token_then_fresh_wifi_credentials() {
         assert_eq!(result.credentials.ssid, "fresh-network");
         assert_eq!(result.credentials.password, "fresh-password");
         assert_eq!(
-            result.registered.saved,
+            result.registered.saved().clone(),
             match basic() {
                 ConnectRequest::Reconnect(p) => p,
                 _ => unreachable!(),
@@ -264,7 +271,7 @@ fn explicit_initial_registration_captures_token_or_bond() {
         .await
         .unwrap();
         assert!(matches!(
-            result.saved,
+            result.saved().clone(),
             SavedCamera::Basic {
                 token: [1, 2, 3, 4],
                 ..
@@ -291,7 +298,7 @@ fn explicit_initial_registration_captures_token_or_bond() {
         )
         .await
         .unwrap();
-        assert!(matches!(result.saved,SavedCamera::Secure{bond,..} if bond==vec![42]));
+        assert!(matches!(result.saved().clone(),SavedCamera::Secure{bond,..} if bond==vec![42]));
         s.done();
     });
 }
@@ -429,4 +436,206 @@ fn selection_requires_full_identity_and_matching_token() {
     assert!(!request.matches(&candidate(AdvertKind::SecurePairing)));
     assert!(!format!("{:?}", basic()).contains("body"));
     assert!(!format!("{c:?}").contains("255"));
+}
+
+fn bound_prep(request: Uuid, state: Uuid) -> Vec<Op> {
+    vec![
+        Op::Value(state, None),
+        Op::Value(FujiBle::FILE_TRANSACTION_STATE, None),
+        write(request, &[1, 0]),
+        Op::Value(state, Some(vec![1, 0])),
+        write(FujiBle::FILE_PARTIAL_SIZE, &120u32.to_le_bytes()),
+        write(FujiBle::FILE_INDEX, &[0; 4]),
+    ]
+}
+fn bound_info() -> Vec<u8> {
+    let mut info = vec![0; 44];
+    info[..10].copy_from_slice(b"backup.dat");
+    info[40..].copy_from_slice(&3u32.to_le_bytes());
+    info
+}
+fn bound_download() -> Vec<Op> {
+    let mut ops = bound_prep(FujiBle::BACKUP_REQUEST, FujiBle::BACKUP_STATE);
+    ops.extend([
+        Op::Value(FujiBle::FILE_TRANSACTION_STATE, Some(vec![1, 0])),
+        Op::Read(
+            FujiBle::FILE_PARTIAL_DATA,
+            vec![255, 255, 5, 0, 0, 0, 1, 2, 3, 6, 0],
+        ),
+        Op::Value(FujiBle::FILE_TRANSACTION_STATE, Some(vec![3, 0])),
+        Op::Read(FujiBle::FILE_INFORMATION, bound_info()),
+        write(FujiBle::FILE_TRANSFER_RESULT, &[3, 0]),
+    ]);
+    ops
+}
+fn bound_upload() -> Vec<Op> {
+    let mut ops = bound_prep(RESTORE_REQUEST, RESTORE_STATE);
+    ops.extend([
+        write(FujiBle::FILE_INFORMATION, &bound_info()),
+        Op::Value(FujiBle::FILE_TRANSACTION_STATE, Some(vec![1, 0])),
+        write(
+            FujiBle::FILE_PARTIAL_DATA,
+            &restore_frames(&[1, 2, 3]).unwrap()[0],
+        ),
+        Op::Value(FujiBle::FILE_TRANSACTION_STATE, Some(vec![3, 0])),
+        write(FujiBle::FILE_TRANSFER_RESULT, &[3, 0]),
+    ]);
+    ops
+}
+fn artifact_limits() -> PayloadLimits {
+    PayloadLimits {
+        wire_bytes: 4096,
+        expanded_bytes: 4096,
+    }
+}
+async fn registered_script(remaining: Vec<Op>) -> (Script, Registered<Script>) {
+    let mut ops = vec![
+        Op::Scan(Some(candidate(AdvertKind::Basic))),
+        Op::Connect(None, false),
+    ];
+    ops.extend(registration());
+    ops.extend(remaining);
+    let mut script = Script::new(ops);
+    let camera = connect_registered(&mut script, &basic(), "app", Options::default(), limits())
+        .await
+        .unwrap();
+    (script, camera)
+}
+#[test]
+fn bound_backup_persists_reopens_and_restores_on_new_registered_session() {
+    block_on(async {
+        use fujimod_fuji_bluetooth::bound_backup::*;
+        let firmware = Uuid::from_u128(0x00002a26_0000_1000_8000_00805f9b34fb);
+        let model = Uuid::from_u128(0x00002a24_0000_1000_8000_00805f9b34fb);
+        let serial = Uuid::from_u128(0x00002a25_0000_1000_8000_00805f9b34fb);
+        let mut ops = vec![
+            Op::Read(model, b"Synthetic".to_vec()),
+            Op::Read(serial, b"TEST-000".to_vec()),
+            Op::Read(firmware, b"1.32".to_vec()),
+        ];
+        ops.extend(bound_download());
+        let (s, mut camera) = registered_script(ops).await;
+        let artifact = camera
+            .backup_bound(BindingChecks {
+                model: true,
+                serial: true,
+                firmware: true,
+            })
+            .await
+            .unwrap();
+        s.done();
+        let persisted = artifact.to_bytes(artifact_limits()).unwrap();
+        let reopened =
+            BoundBackup::from_bytes(&persisted, camera.saved(), artifact_limits()).unwrap();
+        assert_eq!(reopened.backup(), artifact.backup());
+        let approval = reopened.review(artifact_limits()).unwrap().approve();
+        assert_eq!(reopened.observations().len(), 3);
+        let mut ops = vec![
+            Op::Read(model, b"Synthetic".to_vec()),
+            Op::Read(serial, b"TEST-000".to_vec()),
+            Op::Read(firmware, b"1.32".to_vec()),
+        ];
+        ops.extend(bound_upload());
+        let (s, mut camera) = registered_script(ops).await;
+        camera.restore_approved(&approval).await.unwrap();
+        s.done();
+        for text in [
+            format!("{artifact:?}"),
+            format!("{approval:?}"),
+            format!(
+                "{:?}",
+                approval.artifact().review(artifact_limits()).unwrap()
+            ),
+        ] {
+            assert!(!text.contains("body"));
+            assert!(!text.contains("1.32"));
+            assert!(!text.contains("1, 2, 3"));
+        }
+    });
+}
+#[test]
+fn bound_restore_rejects_other_registration_before_io_and_changed_firmware_before_write() {
+    block_on(async {
+        use fujimod_fuji_bluetooth::bound_backup::*;
+        let firmware = Uuid::from_u128(0x00002a26_0000_1000_8000_00805f9b34fb);
+        let mut ops = vec![Op::Read(firmware, b"1.32".to_vec())];
+        ops.extend(bound_download());
+        let (s, mut camera) = registered_script(ops).await;
+        let artifact = camera
+            .backup_bound(BindingChecks {
+                firmware: true,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        s.done();
+        let approved = artifact.review(artifact_limits()).unwrap().approve();
+        let mut ops = vec![
+            Op::Scan(Some(candidate(AdvertKind::Basic))),
+            Op::Connect(None, false),
+        ];
+        ops.extend([
+            write(FujiBle::BASIC_TOKEN, &[9; 4]),
+            write(FujiBle::IDENTITY, b"app\0"),
+        ]);
+        let mut s = Script::new(ops);
+        let mut other = connect_registered(
+            &mut s,
+            &ConnectRequest::Reconnect(SavedCamera::Basic {
+                local_name: b"body".to_vec(),
+                token: [9; 4],
+            }),
+            "app",
+            Options::default(),
+            limits(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            other.restore_approved(&approved).await.unwrap_err().0,
+            Error::Invalid("registered camera mismatch")
+        );
+        s.done();
+        let (s, mut changed) = registered_script(vec![Op::Read(firmware, b"1.33".to_vec())]).await;
+        assert!(changed.restore_approved(&approved).await.is_err());
+        s.done();
+    });
+}
+#[test]
+fn bound_review_owns_exact_payload_and_rejects_inconsistent_metadata() {
+    block_on(async {
+        use fujimod_fuji_bluetooth::bound_backup::*;
+        let (s, mut camera) = registered_script(bound_download()).await;
+        let artifact = camera.backup_bound(BindingChecks::default()).await.unwrap();
+        s.done();
+        let approved = artifact.review(artifact_limits()).unwrap().approve();
+        assert_eq!(approved.artifact().backup().data, [1, 2, 3]);
+        let bytes = artifact.to_bytes(artifact_limits()).unwrap();
+        assert!(!bytes.windows(4).any(|w| w == [1, 2, 3, 4] || w == b"body"));
+        let wrong = SavedCamera::Basic {
+            local_name: b"body".to_vec(),
+            token: [9; 4],
+        };
+        assert!(BoundBackup::from_bytes(&bytes, &wrong, artifact_limits()).is_err());
+        for end in 0..bytes.len() {
+            assert!(
+                BoundBackup::from_bytes(&bytes[..end], camera.saved(), artifact_limits()).is_err()
+            );
+        }
+        let mut bad = bytes.clone();
+        *bad.last_mut().unwrap() ^= 1;
+        assert!(BoundBackup::from_bytes(&bad, camera.saved(), artifact_limits()).is_err());
+        let mut trailing = bytes;
+        trailing.push(0);
+        assert!(BoundBackup::from_bytes(&trailing, camera.saved(), artifact_limits()).is_err());
+        assert!(
+            artifact
+                .review(PayloadLimits {
+                    wire_bytes: 2,
+                    expanded_bytes: 3
+                })
+                .is_err()
+        );
+        assert!(!format!("{:?}", BoundError(Error::Transport("SECRET".into()))).contains("SECRET"));
+    });
 }
