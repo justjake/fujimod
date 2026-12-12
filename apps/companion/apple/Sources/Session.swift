@@ -128,6 +128,18 @@ private final class Worker: @unchecked Sendable {
   let assets = PhotoAdapter()
   private let core: AppCore
   private let location = LocationAdapter()
+  private let recipes: RecipeFiles = {
+    #if DEBUG && targetEnvironment(simulator)
+      if let id = UserDefaults.standard.string(forKey: "TestRecipeLibrary").flatMap(
+        UUID.init(uuidString:))
+      {
+        return RecipeFiles(folder: URL.cachesDirectory.appending(path: id.uuidString))
+      }
+    #endif
+    return RecipeFiles()
+  }()
+  func recipe(_ event: RecipeEvent) { send(.recipes(event: event)) }
+  func importRecipe(_ url: URL) { Task { recipe(await recipes.read(url)) } }
   private let runtime = TransferRuntime()
   private var worker: Worker?
   private let defaults = UserDefaults.standard
@@ -244,6 +256,10 @@ private final class Worker: @unchecked Sendable {
 
   private func execute(_ command: Operation) {
     switch command {
+    case .loadRecipes:
+      Task { recipe(await recipes.load()) }
+    case .saveRecipes(let request, let content):
+      Task { recipe(await recipes.save(request, content: content)) }
     case .renderCode(let request):
       let status = entry.render(for: phonePair)
       send(.pairingResult(request: request, status: status))

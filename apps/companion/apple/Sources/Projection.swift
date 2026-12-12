@@ -130,7 +130,7 @@ struct AppView: Decodable {
   let connection: String
   let favorites: String
   let unavailable: String
-  let noRecipes: String
+  let recipes: RecipeBrowser?
   let source: String
   let waiting: String
   let offer: Control?
@@ -158,6 +158,7 @@ enum ReadAccess: String, Encodable { case undetermined, denied, limited, full }
 enum AssetFailure: String, Encodable { case missing, denied, unavailable }
 
 enum Input: Encodable {
+  case recipes(event: RecipeEvent)
   case refresh
   case transferExpired(request: UInt64)
   case launch(
@@ -183,6 +184,8 @@ enum Input: Encodable {
 }
 
 enum Operation: Decodable {
+  case loadRecipes
+  case saveRecipes(request: UInt64, content: String)
   case renderCode(request: UInt64)
   case clearCode
   case savePairing(request: UInt64)

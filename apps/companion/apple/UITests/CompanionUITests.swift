@@ -13,6 +13,42 @@ import XCTest
     return app
   }
 
+  func testRecipeEditorAndShare() throws {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = [
+      "-receive", "NO", "-ShowTab", "3", "-TestRecipeLibrary", UUID().uuidString,
+    ]
+    app.launch()
+    let create = app.buttons["New Recipe"].firstMatch
+    XCTAssertTrue(create.waitForExistence(timeout: 8))
+    create.tap()
+    let name = app.textFields["name"]
+    XCTAssertTrue(name.waitForExistence(timeout: 4))
+    name.tap()
+    name.typeText("Summer Light")
+    app.buttons["Done"].firstMatch.tap()
+    let code = app.descendants(matching: .any)["recipeQR"]
+    XCTAssertTrue(code.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["Share JSON"].exists)
+    let image = try XCTUnwrap(CIImage(image: code.screenshot().image))
+    let scanner = try XCTUnwrap(CIDetector(ofType: CIDetectorTypeQRCode, context: nil))
+    let feature = try XCTUnwrap(scanner.features(in: image).first as? CIQRCodeFeature)
+    XCTAssertTrue(try XCTUnwrap(feature.messageString).hasPrefix("https://fujimod.com/recipe#?v1="))
+    app.buttons["Edit"].firstMatch.tap()
+    XCTAssertTrue(name.waitForExistence(timeout: 4))
+    name.tap()
+    name.typeText(" Changed")
+    app.buttons["Cancel"].firstMatch.tap()
+    XCTAssertTrue(code.waitForExistence(timeout: 4))
+    app.terminate()
+    app.launch()
+    let row = app.buttons.containing(.staticText, identifier: "Summer Light").firstMatch
+    XCTAssertTrue(row.waitForExistence(timeout: 6))
+    row.tap()
+    XCTAssertTrue(code.waitForExistence(timeout: 4))
+  }
+
   func testPairingCodeAndBack() throws {
     try XCTSkipUnless(
       UIDevice.current.userInterfaceIdiom == .phone, "Personal Hotspot requires iPhone.")

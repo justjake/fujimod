@@ -108,7 +108,7 @@ struct Root: View {
         case .camera: Camera(zoom: zoom)
         case .photos: PhotosGrid(zoom: zoom)
         case .settings: CameraSettings()
-        case .recipes: Recipes()
+        case .recipes: if let browser = view.recipes { Recipes(browser: browser) }
         }
       }.navigationTitle(screen.heading)
         .navigationDestination(
@@ -366,25 +366,6 @@ private struct CameraSettings: View {
           }
           ForEach(group.controls) { control in CommandButton(control) }
         }
-      }
-    }.scrollContentBackground(.hidden).background(.black)
-  }
-}
-
-private struct Recipes: View {
-  @EnvironmentObject private var session: Session
-  var body: some View {
-    List {
-      if !session.view.slots.isEmpty {
-        Section(session.view.favorites) {
-          ForEach(session.view.slots, id: \.self) { slot in
-            LabeledContent(slot, value: session.view.unavailable)
-          }
-        }
-      }
-    }.overlay {
-      if session.view.slots.isEmpty {
-        ContentUnavailableView(session.view.noRecipes, systemImage: "camera.filters")
       }
     }.scrollContentBackground(.hidden).background(.black)
   }
