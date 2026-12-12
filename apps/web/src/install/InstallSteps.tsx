@@ -146,15 +146,18 @@ export function InstallSteps(props: {
         </Show>
         <Step title="Copy the files to a FAT32 SD card">
           <p>
-            Unzip onto the SD card’s top level: <FileList files={props.files} />.
+            The camera formats SD cards <strong>over 32 GB</strong> as exFAT, which prevents SD
+            boot. If your SD card uses exFAT, back up your files and format it as{' '}
+            <strong>FAT32 on your computer</strong>.
           </p>
           <details class="install-format">
-            <summary>
-              Format an SD card as FAT32. The camera’s permanent built-in software does not support
-              boot from exFAT
-            </summary>
+            <summary>How to format an SD card as FAT32</summary>
             <FormatGuide />
           </details>
+          <p>
+            Unzip the download to the SD card’s top level (<FileList files={props.files} />
+            ).
+          </p>
         </Step>
         <Step title={installable() ? 'Try it from the SD card first' : 'Boot from the SD card'}>
           <p>
