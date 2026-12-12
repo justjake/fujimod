@@ -10,7 +10,7 @@ use btleplug::{api::*, platform::PeripheralId};
 use fujimod::camera::{
     ble_native::{Bonds, Limits, Platform},
     bluetooth::{
-        Error, GattClient, Uuid,
+        Error, FujiBle, GattClient, Uuid,
         workflow::{BlePlatform, Connection},
     },
 };
@@ -40,12 +40,14 @@ struct State {
 struct FakePeripheral {
     state: Arc<Mutex<State>>,
     mtu: u16,
+    advertised: Option<String>,
 }
 impl FakePeripheral {
     fn new(mtu: u16) -> Self {
         Self {
             state: Arc::new(Mutex::new(State::default())),
             mtu,
+            advertised: None,
         }
     }
     fn record(&self, call: &str) {
@@ -75,13 +77,27 @@ impl Peripheral for FakePeripheral {
         self.mtu
     }
     async fn properties(&self) -> btleplug::Result<Option<PeripheralProperties>> {
-        panic!("not scanning")
+        Ok(self.advertised.as_ref().map(|name| PeripheralProperties {
+            advertisement_name: Some(name.clone()),
+            manufacturer_data: [(FujiBle::COMPANY_ID, vec![2, 1, 2, 3, 4])].into(),
+            ..Default::default()
+        }))
     }
     fn services(&self) -> BTreeSet<Service> {
         [Service {
             uuid: SERVICE,
             primary: true,
-            characteristics: [characteristic()].into(),
+            characteristics: if self.advertised.is_some() {
+                [FujiBle::BASIC_TOKEN, FujiBle::IDENTITY]
+                    .map(|uuid| Characteristic {
+                        uuid,
+                        properties: CharPropFlags::WRITE,
+                        ..characteristic()
+                    })
+                    .into()
+            } else {
+                [characteristic()].into()
+            },
         }]
         .into()
     }
@@ -115,8 +131,16 @@ impl Peripheral for FakePeripheral {
         bytes: &[u8],
         kind: WriteType,
     ) -> btleplug::Result<()> {
-        assert_eq!(c, &characteristic());
         assert_eq!(kind, WriteType::WithResponse);
+        if self.advertised.is_some() {
+            match c.uuid {
+                FujiBle::BASIC_TOKEN => assert_eq!(bytes, [1, 2, 3, 4]),
+                FujiBle::IDENTITY => assert_eq!(bytes, b"PC\0"),
+                _ => panic!("unexpected characteristic"),
+            }
+        } else {
+            assert_eq!(c, &characteristic());
+        }
         self.record(&format!("write:{bytes:?}"));
         let waits = self.state.lock().unwrap().pending_write;
         if waits {
@@ -157,12 +181,21 @@ struct FakeCentral {
     denied: bool,
     powered_off: bool,
     fail_cleanup: bool,
+    observed: Vec<(PeripheralId, FakePeripheral)>,
 }
 #[async_trait]
 impl Central for FakeCentral {
     type Peripheral = FakePeripheral;
     async fn events(&self) -> btleplug::Result<Pin<Box<dyn Stream<Item = CentralEvent> + Send>>> {
         self.scan_log.lock().unwrap().push("events");
+        if !self.observed.is_empty() {
+            return Ok(Box::pin(stream::iter(
+                self.observed
+                    .clone()
+                    .into_iter()
+                    .map(|(id, _)| CentralEvent::DeviceDiscovered(id)),
+            )));
+        }
         if self.powered_off {
             return Ok(Box::pin(stream::once(CentralEvent::StateUpdate(
                 CentralState::PoweredOff,
@@ -187,8 +220,12 @@ impl Central for FakeCentral {
     async fn peripherals(&self) -> btleplug::Result<Vec<FakePeripheral>> {
         panic!("not scanning")
     }
-    async fn peripheral(&self, _: &PeripheralId) -> btleplug::Result<FakePeripheral> {
-        panic!("direct peer")
+    async fn peripheral(&self, id: &PeripheralId) -> btleplug::Result<FakePeripheral> {
+        self.observed
+            .iter()
+            .find(|(i, _)| i == id)
+            .map(|(_, peer)| peer.clone())
+            .ok_or(btleplug::Error::DeviceNotFound)
     }
     async fn add_peripheral(&self, _: &PeripheralId) -> btleplug::Result<FakePeripheral> {
         panic!("direct peer")
@@ -454,5 +491,83 @@ fn timed_out_write_requires_reconnect_and_is_never_replayed() {
                 .count(),
             1
         );
+    });
+}
+
+// Construct opaque backend identifiers through btleplug's public serde feature.
+// The scripted central never contacts a system Bluetooth service.
+#[cfg(any(target_vendor = "apple", target_os = "linux"))]
+#[test]
+fn workflow_observes_two_cameras_in_one_scan_and_registers_only_the_match() {
+    use fujimod::camera::bluetooth::{
+        Options,
+        workflow::{
+            ConnectRequest, SavedCamera, WorkflowLimits, WorkflowReason, connect_registered,
+        },
+    };
+    fn observed(n: u8, name: &str) -> (PeripheralId, FakePeripheral) {
+        #[cfg(target_vendor = "apple")]
+        let value = serde_json::json!(format!("00000000-0000-0000-0000-{n:012}"));
+        #[cfg(target_os = "linux")]
+        let value =
+            serde_json::json!({"object_path":format!("/org/bluez/hci0/dev_00_00_00_00_00_{n:02}")});
+        let mut peer = FakePeripheral::new(23);
+        peer.advertised = Some(name.to_owned());
+        (serde_json::from_value(value).unwrap(), peer)
+    }
+    run(async {
+        for observations in [1, 2] {
+            let central = FakeCentral {
+                observed: vec![observed(1, "OTHER"), observed(2, "TARGET")],
+                ..Default::default()
+            };
+            let mut platform = Platform::new(central.clone(), Limits::default()).unwrap();
+            let result = connect_registered(
+                &mut platform,
+                &ConnectRequest::RegisterBasic {
+                    local_name: b"TARGET".to_vec(),
+                },
+                "PC",
+                Options::default(),
+                WorkflowLimits {
+                    observations,
+                    connection_attempts: 1,
+                    scan_timeout: TIMEOUT,
+                    connect_timeout: TIMEOUT,
+                },
+            )
+            .await;
+            assert_eq!(
+                *central.scan_log.lock().unwrap(),
+                ["events", "start", "stop"]
+            );
+            assert!(central.observed[0].1.calls().is_empty());
+            let selected = &central.observed[1].1;
+            if observations == 1 {
+                assert_eq!(result.unwrap_err().reason, WorkflowReason::Exhausted);
+                assert!(selected.calls().is_empty());
+            } else {
+                let (camera, saved) = result.unwrap().into_parts();
+                assert_eq!(
+                    saved,
+                    SavedCamera::Basic {
+                        local_name: b"TARGET".to_vec(),
+                        token: [1, 2, 3, 4]
+                    }
+                );
+                platform.disconnect(&camera.into_transport()).await.unwrap();
+                assert_eq!(
+                    selected.calls(),
+                    [
+                        "connect",
+                        "discover",
+                        "notifications",
+                        "write:[1, 2, 3, 4]",
+                        "write:[80, 67, 0]",
+                        "disconnect"
+                    ]
+                );
+            }
+        }
     });
 }
