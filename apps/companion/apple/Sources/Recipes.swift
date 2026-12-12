@@ -2,6 +2,30 @@ import CoreImage.CIFilterBuiltins
 import SwiftUI
 import UniformTypeIdentifiers
 
+private struct RecipeActions<Content: View>: View {
+  @Environment(\.dynamicTypeSize) private var typeSize
+  @ViewBuilder var content: () -> Content
+
+  private var buttons: some View {
+    let layout =
+      typeSize.isAccessibilitySize
+      ? AnyLayout(VStackLayout(spacing: 12)) : AnyLayout(HStackLayout(spacing: 12))
+    return layout { content() }.buttonBorderShape(.capsule).controlSize(.large)
+  }
+
+  @ViewBuilder var body: some View {
+    #if compiler(>=6.2)
+      if #available(iOS 26, macOS 26, *) {
+        buttons.buttonStyle(.glass)
+      } else {
+        buttons.buttonStyle(.bordered)
+      }
+    #else
+      buttons.buttonStyle(.bordered)
+    #endif
+  }
+}
+
 struct Recipes: View {
   @EnvironmentObject private var session: Session
   @State private var picking = false
@@ -23,7 +47,7 @@ struct Recipes: View {
           Label(browser.error ?? browser.empty, systemImage: "camera.filters")
         } actions: {
           if browser.ready {
-            HStack(spacing: 12) { actions }.buttonStyle(.bordered).buttonBorderShape(.capsule)
+            RecipeActions { actions }.padding(.top, 12)
           }
         }
       } else {
@@ -192,12 +216,17 @@ private struct RecipeShare: View {
 
   var body: some View {
     VStack(spacing: 16) {
-      HStack(spacing: 12) {
+      RecipeActions {
         if let symbol {
           let image = Image(decorative: symbol, scale: 1)
           ShareLink(item: image, preview: SharePreview(export.filename, image: image)) {
             Label(export.qr, systemImage: "qrcode").frame(maxWidth: .infinity)
           }
+        } else if export.link != nil {
+          Button {
+          } label: {
+            Label(export.qr, systemImage: "qrcode").frame(maxWidth: .infinity)
+          }.disabled(true)
         }
         ShareLink(
           item: RecipeFile(content: export.content, filename: export.filename),
@@ -206,7 +235,6 @@ private struct RecipeShare: View {
           Label(export.json, systemImage: "square.and.arrow.up").frame(maxWidth: .infinity)
         }
       }
-      .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.large)
       if export.link != nil {
         GeometryReader { proxy in
           ZStack {
