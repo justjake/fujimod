@@ -9,7 +9,7 @@ one manifest line per job.
 Set the camera to **CONNECTION SETTING > CONNECTION MODE > USB RAW
 CONV./BACKUP RESTORE** before connecting it. The tool changes only the
 conversion profile, starts conversions and deletes each converted image from
-the camera's RAM after downloading it. It does not write to the SD card or
+the camera's RAM after saving it. It does not write to the SD card or
 change any camera setting.
 
 ```sh
@@ -35,6 +35,45 @@ cargo run --release -p fujimod-raw-conversion --bin fujimod-raw-convert -- \
   ([SHARING.md](../usb-proxy/SHARING.md)), the shared camera is used
   instead. On macOS, quit Image Capture and other apps that claim PTP
   cameras on the computer the camera is plugged into.
+
+## App sessions
+
+Use `development::Development` with an open PTP session in USB RAW conversion
+mode. The app supplies the RAF, storage and transport deadlines. Keep exclusive
+control of the connection and the camera's RAW processor until the last result
+is saved. A stale conversion or another controller producing a single new JPEG
+cannot be distinguished from the requested conversion by handle alone.
+
+1. Call `Development::upload(&mut session, raf)` with a byte slice, or
+   `upload_from(&mut session, length, &mut reader)` for streaming transfers.
+   The SDK checks DeviceInfo, the Fujifilm manufacturer and USB mode 6 before
+   announcing the RAF. The streamed upload reads exactly the declared length.
+2. Use `as_shot()` to inspect the original profile. For each look, call
+   `start(&settings)`. Each patch starts with that same profile. A missing,
+   refused or changed requested word prevents the start command.
+3. Call `wait(timeout)` until it returns `Some(handle)`. A zero timeout polls
+   once. `None` leaves the same request pending. A second start is refused.
+   A changed existing handle set or multiple new handles stops the operation.
+   The wait interval bounds polling. The adapter must bound individual I/O.
+4. Use `download()` for a byte vector or `download_to(&mut sink)` for chunks.
+   In `ChunkSink::begin`, enforce the app's maximum size. Both paths require a
+   complete PTP response and check the JPEG start marker. Keep streamed bytes
+   in temporary storage until the operation succeeds.
+5. Once the JPEG is durable, call `acknowledge_saved()`. This checks the
+   handle set again before deleting the temporary camera result. The next
+   look can now use the same RAF. Dropping the owner sends no commands.
+   Reconnect after interruption during I/O or `State::Uncertain`. Account for
+   any late result before issuing another conversion.
+
+`recipe::from_native_look` converts an inspected X-T5 or X100VI backup look
+to `Settings` when its reported fields are resolved and supported by D185.
+If the inspector reports unresolved bytes, review those fields before using
+`recipe::to_settings` with a deliberately edited recipe.
+
+The batch CLI streams both RAF and JPEG transfers and hashes each as it passes.
+It synchronizes a temporary output before renaming it, then rechecks the
+camera handle before cleanup. Inspection uses the first 1 MiB of each JPEG.
+Later frame headers can cause an inspection error without truncating the file.
 
 ## RAFs on the camera's SD card
 

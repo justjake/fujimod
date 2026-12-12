@@ -103,6 +103,10 @@ confirmation. See [QR sharing](crates/qr/README.md) for the reverse direction.
 - **USB RAW CONV./BACKUP RESTORE.** Use `settings::Target::Live` for current
   settings and `Slot(1)` through `Slot(7)` for stored looks. Read a snapshot,
   check the planned changes and save recovery data before authorizing writes.
+  For [RAW development](crates/raw-conversion/README.md#app-sessions), upload
+  a RAF with `raw_conversion::development::Development`, apply one look at a
+  time and acknowledge each JPEG after saving it. `recipe::from_native_look`
+  in that crate rejects unresolved backup fields.
   A slot archive stores recipes, names and unrecognized values for inspection.
   Use `Archive::slot` to recover the original read bytes. Unknown active
   settings block restore. A native backup is a
@@ -117,7 +121,10 @@ confirmation. See [QR sharing](crates/qr/README.md) for the reverse direction.
   registration separately. Reopen the backup, review it, then use
   `restore_approved` on the matching registered camera.
   `Camera::sync_location` sends a live fix to the camera. Local GPX matching
-  works separately on already captured photos.
+  works separately on already captured photos. To embed a measured fix
+  including UTC, accuracy or direction, use `photo_metadata::write_gps_details`.
+  Keep `bluetooth::remote::RemoteButtons` alive across operations and release
+  any held button after cancellation.
 
 Use one owner for each command channel. If an in-flight transaction is
 interrupted, reconnect. An OS camera framework that owns the PTP session can
@@ -161,6 +168,7 @@ cargo run -p fujimod-fuji-ptp --example settings_file -- slot 1.31 camera.dat 1
 cargo run -p fujimod-fuji-ptp --example settings_file -- look 1.31 camera.dat 1
 cargo run -p fujimod-fuji-ptp --example settings_file -- diff 1.31 before.dat after.dat
 cargo run -p fujimod-fuji-ptp --example settings_file -- xt5-slot xt5.dat 7
+cargo run -p fujimod-fuji-ptp --example settings_file -- xt5-look xt5.dat 1
 cargo run -p fujimod-fuji-ptp --example settings_file -- xt5-checksum xt5.dat
 cargo run -p fujimod-fuji-ptp --example settings_file -- xt5-diff xt5.dat changed.dat
 ```
