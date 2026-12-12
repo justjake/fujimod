@@ -203,3 +203,101 @@ fn dimensions_are_primary_bounded_and_checked() {
         }
     }
 }
+
+fn heif_dimensions_fixture(version: u8, wide: bool, index: u16) -> Vec<u8> {
+    fn bx(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
+        let mut b = ((body.len() + 8) as u32).to_be_bytes().to_vec();
+        b.extend(kind);
+        b.extend(body);
+        b
+    }
+    let id = |v: u32| {
+        if version == 0 {
+            (v as u16).to_be_bytes().to_vec()
+        } else {
+            v.to_be_bytes().to_vec()
+        }
+    };
+    let mut pitm = vec![version, 0, 0, 0];
+    pitm.extend(id(42));
+    let mut properties = Vec::new();
+    for (w, h) in [(160u32, 120u32), (6240, 4160)] {
+        let mut ispe = vec![0; 4];
+        ispe.extend(w.to_be_bytes());
+        ispe.extend(h.to_be_bytes());
+        properties.extend(bx(b"ispe", &ispe));
+    }
+    let mut ipma = vec![version, 0, 0, u8::from(wide)];
+    ipma.extend(2u32.to_be_bytes());
+    for (item, property) in [(7, 1), (42, index)] {
+        ipma.extend(id(item));
+        ipma.push(1);
+        if wide {
+            ipma.extend((property | 0x8000).to_be_bytes());
+        } else {
+            ipma.push(property as u8 | 0x80);
+        }
+    }
+    let mut iprp = bx(b"ipco", &properties);
+    iprp.extend(bx(b"ipma", &ipma));
+    let mut meta = vec![0; 4];
+    meta.extend(bx(b"pitm", &pitm));
+    meta.extend(bx(b"iprp", &iprp));
+    let mut out = ftyp(b"heix", b"mif1");
+    out.extend(bx(b"meta", &meta));
+    out
+}
+
+#[test]
+fn heif_resolves_primary_not_thumbnail_without_payload() {
+    for version in [0, 1] {
+        for wide in [false, true] {
+            let mut b = heif_dimensions_fixture(version, wide, 2);
+            assert_eq!(
+                fujimod_photo_metadata::heif_primary_dimensions(&b).unwrap(),
+                (6240, 4160)
+            );
+            assert_eq!(Format::Heif.dimensions(&b).unwrap(), (6240, 4160));
+            for end in 0..b.len() {
+                assert!(fujimod_photo_metadata::heif_primary_dimensions(&b[..end]).is_err());
+            }
+            b.extend(u32::MAX.to_be_bytes());
+            b.extend(b"mdat");
+            assert_eq!(Format::Heif.dimensions(&b).unwrap(), (6240, 4160));
+            for index in [0, 3, 127] {
+                assert!(
+                    Format::Heif
+                        .dimensions(&heif_dimensions_fixture(version, wide, index))
+                        .is_err()
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn heif_rejects_ambiguous_malformed_and_out_of_bound_metadata() {
+    let original = heif_dimensions_fixture(0, false, 2);
+    for (kind, relative, replacement) in [
+        (b"pitm", 4usize, vec![2]),
+        (b"ipma", 4, vec![2]),
+        (b"ipma", 8, u32::MAX.to_be_bytes().to_vec()),
+        (b"ipma", 12, vec![0, 42]),
+        (b"ipma", 7, vec![2]),
+    ] {
+        let mut b = original.clone();
+        let at = b.windows(4).position(|v| v == kind).unwrap() + relative;
+        b[at..at + replacement.len()].copy_from_slice(&replacement);
+        assert!(Format::Heif.dimensions(&b).is_err());
+    }
+    let mut b = original.clone();
+    let at = b.windows(4).rposition(|v| v == b"ispe").unwrap() + 8;
+    b[at..at + 4].fill(0);
+    assert!(Format::Heif.dimensions(&b).is_err());
+    let mut b = ftyp(b"heix", b"mif1");
+    b.extend((PREFIX_LIMIT as u32).to_be_bytes());
+    b.extend(b"free");
+    b.resize(20 + PREFIX_LIMIT, 0);
+    b.extend(&original[20..]);
+    assert!(Format::Heif.dimensions(&b).is_err());
+}

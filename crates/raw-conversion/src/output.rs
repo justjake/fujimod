@@ -43,8 +43,8 @@ impl Format {
     }
 
     /// Read primary dimensions within the bounded prefix. TIFF dimensions must
-    /// be nonzero scalar SHORT/LONG values fitting u16. HEIF primary-item
-    /// association is not parsed, so HEIF dimensions are explicitly unavailable.
+    /// be nonzero scalar SHORT/LONG values fitting u16. HEIF uses the primary item
+    /// spatial extents, before rotation or clean-aperture cropping.
     pub fn dimensions(self, prefix: &[u8]) -> Result<(u16, u16), String> {
         let bytes = &prefix[..prefix.len().min(PREFIX_LIMIT)];
         if Self::identify(bytes)? != self {
@@ -60,7 +60,12 @@ impl Format {
             }
             Self::Tiff8 | Self::Tiff16 => tiff(bytes, true).map(|(_, dimensions)| dimensions),
             Self::Heif => {
-                Err("HEIF primary-item dimensions unavailable in prefix classifier".into())
+                let (width, height) = fujimod_photo_metadata::heif_primary_dimensions(bytes)
+                    .map_err(|error| error.to_string())?;
+                Ok((
+                    u16::try_from(width).map_err(|_| "HEIF width exceeds u16")?,
+                    u16::try_from(height).map_err(|_| "HEIF height exceeds u16")?,
+                ))
             }
         }
     }
