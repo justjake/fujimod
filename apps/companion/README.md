@@ -34,6 +34,27 @@ contains it and the build setting `ENTITLEMENT_FILE=Multicast.entitlements`.
 See [Apple's local network guidance](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy).
 The default build accepts a directed test offer without that entitlement.
 
+## Android library
+
+The [Kotlin binding](android/src/main/kotlin/com/fujimod/companion/CompanionCore.kt)
+uses the same Rust application. The Android build produces an arm64-v8a
+library for API 26 and up. It has no launcher or device adapters yet.
+
+Use JDK 21, Gradle 9.8.0 and mise. Set `ANDROID_HOME` to an SDK with
+platform 37, build tools 37.0.0 and NDK 29.0.14206865. From this directory run
+
+```sh
+mise exec -- rustup target add aarch64-linux-android
+cd android
+gradle --max-workers=2 assembleRelease testDebugUnitTest
+```
+
+Gradle invokes Cargo with the locked graph for both the Android shared
+object and the host JNI tests. The release AAR in `build/outputs/aar/`
+contains the Kotlin classes, consumer keep rules and the native library.
+The host tests exercise the JVM binding without requiring a camera or
+Android emulator. See [binding decisions and test coverage](BRIDGE.md).
+
 ## Photo info
 
 Open an imported photo and tap Info. On new JPEG imports the receiver reads
@@ -145,7 +166,8 @@ and commits receipts and restores the library off the UI thread. Progress
 frames carry a library revision so unchanged receipts stay out of the bridge.
 The Rust worker uses
 [fuji-wireless](../../crates/fuji-wireless/README.md) for discovery and transfers.
-An Android shell and its platform integrations are still needed.
+The Kotlin binding projects camera and menu state. Android still needs
+a Compose shell and platform integrations.
 
 Each completed file requires a PhotoKit commit and a receipt keyed by camera
 name, filename, capture date and size. A failed file starts from byte zero
