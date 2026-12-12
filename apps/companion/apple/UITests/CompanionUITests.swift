@@ -1,15 +1,31 @@
 import XCTest
 
 @MainActor final class CompanionUITests: XCTestCase {
-  private func launch() -> XCUIApplication {
+  private func launch(tab: Int = 1) -> XCUIApplication {
     continueAfterFailure = false
     let app = XCUIApplication()
     app.launchArguments = [
-      "-receive", "NO", "-Register", "NO", "-Geotag", "NO", "-ShowTab", "1",
-      "-ShowPhoto", "NO", "-ShowImported", "YES",
+      "-receive", "NO", "-Register", "NO", "-Geotag", "NO", "-ShowTab", String(tab),
+      "-ShowPhoto", "NO", "-ShowImported", tab == 1 ? "YES" : "NO",
     ]
     app.launch()
     return app
+  }
+
+  func testCameraOpensLatestPhotoAndAllImports() throws {
+    let app = launch(tab: 0)
+    let latest = app.buttons["latestImport"]
+    try XCTSkipUnless(
+      latest.waitForExistence(timeout: 7), "Import a JPEG from the registered camera.")
+    latest.tap()
+    XCTAssertTrue(app.staticTexts["photoPosition"].waitForExistence(timeout: 6))
+    app.navigationBars.buttons.element(boundBy: 0).tap()
+    let all = app.buttons["All imports"]
+    XCTAssertTrue(all.waitForExistence(timeout: 5))
+    all.tap()
+    XCTAssertTrue(
+      app.buttons.matching(identifier: "importedPhoto").firstMatch.waitForExistence(timeout: 6))
+    XCTAssertTrue(app.segmentedControls.buttons["Imported"].isSelected)
   }
 
   func testPhotoSourcesAndSettings() {

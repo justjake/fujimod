@@ -40,11 +40,12 @@ private actor Previews {
 struct Thumbnail: View {
   let url: URL
   var pixels = 600
+  var fit = false
   @State private var image: PlatformImage?
   var body: some View {
-    Color(white: 0.08).overlay {
+    Color(white: fit ? 0 : 0.08).overlay {
       if let image {
-        Image(platform: image).resizable().scaledToFill()
+        Image(platform: image).resizable().aspectRatio(contentMode: fit ? .fit : .fill)
       } else {
         Image(systemName: "photo").foregroundStyle(.tertiary)
       }

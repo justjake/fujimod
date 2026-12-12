@@ -132,91 +132,35 @@ private struct Camera: View {
   let zoom: Namespace.ID
   @EnvironmentObject private var session: Session
   private var view: AppView { session.view }
+  @Environment(\.dynamicTypeSize) private var typeSize
+
   var body: some View {
-    GeometryReader { size in
+    GeometryReader { proxy in
+      let width = proxy.size.width
+      let wide = width >= 800 && !typeSize.isAccessibilitySize
       ScrollView {
-        VStack(spacing: 22) {
-          VStack(spacing: 12) {
-            if let url = Bundle.main.url(forResource: view.illustration, withExtension: "png"),
-              let art = PlatformImage(contentsOfFile: url.path)
-            {
-              Image(platform: art).resizable().scaledToFit()
-                .frame(maxWidth: size.size.width > 600 ? 390 : 302, maxHeight: 230)
-                .accessibilityHidden(true)
+        Group {
+          if let latest = view.recent.first,
+            let receipt = view.history.first(where: { $0.id == latest })
+          {
+            if wide {
+              HStack(alignment: .center, spacing: 42) {
+                controls(compact: false).frame(width: min(350, width * 0.36))
+                imports(receipt)
+              }.frame(maxWidth: 1320, minHeight: max(0, proxy.size.height - 52))
+            } else {
+              VStack(spacing: 24) {
+                controls(compact: true)
+                imports(receipt)
+              }.frame(maxWidth: 600)
             }
-            if let camera = view.camera {
-              Text(camera).font(.title2.weight(.semibold)).multilineTextAlignment(.center)
-            }
-          }.padding(.vertical, 16).frame(maxWidth: .infinity)
-          VStack(alignment: .leading, spacing: 10) {
-            VStack(alignment: .leading, spacing: 0) {
-              Button {
-                session.invoke(view.primary.action)
-              } label: {
-                HStack(spacing: 14) {
-                  Image(systemName: "wifi").font(.title3).frame(width: 26)
-                  VStack(alignment: .leading, spacing: 4) {
-                    Text(view.status).font(.headline)
-                    Text(view.connection).font(.caption).foregroundStyle(
-                      .secondary)
-                  }
-                  Spacer()
-                  Image(systemName: symbol(view.primary.icon))
-                    .font(.subheadline.bold()).frame(width: 36, height: 36)
-                    .background(.white.opacity(0.1), in: Circle())
-                }.contentShape(Rectangle())
-              }.buttonStyle(.plain).disabled(!view.primary.enabled)
-                .accessibilityLabel(view.primary.title).padding(.vertical, 16)
-              if let progress = view.progress { ProgressView(value: progress).padding(.bottom, 12) }
-              Divider().padding(.leading, 40)
-              Toggle(
-                isOn: Binding(
-                  get: { view.geotag.checked == true },
-                  set: { _ in session.invoke(view.geotag.action) })
-              ) {
-                HStack(spacing: 14) {
-                  Image(systemName: symbol(view.geotag.icon)).frame(width: 26)
-                  Text(view.geotag.title)
-                  Spacer()
-                }
-              }.toggleStyle(.switch).tint(.green).padding(.vertical, 13)
-            }.padding(.horizontal, 18).panel()
-            if let issue = view.issue {
-              Text(issue).font(.footnote).foregroundStyle(.orange).padding(.horizontal, 12)
-            } else if let hint = view.hint {
-              Text(hint).font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 12)
-            }
+          } else {
+            controls(compact: false).frame(maxWidth: 520)
           }
-          if let last = view.history.first {
-            VStack(alignment: .leading, spacing: 12) {
-              Text(view.lastImport).font(.title3.bold())
-              Button {
-                session.invoke(view.open, id: last.id)
-              } label: {
-                HStack(spacing: 14) {
-                  Thumbnail(url: Library.thumbnail(last.id), pixels: 256).frame(
-                    width: 74, height: 74
-                  )
-                  .clipShape(.rect(cornerRadius: 12))
-                  #if os(iOS)
-                    .matchedTransitionSource(id: "camera-" + last.id, in: zoom)
-                  #endif
-                  VStack(alignment: .leading, spacing: 5) {
-                    Text(last.item.photo.filename).font(.headline)
-                    Text(last.saved, format: .dateTime.month().day().hour().minute()).font(
-                      .subheadline
-                    ).foregroundStyle(.secondary)
-                  }
-                  Spacer()
-                  if last.tagged { Image(systemName: "location.fill").foregroundStyle(.secondary) }
-                  Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(
-                    .tertiary)
-                }.padding(12).panel().contentShape(Rectangle())
-              }.buttonStyle(.plain)
-            }
-          }
-        }.frame(maxWidth: 540).padding(.horizontal, 20).padding(.bottom, 24).frame(
-          maxWidth: .infinity, minHeight: size.size.width > 600 ? size.size.height * 0.91 : 0)
+        }
+        .padding(.horizontal, wide ? 32 : 20)
+        .padding(.top, wide ? 24 : 10).padding(.bottom, 24)
+        .frame(maxWidth: .infinity)
       }
     }.background(.black)
       .toolbar {
@@ -231,6 +175,127 @@ private struct Camera: View {
           .toolbar { ShareLink(item: view.log.joined(separator: "\n")) }
       }
   }
+
+  @ViewBuilder private var illustration: some View {
+    if let url = Bundle.main.url(forResource: view.illustration, withExtension: "png"),
+      let art = PlatformImage(contentsOfFile: url.path)
+    {
+      Image(platform: art).resizable().scaledToFit().accessibilityHidden(true)
+    }
+  }
+
+  private func controls(compact: Bool) -> some View {
+    VStack(spacing: compact ? 18 : 24) {
+      if compact, let name = view.camera, !typeSize.isAccessibilitySize {
+        HStack(spacing: 17) {
+          illustration.frame(width: 90, height: 56)
+          Text(name).font(.title3.weight(.semibold))
+          Spacer(minLength: 0)
+        }
+      } else {
+        VStack(spacing: 12) {
+          illustration.frame(maxWidth: 300, maxHeight: 200)
+          if let camera = view.camera {
+            Text(camera).font(.title2.weight(.semibold)).multilineTextAlignment(.center)
+          }
+        }.padding(.vertical, 12).frame(maxWidth: .infinity)
+      }
+      VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 0) {
+          Button {
+            session.invoke(view.primary.action)
+          } label: {
+            HStack(spacing: 14) {
+              Image(systemName: "wifi").font(.title3).frame(width: 26)
+              VStack(alignment: .leading, spacing: 4) {
+                Text(view.status).font(.headline).monospacedDigit()
+                Text(view.connection).font(.caption).foregroundStyle(
+                  .secondary)
+              }
+              Spacer()
+              Image(systemName: symbol(view.primary.icon))
+                .font(.subheadline.bold()).frame(width: 36, height: 36)
+                .background(.white.opacity(0.1), in: Circle())
+            }.contentShape(Rectangle())
+          }.buttonStyle(.plain).disabled(!view.primary.enabled)
+            .accessibilityLabel(view.primary.title).accessibilityValue(view.status).padding(
+              .vertical, 11)
+          if let progress = view.progress { ProgressView(value: progress).padding(.bottom, 12) }
+          Divider().padding(.leading, 40)
+          Toggle(
+            isOn: Binding(
+              get: { view.geotag.checked == true },
+              set: { _ in session.invoke(view.geotag.action) })
+          ) {
+            HStack(spacing: 14) {
+              Image(systemName: symbol(view.geotag.icon)).frame(width: 26)
+              Text(view.geotag.title)
+              Spacer()
+            }
+          }.toggleStyle(.switch).tint(.green).disabled(!view.geotag.enabled).padding(.vertical, 13)
+        }.padding(.horizontal, 18).panel()
+        if let issue = view.issue {
+          Text(issue).font(.footnote).foregroundStyle(.orange).padding(.horizontal, 12)
+        } else if let hint = view.hint {
+          Text(hint).font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 12)
+        }
+      }
+    }
+  }
+
+  private func imports(_ latest: Receipt) -> some View {
+    VStack(alignment: .leading, spacing: 10) {
+      HStack(alignment: .firstTextBaseline) {
+        Text(view.lastImport).font(.title3.bold())
+        Spacer()
+        Button {
+          session.invoke(view.showImports.action)
+        } label: {
+          HStack(spacing: 5) {
+            Text(view.showImports.title)
+            Image(systemName: symbol(view.showImports.icon)).font(.caption.weight(.semibold))
+          }.font(.subheadline).foregroundStyle(.secondary)
+        }.buttonStyle(.plain).disabled(!view.showImports.enabled)
+      }
+      Button {
+        session.invoke(view.open, id: latest.id)
+      } label: {
+        VStack(spacing: 10) {
+          Thumbnail(url: Library.thumbnail(latest.id), pixels: 1200, fit: true)
+            .aspectRatio(1.5, contentMode: .fit)
+            .clipShape(.rect(cornerRadius: 12))
+            #if os(iOS)
+              .matchedTransitionSource(id: "camera-" + latest.id, in: zoom)
+            #endif
+          HStack(spacing: 6) {
+            Text(latest.item.photo.filename).fontWeight(.medium)
+            if latest.tagged { Image(systemName: "location.fill") }
+            Spacer()
+            Text(latest.saved, format: .dateTime.month().day().hour().minute()).monospacedDigit()
+          }.font(.footnote).foregroundStyle(.secondary)
+        }.contentShape(Rectangle())
+      }.buttonStyle(.plain).accessibilityIdentifier("latestImport")
+      if view.recent.count > 1 {
+        HStack(spacing: 5) {
+          ForEach(view.recent.dropFirst(), id: \.self) { id in
+            if let item = view.history.first(where: { $0.id == id }) {
+              Button {
+                session.invoke(view.open, id: id)
+              } label: {
+                Thumbnail(url: Library.thumbnail(id), pixels: 300)
+                  .aspectRatio(1.18, contentMode: .fit)
+                  .clipShape(.rect(cornerRadius: 6))
+                  #if os(iOS)
+                    .matchedTransitionSource(id: "camera-" + id, in: zoom)
+                  #endif
+              }.buttonStyle(.plain).accessibilityLabel(item.item.photo.filename)
+            }
+          }
+        }.frame(maxHeight: 96).padding(.top, 2)
+      }
+    }
+  }
+
 }
 
 extension View {
