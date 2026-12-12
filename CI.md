@@ -84,8 +84,8 @@ the waiting run, so intermediate commits may have no package.
 
 Each successful run on `main` publishes a GitHub prerelease tagged
 `build-<full Git commit>` for the revision it tested. Linux ARM64, Linux x86-64
-and macOS ARM64 build in parallel. Manual rehearsals on topic branches have separate queues per branch
-and read-only access.
+and macOS ARM64 build in parallel. Manual rehearsals on topic branches have
+separate queues per branch and read-only access.
 
 Each release includes a native Python wheel and CLI archive for each host,
 one JavaScript package with its WebAssembly runtimes, and

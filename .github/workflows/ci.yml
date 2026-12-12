@@ -10,7 +10,6 @@ permissions:
 # Finish the active build and keep only the latest waiting run for each ref.
 concurrency:
   group: ci-packages-${{ github.ref }}
-  queue: single
   cancel-in-progress: false
 
 jobs:
