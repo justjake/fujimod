@@ -6,10 +6,10 @@ import { bottom } from './bottom.ts';
 
 export const viewNames = {
   front: 'Front',
-  top: 'Top plate',
-  rear: 'Rear',
-  left: 'Left side',
-  right: 'Right side',
+  top: 'Top',
+  rear: 'Back',
+  left: 'Left',
+  right: 'Right',
   bottom: 'Bottom',
   chamber: 'Battery chamber',
 };
