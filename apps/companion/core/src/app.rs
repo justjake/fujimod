@@ -66,6 +66,8 @@ pub enum Action {
     SaveLocation,
     RemoveLocation,
     FullSize,
+    PreviousPhoto,
+    NextPhoto,
 }
 
 #[derive(Deserialize)]
@@ -115,8 +117,12 @@ pub enum Input {
     Match {
         time: f64,
     },
+    PhotoAccess {
+        granted: bool,
+    },
     Asset {
         id: String,
+        available: bool,
         editable: bool,
         located: bool,
         error: Option<String>,
@@ -188,6 +194,7 @@ pub struct Detail {
     pub info: bool,
     pub editing: bool,
     pub loading: bool,
+    pub available: bool,
     pub editable: bool,
     pub located: bool,
     pub center: Option<[f64; 2]>,
@@ -208,6 +215,7 @@ pub struct Model {
     pub history: Vec<Receipt>,
     pub detail: Option<Detail>,
     pub activity: bool,
+    can_read: bool,
     pub log: VecDeque<String>,
     pub wanted: bool,
     pub tracking: bool,
@@ -380,8 +388,10 @@ impl Model {
                     .copied();
                 ops.push(Operation::Matched { fix });
             }
+            PhotoAccess { granted } => self.can_read = granted,
             Asset {
                 id,
+                available,
                 editable,
                 located,
                 error,
@@ -390,6 +400,7 @@ impl Model {
                     && d.id == id
                 {
                     d.loading = false;
+                    d.available = available;
                     d.editable = editable;
                     d.located = located;
                     d.issue = error;
@@ -407,6 +418,15 @@ impl Model {
             }
             Activity { message } => self.record(message),
             _ => {}
+        }
+    }
+
+    pub fn adjacent(&self, d: &Detail, action: Action) -> Option<&Receipt> {
+        let index = self.history.iter().position(|r| r.item.id == d.id)?;
+        match action {
+            Action::NextPhoto => self.history.get(index + 1),
+            Action::PreviousPhoto => self.history.get(index.checked_sub(1)?),
+            _ => None,
         }
     }
 
@@ -445,17 +465,32 @@ impl Model {
             Install => ops.push(Operation::OpenUrl {
                 url: "https://fujimod.com/".into(),
             }),
-            Open => {
-                if let Some(r) = self
-                    .history
-                    .iter()
-                    .find(|r| Some(&r.item.id) == id.as_ref())
-                {
-                    self.detail = Some(Detail {
-                        id: r.item.id.clone(),
-                        ..Default::default()
-                    });
+            Open | PreviousPhoto | NextPhoto => {
+                if self.detail.as_ref().is_some_and(|d| d.editing) {
+                    return;
                 }
+                let item = match action {
+                    Open => self
+                        .history
+                        .iter()
+                        .find(|r| Some(&r.item.id) == id.as_ref()),
+                    _ => self.detail.as_ref().and_then(|d| self.adjacent(d, action)),
+                };
+                let Some(r) = item else {
+                    return;
+                };
+                if self.detail.as_ref().is_some_and(|d| d.id == r.item.id) {
+                    return;
+                }
+                let mut detail = Detail {
+                    id: r.item.id.clone(),
+                    info: self.detail.as_ref().is_some_and(|d| d.info),
+                    ..Default::default()
+                };
+                if self.can_read {
+                    detail.fetch(r, ops);
+                }
+                self.detail = Some(detail);
             }
             Close => self.detail = None,
             Info | FullSize | EditLocation | CancelLocation | SaveLocation | RemoveLocation => {
@@ -473,14 +508,7 @@ impl Model {
                     return;
                 };
                 match action {
-                    FullSize
-                        if !d.loading
-                            && !r.item.photo.filename.to_lowercase().ends_with(".mov") =>
-                    {
-                        d.issue = None;
-                        d.loading = true;
-                        ops.push(Operation::Fetch { id: asset.clone() });
-                    }
+                    FullSize => d.fetch(r, ops),
                     EditLocation if d.editable => {
                         d.editing = true;
                         d.center = None;
@@ -515,6 +543,34 @@ impl Model {
                 }
             }
             _ => {}
+        }
+    }
+}
+
+impl Receipt {
+    pub fn full_size_asset(&self) -> Option<&String> {
+        if self
+            .item
+            .photo
+            .filename
+            .to_ascii_lowercase()
+            .ends_with(".mov")
+        {
+            return None;
+        }
+        self.asset_id.as_ref()
+    }
+}
+
+impl Detail {
+    fn fetch(&mut self, receipt: &Receipt, ops: &mut Vec<Operation>) {
+        if !self.loading
+            && !self.available
+            && let Some(id) = receipt.full_size_asset()
+        {
+            self.issue = None;
+            self.loading = true;
+            ops.push(Operation::Fetch { id: id.clone() });
         }
     }
 }
@@ -640,6 +696,30 @@ mod tests {
         send(&app, json!({"event":"saved","item":item}));
         let v = view(send(&app, json!({"event":"history","items":[item]})));
         assert_eq!(v["history"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn photo_navigation_uses_current_identity_and_ignores_late_asset_results() {
+        let app = Application::default();
+        let receipt = |id: &str, saved| json!({"item":{"id":id,"camera":"X70","photo":{"filename":"x.jpg","capture_date":"","size":1}},"assetID":id,"saved":saved,"tagged":false});
+        send(
+            &app,
+            json!({"event":"history","items":[receipt("first",2),receipt("second",1)]}),
+        );
+        let first = send(&app, json!({"event":"invoke","action":"open","id":"first"}));
+        assert!(first.effects.is_empty());
+        assert_eq!(view(first)["detail"]["previous"]["enabled"], false);
+        send(&app, json!({"event":"photoAccess","granted":true}));
+        let page = invoke(&app, "nextPhoto");
+        assert!(matches!(page.effects.as_slice(),[Operation::Fetch{id}] if id == "second"));
+        let current = view(send(
+            &app,
+            json!({"event":"asset","id":"first","available":true,"editable":true,"located":true}),
+        ));
+        assert_eq!(current["detail"]["loading"], true);
+        assert_eq!(current["detail"]["next"]["enabled"], false);
+        assert_eq!(view(invoke(&app, "nextPhoto"))["detail"]["id"], "second");
+        assert_eq!(view(invoke(&app, "previousPhoto"))["detail"]["id"], "first");
     }
 
     #[test]

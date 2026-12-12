@@ -42,7 +42,12 @@ struct Receipt: Codable, Identifiable {
 }
 
 enum Library {
-  static let folder = URL.applicationSupportDirectory.appending(path: "Camera")
+  #if os(macOS)
+    static let folder = URL.applicationSupportDirectory.appending(
+      path: "com.fujimod.companion/Camera")
+  #else
+    static let folder = URL.applicationSupportDirectory.appending(path: "Camera")
+  #endif
   static func thumbnail(_ key: String) -> URL { folder.appending(path: key + ".jpg") }
   static func history() -> [Receipt] {
     let files =
