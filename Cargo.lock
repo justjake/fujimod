@@ -3293,6 +3293,7 @@ version = "0.1.0"
 dependencies = [
  "fujimod-emulator-parts-wifi-network",
  "fujimod-workspace-hack",
+ "smoltcp",
 ]
 
 [[package]]
