@@ -308,6 +308,8 @@ failure status on a mismatch. The X-T5 diff compares mapped settings only.
 Use the [legacy inspector](crates/fuji-ptp/SETTINGS.md#x100f-and-x-t3-native-backup-inspection)
 for X100F and X-T3 files. Only the X-T3 has a known checksum rule in this pair.
 The recipe importer requires a matching X-T3 checksum and reports unmapped values.
+Use [X-E5 dial positions](crates/fuji-ptp/XE5_DIAL.md) for FS1 to FS3.
+These have a separate layout from the seven C banks.
 
 ```sh
 cargo run -p fujimod-fuji-ptp --example settings_file -- slot 1.31 camera.dat 1
@@ -323,6 +325,8 @@ cargo run -p fujimod-fuji-ptp --example settings_file -- legacy-checksum xt3.dat
 cargo run -p fujimod-fuji-ptp --example settings_file -- legacy-plan xt3.dat 1 recipe.json
 cargo run -p fujimod-fuji-ptp --example settings_file -- legacy-diff x100f.dat changed.dat
 cargo run -p fujimod-raw-conversion --example recipe_file -- legacy xt3.dat 1
+cargo run -p fujimod-fuji-ptp --example settings_file -- xe5-plan xe5.dat 3 recipe.json
+cargo run -p fujimod-raw-conversion --example recipe_file -- xe5-dial xe5.dat 3
 ```
 
 ## Coverage and verification
@@ -336,10 +340,15 @@ narrower profiles for X-T30 II 2.04 and [X-E5 1.12](crates/fuji-ptp/SETTINGS.md#
 The [X-T50](crates/fuji-ptp/XT50.md) has seven slots (1.31 read-only, 1.32
 limited writes). The [GFX100S 2.13 and X-M5 1.30](crates/fuji-ptp/BANK_REPORTS.md)
 have six and four respectively. These three profiles cover stored looks only.
+[X-S20](crates/fuji-ptp/XS20.md) exposes raw snapshots of advertised bank
+settings for C1 to C4. Reading a slot changes the edit cursor.
+
 The [USB restore API](crates/fuji-ptp/SETTINGS.md#native-usb-backup-and-restore)
 supports original downloads for X100F, X-T3, X-T5, X-S20, X-E5 and X100VI 1.31
 with explicit firmware qualification. X100VI 1.31 also supports restoring
-reviewed edits. X100F and X-T3 edits are [offline only](crates/fuji-ptp/LEGACY_BACKUP.md). Other bodies can use generic operations and advertised
+reviewed edits. [X100F and X-T3 bank edits](crates/fuji-ptp/LEGACY_BACKUP.md)
+and [X-E5 dial edits](crates/fuji-ptp/XE5_DIAL.md) are offline only.
+Other bodies can use generic operations and advertised
 controls without inheriting these write maps. In the BLE client role, movie,
 zoom, standby, activity and vitals need caller-supplied profiles. Legacy Wi-Fi
 GPS mode negotiation and resized transfer lack qualified sequences. Sources and test boundaries

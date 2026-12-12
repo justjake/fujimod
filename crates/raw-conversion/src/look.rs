@@ -2,7 +2,7 @@
 //! camera compatibility. No device is opened or modified.
 use crate::{recipe, xraw};
 use fujimod_fuji_ptp::{
-    backup::{NativeLook, SettingsFile, legacy, xt5::Inspector},
+    backup::{NativeLook, SettingsFile, legacy, xe5, xt5::Inspector},
     fujikit::Document,
     recipe::{Recipe, Setting},
 };
@@ -25,6 +25,10 @@ pub enum Source<'a> {
     /// X100F and X-T3 sample layouts. X-T3 imports require a matching checksum.
     LegacyBackup {
         slot: u8,
+    },
+    /// X-E5 film simulation dial positions FS1 to FS3, separate from C1 to C7.
+    Xe5Dial {
+        position: u8,
     },
     Xt5Backup {
         slot: u8,
@@ -162,6 +166,11 @@ impl Source<'_> {
                 }
                 return Ok(Import::from_native(inspector.inspect_look(slot)?));
             }
+            Self::Xe5Dial { position } => {
+                let file = native()?;
+                let inspector = xe5::Inspector::new(&file)?;
+                return Ok(Import::from_native(inspector.inspect_look(position)?));
+            }
             Self::Xt5Backup { slot } => {
                 let file = native()?;
                 let inspector = Inspector::new(&file)?;
@@ -290,6 +299,29 @@ mod tests {
         assert!(!look.to_json().unwrap().contains("Note"));
         assert!(!look.settings.contains_key(&Setting::Kelvin));
         assert_eq!(look.settings[&Setting::Highlight], Value::HalfSteps(-1));
+    }
+
+    #[test]
+    fn dial_positions_are_distinct_from_custom_banks_and_same_size_files() {
+        let mut bytes = vec![0u8; 70524];
+        bytes[..24].copy_from_slice(b"FUJIFILMX-BACKUP0100X-E5");
+        bytes[0x98..0x9c].copy_from_slice(&0xa8u32.to_le_bytes());
+        bytes[0xa0..0xa4].copy_from_slice(&(70524u32 - 0xa8).to_le_bytes());
+        bytes[1991] = 1;
+        bytes[1997] = 0x0f;
+        let dial = |position| Source::Xe5Dial { position };
+        for (position, film) in [(1, "PROVIA"), (3, "Classic Chrome")] {
+            let import = dial(position).read(&bytes).unwrap();
+            assert_eq!(
+                import.known.settings[&Setting::FilmSimulation],
+                Value::Choice(film.into())
+            );
+        }
+        for position in [0, 4, 7] {
+            assert!(dial(position).read(&bytes).is_err());
+        }
+        bytes[20..26].copy_from_slice(b"X100VI");
+        assert!(dial(1).read(&bytes).is_err());
     }
 
     #[test]
