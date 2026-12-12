@@ -734,7 +734,12 @@ export class WasmWorkerRuntime {
         (this.manifest!.construction === 'session' && this.manifest!.session.preview)
       )
         s.preview();
-      if (held.some((input) => input.position === undefined)) s.releaseBootInputs(held);
+      // Application starts connect the physical input driver after stock calibration loads.
+      if (
+        (this.manifest!.construction === 'application' && this.manifest!.bootTicks > 0) ||
+        held.some((input) => input.position === undefined)
+      )
+        s.releaseBootInputs(held);
     }
     this.observeCurrent();
     this.started = performance.now();
