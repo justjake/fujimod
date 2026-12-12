@@ -1,9 +1,11 @@
 //! Runs a job file against a camera in USB RAW CONV. mode and records each
 //! result in `manifest.jsonl`, one line per finished job, so an interrupted
 //! run resumes where it stopped.
+mod files;
 use crate::profile::{Field, Profile, Settings};
 use fujimod_ptp::{self as ptp, DeviceInfo, Session, Transport};
 use serde::{Deserialize, Serialize};
+#[cfg(test)]
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
@@ -236,7 +238,7 @@ pub async fn identify<T: Transport>(session: &mut Session<T>) -> Result<Camera, 
 }
 
 /// Converts every job not yet in the manifest.
-pub async fn execute<T: Transport>(
+pub async fn execute<T: ptp::StreamingTransport>(
     session: &mut Session<T>,
     file: &JobFile,
     options: &Options,
@@ -260,15 +262,8 @@ pub async fn execute<T: Transport>(
     for job in file.jobs.iter().filter(|j| !done.contains(&j.id)) {
         let path = &options.rafs[&job.raf];
         if options.upload_each || loaded.as_ref().is_none_or(|(name, ..)| *name != job.raf) {
-            let raf = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-            let raf_sha256 = hex(&Sha256::digest(&raf));
+            let raf_sha256 = files::upload(session, path, &mut log).await?;
             hashes.insert(job.raf.clone(), raf_sha256.clone());
-            log(&format!(
-                "uploading {} ({} bytes)",
-                path.display(),
-                raf.len()
-            ));
-            upload(session, &raf).await?;
             let as_shot = get_profile(session).await?;
             let name = format!("profiles/{}-{}.as-shot.d185", job.raf, &raf_sha256[..12]);
             std::fs::write(options.out.join(&name), &as_shot.0).map_err(|e| e.to_string())?;
@@ -369,7 +364,14 @@ pub async fn execute<T: Transport>(
             record(&options.out, entry)?;
             continue;
         }
-        let jpeg = match convert(session, options.conversion_timeout).await? {
+        let name = format!("{}.jpg", job.id);
+        let jpeg = match convert(
+            session,
+            options.conversion_timeout,
+            &options.out.join(&name),
+        )
+        .await?
+        {
             Ok(jpeg) => jpeg,
             Err(reason) => {
                 // A refusal or timeout may pass: a later run tries the job again.
@@ -380,26 +382,18 @@ pub async fn execute<T: Transport>(
                 continue;
             }
         };
-        // The camera no longer holds the image: save it before reading it.
-        let name = format!("{}.jpg", job.id);
-        let partial = options.out.join(format!("{name}.partial"));
-        std::fs::write(&partial, &jpeg).map_err(|e| e.to_string())?;
-        std::fs::rename(&partial, options.out.join(&name)).map_err(|e| e.to_string())?;
-        let (summary, inspect_error) = match crate::jpeg::inspect(&jpeg) {
+        let (summary, inspect_error) = match crate::jpeg::inspect(&jpeg.header) {
             Ok(s) => (s, None),
             Err(e) => (Default::default(), Some(e)),
         };
         log(&format!(
             "{}: {}x{} {} bytes",
-            job.id,
-            summary.width,
-            summary.height,
-            jpeg.len()
+            job.id, summary.width, summary.height, jpeg.bytes
         ));
         entry.output = Some(Output {
             file: name,
-            sha256: hex(&Sha256::digest(&jpeg)),
-            bytes: jpeg.len(),
+            sha256: jpeg.sha256,
+            bytes: jpeg.bytes,
             width: summary.width,
             height: summary.height,
             maker_note: summary.maker_note,
@@ -532,13 +526,14 @@ pub(crate) async fn result_handle<T: Transport>(
     Ok(now.difference(before).next().copied())
 }
 
-/// Starts the conversion, waits for a new object, downloads and deletes it.
+/// Starts conversion and saves the output before releasing it from camera RAM.
 /// Objects that were already present are left alone. The inner error is a
 /// conversion the camera refused or never finished; the run goes on without it.
-async fn convert<T: Transport>(
+async fn convert<T: ptp::StreamingTransport>(
     session: &mut Session<T>,
     timeout: Duration,
-) -> Result<Result<Vec<u8>, String>, String> {
+    path: &Path,
+) -> Result<Result<files::Jpeg, String>, String> {
     let before = handles(session).await?;
     let start = session
         .call(
@@ -556,18 +551,24 @@ async fn convert<T: Transport>(
         other => other.map_err(|e| e.to_string())?,
     };
     let poll = Duration::from_millis(500);
-    let deadline = std::time::Instant::now() + timeout;
+    let started = std::time::Instant::now();
     let handle = loop {
         if let Some(h) = result_handle(session, &before).await? {
             break h;
         }
-        if std::time::Instant::now() >= deadline {
+        if started.elapsed() >= timeout {
             return Ok(Err(discard_late(session, &before, timeout).await?));
         }
         futures_timer::Delay::new(poll).await;
     };
-    let jpeg = call(session, ptp::GET_OBJECT, &[handle], None).await?.data;
-    call(session, ptp::DELETE_OBJECT, &[handle, 0], None).await?;
+    let jpeg = files::save(session, handle, path).await?;
+    if result_handle(session, &before).await? != Some(handle) {
+        return Err("conversion output changed after saving".into());
+    }
+    session
+        .delete_object(handle)
+        .await
+        .map_err(|e| e.to_string())?;
     Ok(Ok(jpeg))
 }
 
@@ -579,7 +580,7 @@ async fn discard_late<T: Transport>(
     timeout: Duration,
 ) -> Result<String, String> {
     let poll = Duration::from_millis(500);
-    let deadline = std::time::Instant::now() + timeout;
+    let started = std::time::Instant::now();
     loop {
         if let Some(h) = result_handle(session, before).await? {
             call(session, ptp::DELETE_OBJECT, &[h, 0], None).await?;
@@ -587,7 +588,7 @@ async fn discard_late<T: Transport>(
                 "no converted image after {timeout:?}; the late image was deleted"
             ));
         }
-        if std::time::Instant::now() >= deadline {
+        if started.elapsed() >= timeout {
             return Ok(format!("no converted image after {timeout:?}"));
         }
         futures_timer::Delay::new(poll).await;
@@ -762,6 +763,18 @@ mod tests {
         result.unwrap();
         assert_eq!(manifest_lines(&s), 5);
         assert_eq!(finished(&s.options.out).len(), 4);
+        std::fs::remove_dir_all(&s.dir).unwrap();
+    }
+
+    #[test]
+    fn failure_to_publish_keeps_the_camera_result() {
+        let s = setup("publish-failure");
+        std::fs::create_dir_all(s.options.out.join(format!("{}.jpg", s.file.jobs[0].id))).unwrap();
+        let (result, camera) = run(&s, FakeCamera::new(512));
+        assert!(result.is_err());
+        assert_eq!(camera.objects.len(), 1);
+        assert!(camera.objects[&16].starts_with(&[255, 216]));
+        assert!(finished(&s.options.out).is_empty());
         std::fs::remove_dir_all(&s.dir).unwrap();
     }
 
