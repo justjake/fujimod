@@ -252,6 +252,11 @@ sessions share `wireless::client::CameraSession` and its `Access` polling limits
 
 ## From Bluetooth to a camera network
 
+Enable `camera-ble` to use the [shared native central](crates/fujimod/BLUETOOTH_NATIVE.md)
+with CoreBluetooth, Android BluetoothGatt or Linux BlueZ. The optional adapter
+uses Tokio and btleplug. `camera-sdk` alone keeps the platform and runtime
+caller-supplied. Secure registration requires an OS bond verifier.
+
 Use [`handoff::Link`](crates/fujimod/src/camera/handoff.rs) for a camera
 that launches its own access point. PC AUTO SAVE instead joins an existing
 network and uses the listener above.
@@ -485,7 +490,8 @@ GPS mode negotiation and resized transfer lack qualified sequences. Sources and 
 are recorded with each protocol.
 
 ```sh
-cargo test --locked -p fujimod --features camera-sdk --test handoff --test photos --test shutter --test clock
+cargo test --locked -p fujimod --features camera-sdk --test handoff --test photos --test shutter --test clock --test selection --test publication
+cargo test --locked -p fujimod --features camera-ble --test ble_catalog --test ble_inbox --test ble_native
 cargo test --locked --all-targets -p fujimod-ptp -p fujimod-fuji-ptp -p fujimod-fuji-wireless -p fujimod-fuji-bluetooth -p fujimod-photo-metadata -p fujimod-qr -p fujimod-raw-conversion
 cargo test --locked -p fujimod --features camera-sdk,usb --example camera_usb
 cargo test --locked -p fujimod-mcp-camera --features dynarmic --lib pc_auto_save
