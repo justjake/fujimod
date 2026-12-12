@@ -21,7 +21,7 @@ impl FujiBle {
     /// Indication 1 (AP_STATE): 0x01 = AP up, 0x00 = busy.
     pub const INDICATION_1: Uuid = Uuid::from_u128(0xa68e3f66_0fcc_4395_8d4c_aa980b5877fa);
     pub const INDICATION_2: Uuid = Uuid::from_u128(0xbd17ba04_b76b_4892_a545_b73ba1f74dae);
-    pub const NOTIFICATION_1: Uuid = Uuid::from_u128(0xf9150137_5d40_4801_a8dc_f7fc5b01da50);
+    pub const DATE_SYNC_STATE: Uuid = Uuid::from_u128(0xf9150137_5d40_4801_a8dc_f7fc5b01da50);
     pub const GEOTAG_UPDATE: Uuid = Uuid::from_u128(0xad06c7b7_f41a_46f4_a29a_712055319122);
     pub const NOTIFICATION_6: Uuid = Uuid::from_u128(0xe6692c5c_b7cd_44f4_95fc_eda07ce32560);
     pub const NOTIFICATION_3: Uuid = Uuid::from_u128(0x7170fd5a_56d9_4c19_b043_7a7047d8e1a0);
@@ -30,7 +30,7 @@ impl FujiBle {
     pub const SSID: Uuid = Uuid::from_u128(0xbf6dc9cf_3606_4ec9_a4c8_d77576e93ea4);
     pub const PASSWORD: Uuid = Uuid::from_u128(0xe809256a_915c_4967_92e8_53b7d4cad213);
     pub const NOTIFICATION_5: Uuid = Uuid::from_u128(0x75823784_fbb7_4b71_abae_cd9a34072e3c);
-    pub const NOTIFICATION_7: Uuid = Uuid::from_u128(0xaab609c4_94dd_4d89_bc60_665d5090b828);
+    pub const LOCATION_SYNC_ENABLED: Uuid = Uuid::from_u128(0xaab609c4_94dd_4d89_bc60_665d5090b828);
     pub const NOTIFICATION_8: Uuid = Uuid::from_u128(0x2a125640_706d_4dd1_b420_c0f4ab93c361);
     pub const NOTIFICATION_9: Uuid = Uuid::from_u128(0x82a9f452_c5ce_4ef5_8203_3fc9a47f8171);
     pub const NOTIFICATION_10: Uuid = Uuid::from_u128(0xdeef7187_3f43_4364_9e22_11a8c8a15951);
@@ -72,13 +72,13 @@ impl FujiBle {
     pub const SUBSCRIPTIONS: [(Uuid, bool); 13] = [
         (Self::INDICATION_1, true),
         (Self::INDICATION_2, true),
-        (Self::NOTIFICATION_1, false),
+        (Self::DATE_SYNC_STATE, false),
         (Self::GEOTAG_UPDATE, false),
         (Self::NOTIFICATION_3, false),
         (Self::SSID, false),
         (Self::NOTIFICATION_5, false),
         (Self::NOTIFICATION_6, false),
-        (Self::NOTIFICATION_7, false),
+        (Self::LOCATION_SYNC_ENABLED, false),
         (Self::NOTIFICATION_8, false),
         (Self::NOTIFICATION_9, false),
         (Self::NOTIFICATION_10, false),

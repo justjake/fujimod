@@ -87,3 +87,12 @@ No sample identifiers or upstream implementation code were copied.
 Movie-mode documentation references
 [iinde/slr-remote](https://github.com/iinde/slr-remote/tree/78d0130ee5dc7967cfe729cc266dc16d22826e2c),
 README and `firmware/lib/core/src/modes.cpp`, as behavioral evidence only.
+
+Optional `device` APIs are independently implemented from public protocol facts
+in [mwgo/FFSync](https://github.com/mwgo/FFSync/tree/886c61be52ae4693df9c82f56b93c7fe55cb2f29)
+(MIT, copyright 2026 Marcin Wojas): `FujifilmGeo.kt`, `CameraLinkService.kt`
+and `FujifilmGeoTest.kt`. Lens-read UUIDs and usage reference
+[ggfplanet/FrameWinder](https://github.com/ggfplanet/FrameWinder/tree/921cda9e4a5271bb14b4a30bb6618d8439aa1c8c),
+`Sources/FrameWinderCore/CameraBLEUUIDs.swift` and `CameraBLESession.swift`.
+No upstream implementation code was copied for these APIs. Conflicting GPS
+speed interpretations and speculative power-state meanings were not adopted.

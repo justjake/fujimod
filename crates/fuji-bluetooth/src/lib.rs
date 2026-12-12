@@ -395,3 +395,5 @@ pub use telemetry::*;
 pub mod workflow;
 
 pub mod bound_backup;
+
+pub mod device;

@@ -218,3 +218,49 @@ that need it; raw adapter errors can contain sensitive details. Scripted tests
 cover cross-session reopening, exact firmware checks, registration mismatch with
 zero restore I/O, approved-byte ownership, corrupted/truncated metadata and
 redacted diagnostics. These tests use synthetic settings, not camera captures.
+
+### Optional device reads and XApp time/location synchronization
+
+The `device` module adds explicit, independently callable operations:
+
+- `sync_xapp_time(XAppTime)` writes the 12-byte UTC/time-zone format to
+  `c52edbce-1fe2-4ecc-9483-907e6592be9e`. Supply UTC calendar fields, the **standard**
+  zone offset in minutes and a separate DST flag. Fractional offsets are exact:
+  +05:30 encodes as signed little-endian 550, -03:30 as -350, +05:45 as 575.
+  Host validation accepts quarter-hour offsets from -12:00 through +14:00; these
+  validation bounds are not a claim about the camera's descriptor. Legacy
+  `sync_time` remains a separate seven-byte operation; no fallback guesses a zone.
+- After subscription, `next_sync_request(SyncRequest::Clock, timeout)` or
+  `SyncRequest::Location` consumes a single camera prompt. Use a zero timeout
+  to poll. The app decides whether to respond and checks location permission
+  and fix freshness before sending coordinates.
+- `enable_xapp_location_sync()` explicitly reads
+  `aab609c4-94dd-4d89-bc60-665d5090b828` and writes `01 00` only when its first byte
+  is zero. It returns whether a write occurred, rejects empty/excessive replies,
+  and does not infer a disable command or interpret other flag bits.
+- `read_wifi_bssid()` reads `49a12959-dfaa-4eb2-89ce-62548ad948f3` as the observed
+  hyphen-separated ASCII address, returning six bytes for platform network
+  selection. It does not scan or join Wi-Fi. Read after AP readiness when using
+  the address for a handoff.
+- `read_lens_name(max_bytes)` and `read_lens_firmware(max_bytes)` read
+  `68887a7a-10a7-4a4a-aadd-6f9db1abaa0e` and
+  `621a98d8-6314-4c3e-a683-eea1d6166606`, respectively, as NUL-terminated UTF-8.
+- `read_power_key_state(max_bytes)` reads
+  `f90f7d3a-3b64-45c6-ab21-933900184837` and returns uninterpreted bytes. It does
+  not assert that any value means power-on, standby or power-off.
+
+Missing characteristics fail explicitly. Adapter reads must themselves bound
+allocation; these helpers check returned lengths before parsing/copying. BSSID
+and raw power-state `Debug` output is redacted. Operations do not write an XApp
+application-identification version or change GPS reserved/speed bytes.
+
+UTC/time-zone layout, location enablement, BSSID and raw power reads follow
+[FFSync's FujifilmGeo.kt](https://github.com/mwgo/FFSync/blob/886c61be52ae4693df9c82f56b93c7fe55cb2f29/app/src/main/java/pl/mwgo/ffsync/FujifilmGeo.kt)
+and actual call sites in
+[CameraLinkService.kt](https://github.com/mwgo/FFSync/blob/886c61be52ae4693df9c82f56b93c7fe55cb2f29/app/src/main/java/pl/mwgo/ffsync/CameraLinkService.kt).
+Lens reads follow
+[FrameWinder's CameraBLESession.swift](https://github.com/ggfplanet/FrameWinder/blob/921cda9e4a5271bb14b4a30bb6618d8439aa1c8c/Sources/FrameWinderCore/CameraBLESession.swift#L104-L105)
+and `CameraBLEUUIDs.swift` at the same revision. These are public implementation
+references, not independent hardware validation of this crate or universal
+support across models. Synthetic tests cover fractional zones/DST, location
+read-before-write, address parsing, read limits and raw value preservation.

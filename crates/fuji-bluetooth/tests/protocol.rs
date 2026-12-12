@@ -522,3 +522,146 @@ fn restore_camera_error_sends_failure_not_cancel() {
         c.into_transport().done();
     });
 }
+
+#[test]
+fn xapp_time_fractional_offsets_and_dst_are_exact() {
+    use fujimod_fuji_bluetooth::device::*;
+    let utc = CameraTime {
+        year: 2026,
+        month: 12,
+        day: 12,
+        hour: 13,
+        minute: 14,
+        second: 15,
+    };
+    for (minutes, expected) in [
+        (330, 550i32),
+        (-210, -350),
+        (345, 575),
+        (-225, -375),
+        (0, 0),
+    ] {
+        let bytes = XAppTime {
+            utc,
+            standard_offset_minutes: minutes,
+            daylight_saving: true,
+        }
+        .encode()
+        .unwrap();
+        assert_eq!(&bytes[..7], &[0xea, 7, 12, 12, 13, 14, 15]);
+        assert_eq!(&bytes[7..11], &expected.to_le_bytes());
+        assert_eq!(bytes[11], 1);
+    }
+    for minutes in [1, 331, -721, 841] {
+        assert!(
+            XAppTime {
+                utc,
+                standard_offset_minutes: minutes,
+                daylight_saving: false
+            }
+            .encode()
+            .is_err()
+        );
+    }
+    run(async {
+        let time = XAppTime {
+            utc,
+            standard_offset_minutes: 330,
+            daylight_saving: false,
+        };
+        let mut camera = Camera::new(
+            Script::new(vec![w(UTC_TIMEZONE, &time.encode().unwrap())]),
+            Options::default(),
+        );
+        camera.sync_xapp_time(time).await.unwrap();
+        camera.into_transport().done();
+    });
+}
+#[test]
+fn explicit_location_enable_and_optional_device_reads() {
+    use fujimod_fuji_bluetooth::device::*;
+    run(async {
+        let mut camera = Camera::new(
+            Script::new(vec![
+                r(FujiBle::LOCATION_SYNC_ENABLED, &[0, 0]),
+                w(FujiBle::LOCATION_SYNC_ENABLED, &[1, 0]),
+                r(FujiBle::LOCATION_SYNC_ENABLED, &[1, 0]),
+                r(FujiBle::LOCATION_SYNC_ENABLED, &[]),
+                r(WIFI_MAC, b"AA-BB-CC-DD-EE-FF\0"),
+                r(LENS_NAME, b"Synthetic lens\0"),
+                r(LENS_FIRMWARE, b"1.23\0"),
+                r(POWER_KEY_STATE, &[0, 255, 2]),
+                r(POWER_KEY_STATE, &[1, 2, 3]),
+            ]),
+            Options::default(),
+        );
+        assert!(camera.enable_xapp_location_sync().await.unwrap());
+        assert!(!camera.enable_xapp_location_sync().await.unwrap());
+        assert!(camera.enable_xapp_location_sync().await.is_err());
+        let mac = camera.read_wifi_bssid().await.unwrap();
+        assert_eq!(mac.octets(), [0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff]);
+        assert!(!format!("{mac:?}").contains("AA"));
+        assert_eq!(camera.read_lens_name(64).await.unwrap(), "Synthetic lens");
+        assert_eq!(camera.read_lens_firmware(64).await.unwrap(), "1.23");
+        let power = camera.read_power_key_state(3).await.unwrap();
+        assert_eq!(power.bytes(), [0, 255, 2]);
+        assert!(!format!("{power:?}").contains("255"));
+        assert_eq!(camera.read_power_key_state(2).await, Err(Error::Limit));
+        assert!(camera.read_lens_name(0).await.is_err());
+        camera.into_transport().done();
+    });
+}
+#[test]
+fn bssid_parser_rejects_malformed_and_unicode_without_panics() {
+    use fujimod_fuji_bluetooth::device::Bssid;
+    for value in [
+        b"".as_slice(),
+        b"aa:bb:cc:dd:ee:ff",
+        b"+0-BB-CC-DD-EE-FF",
+        b"GG-BB-CC-DD-EE-FF",
+        b"AA-BB-CC-DD-EE-F",
+        "éA-BB-CC-DD-EE-F".as_bytes(),
+    ] {
+        assert!(Bssid::parse(value).is_err());
+    }
+    assert_eq!(
+        Bssid::parse(b" aa-bb-cc-dd-ee-ff \0padding")
+            .unwrap()
+            .octets(),
+        [0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff]
+    );
+}
+
+#[test]
+fn sync_prompts_consume_only_requested_queue_without_writes() {
+    use device::SyncRequest::{Clock, Location};
+    run(async {
+        let camera = Camera::new(
+            Script::new(vec![
+                Op::Next(FujiBle::DATE_SYNC_STATE, Some(vec![])),
+                Op::Next(FujiBle::DATE_SYNC_STATE, None),
+                Op::Next(FujiBle::GEOTAG_UPDATE, Some(vec![1])),
+            ]),
+            Options::default(),
+        );
+        assert!(
+            camera
+                .next_sync_request(Clock, Duration::ZERO)
+                .await
+                .unwrap()
+        );
+        assert!(
+            !camera
+                .next_sync_request(Clock, Duration::ZERO)
+                .await
+                .unwrap()
+        );
+        assert!(
+            camera
+                .next_sync_request(Location, Duration::from_secs(1))
+                .await
+                .unwrap()
+        );
+        camera.into_transport().done();
+    });
+}
