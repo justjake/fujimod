@@ -3215,18 +3215,6 @@ impl Board {
         blocks.poll = None;
         blocks.poll_enabled = wanted && self.poll_loops.get();
         let slice = blocks.inline.begin(&*self.cpus[core], inline);
-        // The bitmap outlives each arming, so seed it with every page the code
-        // shadow has proven once here, at the slice boundary. Scanning the
-        // whole page set on every admitted block costs more than the callbacks
-        // it saves; per-block arming then only has to add its own page. A page
-        // that changed behind the engine is dropped from the shadow's proven
-        // set, and the next seed omits it.
-        if let Some(shadow) = s.code_shadow[core].as_mut() {
-            let proven = shadow.proven_pages(&*self.cpus[core]);
-            if let Some(blocks) = s.blocks[core].as_mut() {
-                blocks.inline.seed_pages(&proven);
-            }
-        }
         Ok((wanted, slice))
     }
     /// Discard a processor's translations when its instruction observer
@@ -6275,11 +6263,9 @@ unsafe fn block_entered(block: fujimod_emulator_cpu::Block, data: *mut c_void) {
         blocks.room -= entries - 1;
         blocks.pending = Some((pc, bytes, entries, pc + last));
         if inline {
-            // The slice already seeded every proven page, so arming adds only
-            // this block's own page and sets the grant. The grant stays inside
-            // this block's window: a wider one lets the guest enter
-            // instructions past an unserviced device deadline, which the
-            // timeline refuses.
+            // The first entry on a page in this slice passes through
+            // enter_code above. The guard can now admit later blocks there
+            // within this window, never past an unserviced device deadline.
             blocks.inline.arm(pc, window_room - entries);
         }
         Ok::<(), String>(())
