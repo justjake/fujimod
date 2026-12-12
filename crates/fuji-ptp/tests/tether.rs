@@ -225,6 +225,7 @@ fn previews_drain_only_live_store() {
             get(0xd207, 2),
             call(INITIATE_OPEN_CAPTURE, &[0, 0]),
             handles(LIVE, &[7]),
+            info(LIVE, 7),
             read(GET_OBJECT, &[7], jpeg.clone()),
             info(LIVE, 7),
             call(DELETE_OBJECT, &[7, 0]),
@@ -684,4 +685,51 @@ fn read_histogram_while_holding_tether_priority() {
         assert!(t.histogram().await.is_err());
         assert!(s.into_inner().into_inner().0.is_empty());
     })
+}
+
+#[test]
+fn preview_size_checks_descriptor_and_readback() {
+    use fujimod_fuji_ptp::tether::LiveViewSize;
+    block_on(async {
+        for (writable, readback) in [(false, 1), (true, 1), (true, 3)] {
+            let mut steps = vec![
+                get(0xd16e, 5),
+                get(0xd207, 2),
+                read(
+                    GET_DEVICE_PROP_DESC,
+                    &[0xd174],
+                    vec![
+                        0x74,
+                        0xd1,
+                        4,
+                        0,
+                        u8::from(writable),
+                        1,
+                        0,
+                        1,
+                        0,
+                        2,
+                        3,
+                        0,
+                        1,
+                        0,
+                        2,
+                        0,
+                        3,
+                        0,
+                    ],
+                ),
+            ];
+            if writable {
+                steps.extend([set(0xd174, 3), get(0xd174, readback)]);
+            }
+            let mut s = session(steps);
+            let mut tether = Tether::usb(&mut s, timing()).await.unwrap();
+            assert_eq!(
+                tether.set_live_view_size(LiveViewSize::Qvga).await.is_ok(),
+                writable && readback == 3
+            );
+            assert!(s.into_inner().into_inner().0.is_empty());
+        }
+    });
 }
