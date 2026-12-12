@@ -39,3 +39,8 @@ Use `set_property` to check writability, type, range and enumeration before
 sending a value. Camera-specific controls still need readback. Use
 `storage_ids`, `storage_info`, `handles`, `object_info`, `thumbnail` and
 `partial` for bounded browsing and downloads.
+
+For larger transfers see [streaming USB and TCP](STREAMING.md). A
+`ChunkSink` receives a length before any payload and can reject it up front.
+The [standard PTP/IP adapter](IP.md) uses separate command and event sockets
+with PTP/IP framing. Fujifilm PC AUTO SAVE uses `StreamTransport`.
