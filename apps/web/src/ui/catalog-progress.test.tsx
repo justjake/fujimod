@@ -89,3 +89,13 @@ test('every body the next release ships is outlined in the homepage table', () =
   );
   expect(outlined.sort()).toEqual(shipped.map((document) => document.model).sort());
 });
+
+test('every listed camera gets its own decorative drawing, including models with spaces', () => {
+  const host = homepageTable();
+  for (const model of generations.flat().flatMap((group) => group.models)) {
+    const filename = model.replaceAll(' ', '-') + '.generated.svg';
+    const image = host.querySelector<HTMLImageElement>(`img[src*="/${filename}"]`);
+    expect(image?.getAttribute('alt'), model).toBe('');
+    expect(image?.parentElement?.textContent, model).toContain(model);
+  }
+});
