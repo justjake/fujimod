@@ -342,6 +342,7 @@ export default function BodyPage(props: { body: Body }) {
                   </a>
                 </Show>
               </div>
+              {emulator}
               <div class="body-results">
                 <Progress progress={progress} />
                 <Show
@@ -356,7 +357,6 @@ export default function BodyPage(props: { body: Body }) {
                 </Show>
               </div>
               <div class="body-tools">
-                {emulator}
                 <CameraTools
                   model={model}
                   library={library}
