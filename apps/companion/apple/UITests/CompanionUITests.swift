@@ -220,7 +220,7 @@ import XCTest
       let app = XCUIApplication()
       app.launchArguments = ["-LiveTestPeer", "YES", "-receive", "NO", "-ShowTab", "0"]
       app.launch()
-      let retry = app.buttons["Allow Reimport"]
+      let retry = app.buttons.matching(NSPredicate(format: "label == 'Allow Reimport'"))
       try XCTSkipUnless(
         retry.firstMatch.waitForExistence(timeout: 6) && retry.count == 1
           && app.staticTexts["DSCF8181.JPG"].exists,
