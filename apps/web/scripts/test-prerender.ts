@@ -552,14 +552,13 @@ try {
         releaseDates,
         [...releaseDates].sort((a, b) => b.localeCompare(a)),
       );
-      const versions = await releases
-        .locator('main a:has(time)')
-        .evaluateAll((links) =>
-          links.map((link) => ({
-            path: link.getAttribute('href')!,
-            title: link.querySelector('strong')!.textContent!,
-          })),
-        );
+      const releaseLinks = releases.locator('main a:has(time)');
+      const versions = await releaseLinks.evaluateAll((links) =>
+        links.map((link) => ({
+          path: link.getAttribute('href')!,
+          title: link.querySelector('strong')!.textContent!,
+        })),
+      );
       assert.equal(new Set(versions.map((v) => v.path)).size, releaseDates.length);
       for (const { path, title } of versions) {
         assert.ok(path.startsWith('/releases/') && path !== '/releases/latest/');
