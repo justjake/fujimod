@@ -4,12 +4,13 @@ use super::{ADDRESS, ARGUMENTS, Body, DESCRIPTOR, ENTRY, WIDE};
 impl Body {
     // Leave a branch condition on the stack. A missed guard enters the
     // existing block hook with its entire budget intact. The stop check and
-    // the Thumb page and ring checks are separate translator operations.
+    // the Thumb page checks are separate translator operations.
     pub(super) fn budget_miss(
         &mut self,
         base: Register,
         count: u32,
         local: bool,
+        span: Option<u64>,
         layout: &HelperLayout,
     ) {
         self.emit(&[0x02, 0x7f]); // block (result i32)
@@ -31,6 +32,11 @@ impl Body {
         self.get(WIDE);
         self.wide(2);
         self.emit(&[0x52]); // mode != 2
+        if span.is_some() {
+            self.get(WIDE);
+            self.wide(1);
+            self.emit(&[0x52, 0x71]); // && mode != 1
+        }
         if local {
             self.get(WIDE);
             self.wide(5);
@@ -49,6 +55,33 @@ impl Body {
         self.reg(base);
         self.get(WIDE);
         self.mem(0x37, 0, layout.budget);
+        if let Some(span) = span {
+            self.reg(base);
+            self.mem(0x29, 0, layout.mode);
+            self.wide(1);
+            self.emit(&[0x51, 0x04, 0x40]); // if exact
+            self.reg(base);
+            self.mem(0x29, 0, layout.head);
+            self.set(WIDE);
+            // The head is a full-width counter. Only the byte offset of
+            // ring[head & mask] is truncated to a wasm32 address.
+            self.reg(base);
+            self.mem(0x28, 0, layout.ring);
+            self.get(WIDE);
+            self.reg(base);
+            self.mem(0x29, 0, layout.mask);
+            self.emit(&[0x83, 0xa7]); // i64.and, i32.wrap_i64
+            self.constant(3);
+            self.emit(&[0x74, 0x6a]); // i32.shl, i32.add
+            self.wide(span);
+            self.mem(0x37, 0, 0);
+            self.reg(base);
+            self.get(WIDE);
+            self.wide(1);
+            self.emit(&[0x7c]);
+            self.mem(0x37, 0, layout.head);
+            self.emit(&[0x0b]);
+        }
         self.constant(0);
         self.emit(&[0x0b]);
     }

@@ -61,7 +61,10 @@ const random = () => {
 };
 if (name === 'budget') {
   reg(14, env);
-  for (let index = 0; index < 4; index++) {
+  const ring = 0x6000;
+  view.setBigUint64(env + 40, 3n, true);
+  view.setUint32(env + 48, ring, true);
+  for (let index = 0; index < 8; index++) {
     const local = (index & 1) !== 0;
     for (const mode of [0n, 1n, 2n, 3n, 4n, 5n, 0x100000002n]) {
       for (const pause of [undefined, 0, 1]) {
@@ -71,9 +74,24 @@ if (name === 'budget') {
           view.setBigUint64(env + 16, mode, true);
           view.setBigInt64(env + 24, budget, true);
           const left = BigInt.asIntN(64, budget - 7n);
-          const debit = !pause && (mode === 2n || (mode === 5n && local)) && left >= 0n;
+          const exact = index >= 4 && mode === 1n;
+          const debit = !pause && (exact || mode === 2n || (mode === 5n && local)) && left >= 0n;
+          const head = budget === 7n ? 0xffffffffffffffffn : 0x100000002n;
+          view.setBigUint64(env + 32, head, true);
+          new Uint8Array(memory.buffer, ring, 32).fill(0);
           assert.equal(f[`b${index}`](env, bank, scratch, 0x5000), (debit ? 1n : 2n) << 32n);
           assert.equal(view.getBigInt64(env + 24, true), debit ? left : budget);
+          const write = debit && exact;
+          assert.equal(
+            view.getBigUint64(env + 32, true),
+            write ? BigInt.asUintN(64, head + 1n) : head,
+          );
+          for (let i = 0; i < 4; i++) {
+            assert.equal(
+              view.getBigUint64(ring + 8 * i, true),
+              write && i === Number(head & 3n) ? 0xf000000000000009n : 0n,
+            );
+          }
         }
       }
     }
