@@ -101,6 +101,18 @@
 .sd-source:hover {
   color: #64d2ff;
 }
+.home-release-link {
+  display: flex;
+  min-height: 48px;
+  align-items: center;
+  justify-content: center;
+  font-weight: 500;
+  color: #64b4ff;
+  text-decoration: none;
+}
+.home-release-link:hover {
+  text-decoration: underline;
+}
 .home-download-button {
   display: block;
   width: 100%;
@@ -120,9 +132,9 @@
 }
 .home-download-disclaimer {
   margin-top: 14px;
-  font-size: 12px;
+  font-size: 15px;
   line-height: 1.5;
-  color: var(--dim);
+  color: #d1d1d6;
 }
 .home-download-disclaimer p {
   margin: 0 0 8px;

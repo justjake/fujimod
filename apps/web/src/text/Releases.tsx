@@ -1,3 +1,4 @@
+import { latestReleasePath } from '../bodies/routes';
 import { onSettled } from 'solid-js';
 import { ReleaseNotes } from '../cameras/ReleaseNotes';
 import { loadLiveReleases, releaseData, releaseDate } from '../release-data';
@@ -24,5 +25,11 @@ function sections(): readonly TextSection[] {
 
 export default function Releases() {
   onSettled(() => void loadLiveReleases());
-  return <TextPage title="Releases" class="releases-page" sections={sections()} />;
+  return (
+    <TextPage title="Releases" class="releases-page" sections={sections()}>
+      <a class="latest-link" href={latestReleasePath()}>
+        Download &amp; install the latest release ›
+      </a>
+    </TextPage>
+  );
 }

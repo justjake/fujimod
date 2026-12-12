@@ -11,7 +11,6 @@ import {
   sdBootV2For,
   sdBootV2Plan,
   conflicting,
-  plannedBytes,
   offered,
   recipeCatalog,
   releaseCameras,
@@ -19,11 +18,11 @@ import {
 } from './plan';
 import { buildCard } from './build';
 import { InstallSteps } from '../../install/InstallSteps';
-import { InstallDialog } from '../../install/InstallDialog';
+import { bodyPath, latestReleasePath } from '../../bodies/routes';
 import './sd-card.css';
 
 export function SdBootV2Download(props: {
-  initialModel?: string;
+  selection?: { models: readonly string[]; onChange: (models: readonly string[]) => void };
   release?: LoadedRelease;
   catalog: readonly Firmware[];
 }) {
@@ -34,7 +33,6 @@ export function SdBootV2Download(props: {
   const [chosenIds, setChosenIds] = createSignal<ReadonlySet<string>>(new Set());
   const [excluded, setExcludedPaths] = createSignal<ReadonlySet<string>>(new Set());
   const [customizing, setCustomizing] = createSignal(false);
-  const [installing, setInstalling] = createSignal(false);
   const [releases, setReleases] = createSignal<ReadonlyMap<string, SdBootV2Release | Error>>(
     new Map(),
   );
@@ -84,6 +82,7 @@ export function SdBootV2Download(props: {
       return next;
     });
     setError('');
+    if (!props.selection) return;
     const base = props.release?.assetBase;
     if (!checked || releases().has(camera.id) || !base) return;
     void loadOtaRelease(base, camera.id)
@@ -94,8 +93,11 @@ export function SdBootV2Download(props: {
   createEffect(cameras, (list) => {
     if (preselected || !list.length) return;
     preselected = true;
-    const initial = list.find((camera) => camera.model === (props.initialModel ?? 'X70'));
-    if (initial) choose(initial, true);
+    const initial = props.selection?.models ?? ['X70'];
+    for (const camera of list) if (initial.includes(camera.model)) choose(camera, true);
+  });
+  createEffect(chosen, (selection) => {
+    if (selection.length) props.selection?.onChange(selection.map((camera) => camera.model));
   });
   function setExcluded(paths: readonly string[], value: boolean) {
     setExcludedPaths((set) => {
@@ -149,7 +151,10 @@ export function SdBootV2Download(props: {
                 <input
                   type="checkbox"
                   checked={chosenIds().has(camera().id)}
-                  disabled={camera().model === props.initialModel || blocked().has(camera().id)}
+                  disabled={
+                    (!!props.selection && chosen().length === 1 && chosenIds().has(camera().id)) ||
+                    blocked().has(camera().id)
+                  }
                   onChange={(event) => choose(camera(), event.currentTarget.checked)}
                 />
                 <span>{camera().model}</span>
@@ -159,7 +164,7 @@ export function SdBootV2Download(props: {
           </For>
         </Show>
       </fieldset>
-      <Show when={recipes().length}>
+      <Show when={props.selection && recipes().length}>
         <fieldset aria-label="Recipes" disabled={busy()}>
           <label>
             <input
@@ -216,15 +221,12 @@ export function SdBootV2Download(props: {
     <>
       <button
         type="button"
-        class={props.initialModel ? 'home-download-button' : 'mod-download'}
+        class="home-download-button"
         disabled={!chosen().length || pending() || !!problem() || busy()}
         onClick={() => void download()}
       >
         <Icon name="download" />
         {busy() ? progress() || 'Preparing…' : 'Download SD card files'}
-        <Show when={!props.initialModel && !busy() && !pending() && !problem()}>
-          <span class="mod-download-size">{formatBytes(plannedBytes(plan().files))}</span>
-        </Show>
       </button>
       <Show when={problem() || error()}>
         <p class="firmware-error" role="alert">
@@ -244,13 +246,13 @@ export function SdBootV2Download(props: {
       loader={processors()
         .map((processor) => sdBootV2For(processor)?.stage2)
         .find(Boolean)}
-      download={props.initialModel ? undefined : downloadButton()}
+      download={undefined}
     />
   );
   return (
     <section class="home-download" id="download" aria-label="SD card download">
       <Show
-        when={props.initialModel}
+        when={props.selection}
         fallback={
           <>
             <div class="home-sd-card">
@@ -261,30 +263,9 @@ export function SdBootV2Download(props: {
               </p>
               {choices()}
             </div>
-            <button
-              type="button"
-              class="home-download-button"
-              disabled={!chosen().length}
-              onClick={() => setInstalling(true)}
-            >
-              Download
-            </button>
-            <Show when={installing()}>
-              <InstallDialog
-                title="FujiMod SD boot v2"
-                identity={
-                  chosen()
-                    .map((camera) => camera.model + ' ' + camera.version)
-                    .join(' • ') +
-                  ' • ' +
-                  (props.release?.tag ?? '')
-                }
-                busy={busy()}
-                close={() => setInstalling(false)}
-              >
-                {steps()}
-              </InstallDialog>
-            </Show>
+            <a class="home-release-link" href={latestReleasePath(...chosen().map((c) => c.model))}>
+              Download &amp; install ›
+            </a>
           </>
         }
       >
@@ -292,7 +273,8 @@ export function SdBootV2Download(props: {
           <For each={chosen()}>
             {(camera) => (
               <p>
-                {camera.model} <span>Firmware {camera.version}</span>
+                <a href={bodyPath(camera.model)}>{camera.model} ›</a>{' '}
+                <span>Firmware {camera.version}</span>
               </p>
             )}
           </For>
@@ -312,18 +294,18 @@ export function SdBootV2Download(props: {
           </div>
         </Show>
         {downloadButton()}
+        <div class="home-download-disclaimer">
+          <p>
+            Please read <a href="/safety">safety</a> so you can make an informed decision about
+            using Fujimod.
+          </p>
+          <p>
+            Fujimod is not approved or endorsed by Fujifilm in any way, and using it will probably
+            void your warranty. We are not responsible for any damages to your camera.
+          </p>
+        </div>
+        {steps()}
       </Show>
-      <div class="home-download-disclaimer">
-        <p>
-          Please read <a href="/safety">safety</a> so you can make an informed decision about using
-          Fujimod.
-        </p>
-        <p>
-          Fujimod is not approved or endorsed by Fujifilm in any way, and using it will probably
-          void your warranty. We are not responsible for any damages to your camera.
-        </p>
-      </div>
-      <Show when={props.initialModel}>{steps()}</Show>
     </section>
   );
 }

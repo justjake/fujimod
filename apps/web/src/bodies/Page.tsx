@@ -3,6 +3,7 @@ import firmwareVersions from '../../../../catalog/firmware-versions.generated.js
 import { createMemo, createSignal, For, lazy, Loading, Show } from 'solid-js';
 import generations from '../../devices/generations.generated.json';
 import releaseBodies from '../../devices/release-bodies.generated.json';
+import { Breadcrumb } from '../ui/Breadcrumb';
 import { CameraSession } from '../home/CameraSession';
 import { downloadableModels, releaseStatus } from './availability';
 import type { FirmwareLibrary } from '../cameras/firmware-library';
@@ -318,15 +319,7 @@ export default function BodyPage(props: { body: Body }) {
         return (
           <div class="body-page" data-body={model}>
             <div class="body-navigation">
-              <nav aria-label="Breadcrumb" class="body-breadcrumb">
-                <a href="/">Fujimod</a>
-                <span aria-hidden="true">›</span>
-                <a class="all-cameras" href="/#camera-table">
-                  Cameras
-                </a>
-                <span aria-hidden="true">›</span>
-                <span aria-current="page">{model}</span>
-              </nav>
+              <Breadcrumb parent={{ href: '/#camera-table', label: 'Cameras' }} current={model} />
               <Show when={available()}>
                 <a class="body-feature-jump" href={props.body.path + '#features'}>
                   Features ↓

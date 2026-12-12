@@ -3,7 +3,14 @@ import firmwareVersions from '../../../../catalog/firmware-versions.generated.js
 import generations from '../../devices/generations.generated.json';
 import { manualPageAt } from '../docs/manual-data';
 import { pageMetadata } from '../page-metadata';
-import { bodyAt, bodyPages, bodyPath, latestReleasePath } from './routes';
+import {
+  bodyAt,
+  bodyPages,
+  bodyPath,
+  latestReleasePath,
+  requestedBodies,
+  setReleaseBodies,
+} from './routes';
 import { features, bodyFeatures } from './features';
 
 test('every firmware and camera group has a unique illustrated body route', () => {
@@ -15,7 +22,12 @@ test('every firmware and camera group has a unique illustrated body route', () =
     const path = bodyPath(model);
     const release = new URL(latestReleasePath(model), 'https://fujimod.com');
     expect(release.pathname).toBe('/releases/latest/');
-    expect(release.searchParams.get('camera')).toBe(path.split('/')[2]);
+    expect(
+      requestedBodies(
+        release.searchParams,
+        bodyPages.map((b) => b.model),
+      ),
+    ).toEqual([model]);
     expect(bodyAt(path)?.model).toBe(model);
     expect(bodyAt(path.slice(0, -1))).toBe(bodyAt(path));
     expect(pageMetadata(path).title).toBe(model + ' · Fujimod');
@@ -26,6 +38,17 @@ test('every firmware and camera group has a unique illustrated body route', () =
   expect(bodyAt('/bodies/xq1')).not.toBe(bodyAt('/bodies/xq2'));
   expect(bodyAt('/bodies/unknown')).toBeUndefined();
   expect(bodyAt('/bodies/x70/settings')).toBeUndefined();
+});
+
+test('release links round trip multiple models, reject partial matches and preserve other parameters', () => {
+  const models = ['X70', 'X-E2S'];
+  expect(latestReleasePath(...models)).toBe('/releases/latest/?body=x70&body=xe2s');
+  const params = new URLSearchParams('body=x70&body=x70&body=xe2s&view=notes');
+  expect(requestedBodies(params, models)).toEqual(models);
+  expect(requestedBodies(params, ['X70'])).toBeUndefined();
+  setReleaseBodies(params, ['X-E2S']);
+  expect(params.toString()).toBe('view=notes&body=xe2s');
+  expect(latestReleasePath()).toBe('/releases/latest/');
 });
 
 test('each feature leads to an existing chapter and any named section exists', () => {
