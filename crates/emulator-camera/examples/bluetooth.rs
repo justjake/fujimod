@@ -1,16 +1,20 @@
 //! Run the public X-E5 loader path with an explicitly modeled Bluetooth controller.
-//! Usage: bluetooth FWUP0036.DAT INSTRUCTIONS [--dynarmic|--hypervisor] [--press CONTROL AT_MS HOLD_MS]... [--screen FILE.png] [--until-ms MS] [--expect startup|advertising]
+//! Usage: bluetooth FWUP0036.DAT INSTRUCTIONS [--dynarmic|--hypervisor] [--press CONTROL AT_MS HOLD_MS]... [--screen FILE.png] [--until-ms MS] [--expect startup|advertising|gatt]
 //! Dynarmic requires a build with that backend enabled. Hypervisor requires
 //! supported macOS hardware and an executable with the required entitlement.
 //! Interactive execution stops at block boundaries and can exceed a slice.
+#[path = "bluetooth/phone.rs"]
+mod phone;
 use fujimod_emulator_camera::{
     ExecutionPolicy, FirmwareChoice, FirmwareInput, Library, Request, RunCpuBackend, RunEngine,
     open_unbooted,
 };
 use fujimod_emulator_devices::Device;
-use fujimod_emulator_ip_arm::pl011::{BluetoothConfig, BluetoothModel, Pl011};
+use fujimod_emulator_ip_arm::pl011::{BluetoothConfig, BluetoothModel, Central, Pl011};
 use fujimod_emulator_session::contact_driver::Scheduled;
+use fujimod_fuji_bluetooth::Advertisement;
 use serde_json::{Value, json};
+use std::time::Duration;
 use std::{collections::BTreeSet, path::PathBuf};
 
 const UART_BASE: u64 = 0xff921000;
@@ -18,7 +22,7 @@ const SLICE: u64 = 1_000_000;
 
 fn run() -> Result<(), String> {
     let mut args = std::env::args_os().skip(1);
-    let usage = "usage: bluetooth FWUP0036.DAT INSTRUCTIONS [--dynarmic|--hypervisor] [--press CONTROL AT_MS HOLD_MS]... [--screen FILE.png] [--until-ms MS] [--expect startup|advertising]";
+    let usage = "usage: bluetooth FWUP0036.DAT INSTRUCTIONS [--dynarmic|--hypervisor] [--press CONTROL AT_MS HOLD_MS]... [--screen FILE.png] [--until-ms MS] [--expect startup|advertising|gatt]";
     let update = PathBuf::from(args.next().ok_or(usage)?);
     let budget: u64 = args
         .next()
@@ -54,6 +58,7 @@ fn run() -> Result<(), String> {
                 expect = Some(match args.next().as_deref().and_then(|s| s.to_str()) {
                     Some("startup") => "startup",
                     Some("advertising") => "advertising",
+                    Some("gatt") => "gatt",
                     _ => return Err(usage.into()),
                 });
             }
@@ -160,6 +165,7 @@ fn run() -> Result<(), String> {
     let mut guest_ms = 0u64;
     let mut next_report = 0u64;
     let mut previous = Value::Null;
+    let mut phone = None;
     let mut reached = false;
     let mut stop = "instruction budget exhausted".to_string();
     while executed < budget {
@@ -224,7 +230,59 @@ fn run() -> Result<(), String> {
             stop = "controller startup complete".into();
             break;
         }
-        if previous["advertising"] == true {
+        if expect == Some("gatt") {
+            let now = Duration::from_millis(guest_ms);
+            let board = &mut opened.session_mut().board;
+            if phone.is_none() && previous["advertising"] == true {
+                let adv = board.inspect_device::<Pl011, _>(uart, |p| {
+                    p.bluetooth_advertisement()
+                        .ok_or_else(|| "advertisement disappeared".to_string())
+                })?;
+                let camera = Advertisement::parse_legacy(&adv.data, &adv.scan_response)
+                    .map_err(|e| e.to_string())?
+                    .ok_or("SDK did not recognize the advertisement")?;
+                println!("{}", json!({"advertisement":format!("{:?}",camera.kind)}));
+                board.device_input::<Pl011, _>(uart, |p, cx| {
+                    p.bluetooth_input(
+                        cx,
+                        Central::Connect {
+                            address: [7, 8, 9, 10, 11, 12],
+                        },
+                    )
+                })?;
+                phone = Some(phone::Phone::new(now));
+            } else if phone.is_some() && previous["bluetooth"]["connected"] != true {
+                failure = Some("camera disconnected during discovery".into());
+                stop = "disconnected".into();
+                break;
+            }
+            if let Some(phone) = &mut phone {
+                loop {
+                    match phone.step(now, || {
+                        board.edit_device::<Pl011, _>(uart, |p| Ok(p.take_bluetooth_acl()))
+                    }) {
+                        Ok(phone::Step::Send(frame)) => board
+                            .device_input::<Pl011, _>(uart, |p, cx| {
+                                p.bluetooth_input(cx, Central::Acl(frame))
+                            })?,
+                        Ok(phone::Step::Wait) => break,
+                        Ok(phone::Step::Discovered) => {
+                            reached = true;
+                            stop = "SDK discovered Fujifilm identity characteristic".into();
+                            break;
+                        }
+                        Err(e) => {
+                            failure = Some(e);
+                            stop = "GATT discovery failed".into();
+                            break;
+                        }
+                    }
+                }
+                if reached || failure.is_some() {
+                    break;
+                }
+            }
+        } else if previous["advertising"] == true {
             reached = expect == Some("advertising");
             stop = "controller advertising".into();
             break;

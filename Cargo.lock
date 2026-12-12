@@ -2557,6 +2557,7 @@ dependencies = [
  "fujimod-emulator-parts-lens",
  "fujimod-emulator-session",
  "fujimod-firmware",
+ "fujimod-fuji-bluetooth",
  "fujimod-remote",
  "fujimod-workspace-hack",
  "futures-lite",
