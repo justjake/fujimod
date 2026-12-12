@@ -231,6 +231,10 @@ export function parseEmulatorManifest(value: unknown): EmulatorManifest {
         typeof manifest.prepared.bootRom !== 'string')) ||
     (manifest.executionPolicy !== undefined &&
       !['interactive', 'exact'].includes(manifest.executionPolicy)) ||
+    (manifest.jitThreshold !== undefined &&
+      (!Number.isSafeInteger(manifest.jitThreshold) ||
+        manifest.jitThreshold < 1 ||
+        manifest.jitThreshold > 1_000_000)) ||
     (manifest.dmpCpuRenderer !== undefined && typeof manifest.dmpCpuRenderer !== 'boolean') ||
     !record(manifest.session) ||
     !Number.isSafeInteger(manifest.ticksPerSecond) ||
@@ -323,6 +327,8 @@ export interface EmulatorManifest {
   prepared?: { document: string; bootRom: string };
   /** Override the default policy for native-parity qualification bundles. */
   executionPolicy?: ExecutionPolicyName;
+  /** Compile a translated block after this many executions, within the module's code budget. */
+  jitThreshold?: number;
   /** Select the CPU rasterizer for DMP command lists. */
   dmpCpuRenderer?: boolean;
   /** Application sessions name a bundled configurationId, optional overlays and initial settings. */

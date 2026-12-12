@@ -81,6 +81,14 @@ await test('manifest parsing validates the versioned runtime and observation sha
   });
   assert.equal(manifest.output, 1);
   assert.equal(manifest.executionPolicy, 'exact');
+  assert.equal(manifest.jitThreshold, undefined);
+  assert.equal(parseEmulatorManifest({ ...manifest, jitThreshold: 1024 }).jitThreshold, 1024);
+  for (const jitThreshold of [null, 0, -1, 1.5, '32', 1_000_001]) {
+    assert.throws(
+      () => parseEmulatorManifest({ ...manifest, jitThreshold }),
+      /Unsupported emulator manifest/,
+    );
+  }
   assert.equal(manifest.dmpCpuRenderer, true);
   assert.equal(parseEmulatorManifest({ ...manifest, dmpCpuRenderer: false }).dmpCpuRenderer, false);
   assert.throws(
