@@ -168,3 +168,53 @@ provides the starting/up/queued-transfer states. Scripted tests cover initial
 registration, identity/token filtering, standby rediscovery, secure bond mismatch
 before writes, fresh credentials, exhausted budgets, registration/launch failure,
 cleanup failure and redacted diagnostics.
+
+### Camera-bound backup and reviewed restore
+
+`Registered::backup_bound(BindingChecks)` downloads a `BoundBackup` tied to the
+exact immutable registration that established the link. `Registered::saved()`
+exposes that identity read-only; `into_parts()` consumes the binding when the
+application needs low-level `Camera` access. The wrapper cannot be assembled by
+substituting another connected camera or changing its saved token/bond.
+
+Opt into model, serial and/or firmware checks through `BindingChecks`. Each
+selected standard Device Information characteristic must exist and return a
+nonempty bounded value; a missing field fails rather than silently weakening the
+binding. Restore rereads those fields and compares the exact original bytes.
+This is a conservative host equality policy, not a claimed firmware-compatibility
+matrix. Firmware or identity changes require a fresh backup/review decision.
+The public [FujiKit protocol characteristic table](https://github.com/maam00/fujikit/blob/becd89398116602c0a6151a02d1cdb528f758c91/docs/FUJIFILM-PROTOCOL.md#33-gatt-services-and-characteristics)
+identifies standard model `2a24`, serial `2a25` and firmware `2a26` reads.
+Its [restore implementation](https://github.com/maam00/fujikit/blob/becd89398116602c0a6151a02d1cdb528f758c91/Sources/FujiKit/BLE/FujiBLERestore.swift)
+reports rejection of files from another body or incompatible firmware; it does
+not define a general compatibility test for arbitrary settings bytes.
+
+Persist with `BoundBackup::to_bytes(limits)` and reopen with
+`BoundBackup::from_bytes(bytes, saved, limits)` using the separately stored
+registration. The versioned binary container preserves exact wire bytes,
+compression format, reported length, transport checksum and optional observations.
+Reopening reconstructs the expanded settings under the caller's size limit. It rejects truncated/trailing
+records, unknown versions/formats, excessive lengths, invalid observations,
+checksum failure and inconsistent representations. A SHA-256 fingerprint covers
+the registration and record. The SDK stores neither an extra copy of the pairing
+token nor the platform bond handle in the record. Keep the file in trusted
+storage. Its settings can contain secrets, and the fingerprint detects mix-ups
+without authenticating the file. A platform bond handle must still refer to the same OS bond when reopened.
+
+Call `artifact.review(limits)` for an unchanged restore.
+Inspect `review.artifact()` and ask the application/user to review these exact
+bytes and camera identity. Only then call `review.approve()`. This consumes the
+review and produces immutable `ApprovedRestore`; approvals are not serialized.
+`registered.restore_approved(&approval)` checks registration identity and validates
+metadata before any I/O, compares selected remote observations before restore
+writes, then uploads the approved wire bytes through the existing checked
+restore protocol. A later edit to a source buffer cannot change an approval.
+Camera-internal settings checksums and edit compatibility remain the caller's
+responsibility. Transport acceptance does not verify every resulting setting.
+
+`BoundBackup`, review, approval and `BoundError` diagnostics redact their data.
+`BoundError.0` gives explicit access to the underlying error for applications
+that need it; raw adapter errors can contain sensitive details. Scripted tests
+cover cross-session reopening, exact firmware checks, registration mismatch with
+zero restore I/O, approved-byte ownership, corrupted/truncated metadata and
+redacted diagnostics. These tests use synthetic settings, not camera captures.
