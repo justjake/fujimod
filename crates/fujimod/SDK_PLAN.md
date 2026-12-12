@@ -1,4 +1,4 @@
-# Camera SDK implementation plan
+# Camera SDK and emulator plan
 
 Use this list to choose the next SDK change. Close an item only with a link to
 its implementation and a test or a camera result. Track hardware results by
@@ -12,11 +12,14 @@ the current mode, advertised operations and verified model-specific mappings.
 
 ## 1. Share the platform boundary
 
-**Next change** — connect the [companion worker](https://github.com/justjake/fujimod/pull/1352)
-to the SDK. Preserve existing registrations and receipts when moving from
-discovery names to PTP identities. Use single-use replies for page actions and
-platform publication. Keep the Crux state machine and the SwiftUI, PhotoKit
-and Core Location adapters. Exercise denied permissions and interrupted saves.
+The SDK owns the transport adapters, portable camera operations and their
+test tools. The [companion](https://github.com/justjake/fujimod/pull/1352)
+owns app integration, permission prompts and the user interface. Camera mods
+are separate consumers of the emulated hardware.
+
+**Next emulator checks** — qualify the X100T import path in section 3 and
+get reproducible X-E5 advertising and SDK discovery in section 4. These can
+proceed independently of each other and of app development.
 
 - [x] Share automatic and [interactive PC AUTO SAVE](SELECTION.md) with
       [protocol tests](../fuji-wireless/tests/selection.rs), [native loopback
@@ -34,9 +37,9 @@ and Core Location adapters. Exercise denied permissions and interrupted saves.
       [notification routing](tests/ble_inbox.rs) and a [Linux backend test](tests/bluez.sh).
 - [ ] Verify OS bond identity, app permissions and native notification delivery
       on each platform. Test cold starts and power changes with a paired camera.
-- [ ] Connect the SDK owners to the existing Crux core. Share typed requests, progress,
-      cancellation, cleanup errors and ownership of files. Send file references
-      across the language boundary. Keep image data off the UI event queue.
+- [ ] Verify the SDK contract for typed requests, progress, cancellation,
+      cleanup errors and file ownership. Test existing registrations and receipts
+      when moving from discovery names to PTP identities.
 - [ ] Test a common adapter contract with denied permissions, user cancellation,
       busy cameras, interrupted I/O, dropped connections and a fresh reconnect.
       Assert that reconnect never replays a shutter, restore or delete.
@@ -63,13 +66,13 @@ three targets, and try the same desktop USB implementation on Mac and Linux.
 The following are implementation targets. The core build uses `camera-sdk`.
 The desktop USB example also enables `usb`. Neither result proves device access.
 
-| Priority | Platform       | Verified without a camera                                           | Remaining integration work                                                                                                                                         |
-| -------- | -------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| First    | Android        | ARM64 core and BLE builds                                           | Kotlin bridge, BLE Java/JNI setup, USB host permission and endpoints, network selection, foreground transfer and MediaStore                                        |
-| First    | iOS and iPadOS | ARM64 device and simulator core and BLE builds                      | Reuse the Swift shell and connect it to the shared BLE central and managed USB where available. Exercise permissions, location and Photos on both phone and tablet |
-| First    | macOS          | ARM64 tests, Intel core build, USB and BLE examples checked on both | Share Swift adapters, test managed and direct USB separately, handle competing image importers                                                                     |
-| Next     | Linux          | ARM64 SDK and mock BlueZ tests, x86-64 USB example tests            | BlueZ bond verification, network selection, USB permissions and real-device tests                                                                                  |
-| Deferred | Windows        | x86-64 core build                                                   | Native USB example toolchain, BLE and networking adapters, driver choice and hardware tests when a host is available                                               |
+| Priority | Platform       | Verified without a camera                                           | Remaining integration work                                                                                                                   |
+| -------- | -------------- | ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| First    | Android        | ARM64 core and BLE builds                                           | Kotlin bindings, BLE Java/JNI setup, USB host permission and endpoints, network selection and durable file handoff                           |
+| First    | iOS and iPadOS | ARM64 device and simulator core and BLE builds                      | Exercise Swift bindings for the shared BLE central, network selection, managed USB where available and file handoff on both phone and tablet |
+| First    | macOS          | ARM64 tests, Intel core build, USB and BLE examples checked on both | Share Swift adapters, test managed and direct USB separately, handle competing image importers                                               |
+| Next     | Linux          | ARM64 SDK and mock BlueZ tests, x86-64 USB example tests            | BlueZ bond verification, network selection, USB permissions and real-device tests                                                            |
+| Deferred | Windows        | x86-64 core build                                                   | Native USB example toolchain, BLE and networking adapters, driver choice and hardware tests when a host is available                         |
 
 For Linux, run the following on the target or in a Linux container. The first
 suite excludes the optional RAW command-line USB adapter. The second covers the
@@ -95,9 +98,9 @@ cargo test --locked -p fujimod --features camera-sdk,usb --example camera_usb
 - [ ] On both physical cameras, register a fresh destination and test new,
       mixed and already-saved offers. Check camera completion, disconnect during
       a large transfer, resume, no overwrite and camera names sharing a destination.
-- [ ] Verify that JPEG and RAF files arrive in the platform library with the
-      expected GPS and capture time. Repeat with location denied, unknown offset,
-      an interrupted track, camera clock drift and a failed library publication.
+- [ ] Verify the JPEG and RAF files handed to the publisher have the expected
+      GPS and capture time. Repeat with location denied, unknown offset, an
+      interrupted track, camera clock drift and a failed publication callback.
 
 ## 4. Run both radios against camera firmware
 
@@ -123,9 +126,11 @@ the CYW43455 presents independent Bluetooth UART and Wi-Fi SDIO interfaces.
       Bluetooth through Wi-Fi handoff, then browse and transfer an original over
       PTP. Compare bytes and assert the stock camera's completion state.
       Test a dropped link, cancellation, retry and an already-saved offer.
-- [ ] Run a mod through the same device interfaces. Verify peer discovery,
-      transfer and recovery. Establish support for the required peer-to-peer
-      Wi-Fi frames, channel changes and timing before testing an AirDrop workflow.
+- [ ] Exercise existing mods through the emulated devices. Check for
+      [advertising payload changes and restoration](../emulator-parts-bluetooth/README.md#passive-advertising-check).
+      Support peer-to-peer Wi-Fi frames, channel changes and virtual timing.
+      Verify discovery, byte-for-byte transfer and recovery with a simulated peer.
+      Keep sender logic in the mod and application protocols out of chip models.
 
 ## 5. Close camera feature gaps
 
