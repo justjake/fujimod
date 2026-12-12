@@ -197,10 +197,33 @@ where
         check_duration(wait)?;
         let permit = self.reserve()?;
         let deadline = Instant::now() + wait;
+        let power = tokio::time::timeout_at(deadline, self.central.adapter_state())
+            .await
+            .map_err(|_| Error::Transport("Bluetooth adapter state timed out".into()))?
+            .map_err(transport)?;
+        // BlueZ attempts to power the radio on when starting discovery.
+        // Some platforms can only report Unknown until the first scan.
+        if power == CentralState::PoweredOff {
+            return Err(Error::Transport("Bluetooth powered off".into()));
+        }
         let mut events = tokio::time::timeout_at(deadline, self.central.events())
             .await
             .map_err(|_| Error::Transport("Bluetooth event setup timed out".into()))?
             .map_err(transport)?;
+        // BlueZ synthesizes an initial batch for known devices. A cached
+        // pairing advertisement is insufficient evidence for a new connection.
+        while let Some(event) = futures_lite::future::poll_once(events.next()).await {
+            match event {
+                None => return Err(Error::Transport("Bluetooth events ended".into())),
+                Some(CentralEvent::StateUpdate(CentralState::PoweredOff)) => {
+                    return Err(Error::Transport("Bluetooth powered off".into()));
+                }
+                _ => {}
+            }
+            if Instant::now() >= deadline {
+                return Ok(None);
+            }
+        }
         let central = self.central.clone();
         let scan = Lease::new(permit, self.limits.cleanup_timeout, async move {
             central.stop_scan().await
@@ -217,6 +240,7 @@ where
                 let id = match event {
                     CentralEvent::DeviceDiscovered(id)
                     | CentralEvent::DeviceUpdated(id)
+                    | CentralEvent::RssiUpdate { id, .. }
                     | CentralEvent::ManufacturerDataAdvertisement { id, .. }
                     | CentralEvent::ServicesAdvertisement { id, .. } => id,
                     CentralEvent::StateUpdate(CentralState::PoweredOff) => {

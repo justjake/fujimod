@@ -180,6 +180,8 @@ struct FakeCentral {
     scan_log: Arc<Mutex<Vec<&'static str>>>,
     denied: bool,
     powered_off: bool,
+    initially_off: bool,
+    started: Arc<tokio::sync::Notify>,
     fail_cleanup: bool,
     observed: Vec<(PeripheralId, FakePeripheral)>,
 }
@@ -188,23 +190,42 @@ impl Central for FakeCentral {
     type Peripheral = FakePeripheral;
     async fn events(&self) -> btleplug::Result<Pin<Box<dyn Stream<Item = CentralEvent> + Send>>> {
         self.scan_log.lock().unwrap().push("events");
-        if !self.observed.is_empty() {
-            return Ok(Box::pin(stream::iter(
-                self.observed
-                    .clone()
-                    .into_iter()
-                    .map(|(id, _)| CentralEvent::DeviceDiscovered(id)),
-            )));
-        }
+        let mut events: Vec<_> = self
+            .observed
+            .iter()
+            .map(|(id, _)| CentralEvent::DeviceDiscovered(id.clone()))
+            .collect();
         if self.powered_off {
-            return Ok(Box::pin(stream::once(CentralEvent::StateUpdate(
-                CentralState::PoweredOff,
-            ))));
+            events.push(CentralEvent::StateUpdate(CentralState::PoweredOff));
         }
-        Ok(Box::pin(stream::pending()))
+        // The last device is also cached before discovery. It must not win
+        // before the first live candidate consumes the observation budget.
+        let cached = self
+            .observed
+            .last()
+            .map(|(id, _)| CentralEvent::DeviceDiscovered(id.clone()));
+        let started = self.started.clone();
+        let live = stream::unfold(
+            (Some(started), events.into_iter()),
+            |(started, mut events)| async move {
+                if let Some(signal) = started {
+                    signal.notified().await;
+                }
+                if let Some(event) = events.next() {
+                    Some((event, (None, events)))
+                } else {
+                    pending().await
+                }
+            },
+        );
+        Ok(Box::pin(futures_lite::StreamExt::chain(
+            stream::iter(cached),
+            live,
+        )))
     }
     async fn start_scan(&self, _: ScanFilter) -> btleplug::Result<()> {
         self.scan_log.lock().unwrap().push("start");
+        self.started.notify_one();
         if self.denied {
             return Err(btleplug::Error::PermissionDenied);
         }
@@ -237,7 +258,11 @@ impl Central for FakeCentral {
         panic!("no adapter")
     }
     async fn adapter_state(&self) -> btleplug::Result<CentralState> {
-        Ok(CentralState::PoweredOn)
+        Ok(if self.initially_off {
+            CentralState::PoweredOff
+        } else {
+            CentralState::PoweredOn
+        })
     }
 }
 #[derive(Clone)]
@@ -569,5 +594,21 @@ fn workflow_observes_two_cameras_in_one_scan_and_registers_only_the_match() {
                 );
             }
         }
+    });
+}
+
+#[test]
+fn powered_off_adapter_does_not_start_a_scan() {
+    run(async {
+        let central = FakeCentral {
+            initially_off: true,
+            ..Default::default()
+        };
+        let mut platform = Platform::new(central.clone(), Limits::default()).unwrap();
+        assert!(matches!(
+            platform.next_candidate(TIMEOUT).await,
+            Err(Error::Transport(_))
+        ));
+        assert!(central.scan_log.lock().unwrap().is_empty());
     });
 }
