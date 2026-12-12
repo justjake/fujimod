@@ -1,5 +1,5 @@
 //! Run the public X-E5 loader path with an explicitly modeled Bluetooth controller.
-//! Usage: bluetooth FWUP0036.DAT INSTRUCTIONS [--dynarmic|--hypervisor]
+//! Usage: bluetooth FWUP0036.DAT INSTRUCTIONS [--dynarmic|--hypervisor] [--press CONTROL AT_MS HOLD_MS]...
 //! Dynarmic requires a build with that backend enabled. Hypervisor requires
 //! supported macOS hardware and an executable with the required entitlement.
 //! Interactive execution stops at block boundaries and can exceed a slice.
@@ -9,6 +9,7 @@ use fujimod_emulator_camera::{
 };
 use fujimod_emulator_devices::Device;
 use fujimod_emulator_ip_arm::pl011::{BluetoothConfig, BluetoothModel, Pl011};
+use fujimod_emulator_session::contact_driver::Scheduled;
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, path::PathBuf};
 
@@ -17,7 +18,7 @@ const SLICE: u64 = 1_000_000;
 
 fn run() -> Result<(), String> {
     let mut args = std::env::args_os().skip(1);
-    let usage = "usage: bluetooth FWUP0036.DAT INSTRUCTIONS [--dynarmic|--hypervisor]";
+    let usage = "usage: bluetooth FWUP0036.DAT INSTRUCTIONS [--dynarmic|--hypervisor] [--press CONTROL AT_MS HOLD_MS]...";
     let update = PathBuf::from(args.next().ok_or(usage)?);
     let budget: u64 = args
         .next()
@@ -29,14 +30,34 @@ fn run() -> Result<(), String> {
     if budget == 0 {
         return Err("INSTRUCTIONS must be positive".into());
     }
-    let backend = match args.next() {
-        None => "unicorn",
-        Some(flag) if flag == "--dynarmic" => "dynarmic",
-        Some(flag) if flag == "--hypervisor" => "hypervisor",
-        Some(_) => return Err(usage.into()),
-    };
-    if args.next().is_some() {
-        return Err(usage.into());
+    let mut backend = "unicorn";
+    let mut presses = Vec::new();
+    while let Some(flag) = args.next() {
+        match flag.to_str() {
+            Some("--dynarmic") if backend == "unicorn" => backend = "dynarmic",
+            Some("--hypervisor") if backend == "unicorn" => backend = "hypervisor",
+            Some("--press") => {
+                let id = args.next().ok_or(usage)?.into_string().map_err(|_| usage)?;
+                let mut millis = || {
+                    args.next()
+                        .and_then(|s| s.to_str()?.parse::<u64>().ok())
+                        .ok_or(usage)
+                };
+                let start = millis()?;
+                let hold = millis()?;
+                if hold == 0 {
+                    return Err("button hold must be positive".into());
+                }
+                presses.push((
+                    id,
+                    start,
+                    start
+                        .checked_add(hold)
+                        .ok_or("button release time overflow")?,
+                ));
+            }
+            _ => return Err(usage.into()),
+        }
     }
     let library = Library::without_directory().map_err(|e| e.to_string())?;
     let mut request = Request::new("xe5", FirmwareChoice::Named("xe5-112".into()));
@@ -89,6 +110,29 @@ fn run() -> Result<(), String> {
         })?;
     opened.release_holds().map_err(|e| e.to_string())?;
     let quantum = opened.camera.quantum;
+    let rate = opened.camera.ticks_per_second;
+    let origin = opened.session().board.now();
+    let tick = |ms: u64| {
+        let dt = u128::from(ms) * u128::from(rate) / 1000;
+        u64::try_from(dt)
+            .ok()
+            .and_then(|d| origin.checked_add(d))
+            .ok_or("input outside clock range")
+    };
+    for (id, start, end) in presses {
+        opened.session_mut().schedule_input(
+            tick(start)?,
+            Scheduled::Press {
+                id: id.clone(),
+                stage: None,
+            },
+        )?;
+        opened
+            .session_mut()
+            .schedule_input(tick(end)?, Scheduled::Release { id })?;
+    }
+    let mut frames = 0u64;
+    let mut failure = None;
     let mut requested = 0;
     let mut previous = Value::Null;
     let mut stop = "instruction budget exhausted".to_string();
@@ -96,8 +140,10 @@ fn run() -> Result<(), String> {
         let count = SLICE.min(budget - requested);
         let result = opened
             .session_mut()
-            .board
-            .run_for_instructions(count, quantum);
+            .run_with_limits(count, quantum, None, None);
+        frames += opened.session_mut().board.take_frames().len() as u64;
+        let elapsed = opened.session().board.now().saturating_sub(origin);
+        let guest_ms = (u128::from(elapsed) * 1000 / u128::from(rate)) as u64;
         requested += count;
         let summary = opened
             .session()
@@ -110,19 +156,21 @@ fn run() -> Result<(), String> {
                     "advertising": p.bluetooth_advertisement().is_some()
                 }))
             })?;
-        if summary != previous {
+        if summary != previous || requested.is_multiple_of(100 * SLICE) {
             println!(
                 "{}",
-                json!({"requested_instructions":requested,"uart":summary})
+                json!({"requested_instructions":requested,"guest_ms":guest_ms,"frames":frames,"uart":summary})
             );
             previous = summary;
         }
         if let Err(error) = result {
-            stop = error;
+            failure = Some(error);
+            stop = "emulation stopped".into();
             break;
         }
         if let Some(error) = opened.session().board.failure()? {
-            stop = error;
+            failure = Some(error);
+            stop = "emulation stopped".into();
             break;
         }
         if previous["advertising"] == true {
@@ -135,7 +183,10 @@ fn run() -> Result<(), String> {
         json!({"stop":stop,"requested_instructions":requested,"instruction_budget":budget,
         "backend":backend,"uart":previous})
     );
-    Ok(())
+    match failure {
+        Some(error) => Err(error),
+        None => Ok(()),
+    }
 }
 fn main() {
     if let Err(error) = run() {
