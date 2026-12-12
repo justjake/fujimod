@@ -4,182 +4,249 @@ import SwiftUI
 struct Companion: App {
   @StateObject private var session = Session()
   @Environment(\.scenePhase) private var scene
+
   var body: some Scene {
-    WindowGroup {
-      Root(session: session).preferredColorScheme(.dark)
-        .onAppear { session.start() }
-        .onChange(of: scene) { _, phase in
-          session.record(
-            phase == .active ? "Foreground" : phase == .background ? "Background" : "Inactive")
-        }
-    }
+    #if os(macOS)
+      Window("FujiMod", id: "companion") {
+        content.frame(minWidth: 720, minHeight: 560)
+      }
+      .defaultSize(width: 1060, height: 760)
+    #else
+      WindowGroup { content }
+    #endif
+  }
+  private var content: some View {
+    Root(session: session).preferredColorScheme(.dark)
+      .onAppear { session.start() }
+      .onChange(of: scene) { _, phase in
+        session.record(
+          phase == .active ? "Foreground" : phase == .background ? "Background" : "Inactive")
+      }
+  }
+}
+
+func symbol(_ role: String) -> String {
+  switch role {
+  case "add": "plus"
+  case "camera": "camera.fill"
+  case "photos": "photo.stack.fill"
+  case "settings": "gearshape.fill"
+  case "recipes": "camera.filters"
+  case "transfer": "arrow.down.circle"
+  case "location": "location"
+  case "tracking": "location.fill"
+  case "adjust": "slider.horizontal.3"
+  case "external": "arrow.up.right"
+  case "previous": "chevron.left"
+  case "next": "chevron.right"
+  case "download": "square.and.arrow.down"
+  case "select": "checkmark.circle"
+  case "dismiss": "xmark"
+  case "save": "checkmark"
+  case "remove": "trash"
+  case "expand": "arrow.up.left.and.arrow.down.right"
+  case "play": "play.fill"
+  case "stop": "stop.fill"
+  default: "circle"
+  }
+}
+
+struct CommandButton: View {
+  @EnvironmentObject var session: Session
+  let control: Control
+  init(_ control: Control) { self.control = control }
+  var body: some View {
+    Button(control.title, systemImage: symbol(control.icon)) { session.invoke(control.action) }
+      .disabled(!control.enabled)
   }
 }
 
 struct Root: View {
   @ObservedObject var session: Session
-  @State private var tab = 0
+  private var view: AppView { session.view }
+  private var selection: Binding<String> {
+    Binding(get: { view.tab }, set: { session.send(.init(event: "navigate", tab: $0)) })
+  }
+
   var body: some View {
-    TabView(selection: $tab) {
-      Tab("Camera", systemImage: "camera.fill", value: 0) {
-        Camera(session: session, tags: session.geotags)
+    layout.environmentObject(session)
+  }
+  @ViewBuilder private var layout: some View {
+    #if os(macOS)
+      NavigationSplitView {
+        List(selection: selection) {
+          ForEach(view.destinations) { d in
+            Label(d.title, systemImage: symbol(d.icon)).tag(d.id)
+          }
+        }.navigationSplitViewColumnWidth(min: 168, ideal: 190)
+      } detail: {
+        destination(view.tab).id(view.tab)
       }
-      Tab("Photos", systemImage: "photo.stack.fill", value: 1) { PhotosGrid(session: session) }
-      Tab("Settings", systemImage: "gearshape.fill", value: 2) {
-        NavigationStack {
-          List {
-            Section("PC AUTO SAVE") {
-              LabeledContent("Destination", value: session.name)
-              Button("Register camera") {
-                session.listen(register: true)
-                tab = 0
-              }.disabled(session.busy)
-            }
-            Section("Requires a FujiMod camera service") {
-              Label("Transfer while shooting", systemImage: "camera").foregroundStyle(.tertiary)
-              Label("Shooting settings", systemImage: "slider.horizontal.3").foregroundStyle(
-                .tertiary)
-            }
-            Link("FujiMod", destination: URL(string: "https://fujimod.com/")!)
-          }.navigationTitle("Camera settings")
+    #else
+      TabView(selection: selection) {
+        ForEach(view.destinations) { d in
+          Tab(d.title, systemImage: symbol(d.icon), value: d.id) {
+            destination(d.id)
+          }
+        }
+      }.tabViewStyle(.sidebarAdaptable).tint(.white)
+    #endif
+  }
+
+  private func destination(_ id: String) -> some View {
+    NavigationStack {
+      Group {
+        switch id {
+        case "camera": Camera()
+        case "photos": PhotosGrid()
+        case "settings": CameraSettings()
+        case "recipes": Recipes()
+        default: EmptyView()
+        }
+      }.navigationDestination(
+        isPresented: Binding(
+          get: { view.tab == id && view.detail != nil },
+          set: { if !$0 && view.tab == id { session.invoke("close") } })
+      ) {
+        if let detail = view.detail, let receipt = view.history.first(where: { $0.id == detail.id })
+        {
+          PhotoDetail(receipt: receipt, detail: detail, assets: session.assets)
         }
       }
-      Tab("Recipes", systemImage: "camera.filters", value: 3) {
-        NavigationStack {
-          List {
-            Section("Custom settings") {
-              ForEach(1...7, id: \.self) { n in
-                LabeledContent("C\(n)", value: "Unavailable").foregroundStyle(.secondary)
-              }
-            }
-          }.navigationTitle("Recipes")
-        }
-      }
-    }.tint(.white)
-      #if DEBUG
-        .onAppear { tab = UserDefaults.standard.integer(forKey: "ShowTab") }
-      #endif
+    }
   }
 }
 
 private struct Camera: View {
-  @ObservedObject var session: Session
-  @ObservedObject var tags: Geotags
-  @State private var activity = false
-  var status: String {
-    if session.stopping { return "Stopping…" }
-    switch session.status.phase {
-    case .registering: return "Waiting for camera"
-    case .connecting: return "Connecting"
-    case .browsing: return "Choosing photos"
-    case .importing where session.status.total == 0: return "Checking photos"
-    case .importing: return "Saving \(session.status.saved) of \(session.status.total)"
-    case .complete, .listening: return "Ready to receive"
-    case .registered: return "Registered"
-    case .idle, .failed: return session.camera == nil ? "Register camera" : "Start receiving"
-    }
-  }
+  @EnvironmentObject private var session: Session
+  private var view: AppView { session.view }
   var body: some View {
-    NavigationStack {
-      List {
-        Section {
-          VStack(spacing: 8) {
-            let model = session.camera?.uppercased().contains("X100T") == true ? "X100T" : "X70"
-            if let url = Bundle.main.url(forResource: model, withExtension: "png"),
-              let body = UIImage(contentsOfFile: url.path)
-            {
-              Image(uiImage: body).resizable().scaledToFit().frame(maxWidth: 262)
-                .accessibilityHidden(true)
-            }
-            if let camera = session.camera { Text(camera).font(.headline) }
-          }.frame(maxWidth: .infinity).listRowBackground(Color.clear)
-        }.listSectionSpacing(4)
-        Section {
-          HStack(spacing: 14) {
-            Image(systemName: "wifi").foregroundStyle(session.busy ? Color.green : Color.white)
-            VStack(alignment: .leading, spacing: 4) {
-              Text(status).font(.headline)
-              Text("PC AUTO SAVE · \(session.name)").font(.caption).foregroundStyle(.secondary)
-            }
-            Spacer()
+    ScrollView {
+      VStack(spacing: 22) {
+        VStack(spacing: 12) {
+          if let url = Bundle.main.url(forResource: view.illustration, withExtension: "png"),
+            let art = PlatformImage(contentsOfFile: url.path)
+          {
+            Image(platform: art).resizable().scaledToFit()
+              .frame(maxWidth: 302, maxHeight: 210).accessibilityHidden(true)
+          }
+          if let camera = view.camera {
+            Text(camera).font(.title2.weight(.semibold)).multilineTextAlignment(.center)
+          }
+        }.padding(.vertical, 16).frame(maxWidth: .infinity)
+        VStack(alignment: .leading, spacing: 10) {
+          VStack(alignment: .leading, spacing: 0) {
             Button {
-              if session.busy {
-                session.stop()
-              } else {
-                session.listen(register: session.camera == nil)
-              }
+              session.invoke(view.primary.action)
             } label: {
-              Image(systemName: session.busy ? "stop.fill" : "play.fill")
-                .frame(width: 26, height: 32)
-            }.buttonStyle(.bordered).buttonBorderShape(.circle).disabled(session.stopping)
-              .accessibilityLabel(session.busy ? "Stop" : status)
-          }.padding(.vertical, 5)
-          if session.status.phase == .importing { ProgressView(value: session.status.fraction) }
-          Toggle(isOn: Binding(get: { tags.wanted }, set: tags.set)) {
-            Label("Geotag photos", systemImage: tags.active ? "location.fill" : "location")
-          }.tint(.green)
-        } footer: {
-          if let issue = session.issue ?? tags.issue {
-            Text(issue).foregroundStyle(.orange)
-          } else if session.camera == nil || session.status.phase == .registering {
-            Text(
-              "Turn on Personal Hotspot. On the camera, open PC AUTO SAVE SETTING and select this hotspot."
-            )
-          } else if session.status.phase == .listening && session.history.isEmpty {
-            Text("On the camera, open PLAYBACK MENU → PC AUTO SAVE and select \(session.name).")
+              HStack(spacing: 14) {
+                Image(systemName: "wifi").font(.title3).frame(width: 26)
+                VStack(alignment: .leading, spacing: 4) {
+                  Text(view.status).font(.headline)
+                  Text("PC AUTO SAVE · \(view.destination)").font(.caption).foregroundStyle(
+                    .secondary)
+                }
+                Spacer()
+                Image(systemName: symbol(view.primary.icon))
+                  .font(.subheadline.bold()).frame(width: 36, height: 36)
+                  .background(.white.opacity(0.1), in: Circle())
+              }.contentShape(Rectangle())
+            }.buttonStyle(.plain).disabled(!view.primary.enabled)
+              .accessibilityLabel(view.primary.title).padding(.vertical, 16)
+            if let progress = view.progress { ProgressView(value: progress).padding(.bottom, 12) }
+            Divider().padding(.leading, 40)
+            Toggle(
+              isOn: Binding(
+                get: { view.geotag.checked == true },
+                set: { _ in session.invoke(view.geotag.action) })
+            ) {
+              HStack(spacing: 14) {
+                Image(systemName: symbol(view.geotag.icon)).frame(width: 26)
+                Text(view.geotag.title)
+              }
+            }.toggleStyle(.switch).tint(.green).padding(.vertical, 13)
+          }.padding(.horizontal, 18).panel()
+          if let issue = view.issue {
+            Text(issue).font(.footnote).foregroundStyle(.orange).padding(.horizontal, 12)
+          } else if let hint = view.hint {
+            Text(hint).font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 12)
           }
         }
-        if let last = session.history.first {
-          Section("Last import") {
-            NavigationLink {
-              PhotoDetail(receipt: last)
+        if let last = view.history.first {
+          VStack(alignment: .leading, spacing: 12) {
+            Text("Last import").font(.title3.bold())
+            Button {
+              session.invoke("open", id: last.id)
             } label: {
-              HStack(spacing: 12) {
-                Thumbnail(receipt: last).frame(width: 60, height: 60).clipShape(
-                  .rect(cornerRadius: 9))
-                VStack(alignment: .leading) {
+              HStack(spacing: 14) {
+                Thumbnail(url: Library.thumbnail(last.id)).frame(width: 74, height: 74)
+                  .clipShape(.rect(cornerRadius: 12))
+                VStack(alignment: .leading, spacing: 5) {
                   Text(last.item.photo.filename).font(.headline)
-                  Text(last.saved, style: .time).font(.subheadline).foregroundStyle(.secondary)
+                  Text(last.saved, format: .dateTime.month().day().hour().minute()).font(
+                    .subheadline
+                  ).foregroundStyle(.secondary)
                 }
                 Spacer()
                 if last.tagged { Image(systemName: "location.fill").foregroundStyle(.secondary) }
-              }
-            }
+                Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)
+              }.padding(12).panel().contentShape(Rectangle())
+            }.buttonStyle(.plain)
           }
         }
-      }
-      .scrollContentBackground(.hidden).background(.black)
-      .navigationTitle("Camera")
+      }.frame(maxWidth: 540).padding(.horizontal, 20).padding(.bottom, 24).frame(
+        maxWidth: .infinity)
+    }.background(.black).navigationTitle("Camera")
       .toolbar {
-        Button("Session activity", systemImage: "waveform.path.ecg") { activity = true }
-      }.sheet(isPresented: $activity) {
-        NavigationStack {
-          List(session.log.indices.reversed(), id: \.self) { index in
-            Text(session.log[index]).font(.caption.monospaced())
-          }
-          .navigationTitle("Session activity").navigationBarTitleDisplayMode(.inline)
-          .toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button("Done") { activity = false } }
-            ToolbarItem { ShareLink(item: session.log.joined(separator: "\n")) }
-          }
-        }
+        Button("Session activity", systemImage: "waveform.path.ecg") { session.invoke("activity") }
+      }.navigationDestination(
+        isPresented: Binding(get: { view.activity }, set: { if !$0 { session.invoke("dismiss") } })
+      ) {
+        List(view.log.indices, id: \.self) { index in
+          Text(view.log[index]).font(.footnote.monospaced()).textSelection(.enabled)
+        }.navigationTitle("Session activity")
+          .toolbar { ShareLink(item: view.log.joined(separator: "\n")) }
       }
-    }
   }
 }
 
-struct Thumbnail: View {
-  let receipt: Receipt
-  @State private var image: UIImage?
+extension View {
+  func panel() -> some View {
+    background(Color(white: 0.105), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+  }
+}
+
+private struct CameraSettings: View {
+  @EnvironmentObject private var session: Session
   var body: some View {
-    Color(white: 0.1).aspectRatio(1, contentMode: .fit)
-      .overlay {
-        if let image {
-          Image(uiImage: image).resizable().scaledToFill()
-        } else {
-          Image(systemName: "photo").foregroundStyle(.secondary)
+    List {
+      ForEach(session.view.settings) { group in
+        Section(group.title) {
+          if let value = group.value {
+            LabeledContent(value[0], value: value[1])
+          }
+          ForEach(group.controls) { control in CommandButton(control) }
         }
-      }.clipped().contentShape(Rectangle())
-      .task(id: receipt.id) { image = UIImage(contentsOfFile: Library.thumbnail(receipt.id).path) }
+      }
+    }.scrollContentBackground(.hidden).background(.black).navigationTitle("Camera Settings")
+  }
+}
+
+private struct Recipes: View {
+  @EnvironmentObject private var session: Session
+  var body: some View {
+    List {
+      if !session.view.slots.isEmpty {
+        Section("Favorites") {
+          ForEach(session.view.slots, id: \.self) { slot in
+            LabeledContent(slot, value: "Unavailable")
+          }
+        }
+      }
+    }.overlay {
+      if session.view.slots.isEmpty {
+        ContentUnavailableView("No recipes", systemImage: "camera.filters")
+      }
+    }.scrollContentBackground(.hidden).background(.black).navigationTitle("Recipes")
   }
 }

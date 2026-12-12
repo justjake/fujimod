@@ -1,39 +1,26 @@
+import CoreLocation
 import Photos
 import SwiftUI
 
-struct Status: Decodable {
-  enum Phase: String, Decodable {
-    case idle, registering, registered, listening, connecting, browsing, importing, complete, failed
-  }
-  var phase: Phase = .idle
-  var camera = ""
-  var saved: UInt32 = 0
-  var total: UInt32 = 0
-  var fraction = 0.0
-  var error = ""
-  var choose = false
-  var gallery: Gallery?
-  struct Gallery: Decodable {
-    struct Item: Decodable, Identifiable {
-      let handle: UInt32
-      let id: String
-      let photo: Capture
-      let saved: Bool
-      let preview: Bool
-    }
-    let count: Int
-    let page: Int
-    let pages: Int
-    let items: [Item]
-    let selected: [String: Capture]
-    let loading: Bool
-  }
-}
+// The worker retains the same core as the UI. Only the main actor installs view snapshots.
+final class AppCore: @unchecked Sendable {
+  let pointer = fm_app_new()!
+  deinit { fm_app_free(pointer) }
 
-struct GalleryAction: Encodable {
-  let action: String
-  var handle: UInt32?
-  var enabled: Bool?
+  func dispatch(_ event: Input) -> Frame {
+    do {
+      let data = try JSONEncoder().encode(event)
+      guard let result = fm_dispatch(pointer, String(decoding: data, as: UTF8.self)) else {
+        preconditionFailure("Invalid companion event \(event.event)")
+      }
+      defer { fm_frame_free(result) }
+      return try JSONDecoder().decode(Frame.self, from: Data(bytes: result, count: strlen(result)))
+    } catch { preconditionFailure("Companion binding mismatch: \(error)") }
+  }
+
+  func closest(to date: Date) -> CLLocation? {
+    dispatch(.init(event: "match", time: date)).effects.first?.fix?.location
+  }
 }
 
 private struct Options: Encodable {
@@ -45,206 +32,176 @@ private struct Options: Encodable {
 
 private final class Worker: @unchecked Sendable {
   let token = fm_receiver_new()!
-  let track: Track
-  let notify: (Status) -> Void
-  let saved: (Receipt) -> Void
-  let failed: (String) -> Void
-
-  init(
-    track: Track, notify: @escaping (Status) -> Void, saved: @escaping (Receipt) -> Void,
-    failed: @escaping (String) -> Void
-  ) {
-    self.track = track
-    self.notify = notify
-    self.saved = saved
-    self.failed = failed
+  let core: AppCore
+  let send: (Input) -> Void
+  init(core: AppCore, send: @escaping (Input) -> Void) {
+    self.core = core
+    self.send = send
   }
   deinit { fm_receiver_free(token) }
-  func stop() { fm_receiver_stop(token) }
-  func run(_ options: String) {
-    fm_receive(token, options, Unmanaged.passUnretained(self).toOpaque()) { ptr, json in
-      guard let ptr, let json else { return false }
-      let worker = Unmanaged<Worker>.fromOpaque(ptr).takeUnretainedValue()
-      return autoreleasepool {
-        worker.accept(Data(bytes: json, count: strlen(json)))
+  func run(_ options: Options) {
+    do {
+      let data = try JSONEncoder().encode(options)
+      fm_receive(
+        core.pointer, token, String(decoding: data, as: UTF8.self),
+        Unmanaged.passUnretained(self).toOpaque()
+      ) { ptr, json in
+        guard let ptr, let json else { return false }
+        let worker = Unmanaged<Worker>.fromOpaque(ptr).takeUnretainedValue()
+        return autoreleasepool { worker.accept(Data(bytes: json, count: strlen(json))) }
       }
-    }
+    } catch { send(.init(event: "failure", message: error.localizedDescription)) }
   }
   private func accept(_ data: Data) -> Bool {
-    let decoder = JSONDecoder()
-    if let view = try? decoder.decode(Status.self, from: data) {
-      DispatchQueue.main.async { self.notify(view) }
+    guard let delivery = try? JSONDecoder().decode(Delivery.self, from: data) else {
+      send(.init(event: "refresh"))
       return true
     }
     do {
-      let receipt = try Library.save(decoder.decode(Delivery.self, from: data), track: track)
-      DispatchQueue.main.async { self.saved(receipt) }
+      let receipt = try Library.save(delivery, core: core)
+      send(.init(event: "saved", item: receipt))
       return true
     } catch {
-      let reason = error.localizedDescription
-      DispatchQueue.main.async { self.failed(reason) }
+      send(.init(event: "failure", message: error.localizedDescription))
       return false
     }
   }
 }
 
-final class Session: ObservableObject {
-  let geotags = Geotags()
-  let guid: UUID
-  var name: String { "FUJI-" + guid.uuidString.prefix(6) }
-  @Published private(set) var camera: String?
-  @Published private(set) var status = Status()
-  @Published private(set) var history = [Receipt]()
-  @Published private(set) var log = [String]()
-  @Published private(set) var issue: String?
-  @Published private(set) var busy = false
-  @Published private(set) var stopping = false
+@MainActor final class Session: ObservableObject {
+  @Published private(set) var view: AppView
+  let assets = PhotoAdapter()
+  private let core: AppCore
+  private let location = LocationAdapter()
   private var worker: Worker?
   private let defaults = UserDefaults.standard
-  private var started = false
+  private let guid: UUID
+  private var pending: [Input] = []
+  private var dispatching = false
 
   init() {
+    let app = AppCore()
+    core = app
+    view = app.dispatch(.init(event: "refresh")).view
     guid = defaults.string(forKey: "guid").flatMap(UUID.init(uuidString:)) ?? UUID()
     defaults.set(guid.uuidString, forKey: "guid")
-    camera = defaults.string(forKey: "camera")
-    geotags.record = { [weak self] in self?.record($0) }
+    location.send = { [weak self] in self?.send($0) }
+    assets.send = { [weak self] in self?.send($0) }
+  }
+  private var hotspot: Bool {
+    #if os(iOS)
+      UIDevice.current.userInterfaceIdiom == .phone
+    #else
+      false
+    #endif
   }
   func start() {
-    guard !started else { return }
-    started = true
-    UIDevice.current.isBatteryMonitoringEnabled = true
-    record("Opened")
-    DispatchQueue.global(qos: .utility).async {
-      let previous = Library.history()
-      DispatchQueue.main.async {
-        let ids = Set(self.history.map(\.id))
-        self.history += previous.filter { !ids.contains($0.id) }
-      }
-    }
+    #if os(iOS)
+      UIDevice.current.isBatteryMonitoringEnabled = true
+    #endif
+    send(
+      .init(
+        event: "launch", name: "FUJI-" + guid.uuidString.prefix(6),
+        hotspot: hotspot, camera: defaults.string(forKey: "camera"),
+        resume: defaults.bool(forKey: "receive")))
     #if DEBUG
-      if defaults.bool(forKey: "Geotag") { geotags.set(true) }
-      if defaults.bool(forKey: "Register") {
-        listen(register: true)
+      let index = defaults.integer(forKey: "ShowTab")
+      if defaults.object(forKey: "ShowTab") != nil,
+        view.destinations.indices.contains(index)
+      {
+        send(.init(event: "navigate", tab: view.destinations[index].id))
+      }
+      if defaults.bool(forKey: "ShowImported") { invoke("imported") }
+      if defaults.bool(forKey: "Geotag") { invoke("geotag") }
+      if defaults.bool(forKey: "Register") { invoke("register") }
+    #endif
+  }
+  func record(_ message: String) {
+    var line = Date().ISO8601Format() + "  " + message
+    #if os(iOS)
+      let level = UIDevice.current.batteryLevel
+      if level >= 0 { line += " · \(Int((level*100).rounded()))%" }
+    #endif
+    send(.init(event: "activity", message: line))
+  }
+  func invoke(_ action: String, id: String? = nil, handle: UInt32? = nil) {
+    send(.init(event: "invoke", action: action, id: id, handle: handle))
+  }
+  func send(_ input: Input) {
+    pending.append(input)
+    guard !dispatching else { return }
+    dispatching = true
+    defer { dispatching = false }
+    while !pending.isEmpty {
+      let next = core.dispatch(pending.removeFirst())
+      if view.detail?.id != next.view.detail?.id { assets.reset() }
+      view = next.view
+      for effect in next.effects { execute(effect) }
+    }
+  }
+
+  private func execute(_ command: Operation) {
+    switch command.effect {
+    case .loadHistory:
+      Task {
+        let history = await Task.detached(priority: .utility) { Library.history() }.value
+        send(.init(event: "history", items: history))
+        #if DEBUG
+          if defaults.bool(forKey: "ShowPhoto"), let first = view.history.first {
+            invoke("open", id: first.id)
+          }
+        #endif
+      }
+    case .preferences:
+      defaults.set(command.camera, forKey: "camera")
+      defaults.set(command.resume, forKey: "receive")
+    case .authorizePhotos:
+      Task {
+        let result = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+        send(
+          .init(
+            event: "permission", run: command.run,
+            granted: result == .authorized || result == .limited))
+      }
+    case .receive:
+      if command.camera == nil { requestLocalNetworkAccess() }
+      let options = Options(
+        name: view.destination, camera: command.camera,
+        guid: withUnsafeBytes(of: guid.uuid) { Array($0) })
+      let receiver = Worker(core: core) { [weak self] event in
+        DispatchQueue.main.async { self?.send(event) }
+      }
+      worker = receiver
+      DispatchQueue.global(qos: .utility).async { [weak self] in
+        receiver.run(options)
+        DispatchQueue.main.async {
+          self?.worker = nil
+          self?.send(.init(event: "ended", run: command.run))
+        }
+      }
+      #if DEBUG
+        if command.camera != nil && defaults.bool(forKey: "BrowseNext") { invoke("choose") }
+      #endif
+    case .stop: if let worker { fm_receiver_stop(worker.token) }
+    case .gallery:
+      guard let worker, let data = try? JSONEncoder().encode(command.input),
+        fm_gallery_action(worker.token, String(decoding: data, as: UTF8.self))
+      else {
+        send(.init(event: "failure", message: "Camera is busy."))
         return
       }
-    #endif
-    if camera != nil && defaults.bool(forKey: "receive") { listen(register: false) }
-  }
-
-  func record(_ event: String) {
-    let level = UIDevice.current.batteryLevel
-    let power = level < 0 ? "" : " · \(Int((level*100).rounded()))%"
-    log.append("\(Date().ISO8601Format())  \(event)\(power)")
-    if log.count > 1000 { log.removeFirst(100) }
-  }
-  func galleryAction(_ action: GalleryAction) {
-    guard let worker, let message = try? JSONEncoder().encode(action) else { return }
-    if !fm_gallery_action(worker.token, String(decoding: message, as: UTF8.self)) {
-      issue = "Camera is busy."
+    case .authorizeLocation: location.request()
+    case .track: location.track(command.enabled == true)
+    case .matched: break
+    case .fetch, .setLocation:
+      if let photo = view.detail { assets.execute(command, photo: photo.id) }
+    case .openUrl:
+      guard let url = command.url else { return }
+      #if os(macOS)
+        NSWorkspace.shared.open(url)
+      #else
+        UIApplication.shared.open(url)
+      #endif
     }
   }
-  func stop() {
-    stopping = true
-    worker?.stop()
-    defaults.set(false, forKey: "receive")
-  }
-  func listen(register: Bool) {
-    guard !busy, register || camera != nil else { return }
-    busy = true
-    issue = nil
-    if register {
-      requestLocalNetworkAccess()
-      begin(register: true)
-      return
-    }
-    PHPhotoLibrary.requestAuthorization(for: .addOnly) { result in
-      DispatchQueue.main.async {
-        if self.stopping {
-          self.finish()
-          return
-        }
-        guard result == .authorized || result == .limited else {
-          self.issue = "Allow FujiMod to add photos in Settings."
-          self.finish()
-          return
-        }
-        self.defaults.set(true, forKey: "receive")
-        self.begin(register: false)
-      }
-    }
-  }
-  private func begin(register: Bool) {
-    let options = Options(
-      name: name, camera: register ? nil : camera,
-      guid: withUnsafeBytes(of: guid.uuid) { Array($0) })
-    guard let data = try? JSONEncoder().encode(options) else {
-      issue = "Invalid destination"
-      finish()
-      return
-    }
-    let receiver = Worker(
-      track: geotags.track, notify: { [weak self] in self?.update($0) },
-      saved: { [weak self] receipt in
-        self?.history.insert(receipt, at: 0)
-        self?.record(receipt.tagged ? "Saved with location" : "Saved")
-      }, failed: { [weak self] in self?.issue = $0 })
-    worker = receiver
-    DispatchQueue.global(qos: .utility).async { [weak self] in
-      receiver.run(String(decoding: data, as: UTF8.self))
-      DispatchQueue.main.async { [weak self] in self?.finish() }
-    }
-  }
-  private func update(_ view: Status) {
-    if view.phase != status.phase {
-      record(view.phase == .complete ? "Complete (\(view.saved))" : view.phase.rawValue.capitalized)
-    }
-    if view.phase == .connecting { issue = nil }
-    status = view
-    #if DEBUG
-      if view.phase == .listening && defaults.bool(forKey: "BrowseNext") && !view.choose {
-        galleryAction(.init(action: "choose", enabled: true))
-      }
-    #endif
-    if view.phase == .registered {
-      camera = view.camera
-      defaults.set(view.camera, forKey: "camera")
-    }
-    if view.phase == .failed && issue == nil { issue = view.error }
-  }
-  private func finish() {
-    worker = nil
-    busy = false
-    let registered = status.phase == .registered && !stopping
-    stopping = false
-    status = Status()
-    record("Receiver stopped")
-    if registered { listen(register: false) }
-  }
-}
-
-// Prompt during setup. Waiting for incoming unicast by itself doesn't request access.
-// TN3179 recommends connecting UDP to a local address. No datagram is sent.
-private func requestLocalNetworkAccess() {
-  #if !targetEnvironment(simulator)
-    var list: UnsafeMutablePointer<ifaddrs>?
-    guard getifaddrs(&list) == 0, let first = list else { return }
-    defer { freeifaddrs(first) }
-    for item in sequence(first: first, next: { $0.pointee.ifa_next }) {
-      let interface = item.pointee
-      let required = UInt32(IFF_UP | IFF_BROADCAST)
-      guard interface.ifa_flags & required == required,
-        let address = interface.ifa_addr, address.pointee.sa_family == AF_INET
-      else { continue }
-      var local = address.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee }
-      local.sin_port = UInt16(51540).bigEndian
-      let fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
-      guard fd >= 0 else { continue }
-      defer { _ = close(fd) }
-      withUnsafePointer(to: &local) { pointer in
-        pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-          _ = Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
-        }
-      }
-    }
-  #endif
 }

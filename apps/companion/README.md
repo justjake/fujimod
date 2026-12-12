@@ -1,6 +1,6 @@
 # FujiMod Companion
 
-The iPhone and iPad app listens for PC AUTO SAVE on the same Wi-Fi network as
+The iPhone, iPad and Mac app listens for PC AUTO SAVE on the same Wi-Fi network as
 the camera. The initial targets are X70 1.10 and X100T 1.11. Stock cameras
 start each import from playback. Sending new shots while staying in REC
 requires camera support that is still under development.
@@ -17,11 +17,13 @@ mise and Rust via rustup. From this directory run
 mise install resvg@0.51.0
 mise exec -- rustup target add aarch64-apple-ios-sim aarch64-apple-ios
 cd apple
-xcodegen generate
+mise exec github:yonaskolb/XcodeGen@2.49.1 -- xcodegen generate
 open Companion.xcodeproj
 ```
 
-The Companion scheme renders the website’s [camera SVGs](../web/src/ui/camera-illustrations)
+Use Companion for iOS 18 or later and CompanionMac for macOS 15 or later.
+Both schemes share the SwiftUI sources and build the Crux core for their target.
+Each renders the website’s [camera SVGs](../web/src/ui/camera-illustrations)
 into the app bundle and builds the Rust static library before linking Swift.
 The build script uses the Rust toolchain pinned in the repository’s mise.toml.
 Run the scheme's tests for clock parsing and location matching. For a device,
@@ -67,7 +69,7 @@ changing its location requires read/write permission for that asset.
 Location edits affect Apple Photos. The receipt retains the import-time
 geotag status.
 
-The Swift shell matches the nearest usable fix within five minutes of capture,
+The Crux core matches the nearest usable fix within five minutes of capture,
 with a reported horizontal uncertainty up to 5 km. Samples stay in memory and
 are erased when geotagging stops. A match sets the location on the Photos
 asset. The original bytes and the camera's location settings are unchanged.
@@ -80,12 +82,20 @@ The [architecture decision](SPEC.md#crux-application-architecture) puts
 all application state, screens, menus and behavior in one Crux app.
 Native shells render the shared view model and execute platform effects.
 
-Today Crux tracks receiver state, paging and selection for one receiver run.
-The Rust worker uses [fuji-wireless](../../crates/fuji-wireless/README.md)
-for discovery and transfers. The shell sends actions and receives views
-and file deliveries as JSON over a C interface. Swift manages permissions,
-session lifetime, registration preferences, location matching and PhotoKit.
+The Apple shell owns one long-lived Rust application. UI events, worker
+events and permission results pass through Crux. The model in
+[app.rs](core/src/app.rs) owns navigation, registration, receiver lifecycle,
+history, location matching and photo selection. [presentation.rs](core/src/presentation.rs)
+projects native destinations, actions, settings sections and detail state.
+The worker borrows the same application for each PC AUTO SAVE session.
+
+[Session.swift](apple/Sources/Session.swift) interprets commands and publishes
+immutable snapshots. The shell links a static library through a JSON/C
+interface. Platform adapters provide location, Photos access, preference
+storage and the synchronous publication callback. The Rust worker uses
+[fuji-wireless](../../crates/fuji-wireless/README.md) for discovery and transfers.
 An Android shell and its platform integrations are still needed.
+
 Each completed file requires a PhotoKit commit and a receipt keyed by camera
 name, filename, capture date and size. A failed file starts from byte zero
 on the next offer. Killing the app between Photos commit and receipt rename

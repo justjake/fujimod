@@ -1,8 +1,13 @@
 import Foundation
 import ImageIO
 import Photos
-import UIKit
 import UniformTypeIdentifiers
+
+#if os(macOS)
+  import AppKit
+#else
+  import UIKit
+#endif
 
 struct Capture: Codable {
   let filename: String
@@ -50,7 +55,7 @@ enum Library {
   }
 
   // Runs synchronously on the receiver thread. Only publish a receipt after PhotoKit commits.
-  static func save(_ item: Delivery, track: Track) throws -> Receipt {
+  static func save(_ item: Delivery, core: AppCore) throws -> Receipt {
     let incoming = folder.appending(path: "incoming.part")
     let name = item.photo.filename
     let ext = (name as NSString).pathExtension
@@ -65,19 +70,25 @@ enum Library {
     try FileManager.default.moveItem(at: incoming, to: path)
     defer { try? FileManager.default.removeItem(at: path) }
     let time = item.photo.time
-    let fix = time.flatMap(track.closest)
+    let fix = time.flatMap(core.closest)
     var receipt = Receipt(item: item, saved: Date(), tagged: fix != nil)
     let saved = folder.appending(path: item.id + ".saved")
     let pending = folder.appending(path: item.id + ".pending")
     try JSONEncoder().encode(receipt).write(to: pending, options: .atomic)
     let properties: [CFString: Any] = [
       kCGImageSourceCreateThumbnailFromImageAlways: true,
-      kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: 600,
+      kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: 1200,
     ]
     if let source = CGImageSourceCreateWithURL(path as CFURL, nil),
       let image = CGImageSourceCreateThumbnailAtIndex(source, 0, properties as CFDictionary)
     {
-      try? UIImage(cgImage: image).jpegData(compressionQuality: 0.82)?.write(
+      #if os(macOS)
+        let data = NSBitmapImageRep(cgImage: image).representation(
+          using: .jpeg, properties: [.compressionFactor: 0.88])
+      #else
+        let data = UIImage(cgImage: image).jpegData(compressionQuality: 0.88)
+      #endif
+      try? data?.write(
         to: thumbnail(item.id), options: .atomic)
     }
     var localID: String?

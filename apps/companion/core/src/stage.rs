@@ -101,7 +101,7 @@ impl Drop for Inbox<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Companion, Core};
+    use crate::Application;
     use futures_lite::future::block_on;
     use std::{
         ffi::{c_char, c_void},
@@ -117,7 +117,7 @@ mod tests {
         let shell = Shell {
             context: std::ptr::null_mut(),
             callback: without_receipt,
-            core: Core::<Companion>::new(),
+            core: &Application::default(),
             canceled: &AtomicBool::new(false),
         };
         let photo = Photo {

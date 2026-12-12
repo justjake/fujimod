@@ -21,9 +21,9 @@ use std::{
 const PAGE: u32 = 24;
 pub(super) type Actions = mpsc::Receiver<Action>;
 
-#[derive(Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "camelCase")]
-pub(super) enum Action {
+pub enum Action {
     Choose { enabled: bool },
     Toggle { handle: u32 },
     Next,
@@ -154,7 +154,7 @@ async fn select<S: AsyncRead + AsyncWrite + Unpin>(
         }
         let g = shell
             .core
-            .view()
+            .receiver()
             .gallery
             .ok_or_else(|| Error::Protocol("Gallery ended".into()))?;
         if g.done {
@@ -283,6 +283,42 @@ pub(super) async fn receive<S: AsyncRead + AsyncWrite + Unpin>(
     }
 }
 
+impl View {
+    pub(crate) fn action(&self, action: crate::app::Action, handle: Option<u32>) -> Option<Action> {
+        use crate::app::Action as A;
+        if action == A::Choose && matches!(self.phase, Phase::Listening | Phase::Complete) {
+            return Some(Action::Choose {
+                enabled: !self.choose,
+            });
+        }
+        let g = self.gallery.as_ref()?;
+        if g.done || g.loading {
+            return None;
+        }
+        match action {
+            A::Toggle if g.items.iter().any(|i| !i.saved && Some(i.handle) == handle) => {
+                Some(Action::Toggle { handle: handle? })
+            }
+            A::Next if g.page + 1 < g.pages => Some(Action::Next),
+            A::Previous if g.page > 0 => Some(Action::Previous),
+            A::Download if !g.selected.is_empty() => Some(Action::Download),
+            A::Done => Some(Action::Done),
+            _ => None,
+        }
+    }
+    pub(crate) fn gallery_info(&self) -> Option<(usize, String)> {
+        self.gallery.as_ref().map(|g| {
+            (
+                g.selected.len(),
+                if g.pages > 1 {
+                    format!("{} / {}", g.page + 1, g.pages)
+                } else {
+                    String::new()
+                },
+            )
+        })
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -317,7 +353,7 @@ mod tests {
             send(Event::Input(Action::Toggle { handle }));
         }
         send(Event::Input(Action::Next));
-        let second = core.view().gallery.unwrap();
+        let second = core.view().receiver.gallery.unwrap();
         assert_eq!(second.page, 1);
         assert!(second.items.is_empty());
         assert_eq!(second.selected.keys().copied().collect::<Vec<_>>(), [24]);
@@ -325,11 +361,11 @@ mod tests {
         send(Event::Ready);
         send(Event::Input(Action::Toggle { handle: 1 }));
         send(Event::Input(Action::Download));
-        let chosen = core.view().gallery.unwrap();
+        let chosen = core.view().receiver.gallery.unwrap();
         assert!(chosen.done);
         assert_eq!(chosen.selected.len(), 2);
         let _ = core.process_event(AppEvent::Finished(Progress::default()));
-        assert!(core.view().gallery.is_none());
-        assert!(!core.view().choose);
+        assert!(core.view().receiver.gallery.is_none());
+        assert!(!core.view().receiver.choose);
     }
 }
