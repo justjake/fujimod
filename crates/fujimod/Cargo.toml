@@ -12,13 +12,7 @@ test = false
 doctest = false
 
 [features]
-camera-ble = [
-  "camera-sdk",
-  "dep:async-trait",
-  "dep:btleplug",
-  "dep:dbus",
-  "dep:tokio",
-]
+camera-ble = ["camera-sdk", "dep:async-trait", "dep:btleplug", "dep:dbus", "dep:tokio"]
 camera-sdk = [
   "dep:futures-channel",
   "dep:futures-lite",
