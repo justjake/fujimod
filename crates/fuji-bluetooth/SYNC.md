@@ -1,25 +1,25 @@
-# Prompt-driven companion synchronization
+# Clock and location synchronization
 
 `background_sync::Service` owns an existing XApp-profile camera link. Use
-`from_registered` to retain its exact registration; `saved()` exposes it for
+`from_registered` to retain its exact registration. `saved()` exposes it for
 persistence and `into_registered()` returns it after `stop`. Invalid configuration
 returns the original registration alongside the error. `new` accepts a low-level
 Camera instead. Both constructors perform no I/O.
 
 Implement `SyncClient` (the existing GattClient plus `unsubscribe`) and `Provider`.
 Configure clock/location independently, a nonzero prompt wait timeout and maximum
-fix age. `start(canceled)` subscribes only enabled features using notifications;
-location also uses the existing location-enable read/write. Ordinary registration
+fix age. `start(canceled)` subscribes only enabled features using notifications.
+When location is enabled, it also reads the camera setting and enables it if needed. Ordinary registration
 no longer subscribes to either prompt UUID. Low-level users can explicitly call
 `Camera::subscribe_sync_request` and `next_sync_request` instead. Subscriptions
-and their queues must be dedicated to this owner; do not share them with another
+and their queues must be dedicated to this owner. Do not share them with another
 consumer or let this service unsubscribe another owner's subscription.
 
 Call `step(provider, canceled)` for one iteration. It races the enabled prompt
 queues, alternates priority after servicing a request, and sends at most one
 update. Each wait uses the supplied timeout and the adapter must enforce it.
-A timed-out pair returns Idle. No prompt payload encoding is inferred: the
-source responds to arrival of either notification irrespective of its bytes.
+If both waits time out, the service returns `Idle`. Each notification is a
+request for an update regardless of the notification payload.
 For periodic updates, the host calls `sync_now(request, provider, canceled)`
 on its own schedule. It sends only an enabled value and leaves both camera
 prompt queues intact. It applies the same permission and age checks as `step`.
@@ -31,8 +31,8 @@ then fetch a fix with its monotonic measurement time and measured speed in cm/s.
 Missing fixes/speed, old fixes and future-dated monotonic timestamps do not write.
 Coordinates, UTC date and signed speed representation are validated. Permission
 and age are checked again immediately before the write, with no intervening
-await. The provider owns OS permission truth and monotonic epoch consistency;
-it must not label cached or synthetic measurements as fresh. The service never
+await. The provider must report current OS permissions and use the same
+monotonic clock for measurements and age checks. The service never
 logs or caches coordinates. Once a write has been submitted, later permission
 revocation cannot retract its bytes.
 
@@ -51,21 +51,21 @@ platform adapter. The service does not independently close a registered link.
 ## Public evidence
 
 [FFSync at 886c61be52ae4693df9c82f56b93c7fe55cb2f29](https://github.com/mwgo/FFSync/tree/886c61be52ae4693df9c82f56b93c7fe55cb2f29)
-(MIT) is the source for this explicit XApp profile:
+(MIT) documents these XApp operations.
 
 - [FujifilmGeo.kt](https://github.com/mwgo/FFSync/blob/886c61be52ae4693df9c82f56b93c7fe55cb2f29/app/src/main/java/pl/mwgo/ffsync/FujifilmGeo.kt)
   identifies clock request F9150137, location request AD06C7B7, UTC/time-zone
   destination C52EDBCE and the location speed field in cm/s.
 - [CameraLinkService.kt](https://github.com/mwgo/FFSync/blob/886c61be52ae4693df9c82f56b93c7fe55cb2f29/app/src/main/java/pl/mwgo/ffsync/CameraLinkService.kt)
-  `prepare` subscribes to both requests; `subscribe` selects notification or
-  indication from the discovered characteristic properties;
-  `asked` sends current time or a fresh location on the respective notification.
+  subscribes to both requests in `prepare`. The `subscribe` method selects notification or
+  indication from the discovered characteristic properties.
+  The `asked` method sends current time or a fresh location on the respective notification.
 
 The host selects the periodic schedule. Both paths use the same SDK encoders.
 Freshness/permission limits, fair queue scheduling and explicit cleanup are SDK
-policy. Scripted tests verify behavior; this service has not been hardware-tested.
+policy. Verification used scripted GATT peers.
 
-The selected request characteristics are notify-only in [fffw's secure-profile
+The selected request characteristics support reads and notifications in [fffw's secure-profile
 GATT table](https://github.com/tiredboffin/fffw/blob/ccee949884a6dad10095231441e4d608c10e59f0/ffbt/cfg/gatt-ad14d4.yaml),
 which supports `subscribe(id, false)` here. This service does not infer CCCD
 properties for an unknown alternate profile.

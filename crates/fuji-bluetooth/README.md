@@ -237,7 +237,7 @@ The `device` module adds explicit, independently callable operations:
   Host validation accepts quarter-hour offsets from -12:00 through +14:00; these
   validation bounds are not a claim about the camera's descriptor. Legacy
   `sync_time` remains a separate seven-byte operation; no fallback guesses a zone.
-- Opt in with `subscribe_sync_request`; then `next_sync_request(SyncRequest::Clock, timeout)` or
+- Opt in with `subscribe_sync_request`. Then `next_sync_request(SyncRequest::Clock, timeout)` or
   `SyncRequest::Location` consumes a single camera prompt. Use a zero timeout
   to poll. The app decides whether to respond and checks location permission
   and fix freshness before sending coordinates.
