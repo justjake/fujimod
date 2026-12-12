@@ -196,6 +196,7 @@ fn one_library_downloads_from_both_phone_generations_and_reuses_receipts() {
             let photo = wireless::Photo::from(&info());
             let publication = destination.lookup("camera", &photo).unwrap().unwrap();
             assert_eq!(std::fs::read(publication.path).unwrap(), b"abcdef");
+            drop(destination); // release the single-writer lock before reopening
             let mut reopened = Disk::open(dir.path()).unwrap();
             let skipped = library
                 .download(&entries, &mut reopened, batch(), |_| true)
