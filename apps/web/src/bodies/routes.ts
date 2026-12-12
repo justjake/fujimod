@@ -1,3 +1,4 @@
+import { releasePath } from '../patch/releases.ts';
 import { specs } from '../ui/camera-views/specs.ts';
 
 // Keep the printed model name intact. XQ1 and XQ2 share a hardware ID.
@@ -18,9 +19,12 @@ export function setReleaseBodies(params: URLSearchParams, models: readonly strin
 }
 
 export function latestReleasePath(...models: string[]) {
+  return releaseForBodies('latest', models);
+}
+export function releaseForBodies(tag: string, models: readonly string[]) {
   const params = new URLSearchParams();
   setReleaseBodies(params, models);
-  return '/releases/latest/' + (params.size ? '?' + params : '');
+  return releasePath(tag) + (params.size ? '?' + params : '');
 }
 
 export function requestedBodies(params: URLSearchParams, models: readonly string[]) {

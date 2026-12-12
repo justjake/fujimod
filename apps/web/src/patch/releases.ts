@@ -22,8 +22,14 @@ export function validateReleaseInfo(value: unknown): ReleaseInfo {
     throw Error('The current release metadata is invalid.');
   return info;
 }
-export function isLatestReleasePage(path: string) {
-  return path === '/releases/latest/' || path === '/releases/latest';
+/** Release documents share a namespace with the metadata endpoints and assets. */
+export function releasePageTag(path: string) {
+  const tag = /^\/releases\/([^/]+)\/?$/.exec(path)?.[1];
+  if (!tag || tag === 'current' || tag === 'list' || !releaseTag.test(tag)) return;
+  return tag;
+}
+export function releasePath(tag: string) {
+  return '/releases/' + encodeURIComponent(tag) + '/';
 }
 
 export type ReleaseRoute =
