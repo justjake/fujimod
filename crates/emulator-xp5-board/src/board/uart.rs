@@ -1,10 +1,11 @@
 //! The SoC's Arm PL011 UARTs (four ports at `0xff920000 + n * 0x1000`).
 //!
-//! A declared `pl011` window takes two options: `irq`, the port's level interrupt line, and
-//! `rl78`, a virtual RL78 programming target with its code-flash size. Without a peer the
+//! A declared `pl011` window takes `irq`, the port's level interrupt line, and an optional
+//! explicit peer: `rl78` (programming target) or `bluetooth` (standard HCI controller).
+//! The two peers are mutually exclusive. Without a peer the
 //! receiver stays empty. See `fujimod_emulator_ip_arm::pl011`.
 use fujimod_emulator_devices::graph::DeviceWindow;
-use fujimod_emulator_ip_arm::pl011::{Pl011, Rl78Config, WINDOW};
+use fujimod_emulator_ip_arm::pl011::{BluetoothConfig, Pl011, Rl78Config, WINDOW};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -14,6 +15,8 @@ struct Options {
     irq: Option<u32>,
     #[serde(default)]
     rl78: Option<Rl78Config>,
+    #[serde(default)]
+    bluetooth: Option<BluetoothConfig>,
 }
 
 pub fn port(window: &DeviceWindow) -> Result<Pl011, String> {
@@ -23,7 +26,11 @@ pub fn port(window: &DeviceWindow) -> Result<Pl011, String> {
     let options: Options = toml::Value::Table(window.options.clone())
         .try_into()
         .map_err(|e| format!("pl011 options: {e}"))?;
-    Pl011::with_rl78(window.base, options.irq, options.rl78)
+    match (options.rl78, options.bluetooth) {
+        (Some(_), Some(_)) => Err("pl011 accepts only one of rl78 or bluetooth".into()),
+        (None, Some(config)) => Pl011::with_bluetooth(window.base, options.irq, config),
+        (rl78, None) => Pl011::with_rl78(window.base, options.irq, rl78),
+    }
 }
 
 #[cfg(test)]
@@ -90,6 +97,126 @@ mod tests {
         window
             .options
             .insert("baud".into(), toml::Value::Integer(115200));
+        assert!(port(&window).is_err());
+    }
+
+    fn xe5_uart1_window() -> DeviceWindow {
+        let catalog: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../catalog/soc/xp5/blocks/uart1.json"
+        ))
+        .unwrap();
+        assert_eq!(catalog["base"].as_u64(), Some(0xff921000));
+        assert_eq!(catalog["interrupts"][0]["line"].as_u64(), Some(297));
+        DeviceWindow {
+            base: catalog["base"].as_u64().unwrap(),
+            size: 0x1000,
+            kind: "pl011".into(),
+            domain: None,
+            options: toml::from_str("irq = 297\n[bluetooth]\naddress = [1, 2, 3, 4, 5, 6]")
+                .unwrap(),
+        }
+    }
+    fn uart1_write(u: &mut Pl011, h: &mut RecordingHost, offset: u64, value: u8) {
+        let mut cx = Cx::new(h, 0, 0, 0);
+        u.write(&mut cx, 0xff921000 + offset, 4, u64::from(value));
+        assert_eq!(cx.refusal(), None);
+    }
+    fn uart1_drain(u: &mut Pl011, h: &mut RecordingHost) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for _ in 0..256 {
+            let mut cx = Cx::new(h, 0, 0, 0);
+            if u.read(&mut cx, 0xff921000 + FR, 4) & 0x10 != 0 {
+                assert_eq!(cx.refusal(), None);
+                return bytes;
+            }
+            bytes.push(u.read(&mut cx, 0xff921000 + DR, 4) as u8);
+            assert_eq!(cx.refusal(), None);
+        }
+        panic!("synthetic UART response exceeded bound");
+    }
+    fn uart1_send(u: &mut Pl011, h: &mut RecordingHost, bytes: &[u8]) {
+        for &byte in bytes {
+            uart1_write(u, h, DR, byte);
+        }
+    }
+
+    /// Synthetic host bytes exercise the UART/controller boundary. No camera
+    /// firmware executes, and this does not model any vendor initialization.
+    #[test]
+    fn xe5_uart1_explicit_bluetooth_hci_and_bidirectional_att() {
+        use fujimod_emulator_ip_arm::pl011::Central;
+        let mut uart = port(&xe5_uart1_window()).unwrap();
+        let mut host = RecordingHost::default();
+        uart1_write(&mut uart, &mut host, IMSC, 0x50);
+        uart1_send(&mut uart, &mut host, &[1, 3, 12, 0]);
+        assert!(host.irqs.contains(&(297, true)));
+        assert_eq!(uart1_drain(&mut uart, &mut host), [4, 14, 4, 1, 3, 12, 0]);
+        // Explicitly enable LE Meta (bit 61) and Disconnection Complete (bit 4).
+        uart1_send(
+            &mut uart,
+            &mut host,
+            &[1, 1, 12, 8, 0x10, 0, 0, 0, 0, 0, 0, 0x20],
+        );
+        assert_eq!(uart1_drain(&mut uart, &mut host), [4, 14, 4, 1, 1, 12, 0]);
+        let mut advertising = vec![1, 8, 32, 32, 3, 2, 1, 6];
+        advertising.resize(36, 0); // 32 parameters: data length and 31 data octets.
+        uart1_send(&mut uart, &mut host, &advertising);
+        assert_eq!(uart1_drain(&mut uart, &mut host), [4, 14, 4, 1, 8, 32, 0]);
+        uart1_send(&mut uart, &mut host, &[1, 10, 32, 1, 1]);
+        assert_eq!(uart1_drain(&mut uart, &mut host), [4, 14, 4, 1, 10, 32, 0]);
+        let advertisement = uart.bluetooth_advertisement().unwrap();
+        assert_eq!(advertisement.address, [1, 2, 3, 4, 5, 6]);
+        assert_eq!(advertisement.data, [2, 1, 6]);
+        assert!(advertisement.scan_response.is_empty());
+        {
+            let mut cx = Cx::new(&mut host, 0, 0, 0);
+            uart.bluetooth_input(
+                &mut cx,
+                Central::Connect {
+                    address: [7, 8, 9, 10, 11, 12],
+                },
+            )
+            .unwrap();
+            assert_eq!(cx.refusal(), None);
+        }
+        assert_eq!(
+            uart1_drain(&mut uart, &mut host),
+            [
+                4, 62, 19, 1, 0, 1, 0, 1, 0, 7, 8, 9, 10, 11, 12, 24, 0, 0, 0, 200, 0, 0
+            ]
+        );
+        // Central ATT Exchange MTU Request (MTU 64), CID 4; UART H4 ACL PB=2.
+        {
+            let mut cx = Cx::new(&mut host, 0, 0, 0);
+            uart.bluetooth_input(&mut cx, Central::Acl(vec![3, 0, 4, 0, 2, 64, 0]))
+                .unwrap();
+            assert_eq!(cx.refusal(), None);
+        }
+        assert_eq!(
+            uart1_drain(&mut uart, &mut host),
+            [2, 1, 32, 7, 0, 3, 0, 4, 0, 2, 64, 0]
+        );
+        // Synthetic camera host ATT Exchange MTU Response, PB=0, handle 1.
+        uart1_send(&mut uart, &mut host, &[2, 1, 0, 7, 0, 3, 0, 4, 0, 3, 64, 0]);
+        assert_eq!(uart.take_bluetooth_acl(), Some(vec![3, 0, 4, 0, 3, 64, 0]));
+        assert_eq!(uart.take_bluetooth_acl(), None);
+        assert_eq!(uart1_drain(&mut uart, &mut host), [4, 19, 5, 1, 1, 0, 1, 0]);
+        assert_eq!(host.irqs.last(), Some(&(297, false)));
+    }
+
+    #[test]
+    fn bluetooth_is_explicit_and_cannot_share_the_rl78_port() {
+        let mut window = xe5_uart1_window();
+        window.options.remove("bluetooth");
+        let mut uart = port(&window).unwrap();
+        let mut host = RecordingHost::default();
+        uart1_send(&mut uart, &mut host, &[1, 3, 12, 0]);
+        assert!(uart1_drain(&mut uart, &mut host).is_empty());
+        assert!(uart.bluetooth_advertisement().is_none());
+        let mut window = xe5_uart1_window();
+        window
+            .options
+            .insert("rl78".into(), xt5_window().options["rl78"].clone());
         assert!(port(&window).is_err());
     }
 }
