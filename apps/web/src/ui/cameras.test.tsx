@@ -256,7 +256,14 @@ test('started models draw a bar; the others are listed as not started', () => {
   expect([...host.querySelectorAll('.progress-row .name')].map((row) => row.textContent)).toEqual([
     'X70',
   ]);
-  expect(host.querySelector('.rest')?.textContent).toBe('Not startedX30 · X20');
+  expect(host.querySelector('.rest b')?.textContent).toBe('Not started');
+  expect([...host.querySelectorAll('.rest span')].map((row) => row.textContent)).toEqual([
+    'X30',
+    'X20',
+  ]);
+  expect([...host.querySelectorAll('img')].map((image) => image.getAttribute('src'))).toEqual(
+    ['X70', 'X30', 'X20'].map((model) => expect.stringContaining('/' + model + '.generated.svg')),
+  );
   expect(host.querySelectorAll('.progress-row .progress-bar')).toHaveLength(1);
 });
 
@@ -354,9 +361,19 @@ test('bodies in the next release are outlined and the legend names the outline',
     ['X70', true],
     ['X30', false],
   ]);
-  expect(host.querySelector('.rest')?.textContent).toBe('Not startedX100V · X20');
+  expect([...host.querySelectorAll('.rest span')].map((row) => row.textContent)).toEqual([
+    'X100V',
+    'X20',
+  ]);
   expect(host.querySelector('.legend .next-release')?.textContent).toBe('Next release');
   expect(host.querySelector('.progress-heading')?.textContent).toBe('X701.00');
   const [bar] = [...host.querySelectorAll('.bar .progress-bar')];
   expect(bar?.querySelector('.help')?.textContent).toBe('Have an X70? Help test it');
+});
+
+test('a newly reported model can show progress before it has a drawing', () => {
+  const host = table([], [progress('Future model', ['research'])]);
+  expect(host.querySelector('.progress-row .name')?.textContent).toBe('Future model');
+  expect(host.querySelector('.progress-row img')).toBeNull();
+  expect(host.querySelector('[role=progressbar]')).not.toBeNull();
 });

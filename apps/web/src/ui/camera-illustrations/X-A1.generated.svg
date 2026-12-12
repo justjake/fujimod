@@ -1,0 +1,183 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 174 126" width="1044" height="756" role="img" aria-label="Fujifilm X-A1">
+<title>Fujifilm X-A1</title>
+<style>
+svg{stroke-linejoin:round;stroke-linecap:round;fill:#010101;stroke:#c7c7cc;stroke-width:.78}
+.out{stroke:#ddd;stroke-width:.98}
+.mid{stroke:#a7a7ac;stroke-width:.7}
+.shade{stroke:#606065;stroke-width:.63}
+.thin{stroke:#85858a;stroke-width:.44}
+.light{stroke:#e3e3e7;stroke-width:.6}
+.solid{fill:#d1d1d6;stroke:none}
+.dot{fill:#959599;stroke:none}
+.ink{fill:none}
+.fine{stroke:#87878d;stroke-width:.36;fill:none}
+text{font-family:Arial,Helvetica,sans-serif;fill:#eee;stroke:none;font-weight:600;letter-spacing:.14px;text-anchor:middle}
+@media(max-width:255px){
+ .micro{display:none}
+ .out{stroke-width:1.16}
+ .mid{stroke-width:.84}
+ .thin{stroke-width:.6}
+ .shade{stroke-width:.75}
+}
+@media(max-width:155px){
+ .sm{display:none}
+ .out{stroke-width:1.5}
+ .mid{stroke-width:1;stroke:#b4b4b9}
+ .shade{stroke-width:.9;stroke:#8e8e93}
+ .light{stroke-width:1}
+ .thin{stroke-width:.78}
+ .need{stroke-width:1.25}
+}
+@media(max-width:90px){
+ .out{stroke-width:2}
+ .mid{stroke-width:1.55}
+ .shade{stroke-width:1.3}
+ .need{stroke-width:1.8}
+}</style>
+<g transform="translate(28.549 54.5) ">
+<g transform="translate(0 11.45) ">
+<rect class="mid" x="-3.7" y="-1.1" width="6" height="2.2" rx="0.8"/>
+</g>
+<g transform="translate(116.9 11.45) scale(-1 1)">
+<rect class="mid" x="-3.7" y="-1.1" width="6" height="2.2" rx="0.8"/>
+</g>
+<g transform="translate(1.8 2.55) ">
+<rect class="need" x="0" y="0" width="15" height="4.3" rx="1"/>
+<path class="thin sm" d="M.7 3.099H14.3M1 .9H14"/>
+<path class="fine sm" d="M1.15 1.35v1.299"/>
+<path class="fine sm" d="M2.31 1.35v1.299"/>
+<path class="fine sm" d="M3.46 1.35v1.299"/>
+<path class="fine sm" d="M4.62 1.35v1.299"/>
+<path class="fine sm" d="M5.77 1.35v1.299"/>
+<path class="fine sm" d="M6.92 1.35v1.299"/>
+<path class="fine sm" d="M8.08 1.35v1.299"/>
+<path class="fine sm" d="M9.23 1.35v1.299"/>
+<path class="fine sm" d="M10.38 1.35v1.299"/>
+<path class="fine sm" d="M11.54 1.35v1.299"/>
+<path class="fine sm" d="M12.69 1.35v1.299"/>
+<path class="fine sm" d="M13.85 1.35v1.299"/>
+<path class="light micro" d="M7.5 .3v1.6"/>
+</g>
+<g transform="translate(22.5 0.75) ">
+<rect class="mid" x="-6" y="2.6" width="13.5" height="2.6" rx="0.7"/>
+<rect class="mid" x="-4.6" y="0.9" width="9.2" height="2.6" rx="0.6"/>
+<rect class="thin sm" x="-2.5" y="0" width="5" height="1.1" rx="0.5"/>
+<path class="thin sm" d="M-4.4 2.1h8.8"/>
+</g>
+<g transform="translate(28 0.7) ">
+<rect class="need" x="0" y="0" width="18" height="5.4" rx="1"/>
+<path class="thin sm" d="M.7 4.2H17.3M1 .9H17"/>
+<path class="fine sm" d="M1.20 1.35v2.400"/>
+<path class="fine sm" d="M2.40 1.35v2.400"/>
+<path class="fine sm" d="M3.60 1.35v2.400"/>
+<path class="fine sm" d="M4.80 1.35v2.400"/>
+<path class="fine sm" d="M6.00 1.35v2.400"/>
+<path class="fine sm" d="M7.20 1.35v2.400"/>
+<path class="fine sm" d="M8.40 1.35v2.400"/>
+<path class="fine sm" d="M9.60 1.35v2.400"/>
+<path class="fine sm" d="M10.80 1.35v2.400"/>
+<path class="fine sm" d="M12.00 1.35v2.400"/>
+<path class="fine sm" d="M13.20 1.35v2.400"/>
+<path class="fine sm" d="M14.40 1.35v2.400"/>
+<path class="fine sm" d="M15.60 1.35v2.400"/>
+<path class="fine sm" d="M16.80 1.35v2.400"/>
+<path class="light micro" d="M9 .3v1.6"/>
+</g>
+<rect class="shade" x="57.900" y="0" width="18" height="1.55" rx="0.35"/>
+<path class="out" d="M0 7.35Q0 5.35 3 5.35H40Q44 5.35 48 .8H112.9Q116.9 .8 116.9 2.9V64.5Q116.9 66.5 113.9 66.5H3Q0 66.5 0 64.5Z"/>
+<path class="mid ink" d="M0 11.45H116.9M0 63.2H116.9"/>
+<path class="thin sm ink" d="M4 5.949V62.5M112.9 2V62.5"/>
+<path class="shade ink" d="M0 8.2H22Q27 8.2 27 11.5C19 21 19 49 21 63.5M2 9.8H24M19 12Q14 39 17 62.5"/>
+<text class="" x="98.9" y="8.8" font-size="4.65" textLength="14.55" lengthAdjust="spacingAndGlyphs">X-A1</text>
+<circle class="mid" cx="29.7" cy="11.9" r="2.52"/>
+<circle class="solid" cx="29.7" cy="11.9" r="1.512"/>
+<circle class="dot micro" cx="30.099" cy="12.3" r="0.730"/>
+<g transform="translate(66.9 34.5) ">
+<path class="shade" d="M-26 9l-5.2 9.6a5.7 5.7 0 0 0 7 8.1l10.4-3.5Z"/>
+<circle class="mid" cx="-26.1" cy="21.25" r="4.1"/>
+<circle class="thin sm" cx="-26.1" cy="21.25" r="3.149"/>
+<path class="light micro ink" d="M-29.400 21.25a3.3 3.3 0 0 1 3.3 -3.3"/>
+<path class="mid ink" d="M-27.7 19.6l3.2 3.3"/>
+<circle class="out" cx="0" cy="0" r="28.7"/>
+<circle class="thin sm" cx="0" cy="0" r="27.65"/>
+<circle class="mid need" cx="0" cy="0" r="22"/>
+<circle class="shade sm" cx="0" cy="0" r="20.7"/>
+<path class="fine micro" d="M-19.8 1a19.8 19.8 0 0 1 39.6 0M-19.5 2v5l6 6h27l6-6V2"/>
+<rect class="thin sm" x="-13.8" y="-10" width="27.6" height="20" rx="0.6"/>
+<rect class="need" x="-11.95" y="-8" width="23.9" height="16" rx="0.2"/>
+<path class="fine micro" d="M-13 10.8h26M-17.5-7v14M17.5-7v14"/>
+<g transform="translate(0 0) rotate(0)">
+<circle class="dot" cx="25" cy="0" r="1.36"/>
+<circle class="thin sm" cx="25" cy="0" r="1.18"/>
+<path class="fine sm" d="M24.35 0h1.3M25-.65v1.3"/>
+</g>
+<g transform="translate(0 0) rotate(60)">
+<circle class="dot" cx="25" cy="0" r="1.36"/>
+<circle class="thin sm" cx="25" cy="0" r="1.18"/>
+<path class="fine sm" d="M24.35 0h1.3M25-.65v1.3"/>
+</g>
+<g transform="translate(0 0) rotate(120)">
+<circle class="dot" cx="25" cy="0" r="1.36"/>
+<circle class="thin sm" cx="25" cy="0" r="1.18"/>
+<path class="fine sm" d="M24.35 0h1.3M25-.65v1.3"/>
+</g>
+<g transform="translate(0 0) rotate(180)">
+<circle class="dot" cx="25" cy="0" r="1.36"/>
+<circle class="thin sm" cx="25" cy="0" r="1.18"/>
+<path class="fine sm" d="M24.35 0h1.3M25-.65v1.3"/>
+</g>
+<g transform="translate(0 0) rotate(240)">
+<circle class="dot" cx="25" cy="0" r="1.36"/>
+<circle class="thin sm" cx="25" cy="0" r="1.18"/>
+<path class="fine sm" d="M24.35 0h1.3M25-.65v1.3"/>
+</g>
+<g transform="translate(0 0) rotate(300)">
+<circle class="dot" cx="25" cy="0" r="1.36"/>
+<circle class="thin sm" cx="25" cy="0" r="1.18"/>
+<path class="fine sm" d="M24.35 0h1.3M25-.65v1.3"/>
+</g>
+<circle class="solid" cx="-21.4" cy="-12.8" r="1.2"/>
+<circle class="dot sm" cx="-17.5" cy="17.3" r="0.8"/>
+<path class="shade sm ink" d="M-10 15.8q10 6 20 0"/>
+<g transform="translate(0 0) rotate(-29.474)">
+<rect class="solid" x="-0.37" y="16.15" width="0.74" height="1.45" rx="0.22"/>
+</g>
+<g transform="translate(0 0) rotate(-22.925)">
+<rect class="solid" x="-0.37" y="16.15" width="0.74" height="1.45" rx="0.22"/>
+</g>
+<g transform="translate(0 0) rotate(-16.375)">
+<rect class="solid" x="-0.37" y="16.15" width="0.74" height="1.45" rx="0.22"/>
+</g>
+<g transform="translate(0 0) rotate(-9.825)">
+<rect class="solid" x="-0.37" y="16.15" width="0.74" height="1.45" rx="0.22"/>
+</g>
+<g transform="translate(0 0) rotate(-3.275)">
+<rect class="solid" x="-0.37" y="16.15" width="0.74" height="1.45" rx="0.22"/>
+</g>
+<g transform="translate(0 0) rotate(3.275)">
+<rect class="solid" x="-0.37" y="16.15" width="0.74" height="1.45" rx="0.22"/>
+</g>
+<g transform="translate(0 0) rotate(9.825)">
+<rect class="solid" x="-0.37" y="16.15" width="0.74" height="1.45" rx="0.22"/>
+</g>
+<g transform="translate(0 0) rotate(16.375)">
+<rect class="solid" x="-0.37" y="16.15" width="0.74" height="1.45" rx="0.22"/>
+</g>
+<g transform="translate(0 0) rotate(22.925)">
+<rect class="solid" x="-0.37" y="16.15" width="0.74" height="1.45" rx="0.22"/>
+</g>
+<g transform="translate(0 0) rotate(29.474)">
+<rect class="solid" x="-0.37" y="16.15" width="0.74" height="1.45" rx="0.22"/>
+</g>
+<g transform="translate(0 0) rotate(7)">
+<path class="fine micro" d="M-8.7-21.2A23 23 0 0 1 8.7-21.2"/>
+</g>
+<g transform="translate(0 0) rotate(127)">
+<path class="fine micro" d="M-8.7-21.2A23 23 0 0 1 8.7-21.2"/>
+</g>
+<g transform="translate(0 0) rotate(247)">
+<path class="fine micro" d="M-8.7-21.2A23 23 0 0 1 8.7-21.2"/>
+</g>
+</g>
+</g>
+</svg>
