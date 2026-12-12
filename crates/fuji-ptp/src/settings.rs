@@ -504,6 +504,77 @@ pub async fn apply<T: Transport>(
     Ok(())
 }
 
+fn documented_requirements(setting: Setting) -> BTreeMap<Setting, BTreeSet<Value>> {
+    use Setting::*;
+    let choice = |name: &str| Value::Choice(name.into());
+    let mut requires = BTreeMap::new();
+    if matches!(setting, DynamicRange | Highlight | Shadow) {
+        requires.insert(DynamicRangePriority, BTreeSet::from([choice("OFF")]));
+    }
+    if setting == Kelvin {
+        requires.insert(WhiteBalance, BTreeSet::from([choice("KELVIN")]));
+    }
+    if matches!(setting, Color | ColorChrome | ColorChromeBlue) {
+        requires.insert(
+            FilmSimulation,
+            [
+                "PROVIA",
+                "Velvia",
+                "Astia",
+                "PRO Neg. Hi",
+                "PRO Neg. Std",
+                "Classic Chrome",
+                "ETERNA",
+                "Classic Neg.",
+                "ETERNA Bleach Bypass",
+                "Nostalgic Neg.",
+                "REALA ACE",
+            ]
+            .into_iter()
+            .map(choice)
+            .collect(),
+        );
+    }
+    if matches!(setting, MonochromeWarmCool | MonochromeMagentaGreen) {
+        requires.insert(
+            FilmSimulation,
+            [
+                "Monochrome",
+                "Monochrome+Ye",
+                "Monochrome+R",
+                "Monochrome+G",
+                "ACROS",
+                "ACROS+Ye",
+                "ACROS+R",
+                "ACROS+G",
+            ]
+            .into_iter()
+            .map(choice)
+            .collect(),
+        );
+    }
+    requires
+}
+
+/// Return controls gated off by another field present in a recorded look.
+/// Absent prerequisites remain undecided. The target review still uses the
+/// actual camera's capability map and snapshot, including custom requirements.
+pub fn inactive_look_fields(look: &Recipe) -> Vec<Setting> {
+    look.settings
+        .keys()
+        .copied()
+        .filter(|&setting| {
+            documented_requirements(setting)
+                .iter()
+                .any(|(key, allowed)| {
+                    look.settings
+                        .get(key)
+                        .is_some_and(|value| !allowed.contains(value))
+                })
+        })
+        .collect()
+}
+
 impl Capabilities {
     /// Public protocol profile, initially read-only. This is a documented wire map,
     /// not a claim that this SDK has been tested on a camera. Qualification is
@@ -547,22 +618,6 @@ impl Capabilities {
         ];
         let mut properties = BTreeMap::new();
         let choice = |name: &str| Value::Choice(name.into());
-        let color_films: BTreeSet<_> = [
-            "PROVIA",
-            "Velvia",
-            "Astia",
-            "PRO Neg. Hi",
-            "PRO Neg. Std",
-            "Classic Chrome",
-            "ETERNA",
-            "Classic Neg.",
-            "ETERNA Bleach Bypass",
-            "Nostalgic Neg.",
-            "REALA ACE",
-        ]
-        .into_iter()
-        .map(choice)
-        .collect();
         for (setting, slot_code, live_code) in codes {
             let mut values: BTreeMap<Value, Vec<u8>> = BTreeMap::new();
             let mut insert = |value, raw: i16| {
@@ -711,34 +766,7 @@ impl Capabilities {
                     insert(choice("SRGB"), 1);
                 }
             }
-            let mut requires = BTreeMap::new();
-            if matches!(setting, DynamicRange | Highlight | Shadow) {
-                requires.insert(DynamicRangePriority, BTreeSet::from([choice("OFF")]));
-            }
-            if setting == Kelvin {
-                requires.insert(WhiteBalance, BTreeSet::from([choice("KELVIN")]));
-            }
-            if matches!(setting, Color | ColorChrome | ColorChromeBlue) {
-                requires.insert(FilmSimulation, color_films.clone());
-            }
-            if matches!(setting, MonochromeWarmCool | MonochromeMagentaGreen) {
-                requires.insert(
-                    FilmSimulation,
-                    [
-                        "Monochrome",
-                        "Monochrome+Ye",
-                        "Monochrome+R",
-                        "Monochrome+G",
-                        "ACROS",
-                        "ACROS+Ye",
-                        "ACROS+R",
-                        "ACROS+G",
-                    ]
-                    .into_iter()
-                    .map(choice)
-                    .collect(),
-                );
-            }
+            let requires = documented_requirements(setting);
             properties.insert(
                 setting,
                 Property {
