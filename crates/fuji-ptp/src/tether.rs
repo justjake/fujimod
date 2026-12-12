@@ -100,7 +100,18 @@ impl<'a, T: Transport> Tether<'a, T> {
             return Err(Error::Protocol("no polling attempts".into()));
         }
         match read16(s, Control::Priority).await? {
-            1 => write16(s, Control::Priority as u32, 2).await?,
+            1 => {
+                write16(s, Control::Priority as u32, 2).await?;
+                match read16(s, Control::Priority).await {
+                    Ok(2) => {}
+                    result => {
+                        let cleanup = write16(s, Control::Priority as u32, 1).await;
+                        return Err(Error::Protocol(format!(
+                            "host priority did not verify: {result:?}; recovery: {cleanup:?}"
+                        )));
+                    }
+                }
+            }
             2 => {}
             _ => return Err(Error::Protocol("unknown priority mode".into())),
         }
@@ -122,6 +133,47 @@ impl<'a, T: Transport> Tether<'a, T> {
     pub async fn change(&mut self, control: Control, value: &Value) -> Result<controls::Observed> {
         self.active()?;
         controls::change(self.session, control, value).await
+    }
+    pub async fn set_shutter(
+        &mut self,
+        value: controls::ShutterMicros,
+    ) -> Result<controls::Observed> {
+        self.change(Control::ExposureTime, &value.value()).await
+    }
+    pub async fn set_aperture(
+        &mut self,
+        value: controls::ApertureHundredths,
+    ) -> Result<controls::Observed> {
+        self.change(Control::FNumber, &value.value()).await
+    }
+    pub async fn set_compensation(
+        &mut self,
+        value: controls::CompensationMilliEv,
+    ) -> Result<controls::Observed> {
+        self.change(Control::Compensation, &value.value()).await
+    }
+    pub async fn set_iso(&mut self, value: u16) -> Result<controls::Observed> {
+        self.change(Control::Iso, &Value::U16(value)).await
+    }
+    pub async fn set_exposure_program(
+        &mut self,
+        value: controls::ExposureProgram,
+    ) -> Result<controls::Observed> {
+        self.change(Control::ExposureProgram, &Value::U16(value as u16))
+            .await
+    }
+    pub async fn set_focus_mode(
+        &mut self,
+        value: controls::FocusMode,
+    ) -> Result<controls::Observed> {
+        self.change(Control::FocusMode, &Value::U16(value as u16))
+            .await
+    }
+    pub async fn set_drive_mode(
+        &mut self,
+        value: controls::DriveMode,
+    ) -> Result<controls::Observed> {
+        self.change(Control::Drive, &Value::U16(value as u16)).await
     }
     pub async fn record_to(&mut self, mode: SdRecording) -> Result<()> {
         self.change(Control::MediaRecord, &Value::U16(mode as u16))
@@ -286,15 +338,30 @@ impl<'a, T: Transport> Tether<'a, T> {
     }
 
     /// Attempt every cleanup step, even if an earlier step was refused.
-    /// On a priority refusal drain outstanding captures and retry.
+    /// A priority refusal may mean pending frames must be saved before retrying.
+    /// No pending frame is discarded automatically.
     pub async fn release(&mut self) -> Result<()> {
         if !self.active {
             return Ok(());
         }
         let shutter = self.let_go().await;
         let preview = self.stop_live_view().await;
-        let priority = write16(self.session, Control::Priority as u32, 1).await;
-        if priority.is_ok() {
+        let priority = match read16(self.session, Control::Priority).await {
+            Ok(1) => Ok(()),
+            Ok(2) => match write16(self.session, Control::Priority as u32, 1).await {
+                Ok(()) => match read16(self.session, Control::Priority).await {
+                    Ok(1) => Ok(()),
+                    Ok(other) => Err(Error::Protocol(format!(
+                        "camera priority reads {other} after release"
+                    ))),
+                    Err(e) => Err(e),
+                },
+                Err(e) => Err(e),
+            },
+            Ok(other) => Err(Error::Protocol(format!("unknown priority mode {other}"))),
+            Err(e) => Err(e),
+        };
+        if priority.is_ok() && shutter.is_ok() && preview.is_ok() {
             self.active = false;
         }
         priority.and(shutter).and(preview)
