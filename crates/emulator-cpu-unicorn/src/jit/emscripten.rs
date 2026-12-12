@@ -111,7 +111,7 @@ impl Host for Api {
     fn metadata(&mut self, engine: u32) -> Result<Metadata, String> {
         let engine = engine as *mut c_void;
         let memory = MemoryLayout::new(&unsafe { words((self.layout)(engine), 22, 1) }?)?;
-        let helper = HelperLayout::new(&unsafe { words((self.helper_layout)(), 14, 3) }?)?;
+        let helper = HelperLayout::new(&unsafe { words((self.helper_layout)(), 11, 2) }?)?;
         let names = (0..255)
             .map(|opcode| unsafe { name((self.opname)(engine, opcode)) })
             .collect::<Result<Vec<_>, _>>()?;
