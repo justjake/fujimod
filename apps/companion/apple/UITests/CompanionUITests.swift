@@ -1,3 +1,4 @@
+import CoreImage
 import XCTest
 
 @MainActor final class CompanionUITests: XCTestCase {
@@ -12,7 +13,9 @@ import XCTest
     return app
   }
 
-  func testPairingCodeAndBack() {
+  func testPairingCodeAndBack() throws {
+    try XCTSkipUnless(
+      UIDevice.current.userInterfaceIdiom == .phone, "Personal Hotspot requires iPhone.")
     let app = launch(tab: 2)
     let pair = app.buttons["Pair X70"].firstMatch
     XCTAssertTrue(pair.waitForExistence(timeout: 6))
@@ -29,7 +32,21 @@ import XCTest
     show.tap()
     let done = app.buttons["Done"]
     XCTAssertTrue(done.waitForExistence(timeout: 6))
-    XCTAssertTrue(app.descendants(matching: .any)["pairQR"].exists)
+    let code = app.descendants(matching: .any)["pairQR"]
+    XCTAssertTrue(code.exists)
+    let image = try XCTUnwrap(CIImage(image: code.screenshot().image))
+    let scanner = try XCTUnwrap(CIDetector(ofType: CIDetectorTypeQRCode, context: nil))
+    let feature = try XCTUnwrap(scanner.features(in: image).first as? CIQRCodeFeature)
+    let text = try XCTUnwrap(feature.messageString)
+    XCTAssertTrue(text.hasPrefix("FM1:"))
+    var base64 = String(text.dropFirst(4)).replacingOccurrences(of: "-", with: "+")
+      .replacingOccurrences(of: "_", with: "/")
+    while base64.count % 4 != 0 { base64 += "=" }
+    let bytes = try XCTUnwrap(Data(base64Encoded: base64))
+    let header = Data([12]) + Data("Test Hotspot".utf8) + Data([8]) + Data("test1234".utf8)
+    XCTAssertEqual(bytes.count, header.count + 32)
+    XCTAssertTrue(bytes.starts(with: header))
+    XCTAssertTrue(bytes.suffix(32).contains(where: { $0 != 0 }))
     app.navigationBars.buttons.element(boundBy: 0).tap()
     XCTAssertFalse(done.exists)
     XCTAssertTrue(app.buttons["Settings"].firstMatch.waitForExistence(timeout: 5))
