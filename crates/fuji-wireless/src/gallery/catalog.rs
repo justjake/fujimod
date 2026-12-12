@@ -280,6 +280,30 @@ impl<'a, T: StreamingTransport> Catalog<'a, T> {
         }
         Ok(BatchItem::from(&inspection))
     }
+    /// Change the active filter, invalidating cached entries and selection
+    /// tokens before I/O. Local validation errors leave the old page usable.
+    pub async fn apply_filter(
+        &mut self,
+        filter: TypedFilter,
+        mut canceled: impl FnMut() -> bool,
+    ) -> Result<()> {
+        if canceled() {
+            return Err(Error::Canceled);
+        }
+        let (filter, value) = filter.parts();
+        let bytes = prepare_filter(self.gallery, filter, &value, self.limits.max_objects)?;
+        self.invalidate();
+        set_filter(
+            self.reader.session(),
+            self.gallery,
+            filter,
+            &bytes,
+            self.limits.max_objects,
+        )
+        .await?;
+        self.valid = true;
+        Ok(())
+    }
     /// Invalidate selections before relisting; failure leaves no usable cache.
     /// Fast-metadata fallback belongs to the session and is retained.
     pub async fn refresh(&mut self, mut canceled: impl FnMut() -> bool) -> Result<()> {
@@ -287,10 +311,16 @@ impl<'a, T: StreamingTransport> Catalog<'a, T> {
             return Err(Error::Canceled);
         }
         self.invalidate();
-        self.gallery.handles = list_handles(
+        let filtered = self
+            .gallery
+            .import
+            .as_ref()
+            .is_some_and(|m| m.require_filtered_handles);
+        self.gallery.handles = list_handles_with_fallback(
             self.reader.session(),
             self.gallery.profile,
             self.limits.max_objects,
+            !filtered,
         )
         .await?;
         self.valid = true;

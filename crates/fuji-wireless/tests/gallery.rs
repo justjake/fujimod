@@ -761,6 +761,7 @@ fn import_metadata() -> ImportMetadata {
     bytes.extend(((folder.len() + 4) as u32).to_le_bytes());
     bytes.extend(folder);
     ImportMetadata {
+        require_filtered_handles: false,
         filter_properties: bytes,
         dates: vec![],
     }

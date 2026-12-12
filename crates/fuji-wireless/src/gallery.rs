@@ -142,6 +142,9 @@ pub async fn switch_gallery<T: Transport>(
 /// should not prevent browsing. Parse the schema only when using filters.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImportMetadata {
+    /// A filter write was attempted for this SD card slot. Relisting must
+    /// preserve filter scope even when the camera cannot return D620/D621.
+    pub require_filtered_handles: bool,
     pub filter_properties: Vec<u8>,
     pub dates: Vec<u8>,
 }
@@ -185,6 +188,7 @@ async fn configure_xapp<T: Transport>(s: &mut Session<T>) -> Result<ImportMetada
     get(s, 0xd22b).await?;
     let dates = s.call(GET_IMPORT_DATES, &[0, 30000], None).await?.data;
     Ok(ImportMetadata {
+        require_filtered_handles: false,
         filter_properties,
         dates,
     })
@@ -352,6 +356,19 @@ pub async fn apply_filter<T: Transport>(
     value: &fujimod_ptp::Value,
     max_objects: usize,
 ) -> Result<()> {
+    let bytes = prepare_filter(gallery, filter, value, max_objects)?;
+    set_filter(s, gallery, filter, &bytes, max_objects).await
+}
+
+fn prepare_filter(
+    gallery: &Gallery,
+    filter: Filter,
+    value: &fujimod_ptp::Value,
+    max_objects: usize,
+) -> Result<Vec<u8>> {
+    if max_objects == 0 {
+        return Err(Error::Protocol("empty filter object budget".into()));
+    }
     if gallery.profile != Profile::XApp {
         return Err(Error::Protocol("filters require XApp".into()));
     }
@@ -366,8 +383,24 @@ pub async fn apply_filter<T: Transport>(
     {
         return Err(Error::Protocol("unsupported filter or value".into()));
     }
-    set(s, filter as u16, &value.encode()?).await?;
+    Ok(value.encode()?)
+}
+
+async fn set_filter<T: Transport>(
+    s: &mut Session<T>,
+    gallery: &mut Gallery,
+    filter: Filter,
+    bytes: &[u8],
+    max_objects: usize,
+) -> Result<()> {
+    // A missing response cannot prove the camera kept its old filter.
+    gallery
+        .import
+        .as_mut()
+        .ok_or_else(|| Error::Protocol("no active filter schema".into()))?
+        .require_filtered_handles = true;
     gallery.handles.clear();
+    set(s, filter as u16, bytes).await?;
     gallery.handles = list_handles_with_fallback(s, Profile::XApp, max_objects, false).await?;
     Ok(())
 }

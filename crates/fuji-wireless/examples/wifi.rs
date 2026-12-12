@@ -11,6 +11,8 @@ use std::{future::pending, io::Write, net::Ipv4Addr, path::Path, time::Duration}
 
 const HELP: &str = "wifi CAMERA_IPV4 LOCAL_IPV4 CLIENT_NAME COMMAND
   list OFFSET COUNT
+  list-dates RANGE OFFSET COUNT
+  list-stars RATINGS OFFSET COUNT
   newest COUNT
   thumbnail HANDLE FILE
   resized HANDLE RATE FILE
@@ -67,6 +69,7 @@ impl<'a> Output<'a> {
 }
 enum Task<'a> {
     Page(usize, usize),
+    Filtered(gallery::TypedFilter, usize, usize),
     Newest(usize),
     Thumbnail(u32, Output<'a>),
     Resized(u32, u16, Output<'a>),
@@ -97,6 +100,28 @@ fn handle(value: &str) -> Result<u32> {
 fn parse<'a>(args: &[&'a str]) -> Result<Task<'a>> {
     Ok(match args {
         ["list", offset, n] => Task::Page(offset.parse().map_err(|_| invalid(HELP))?, count(n)?),
+        [cmd @ ("list-dates" | "list-stars"), input, offset, n] => {
+            let filter = if *cmd == "list-dates" {
+                let range =
+                    gallery::DateRange::from_value(&fujimod_ptp::Value::String((*input).into()))?;
+                gallery::TypedFilter::DateRange(range)
+            } else {
+                if input.is_empty()
+                    || input.len() > 6
+                    || !input.bytes().all(|b| matches!(b, b'0'..=b'5'))
+                {
+                    return Err(invalid(HELP));
+                }
+                gallery::TypedFilter::StarRatings(gallery::StarRatings::new(
+                    input.bytes().map(|b| b - b'0'),
+                )?)
+            };
+            Task::Filtered(
+                filter,
+                offset.parse().map_err(|_| invalid(HELP))?,
+                count(n)?,
+            )
+        }
         ["newest", n] => Task::Newest(count(n)?),
         ["thumbnail", h, file] => Task::Thumbnail(handle(h)?, Output::create(file)?),
         ["resized", h, rate, file] => Task::Resized(
@@ -198,6 +223,10 @@ async fn run(link: &mut Direct, task: Task<'_>) -> Result<()> {
     let mut catalog = Catalog::new(command, &mut view.gallery, LIMITS)?;
     let page = match task {
         Task::Page(offset, n) => catalog.load_page(offset, n, || false).await?,
+        Task::Filtered(filter, offset, n) => {
+            catalog.apply_filter(filter, || false).await?;
+            catalog.load_page(offset, n, || false).await?
+        }
         Task::Newest(n) => {
             for offset in (0..catalog.gallery().handles.len()).step_by(LIMITS.max_page) {
                 catalog.load_page(offset, LIMITS.max_page, || false).await?;
@@ -304,6 +333,9 @@ fn validates_modes_and_bounds_before_connecting() {
         vec!["capture", "xapp", "file"],
         vec!["newest", "0"],
         vec!["list", "1", "101"],
+        vec!["list-dates", "20260229-********", "0", "10"],
+        vec!["list-stars", "6", "0", "1"],
+        vec!["list-stars", "", "0", "1"],
         vec!["download", "0xffffffff", "a", "dir", "123"],
         vec!["download", "1", "a", "dir", "0"],
         vec!["thumbnail", "0", "file"],
@@ -334,4 +366,14 @@ fn never_overwrites_a_preview_even_after_setup() {
     assert!(output.save(b"image").is_err());
     assert_eq!(std::fs::read(&path).unwrap(), b"existing");
     assert!(parse(&["capture", "legacy", file]).is_err());
+}
+
+#[test]
+fn parses_filtered_pages_before_connecting() {
+    for args in [
+        ["list-dates", "20240229-********", "2", "10"],
+        ["list-stars", "345", "2", "10"],
+    ] {
+        assert!(matches!(parse(&args), Ok(Task::Filtered(_, 2, 10))));
+    }
 }
