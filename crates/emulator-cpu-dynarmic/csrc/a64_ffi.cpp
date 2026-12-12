@@ -119,9 +119,10 @@ struct DynarmicA64 final : Dynarmic::A64::UserCallbacks {
         unretired_callback = true;
         Stop(DYNARMIC_A64_UNSUPPORTED, pc);
     }
-    void CallSVC(uint32_t) override {
-        unretired_callback = true;
-        Stop(DYNARMIC_A64_UNSUPPORTED, jit.GetPC() - 4);
+    void CallSVC(uint32_t immediate) override {
+        // The SVC retires; the owner enters the exception with the PC of the
+        // instruction after it, which Dynarmic has already stored.
+        Stop(DYNARMIC_A64_SVC, jit.GetPC() - 4, immediate);
     }
     void SystemInstructionRaised(uint64_t pc, uint32_t word) override {
         const auto pstate = system.Pstate(jit);
@@ -148,6 +149,12 @@ struct DynarmicA64 final : Dynarmic::A64::UserCallbacks {
             jit.SetPC(pc);
             unretired_callback = true;
             Stop(DYNARMIC_A64_FETCH_ABORT, pc);
+            break;
+        case Exception::UnallocatedEncoding:
+        case Exception::ReservedValue:
+            jit.SetPC(pc);
+            unretired_callback = true;
+            Stop(DYNARMIC_A64_UNDEFINED, pc);
             break;
         default:
             jit.SetPC(pc);

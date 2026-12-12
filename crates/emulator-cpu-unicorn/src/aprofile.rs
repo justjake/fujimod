@@ -1476,7 +1476,15 @@ unsafe fn exception(exception: arm::Exception, data: *mut c_void) {
     let e = unsafe { &*data.cast::<Execution>() };
     e.guarded(|| {
         let owned = e.owner_aborts.get();
+        // AArch64 enters undefined instructions and SVC into the guest's own
+        // EL1 vectors after the run, as it does aborts.
+        let synchronous = !e.a32
+            && matches!(
+                exception,
+                arm::Exception::UndefinedInstruction | arm::Exception::SupervisorCall
+            );
         if !owned
+            && !synchronous
             && !matches!(
                 exception,
                 arm::Exception::PrefetchAbort | arm::Exception::DataAbort
@@ -1491,7 +1499,10 @@ unsafe fn exception(exception: arm::Exception, data: *mut c_void) {
         e.settle(
             e.tail(
                 e.scalar(Register::Pc)?,
-                exception == arm::Exception::DataAbort,
+                matches!(
+                    exception,
+                    arm::Exception::DataAbort | arm::Exception::UndefinedInstruction
+                ),
             ),
             true,
         )?;
@@ -1977,6 +1988,99 @@ mod interactive_tests {
         set(sys(0xe088), (1 << 31) | (1 << 22)); // HCR_EL2.TSW
         cpu.run(request).unwrap();
         assert_eq!(probe.trap.get(), Some(arm::Exception::UndefinedInstruction));
+    }
+
+    /// UDF and SVC enter the guest's EL1 vectors with ESR_EL1, ELR_EL1 and
+    /// SPSR_EL1 set; the handler records them and ERET resumes the guest.
+    fn synchronous_entry(
+        from: u64,
+        main: &[u32],
+        advance: bool,
+        hcr: u64,
+    ) -> Result<[u64; 4], String> {
+        let cpu = core();
+        let sys = |encoding| Register::Arm64System(arm::SystemRegister::from_encoding(encoding));
+        cpu.map_zeroed(0x1000, 0x4000, 7).unwrap();
+        let words = |code: &[u32]| {
+            code.iter()
+                .flat_map(|w| w.to_le_bytes())
+                .collect::<Vec<u8>>()
+        };
+        cpu.write_memory(0x1000, &words(main)).unwrap();
+        // MRS X10, ESR_EL1; MRS X11, ELR_EL1; MRS X12, SPSR_EL1; three STRs.
+        let mut handler = vec![
+            0xd538_520a,
+            0xd538_402b,
+            0xd538_400c,
+            0xf900_002a,
+            0xf900_042b,
+            0xf900_082c,
+        ];
+        if advance {
+            // ADD X11, X11, #4; MSR ELR_EL1, X11.
+            handler.extend([0x9100_116b, 0xd518_402b]);
+        }
+        // ERET.
+        handler.push(0xd69f_03e0);
+        let vector = if from & 0xc == 0 { 0x2400 } else { 0x2200 };
+        cpu.write_memory(vector, &words(&handler)).unwrap();
+        set(&cpu, sys(0xc600), 0x2000);
+        set(&cpu, sys(0xe088), hcr);
+        set(&cpu, Register::X(1), 0x3000);
+        set(&cpu, Register::Pstate, from);
+        let end = 0x1000 + 4 * main.len() as u64;
+        // The entry stops the run; the owner resumes at the vector.
+        let mut begin = 0x1000;
+        for _ in 0..4 {
+            cpu.run(Run {
+                begin,
+                until: Some(end),
+                watchdog_us: 0,
+                instructions: Some(64),
+            })
+            .map_err(|e| e.to_string())?;
+            begin = value(&cpu, Register::Pc);
+            if begin == end {
+                break;
+            }
+        }
+        let mut recorded = [0; 4];
+        for (i, slot) in recorded.iter_mut().take(3).enumerate() {
+            let mut bytes = [0; 8];
+            cpu.read_memory(0x3000 + 8 * i as u64, &mut bytes).unwrap();
+            *slot = u64::from_le_bytes(bytes);
+        }
+        recorded[3] = value(&cpu, Register::X(0));
+        assert_eq!(value(&cpu, Register::Pc), end);
+        Ok(recorded)
+    }
+
+    #[test]
+    fn udf_enters_the_el1_vector_and_eret_resumes_after_it() {
+        // UDF #0; MOV X0, #7; NOP.
+        for from in [0x3c5, 0x3c0] {
+            let got = synchronous_entry(from, &[0, 0xd280_00e0, 0xd503_201f], true, 0).unwrap();
+            assert_eq!(got, [0x0200_0000, 0x1000, from, 7], "from {from:#x}");
+        }
+    }
+
+    #[test]
+    fn svc_enters_the_el1_vector_with_its_immediate_and_returns_to_the_next_instruction() {
+        // SVC #0x12; MOV X0, #7; NOP.
+        for from in [0x3c5, 0x3c0] {
+            let got = synchronous_entry(from, &[0xd400_0241, 0xd280_00e0, 0xd503_201f], false, 0)
+                .unwrap();
+            assert_eq!(got, [0x5600_0012, 0x1004, from, 7], "from {from:#x}");
+        }
+    }
+
+    #[test]
+    fn synchronous_exceptions_routed_to_el2_are_refused() {
+        // HCR_EL2.TGE routes EL0 SVC; TSW and TGE route undefined instructions.
+        let error = synchronous_entry(0x3c0, &[0xd400_0001], false, 1 << 27).unwrap_err();
+        assert!(error.contains("routing to EL2"), "{error}");
+        let error = synchronous_entry(0x3c5, &[0], true, 1 << 22).unwrap_err();
+        assert!(error.contains("routing to EL2"), "{error}");
     }
 
     #[test]

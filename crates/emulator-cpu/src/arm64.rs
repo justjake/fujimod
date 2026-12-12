@@ -949,13 +949,7 @@ pub fn enter_abort(cpu: &dyn super::Cpu, fetch: bool) -> Result<(), String> {
         (false, true) => 0x25,
     };
     let syndrome = class << 26 | 1 << 25 | (write as u64) << 6 | fault.status() as u64;
-    let offset = match pstate & 15 {
-        0 => 0x400,
-        4 => 0,
-        5 => 0x200,
-        _ => return Err("AArch64 abort entry mode is unsupported".into()),
-    };
-    let vector = read(sys(0xc600))? + offset;
+    let vector = synchronous_vector(cpu, pstate, "abort")?;
     if fetch && pc == vector {
         // Entering would fault again at once without retiring anything: the
         // guest has no vector there.
@@ -963,12 +957,108 @@ pub fn enter_abort(cpu: &dyn super::Cpu, fetch: bool) -> Result<(), String> {
             "AArch64 prefetch abort at its own vector {vector:#x} (ESR {syndrome:#x})"
         ));
     }
+    take_synchronous(cpu, pstate, vector, syndrome, Some(address), pc)
+}
+
+/// A synchronous exception the engine raised for the current instruction,
+/// other than an abort.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Synchronous {
+    /// An unallocated or permanently undefined encoding (UDF): EC 0x00,
+    /// preferred return address the instruction itself.
+    Undefined,
+    /// SVC with its 16-bit immediate: EC 0x15, preferred return address the
+    /// next instruction.
+    SupervisorCall(u16),
+}
+
+/// HCR_EL2 bits that can route an undefined or trapped instruction at EL0 or
+/// EL1 to EL2: TWI..TDZ (15..=28, which includes TGE) and TRVM.
+const HCR_UNDEFINED_ROUTING: u64 = 0x5fff_8000;
+const HCR_TGE: u64 = 1 << 27;
+
+/// Enter an AArch64 synchronous exception from EL0 or EL1 into EL1: ESR_EL1
+/// (class, IL set, ISS), ELR_EL1 (`pc` is the faulting instruction for
+/// [`Synchronous::Undefined`] and the instruction after the SVC for
+/// [`Synchronous::SupervisorCall`]), SPSR_EL1 (the old PSTATE), DAIF masked,
+/// EL1h, and the vector at VBAR_EL1 selected by the old exception level and
+/// stack selection. Routing to EL2 or EL3 and AArch32 are refused.
+pub fn enter_synchronous(
+    cpu: &dyn super::Cpu,
+    exception: Synchronous,
+    pc: u64,
+) -> Result<(), String> {
+    use super::{Register, arm::SystemRegister};
+    let read = |r| {
+        let mut b = [0; 8];
+        cpu.read_register(r, &mut b)?;
+        Ok::<u64, String>(u64::from_le_bytes(b))
+    };
+    let sys = |r| Register::Arm64System(SystemRegister::from_encoding(r));
+    let pstate = read(Register::Pstate)?;
+    if pstate & 0x10 != 0 || (pstate >> 2) & 3 > 1 {
+        return Err(format!(
+            "AArch64 {exception:?} entry above EL1 or from AArch32 is unsupported"
+        ));
+    }
+    let hcr = read(sys(0xe088))?;
+    let routed = match exception {
+        Synchronous::Undefined => hcr & HCR_UNDEFINED_ROUTING != 0,
+        Synchronous::SupervisorCall(_) => (pstate >> 2) & 3 == 0 && hcr & HCR_TGE != 0,
+    };
+    if routed {
+        return Err(format!(
+            "AArch64 {exception:?} routing to EL2 is unsupported (HCR_EL2 {hcr:#x})"
+        ));
+    }
+    let (class, iss) = match exception {
+        Synchronous::Undefined => (0x00u64, 0),
+        Synchronous::SupervisorCall(immediate) => (0x15, u64::from(immediate)),
+    };
+    let syndrome = class << 26 | 1 << 25 | iss;
+    let vector = synchronous_vector(cpu, pstate, "synchronous exception")?;
+    take_synchronous(cpu, pstate, vector, syndrome, None, pc)
+}
+
+/// The vector of a synchronous exception taken to EL1: VBAR_EL1 plus the
+/// group for the exception level and stack selection it came from.
+fn synchronous_vector(cpu: &dyn super::Cpu, pstate: u64, what: &str) -> Result<u64, String> {
+    let offset = match pstate & 15 {
+        0 => 0x400,
+        4 => 0,
+        5 => 0x200,
+        _ => return Err(format!("AArch64 {what} entry mode is unsupported")),
+    };
+    let mut b = [0; 8];
+    cpu.read_register(
+        super::Register::Arm64System(super::arm::SystemRegister::from_encoding(0xc600)),
+        &mut b,
+    )?;
+    Ok(u64::from_le_bytes(b) + offset)
+}
+
+/// Write the architectural state of an exception entry into EL1.
+fn take_synchronous(
+    cpu: &dyn super::Cpu,
+    pstate: u64,
+    vector: u64,
+    syndrome: u64,
+    far: Option<u64>,
+    elr: u64,
+) -> Result<(), String> {
+    use super::{Register, arm::SystemRegister};
+    let sys = |r| Register::Arm64System(SystemRegister::from_encoding(r));
+    let mut b = [0; 8];
+    cpu.read_register(sys(0xc080), &mut b)?;
+    let sctlr = u64::from_le_bytes(b);
     cpu.write_register(sys(0xc290), &syndrome.to_le_bytes())?;
-    cpu.write_register(sys(0xc300), &address.to_le_bytes())?;
-    cpu.write_register(sys(0xc201), &pc.to_le_bytes())?;
+    if let Some(far) = far {
+        cpu.write_register(sys(0xc300), &far.to_le_bytes())?;
+    }
+    cpu.write_register(sys(0xc201), &elr.to_le_bytes())?;
     cpu.write_register(sys(0xc200), &pstate.to_le_bytes())?;
     // PAN is set on entry unless SCTLR_EL1.SPAN keeps it.
-    let pan = if state.sctlr & (1 << 23) == 0 {
+    let pan = if sctlr & (1 << 23) == 0 {
         1 << 22
     } else {
         pstate & (1 << 22)

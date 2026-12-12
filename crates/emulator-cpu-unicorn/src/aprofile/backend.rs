@@ -547,6 +547,35 @@ impl Cpu for Core {
                 e.stores.borrow_mut().clear();
             }
             if let Some(exception) = e.exception.take() {
+                if !e.a32
+                    && matches!(
+                        exception,
+                        arm::Exception::UndefinedInstruction | arm::Exception::SupervisorCall
+                    )
+                {
+                    let pc = e.scalar(Register::Pc)?;
+                    let kind = if exception == arm::Exception::UndefinedInstruction {
+                        arm64::Synchronous::Undefined
+                    } else {
+                        // The engine has advanced the PC past the SVC.
+                        let mut word = [0; 4];
+                        e.cpu
+                            .read_virtual(pc.wrapping_sub(4), Access::Fetch, &mut word)?;
+                        let word = u32::from_le_bytes(word);
+                        if word & 0xffe0_001f != 0xd400_0001 {
+                            return Err(format!(
+                                "AArch64 SVC entry: {word:#010x} before {pc:#x} is not an SVC"
+                            )
+                            .into());
+                        }
+                        arm64::Synchronous::SupervisorCall((word >> 5) as u16)
+                    };
+                    arm64::enter_synchronous(&*e.cpu, kind, pc)?;
+                    if exception == arm::Exception::UndefinedInstruction {
+                        e.count_entry(|n| n.undefined += 1);
+                    }
+                    return Ok(Exit::Stopped);
+                }
                 let fetch = exception == arm::Exception::PrefetchAbort;
                 if e.a32 {
                     armv7a::abort::enter(&*e.cpu, fetch)?;

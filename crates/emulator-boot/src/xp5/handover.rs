@@ -287,6 +287,11 @@ pub(crate) fn open(
     }
     let handover_tick = board.now();
     let instructions: u64 = board.instruction_counts().iter().sum();
+    // The source has no scheduler windows and never ran under the requested
+    // policy. The receiving board adopts its keyframe's policy on restore, and
+    // its windowed processors run only under the requested one: Dynarmic A64
+    // refuses Exact.
+    session.board.set_execution_policy(request.execution_policy)?;
     let saved = session.checkpoint(None)?.export_checkpoint()?;
     // Free the Unicorn board's memory before the receiving board maps its own.
     drop(session);
