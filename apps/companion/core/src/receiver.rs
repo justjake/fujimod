@@ -1,0 +1,189 @@
+use crate::{Event, Shell, stage::Inbox};
+use fujimod_fuji_wireless::{
+    Client, PTP_PORT, connect,
+    discovery::{self, Discover, Purpose, Request},
+    import,
+};
+use futures_lite::{future::block_on, io::AssertAsync};
+use serde::Deserialize;
+use std::{
+    io::{self, Read, Write},
+    net::{Ipv4Addr, TcpListener, TcpStream, UdpSocket},
+    path::PathBuf,
+    time::{Duration, Instant},
+};
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+const DEADLINE: Duration = Duration::from_secs(15);
+#[derive(Deserialize)]
+pub(super) struct Options {
+    folder: PathBuf,
+    name: String,
+    camera: Option<String>,
+    guid: [u8; 16],
+}
+
+fn header(stream: &mut impl Read, last: &[u8]) -> Result<Vec<u8>> {
+    let mut buf = Vec::new();
+    for _ in 0..4096 {
+        let mut byte = [0];
+        stream.read_exact(&mut byte)?;
+        buf.push(byte[0]);
+        if discovery::complete(&buf)
+            && (last.is_empty()
+                || buf.split(|&b| b == b'\n').any(|s| {
+                    s.get(..last.len())
+                        .is_some_and(|p| p.eq_ignore_ascii_case(last))
+                }))
+        {
+            return Ok(buf);
+        }
+    }
+    Err("Camera response too large".into())
+}
+
+fn open(ip: Ipv4Addr, port: u16) -> io::Result<TcpStream> {
+    let socket = TcpStream::connect_timeout(&(ip, port).into(), DEADLINE)?;
+    socket.set_read_timeout(Some(DEADLINE))?;
+    socket.set_write_timeout(Some(DEADLINE))?;
+    // Leave Nagle enabled. Real bodies need separate PTP command and data reads.
+    Ok(socket)
+}
+
+fn handshake(offer: &Discover, opts: &Options, shell: &Shell) -> Result<String> {
+    let ip = offer.camera;
+    let listener = TcpListener::bind((Ipv4Addr::UNSPECIFIED, offer.purpose.port()))?;
+    listener.set_nonblocking(true)?;
+    let mut notify = open(ip, discovery::NOTIFY_PORT)?;
+    notify.write_all(&offer.notify(&opts.name))?;
+    if !discovery::accepted(&header(&mut notify, b"")?) {
+        return Err("Camera refused destination".into());
+    }
+    drop(notify);
+    let start = Instant::now();
+    while start.elapsed() < DEADLINE && !shell.stopped() {
+        let (mut stream, address) = match listener.accept() {
+            Ok(x) => x,
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                std::thread::sleep(Duration::from_millis(25));
+                continue;
+            }
+            Err(e) => return Err(e.into()),
+        };
+        if address.ip() != ip {
+            continue;
+        }
+        stream.set_nonblocking(false)?;
+        stream.set_read_timeout(Some(DEADLINE))?;
+        stream.set_write_timeout(Some(DEADLINE))?;
+        let last: &[u8] = match offer.purpose {
+            Purpose::Register => b"DSCMODEL:",
+            Purpose::Import => b"DSCPORT:",
+        };
+        let request = Request::parse(&header(&mut stream, last)?)?;
+        let name = request
+            .camera_name
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .ok_or("Missing camera name")?;
+        if request.purpose != offer.purpose || opts.camera.as_deref().is_some_and(|c| c != name) {
+            return Err("Unexpected camera. Check the PC AUTO SAVE destination.".into());
+        }
+        if shell.stopped() {
+            return Err("Stopped".into());
+        }
+        stream.write_all(request.answer())?;
+        return Ok(name.into());
+    }
+    Err("Timed out waiting for the camera".into())
+}
+
+pub(super) fn run(opts: Options, shell: &Shell) -> Result<()> {
+    let registering = opts.camera.is_none();
+    let purpose = if registering {
+        Purpose::Register
+    } else {
+        Purpose::Import
+    };
+    if opts.name.is_empty()
+        || opts.name.len() > 25
+        || !opts
+            .name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    {
+        return Err("Invalid destination name".into());
+    }
+    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, purpose.port()))?;
+    socket.set_read_timeout(Some(Duration::from_secs(2)))?;
+    shell.event(Event::Listen(registering));
+    let mut buf = [0; 4096];
+    let start = Instant::now();
+    while !shell.stopped() {
+        if registering && start.elapsed() > Duration::from_secs(120) {
+            return Err("Registration timed out".into());
+        }
+        let (len, source) = match socket.recv_from(&mut buf) {
+            Ok(x) => x,
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::WouldBlock
+                        | io::ErrorKind::TimedOut
+                        | io::ErrorKind::Interrupted
+                ) =>
+            {
+                continue;
+            }
+            Err(e) => return Err(e.into()),
+        };
+        let Ok(offer) = Discover::parse(purpose.port(), &buf[..len]) else {
+            continue;
+        };
+        if source.ip() != offer.camera
+            || !offer.is_for(&opts.name)
+            || (!registering && offer.importer.is_none())
+        {
+            continue;
+        }
+        let name = handshake(&offer, &opts, shell)?;
+        if registering {
+            shell.event(Event::Registered(name));
+            return Ok(());
+        }
+        shell.event(Event::Connecting(name.clone()));
+        let stream = open(offer.camera, PTP_PORT)?;
+        let mut inbox = Inbox::new(&opts.folder, shell)?;
+        let client = Client {
+            name: opts.name.clone(),
+            guid: opts.guid,
+        };
+        let result = block_on(async {
+            let (session, _) = connect(AssertAsync::new(stream), &client).await?;
+            import::receive(session, &name, &mut inbox, |p| {
+                shell.event(Event::Transfer(p));
+                !shell.stopped()
+            })
+            .await
+        })?;
+        shell.event(Event::Finished(result));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn header_waits_for_the_last_field_and_leaves_trailing_bytes() {
+        let mut reader = &b"IMPORT /guest HTTP/1.1\r\nDSCNAME:X70\r\ndscport:55740\r\nextra"[..];
+        let result = header(&mut reader, b"DSCPORT:").unwrap();
+        assert_eq!(
+            Request::parse(&result).unwrap().camera_name.as_deref(),
+            Some("X70")
+        );
+        assert_eq!(reader, b"extra");
+        assert!(header(&mut &b"DSCNAME:short\r\n"[..], b"DSCPORT:").is_err());
+        assert!(header(&mut &[0; 4097][..], b"").is_err());
+    }
+}
