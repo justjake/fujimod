@@ -5,7 +5,7 @@ use fujimod_fuji_wireless::{
     import::Destination,
     receiver::{Error, Limits, Outcome, Receiver},
 };
-use fujimod_photo_metadata::{CaptureTime, GeotagOptions, Location, Track, TrackPoint};
+use fujimod_photo_metadata::{GeotagOptions, Location, Track, TrackPoint};
 use std::{
     io::{Read, Write},
     net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener, TcpStream, UdpSocket},
@@ -259,14 +259,13 @@ fn geotagged_import_uses_original_receipt_on_reconnect() {
     }])
     .unwrap();
     let options = GeotagOptions {
-        capture_time: Some(
-            CaptureTime::parse("1970:01:01 00:00:00", Some("+00:00"), None).unwrap(),
-        ),
+        fallback_utc_offset_seconds: Some(0),
         ..Default::default()
     };
     let mut disk = wireless::storage::Disk::open(root.path())
         .unwrap()
-        .with_geotagging(track, options, 4);
+        .with_geotagging(track, options, 4)
+        .with_camera_date_fallback();
     let result = run_import(&mut disk, false);
     let Outcome::Imported {
         camera_name,

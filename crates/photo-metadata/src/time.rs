@@ -1,5 +1,5 @@
 use crate::{Error, Location, Result};
-/// EXIF local wall time. UTC is only computed with an explicit offset.
+/// Capture wall time. UTC is only computed with an explicit offset.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CaptureTime {
     pub local_unix_seconds: i64,
@@ -7,6 +7,35 @@ pub struct CaptureTime {
     pub utc_offset_seconds: Option<i32>,
 }
 impl CaptureTime {
+    /// PIMA 15740 section 5.3.4.1. A local PTP clock carries no implied zone.
+    /// Parse the optional tenth of a second and Z or signed HHMM offset.
+    pub fn parse_ptp(value: &str) -> Result<Self> {
+        if !value.is_ascii() || !(15..=22).contains(&value.len()) || value.as_bytes()[8] != b'T' {
+            return Err(Error::Invalid("PTP date"));
+        }
+        let date = format!(
+            "{}:{}:{} {}:{}:{}",
+            &value[..4],
+            &value[4..6],
+            &value[6..8],
+            &value[9..11],
+            &value[11..13],
+            &value[13..15]
+        );
+        let (tenth, zone) = match value[15..].strip_prefix('.') {
+            Some("") => return Err(Error::Invalid("PTP fraction")),
+            Some(s) => (Some(&s[..1]), &s[1..]),
+            None => (None, &value[15..]),
+        };
+        let offset = match zone {
+            "" => None,
+            "Z" => Some("+00:00".to_owned()),
+            s if s.len() == 5 => Some(format!("{}:{}", &s[..3], &s[3..])),
+            _ => return Err(Error::Invalid("PTP UTC offset")),
+        };
+        Self::parse(&date, offset.as_deref(), tenth)
+    }
+
     pub fn parse(date: &str, offset: Option<&str>, subsecond: Option<&str>) -> Result<Self> {
         let b = date.as_bytes();
         if b.len() != 19
@@ -137,7 +166,9 @@ impl Track {
             breaks: Vec::new(),
         })
     }
-    pub(crate) fn from_segments(segments: Vec<Vec<TrackPoint>>) -> Result<Self> {
+    /// Keep pauses in location recording explicit. Points must increase across
+    /// all segments. Interpolation never crosses a segment boundary.
+    pub fn from_segments(segments: Vec<Vec<TrackPoint>>) -> Result<Self> {
         let mut points = Vec::new();
         let mut breaks = Vec::new();
         for segment in segments.into_iter().filter(|s| !s.is_empty()) {

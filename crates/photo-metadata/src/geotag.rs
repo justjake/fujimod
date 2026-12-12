@@ -29,6 +29,16 @@ impl Track {
     /// Match capture time to the track, rewrite a supported container, then
     /// validate GPS and unchanged EXIF/MakerNote fields before returning bytes.
     pub fn geotag(&self, bytes: &[u8], options: GeotagOptions) -> Result<GeotagOutcome> {
+        self.geotag_with_fallback(bytes, options, None)
+    }
+    /// Use a per-image fallback only when there is no explicit override and
+    /// DateTimeOriginal is absent. Invalid metadata still returns an error.
+    pub fn geotag_with_fallback(
+        &self,
+        bytes: &[u8],
+        options: GeotagOptions,
+        fallback: Option<CaptureTime>,
+    ) -> Result<GeotagOutcome> {
         let original = match read(bytes) {
             Ok(m) => Some(m),
             Err(Error::MissingExif) if bytes.starts_with(&[255, 216]) => None,
@@ -47,7 +57,8 @@ impl Track {
                 .as_ref()
                 .map(|m| m.capture_time())
                 .transpose()?
-                .flatten(),
+                .flatten()
+                .or(fallback),
         };
         let Some(time) = time else {
             return Ok(GeotagOutcome::Skipped(SkipReason::MissingCaptureTime));
