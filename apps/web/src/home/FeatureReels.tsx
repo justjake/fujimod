@@ -14,10 +14,10 @@ export function FeatureReels(props: { recipeCount: number }) {
   const [active, select] = createSignal<Group>('shooting');
   const [playing, playback] = createSignal(false);
   const [title, caption] = createSignal('65:24 panorama');
-  let footage!: HTMLVideoElement, progress!: HTMLSpanElement;
+  let footage!: HTMLVideoElement, progress!: HTMLSpanElement, dial!: HTMLSpanElement;
   let reels: ReturnType<typeof player>;
   onSettled(() => {
-    reels = player(footage, progress, select, playback, caption);
+    reels = player(footage, progress, dial, select, playback, caption);
     return () => reels.dispose();
   });
   function Reel(item: { id: Group; children: JSX.Element }) {
@@ -53,15 +53,25 @@ export function FeatureReels(props: { recipeCount: number }) {
   return (
     <section class="home-reels" aria-label="Features">
       <div class="reel-player">
-        <video
-          ref={(el) => {
-            footage = el;
-          }}
-          aria-label={titles[active()] + ' walkthrough reel'}
-          muted
-          playsinline
-          preload="metadata"
-        />
+        <div class="reel-frame">
+          <video
+            ref={(el) => {
+              footage = el;
+            }}
+            aria-label={titles[active()] + ' walkthrough reel'}
+            muted
+            playsinline
+            preload="metadata"
+          />
+          <span
+            class="reel-dial"
+            hidden
+            aria-hidden="true"
+            ref={(el) => {
+              dial = el;
+            }}
+          />
+        </div>
         <div class="reel-transport">
           <button
             type="button"

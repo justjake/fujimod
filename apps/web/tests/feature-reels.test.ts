@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'vite-plus/test';
 import { cut } from '../src/home/reel-direction.ts';
-import type { ReelCue } from '../src/home/feature-media.ts';
+import { validateFeatureMedia, type ReelCue } from '../src/home/feature-media.ts';
 
 function recording(...cues: ReelCue[]) {
   return { video: 'walkthrough.mp4', still: 'frame.webp', cues };
@@ -31,11 +31,12 @@ test('the dial shot starts at setup, keeps the full assignment and ends before u
     assert.equal(clip.start, offset);
     assert.equal(clip.end, dial + 2.9);
     assert.match(clip.title(clip.start), /Reassign the EV dial/);
+    assert.equal(clip.angle?.(dial), undefined);
     assert.match(clip.title(dial), /Turn the EV dial/);
   }
 });
 
-test('the bridge stays in capture order through strength, size and playback', () => {
+test('the streetlamp stays in capture order through strength, size and playback', () => {
   const before = { text: 'CURRENT', start: 0, end: 2 };
   const strength = { text: 'HALATION', start: 2, end: 7 };
   const size = { text: 'SIZE', start: 7, end: 12 };
@@ -64,4 +65,43 @@ test('a missing or truncated recipe chapter cannot play an unrelated shot', () =
   assert.equal(cut('looks', recording(library)), undefined);
   assert.equal(cut('looks', recording(library, { ...glow, start: 5 })), undefined);
   assert.equal(cut('looks', recording(library, { ...glow, end: 4 })), undefined);
+});
+
+test('the top plate turns to the recorded index and tracks seeks in both directions', () => {
+  const stop = (start: number, thirds: number, ratio: string) => ({
+    text: 'EV DIAL',
+    start,
+    end: start + 2,
+    dial: { thirds, ratio },
+  });
+  const media = recording(
+    { text: 'UNLOCKED CONTROLS', start: 0, end: 5 },
+    { text: 'EV DIAL', start: 5, end: 6 },
+    stop(6, 0, '3:2'),
+    stop(8, -6, '65:24'),
+    stop(10, 0, '3:2'),
+    stop(12, 9, '1:1'),
+    { text: 'CHECK FOR UPDATES', start: 14, end: 16 },
+  );
+  const clip = cut('controls', media);
+  assert.ok(clip?.angle);
+  assert.equal(clip.end, 14);
+  assert.equal(clip.angle(5.9), undefined);
+  assert.equal(Math.abs(clip.angle(6)!), 0);
+  assert.ok(Math.abs(clip.angle(7.7)! - 45) < 0.01);
+  assert.equal(clip.angle(12), -135);
+  assert.equal(clip.title(12), 'EV dial +3 · 1:1');
+  assert.equal(clip.angle(8), 90);
+  assert.equal(clip.title(8), 'EV dial −2 · 65:24');
+  assert.equal(clip.title(10), 'EV dial 0 · 3:2');
+  const manifest = {
+    schema: 1,
+    cards: {},
+    reels: {
+      controls: { ...media, video: 'a'.repeat(24) + '.mp4', still: 'a'.repeat(24) + '.webp' },
+    },
+  };
+  validateFeatureMedia(manifest);
+  media.cues[2] = stop(6, 10, '3:2');
+  assert.throws(() => validateFeatureMedia(manifest), /Invalid reel media/);
 });

@@ -8,6 +8,7 @@ const root = '/artifacts/docs/';
 export function player(
   video: HTMLVideoElement,
   progress: HTMLElement,
+  dial: HTMLElement,
   selection: (group: Group) => void,
   playback: (playing: boolean) => void,
   caption: (label: string) => void,
@@ -24,6 +25,9 @@ export function player(
   function draw() {
     if (!clip) return;
     const time = Math.max(clip.start, video.currentTime);
+    const angle = clip.angle?.(time);
+    dial.hidden = angle === undefined;
+    if (angle !== undefined) dial.style.setProperty('--angle', angle + 'deg');
     const title = clip.title(time);
     if (title !== lastTitle) {
       lastTitle = title;
@@ -93,6 +97,7 @@ export function player(
       video.removeAttribute('poster');
       progress.style.transform = 'scaleX(0)';
       lastTitle = '';
+      dial.hidden = true;
       caption('');
       return;
     }
@@ -118,6 +123,7 @@ export function player(
   );
   observer.observe(video);
   video.addEventListener('loadedmetadata', locate);
+  video.addEventListener('seeked', draw);
   video.addEventListener('playing', playing);
   video.addEventListener('pause', paused);
   video.addEventListener('ended', tick);
@@ -145,6 +151,7 @@ export function player(
     dispose() {
       observer.disconnect();
       video.removeEventListener('loadedmetadata', locate);
+      video.removeEventListener('seeked', draw);
       video.removeEventListener('playing', playing);
       video.removeEventListener('pause', paused);
       video.removeEventListener('ended', tick);

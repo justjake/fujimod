@@ -37,6 +37,31 @@ footer a {
   border-radius: 14px;
   background: #000;
 }
+.reel-frame {
+  position: relative;
+}
+.reel-dial {
+  position: absolute;
+  left: 2%;
+  bottom: 17%;
+  width: 35%;
+  aspect-ratio: 4/3;
+  border-radius: 8px;
+  background: #000 url('./reel-dial.webp') center / cover no-repeat;
+  box-shadow: 0 2px 12px #0008;
+  pointer-events: none;
+}
+/* Orthographic X70 render. The wheel is centered at (432, 270)
+   in the 720 × 540 plate. Leave the index and DRIVE button fixed. */
+.reel-dial::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: inherit;
+  clip-path: circle(33.6% at 60% 50%);
+  transform-origin: 60% 50%;
+  transform: rotate(var(--angle));
+}
 .reel-player video {
   display: block;
   width: 100%;

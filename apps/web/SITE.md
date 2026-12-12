@@ -28,9 +28,13 @@ In this order:
    - Shooting tools opens SHAPE & ASPECT, selects 65:24 and shows the
      landscape in live view and playback.
    - Image looks and recipes shows HALATION off, changes STRENGTH and SIZE,
-     then shows the saved photo. Both shots use CineStill 800T.
+     then shows the saved photo. Both shots use the same X70 streetlamp
+     RAW and CineStill 800T.
    - Controls and system assigns ASPECT RATIO to the exposure compensation
-     dial, then turns it to change the framing in live view.
+     dial, then turns it to change the framing in live view. The inset
+     follows the recorded dial positions. Its X70 top plate is a monochrome
+     render with redrawn markings from [CAMERA ( Fujifilm X70 )](https://sketchfab.com/3d-models/camera-fujifilm-x70-5fd32c3c004f4fe4aecaaab8e2b89783)
+     by [McCLOUD2101](https://sketchfab.com/McCLOUD2101), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
 3. Two columns: the release notes on the left, a small SD card on the right
    with a checkbox per camera, a Recipes checkbox with a recipe list, and the

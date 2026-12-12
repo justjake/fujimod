@@ -146,6 +146,26 @@ for (const engine of [chromium, webkit]) {
         }, id);
         await player.getByRole('button', { name: 'Pause reel' }).click();
         assert.ok(await video.evaluate((v: HTMLVideoElement) => v.paused));
+        const inset = player.locator('.reel-dial');
+        assert.ok(await inset.isHidden());
+        for (const cue of reel.cues) {
+          if (!cue.dial) continue;
+          await video.evaluate(
+            (v: HTMLVideoElement, time) =>
+              new Promise<void>((resolve) => {
+                v.addEventListener('seeked', () => resolve(), { once: true });
+                v.currentTime = time;
+              }),
+            (cue.start + cue.end) / 2,
+          );
+          assert.ok(await inset.isVisible());
+          const angle = await inset.evaluate((el) => {
+            const wheel = new DOMMatrix(getComputedStyle(el, '::after').transform);
+            return (Math.atan2(wheel.b, wheel.a) * 180) / Math.PI;
+          });
+          assert.ok(Math.abs(angle + 15 * cue.dial.thirds) < 0.01);
+          assert.ok((await player.locator('strong').innerText()).includes(cue.dial.ratio));
+        }
         if (engine === chromium && !mobile)
           await player.screenshot({ path: resolve(output, `${id}@2x.png`) });
         await player.getByRole('button', { name: 'Replay reel' }).click();

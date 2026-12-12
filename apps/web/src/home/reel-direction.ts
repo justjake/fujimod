@@ -1,4 +1,4 @@
-import type { ReelMedia } from './feature-media';
+import type { ReelMedia, ReelCue } from './feature-media';
 
 export const groups = ['shooting', 'looks', 'controls'] as const;
 export type Group = (typeof groups)[number];
@@ -8,9 +8,10 @@ export type Cut = {
   end: number;
   rate: number;
   title: (time: number) => string;
+  angle?: (time: number) => number | undefined;
 };
 
-/** Only the bounds, speed and caption change. The recording supplies every pixel of the LCD. */
+/** The recording supplies every pixel of the LCD. */
 export function cut(group: Group, media: ReelMedia): Cut | undefined {
   const cue = (name: string) => media.cues.find((entry) => entry.text === name);
   switch (group) {
@@ -67,11 +68,44 @@ export function cut(group: Group, media: ReelMedia): Cut | undefined {
       const setup = cue('UNLOCKED CONTROLS');
       const dial = cue('EV DIAL');
       if (!setup || !dial || setup.end !== dial.start) return;
+      let end = dial.end;
+      const stops: (NonNullable<ReelCue['dial']> & { start: number })[] = [];
+      for (const cue of media.cues.slice(media.cues.indexOf(dial) + 1)) {
+        if (cue.start !== end || cue.text !== 'EV DIAL' || !cue.dial) break;
+        stops.push({ start: cue.start, ...cue.dial });
+        end = cue.end;
+      }
+      const indexAt = (time: number) => {
+        const next = stops.findIndex((stop) => time < stop.start);
+        return (next === -1 ? stops.length : next) - 1;
+      };
       return {
         start: setup.start,
-        end: dial.end,
+        end,
         rate: 0.9,
-        title: (time) => (time < dial.start ? 'Reassign the EV dial' : 'Turn the EV dial'),
+        title: (time) => {
+          if (time < dial.start) return 'Reassign the EV dial';
+          const stop = stops[indexAt(time)];
+          if (!stop) return 'Turn the EV dial';
+          const value = stop.thirds;
+          const whole = Math.floor(Math.abs(value) / 3);
+          const fraction = ['', '⅓', '⅔'][Math.abs(value) % 3];
+          const sign = value < 0 ? '−' : value > 0 ? '+' : '';
+          return `EV dial ${sign}${whole || !fraction ? whole : ''}${fraction} · ${stop.ratio}`;
+        },
+        // On the X70 top plate, +1 sits 45° clockwise from zero. Rotate
+        // the wheel back to the fixed index as the LCD reaches the new ratio.
+        angle: (time) => {
+          const i = indexAt(time);
+          if (i < 0) return;
+          const current = stops[i];
+          const next = stops[i + 1];
+          if (!next) return -15 * current.thirds;
+          const duration = Math.min(0.6, (next.start - current.start) / 2);
+          const t = Math.max(0, 1 - (next.start - time) / duration);
+          const ease = t * t * (3 - 2 * t);
+          return -15 * (current.thirds + (next.thirds - current.thirds) * ease);
+        },
       };
     }
   }
