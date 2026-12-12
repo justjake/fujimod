@@ -1,5 +1,8 @@
 //! X RAW Studio FP1/FP2/FP3 XML import. Unknown controls remain visible;
 //! converting a profile to a job refuses unsupported active controls.
+mod recipe;
+pub use recipe::{RecipeIssue, RecipeIssueKind, RecipeReport};
+
 use crate::profile::*;
 use quick_xml::{Reader, events::Event};
 use std::collections::BTreeMap;
@@ -19,6 +22,8 @@ pub struct Imported {
     pub settings: Settings,
     /// Field names and text that were not applied. Private serial/source fields are excluded.
     pub unsupported: BTreeMap<String, String>,
+    /// Recognized RAW-only or inactive controls omitted from Settings.
+    pub raw_only: BTreeMap<String, String>,
 }
 impl Imported {
     pub fn into_settings(self) -> Result<Settings, String> {
@@ -129,7 +134,13 @@ pub fn parse(xml: &str, format: Format) -> Result<Imported, String> {
     }
     let mut settings = Settings::default();
     let mut unsupported = BTreeMap::new();
-    let as_shot = fields.get("WBShootCond").is_some_and(|s| s == "ON");
+    let mut raw_only = BTreeMap::new();
+    let as_shot = fields.get("WBShootCond").is_some_and(|s| s == "ON")
+        || fields.get("WhiteBalance").is_some_and(|s| s == "AsShot");
+    let uses_kelvin = !as_shot
+        && fields
+            .get("WhiteBalance")
+            .is_some_and(|s| s == "Temperature");
     for (name, value) in fields {
         if value.is_empty() {
             continue;
@@ -173,8 +184,10 @@ pub fn parse(xml: &str, format: Format) -> Result<Imported, String> {
                     .ok_or("invalid Kelvin unit")?
                     .parse::<u32>()
                     .map_err(|_| "invalid Kelvin")?;
-                if kelvin != 0 && !as_shot {
+                if kelvin != 0 && uses_kelvin {
                     settings.color_temperature = Some(kelvin);
+                } else {
+                    raw_only.insert(name, value);
                 }
             }
             "WBShiftR" => settings.white_balance_shift_red = Some(integer()?),
@@ -189,15 +202,11 @@ pub fn parse(xml: &str, format: Format) -> Result<Imported, String> {
             "Clarity" => settings.clarity = Some(integer()?),
             "BlackImageTone" => {
                 let n = integer()?;
-                if n != 0 {
-                    settings.monochrome_warm_cool = Some(n);
-                }
+                settings.monochrome_warm_cool = Some(n);
             }
             "MonochromaticColor_RG" => {
                 let n = integer()?;
-                if n != 0 {
-                    settings.monochrome_magenta_green = Some(n);
-                }
+                settings.monochrome_magenta_green = Some(n);
             }
             "DynamicRange" => {
                 settings.dynamic_range = Some(value.parse().map_err(|_| "invalid dynamic range")?)
@@ -257,13 +266,44 @@ pub fn parse(xml: &str, format: Format) -> Result<Imported, String> {
                 })
             }
             "ExposureBias" => settings.exposure_bias_mev = Some(exposure(&value)?),
-            "FileType" if value == "JPG" => {}
-            "RotationAngle" if value == "0" => {}
+            "FileType" if value == "JPG" => {
+                raw_only.insert(name, value);
+            }
+            "RotationAngle" if value == "0" => {
+                raw_only.insert(name, value);
+            }
             "ShootingCondition" | "DigitalTeleConv" | "PortraitEnhancer" | "HDR"
-                if value == "OFF" => {}
+                if value == "OFF" =>
+            {
+                raw_only.insert(name, value);
+            }
             _ => {
                 unsupported.insert(name, value);
             }
+        }
+    }
+    // These controls are dormant on color films. Preserve their original text
+    // for review without making an otherwise valid RAW job fail validation.
+    if !matches!(
+        settings.film,
+        Some(
+            Film::Monochrome
+                | Film::MonochromeYe
+                | Film::MonochromeR
+                | Film::MonochromeG
+                | Film::Acros
+                | Film::AcrosYe
+                | Film::AcrosR
+                | Film::AcrosG
+        )
+    ) {
+        if settings.monochrome_warm_cool == Some(0) {
+            settings.monochrome_warm_cool = None;
+            raw_only.insert("BlackImageTone".into(), "0".into());
+        }
+        if settings.monochrome_magenta_green == Some(0) {
+            settings.monochrome_magenta_green = None;
+            raw_only.insert("MonochromaticColor_RG".into(), "0".into());
         }
     }
     Ok(Imported {
@@ -273,6 +313,7 @@ pub fn parse(xml: &str, format: Format) -> Result<Imported, String> {
         label,
         settings,
         unsupported,
+        raw_only,
     })
 }
 fn strength(s: &str) -> Result<Strength, String> {

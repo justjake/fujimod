@@ -1,4 +1,5 @@
 //! Adapters between portable recipes, saved slots, photo metadata and RAW jobs.
+mod makernotes;
 use crate::profile::Settings;
 use fujimod_fuji_ptp::{
     recipe::{Recipe, Setting, Value},
@@ -345,6 +346,7 @@ pub fn from_fujifilm_metadata(metadata: &fujimod_photo_metadata::Metadata) -> Ex
             .unmapped
             .retain(|tag| *tag != 0x1003 && *tag != 0x1401);
     }
+    makernotes::extend(metadata, &mut result);
     result
 }
 

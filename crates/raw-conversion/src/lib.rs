@@ -4,6 +4,7 @@ pub mod card;
 pub mod chart_slot;
 pub mod development;
 pub mod jpeg;
+pub mod look;
 pub mod profile;
 pub mod run;
 
