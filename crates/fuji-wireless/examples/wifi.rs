@@ -15,7 +15,7 @@ const HELP: &str = "wifi CAMERA_IPV4 LOCAL_IPV4 CLIENT_NAME COMMAND
   list-stars RATINGS OFFSET COUNT
   newest COUNT
   thumbnail HANDLE FILE
-  resized HANDLE RATE FILE
+  resized HANDLE RATE FILE MAX_BYTES
   download HANDLE EXPECTED_FILENAME DIRECTORY MAX_BYTES
   receive DIRECTORY
   frame legacy|gallery|xapp FILE
@@ -42,6 +42,7 @@ fn file_error(e: impl std::fmt::Display) -> Error {
 struct Output<'a> {
     path: &'a Path,
     temp: tempfile::NamedTempFile,
+    written: u32,
 }
 impl<'a> Output<'a> {
     fn create(name: &'a str) -> Result<Self> {
@@ -54,25 +55,59 @@ impl<'a> Output<'a> {
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or(Path::new("."));
         let temp = tempfile::NamedTempFile::new_in(parent).map_err(file_error)?;
-        Ok(Self { path, temp })
+        Ok(Self {
+            path,
+            temp,
+            written: 0,
+        })
     }
     fn save(mut self, bytes: &[u8]) -> Result<()> {
-        if bytes.is_empty() {
-            return Err(invalid("empty image"));
-        }
+        use gallery::ResizedSink;
+        self.write(bytes)?;
+        let written = self.written;
+        self.finish(written)
+    }
+}
+impl gallery::ResizedSink for Output<'_> {
+    type Output = ();
+    fn write(&mut self, bytes: &[u8]) -> Result<()> {
+        let count = u32::try_from(bytes.len()).map_err(|_| invalid("output too large"))?;
+        let total = self
+            .written
+            .checked_add(count)
+            .ok_or_else(|| invalid("output too large"))?;
         self.temp.write_all(bytes).map_err(file_error)?;
+        self.written = total;
+        Ok(())
+    }
+    fn finish(self, bytes: u32) -> Result<()> {
+        if bytes == 0 || bytes != self.written {
+            return Err(invalid("incomplete image output"));
+        }
         self.temp.as_file().sync_all().map_err(file_error)?;
+        let parent = self
+            .path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
         self.temp.persist_noclobber(self.path).map_err(file_error)?;
-        println!("{} bytes written to {:?}", bytes.len(), self.path);
+        #[cfg(unix)]
+        std::fs::File::open(parent)
+            .and_then(|dir| dir.sync_all())
+            .map_err(file_error)?;
+        #[cfg(not(unix))]
+        let _ = parent;
+        println!("{bytes} bytes written to {:?}", self.path);
         Ok(())
     }
 }
+
 enum Task<'a> {
     Page(usize, usize),
     Filtered(gallery::TypedFilter, usize, usize),
     Newest(usize),
     Thumbnail(u32, Output<'a>),
-    Resized(u32, u16, Output<'a>),
+    Resized(u32, gallery::ResizedOptions, Output<'a>),
     Download(u32, &'a str, &'a str, u32),
     Receive(&'a str),
     Remote {
@@ -124,11 +159,24 @@ fn parse<'a>(args: &[&'a str]) -> Result<Task<'a>> {
         }
         ["newest", n] => Task::Newest(count(n)?),
         ["thumbnail", h, file] => Task::Thumbnail(handle(h)?, Output::create(file)?),
-        ["resized", h, rate, file] => Task::Resized(
-            handle(h)?,
-            rate.parse().map_err(|_| invalid(HELP))?,
-            Output::create(file)?,
-        ),
+        ["resized", h, rate, file, max] => {
+            let handle = handle(h)?;
+            let rate = rate.parse().map_err(|_| invalid(HELP))?;
+            let max_bytes = max
+                .parse::<u32>()
+                .ok()
+                .filter(|n| *n >= 4)
+                .ok_or_else(|| invalid(HELP))?;
+            Task::Resized(
+                handle,
+                gallery::ResizedOptions {
+                    rate,
+                    max_bytes,
+                    part_bytes: 1 << 20,
+                },
+                Output::create(file)?,
+            )
+        }
         ["download", h, name, dir, max] if !name.is_empty() && !dir.is_empty() => {
             let max = max
                 .parse::<u32>()
@@ -250,14 +298,26 @@ async fn run(link: &mut Direct, task: Task<'_>) -> Result<()> {
                 Task::Thumbnail(_, file) => {
                     return file.save(&catalog.thumbnail(&entry, || false).await?);
                 }
-                Task::Resized(_, rate, file) => {
+                Task::Resized(_, options, file) => {
                     if catalog.gallery().profile != Profile::XApp {
                         return Err(invalid("resized requires XApp"));
                     }
                     let (command, _) = catalog.into_parts();
-                    return file.save(
-                        &gallery::download_resized(command, h, rate, MAX_IMAGE, 1 << 20).await?,
-                    );
+                    return gallery::download_resized_to(
+                        command,
+                        h,
+                        options,
+                        |info| {
+                            if info.filename != entry.metadata.filename || info.format != 0x3801 {
+                                return Err(invalid(
+                                    "resized object no longer matches listed JPEG",
+                                ));
+                            }
+                            Ok(file)
+                        },
+                        |_| true,
+                    )
+                    .await;
                 }
                 Task::Download(_, name, dir, max) => {
                     if entry.metadata.filename != name {
@@ -376,4 +436,67 @@ fn parses_filtered_pages_before_connecting() {
     ] {
         assert!(matches!(parse(&args), Ok(Task::Filtered(_, 2, 10))));
     }
+}
+
+#[test]
+fn resized_cli_requires_explicit_limits_and_accepts_a_new_destination() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("photo.jpg");
+    let name = path.to_str().unwrap();
+    for args in [
+        vec!["resized", "1", "2", name],
+        vec!["resized", "1", "2", name, "3"],
+        vec!["resized", "1", "2", name, "4294967296"],
+        vec!["resized", "1", "65536", name, "100"],
+    ] {
+        assert!(parse(&args).is_err());
+    }
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    let task = parse(&["resized", "0x12", "2", name, "1000"]).unwrap();
+    let Task::Resized(18, options, _) = &task else {
+        panic!("unexpected task")
+    };
+    assert_eq!(options.rate, 2);
+    assert_eq!(options.max_bytes, 1000);
+    drop(task);
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn streamed_output_publishes_exact_bytes_and_never_clobbers_a_racing_file() {
+    use gallery::ResizedSink;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("photo.resized.jpg");
+    let name = path.to_str().unwrap();
+    let mut output = Output::create(name).unwrap();
+    output.write(&[255, 216]).unwrap();
+    assert!(!path.exists());
+    output.write(&[255, 217]).unwrap();
+    output.finish(4).unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), [255, 216, 255, 217]);
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    assert!(Output::create(name).is_err());
+    std::fs::remove_file(&path).unwrap();
+    let mut output = Output::create(name).unwrap();
+    output.write(b"new output").unwrap();
+    std::fs::write(&path, b"existing original").unwrap();
+    assert!(output.finish(10).is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), b"existing original");
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn incomplete_or_abandoned_resized_output_never_publishes() {
+    use gallery::ResizedSink;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("photo.resized.jpg");
+    let name = path.to_str().unwrap();
+    let mut output = Output::create(name).unwrap();
+    output.write(&[255, 216]).unwrap();
+    assert!(output.finish(4).is_err());
+    assert!(!path.exists());
+    let mut output = Output::create(name).unwrap();
+    output.write(&[255, 216]).unwrap();
+    drop(output);
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
 }

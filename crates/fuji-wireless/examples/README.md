@@ -92,7 +92,7 @@ Replace `list 0 20` with one command from the table.
 | `list-stars RATINGS OFFSET COUNT`                       | Apply an XApp rating mask, then read one page. For example, `345` selects three, four and five stars.                                                              |
 | `newest COUNT`                                          | Load metadata for the current SD card slot once, then show the newest 1–100 records by capture time. Unknown dates appear last.                                    |
 | `thumbnail HANDLE FILE`                                 | Save a thumbnail up to 4 MiB.                                                                                                                                      |
-| `resized HANDLE RATE FILE`                              | Request a resized XApp JPEG up to 16 MiB. Supply a rate supported by this camera.                                                                                  |
+| `resized HANDLE RATE FILE MAX_BYTES`                    | Stream a resized XApp JPEG to a new file under an explicit byte limit. Supply a rate supported by this camera.                                                     |
 | `download HANDLE EXPECTED_FILENAME DIRECTORY MAX_BYTES` | Check the current name, inspect the original and save through the resumable file destination.                                                                      |
 | `receive DIRECTORY`                                     | Receive the legacy camera-offered queue in state 1. Start image selection on the camera first.                                                                     |
 | `frame legacy FILE`                                     | Start legacy direct remote shooting and save one live-view frame. Use `gallery` to enter from a legacy remote-capable gallery or `xapp` for direct XApp live view. |
@@ -108,3 +108,29 @@ to 30 minutes. Individual original transfers have a ten-minute deadline.
 Use a private directory for downloads and new paths for previews. A preview
 file is separate from the camera original. If capture fails, check the camera
 before requesting another exposure. The shutter may already have fired.
+
+### Stream a resized XApp JPEG
+
+After listing the current gallery, choose its handle, a camera-qualified resize
+rate, a new output file, and a byte limit from 4 to 4,294,967,295.
+
+```sh
+cargo run -p fujimod-fuji-wireless --example wifi -- \
+  "$CAMERA_IPV4" "$LOCAL_IPV4" TESTAPP \
+  resized 0x10000009 2 ./preview.resized.jpg 16777216
+```
+
+The camera determines which rates are available. This command
+requires XApp gallery mode and a JPEG whose current filename still matches the
+listing. It streams at most 1 MiB per request, stops at the actual JPEG EOI, and
+uses the caller’s byte limit because the reported size can describe the original.
+
+The temporary file lives beside the requested output. Transfer-property cleanup
+must succeed before publication. The file is synchronized and published without
+replacement. On Unix the containing directory is also synchronized. If a file
+appears at the output path during transfer, publication fails without changing
+it. Failed/abandoned transfers discard the temporary file. No original-photo
+receipt or resume record is created, and resized output cannot satisfy an
+original download receipt. Use a separate preview directory for these outputs.
+The 30-minute operation deadline applies. Interrupted previews start over. A directory synchronization failure can be reported
+after publication. Inspect the output before choosing another new path.
