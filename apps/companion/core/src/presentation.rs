@@ -202,6 +202,7 @@ impl Model {
                     format!("Saving {} of {}", self.status.saved, self.status.total)
                 }
                 Phase::Registered => "Registered".into(),
+                _ if self.live && self.suspends && !self.tracking => "Keep app open".into(),
                 _ => "Ready to receive".into(),
             },
         };

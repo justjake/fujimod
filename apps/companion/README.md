@@ -200,7 +200,7 @@ data=$(xcrun simctl get_app_container "$UDID" "$app" data)
 peer="$data/Library/Caches/Peer/RECEIVE.BIN"
 ```
 
-When Camera says Ready to receive, send the same photo twice.
+With the receiver running and the app open, send the same photo twice.
 
 ```sh
 stamp=$(date +%Y%m%dT%H%M%S)

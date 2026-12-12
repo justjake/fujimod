@@ -146,6 +146,13 @@ private final class Worker: @unchecked Sendable {
     location.send = { [weak self] in self?.send($0) }
     assets.send = { [weak self] in self?.send($0) }
   }
+  private var suspends: Bool {
+    #if os(iOS)
+      true
+    #else
+      false
+    #endif
+  }
   private var hotspot: Bool {
     #if os(iOS)
       UIDevice.current.userInterfaceIdiom == .phone
@@ -177,7 +184,8 @@ private final class Worker: @unchecked Sendable {
     send(
       .launch(
         name: "FUJI-" + guid.uuidString.prefix(6),
-        hotspot: hotspot, live: pairing != nil, camera: defaults.string(forKey: "camera"),
+        hotspot: hotspot, suspends: suspends, live: pairing != nil,
+        camera: defaults.string(forKey: "camera"),
         resume: defaults.bool(forKey: "receive")))
     #if DEBUG
       let index = defaults.integer(forKey: "ShowTab")
