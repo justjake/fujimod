@@ -13,8 +13,9 @@ impl Capabilities {
     /// but no firmware-qualified semantic values or writes are inferred.
     /// `settings::read(..., Target::Slot(n))` reads USB mode and changes D18C
     /// to select the slot. It does not restore the previous selection.
-    /// Live reads, recipe writes and renaming remain unavailable. Use `read`,
-    /// not `read_slot`, which also requests a bank name outside this map.
+    /// Live reads, recipe writes and renaming remain unavailable. Use
+    /// `read_advertised_slot` for optional advertised names and checked selection;
+    /// `read_slot` unconditionally requests a name outside this map.
     pub fn xs20_bank_snapshot(info: &DeviceInfo) -> Result<Self, String> {
         if info.manufacturer != "FUJIFILM" || info.model != "X-S20" {
             return Err("X-S20 snapshot requires matching DeviceInfo identity".into());
