@@ -66,6 +66,38 @@ final class AppCoreTests: XCTestCase {
     XCTAssertEqual(stopped.view.primary.action, register.action)
   }
 
+  func testReadAuthorizationCanBeCanceledAndRetried() throws {
+    let app = AppCore()
+    let item = Delivery(
+      id: "a", camera: "X70", photo: Capture(filename: "A.JPG", capture_date: "", size: 8))
+    let receipt = Receipt(item: item, saved: .now, tagged: false, assetID: "original")
+    let history = app.dispatch(.history(items: [receipt])).view
+    let opened = app.dispatch(.invoke(action: history.open, id: "a")).view
+    let expand = try XCTUnwrap(opened.detail?.fullSize)
+    let pending = app.dispatch(.invoke(action: expand.action))
+    guard case .authorizeRead(let first) = pending.effects.first else {
+      return XCTFail("Expected access request")
+    }
+    let cancel = try XCTUnwrap(pending.view.detail?.fullSize)
+    let canceled = app.dispatch(.invoke(action: cancel.action))
+    XCTAssertEqual(canceled.view.detail?.fullSize?.action, expand.action)
+    let retry = app.dispatch(.invoke(action: expand.action))
+    guard case .authorizeRead(let next) = retry.effects.first else {
+      return XCTFail("Expected retry")
+    }
+    XCTAssertNotEqual(first, next)
+    XCTAssertTrue(app.dispatch(.photoAccess(access: .full, request: first)).effects.isEmpty)
+    let grant = app.dispatch(.photoAccess(access: .limited, request: next))
+    guard case .fetch(let request, "original") = grant.effects.first else {
+      return XCTFail("Expected fetch")
+    }
+    let missing = app.dispatch(
+      .asset(request: request, available: false, editable: false, located: false, failure: .missing)
+    )
+    XCTAssertNotNil(missing.view.detail?.issue)
+    XCTAssertNil(missing.view.detail?.edit)
+  }
+
   func testReceiptAndDetailDispatch() throws {
     let core = AppCore()
     let photo = Capture(filename: "DSCF0001.JPG", capture_date: "20261212T100052", size: 300)

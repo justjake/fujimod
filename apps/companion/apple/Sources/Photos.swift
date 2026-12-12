@@ -1,30 +1,63 @@
+import ImageIO
 import MapKit
 import Photos
 import SwiftUI
 
+// Decode at the display size on a worker. Only committed thumbnails are immutable.
+private actor Previews {
+  static let shared = Previews()
+  private let cache = NSCache<NSString, PlatformImage>()
+
+  init() {
+    cache.totalCostLimit = 48 * 1024 * 1024
+  }
+
+  func load(_ url: URL, pixels: Int) -> PlatformImage? {
+    guard !Task.isCancelled else { return nil }
+    let key = "\(url.path):\(pixels)" as NSString
+    if let image = cache.object(forKey: key) { return image }
+    let options: [CFString: Any] = [
+      kCGImageSourceCreateThumbnailFromImageAlways: true,
+      kCGImageSourceCreateThumbnailWithTransform: true,
+      kCGImageSourceShouldCacheImmediately: true,
+      kCGImageSourceThumbnailMaxPixelSize: pixels,
+    ]
+    guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+      let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+    else { return nil }
+    #if os(macOS)
+      let image = NSImage(cgImage: cg, size: .zero)
+    #else
+      let image = UIImage(cgImage: cg)
+    #endif
+    if url.pathExtension == "jpg" {
+      cache.setObject(image, forKey: key, cost: cg.bytesPerRow * cg.height)
+    }
+    return image
+  }
+}
+
 struct Thumbnail: View {
   let url: URL
-  var fit = false
+  var pixels = 600
   @State private var image: PlatformImage?
   var body: some View {
-    Color(white: fit ? 0 : 0.08).overlay {
+    Color(white: 0.08).overlay {
       if let image {
-        Image(platform: image).resizable().aspectRatio(contentMode: fit ? .fit : .fill)
+        Image(platform: image).resizable().scaledToFill()
       } else {
         Image(systemName: "photo").foregroundStyle(.tertiary)
       }
     }.clipped().contentShape(Rectangle())
       .task(id: url) {
-        let url = url
-        let result = await Task.detached(priority: .userInitiated) {
-          PlatformImage(contentsOfFile: url.path)
-        }.value
+        let result = await Previews.shared.load(url, pixels: pixels)
         if !Task.isCancelled { image = result }
       }
   }
 }
 
 struct PhotosGrid: View {
+  let zoom: Namespace.ID
   @EnvironmentObject private var session: Session
   private var view: AppView { session.view }
   #if os(iOS)
@@ -87,6 +120,9 @@ struct PhotosGrid: View {
                 }
             }.buttonStyle(.plain).accessibilityLabel(receipt.item.photo.filename)
               .accessibilityIdentifier("importedPhoto")
+              #if os(iOS)
+                .matchedTransitionSource(id: "photos-" + receipt.id, in: zoom)
+              #endif
           }
         }
       }
@@ -159,7 +195,7 @@ struct PhotoDetail: View {
   @State private var position: MapCameraPosition = .automatic
   var body: some View {
     VStack(spacing: 0) {
-      ViewerImage(receipt: receipt, detail: detail, assets: assets).id(receipt.id)
+      ViewerImage(receipt: receipt, detail: detail, assets: assets)
         .overlay(alignment: .bottomTrailing) {
           if detail.loading { ProgressView().padding(16) }
         }
@@ -256,7 +292,7 @@ private struct Filmstrip: View {
             Button {
               session.invoke(session.view.open, id: item.id)
             } label: {
-              Thumbnail(url: Library.thumbnail(item.id))
+              Thumbnail(url: Library.thumbnail(item.id), pixels: 200)
                 .frame(width: selected ? 58 : 42, height: 46)
                 .clipShape(.rect(cornerRadius: 5))
                 .overlay {
@@ -286,27 +322,55 @@ private struct ViewerImage: View {
   @ObservedObject var assets: PhotoAdapter
   @State private var zoom: CGFloat = 1
   @State private var offset = CGSize.zero
-  @GestureState private var drag = CGSize.zero
+  @GestureState(resetTransaction: Transaction(animation: .snappy(duration: 0.24))) private
+    var drag = CGSize.zero
   @GestureState private var scale: CGFloat = 1
-  @State private var preview: PlatformImage?
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @State private var previews: [String: PlatformImage] = [:]
+
+  private func travel(_ width: CGFloat) -> CGFloat {
+    guard zoom == 1, scale == 1, abs(drag.width) > abs(drag.height) else { return 0 }
+    let control = drag.width < 0 ? detail.next : detail.previous
+    return control.enabled ? min(width, max(-width, drag.width)) : drag.width * 0.12
+  }
 
   var body: some View {
     GeometryReader { proxy in
       let size = proxy.size
-      let image = assets.image ?? preview
+      let image = assets.image ?? previews[receipt.id]
       let bounds = image?.size ?? size
       let factor = min(size.width / max(1, bounds.width), size.height / max(1, bounds.height))
       let fitted = CGSize(width: bounds.width * factor, height: bounds.height * factor)
       let magnification = min(6, max(1, zoom * scale))
       ZStack {
         Color.black
-        if let image {
-          Image(platform: image).resizable().scaledToFit()
-            .scaleEffect(magnification)
-            .offset(clamp(translation: drag, scale: magnification, photo: fitted, canvas: size))
-            .accessibilityLabel(receipt.item.photo.filename)
+        ForEach(detail.pages) { page in
+          let current = page.offset == 0
+          ZStack {
+            if let photo = current ? image : previews[page.id] {
+              Image(platform: photo).resizable().scaledToFit()
+                .scaleEffect(current ? magnification : 1)
+                .offset(
+                  current
+                    ? clamp(translation: drag, scale: magnification, photo: fitted, canvas: size)
+                    : .zero)
+            } else {
+              Image(systemName: "photo").font(.largeTitle).foregroundStyle(.tertiary)
+            }
+          }.frame(width: size.width, height: size.height).clipped()
+            .offset(x: CGFloat(page.offset) * (size.width + 12) + travel(size.width))
+            .transition(.identity)
         }
       }.frame(width: size.width, height: size.height).clipped().contentShape(Rectangle())
+        .animation(reduceMotion ? nil : .snappy(duration: 0.24), value: receipt.id)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(receipt.item.photo.filename)
+        .accessibilityIdentifier("viewerImage")
+        .accessibilityAddTraits(.isImage)
+        .onChange(of: receipt.id) {
+          zoom = 1
+          offset = .zero
+        }
         .onTapGesture(count: 2) { point in
           withAnimation(.snappy) {
             if zoom > 1 {
@@ -344,13 +408,17 @@ private struct ViewerImage: View {
                 if control.enabled { session.invoke(control.action) }
               }
             })
-    }.task(id: receipt.id) {
-      let url = Library.thumbnail(receipt.id)
-      preview = await Task.detached(priority: .userInitiated) {
-        PlatformImage(contentsOfFile: url.path)
-      }.value
+    }.task(id: detail.pages.map(\.id)) {
+      let ids = detail.pages.sorted { abs($0.offset) < abs($1.offset) }.map(\.id)
+      previews = previews.filter { ids.contains($0.key) }
+      for id in ids where previews[id] == nil {
+        let result = await Previews.shared.load(Library.thumbnail(id), pixels: 1200)
+        guard !Task.isCancelled else { return }
+        previews[id] = result
+      }
     }
   }
+
   private func clamp(translation: CGSize, scale: CGFloat, photo: CGSize, canvas: CGSize) -> CGSize {
     let x = max(0, (photo.width * scale - canvas.width) / 2)
     let y = max(0, (photo.height * scale - canvas.height) / 2)

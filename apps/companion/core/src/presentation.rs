@@ -102,8 +102,15 @@ fn metadata(r: &Receipt) -> Vec<Metadata> {
 }
 
 #[derive(Serialize)]
+struct PhotoPage {
+    id: String,
+    offset: i8,
+}
+
+#[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PhotoView {
+    pages: Vec<PhotoPage>,
     id: String,
     info: Control,
     metadata: Vec<Metadata>,
@@ -276,8 +283,20 @@ impl Model {
             }
         });
         let detail = self.detail.as_ref().and_then(|d| {
-            let r = self.history.iter().find(|r| r.item.id == d.id)?;
+            let index = self.history.iter().position(|r| r.item.id == d.id)?;
+            let r = &self.history[index];
+            // Only the immediate neighbors need decoded previews for interactive paging.
+            let pages = (-1_i8..=1)
+                .filter_map(|offset| {
+                    let i = index.checked_add_signed(isize::from(offset))?;
+                    Some(PhotoPage {
+                        id: self.history.get(i)?.item.id.clone(),
+                        offset,
+                    })
+                })
+                .collect();
             Some(PhotoView {
+                pages,
                 id: d.id.clone(),
                 info: Control {
                     checked: Some(d.info),
@@ -302,23 +321,14 @@ impl Model {
                 immersive: d.immersive,
                 close: Close,
                 location_title: "Photo location",
-                previous: button(
-                    PreviousPhoto,
-                    "Previous photo",
-                    "previous",
-                    self.adjacent(d, PreviousPhoto).is_some(),
-                ),
+                previous: button(PreviousPhoto, "Previous photo", "previous", index > 0),
                 next: button(
                     NextPhoto,
                     "Next photo",
                     "next",
-                    self.adjacent(d, NextPhoto).is_some(),
+                    index + 1 < self.history.len(),
                 ),
-                position: format!(
-                    "{} of {}",
-                    self.history.iter().position(|r| r.item.id == d.id)? + 1,
-                    self.history.len()
-                ),
+                position: format!("{} of {}", index + 1, self.history.len()),
                 editing: d.editing,
                 loading: d.task.is_some(),
                 issue: d.issue.clone(),

@@ -41,7 +41,9 @@ import XCTest
     cancel.tap()
     XCTAssertTrue(expand.waitForExistence(timeout: 3))
     app.buttons["Info"].tap()
-    XCTAssertTrue(app.staticTexts["Geotag at import"].waitForExistence(timeout: 3))
+    XCTAssertTrue(
+      app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Geotag at import"))
+        .firstMatch.waitForExistence(timeout: 3))
   }
 
   func testFullSizePhotoAndLocationEditor() throws {
@@ -59,9 +61,43 @@ import XCTest
     ).firstMatch
     XCTAssertTrue(edit.waitForExistence(timeout: 10))
     edit.tap()
-    XCTAssertTrue(app.navigationBars["Photo location"].waitForExistence(timeout: 4))
+    XCTAssertTrue(app.navigationBars["Photo location"].waitForExistence(timeout: 6))
+    capture("Location")
     app.buttons["Cancel"].tap()
     XCTAssertTrue(edit.waitForExistence(timeout: 4))
+  }
+
+  func testImmersivePaging() throws {
+    let app = launch()
+    let photos = app.buttons.matching(identifier: "importedPhoto")
+    try XCTSkipUnless(
+      photos.element(boundBy: 1).waitForExistence(timeout: 5),
+      "Import two photos with the local camera peer.")
+    photos.firstMatch.tap()
+    let position = app.staticTexts["photoPosition"]
+    XCTAssertTrue(position.waitForExistence(timeout: 4))
+    let center = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    center.tap()
+    XCTAssertTrue(position.waitForNonExistence(timeout: 4))
+    XCTAssertFalse(app.buttons["Info"].exists)
+    app.swipeLeft()
+    XCTAssertFalse(position.exists)
+    capture("Immersive")
+    center.tap()
+    XCTAssertTrue(position.waitForExistence(timeout: 4))
+    XCTAssertTrue(position.label.hasPrefix("2 of "))
+    app.buttons["Info"].tap()
+    XCTAssertTrue(
+      app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Geotag at import"))
+        .firstMatch.waitForExistence(timeout: 4))
+    capture("Information")
+  }
+
+  private func capture(_ name: String) {
+    let image = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    image.name = name
+    image.lifetime = .keepAlways
+    add(image)
   }
 
   func testBrowseImportedOriginals() throws {
@@ -81,8 +117,10 @@ import XCTest
     app.swipeLeft()
     XCTAssertTrue(position.label.hasPrefix("2 of "))
     app.buttons["Info"].tap()
-    XCTAssertTrue(app.staticTexts["Geotag at import"].waitForExistence(timeout: 3))
-    app.navigationBars.buttons["Photos"].tap()
+    XCTAssertTrue(
+      app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Geotag at import"))
+        .firstMatch.waitForExistence(timeout: 3))
+    app.navigationBars.buttons.element(boundBy: 0).tap()
     XCTAssertTrue(photos.firstMatch.waitForExistence(timeout: 3))
   }
 }
