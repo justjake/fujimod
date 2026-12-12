@@ -3288,6 +3288,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "fujimod-emulator-parts-cyw43455"
+version = "0.1.0"
+dependencies = [
+ "fujimod-emulator-parts-wifi-network",
+ "fujimod-workspace-hack",
+]
+
+[[package]]
 name = "fujimod-emulator-parts-io"
 version = "0.1.0"
 dependencies = [
