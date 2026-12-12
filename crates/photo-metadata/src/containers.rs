@@ -86,6 +86,124 @@ fn boxes(mut b: &[u8]) -> Result<Vec<([u8; 4], &[u8])>> {
     }
     Ok(out)
 }
+/// Read the primary item's untransformed spatial extents from a HEIF prefix.
+///
+/// Inspects at most 64 KiB and requires a complete, explicitly sized `meta`
+/// before any incomplete box. Image payloads following `meta` need not be
+/// present. Resolves `pitm` → `ipma` → `ipco`/`ispe`; never selects the first
+/// thumbnail's dimensions. Returns the stored extents, before rotation or
+/// clean-aperture cropping, not decoder/display dimensions. Rejects ambiguous
+/// associations, unknown versions and missing metadata.
+///
+/// Wire fields independently implemented against
+/// [libheif's box parsers](https://github.com/strukturag/libheif/blob/12a259a5882dd99d45ec5fc77e296a3b620d1e2e/libheif/box.cc#L1471)
+/// (`pitm`, `ipma`, `ispe`) and the
+/// [HEIF property definitions](https://nokiatech.github.io/heif/technical.html#properties-of-images).
+pub fn heif_primary_dimensions(prefix: &[u8]) -> Result<(u32, u32)> {
+    let mut rest = &prefix[..prefix.len().min(64 * 1024)];
+    if slice(rest, 4, 4)? != b"ftyp" {
+        return Err(Error::Invalid("HEIF file type box"));
+    }
+    loop {
+        let size = u32::from_be_bytes(slice(rest, 0, 4)?.try_into().unwrap());
+        let size = match size {
+            0 => return Err(Error::Unsupported("open-ended prefix box")),
+            1 => usize::try_from(u64::from_be_bytes(slice(rest, 8, 8)?.try_into().unwrap()))
+                .map_err(|_| Error::TooLarge)?,
+            n => n as usize,
+        };
+        let complete = slice(rest, 0, size)?;
+        let parsed = boxes(complete)?;
+        if parsed.len() != 1 {
+            return Err(Error::Invalid("prefix box size"));
+        }
+        let (kind, body) = parsed[0];
+        if &kind == b"meta" {
+            return primary_extents(body);
+        }
+        rest = &rest[size..];
+    }
+}
+
+fn unique_box<'a>(list: &[([u8; 4], &'a [u8])], kind: &[u8; 4]) -> Result<&'a [u8]> {
+    let mut matches = list.iter().filter(|(k, _)| k == kind);
+    let body = matches
+        .next()
+        .ok_or(Error::Invalid("missing HEIF dimension box"))?
+        .1;
+    if matches.next().is_some() {
+        return Err(Error::Invalid("duplicate HEIF dimension box"));
+    }
+    Ok(body)
+}
+
+fn primary_extents(meta: &[u8]) -> Result<(u32, u32)> {
+    if slice(meta, 0, 4)? != [0; 4] {
+        return Err(Error::Unsupported("meta version or flags"));
+    }
+    let children = boxes(&meta[4..])?;
+    let pitm = unique_box(&children, b"pitm")?;
+    let header = slice(pitm, 0, 4)?;
+    if header[0] > 1 || header[1..] != [0; 3] {
+        return Err(Error::Unsupported("pitm version or flags"));
+    }
+    let mut cursor = 4;
+    let primary = number(pitm, &mut cursor, if header[0] == 0 { 2 } else { 4 })?;
+    if primary == 0 || cursor != pitm.len() {
+        return Err(Error::Invalid("primary item identifier"));
+    }
+    let iprp = boxes(unique_box(&children, b"iprp")?)?;
+    let properties = boxes(unique_box(&iprp, b"ipco")?)?;
+    let mut dimensions = None;
+    let mut primary_seen = false;
+    for (_, ipma) in iprp.iter().filter(|(kind, _)| kind == b"ipma") {
+        let header = slice(ipma, 0, 4)?;
+        if header[0] > 1 || header[1] != 0 || header[2] != 0 || header[3] > 1 {
+            return Err(Error::Unsupported("ipma version or flags"));
+        }
+        let wide = header[3] == 1;
+        let mut cursor = 4;
+        let count = number(ipma, &mut cursor, 4)?;
+        // Every entry needs an item ID and association count, even if empty.
+        let id_width = if header[0] == 0 { 2 } else { 4 };
+        if count > ((ipma.len() - cursor) / (id_width + 1)) as u64 {
+            return Err(Error::Invalid("ipma entry count"));
+        }
+        for _ in 0..count {
+            let id = number(ipma, &mut cursor, id_width)?;
+            if id == primary && std::mem::replace(&mut primary_seen, true) {
+                return Err(Error::Invalid("duplicate primary property association"));
+            }
+            let associations = number(ipma, &mut cursor, 1)?;
+            for _ in 0..associations {
+                let index = number(ipma, &mut cursor, if wide { 2 } else { 1 })?
+                    & if wide { 0x7fff } else { 0x7f };
+                if index == 0 {
+                    continue;
+                }
+                let (kind, value) = properties
+                    .get(index as usize - 1)
+                    .ok_or(Error::Invalid("HEIF property index"))?;
+                if id != primary || kind != b"ispe" {
+                    continue;
+                }
+                if value.len() != 12 || value[..4] != [0; 4] {
+                    return Err(Error::Unsupported("ispe version or length"));
+                }
+                let width = u32::from_be_bytes(value[4..8].try_into().unwrap());
+                let height = u32::from_be_bytes(value[8..12].try_into().unwrap());
+                if width == 0 || height == 0 || dimensions.replace((width, height)).is_some() {
+                    return Err(Error::Invalid("ambiguous or zero HEIF extents"));
+                }
+            }
+        }
+        if cursor != ipma.len() {
+            return Err(Error::Invalid("trailing ipma data"));
+        }
+    }
+    dimensions.ok_or(Error::Invalid("primary image has no spatial extents"))
+}
+
 fn number(b: &[u8], p: &mut usize, n: usize) -> Result<u64> {
     if n > 8 {
         return Err(Error::Unsupported("HEIF integer width"));
