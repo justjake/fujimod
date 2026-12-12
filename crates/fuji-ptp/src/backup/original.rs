@@ -44,6 +44,7 @@ impl Backup {
             return Err("backup belongs to a different camera or layout".into());
         }
         let candidate = Self {
+            downloaded: false,
             identity: self.identity.clone(),
             file: saved,
         };
