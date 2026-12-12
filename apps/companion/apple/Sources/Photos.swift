@@ -27,7 +27,15 @@ struct Thumbnail: View {
 struct PhotosGrid: View {
   @EnvironmentObject private var session: Session
   private var view: AppView { session.view }
-  private var columns: [GridItem] { [GridItem(.adaptive(minimum: 107, maximum: 178), spacing: 2)] }
+  #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var width
+  #endif
+  private var columns: [GridItem] {
+    #if os(iOS)
+      if width == .compact { return Array(repeating: GridItem(.flexible(), spacing: 2), count: 3) }
+    #endif
+    return [GridItem(.adaptive(minimum: 170, maximum: 235), spacing: 2)]
+  }
   var body: some View {
     VStack(spacing: 0) {
       Picker(
@@ -95,7 +103,7 @@ struct PhotosGrid: View {
       ScrollView {
         LazyVGrid(columns: columns, spacing: 2) {
           ForEach(gallery.items) { item in
-            let chosen = gallery.selected[String(item.handle)] != nil
+            let chosen = item.selected
             Button {
               session.invoke("toggle", handle: item.handle)
             } label: {
@@ -119,9 +127,9 @@ struct PhotosGrid: View {
                   radius: 2
                 ).padding(7)
               }
-            }.buttonStyle(.plain).disabled(item.saved || gallery.loading)
+            }.buttonStyle(.plain).disabled(!item.enabled)
               .accessibilityLabel(item.photo.filename)
-              .accessibilityValue(item.saved ? "Imported" : chosen ? "Selected" : "Not selected")
+              .accessibilityValue(item.accessibility)
           }
         }.id(gallery.page)
       }

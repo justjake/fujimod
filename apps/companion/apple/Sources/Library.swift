@@ -49,18 +49,8 @@ enum Library {
     static let folder = URL.applicationSupportDirectory.appending(path: "Camera")
   #endif
   static func thumbnail(_ key: String) -> URL { folder.appending(path: key + ".jpg") }
-  static func history() -> [Receipt] {
-    let files =
-      (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil))
-      ?? []
-    return files.filter { $0.pathExtension == "saved" }.compactMap { url -> Receipt? in
-      guard let data = try? Data(contentsOf: url) else { return nil }
-      return try? JSONDecoder().decode(Receipt.self, from: data)
-    }.sorted { $0.saved > $1.saved }
-  }
-
-  // Runs synchronously on the receiver thread. Only publish a receipt after PhotoKit commits.
-  static func save(_ item: Delivery, core: AppCore) throws -> Receipt {
+  // The receiver holds the transfer until this platform write returns.
+  static func save(_ item: Delivery, core: AppCore, publication: UnsafeMutableRawPointer) throws {
     let incoming = folder.appending(path: "incoming.part")
     let name = item.photo.filename
     let ext = (name as NSString).pathExtension
@@ -76,10 +66,6 @@ enum Library {
     defer { try? FileManager.default.removeItem(at: path) }
     let time = item.photo.time
     let fix = time.flatMap(core.closest)
-    var receipt = Receipt(item: item, saved: Date(), tagged: fix != nil)
-    let saved = folder.appending(path: item.id + ".saved")
-    let pending = folder.appending(path: item.id + ".pending")
-    try JSONEncoder().encode(receipt).write(to: pending, options: .atomic)
     let properties: [CFString: Any] = [
       kCGImageSourceCreateThumbnailFromImageAlways: true,
       kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: 1200,
@@ -110,14 +96,9 @@ enum Library {
         if let fix { request.location = fix }
       }
     } catch {
-      try? FileManager.default.removeItem(at: pending)
       try? FileManager.default.removeItem(at: thumbnail(item.id))
       throw error
     }
-    receipt.assetID = localID
-    // Preserve the receipt even if saving its optional Photos link fails.
-    try? JSONEncoder().encode(receipt).write(to: pending, options: .atomic)
-    try FileManager.default.moveItem(at: pending, to: saved)
-    return receipt
+    fm_photo_saved(publication, localID, fix != nil)
   }
 }

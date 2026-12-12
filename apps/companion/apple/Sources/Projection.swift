@@ -1,30 +1,23 @@
 import Foundation
 
 struct Status: Decodable {
-  enum Phase: String, Decodable {
-    case idle, registering, registered, listening, connecting, browsing, importing, complete, failed
-  }
-  var phase: Phase = .idle
-  var camera = ""
-  var saved: UInt32 = 0
-  var total: UInt32 = 0
-  var fraction = 0.0
-  var error = ""
-  var choose = false
-  var gallery: Gallery?
+  let camera: String
+  let gallery: Gallery?
   struct Gallery: Decodable {
     struct Item: Decodable, Identifiable {
       let handle: UInt32
       let id: String
       let photo: Capture
       let saved: Bool
+      let selected: Bool
+      let enabled: Bool
+      let accessibility: String
       let preview: Bool
     }
     let count: Int
     let page: Int
     let pages: Int
     let items: [Item]
-    let selected: [String: Capture]
     let loading: Bool
   }
 }
@@ -95,7 +88,9 @@ struct AppView: Decodable {
   let offer: Control?
   let galleryControls: [Control]
   let page: String
-  let history: [Receipt]
+  let historyVersion: UInt64
+  var receipts: [Receipt]?
+  var history: [Receipt] { receipts ?? [] }
   let detail: Detail?
   let slots: [String]
 }
@@ -142,6 +137,6 @@ struct Operation: Decodable {
   let point: [Double]?
 }
 struct Frame: Decodable {
-  let view: AppView
+  var view: AppView
   let effects: [Operation]
 }

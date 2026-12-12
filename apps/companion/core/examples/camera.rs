@@ -252,8 +252,8 @@ fn main() -> Result<()> {
 mod tests {
     use super::*;
     use fujimod_companion::{
-        fm_app_free, fm_app_new, fm_gallery_action, fm_receive, fm_receiver_free, fm_receiver_new,
-        fm_receiver_stop,
+        Publication, fm_app_free, fm_app_new, fm_gallery_action, fm_photo_saved, fm_receive,
+        fm_receiver_free, fm_receiver_new, fm_receiver_stop,
     };
     use serde_json::{Value, json};
     use std::{
@@ -269,16 +269,22 @@ mod tests {
         completed: u8,
     }
 
-    extern "C" fn callback(context: *mut c_void, text: *const c_char) -> bool {
+    extern "C" fn callback(
+        context: *mut c_void,
+        text: *const c_char,
+        published: *mut Publication,
+    ) -> bool {
         let sink = unsafe { &mut *context.cast::<Sink>() };
         let message: Value =
             serde_json::from_slice(unsafe { CStr::from_ptr(text) }.to_bytes()).unwrap();
-        if let Some(key) = message["id"].as_str() {
+        if !published.is_null() {
             let data = fs::read(sink.folder.join("incoming.part")).unwrap();
             if data != vec![55; 1_048_601] {
                 return false;
             }
-            fs::write(sink.folder.join(format!("{key}.saved")), b"receipt").unwrap();
+            unsafe {
+                fm_photo_saved(published, c"test-asset".as_ptr(), true);
+            }
             sink.events.send("delivered".into()).unwrap();
         } else {
             let phase = message["phase"].as_str().unwrap();

@@ -197,11 +197,20 @@ pub unsafe extern "C" fn fm_app_free(app: *mut Application) {
 /// # Safety
 /// Keep app and NUL-terminated event live for this call. Free a non-null result with fm_frame_free.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn fm_dispatch(app: *const Application, event: *const c_char) -> *mut c_char {
+pub unsafe extern "C" fn fm_dispatch(
+    app: *const Application,
+    event: *const c_char,
+    history_version: u64,
+) -> *mut c_char {
     let Ok(input) = serde_json::from_slice(unsafe { CStr::from_ptr(event) }.to_bytes()) else {
         return std::ptr::null_mut();
     };
-    let frame = unsafe { &*app }.dispatch(Event::Input(input));
+    // A progress tick or location fix should never re-encode the whole photo library.
+    let matching = matches!(input, Input::Match { .. });
+    let mut frame = unsafe { &*app }.dispatch(Event::Input(input));
+    if matching || history_version == frame.view.history_version {
+        frame.view.receipts = None;
+    }
     serde_json::to_vec(&frame)
         .ok()
         .and_then(|v| CString::new(v).ok())
@@ -215,7 +224,41 @@ pub unsafe extern "C" fn fm_frame_free(frame: *mut c_char) {
     drop(unsafe { CString::from_raw(frame) });
 }
 
-type Callback = extern "C" fn(*mut c_void, *const c_char) -> bool;
+/// A borrowed output slot, valid only during synchronous asset publication.
+#[derive(Default)]
+pub struct Publication {
+    committed: Option<(Option<String>, bool)>,
+}
+
+/// # Safety
+/// Use only the publication supplied by the current callback. A non-null asset
+/// identifier must be a live, NUL-terminated string until this function returns.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fm_photo_saved(out: *mut Publication, asset: *const c_char, tagged: bool) {
+    let id = if asset.is_null() {
+        None
+    } else {
+        unsafe { CStr::from_ptr(asset) }
+            .to_str()
+            .ok()
+            .map(String::from)
+    };
+    unsafe { &mut *out }.committed = Some((id, tagged));
+}
+
+/// # Safety
+/// Keep the application and NUL-terminated folder path live until return.
+/// Call from a background thread. The next render will include the restored library.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fm_restore_history(app: *const Application, folder: *const c_char) {
+    let Ok(path) = unsafe { CStr::from_ptr(folder) }.to_str() else {
+        return;
+    };
+    let items = stage::history(std::path::Path::new(path));
+    unsafe { &*app }.dispatch(Event::Input(Input::History { items }));
+}
+
+type Callback = extern "C" fn(*mut c_void, *const c_char, *mut Publication) -> bool;
 
 struct Shell<'a> {
     context: *mut c_void,
@@ -225,14 +268,14 @@ struct Shell<'a> {
 }
 
 impl Shell<'_> {
-    fn emit(&self, value: impl Serialize) -> bool {
+    fn emit(&self, value: impl Serialize, publication: *mut Publication) -> bool {
         let Ok(json) = serde_json::to_string(&value) else {
             return false;
         };
         let Ok(message) = CString::new(json) else {
             return false;
         };
-        (self.callback)(self.context, message.as_ptr())
+        (self.callback)(self.context, message.as_ptr(), publication)
     }
     fn event(&self, event: Event) {
         let frame = self.core.dispatch(event);
@@ -240,7 +283,7 @@ impl Shell<'_> {
             frame.effects.is_empty(),
             "worker events only invalidate the view"
         );
-        self.emit(frame.view.receiver);
+        self.emit(frame.view.receiver, std::ptr::null_mut());
     }
     fn stopped(&self) -> bool {
         self.canceled.load(Ordering::Acquire)

@@ -7,14 +7,20 @@ final class AppCore: @unchecked Sendable {
   let pointer = fm_app_new()!
   deinit { fm_app_free(pointer) }
 
-  func dispatch(_ event: Input) -> Frame {
+  func dispatch(_ event: Input, previous: AppView? = nil) -> Frame {
     do {
       let data = try JSONEncoder().encode(event)
-      guard let result = fm_dispatch(pointer, String(decoding: data, as: UTF8.self)) else {
+      guard
+        let result = fm_dispatch(
+          pointer, String(decoding: data, as: UTF8.self), previous?.historyVersion ?? UInt64.max)
+      else {
         preconditionFailure("Invalid companion event \(event.event)")
       }
       defer { fm_frame_free(result) }
-      return try JSONDecoder().decode(Frame.self, from: Data(bytes: result, count: strlen(result)))
+      var frame = try JSONDecoder().decode(
+        Frame.self, from: Data(bytes: result, count: strlen(result)))
+      if frame.view.receipts == nil { frame.view.receipts = previous?.receipts }
+      return frame
     } catch { preconditionFailure("Companion binding mismatch: \(error)") }
   }
 
@@ -45,21 +51,23 @@ private final class Worker: @unchecked Sendable {
       fm_receive(
         core.pointer, token, String(decoding: data, as: UTF8.self),
         Unmanaged.passUnretained(self).toOpaque()
-      ) { ptr, json in
+      ) { ptr, json, publication in
         guard let ptr, let json else { return false }
         let worker = Unmanaged<Worker>.fromOpaque(ptr).takeUnretainedValue()
-        return autoreleasepool { worker.accept(Data(bytes: json, count: strlen(json))) }
+        guard let publication else {
+          worker.send(.init(event: "refresh"))
+          return true
+        }
+        return autoreleasepool {
+          worker.publish(Data(bytes: json, count: strlen(json)), publication)
+        }
       }
     } catch { send(.init(event: "failure", message: error.localizedDescription)) }
   }
-  private func accept(_ data: Data) -> Bool {
-    guard let delivery = try? JSONDecoder().decode(Delivery.self, from: data) else {
-      send(.init(event: "refresh"))
-      return true
-    }
+  private func publish(_ data: Data, _ publication: UnsafeMutableRawPointer) -> Bool {
     do {
-      let receipt = try Library.save(delivery, core: core)
-      send(.init(event: "saved", item: receipt))
+      let delivery = try JSONDecoder().decode(Delivery.self, from: data)
+      try Library.save(delivery, core: core, publication: publication)
       return true
     } catch {
       send(.init(event: "failure", message: error.localizedDescription))
@@ -138,7 +146,7 @@ private final class Worker: @unchecked Sendable {
     dispatching = true
     defer { dispatching = false }
     while !pending.isEmpty {
-      let next = core.dispatch(pending.removeFirst())
+      let next = core.dispatch(pending.removeFirst(), previous: view)
       if view.detail?.id != next.view.detail?.id { assets.reset() }
       view = next.view
       for effect in next.effects { execute(effect) }
@@ -149,8 +157,11 @@ private final class Worker: @unchecked Sendable {
     switch command.effect {
     case .loadHistory:
       Task {
-        let history = await Task.detached(priority: .utility) { Library.history() }.value
-        send(.init(event: "history", items: history))
+        let app = core
+        await Task.detached(priority: .utility) {
+          fm_restore_history(app.pointer, Library.folder.path)
+        }.value
+        send(.init(event: "refresh"))
         #if DEBUG
           if defaults.bool(forKey: "ShowPhoto"), let first = view.history.first {
             invoke("open", id: first.id)

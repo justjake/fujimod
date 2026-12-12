@@ -26,7 +26,7 @@ Both schemes share the SwiftUI sources and build the Crux core for their target.
 Each renders the website’s [camera SVGs](../web/src/ui/camera-illustrations)
 into the app bundle and builds the Rust static library before linking Swift.
 The build script uses the Rust toolchain pinned in the repository’s mise.toml.
-Run the scheme's tests for clock parsing and location matching. For a device,
+Run the Companion tests for the app bridge, navigation, clock parsing and location matching. For a device,
 select a signing team and bundle identifier. Stock broadcast discovery also
 requires an approved multicast capability on the identifier, a profile that
 contains it and the build setting `ENTITLEMENT_FILE=Multicast.entitlements`.
@@ -66,6 +66,9 @@ sooner. Unselected photos remain eligible for future automatic imports.
 **Imported** shows local previews and receipts. New imports store the
 Apple Photos identifier when available. Viewing a full-size photo or
 changing its location requires read/write permission for that asset.
+The filmstrip, swipes and arrow keys select adjacent imports. Pinch or
+double-tap to zoom and drag to pan. With read access the viewer requests
+the full image on open. Otherwise the expand action asks for that access.
 Location edits affect Apple Photos. The receipt retains the import-time
 geotag status.
 
@@ -92,7 +95,10 @@ The worker borrows the same application for each PC AUTO SAVE session.
 [Session.swift](apple/Sources/Session.swift) interprets commands and publishes
 immutable snapshots. The shell links a static library through a JSON/C
 interface. Platform adapters provide location, Photos access, preference
-storage and the synchronous publication callback. The Rust worker uses
+storage and the synchronous PhotoKit publication callback. Rust stages
+and commits receipts and restores the library off the UI thread. Progress
+frames carry a library revision so unchanged receipts stay out of the bridge.
+The Rust worker uses
 [fuji-wireless](../../crates/fuji-wireless/README.md) for discovery and transfers.
 An Android shell and its platform integrations are still needed.
 
