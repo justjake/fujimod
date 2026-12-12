@@ -228,6 +228,7 @@ version = "0.1.0"
 dependencies = [
  "crux_core",
  "fujimod-fuji-wireless",
+ "fujimod-ptp",
  "futures-lite",
  "serde",
  "serde_json",

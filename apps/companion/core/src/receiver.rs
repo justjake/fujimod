@@ -1,4 +1,8 @@
-use crate::{Event, Shell, stage::Inbox};
+use crate::{
+    Event, Shell,
+    browse::{self, Actions},
+    stage::Inbox,
+};
 use fujimod_fuji_wireless::{
     Client, PTP_PORT, connect,
     discovery::{self, Discover, Purpose, Request},
@@ -98,7 +102,7 @@ fn handshake(offer: &Discover, opts: &Options, shell: &Shell) -> Result<String> 
     Err("Timed out waiting for the camera".into())
 }
 
-pub(super) fn run(opts: Options, shell: &Shell) -> Result<()> {
+pub(super) fn run(opts: Options, shell: &Shell, actions: &Actions) -> Result<()> {
     let registering = opts.camera.is_none();
     let purpose = if registering {
         Purpose::Register
@@ -120,6 +124,9 @@ pub(super) fn run(opts: Options, shell: &Shell) -> Result<()> {
     let mut buf = [0; 4096];
     let start = Instant::now();
     while !shell.stopped() {
+        if !registering {
+            browse::waiting(shell, actions);
+        }
         if registering && start.elapsed() > Duration::from_secs(120) {
             return Err("Registration timed out".into());
         }
@@ -150,7 +157,8 @@ pub(super) fn run(opts: Options, shell: &Shell) -> Result<()> {
             shell.event(Event::Registered(handshake(&offer, &opts, shell)?));
             return Ok(());
         }
-        if let Err(error) = receive_offer(&offer, &opts, shell) {
+        browse::waiting(shell, actions);
+        if let Err(error) = receive_offer(&offer, &opts, shell, actions) {
             if shell.stopped() {
                 break;
             }
@@ -161,7 +169,7 @@ pub(super) fn run(opts: Options, shell: &Shell) -> Result<()> {
     Ok(())
 }
 
-fn receive_offer(offer: &Discover, opts: &Options, shell: &Shell) -> Result<()> {
+fn receive_offer(offer: &Discover, opts: &Options, shell: &Shell, actions: &Actions) -> Result<()> {
     let name = handshake(offer, opts, shell)?;
     shell.event(Event::Connecting(name.clone()));
     let stream = open(offer.camera, PTP_PORT)?;
@@ -172,6 +180,9 @@ fn receive_offer(offer: &Discover, opts: &Options, shell: &Shell) -> Result<()> 
     };
     let result = block_on(async {
         let (session, _) = connect(AssertAsync::new(stream), &client).await?;
+        if shell.core.view().choose {
+            return browse::receive(session, &name, &mut inbox, shell, actions).await;
+        }
         import::receive(session, &name, &mut inbox, |p| {
             shell.event(Event::Transfer(p));
             !shell.stopped()
