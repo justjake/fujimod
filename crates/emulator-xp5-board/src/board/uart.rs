@@ -127,7 +127,7 @@ mod tests {
         let port = windows.into_iter().find(|w| w.base == 0xff921000).unwrap();
         assert_eq!(port.kind, "pl011");
         assert_eq!(port.size, WINDOW);
-        assert_eq!(port.options["irq"].as_integer(), Some(297));
+        assert_eq!(port.options["irq"].as_integer(), Some(298));
         assert!(!port.options.contains_key("rl78"));
         port
     }
@@ -164,7 +164,7 @@ mod tests {
         let mut host = RecordingHost::default();
         write(&mut uart, &mut host, IMSC, 0x50);
         uart1_send(&mut uart, &mut host, &[1, 3, 12, 0]);
-        assert!(host.irqs.contains(&(297, true)));
+        assert!(host.irqs.contains(&(298, true)));
         assert_eq!(uart1_drain(&mut uart, &mut host), [4, 14, 4, 1, 3, 12, 0]);
         // Explicitly enable LE Meta (bit 61) and Disconnection Complete (bit 4).
         uart1_send(
@@ -216,7 +216,7 @@ mod tests {
         assert_eq!(uart.take_bluetooth_acl(), Some(vec![3, 0, 4, 0, 3, 64, 0]));
         assert_eq!(uart.take_bluetooth_acl(), None);
         assert_eq!(uart1_drain(&mut uart, &mut host), [4, 19, 5, 1, 1, 0, 1, 0]);
-        assert_eq!(host.irqs.last(), Some(&(297, false)));
+        assert_eq!(host.irqs.last(), Some(&(298, false)));
     }
 
     #[test]

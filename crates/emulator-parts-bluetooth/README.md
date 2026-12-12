@@ -15,7 +15,12 @@ Phone SDK → GATT client → ATT on L2CAP channel 4
 ## Board setup
 
 The [XP5 UART1 record](../../catalog/soc/xp5/blocks/uart1.json) locates the
-X-E5 1.12 Bluetooth link at `0xff921000`, interrupt 297, 115200 baud, 8N1.
+X-E5 1.12 Bluetooth link at `0xff921000`, 115200 baud, 8N1.
+The interrupt table at `0x193f010` maps logical inputs `0x46..0x49` to
+297–300. At the pairing prompt, the GIC enables 298–300 at priority
+`0xd0` and leaves 297 disabled. The model uses line 298 for the combined
+PL011 interrupt serviced by `0x149ab0c`. The individual hardware sources
+remain unresolved.
 Resolve the windows with `boot::device_windows` and select that PL011 window.
 Before board assembly call `board::uart::attach_bluetooth` with a
 `BluetoothConfig` containing a controller model and a six-byte public address in HCI byte order.

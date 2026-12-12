@@ -8,7 +8,7 @@ use fujimod_firmware::{Encoding, Mapping, decode, inner_header, sha256};
 use std::{error::Error, fs};
 
 const UART: u64 = 0xff921000;
-const IRQ: u32 = 297;
+const IRQ: u32 = 298;
 
 fn command(port: &mut Pl011, host: &mut RecordingHost, hci: &[u8]) -> Result<(), String> {
     if hci.len() < 3 || hci.len() != 3 + usize::from(hci[2]) {
