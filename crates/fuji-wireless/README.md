@@ -21,8 +21,16 @@ last call: a 16-bit count, then a 16-bit code and 32-bit value for each.
 
 ## PC AUTO SAVE
 
-The camera joins the network and broadcasts `DISCOVER`; the registered PC
-answers on the camera's port 51540 and connects to its PTP port. Once the
+The camera joins the network and broadcasts `DISCOVER` to UDP 51542 to
+register a PC, or to UDP 51541 naming the registered PC to import into it.
+The PC connects to the camera's TCP 51540 and sends `NOTIFY` with its name;
+the camera then connects to the PC's TCP port of the broadcast's number and
+sends `REGISTER` or `IMPORT`, which the PC answers before closing. Cameras
+write raw bytes into some header values (X70 1.10 ends `HOST` with one), so
+the messages are read leniently. The `discovery` module holds these messages
+without the sockets that carry them; the emulator's virtual PC uses it too.
+
+After an import request the PC connects to the camera's PTP port. Once the
 camera offers the import, its state is 3. The client sets its own state to 3, echoes
 `0xDF23` (the PC AUTO SAVE protocol version) and enables exact file sizes
 (`0xD227` = 1), then lists, describes and downloads the objects the camera

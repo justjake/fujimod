@@ -2,6 +2,7 @@
 
 mod autosave;
 mod connection;
+pub mod discovery;
 mod state;
 
 pub use autosave::{begin_import, download, object_handles, object_info};

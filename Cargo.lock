@@ -3247,6 +3247,7 @@ name = "fujimod-emulator-parts-wifi-network"
 version = "0.1.0"
 dependencies = [
  "fujimod-emulator-devices",
+ "fujimod-fuji-wireless",
  "fujimod-workspace-hack",
  "serde",
  "serde_json",

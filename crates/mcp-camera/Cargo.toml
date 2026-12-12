@@ -36,7 +36,7 @@ serde_json.workspace = true
 fujimod-workspace-hack.workspace = true
 
 [dev-dependencies]
-fujimod-fuji-wireless = { path = "../fuji-wireless" }
+fujimod-fuji-wireless.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 rmcp.workspace = true
