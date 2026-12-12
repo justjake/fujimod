@@ -34,8 +34,7 @@ fields. Missing timezone information stays missing: `utc_seconds` requires an
 explicit fallback and accepts a signed camera clock correction (negative for a
 camera running fast). `Track` validates increasing timestamps and coordinates,
 interpolates across the antimeridian, rejects excessive gaps, and never
-extrapolates. Track timestamps and matching use whole Unix seconds; capture
-subseconds are retained separately.
+extrapolates. Both track points and capture times include nanoseconds.
 
 Run `cargo test -p fujimod-photo-metadata` and
 `cargo clippy -p fujimod-photo-metadata --all-targets -- -D warnings`.

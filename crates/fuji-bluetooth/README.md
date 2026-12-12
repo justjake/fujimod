@@ -18,14 +18,14 @@ Implemented built-in operations:
 - Press/release the shutter and focus button; send validated calendar time,
   UTC geolocation and a location synchronization interval.
 - Download settings with bounded allocation, sequence checks, mandatory terminal
-  checksum and exact file-size validation; restore settings with acknowledged
+  checksum and exact expanded file-size validation; restore settings with acknowledged
   framing, MTU preflight, ready/start/per-frame/final state checks and cleanup.
 
 `Camera` operations use exclusive mutable access. Adapters must not let another
 session consume the same characteristic notification queues. Subscription errors
 propagate; only absent optional registration characteristics are skipped. Set
 `Options` to bound pairing retries, notification count, per-event timeout and
-file size. Dropping a future cancels host work but cannot undo camera writes;
+wire size (`max_file_size`) and expanded size (`max_expanded_size`). Dropping a future cancels host work but cannot undo camera writes;
 reconnect before another operation after cancellation. An acknowledged restore
 transfer is not a read-back verification of every applied setting.
 
@@ -51,3 +51,29 @@ Run `cargo test -p fujimod-fuji-bluetooth` and
 Tests cover fresh reconnect status, pairing retries, exact command ordering,
 Wi-Fi readiness/timeout, calendar/GPS vectors, framing, MTU refusal, checksum
 failure, missing terminal chunks and early restore completion.
+
+Settings transfers preserve two representations. `Backup.data` contains expanded
+settings; `Backup.wire_data` retains exactly the bytes received. The transport
+checksum covers the wire bytes. Downloads detect RFC 1950 zlib headers by default,
+or `backup_settings_with_format` can require a known format. `FILE_INFORMATION`
+reports expanded size on the compressed X100VI captures, so it is checked after
+decompression. Plain transfers still require exact size agreement. Dictionary
+streams, damaged/truncated streams, trailing data and expansion beyond the
+configured limit are rejected; gzip is not treated as zlib.
+
+Use `restore_backup` for an unchanged download: it checks both representations
+and the saved transport checksum, then uploads the exact original wire bytes.
+Restore file information carries the **wire length**, and framing checksums cover
+those same bytes. `restore_with_format` takes expanded data and an explicit
+`Plain` or `Zlib` format. New zlib output uses level 6 with header `78 9C` and is
+round-trip checked before any GATT request. This encoding is grounded in the
+public X100VI observations; it does not establish arbitrary edited settings as
+acceptable to every body. `restore_settings` is the lower-level exact-wire-byte
+API, not an implicit plain-settings upload. The caller remains responsible for
+body identity, settings-file internal checksums and application read-back.
+
+Compression behavior follows [FujiKit's protocol sections 3.6–3.7](https://github.com/maam00/fujikit/blob/becd89398116602c0a6151a02d1cdb528f758c91/docs/FUJIFILM-PROTOCOL.md#36-settings-backup-download)
+and `BLEBackupPayload.swift` at the same revision. Synthetic tests cover a
+70,524-byte expanded payload, compressed wire length/checksum, exact unchanged
+restore, dictionary refusal, trailing/concatenated streams and separate wire
+and expanded limits. No camera captures were included.

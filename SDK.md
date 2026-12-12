@@ -1,25 +1,120 @@
 # Fujifilm camera SDK
 
-The Rust libraries communicate with stock cameras. Applications provide USB
-endpoints, sockets, Bluetooth services, timeouts and durable storage. A camera
-can offer different features in different connection modes.
+Use the Rust SDK to talk to a stock camera. The `camera-sdk` feature of
+`fujimod` exposes the following modules under `fujimod::camera`. An app can
+also depend on the individual crates. The caller supplies sockets, USB or
+Bluetooth access, timeouts, durable storage and permission dialogs.
 
-| Workflow | Protocol | Starting point |
+| Module | Where it runs | What it does |
 | --- | --- | --- |
-| PC AUTO SAVE | Network discovery, then PTP over Wi-Fi | [fuji-wireless](crates/fuji-wireless/README.md) |
-| Tethered RAW conversion | USB RAW CONV./BACKUP RESTORE | [raw-conversion](crates/raw-conversion/README.md) |
-| Custom settings for a test chart | USB RAW CONV./BACKUP RESTORE | [chart-slot](crates/raw-conversion/src/chart_slot.rs) |
-| Transport and datasets | PTP over USB or byte streams | [ptp](crates/ptp/README.md) |
+| [`ptp`](crates/ptp/README.md) | USB or TCP | Sessions, descriptors, events, objects, capture and [streaming](crates/ptp/STREAMING.md) |
+| [`fuji`](crates/fuji-ptp/README.md) | Over a PTP session | Fujifilm controls, [media](crates/fuji-ptp/MEDIA.md), tether capture, [recipes and backups](crates/fuji-ptp/SETTINGS.md) |
+| [`wireless`](crates/fuji-wireless/README.md) | Wi-Fi | PC AUTO SAVE, [gallery, remote shooting, video and tether discovery](crates/fuji-wireless/GALLERY.md) |
+| [`bluetooth`](crates/fuji-bluetooth/README.md) | Bluetooth LE | Pairing, reconnect, Wi-Fi launch, shutter, clock, location and settings transfer |
+| [`photo_metadata`](crates/photo-metadata/README.md) | Local files | EXIF, Fujifilm MakerNotes, GPS, capture clocks and GPX interpolation |
+| [`raw_conversion`](crates/raw-conversion/README.md) | Local profiles and USB | X RAW Studio FP1–FP3 import, recipe conversion and in-camera RAF development |
 
-## Session ownership
+The `fuji` prefix identifies a Fujifilm protocol. PTP itself is shared across
+vendors. Bluetooth uses GATT, independent of PTP. After Bluetooth launches Wi-Fi,
+the host joins the network and opens new sockets. A camera's connection mode
+determines which operations are available, even on the same cable.
 
-Use a single owner for each camera's command channel. Each transaction must
-finish before the next one begins. Keep Nagle enabled on Fujifilm TCP streams.
-Send the command and its data phase separately. A cancellation during an
-in-flight transaction can leave an unread response, so discard the connection
-before starting a fresh session.
+## Receive and geotag photos
 
-An object handle belongs to a listing. Save photo identity separately, then
-resolve that identity against a fresh listing after reconnecting. Store the
-original filename, capture date and byte size before adding metadata. The
-imported file's length can change when GPS information is added.
+1. Follow [PC AUTO SAVE discovery](crates/fuji-wireless/README.md#pc-auto-save)
+   to register the destination and accept an import. Keep the registered name.
+2. Call `wireless::connect` on the command stream. Keep TCP Nagle enabled.
+   The camera needs the command and data phase in separate reads.
+3. Pass the returned session and camera name to `wireless::import::receive`.
+   Implement `Destination` to check receipts, verify a saved prefix, write
+   chunks at the specified offsets and publish a completed file. The progress
+   callback can cancel between transactions.
+4. Before publishing, use `photo_metadata::Track::geotag` with a recorded
+   location track. Provide a time zone offset when EXIF lacks one. Positive
+   clock correction moves capture times forward. Keep the original on a skip
+   or unsupported layout. A camera with no Bluetooth can use this entire flow.
+5. Persist receipts by camera name and the original `Photo` (filename, capture
+   date and byte size). A handle can change on reconnect. The output size can
+   change when adding GPS. Two cameras with the same name share the receipt
+   namespace, so use distinct names or separate destination stores.
+
+The [disk example](crates/fuji-wireless/examples/README.md) starts at step 2
+with a camera already offering an import. It keeps unmodified originals when
+geotagging changes the output and never overwrites an unrelated file.
+
+```sh
+cargo run -p fujimod-fuji-wireless --example import -- HOST:PORT DIRECTORY
+cargo run -p fujimod-fuji-wireless --example import -- HOST:PORT DIRECTORY track.gpx -18000 -30
+cargo run -p fujimod-photo-metadata --bin geotag -- track.gpx input.jpg output.jpg -18000 -30
+```
+
+## Other connection modes
+
+- **Camera Remote and XApp.** Use `Client::camera_remote`, then
+  `gallery::open_detected` for browsing. Keep handles scoped to the current
+  SD card slot and filter. Use `download_original` with the import destination,
+  or `download_resized` for a bounded XApp JPEG. For remote shooting, service
+  the event and video sockets independently and stop the active capture.
+- **USB SD card reader.** Use storage IDs and `fuji::media` for browsing,
+  pairing RAW and JPEG files, previews, checked ranges and resumable downloads.
+  Confirm protection, rating and deletion support on the active connection.
+- **Tether shooting.** Use `fuji::tether::Tether` over USB or a negotiated
+  wireless tether session. Supply frames for timed shooting, exposure brackets
+  or focus stacking. Save every volatile image durably before releasing it.
+  Call `release` on all exits. Wireless PCSS discovery alone does not identify
+  the framing on the command port. Use [standard PTP/IP](crates/ptp/IP.md)
+  only with a peer known to speak it.
+- **USB RAW CONV./BACKUP RESTORE.** Use `settings::Target::Live` for current
+  settings and `Slot(1)` through `Slot(7)` for stored looks. Read a snapshot,
+  check the planned changes and save recovery data before authorizing writes.
+  A semantic slot archive stores recipes and names. A native backup is a
+  body-specific binary that may also contain pairing and network secrets.
+  Keep both private. Follow the [settings restrictions](crates/fuji-ptp/SETTINGS.md).
+- **Bluetooth.** Implement `GattClient`, choose basic or secure registration
+  from advertisements, and persist the appropriate token or bond identity.
+  `Camera::sync_location` sends a live fix to the camera. Local GPX matching
+  works separately on already captured photos.
+
+Use one owner for each command channel. If an in-flight transaction is
+interrupted, reconnect. An OS camera framework that owns the PTP session can
+use `Session::attached` with `ManagedTransport` and a `TransactionHandler`.
+
+## Native USB example
+
+Run the [USB adapter](crates/fujimod/examples/camera_usb.rs) with one connected
+camera. Pass `--help` to list commands without connecting.
+
+```sh
+cargo run -p fujimod --features camera-sdk,usb --example camera_usb -- inspect
+```
+
+Replace `inspect` with `list`, `slot 1`, `archive slots.json`, `diff slots.json`,
+`backup camera.dat` or `preview frame.jpg` in the corresponding mode.
+Reading a stored slot moves the camera's edit cursor. `shoot DIRECTORY 2`
+requests one exposure and expects two files, for example RAW plus JPEG.
+Choose the count for the current camera configuration. `drain DIRECTORY`
+saves pending tether captures. Both capture commands release volatile
+camera objects only after saving them. Outputs are created without overwriting.
+
+## Coverage and verification
+
+The X70 1.10 emulator tests exercise registration, one new photo and an
+already-saved photo. The X100T 1.11 is also a PC AUTO SAVE target. Scripted
+peers test wire behavior without establishing physical-camera compatibility.
+
+Settings maps include X100VI 1.31/1.32, X-T5 4.00/4.20, X-H2 5.20 and a
+narrower X-T30 II 2.04 profile. GFX100RF measurements are read-only.
+Native backup editing and USB restore are restricted to the documented
+X100VI 1.31 layout. Other bodies can use generic operations and advertised
+controls without inheriting these write maps. BLE movie, zoom, standby,
+activity and vitals need caller-supplied profiles. Legacy Wi-Fi GPS injection
+and resized transfer lack qualified sequences. Sources and test boundaries
+are recorded with each protocol.
+
+```sh
+cargo test --locked --all-targets -p fujimod-ptp -p fujimod-fuji-ptp -p fujimod-fuji-wireless -p fujimod-fuji-bluetooth -p fujimod-photo-metadata -p fujimod-raw-conversion
+cargo test --locked -p fujimod --features camera-sdk,usb --example camera_usb
+cargo test --locked -p fujimod-mcp-camera --features dynarmic --lib pc_auto_save
+```
+
+The emulator tests require an openable X70 1.10 in `FUJIMOD_FIRMWARE_LIBRARY`.

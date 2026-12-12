@@ -62,7 +62,7 @@ alone, with the emulator's virtual PC on the access point and a photo on the
 SD card. It registers the PC through the camera's menus, starts PC AUTO SAVE
 and imports the photo with this library through the virtual PC's loopback
 bridge to the camera's port 55740; the camera then ends the session and
-closes the connection. A second test verifies the same completion screen when
+closes the connection. A second test verifies clean protocol completion when
 the single offered photo has already been saved.
 
 ## Resumable imports

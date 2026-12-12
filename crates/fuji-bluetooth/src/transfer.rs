@@ -3,7 +3,14 @@ use super::*;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Backup {
     pub name: String,
+    /// Expanded settings bytes for format-specific consumers.
     pub data: Vec<u8>,
+    /// Exact received bytes, excluding framing and terminal transport checksum.
+    pub wire_data: Vec<u8>,
+    pub format: TransferFormat,
+    /// FILE_INFORMATION size from download (expanded length on compressed bodies).
+    pub reported_size: usize,
+    pub transport_checksum: u16,
 }
 #[derive(Debug, Clone, Copy)]
 pub struct FileChunk<'a> {
@@ -94,7 +101,15 @@ impl<G: GattClient> Camera<G> {
     }
     /// Download settings; a terminal checksum and consistent file size are mandatory.
     pub async fn backup_settings(&mut self) -> Result<Backup, Error> {
-        let result = self.backup_inner().await;
+        self.backup_settings_with_format(None).await
+    }
+    /// Supply a known format to reject a damaged compression header instead of
+    /// using detection. `None` detects the RFC 1950 zlib header.
+    pub async fn backup_settings_with_format(
+        &mut self,
+        format: Option<TransferFormat>,
+    ) -> Result<Backup, Error> {
+        let result = self.backup_inner(format).await;
         if result.is_err() {
             let _ = self
                 .gatt
@@ -103,7 +118,7 @@ impl<G: GattClient> Camera<G> {
         }
         result
     }
-    async fn backup_inner(&self) -> Result<Backup, Error> {
+    async fn backup_inner(&self, format: Option<TransferFormat>) -> Result<Backup, Error> {
         self.transfer_prepare(FujiBle::BACKUP_REQUEST, FujiBle::BACKUP_STATE)
             .await?;
         let mut data = Vec::new();
@@ -155,24 +170,67 @@ impl<G: GattClient> Camera<G> {
                         return Err(Error::Malformed("file information"));
                     }
                     let size = u32::from_le_bytes(info[40..44].try_into().unwrap()) as usize;
-                    if size != data.len() {
-                        return Err(Error::Malformed("file size mismatch"));
-                    }
+                    let payload = decode_payload(&data, Some(size), format, self.payload_limits())?;
                     let name = text(&info[..40])?;
                     self.gatt
                         .write(FujiBle::FILE_TRANSFER_RESULT, &[3, 0])
                         .await?;
-                    return Ok(Backup { name, data });
+                    return Ok(Backup {
+                        name,
+                        transport_checksum: checksum(&data),
+                        data: payload.data,
+                        wire_data: data,
+                        format: payload.format,
+                        reported_size: size,
+                    });
                 }
                 other => return Err(Error::State(other)),
             }
         }
         Err(Error::Limit)
     }
-    /// Restore an opaque backup from this body/firmware. Success means transfer accepted;
-    /// application-level setting verification is the caller's responsibility.
+    fn payload_limits(&self) -> PayloadLimits {
+        PayloadLimits {
+            wire_bytes: self.options.max_file_size,
+            expanded_bytes: self.options.max_expanded_size,
+        }
+    }
+    /// Restore a downloaded backup unchanged, preserving the original compression
+    /// bytes. Validate both representations and checksum before any GATT writes.
+    pub async fn restore_backup(&mut self, backup: &Backup) -> Result<(), Error> {
+        if checksum(&backup.wire_data) != backup.transport_checksum {
+            return Err(Error::Checksum);
+        }
+        let decoded = decode_payload(
+            &backup.wire_data,
+            Some(backup.reported_size),
+            Some(backup.format),
+            self.payload_limits(),
+        )?;
+        if decoded.data != backup.data {
+            return Err(Error::Malformed("backup representations disagree"));
+        }
+        self.upload_settings_wire(&backup.wire_data).await
+    }
+    /// Encode an expanded settings file in the explicitly selected wire format.
+    /// The caller validates the body/firmware identity and settings-file checksum.
+    pub async fn restore_with_format(
+        &mut self,
+        data: &[u8],
+        format: TransferFormat,
+    ) -> Result<(), Error> {
+        let wire = encode_payload(data, format, self.payload_limits())?;
+        self.upload_settings_wire(&wire).await
+    }
+    /// Upload exact wire bytes from this body/firmware. For a compressed backup,
+    /// pass zlib bytes, not its expanded settings. Prefer `restore_backup` for an
+    /// unchanged download. Success means transfer accepted, not settings read-back.
     pub async fn restore_settings(&mut self, data: &[u8]) -> Result<(), Error> {
-        if data.len() > self.options.max_file_size {
+        decode_payload(data, None, None, self.payload_limits())?;
+        self.upload_settings_wire(data).await
+    }
+    async fn upload_settings_wire(&mut self, data: &[u8]) -> Result<(), Error> {
+        if data.len() > self.options.max_file_size || data.len() > u32::MAX as usize {
             return Err(Error::Limit);
         }
         let frames = restore_frames(data)?;
@@ -185,9 +243,14 @@ impl<G: GattClient> Camera<G> {
         }
         let result = self.restore_inner(data, &frames).await;
         if result.is_err() {
+            let result_code = if matches!(result, Err(Error::State(0))) {
+                [0, 0]
+            } else {
+                [2, 0]
+            };
             let _ = self
                 .gatt
-                .write(FujiBle::FILE_TRANSFER_RESULT, &[2, 0])
+                .write(FujiBle::FILE_TRANSFER_RESULT, &result_code)
                 .await;
         }
         result
