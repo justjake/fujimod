@@ -274,7 +274,8 @@ capture-date string and size. EXIF is for browsing and geotagging only.
 Build `BatchItem`s from `Inspection` or original `ObjectInfo` records and retain
 their original identity. `BatchSelection` ties the handles to that gallery and
 camera name. Limits reject excess items, duplicate/unknown handles, per-file size
-and aggregate size before any I/O. Each item polls D212 for DF00 changes.
+and aggregate size before any I/O. Unnamed objects, folders and two originals
+with the same filename, date and size are rejected before saving. Each item polls D212 for DF00 changes.
 An empty poll retains the current gallery access. A reported state must be
 full access (2) for legacy, remote access (6) or the corresponding image
 view (11 for Camera Remote, 20 for XApp). Each transfer checks the prepared
@@ -386,8 +387,14 @@ Refresh alone is for completed transactions whose snapshot became stale.
 Cancellation is checked between metadata reads and before explicit operations.
 Completed metadata remains cached when paging is canceled. The caller supplies
 transport deadlines or cancels an in-flight future, which requires reconnection.
-For transfer, either drop the catalog or call `into_parts()` to obtain the borrowed
-session and Gallery, then pass the freshly selected BatchItems to `download_batch`.
+
+Use `catalog.download(&entries, camera_name, destination, limits, notify)` with
+references to the chosen entries. Before each inspection the callback sees
+the selection count and `total_bytes == 0`. Each inspection requests original
+metadata with a deadline and resets transfer settings. It fetches no thumbnail
+or file data. Once the original sizes are known, `download_batch` checks limits
+and rechecks each identity before delivery. To supply your own inspected
+`BatchItem` values, use `into_parts()` and call `download_batch` directly.
 
 The catalog uses the
 existing listing, metadata, thumbnail, inspection and SD card operations documented
@@ -476,7 +483,7 @@ reads D242 (two bytes) and 5001 (one or two bytes) without draining D212.
 DevicePropNotSupported leaves that indicator absent. Invalid widths, transport
 errors and other responses fail the refresh. Legacy profiles refuse before I/O.
 
-`fraction()` returns a coarse gauge using D242 steps 6 through 11 (0.1, 0.2,
+`fraction()` estimates the remaining battery charge using D242 steps 6 through 11 (0.1, 0.2,
 0.4, 0.6, 0.8 and 1.0), then falls back to 5001 steps 1 through 3 in thirds.
 Unrecognized levels remain raw and yield no estimate. Never use this as an
 exact charge measurement or apply it to USB tether descriptors.

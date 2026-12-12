@@ -90,8 +90,13 @@ The entire operation has one deadline and cancellation future. After an exposure
 request begins, any failure leaves `capture_pending()` true and blocks another
 exposure on this owner. Reconnect and reconcile camera state rather than retrying
 a possibly successful shutter. A cancellation already ready sends no command.
-The low-level `Shooting::shutter` also latches pending state, since it does not
-complete this handshake. Use `capture_photo` for repeated captures.
+
+For a separate trigger and preview, call `Shooting::shutter`, then
+`finish_photo(&mut streams.events, max_preview, timeout, canceled)` on the same
+owner after acknowledgment. Each phase has its own deadline. The second call
+continues the original transaction and never fires the shutter. It refuses an
+unacknowledged or already consumed request. Once preview processing starts,
+a failure or cancellation leaves the capture pending until disconnect.
 
 `take_capture_notifications()` returns every consumed notification in wire order,
 including unknown or unrelated events, after either success or failure. Drain
