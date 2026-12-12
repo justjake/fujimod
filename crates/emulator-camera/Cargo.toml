@@ -40,6 +40,7 @@ fujimod-workspace-hack.workspace = true
 unsafe_op_in_unsafe_fn = "deny"
 
 [dev-dependencies]
+fujimod-fuji-bluetooth.workspace = true
 futures-lite.workspace = true
 fujimod-emulator-ip-arm.workspace = true
 fujimod-firmware.workspace = true
