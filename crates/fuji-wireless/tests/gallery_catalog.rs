@@ -338,12 +338,12 @@ fn applying_a_filter_expires_entries_and_refresh_never_broadens_a_filtered_list(
         assert_eq!(c.gallery().handles, [1]);
         assert!(c.entry_by_handle(1).unwrap().is_none());
         assert!(c.select(&old, || false).await.is_err());
-        let (_, g) = c.into_parts();
+        drop(c);
         assert!(g.import.as_ref().unwrap().require_filtered_handles);
         let mut peer = s.into_inner();
         peer.refuse = true;
         let mut s = Session::attached(peer, 100);
-        let mut c = Catalog::new(&mut s, g, limits()).unwrap();
+        let mut c = Catalog::new(&mut s, &mut g, limits()).unwrap();
         assert!(
             c.refresh(|| false)
                 .await
