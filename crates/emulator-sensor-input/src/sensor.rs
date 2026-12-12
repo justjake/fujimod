@@ -1108,6 +1108,9 @@ const EXPOSURE_LOG_LIMIT: u32 = 200;
 /// (`0xff948400`) after its sensor command finishes, then polls bit 0.
 /// A zero write stops the unit and sets its acknowledgement bit. The model
 /// completes the stop in the write because the unit has no deferred stop work.
+/// X-S20 3.30 makes the same request on the REC exit to power off and spins
+/// without a timeout (0x2edb6dc through setter 0x135a0a4 and getter 0x135a0dc);
+/// X-H2S 7.30 does at 0x3284d18 through 0x1678a00 and 0x1678a38.
 const UNIT_CONTROL: u64 = 0x400;
 const UNIT_STOPPED: u32 = 1;
 // X-S10 3.11 writes 1 to +0x424 and +0x404 during sensor cleaning. A
