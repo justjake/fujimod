@@ -1,7 +1,9 @@
 //! Host-priority capture on cameras exposing Fujifilm's tethering stores.
 //! Session owner must call release, including after a failed sequence.
 mod autofocus;
+mod live_view;
 mod manual_focus;
+pub use live_view::{LiveViewSize, PreviewFrame, PreviewLimits};
 mod recording;
 pub use autofocus::{FocusArea, FocusAreaDescriptor, FocusResult};
 pub use manual_focus::FocusPosition;
@@ -56,6 +58,7 @@ pub struct Tether<'a, T> {
     timing: Timing,
     held: Held,
     live: bool,
+    preview_owner: std::sync::Arc<()>,
     active: bool,
 }
 async fn read16<T: Transport>(s: &mut Session<T>, control: Control) -> Result<u16> {
@@ -128,6 +131,7 @@ impl<'a, T: Transport> Tether<'a, T> {
             timing,
             held: Held::None,
             live: false,
+            preview_owner: std::sync::Arc::new(()),
             active: true,
         })
     }
@@ -385,6 +389,7 @@ impl<'a, T: Transport> Tether<'a, T> {
     }
     pub async fn preview(&mut self) -> Result<Option<Vec<u8>>> {
         self.active()?;
+        self.preview_owner = std::sync::Arc::new(());
         if !self.live {
             return Err(Error::Protocol("live view is off".into()));
         }
@@ -392,19 +397,33 @@ impl<'a, T: Transport> Tether<'a, T> {
         let Some(&latest) = handles.last() else {
             return Ok(None);
         };
+        // Validate the entire list before any data read or destructive release.
+        let mut identities = Vec::new();
+        let mut seen = std::collections::BTreeSet::new();
+        for &handle in &handles {
+            if handle == 0 || handle == u32::MAX || !seen.insert(handle) {
+                return Err(Error::Protocol("invalid preview handles".into()));
+            }
+            let info = self.session.object_info(handle).await?;
+            if info.storage != PREVIEWS || info.association_type != 0 {
+                return Err(Error::Protocol("unexpected preview store".into()));
+            }
+            identities.push((handle, info));
+        }
         let jpeg = self.session.object(latest).await?;
         if !jpeg.starts_with(&[0xff, 0xd8]) || !jpeg.ends_with(&[0xff, 0xd9]) {
             return Err(Error::Protocol("invalid live preview".into()));
         }
-        for handle in handles {
-            if self.session.object_info(handle).await?.storage != PREVIEWS {
-                return Err(Error::Protocol("unexpected preview store".into()));
+        for (handle, info) in identities {
+            if self.session.object_info(handle).await? != info {
+                return Err(Error::Protocol("preview identity changed".into()));
             }
             self.session.delete_object(handle).await?;
         }
         Ok(Some(jpeg))
     }
     pub async fn stop_live_view(&mut self) -> Result<()> {
+        self.preview_owner = std::sync::Arc::new(());
         if self.live {
             // The USB tether implementation uses zero, unlike Wi-Fi remote.
             self.session.stop_capture(0).await?;
