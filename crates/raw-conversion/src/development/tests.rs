@@ -51,7 +51,7 @@ fn one_streamed_upload_yields_multiple_looks_and_only_explicit_cleanup() {
         assert_eq!(dev.wait(Duration::ZERO).await.unwrap(), Some(16));
         assert!(dev.acknowledge_saved().await.is_err());
         let mut out = Output::default();
-        dev.download_to(&mut out).await.unwrap();
+        assert_eq!(dev.download_to(&mut out).await.unwrap(), Format::Jpeg);
         assert_eq!(out.declared, out.data.len());
         assert!(crate::jpeg::inspect(&out.data).is_ok());
         assert_eq!(dev.state(), State::Downloaded(16));
@@ -61,13 +61,14 @@ fn one_streamed_upload_yields_multiple_looks_and_only_explicit_cleanup() {
         dev.start(&Settings::default()).await.unwrap();
         assert_eq!(dev.wait(Duration::ZERO).await.unwrap(), Some(17));
         let second = dev.download().await.unwrap();
-        assert_ne!(out.data, second);
+        assert_ne!(out.data, second.bytes);
+        assert_eq!(second.format, Format::Jpeg);
         let camera = s.close().await.unwrap().into_inner();
         assert_eq!(camera.profile.get(Field::FilmSimulation), Some(1));
         assert_eq!((camera.uploads, camera.conversions), (1, 2));
         assert_eq!(camera.objects.len(), 2);
         assert_eq!(camera.objects[&2], [42]);
-        assert_eq!(camera.objects[&17], second);
+        assert_eq!(camera.objects[&17], second.bytes);
     });
 }
 
@@ -120,7 +121,7 @@ fn timeout_never_attributes_a_late_output_to_another_job() {
         assert_eq!(dev.state(), State::Rendering);
         assert!(dev.start(&Settings::default()).await.is_err());
         assert_eq!(dev.wait(Duration::ZERO).await.unwrap(), Some(16));
-        assert!(dev.download().await.unwrap().starts_with(&[255, 216]));
+        assert!(dev.download().await.unwrap().bytes.starts_with(&[255, 216]));
         dev.acknowledge_saved().await.unwrap();
         let camera = s.close().await.unwrap().into_inner();
         assert_eq!(camera.conversions, 1);
@@ -210,7 +211,7 @@ fn a_resolved_xt5_slot_develops_and_an_ambiguous_one_stops_before_upload() {
         dev.start(&settings).await.unwrap();
         dev.wait(Duration::ZERO).await.unwrap();
         let jpeg = dev.download().await.unwrap();
-        let summary = crate::jpeg::inspect(&jpeg).unwrap();
+        let summary = crate::jpeg::inspect(&jpeg.bytes).unwrap();
         assert_eq!(summary.maker_note["0x1401"], 11);
         let camera = s.close().await.unwrap().into_inner();
         assert_eq!(camera.conversions, 1);
@@ -237,13 +238,13 @@ fn short_profile_preview_and_full_render_share_upload_and_require_cleanup() {
         assert!(dev.start(&look()).await.is_err());
         dev.wait(Duration::ZERO).await.unwrap().unwrap();
         let draft = dev.download().await.unwrap();
-        assert_eq!(crate::jpeg::inspect(&draft).unwrap().width, 3120);
+        assert_eq!(crate::jpeg::inspect(&draft.bytes).unwrap().width, 3120);
         assert!(dev.start(&look()).await.is_err());
         dev.acknowledge_saved().await.unwrap();
         dev.start(&look()).await.unwrap();
         dev.wait(Duration::ZERO).await.unwrap().unwrap();
         let jpeg = dev.download().await.unwrap();
-        assert_eq!(crate::jpeg::inspect(&jpeg).unwrap().width, 6240);
+        assert_eq!(crate::jpeg::inspect(&jpeg.bytes).unwrap().width, 6240);
         dev.acknowledge_saved().await.unwrap();
         let camera = s.close().await.unwrap().into_inner();
         assert_eq!((camera.uploads, camera.conversions), (1, 2));

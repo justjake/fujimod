@@ -1,6 +1,7 @@
 //! In-camera RAF development without a filesystem or a batch manifest.
 //! One exclusive RAW conversion session owns the camera's working image.
 use crate::{
+    output::{Format, PREFIX_LIMIT},
     profile::{Profile, ProfilePass, Settings},
     run::{self, Camera, RAW_CONVERSION_PROFILE, SEND_OBJECT, START_RAW_CONVERSION},
 };
@@ -18,6 +19,14 @@ pub enum State {
     Downloaded(u32),
     /// Result ownership or a transaction is uncertain. Reconnect before resuming.
     Uncertain,
+}
+
+/// An in-memory result. Check the returned type before choosing the file name.
+/// A camera can substitute another format after accepting the D185 request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Image {
+    pub format: Format,
+    pub bytes: Vec<u8>,
 }
 
 /// One uploaded RAF. Each look starts from the original D185 profile.
@@ -73,7 +82,7 @@ impl<'a, T: Transport> Development<'a, T> {
         self.state
     }
 
-    /// Require every requested setting, including JPEG output. Refuse a
+    /// Require every requested profile word, including the output type. Refuse a
     /// missing or camera-adjusted word before issuing the start command.
     pub async fn start(&mut self, settings: &Settings) -> Result<(), String> {
         self.render(settings, 1).await
@@ -82,6 +91,9 @@ impl<'a, T: Transport> Development<'a, T> {
     /// Request a camera-sized draft JPEG (D183 = 0). It follows the same
     /// wait, download and explicit save acknowledgment as a full conversion.
     pub async fn preview(&mut self, settings: &Settings) -> Result<(), String> {
+        if settings.format() != Format::Jpeg {
+            return Err("preview requires JPEG output".into());
+        }
         self.render(settings, 0).await
     }
 
@@ -177,21 +189,22 @@ impl<'a, T: Transport> Development<'a, T> {
 
     /// Receive a complete in-memory object. The caller must save the bytes
     /// before calling acknowledge_saved. The transport bounds allocation.
-    pub async fn download(&mut self) -> Result<Vec<u8>, String> {
+    pub async fn download(&mut self) -> Result<Image, String> {
         let handle = self.available().await?;
         let image = self
             .session
             .object(handle)
             .await
             .map_err(|e| e.to_string())?;
-        if !image.starts_with(&[0xff, 0xd8]) {
-            return Err("conversion output lacks JPEG SOI".into());
-        }
+        let format = Format::identify(&image[..image.len().min(PREFIX_LIMIT)])?;
         self.state = State::Downloaded(handle);
-        Ok(image)
+        Ok(Image {
+            format,
+            bytes: image,
+        })
     }
 
-    /// Call only after the complete JPEG is durable. Check the handle set
+    /// Call only after the complete image is durable. Check the handle set
     /// again, then release the camera's temporary result for the next look.
     pub async fn acknowledge_saved(&mut self) -> Result<(), String> {
         let State::Downloaded(handle) = self.state else {
@@ -230,40 +243,36 @@ impl<'a, T: StreamingTransport> Development<'a, T> {
     }
 
     /// Stream to temporary storage. Validate the size in ChunkSink::begin.
-    /// Commit the sink only after success, then call acknowledge_saved.
-    pub async fn download_to<S: ChunkSink>(&mut self, sink: &mut S) -> Result<(), String> {
+    /// Use the returned format for the saved file, even if the camera substituted
+    /// a different type. Commit only after success, then call acknowledge_saved.
+    pub async fn download_to<S: ChunkSink>(&mut self, sink: &mut S) -> Result<Format, String> {
         let handle = self.available().await?;
-        let mut checked = JpegSink {
+        let mut checked = ImageSink {
             sink,
-            prefix: [0; 2],
-            used: 0,
+            prefix: Vec::new(),
         };
         self.session
             .download_to(ptp::GET_OBJECT, &[handle], &mut checked)
             .await
             .map_err(|e| e.to_string())?;
-        if checked.prefix != [0xff, 0xd8] {
-            return Err("conversion output lacks JPEG SOI".into());
-        }
+        let format = Format::identify(&checked.prefix)?;
         self.state = State::Downloaded(handle);
-        Ok(())
+        Ok(format)
     }
 }
 
-// A marker can straddle arbitrary transport chunk boundaries.
-struct JpegSink<'a, S> {
+// File headers can straddle arbitrary transport chunk boundaries.
+struct ImageSink<'a, S> {
     sink: &'a mut S,
-    prefix: [u8; 2],
-    used: usize,
+    prefix: Vec<u8>,
 }
-impl<S: ChunkSink> ChunkSink for JpegSink<'_, S> {
+impl<S: ChunkSink> ChunkSink for ImageSink<'_, S> {
     fn begin(&mut self, header: ptp::Container<usize>) -> ptp::Result<()> {
         self.sink.begin(header)
     }
     fn write(&mut self, bytes: &[u8]) -> ptp::Result<()> {
-        let n = bytes.len().min(2 - self.used);
-        self.prefix[self.used..self.used + n].copy_from_slice(&bytes[..n]);
-        self.used += n;
+        let n = bytes.len().min(PREFIX_LIMIT - self.prefix.len());
+        self.prefix.extend_from_slice(&bytes[..n]);
         self.sink.write(bytes)
     }
 }

@@ -5,6 +5,7 @@
 //! The camera fills the profile from the uploaded RAF. A job patches only the
 //! fields it names and leaves every other word, including the header, as the
 //! camera reported it.
+use crate::output::Format;
 use serde::{Deserialize, Serialize};
 
 // The complete table starts at 0x1fd. Field uses the libfuji numbering,
@@ -135,6 +136,9 @@ pub enum OnOff {
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Settings {
+    /// Requested final image type. Absent selects JPEG after applying job defaults.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output_format: Option<Format>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub film: Option<Film>,
     /// Output size and aspect ratio.
@@ -237,6 +241,7 @@ impl Settings {
     /// `other`'s fields replace this one's.
     pub fn overlay(&self, other: &Settings) -> Settings {
         Settings {
+            output_format: other.output_format.or(self.output_format),
             film: other.film.or(self.film),
             image_size: other.image_size.or(self.image_size),
             image_quality: other.image_quality.or(self.image_quality),
@@ -271,10 +276,14 @@ impl Settings {
         }
     }
 
-    /// The words this setting list writes, in field order. JPEG output is
-    /// always selected.
+    /// Resolve the requested type after overlaying job settings.
+    pub fn format(&self) -> Format {
+        self.output_format.unwrap_or(Format::Jpeg)
+    }
+
+    /// The profile words this setting list writes, in field order.
     pub fn words(&self) -> Result<Vec<(Field, u32)>, String> {
-        let mut out = vec![(Field::FileType, 7)];
+        let mut out = vec![(Field::FileType, self.format().code())];
         let tenths = |v: i32, lo: i32, hi: i32, name: &str| {
             if (lo..=hi).contains(&v) {
                 Ok((v * 10) as u32)
