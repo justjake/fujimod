@@ -134,6 +134,13 @@ of the prior active look and name and report recovery errors. Writes are restric
 to documented model/firmware identities with a nonempty camera serial; an arbitrary
 qualification string cannot enable writes on an unknown body.
 
+## X-S20 bank snapshots
+
+Use [`Capabilities::xs20_bank_snapshot`](XS20.md) with the current DeviceInfo for
+C1 to C4. The USB example’s `slot` command prints each advertised setting and
+its original bytes. Reading a slot moves the edit cursor. No recipe writes are
+enabled for this profile.
+
 ## Additional body reports and C0
 
 The profile table also includes the reported X-H2 5.20, X-T5 4.20 and X-T30 II

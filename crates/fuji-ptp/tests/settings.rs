@@ -1455,3 +1455,27 @@ fn bank_archives_stop_at_the_documented_slot_limit() {
         }
     });
 }
+
+#[test]
+fn xs20_reads_only_advertised_slot_values_and_only_writes_the_selector() {
+    block_on(async {
+        let mut camera = Camera::new();
+        camera.model = "X-S20".into();
+        let slots = camera.slots.get_mut(&4).unwrap();
+        slots.clear();
+        slots.insert(0xd1a2, vec![0xab, 0xcd, 0xef]);
+        let mut session = Session::open(camera).await.unwrap();
+        let mut info = session.device_info().await.unwrap();
+        info.operations = vec![ptp::GET_DEVICE_PROP_VALUE, ptp::SET_DEVICE_PROP_VALUE];
+        info.properties = vec![0xd16e, 0xd18c, 0xd198, 0xd1a2];
+        let caps = Capabilities::xs20_bank_snapshot(&info).unwrap();
+        let snapshot = read(&mut session, &caps, Target::Slot(4)).await.unwrap();
+        assert_eq!(
+            snapshot.values,
+            BTreeMap::from([(Setting::Clarity, vec![0xab, 0xcd, 0xef])])
+        );
+        assert!(read(&mut session, &caps, Target::Slot(5)).await.is_err());
+        assert!(read(&mut session, &caps, Target::Live).await.is_err());
+        assert_eq!(session.close().await.unwrap().writes, vec![0xd18c]);
+    });
+}
