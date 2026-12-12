@@ -99,6 +99,12 @@ struct AppView: Decodable {
   let destinations: [Destination]
   let tab: Screen
   let settings: [SettingsSection]
+  struct Recovery: Decodable, Identifiable {
+    let id, title, message: String
+    let check: Control?
+    let retry: Control
+  }
+  let recovery: [Recovery]
   let camera: String?
   let illustration: String?
   let destination: String
@@ -191,7 +197,7 @@ enum Operation: Decodable {
   case clearCode
   case savePairing(request: UInt64)
   case forgetPairing(request: UInt64)
-  case loadHistory
+  case loadHistory(retry: String?)
   case beginTransfer(request: UInt64)
   case endTransfer(request: UInt64)
   case authorizePhotos(run: UInt64)

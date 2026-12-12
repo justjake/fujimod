@@ -252,7 +252,7 @@ fn main() -> Result<()> {
 mod tests {
     use super::*;
     use fujimod_companion::{
-        Publication, fm_app_free, fm_app_new, fm_gallery_action, fm_photo_saved, fm_receive,
+        Publication, fm_app_free, fm_app_new, fm_gallery_action, fm_prepare_photo, fm_receive,
         fm_receiver_free, fm_receiver_new, fm_receiver_stop,
     };
     use serde_json::{Value, json};
@@ -282,8 +282,8 @@ mod tests {
             if data != vec![55; 1_048_601] {
                 return false;
             }
-            unsafe {
-                fm_photo_saved(published, c"test-asset".as_ptr(), true);
+            if !unsafe { fm_prepare_photo(published, c"test-asset".as_ptr(), true) } {
+                return false;
             }
             sink.events.send("delivered".into()).unwrap();
         } else {
