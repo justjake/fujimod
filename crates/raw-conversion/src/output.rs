@@ -5,11 +5,14 @@
 //! header and IFD0 SHORT BitsPerSample (258). HEIF uses the first FileTypeBox
 //! and HEVC still-image brands `heic`/`heix` from the
 //! [HEIF brand table](https://nokiatech.github.io/heif/technical.html).
-//! This identifies headers, not complete or decodable images. It deliberately
-//! rejects BigTIFF, mixed/absent TIFF sample depths, metadata outside the prefix,
+//! Header identification does not establish decodability. The parser
+//! rejects BigTIFF, mixed/absent TIFF sample depths, missing metadata,
 //! and generic `mif1` without a HEVC still-image brand (which could be AVIF).
 
-/// Maximum prefix inspected; callers can retain this many bytes while streaming.
+mod probe;
+pub use probe::Probe;
+
+/// Maximum prefix inspected. Use [`Probe`] for streams with a late TIFF directory.
 pub const PREFIX_LIMIT: usize = 64 * 1024;
 
 /// Output formats supported by the RAW conversion profile.
@@ -58,7 +61,7 @@ impl Format {
                 }
                 Ok((summary.width, summary.height))
             }
-            Self::Tiff8 | Self::Tiff16 => tiff(bytes, true).map(|(_, dimensions)| dimensions),
+            Self::Tiff8 | Self::Tiff16 => tiff(bytes, true, None).map(|(_, dimensions)| dimensions),
             Self::Heif => {
                 let (width, height) = fujimod_photo_metadata::heif_primary_dimensions(bytes)
                     .map_err(|error| error.to_string())?;
@@ -82,7 +85,7 @@ impl Format {
             return Ok(Self::Jpeg);
         }
         if bytes.starts_with(b"II\x2a\0") || bytes.starts_with(b"MM\0\x2a") {
-            return tiff(bytes, false).map(|(format, _)| format);
+            return tiff(bytes, false, None).map(|(format, _)| format);
         }
         if bytes.get(4..8) == Some(b"ftyp") {
             return heif(bytes);
@@ -98,7 +101,11 @@ fn span(bytes: &[u8], offset: usize, len: usize) -> Result<&[u8], String> {
         .ok_or_else(|| "output metadata exceeds available bounded prefix".into())
 }
 
-fn tiff(bytes: &[u8], dimensions: bool) -> Result<(Format, (u16, u16)), String> {
+fn tiff(
+    bytes: &[u8],
+    dimensions: bool,
+    directory: Option<&probe::Window>,
+) -> Result<(Format, (u16, u16)), String> {
     let little = bytes.starts_with(b"II");
     let short = |b: &[u8]| {
         if little {
@@ -115,12 +122,15 @@ fn tiff(bytes: &[u8], dimensions: bool) -> Result<(Format, (u16, u16)), String> 
             u32::from_be_bytes(b)
         }
     };
-    let offset = usize::try_from(long(span(bytes, 4, 4)?)).map_err(|_| "TIFF offset overflow")?;
+    let read = |at: usize, n: usize| {
+        span(bytes, at, n).or_else(|err| directory.and_then(|window| window.get(at, n)).ok_or(err))
+    };
+    let offset = usize::try_from(long(read(4, 4)?)).map_err(|_| "TIFF offset overflow")?;
     if offset < 8 {
         return Err("invalid TIFF IFD0 offset".into());
     }
-    let count = usize::from(short(span(bytes, offset, 2)?));
-    let table = span(bytes, offset + 2, count * 12 + 4)?;
+    let count = usize::from(short(read(offset, 2)?));
+    let table = read(offset + 2, count * 12 + 4)?;
     let mut depth = None;
     let mut width = None;
     let mut height = None;
@@ -166,7 +176,7 @@ fn tiff(bytes: &[u8], dimensions: bool) -> Result<(Format, (u16, u16)), String> 
             if offset < 8 {
                 return Err("invalid TIFF sample offset".into());
             }
-            span(bytes, offset, size)?
+            read(offset, size)?
         };
         let first = short(values);
         if !values

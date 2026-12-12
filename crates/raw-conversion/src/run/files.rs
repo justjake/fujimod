@@ -1,7 +1,7 @@
 //! Single-pass files for the batch CLI. Adapters in apps can supply their own
 //! asynchronous input and output via development::Development.
 use super::{SEND_OBJECT, announce_raf, hex};
-use crate::output::Format;
+use crate::output::{Format, Probe};
 use fujimod_ptp::{self as ptp, Session, StreamingTransport};
 use futures_lite::io::AssertAsync;
 use sha2::{Digest, Sha256};
@@ -51,6 +51,7 @@ pub(super) struct Image {
     pub bytes: usize,
     pub sha256: String,
     pub header: Vec<u8>,
+    pub probe: Probe,
 }
 
 struct Sink {
@@ -58,6 +59,7 @@ struct Sink {
     hash: Sha256,
     header: Vec<u8>,
     written: usize,
+    probe: Probe,
 }
 impl ptp::ChunkSink for Sink {
     fn begin(&mut self, c: ptp::Container<usize>) -> ptp::Result<()> {
@@ -72,9 +74,13 @@ impl ptp::ChunkSink for Sink {
             .map_err(|e| ptp::Error::Transport(e.to_string()))?;
         self.hash.update(bytes);
         self.written += bytes.len();
-        let room = (1 << 20) - self.header.len();
-        self.header
-            .extend_from_slice(&bytes[..bytes.len().min(room)]);
+        self.probe.push(bytes);
+        // Only the JPEG metadata reader needs a longer contiguous prefix.
+        if self.header.first().is_none_or(|byte| *byte == 0xff) {
+            let room = (1 << 20) - self.header.len();
+            self.header
+                .extend_from_slice(&bytes[..bytes.len().min(room)]);
+        }
         Ok(())
     }
 }
@@ -92,6 +98,7 @@ pub(super) async fn save<T: StreamingTransport>(
         hash: Sha256::new(),
         header: Vec::new(),
         written: 0,
+        probe: Probe::default(),
     };
     session
         .download_to(ptp::GET_OBJECT, &[handle], &mut sink)
@@ -99,7 +106,9 @@ pub(super) async fn save<T: StreamingTransport>(
         .map_err(|e| e.to_string())?;
     sink.file.sync_all().map_err(|e| e.to_string())?;
     drop(sink.file);
-    let format = Format::identify(&sink.header)
+    let format = sink
+        .probe
+        .format()
         .map_err(|error| format!("{error}. Kept {} and the camera result", partial.display()))?;
     let suffix = if format == requested { "" } else { ".fallback" };
     let name = format!("{id}{suffix}.{}", format.extension());
@@ -114,5 +123,6 @@ pub(super) async fn save<T: StreamingTransport>(
         bytes: sink.written,
         sha256: hex(&sink.hash.finalize()),
         header: sink.header,
+        probe: sink.probe,
     })
 }

@@ -301,3 +301,56 @@ fn heif_rejects_ambiguous_malformed_and_out_of_bound_metadata() {
     b.extend(&original[20..]);
     assert!(Format::Heif.dimensions(&b).is_err());
 }
+
+#[test]
+fn streamed_tiff_directory_after_pixels_and_out_of_line_samples() {
+    use fujimod_raw_conversion::output::Probe;
+    for little in [true, false] {
+        let long = |v: u32| {
+            if little {
+                v.to_le_bytes()
+            } else {
+                v.to_be_bytes()
+            }
+        };
+        let original = tiff(little, &[16, 16, 16]);
+        let mut bytes = original[..8].to_vec();
+        bytes.resize(4 * PREFIX_LIMIT, 0x44);
+        let depth = bytes.len() as u32;
+        bytes.extend(&original[26..32]);
+        let directory = bytes.len();
+        bytes[4..8].copy_from_slice(&long(directory as u32));
+        bytes.extend(&original[8..26]);
+        bytes[directory + 10..directory + 14].copy_from_slice(&long(depth));
+        for size in [1, 3, 4096, bytes.len()] {
+            let mut probe = Probe::default();
+            for part in bytes.chunks(size) {
+                probe.push(part);
+            }
+            assert_eq!(probe.format().unwrap(), Format::Tiff16);
+        }
+    }
+}
+
+#[test]
+#[ignore = "set RENDER_FIXTURES to the four 192x128 images described in README.md"]
+fn independently_encoded_files() {
+    use fujimod_raw_conversion::output::Probe;
+    let root = std::path::PathBuf::from(std::env::var_os("RENDER_FIXTURES").unwrap());
+    for (name, format) in [
+        ("tiff8.tif", Format::Tiff8),
+        ("tiff16.tif", Format::Tiff16),
+        ("jpeg.jpg", Format::Jpeg),
+        ("heif.hif", Format::Heif),
+    ] {
+        let data = std::fs::read(root.join(name)).unwrap();
+        for chunk in [3, 16384, data.len()] {
+            let mut probe = Probe::default();
+            for part in data.chunks(chunk) {
+                probe.push(part);
+            }
+            assert_eq!(probe.format(), Ok(format), "{name}");
+            assert_eq!(probe.dimensions(), Ok((192, 128)), "{name}");
+        }
+    }
+}
