@@ -1,6 +1,7 @@
 //! Capability-driven live and custom-slot settings, with explicit write authorization.
 mod owner_reports;
 mod review;
+mod xs20;
 mod xt50;
 pub use review::{DependencyConsequence, Omission, PlannedChange, Review, ReviewIssue, review};
 
@@ -624,6 +625,46 @@ pub fn inactive_look_fields(look: &Recipe) -> Vec<Setting> {
         .collect()
 }
 
+// Shared identifiers only. A body profile determines which bank and live
+// properties exist and which value encodings it can interpret.
+const SETTING_CODES: &[(Setting, u16, crate::controls::Control)] = {
+    use crate::controls::Control;
+    use Setting::*;
+    &[
+        (FilmSimulation, 0xd192, Control::FilmSimulation),
+        (DynamicRangePriority, 0xd191, Control::WideDynamicRange),
+        (WhiteBalance, 0xd199, Control::WhiteBalance),
+        (Kelvin, 0xd19c, Control::ColorTemperature),
+        (DynamicRange, 0xd190, Control::DynamicRange),
+        (Highlight, 0xd19d, Control::HighlightTone),
+        (Shadow, 0xd19e, Control::ShadowTone),
+        (Color, 0xd19f, Control::ColorMode),
+        (Sharpness, 0xd1a0, Control::Sharpness),
+        (Clarity, 0xd1a2, Control::Clarity),
+        (WhiteBalanceRed, 0xd19a, Control::WhiteBalanceTune1),
+        (WhiteBalanceBlue, 0xd19b, Control::WhiteBalanceTune2),
+        (Grain, 0xd195, Control::GrainEffect),
+        (ColorChrome, 0xd196, Control::ColorChrome),
+        (ColorChromeBlue, 0xd197, Control::ColorChromeBlue),
+        (NoiseReduction, 0xd1a1, Control::NoiseReduction),
+        (MonochromeWarmCool, 0xd193, Control::MonochromeWarmCool),
+        (
+            MonochromeMagentaGreen,
+            0xd194,
+            Control::MonochromeMagentaGreen,
+        ),
+        (ImageSize, 0xd18e, Control::FujiImageSize),
+        (ImageQuality, 0xd18f, Control::ImageQuality),
+        (SmoothSkin, 0xd198, Control::SmoothSkin),
+        (
+            LensModulationOptimizer,
+            0xd1a3,
+            Control::LensModulationOptimizer,
+        ),
+        (ColorSpace, 0xd1a4, Control::ColorSpace),
+    ]
+};
+
 impl Capabilities {
     /// Public protocol profile, initially read-only. This is a documented wire map,
     /// not a claim that this SDK has been tested on a camera. Qualification is
@@ -643,44 +684,10 @@ impl Capabilities {
         ) {
             return Err("no documented settings profile for this model/firmware".into());
         }
-        use crate::controls::Control;
         use Setting::*;
-        let codes = [
-            (FilmSimulation, 0xd192, Control::FilmSimulation),
-            (DynamicRangePriority, 0xd191, Control::WideDynamicRange),
-            (WhiteBalance, 0xd199, Control::WhiteBalance),
-            (Kelvin, 0xd19c, Control::ColorTemperature),
-            (DynamicRange, 0xd190, Control::DynamicRange),
-            (Highlight, 0xd19d, Control::HighlightTone),
-            (Shadow, 0xd19e, Control::ShadowTone),
-            (Color, 0xd19f, Control::ColorMode),
-            (Sharpness, 0xd1a0, Control::Sharpness),
-            (Clarity, 0xd1a2, Control::Clarity),
-            (WhiteBalanceRed, 0xd19a, Control::WhiteBalanceTune1),
-            (WhiteBalanceBlue, 0xd19b, Control::WhiteBalanceTune2),
-            (Grain, 0xd195, Control::GrainEffect),
-            (ColorChrome, 0xd196, Control::ColorChrome),
-            (ColorChromeBlue, 0xd197, Control::ColorChromeBlue),
-            (NoiseReduction, 0xd1a1, Control::NoiseReduction),
-            (MonochromeWarmCool, 0xd193, Control::MonochromeWarmCool),
-            (
-                MonochromeMagentaGreen,
-                0xd194,
-                Control::MonochromeMagentaGreen,
-            ),
-            (ImageSize, 0xd18e, Control::FujiImageSize),
-            (ImageQuality, 0xd18f, Control::ImageQuality),
-            (SmoothSkin, 0xd198, Control::SmoothSkin),
-            (
-                LensModulationOptimizer,
-                0xd1a3,
-                Control::LensModulationOptimizer,
-            ),
-            (ColorSpace, 0xd1a4, Control::ColorSpace),
-        ];
         let mut properties = BTreeMap::new();
         let choice = |name: &str| Value::Choice(name.into());
-        for (setting, slot_code, live_code) in codes {
+        for &(setting, slot_code, live_code) in SETTING_CODES {
             let mut values: BTreeMap<Value, Vec<u8>> = BTreeMap::new();
             let mut insert = |value, raw: i16| {
                 values.insert(value, raw.to_le_bytes().to_vec());
@@ -839,7 +846,10 @@ impl Capabilities {
                 },
             );
         }
-        let mut write_order: Vec<_> = codes.into_iter().map(|(setting, _, _)| setting).collect();
+        let mut write_order: Vec<_> = SETTING_CODES
+            .iter()
+            .map(|&(setting, _, _)| setting)
+            .collect();
         if identity.model == "X-E5" {
             // FujiKit (MIT), becd89398116602c0a6151a02d1cdb528f758c91:
             // docs/COMPATIBILITY.md, SlotWrite/USBQualification.swift testLook /
