@@ -85,6 +85,7 @@ where
     N::Stream: AsyncWrite,
 {
     pub fn new(handoff: WifiHandoff<G>, network: N) -> Self {
+        let client_name = handoff.registered.client_name().to_owned();
         let (camera, registration) = handoff.registered.into_parts();
         Self {
             network,
@@ -92,7 +93,7 @@ where
             gatt: Some(camera.into_transport()),
             credentials: handoff.credentials,
             function: handoff.function,
-            client_name: handoff.client_name,
+            client_name,
             leave_required: false,
             camera: None,
             command: None,

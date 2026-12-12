@@ -184,26 +184,28 @@ fn standby_rediscovery_uses_saved_token_then_fresh_wifi_credentials() {
             Op::Read(FujiBle::PASSWORD, b"fresh-password\0".to_vec()),
         ]);
         let mut s = Script::new(ops);
-        let result = prepare_wifi_handoff(
-            &mut s,
-            &basic(),
-            "app",
-            WifiRequest {
-                function: WifiFunction::InCameraViewing,
-                open_network: OpenNetworkPolicy::Reject,
-            },
-            Options::default(),
-            limits(),
-        )
-        .await
-        .unwrap();
+        let registered = connect_registered(&mut s, &basic(), "app", Options::default(), limits())
+            .await
+            .unwrap();
+        let persisted = registered.saved().clone();
+        let result = registered
+            .launch_wifi(
+                &mut s,
+                WifiRequest {
+                    function: WifiFunction::InCameraViewing,
+                    open_network: OpenNetworkPolicy::Reject,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(result.registered.saved(), &persisted);
         assert_eq!(result.credentials.ssid, "fresh-network");
         assert_eq!(
             result.credentials.authentication,
             WifiAuthentication::Passphrase("fresh-password".into())
         );
         assert_eq!(result.function, WifiFunction::InCameraViewing);
-        assert_eq!(result.client_name, "app");
+        assert_eq!(result.registered.client_name(), "app");
         assert_eq!(
             result.registered.saved().clone(),
             match basic() {
