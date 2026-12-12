@@ -12,6 +12,37 @@ Phone SDK → GATT client → ATT on L2CAP channel 4
                     PL011 data register and interrupt → camera host
 ```
 
+## Controller identification
+
+The [Fujifilm X-E5 regulatory notice](https://fujifilm-dsc.com/en/manual/x-e5/technical_notes/notes/camera_notes.html)
+lists FCC ID `COF-WMBACBM25`. The [USI WM-BAC-BM-25 module specification](https://fccid.io/m/39ab6e4afcc54adf570419bc8d70622ef3706ff1b6e95d7b32d534fffd983dc5.pdf#page=7)
+identifies a Cypress CYW43455 combo chip. The host interfaces are independent.
+Wi-Fi uses SDIO and Bluetooth uses a four-wire UART with RTS and CTS.
+Infineon's [supported device table](https://www.infineon.com/assets/row/public/documents/30/44/infineon-airoc-bt-test-debug-tool-user-guide-usermanual-en.pdf#page=4)
+maps CYW43455 to 4345C0. The [CYW43455 data sheet, §7.4](https://www.infineon.com/assets/row/public/documents/30/49/infineon-cyw43455-datasheet-en.pdf#page=36)
+describes H4, the default 115,200 baud and the vendor baud change.
+The data sheet describes the controller UART. The PL011 is the camera processor's end.
+
+The same patch identifies the 4345C0 UART, 37.4 MHz reference and USI module
+in four updates. The following command checks a local update against the
+[release hashes](../../catalog/firmware-versions.generated.json), decodes its
+application and verifies the module markers and full patch digest.
+
+```sh
+cargo run -p fujimod-emulator-camera --example bluetooth_update -- --identify UPDATE.DAT
+```
+
+| Firmware    | Patch address in decoded image |
+| ----------- | ------------------------------ |
+| X-E5 1.12   | `0x1d97104`                    |
+| X-T5 4.31   | `0x1b9f104`                    |
+| X-T50 1.32  | `0x1ce2104`                    |
+| X100VI 1.31 | `0x1c4e104`                    |
+
+Only the X-E5 run below exercises the camera's Bluetooth startup code.
+The model implements a subset of the chip's HCI interface. Its version and
+feature replies describe the simulated peripheral.
+
 ## Board setup
 
 The [XP5 UART1 record](../../catalog/soc/xp5/blocks/uart1.json) locates the
@@ -49,6 +80,7 @@ queued frames. Snapshot the phone separately when resuming an active exchange.
 | HCI opcode                             | Operation                                                        |
 | -------------------------------------- | ---------------------------------------------------------------- |
 | `0x0c03`, `0x0c01`, `0x2001`           | Reset, Set Event Mask, LE Set Event Mask                         |
+| `0x0c6c`, `0x0c6d`, `0x1004`           | Read and Write LE Host Support, Read Local Extended Features     |
 | `0x1001`, `0x1002`, `0x1003`, `0x1005` | Local version, supported commands, features and buffer size      |
 | `0x2003`, `0x201c`                     | LE local features and supported states                           |
 | `0x1009`, `0x2002`                     | Read BD_ADDR, LE Read Buffer Size v1                             |
