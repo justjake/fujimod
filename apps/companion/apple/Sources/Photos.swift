@@ -237,6 +237,7 @@ private struct PhotoInspector: View {
       .padding(typeSize.isAccessibilitySize ? 12 : 16).panel()
     }
     .scrollBounceBehavior(.basedOnSize)
+    .accessibilityElement(children: .contain).accessibilityIdentifier("photoInspector")
     .id(detail.id)
   }
 }
