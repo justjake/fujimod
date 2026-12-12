@@ -154,6 +154,7 @@ pub struct AppView {
     destination: String,
     status: String,
     primary: Control,
+    primary_row: bool,
     setup: Option<PairingView>,
     alternative: Option<Control>,
     progress: Option<f64>,
@@ -499,6 +500,7 @@ impl Model {
             }),
             alternative: (idle && self.hotspot && !registered)
                 .then(|| button(Register, "Register for PC AUTO SAVE", "transfer", true)),
+            primary_row: idle,
             primary,
             progress: (self.status.phase == Phase::Importing).then_some(self.status.fraction),
             geotag: Control {

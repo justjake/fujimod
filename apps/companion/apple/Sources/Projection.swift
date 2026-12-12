@@ -111,6 +111,7 @@ struct AppView: Decodable {
   let setup: Pairing?
   let alternative: Control?
   let primary: Control
+  let primaryRow: Bool
   let progress: Double?
   let geotag: Control
   let issue: String?
