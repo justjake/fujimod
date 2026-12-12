@@ -423,9 +423,13 @@ async fn run<T: ptp::StreamingTransport>(s: &mut Session<T>, task: Task<'_>) -> 
         }
         Task::Slot(slot) if identity.model == "X-S20" => {
             let caps = settings::Capabilities::xs20_bank_snapshot(&info)?;
-            let snapshot = settings::read(s, &caps, settings::Target::Slot(slot)).await?;
-            for (setting, bytes) in snapshot.values {
-                println!("{setting:?} {bytes:02x?}");
+            let bank = settings::read_advertised_slot(s, &caps, slot).await?;
+            if let Some(name) = bank.name {
+                println!("C{slot} {name:?}");
+            }
+            for setting in bank.unmapped {
+                let bytes = &bank.snapshot.values[&setting];
+                println!("{setting:?} {bytes:02x?} (unmapped)");
             }
         }
         Task::Slot(slot) => {

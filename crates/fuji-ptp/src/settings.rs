@@ -1,7 +1,9 @@
 //! Capability-driven live and custom-slot settings, with explicit write authorization.
+mod bank_read;
 mod owner_reports;
 mod review;
 mod xs20;
+pub use bank_read::{BankRead, read_advertised_slot};
 mod xt50;
 pub use review::{DependencyConsequence, Omission, PlannedChange, Review, ReviewIssue, review};
 
@@ -211,7 +213,13 @@ impl Snapshot {
             .values
             .iter()
             .filter_map(|(key, raw)| {
-                if *key == Setting::Grain && matches!(raw.as_slice(), [6, 0] | [7, 0]) {
+                if *key == Setting::Grain
+                    && caps
+                        .properties
+                        .get(key)
+                        .is_some_and(|p| !p.values.is_empty())
+                    && matches!(raw.as_slice(), [6, 0] | [7, 0])
+                {
                     return Some((*key, Value::Choice("OFF".into())));
                 }
                 caps.properties
