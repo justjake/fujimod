@@ -90,13 +90,17 @@ final class AppCoreTests: XCTestCase {
       try pairing.prepareTestPeer(in: folder)
       let key = try pairing.key()
       XCTAssertEqual(key.count, 32)
+      let original = try pairing.identity()
       XCTAssertThrowsError(try other.key())
       XCTAssertThrowsError(try pairing.store(key))
       try pairing.prepareTestPeer(in: folder)
       let handoff = try Data(contentsOf: folder.appending(path: "RECEIVE.BIN"))
       XCTAssertTrue(handoff == Data(key + [0, 0, 0, 0]))
+      XCTAssertTrue(try pairing.identity() == original)
       try pairing.forget()
       XCTAssertThrowsError(try pairing.key())
+      try pairing.store(pairing.randomKey())
+      XCTAssertTrue(try pairing.identity() != original)
     }
   #endif
 
