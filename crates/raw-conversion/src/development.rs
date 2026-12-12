@@ -249,3 +249,6 @@ impl<S: ChunkSink> ChunkSink for JpegSink<'_, S> {
         self.sink.write(bytes)
     }
 }
+
+#[cfg(test)]
+mod tests;
