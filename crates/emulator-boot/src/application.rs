@@ -184,7 +184,7 @@ pub struct Startup {
     /// The run's card for SD slot 2, which fills the body's second SD host
     /// (XP4); `None` leaves that slot as the catalog declares it.
     pub second_card: Option<crate::media::CardInsert>,
-    /// Settings to place in the plan's NOR journal before boot (XP4); empty places nothing.
+    /// Initial settings for the catalog profile or an XP4 plan’s NOR journal.
     pub camera_settings: BTreeMap<String, String>,
 }
 
@@ -738,6 +738,74 @@ fn named(
         .collect()
 }
 
+/// A loader can pass the profile to the kernel in its handoff, while the
+/// camera also reads the same bytes back from its sub-CPU or power controller.
+fn install_profile_header(
+    resolved: &ResolvedConfiguration,
+    plan: &mut Plan,
+    images: &mut [(u64, Vec<u8>)],
+    header: &[u8],
+) -> Result<Vec<(u8, u16)>, String> {
+    match plan {
+        Plan::Xpp {
+            sub_cpu_registers, ..
+        } => {
+            let first = resolved
+                .hardware_inputs()
+                .and_then(|inputs| inputs.sub_cpu.as_ref())
+                .and_then(|peer| peer.profile_header)
+                .ok_or("camera settings need a sub-CPU profile header location")?;
+            if header.len() != 16 || first > 128 - 16 {
+                return Err("profile header does not fit the sub-CPU register file".into());
+            }
+            sub_cpu_registers.extend((first as u8..).zip(header.iter().copied()));
+            Ok(Vec::new())
+        }
+        Plan::Xp4 { .. } => {
+            let profile = resolved
+                .reference
+                .settings
+                .as_ref()
+                .and_then(|layout| layout.profile.as_ref())
+                .ok_or("firmware has no user profile")?;
+            let address = resolved
+                .reference
+                .application_startup
+                .as_ref()
+                .ok_or("camera settings need a catalog startup record")?
+                .loader_handoff
+                .address;
+            let (_, handoff) = images
+                .iter_mut()
+                .find(|(base, _)| *base == address)
+                .ok_or("camera settings need the loader handoff image")?;
+            let offset = usize::try_from(
+                profile
+                    .loader_offset
+                    .ok_or("profile has no loader offset")?,
+            )
+            .map_err(|_| "profile header offset is too large")?;
+            let end = offset
+                .checked_add(header.len())
+                .ok_or("profile header extent overflow")?;
+            handoff
+                .get_mut(offset..end)
+                .ok_or("profile header is outside the loader handoff")?
+                .copy_from_slice(header);
+            let Some(first) = profile.power_register else {
+                return Ok(Vec::new());
+            };
+            let (words, remainder) = header.as_chunks::<2>();
+            if !remainder.is_empty() || usize::from(first) + words.len() > 256 {
+                return Err("profile header does not fit the power controller".into());
+            }
+            Ok((first..=u8::MAX)
+                .zip(words.iter().copied().map(u16::from_le_bytes))
+                .collect())
+        }
+    }
+}
+
 pub fn open(resolved: &ResolvedConfiguration, startup: Startup) -> Result<Started, String> {
     let update = startup.update.read(crate::firmware_file::MAX_BYTES)?;
     let identity = resolved
@@ -751,7 +819,7 @@ pub fn open(resolved: &ResolvedConfiguration, startup: Startup) -> Result<Starte
     {
         return Err("application update differs from the catalog identity".into());
     }
-    let (document, mut flash, mut images, assets) = match &startup.plan {
+    let (mut document, mut flash, mut images, assets) = match &startup.plan {
         Some(plan) => {
             let document: PlanFile = serde_json::from_slice(&bytes(Path::new(""), plan)?)
                 .map_err(|error| format!("{}: {error}", plan.display()))?;
@@ -795,43 +863,26 @@ pub fn open(resolved: &ResolvedConfiguration, startup: Startup) -> Result<Starte
         }
         None => catalog_start(resolved, update)?,
     };
+    let mut profile_registers = Vec::new();
     let camera_settings = if startup.camera_settings.is_empty() {
         Value::Null
     } else {
-        if resolved.reference.soc.id != "xp4" {
-            return Err("camera settings need an XP4 application-profile plan".into());
-        }
         let nor = flash
             .as_mut()
             .ok_or("camera settings need the plan's flash")?;
-        let catalog_header = resolved
-            .reference
-            .settings
-            .as_ref()
-            .and_then(|layout| layout.profile.as_ref())
-            .filter(|profile| profile.power_register.is_none())
-            .and_then(|profile| profile.loader_offset);
-        if let (None, Some(offset)) = (&startup.plan, catalog_header) {
-            let address = resolved
-                .reference
-                .application_startup
-                .as_ref()
-                .ok_or("camera settings need a catalog startup record")?
-                .loader_handoff
-                .address;
-            let (_, handoff) = images
-                .iter_mut()
-                .find(|(base, _)| *base == address)
-                .ok_or("camera settings need the loader handoff image")?;
-            crate::journal_settings::place_catalog_profile(
+        if startup.plan.is_none() {
+            let (placed, header) = crate::journal_settings::place_catalog_profile(
                 resolved,
                 nor,
-                handoff,
-                offset,
                 &startup.camera_settings,
-            )?
-        } else {
+            )?;
+            profile_registers =
+                install_profile_header(resolved, &mut document.board, &mut images, &header)?;
+            placed
+        } else if matches!(document.board, Plan::Xp4 { .. }) {
             crate::journal_settings::place(resolved, nor, &startup.camera_settings)?
+        } else {
+            return Err("X-Processor Pro settings need catalog application startup".into());
         }
     };
     // The first boot and any cold restart use the same immutable images.
@@ -890,6 +941,7 @@ pub fn open(resolved: &ResolvedConfiguration, startup: Startup) -> Result<Starte
                 None => (files, Vec::new()),
             };
             let inputs = Xp4Inputs {
+                profile_registers,
                 registers,
                 labels,
                 flash,
@@ -1162,6 +1214,7 @@ impl ColdBoot for Xp4Restart {
 /// The caller-owned inputs of an XP4 board: firmware-side reset state,
 /// entry labels, flash contents and SD card media.
 struct Xp4Inputs {
+    profile_registers: Vec<(u8, u16)>,
     registers: Vec<Vec<(Register, u64)>>,
     labels: Vec<u64>,
     flash: Option<Vec<u8>>,
@@ -1196,6 +1249,19 @@ fn xp4_session(
         .collect();
     let mut definition =
         xp4::catalog::definition(resolved, inputs.registers.clone(), &inputs.labels)?;
+    if !inputs.profile_registers.is_empty() {
+        let inputs_map = definition
+            .get_mut("checksum_power_spi")
+            .and_then(|peer| peer.get_mut(5))
+            .and_then(Value::as_object_mut)
+            .ok_or("profile header needs a checksum SPI power controller")?;
+        for &(register, word) in &inputs.profile_registers {
+            let input = inputs_map
+                .get_mut(&register.to_string())
+                .ok_or_else(|| format!("power controller has no profile register {register}"))?;
+            *input = json!(word);
+        }
+    }
     if let Some(card) = &inputs.second_card {
         second_slot(&mut definition, &resolved.reference.body.id, card)?;
     }
@@ -1387,6 +1453,69 @@ mod tests {
         fs::File,
         io::{Read, Seek, SeekFrom, Write},
     };
+
+    #[test]
+    fn profile_header_matches_the_application_loader_and_controller() {
+        for (id, first) in [
+            ("xt4-212", Some(31)),
+            ("xe4-201", Some(42)),
+            ("xt3-511", None),
+            ("xt30-201", None),
+        ] {
+            let resolved = ResolvedConfiguration::from_records(id).unwrap();
+            let startup = resolved.reference.application_startup.as_ref().unwrap();
+            let mut images = [(startup.loader_handoff.address, startup.handoff_block())];
+            let mut plan = Plan::Xp4 {
+                registers: Vec::new(),
+                labels: Vec::new(),
+            };
+            let header = [1, 2, 3, 4, 5, 6, 7, 8];
+            let words = install_profile_header(&resolved, &mut plan, &mut images, &header).unwrap();
+            assert_eq!(images[0].1[328..336], header, "{id}");
+            if let Some(first) = first {
+                assert_eq!(
+                    words,
+                    [
+                        (first, 0x0201),
+                        (first + 1, 0x0403),
+                        (first + 2, 0x0605),
+                        (first + 3, 0x0807)
+                    ],
+                    "{id}"
+                );
+            } else {
+                assert!(words.is_empty());
+            }
+            images[0].1.truncate(335);
+            assert!(install_profile_header(&resolved, &mut plan, &mut images, &header).is_err());
+        }
+    }
+
+    #[test]
+    fn sub_cpu_serves_the_complete_application_profile_header() {
+        for id in ["xt2-441", "xt20-211"] {
+            let resolved = ResolvedConfiguration::bundled(id).unwrap();
+            let mut plan = Plan::Xpp {
+                registers: Vec::new(),
+                sub_cpu_registers: Vec::new(),
+                assets: BTreeMap::new(),
+            };
+            let header: Vec<u8> = (0..16).collect();
+            let words = install_profile_header(&resolved, &mut plan, &mut [], &header).unwrap();
+            assert!(words.is_empty());
+            let Plan::Xpp {
+                sub_cpu_registers, ..
+            } = plan
+            else {
+                unreachable!()
+            };
+            assert_eq!(
+                sub_cpu_registers,
+                (80..96).zip(header).collect::<Vec<_>>(),
+                "{id}"
+            );
+        }
+    }
 
     #[test]
     fn a_run_card_for_slot_two_fills_the_second_sd_host_only() {
@@ -1627,6 +1756,7 @@ mod shared_board_tests {
         let session = xp4_session(
             &resolved,
             &Xp4Inputs {
+                profile_registers: Vec::new(),
                 registers,
                 labels,
                 flash,
