@@ -13,6 +13,9 @@ enum RecipeEvent: Encodable, Sendable {
 }
 
 struct RecipeBrowser: Decodable {
+  let slots: [String]
+  let favorites, unavailable: String
+  let showWelcome: Bool
   let library, create, `import`, empty, query, search, filter: String
   let filters: [String]
   let ready, busy: Bool

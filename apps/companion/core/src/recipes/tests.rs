@@ -49,7 +49,7 @@ fn original_remix_round_trips_without_losing_credits_or_overrides() {
     let original = json!({"v":1,"name":"Dawn","author":"A","source_url":"https://example.org/dawn","source_attribution":"A","film_simulation":"Classic Chrome","overrides":{"exr2":{"highlight":1}}});
     let mut l = load(None);
     l.commit(import(&original));
-    assert_eq!(l.view().detail.unwrap().edit, Some("Remix"));
+    assert_eq!(l.view(false).detail.unwrap().edit, Some("Remix"));
     l.send(Edit {});
     l.change("source_url", "invalid");
     l.change("author", "invalid");
@@ -69,9 +69,9 @@ fn original_remix_round_trips_without_losing_credits_or_overrides() {
     restored.send(Filter {
         id: "My Recipes".into(),
     });
-    assert_eq!(restored.view().rows.len(), 1);
+    assert_eq!(restored.view(false).rows.len(), 1);
     restored.send(Open { id: 2 });
-    let detail = restored.view().detail.unwrap();
+    let detail = restored.view(false).detail.unwrap();
     assert_eq!(detail.edit, Some("Edit"));
     let export = detail.export.unwrap();
     let link = Document::parse(export.link.as_ref().unwrap()).unwrap();
@@ -93,10 +93,10 @@ fn import_preserves_distinct_same_name_files_and_large_json() {
     let large = json!({"name":"Dawn","film_simulation":"DAWN.JSN","extra":"x".repeat(2049)});
     let film = json!({"name":"Dawn","base":"classic-chrome"});
     l.commit(import(&film));
-    assert!(l.view().detail.unwrap().export.unwrap().link.is_none());
+    assert!(l.view(false).detail.unwrap().export.unwrap().link.is_none());
     l.send(Close {});
     l.commit(import(&large));
-    let export = l.view().detail.unwrap().export.unwrap();
+    let export = l.view(false).detail.unwrap().export.unwrap();
     assert!(export.link.is_none());
     assert_eq!(
         serde_json::from_str::<Value>(&export.content).unwrap(),
@@ -109,7 +109,7 @@ fn import_preserves_distinct_same_name_files_and_large_json() {
     l.send(Filter {
         id: "Custom Film Simulations".into(),
     });
-    assert_eq!(l.view().rows.len(), 1);
+    assert_eq!(l.view(false).rows.len(), 1);
 }
 #[test]
 fn failed_save_keeps_draft_and_stale_acknowledgment_cannot_commit() {
@@ -128,7 +128,7 @@ fn failed_save_keeps_draft_and_stale_acknowledgment_cannot_commit() {
         error: Some("Disk full".into()),
     });
     assert!(l.items.is_empty());
-    assert!(l.view().detail.unwrap().editing);
+    assert!(l.view(false).detail.unwrap().editing);
     l.commit(Save {});
     l.send(Edit {});
     l.change("name", "Day");
@@ -136,6 +136,6 @@ fn failed_save_keeps_draft_and_stale_acknowledgment_cannot_commit() {
     assert_eq!(l.items[0].title(), "Night");
     let mut bad = load(Some("truncated".into()));
     bad.send(New {});
-    assert!(!bad.view().ready);
-    assert!(bad.view().detail.is_none());
+    assert!(!bad.view(false).ready);
+    assert!(bad.view(false).detail.is_none());
 }

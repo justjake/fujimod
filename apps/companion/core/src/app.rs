@@ -1056,7 +1056,9 @@ mod tests {
         );
         let v = view(frame);
         assert_eq!(v["tab"], "photos");
-        assert_eq!(v["slots"][6], "C7");
+        let recipes = view(send(&app, json!({"navigate":{"tab":"recipes"}})));
+        assert_eq!(recipes["recipes"]["slots"][6], "C7");
+        assert_eq!(recipes["recipes"]["showWelcome"], false);
         assert_eq!(v["illustration"], "X100T");
         assert_eq!(v["destinations"].as_array().unwrap().len(), 4);
     }
@@ -1120,7 +1122,8 @@ mod tests {
         let first = send(&app, json!({"navigate":{"tab":"recipes"}}));
         assert!(matches!(first.effects[..], [Operation::LoadRecipes {}]));
         let initial = view(first);
-        assert_eq!(initial["slots"], json!([]));
+        assert_eq!(initial["recipes"]["slots"], json!([]));
+        assert_eq!(initial["recipes"]["showWelcome"], true);
         assert!(initial["camera"].is_null());
         send(&app, json!({"recipes":{"event":{"loaded":{}}}}));
         send(&app, json!({"recipes":{"event":{"new":{}}}}));

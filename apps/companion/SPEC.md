@@ -15,7 +15,7 @@ The first targets are X70 1.10 and X100T 1.11.
 
 | Area | In the app today | Next proof |
 | --- | --- | --- |
-| Apple | Shared SwiftUI on iPhone, iPad and Mac, four destinations, recipe placeholders | A working library on compact and wide screens |
+| Apple | Shared SwiftUI on iPhone, iPad and Mac, four destinations, offline recipe library and editor | Read assignments from a connected camera and compare copies |
 | Android | No shell yet | Render and interact with the same library in Kotlin and Compose |
 | Shared core | Crux 0.17 owns the [app model](#crux-application-architecture), screen state, receiver policy and platform commands. | Exercise the same contract from Kotlin |
 | Transfers | Stock PC AUTO SAVE registration, automatic or selective import, X70 QR pairing and encrypted delivery, local receipts, optional location matching | Verify both bodies, including zero new photos. Prove uninterrupted shooting separately. |
@@ -330,10 +330,13 @@ platforms given the same capabilities. Layout may differ.
       Keep simulated cameras confined to tests and previews.
 - [ ] Test the merged list and C2 interaction in Rust. Cover disconnect,
       same-name unrelated files, changed film, stale writes and camera switch.
-- [ ] Replace the iPhone placeholder. Run the same scenario in Compose and
+- [x] Replace the iPhone placeholder with a local library, import, Edit and
+      Remix in place, plus direct QR and JSON sharing. Check persistence after
+      relaunch and decode the QR from the screen.
+- [ ] Run the same scenario in Compose and
       in iPad and Mac split views. Check large text, screen readers, rotation,
       window resizing, offline relaunch and keyboard navigation.
-- [ ] Add comparison, Edit, Remix, QR and JSON round trips, assignment,
+- [ ] Add camera comparison, assignment,
       reordering and cross-camera restore. Verify originals remain intact.
 
 ### 3. Test real connections and transfers alongside the UI work
