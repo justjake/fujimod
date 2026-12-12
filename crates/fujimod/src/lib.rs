@@ -51,6 +51,8 @@ pub mod camera {
     pub mod clock;
     pub mod handoff;
     pub mod photos;
+    #[cfg(any(unix, windows))]
+    pub mod publication;
     pub mod selection;
     pub mod shutter;
     pub use fujimod_fuji_bluetooth as bluetooth;
