@@ -1,0 +1,301 @@
+import { SegmentedControl } from '@fujimod/emulator-ui/ui/SegmentedControl';
+import firmwareVersions from '../../../../catalog/firmware-versions.generated.json';
+import { createMemo, createSignal, For, lazy, Loading, Show } from 'solid-js';
+import generations from '../../devices/generations.generated.json';
+import releaseBodies from '../../devices/release-bodies.generated.json';
+import { CameraSession } from '../home/CameraSession';
+import { releaseCameras } from '../home/sd-boot-v2/plan';
+import { SdBootV2Download } from '../home/sd-boot-v2/SdBootV2Download';
+import { FeatureIcon } from '../home/FeatureIcon';
+import { catalog } from '../home/catalog';
+import { manualRoot } from '../docs/manual-routes';
+import { cameraProgress } from '../ui/catalog-progress';
+import { phases, stepPassed, type FirmwareProgress } from '../ui/camera-progress';
+import { illustration } from '../ui/cameras';
+import '../ui/feature-hover-card.css';
+import { bodyFeatures, features } from './features';
+import type { Body } from './routes';
+import './body.css';
+
+const CameraDialog = lazy(() => import('../ui/camera-views/Explorer'));
+
+function Portrait(props: {
+  body: Body;
+  progress?: FirmwareProgress;
+  release?: string;
+  ready: boolean;
+}) {
+  const [open, setOpen] = createSignal(false);
+  const { model, width, height, depth } = props.body;
+  const generation = generations.flat().find((group) => group.models.includes(model));
+  const firmware = firmwareVersions.releases.find((r) => r.product === model);
+  const planned = props.progress && releaseBodies.includes(props.progress.firmware_id);
+  return (
+    <div class="body-portrait">
+      <button
+        type="button"
+        class="body-art"
+        aria-label={'Explore ' + model + ' controls'}
+        aria-haspopup="dialog"
+        onClick={() => setOpen(true)}
+      >
+        <img src={illustration(model)} alt="" width="348" height="252" />
+      </button>
+      <div>
+        <h1>{model}</h1>
+        <Show when={generation}>
+          <p>{generation?.name}</p>
+        </Show>
+        <p>
+          {width} × {height} × {depth} mm
+        </p>
+        <Show when={firmware}>
+          {(f) => (
+            <p>
+              <a href={f().download_url}>Fujifilm firmware ↗</a>
+            </p>
+          )}
+        </Show>
+        <p class="body-release">
+          {props.release
+            ? 'Fujimod ' + props.release
+            : !props.ready
+              ? ''
+              : planned
+                ? 'Next release'
+                : 'No release yet'}
+        </p>
+        <button type="button" class="pill" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+          Explore controls <span aria-hidden="true">›</span>
+        </button>
+        <Show when={props.release}>
+          <a class="body-feature-jump" href={props.body.path + '#features'}>
+            Features ↓
+          </a>
+        </Show>
+      </div>
+      <Show when={open()}>
+        <Loading>
+          <CameraDialog model={model} close={() => setOpen(false)} />
+        </Loading>
+      </Show>
+    </div>
+  );
+}
+
+function Progress(props: { progress?: FirmwareProgress }) {
+  const groups = props.progress ? phases(props.progress) : [];
+  return (
+    <section class="body-progress">
+      <h2 class="section-heading">
+        Development progress{' '}
+        <Show when={props.progress}>{(p) => <span>Firmware {p().version}</span>}</Show>
+      </h2>
+      <Show when={groups.length} fallback={<p>No progress recorded yet.</p>}>
+        <For each={groups}>
+          {(group) => (
+            <details style={{ '--phase': 'var(--phase-' + group.id + ')' }}>
+              <summary>
+                <span>{group.label}</span>
+                <progress aria-label={group.label} value={group.passed} max={group.steps.length} />
+                <small>
+                  {group.passed} / {group.steps.length}
+                </small>
+              </summary>
+              <ul>
+                <For each={group.steps}>
+                  {(step) => {
+                    const mod = step.id.startsWith('mod-build/')
+                      ? features.find((f) => f.mod === step.id.slice('mod-build/'.length))
+                      : undefined;
+                    return (
+                      <li class={{ passed: stepPassed(step) }}>
+                        <span>{mod ? mod.title + ' builds' : step.label}</span>
+                        <small>
+                          {step.detail ??
+                            (stepPassed(step) ? 'Passed' : step.result.replaceAll('-', ' '))}
+                        </small>
+                      </li>
+                    );
+                  }}
+                </For>
+              </ul>
+            </details>
+          )}
+        </For>
+      </Show>
+    </section>
+  );
+}
+
+function EmulatorResults(props: { progress: FirmwareProgress }) {
+  const { stock, tracks } = props.progress;
+  const tests = tracks
+    .flatMap((t) => t.steps)
+    .flatMap((step) => {
+      if (!step.id.startsWith('stock/')) return [];
+      const result = stock[step.id.slice('stock/'.length)];
+      if (!result?.total) return [];
+      const label =
+        step.id === 'stock/sd'
+          ? 'SD card'
+          : step.id === 'stock/card-slots'
+            ? 'SD card slots'
+            : step.label;
+      return [{ label, ...result }];
+    });
+  return (
+    <Show when={tests.length}>
+      <section class="body-tests">
+        <h2 class="section-heading">Stock firmware in the emulator</h2>
+        <dl>
+          <For each={tests}>
+            {(test) => (
+              <div>
+                <dt>{test.label}</dt>
+                <dd>
+                  {test.passed ?? 0} / {test.total}{' '}
+                  {test.result === 'stale' ? 'previously passed' : 'passed'}
+                </dd>
+              </div>
+            )}
+          </For>
+        </dl>
+      </section>
+    </Show>
+  );
+}
+function FeatureList(props: { mods: readonly string[]; progress?: FirmwareProgress }) {
+  const [query, setQuery] = createSignal('');
+  const list = createMemo(() => bodyFeatures(props.mods, props.progress));
+  const [showReleased, setShowReleased] = createSignal(true);
+  const included = createMemo(() => list().filter((f) => f.released).length);
+  const pending = () => list().length - included();
+  const both = () => !!(included() && pending());
+  const matches = createMemo(() =>
+    list()
+      .filter((f) => !both() || f.released === showReleased())
+      .filter((f) =>
+        (f.title + ' ' + f.summary + ' ' + f.group)
+          .toLowerCase()
+          .includes(query().trim().toLowerCase()),
+      ),
+  );
+  return (
+    <section class="body-features" id="features">
+      <div class="body-feature-heading">
+        <h2>
+          Features{' '}
+          <Show when={list().length && (!both() || query().trim())}>
+            <small>{matches().length}</small>
+          </Show>
+        </h2>
+        <Show when={both()}>
+          <SegmentedControl
+            label="Feature status"
+            options={[
+              { value: true, label: 'In download (' + included() + ')' },
+              { value: false, label: 'In development (' + pending() + ')' },
+            ]}
+            value={showReleased()}
+            onSelect={setShowReleased}
+          />
+        </Show>
+        <Show when={list().length > 10}>
+          <input
+            type="search"
+            placeholder="Search features"
+            aria-label="Search features"
+            value={query()}
+            onInput={(e) => setQuery(e.currentTarget.value)}
+          />
+        </Show>
+        <a href={manualRoot}>Manual ›</a>
+      </div>
+      <Show
+        when={matches().length}
+        fallback={
+          <p>{list().length ? 'No matching features.' : 'No documented Fujimod features yet.'}</p>
+        }
+      >
+        <For each={catalog.groups}>
+          {(group) => {
+            const rows = () => matches().filter((f) => f.group === group);
+            return (
+              <Show when={rows().length}>
+                <h3 class="section-heading">{group}</h3>
+                <div class="body-feature-grid">
+                  <For each={rows()}>
+                    {(feature) => (
+                      <a href={feature.href}>
+                        <div>
+                          <FeatureIcon name={feature.icon} />
+                        </div>
+                        <div>
+                          <strong>{feature.title}</strong>
+                          <Show when={!both() && !feature.released}>
+                            <small>In development</small>
+                          </Show>
+                          <p>{feature.summary}</p>
+                        </div>
+                      </a>
+                    )}
+                  </For>
+                </div>
+              </Show>
+            );
+          }}
+        </For>
+      </Show>
+    </section>
+  );
+}
+
+export default function BodyPage(props: { body: Body }) {
+  const { model } = props.body;
+  const progress = cameraProgress[model];
+  return (
+    <CameraSession model={model}>
+      {(state, emulator) => {
+        const release = () => state.release?.firmwares.find((f) => f.model === model);
+        const available = () =>
+          state.release &&
+          releaseCameras(
+            state.release.firmwares,
+            state.catalog.firmwares,
+            state.release.sd_card_files ?? [],
+          ).some((camera) => camera.model === model);
+        return (
+          <div class="body-page" data-body={model}>
+            <a class="all-cameras" href="/#camera-table">
+              ‹ All cameras
+            </a>
+            <div class={{ 'body-overview': true, 'with-download': !!available() }}>
+              <Portrait
+                body={props.body}
+                progress={progress}
+                ready={state.catalogReady}
+                release={release() && state.release?.release}
+              />
+              <Show when={available()}>
+                <SdBootV2Download
+                  initialModel={model}
+                  release={state.release}
+                  catalog={state.catalog.firmwares}
+                />
+              </Show>
+              <Progress progress={progress} />
+            </div>
+            {emulator}
+            <Show
+              when={progress && !state.cameras.some((c) => c.emu && c.firmware.model === model)}
+            >
+              <EmulatorResults progress={progress} />
+            </Show>
+            <FeatureList mods={release()?.mods ?? []} progress={progress} />
+          </div>
+        );
+      }}
+    </CameraSession>
+  );
+}

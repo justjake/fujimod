@@ -16,7 +16,7 @@ function support(id: string, model: string, mod: boolean): CameraSupport {
     emu: true,
   };
 }
-function mount(props: { busy?: boolean; message?: string; error?: boolean } = {}) {
+function mount(props: { stock?: boolean; busy?: boolean; message?: string; error?: boolean } = {}) {
   const launch = vi.fn();
   const root = document.createElement('div');
   document.body.append(root);
@@ -24,7 +24,7 @@ function mount(props: { busy?: boolean; message?: string; error?: boolean } = {}
     () => (
       <CameraLauncher
         ready
-        supported={[support('xm1-150', 'X-M1', false), support('x70-110', 'X70', true)]}
+        target={props.stock ? support('xm1-150', 'X-M1', false) : support('x70-110', 'X70', true)}
         busy={props.busy ?? false}
         message={props.message ?? ''}
         error={props.error ?? false}
@@ -53,4 +53,11 @@ test('a failed launch shows its error and offers the button again', () => {
 
 test('the button waits while a camera is busy', () => {
   expect(mount({ busy: true }).button.disabled).toBe(true);
+});
+
+test('a stock launch uses the selected body without enabling Fujimod', () => {
+  const { launch, button } = mount({ stock: true });
+  expect(button.textContent).toBe('Launch X-M1');
+  button.click();
+  expect(launch).toHaveBeenCalledWith(expect.objectContaining({ id: 'xm1-150' }), false);
 });

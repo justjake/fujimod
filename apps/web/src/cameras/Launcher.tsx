@@ -3,32 +3,26 @@ import type { Firmware } from '../catalog';
 import type { CameraSupport } from '../home/state';
 import './launcher.css';
 
-/** This release ships Fujimod for the X70 only. */
-const LAUNCHED = 'x70-110';
-
-/** One button: the loading list downloads the official firmware and starts Fujimod. */
 export function CameraLauncher(props: {
   ready: boolean;
-  supported: CameraSupport[];
+  target?: CameraSupport;
   busy: boolean;
   message: string;
   error: boolean;
-  launch: (firmware: Firmware) => void;
+  launch: (firmware: Firmware, enabled: boolean) => void;
 }) {
-  const target = () =>
-    props.supported.find((entry) => entry.firmware.id === LAUNCHED && entry.mod && entry.emu)
-      ?.firmware;
   return (
     <div class={{ launcher: true, 'launcher-pending': !props.ready }}>
       <button
         class="launch-fujimod"
-        disabled={!target() || props.busy}
+        disabled={!props.target || props.busy}
         onClick={() => {
-          const firmware = target();
-          if (firmware) props.launch(firmware);
+          if (props.target) props.launch(props.target.firmware, props.target.mod);
         }}
       >
-        Launch Fujimod
+        {props.target && !props.target.mod
+          ? 'Launch ' + props.target.firmware.model
+          : 'Launch Fujimod'}
       </button>
       <Show when={props.error && props.message}>
         <p class="launch-error" role="alert">

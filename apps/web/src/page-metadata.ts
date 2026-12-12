@@ -1,3 +1,4 @@
+import { bodyAt } from './bodies/routes.ts';
 import { fluidKitPageAt, fluidKitPlayground, fluidKitRoot } from './docs/fluid-kit-pages';
 import { componentHref, isFluidKit } from './docs/sdk-routes';
 import { focalComponents } from './docs/sdk-data';
@@ -78,6 +79,14 @@ export function pageMetadata(path: string) {
     };
   }
   const normalized = path.endsWith('/') ? path : path + '/';
+  const body = bodyAt(normalized);
+  if (body)
+    return {
+      title: body.model + ' · Fujimod',
+      description:
+        'Fujimod support, controls and development progress for the Fujifilm ' + body.model + '.',
+      canonical: siteOrigin + normalized,
+    };
   if (manualPageTitle && isManualPath(normalized))
     return {
       title: `${manualPageTitle(normalized)} · Fujimod`,

@@ -1,3 +1,4 @@
+import { specs } from './specs.ts';
 // Front elevations in mm, looking toward the lens.
 import {
   box,
@@ -820,65 +821,20 @@ function pocket(m: string, w: number, h: number, cx: number) {
 }
 
 type Draw = (model: string, width: number, height: number, lensX: number) => string;
-// Model, published W × H × D (mm), optical axis from front left, front renderer.
-// The same axis measured from the other side sets the top view’s lens and finder. The GFX 50S
-// is drawn without its removable EVF. Strap lugs may project beyond the body.
-export const bodies: [string, number, number, number, number, Draw][] = [
-  ['GFX 50R', 160.7, 96.5, 66.4, 89.25, gfx],
-  ['GFX 50S', 147.5, 94.2, 91.4, 97.1, gfx],
-  ['GFX100S', 150, 104.2, 87.2, 95, gfx],
-  ['GFX100 II', 152.4, 117.4, 98.6, 96.4, gfx],
-  ['GFX100RF', 133.5, 90.4, 76.5, 81.6, gfx],
-  ['X-Pro1', 139.5, 81.8, 42.5, 75.9, pro],
-  ['X-Pro2', 140.5, 82.8, 45.9, 76.6, pro],
-  ['X-Pro3', 140.5, 82.8, 46.1, 76.6, pro],
-  ['X-E1', 129, 74.9, 38.3, 72.5, xE],
-  ['X-E2', 129, 74.9, 37.2, 72.5, xE],
-  ['X-E2S', 129, 74.9, 37.2, 72.5, xE],
-  ['X-E3', 121.3, 73.9, 42.7, 70.4, xE],
-  ['X-E4', 121.3, 72.9, 32.7, 69.2, xE],
-  ['X-E5', 124.9, 72.9, 39.1, 70.2, xE],
-  ['X-H1', 139.8, 97.3, 85.5, 86.3, sports],
-  ['X-H2', 136.3, 92.9, 84.6, 83, sports],
-  ['X-H2S', 136.3, 92.9, 84.6, 83, sports],
-  ['X-S10', 126, 85.1, 65.4, 77.6, sports],
-  ['X-S20', 127.7, 85.1, 65.4, 80, sports],
-  ['X-T1', 129, 89.8, 46.7, 76.4, xT],
-  ['X-T2', 132.5, 91.8, 49.2, 76.1, xT],
-  ['X-T3', 132.5, 92.8, 58.8, 76.1, xT],
-  ['X-T4', 134.6, 92.8, 63.8, 76.1, xT],
-  ['X-T5', 129.5, 91, 63.8, 75, xT],
-  ['X-T10', 118.4, 82.8, 40.8, 67.25, xT],
-  ['X-T20', 118.4, 82.8, 41.4, 67.25, xT],
-  ['X-T30', 118.4, 82.8, 46.8, 67.25, xT],
-  ['X-T30 II', 118.4, 82.8, 46.8, 67.25, xT],
-  ['X-T30 III', 118.4, 82.8, 46.8, 67.25, xT],
-  ['X-T50', 123.8, 84, 48.8, 71.8, xT],
-  ['X-T100', 121, 83, 47.4, 66.9, entryT],
-  ['X-T200', 121, 83.7, 55.1, 68.4, entryT],
-  ['X-M1', 116.9, 66.5, 39, 66.9, smallBody],
-  ['X-M5', 111.9, 66.6, 38, 67.1, smallBody],
-  ['X-A1', 116.9, 66.5, 39, 66.9, smallBody],
-  ['X-A2', 116.9, 66.5, 40.4, 66.9, smallBody],
-  ['X-A3', 116.9, 66.9, 40.4, 66.25, smallBody],
-  ['X-A5', 116.9, 67.7, 40.4, 66.25, smallBody],
-  ['X-A7', 119, 67.7, 41.2, 68.5, smallBody],
-  ['X-A10', 116.9, 67.4, 40.4, 66.25, smallBody],
-  ['X-A20', 116.9, 67.4, 40.4, 66.25, smallBody],
-  ['X100', 126.5, 74.4, 53.9, 75.7, rangefinder],
-  ['X100S', 126.5, 74.4, 53.9, 75.7, rangefinder],
-  ['X100T', 126.5, 74.4, 52.4, 75.7, rangefinder],
-  ['X100F', 126.5, 74.8, 52.4, 75.7, rangefinder],
-  ['X100V', 128, 74.8, 53.3, 74.8, rangefinder],
-  ['X100VI', 128, 74.8, 55.3, 74.8, rangefinder],
-  ['X70', 112.5, 64.4, 44.4, 67.5, compact],
-  ['XF10', 112.5, 64.4, 41, 68.1, pocket],
-  ['X10', 117, 69.6, 56.8, 65.5, zoomCompact],
-  ['X20', 117, 69.6, 56.8, 65.5, zoomCompact],
-  ['X30', 118.7, 71.6, 60.3, 67.7, zoomCompact],
-  ['XQ1', 100, 58.5, 33.3, 56.8, pocket],
-  ['XQ2', 100, 58.5, 33.3, 56.8, pocket],
-  ['XF1', 107.9, 61.5, 33, 64.8, pocket],
-  ['X half', 105.8, 64.3, 45.8, 56.9, pocket],
-  ['X-S1', 135, 107, 149, 80.4, bridge],
-];
+const renderers = {
+  gfx,
+  pro,
+  xE,
+  sports,
+  xT,
+  entryT,
+  smallBody,
+  rangefinder,
+  compact,
+  pocket,
+  zoomCompact,
+  bridge,
+};
+export const bodies: [string, number, number, number, number, Draw][] = specs.map(
+  ([model, w, h, d, axis, renderer]) => [model, w, h, d, axis, renderers[renderer]],
+);
