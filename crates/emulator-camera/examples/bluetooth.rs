@@ -182,6 +182,15 @@ fn run() -> Result<(), String> {
                 let diagnostic = p.save();
                 Ok(json!({
                     "sent_count": p.sent_count(),
+                    "first_command": match p.sent() {
+                        [1,lo,hi,..]=>Some(format!("{:#06x}",u16::from_le_bytes([*lo,*hi]))),
+                        _=>None,
+                    },
+                    "rx_bytes": diagnostic["rx"]["bytes"].as_u64().unwrap_or(0),
+                    "interrupt_mask": diagnostic["imsc"],
+                    "raw_interrupts": diagnostic["ris"],
+                    "fifo_levels": diagnostic["ifls"],
+                    "control": diagnostic["cr"],
                     "bluetooth": diagnostic.get("bluetooth"),
                     "advertising": p.bluetooth_advertisement().is_some()
                 }))
