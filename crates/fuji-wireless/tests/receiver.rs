@@ -4,6 +4,7 @@ use fujimod_fuji_wireless::{
     discovery::Purpose,
     import::Destination,
     receiver::{Error, Limits, Outcome, Receiver},
+    selection::{self, Action, Page, Picker},
 };
 use fujimod_photo_metadata::{GeotagOptions, Location, Track, TrackPoint};
 use std::{
@@ -211,7 +212,24 @@ fn replies(saved: bool) -> Vec<u8> {
     bytes
 }
 
-fn run_import(disk: &mut wireless::storage::Disk, saved: bool) -> Outcome {
+struct SelectUnsaved(bool);
+impl Picker for SelectUnsaved {
+    async fn choose(&mut self, page: &Page) -> wireless::Result<Action> {
+        assert_eq!(page.camera, "RECEIPT-CAMERA");
+        assert_eq!(page.items.len(), 1);
+        let item = &page.items[0];
+        assert_eq!(item.saved, self.0);
+        Ok(if item.saved {
+            Action::Done
+        } else if item.selected {
+            Action::Download
+        } else {
+            Action::Toggle(item.handle)
+        })
+    }
+}
+
+fn run_import(disk: &mut wireless::storage::Disk, saved: bool, interactive: bool) -> Outcome {
     let (mut receiver, notify, ptp) = setup(Purpose::Import, Duration::from_secs(3));
     let address = receiver.local_addr().unwrap();
     let peer = std::thread::spawn(move || {
@@ -228,17 +246,24 @@ fn run_import(disk: &mut wireless::storage::Disk, saved: bool) -> Outcome {
         assert!(!sent.is_empty());
     });
     let mut updates = vec![];
-    let result = receiver
-        .receive(
+    let mut progress = |p: wireless::import::Progress| {
+        updates.push(p);
+        p.saved == 0 // publication of the last item has already completed
+    };
+    let cancel = AtomicBool::new(false);
+    let result = if interactive {
+        receiver.receive_with_picker(
             disk,
             |_, _, _| true,
-            &AtomicBool::new(false),
-            |p| {
-                updates.push(p);
-                p.saved == 0 // publication of the last item has already completed
-            },
+            &cancel,
+            selection::Limits::default(),
+            &mut SelectUnsaved(saved),
+            &mut progress,
         )
-        .unwrap();
+    } else {
+        receiver.receive(disk, |_, _, _| true, &cancel, &mut progress)
+    }
+    .unwrap();
     peer.join().unwrap();
     assert!(!updates.is_empty());
     result
@@ -246,6 +271,15 @@ fn run_import(disk: &mut wireless::storage::Disk, saved: bool) -> Outcome {
 
 #[test]
 fn geotagged_import_uses_original_receipt_on_reconnect() {
+    geotag_and_reconnect(false);
+}
+
+#[test]
+fn selected_geotagged_import_recognizes_receipt_on_reconnect() {
+    geotag_and_reconnect(true);
+}
+
+fn geotag_and_reconnect(interactive: bool) {
     let root = tempfile::tempdir().unwrap();
     let location = Location {
         latitude: 10.0,
@@ -266,7 +300,7 @@ fn geotagged_import_uses_original_receipt_on_reconnect() {
         .unwrap()
         .with_geotagging(track, options, 4)
         .with_camera_date_fallback();
-    let result = run_import(&mut disk, false);
+    let result = run_import(&mut disk, false, interactive);
     let Outcome::Imported {
         camera_name,
         progress,
@@ -298,7 +332,7 @@ fn geotagged_import_uses_original_receipt_on_reconnect() {
     drop(disk);
 
     let mut reopened = wireless::storage::Disk::open(root.path()).unwrap();
-    let Outcome::Imported { progress, .. } = run_import(&mut reopened, true) else {
+    let Outcome::Imported { progress, .. } = run_import(&mut reopened, true, interactive) else {
         panic!("not an import")
     };
     assert_eq!(
@@ -394,4 +428,57 @@ fn oversized_deadlines_are_rejected_before_binding() {
         2,
     );
     assert!(matches!(result, Err(Error::InvalidLimits)));
+}
+
+struct Wait<'a>(Option<&'a AtomicBool>);
+impl Picker for Wait<'_> {
+    async fn choose(&mut self, _: &Page) -> wireless::Result<Action> {
+        if let Some(cancel) = self.0 {
+            cancel.store(true, Ordering::Relaxed);
+        }
+        std::future::pending().await
+    }
+}
+
+#[test]
+fn idle_picker_aborts_on_cancellation_or_reply_timeout() {
+    for cancel in [true, false] {
+        let (mut receiver, notify, ptp) = setup(Purpose::Import, Duration::from_secs(3));
+        let address = receiver.local_addr().unwrap();
+        let peer = std::thread::spawn(move || {
+            discovery(address, notify, Purpose::Import);
+            let (mut socket, _) = ptp.accept().unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            socket.read_exact(&mut [0; 82]).unwrap();
+            let mut bytes = introduction_replies();
+            bytes.extend(data(8, &info()));
+            for tx in 9..=11 {
+                bytes.extend(ok(tx));
+            }
+            socket.write_all(&bytes).unwrap();
+            let mut sent = vec![];
+            socket.read_to_end(&mut sent).unwrap();
+            assert!(sent.ends_with(&fujimod_ptp::END));
+        });
+        let flag = AtomicBool::new(false);
+        let result = receiver.receive_with_picker(
+            &mut Store,
+            |_, _, _| true,
+            &flag,
+            selection::Limits {
+                idle_timeout: Duration::from_millis(30),
+                ..Default::default()
+            },
+            &mut Wait(cancel.then_some(&flag)),
+            |_| true,
+        );
+        peer.join().unwrap();
+        if cancel {
+            assert!(matches!(result, Err(Error::Canceled)), "{result:?}");
+        } else {
+            assert!(matches!(result, Err(Error::TimedOut)), "{result:?}");
+        }
+    }
 }
