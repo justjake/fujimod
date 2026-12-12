@@ -147,6 +147,7 @@ enum AssetFailure: String, Encodable { case missing, denied, unavailable }
 
 enum Input: Encodable {
   case refresh
+  case transferExpired(request: UInt64)
   case launch(name: String, hotspot: Bool, camera: String? = nil, resume: Bool)
   case navigate(tab: Screen)
   case invoke(action: String, id: String? = nil, handle: UInt32? = nil)
@@ -168,6 +169,8 @@ enum Input: Encodable {
 
 enum Operation: Decodable {
   case loadHistory
+  case beginTransfer(request: UInt64)
+  case endTransfer(request: UInt64)
   case authorizePhotos(run: UInt64)
   case receive(run: UInt64, camera: String?)
   case stop
