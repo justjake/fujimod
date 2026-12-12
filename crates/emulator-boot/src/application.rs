@@ -20,6 +20,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 /// A portable application entry. Resolve the complete board and startup records
@@ -170,7 +171,7 @@ type StartParts = (
 /// The start the firmware's catalog application startup declares, built from
 /// the update: the images the stock loader places, its boot-information
 /// block, the NOR contents and the statistics buffers the processor reads.
-fn catalog_start(resolved: &ResolvedConfiguration, update: &[u8]) -> Result<StartParts, String> {
+fn catalog_start(resolved: &ResolvedConfiguration, update: Vec<u8>) -> Result<StartParts, String> {
     use fujimod_catalog::application_startup::{ApplicationKind, ImageEncoding};
     let firmware = &resolved.reference.firmware.id;
     let startup = resolved
@@ -180,7 +181,12 @@ fn catalog_start(resolved: &ResolvedConfiguration, update: &[u8]) -> Result<Star
         .ok_or_else(|| {
             format!("firmware {firmware} declares no application startup; name an application plan")
         })?;
-    let inverted: Vec<u8> = update.iter().map(|byte| !byte).collect();
+    // The verified input is owned here. Decode in place so startup does not
+    // keep a second full update in the browser's linear memory.
+    let mut inverted = update;
+    for byte in &mut inverted {
+        *byte = !*byte;
+    }
     let digest = |data: &[u8]| format!("{:x}", Sha256::digest(data));
     let extent = |offset: u64, size: u64| {
         usize::try_from(offset)
@@ -740,7 +746,7 @@ pub fn open(resolved: &ResolvedConfiguration, startup: Startup) -> Result<Starte
                 assets,
             )
         }
-        None => catalog_start(resolved, &update)?,
+        None => catalog_start(resolved, update)?,
     };
     let camera_settings = if startup.camera_settings.is_empty() {
         Value::Null
@@ -781,6 +787,8 @@ pub fn open(resolved: &ResolvedConfiguration, startup: Startup) -> Result<Starte
             crate::journal_settings::place(resolved, nor, &startup.camera_settings)?
         }
     };
+    // The first boot and any cold restart use the same immutable images.
+    let images: BootImages = images.into();
     let mut files = document.card_files;
     for (name, bytes) in crate::media::read_files(&startup.card_files)? {
         if files.insert(name.clone(), bytes).is_some() {
@@ -957,10 +965,12 @@ fn initialize_application(
     Ok(rate)
 }
 
+type BootImages = Arc<[(u64, Vec<u8>)]>;
+
 struct Xp4Restart {
     resolved: ResolvedConfiguration,
     inputs: Xp4Inputs,
-    images: Vec<(u64, Vec<u8>)>,
+    images: BootImages,
 }
 
 struct XppInputs {
@@ -978,7 +988,7 @@ struct XppInputs {
 struct XppRestart {
     resolved: ResolvedConfiguration,
     inputs: XppInputs,
-    images: Vec<(u64, Vec<u8>)>,
+    images: BootImages,
 }
 
 impl ColdBoot for XppRestart {
