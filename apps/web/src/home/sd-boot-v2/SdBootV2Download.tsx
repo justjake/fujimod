@@ -30,7 +30,18 @@ export function SdBootV2Download(props: {
   const cameras = createMemo(() =>
     props.release ? releaseCameras(props.release.firmwares, props.catalog, card()) : [],
   );
-  const [chosenIds, setChosenIds] = createSignal<ReadonlySet<string>>(new Set());
+  const [editedIds, setEditedIds] = createSignal<ReadonlySet<string>>();
+  const chosenIds = createMemo(() => {
+    const initial = props.selection?.models ?? ['X70'];
+    return (
+      editedIds() ??
+      new Set(
+        cameras()
+          .filter((camera) => initial.includes(camera.model))
+          .map((camera) => camera.id),
+      )
+    );
+  });
   const [excluded, setExcludedPaths] = createSignal<ReadonlySet<string>>(new Set());
   const [customizing, setCustomizing] = createSignal(false);
   const [releases, setReleases] = createSignal<ReadonlyMap<string, SdBootV2Release | Error>>(
@@ -75,29 +86,23 @@ export function SdBootV2Download(props: {
   );
   const pending = () => chosen().some((camera) => !releases().has(camera.id));
   function choose(camera: CardCamera, checked: boolean) {
-    setChosenIds((ids) => {
-      const next = new Set(ids);
-      if (checked) next.add(camera.id);
-      else next.delete(camera.id);
-      return next;
-    });
+    const next = new Set(chosenIds());
+    if (checked) next.add(camera.id);
+    else next.delete(camera.id);
+    setEditedIds(next);
     setError('');
-    if (!props.selection) return;
-    const base = props.release?.assetBase;
-    if (!checked || releases().has(camera.id) || !base) return;
-    void loadOtaRelease(base, camera.id)
-      .catch((reason: unknown) => Error(shownError(reason)))
-      .then((value) => setReleases((map) => new Map(map).set(camera.id, value)));
   }
-  let preselected = false;
-  createEffect(cameras, (list) => {
-    if (preselected || !list.length) return;
-    preselected = true;
-    const initial = props.selection?.models ?? ['X70'];
-    for (const camera of list) if (initial.includes(camera.model)) choose(camera, true);
-  });
+  const requested = new Set<string>();
   createEffect(chosen, (selection) => {
-    if (selection.length) props.selection?.onChange(selection.map((camera) => camera.model));
+    if (!props.selection || !selection.length || !props.release) return;
+    props.selection.onChange(selection.map((camera) => camera.model));
+    for (const { id } of selection) {
+      if (requested.has(id)) continue;
+      requested.add(id);
+      void loadOtaRelease(props.release.assetBase, id)
+        .catch((reason: unknown) => Error(shownError(reason)))
+        .then((value) => setReleases((map) => new Map(map).set(id, value)));
+    }
   });
   function setExcluded(paths: readonly string[], value: boolean) {
     setExcludedPaths((set) => {

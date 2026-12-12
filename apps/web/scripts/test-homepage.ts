@@ -5,6 +5,7 @@ import { resolve } from 'node:path';
 import { chromium, webkit, devices } from 'playwright';
 import { unzipSync, strFromU8 } from 'fflate';
 import { manualPageAt } from '../src/docs/manual-data.ts';
+import { personalNoteDate } from '../src/personal-note.ts';
 import { loadRelease } from '../src/patch/release.ts';
 import {
   loadOtaRelease,
@@ -76,8 +77,10 @@ for (const engine of [chromium, webkit]) {
       else assert.ok(cardGeometry.x > sectionGeometry.x);
       assert.equal(
         await page.locator('.release-personal-note time').getAttribute('datetime'),
-        await page.locator('.home-release-title time').getAttribute('datetime'),
+        personalNoteDate,
       );
+      const published = await page.locator('.home-release-title time').getAttribute('datetime');
+      assert.ok(published && Number.isFinite(Date.parse(published)));
       assert.ok(
         await page
           .locator('.home-release-notes .release-notes')

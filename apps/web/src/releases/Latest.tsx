@@ -50,6 +50,7 @@ function Release(props: { release: LoadedRelease }) {
       </Show>
       <div hidden={notes()}>
         <Show
+          keyed
           when={selected?.length && !conflict ? selected : undefined}
           fallback={
             <section class="release-picker">
@@ -68,7 +69,7 @@ function Release(props: { release: LoadedRelease }) {
         >
           {(models) => (
             <SdBootV2Download
-              selection={{ models: models(), onChange: updateSelection }}
+              selection={{ models, onChange: updateSelection }}
               release={release}
               catalog={catalog}
             />
@@ -101,6 +102,7 @@ export default function LatestRelease() {
     <SiteFrame>
       <main class="latest-release">
         <Show
+          keyed
           when={release()}
           fallback={
             <p role="status">
@@ -108,7 +110,7 @@ export default function LatestRelease() {
             </p>
           }
         >
-          {(current) => <Release release={current()} />}
+          {(current) => <Release release={current} />}
         </Show>
       </main>
     </SiteFrame>
