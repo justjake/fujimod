@@ -2,10 +2,12 @@
 use std::cell::UnsafeCell;
 #[cfg(not(target_os = "emscripten"))]
 mod native;
+mod paged;
 pub mod pages;
 const ZERO_MAP_THRESHOLD: usize = 1 << 20;
 
 enum Storage {
+    Paged(paged::Blocks),
     Boxed(Box<[UnsafeCell<u8>]>),
     // Anonymous zero-filled pages, faulted in on first touch. A freshly mapped
     // 512 MiB DRAM costs microseconds; a recycled calloc block is re-cleared.
@@ -108,6 +110,7 @@ impl Backing {
     }
     pub fn as_ptr(&self) -> *mut u8 {
         match &self.storage {
+            Storage::Paged(_) => panic!("paged guest RAM requires chunk access"),
             Storage::Boxed(cells) => cells.as_ptr().cast::<u8>().cast_mut(),
             #[cfg(not(target_os = "emscripten"))]
             Storage::Mapped(pointer, _) => *pointer,
@@ -119,6 +122,7 @@ impl Backing {
     }
     pub fn len(&self) -> usize {
         match &self.storage {
+            Storage::Paged(blocks) => blocks.size,
             Storage::Boxed(cells) => cells.len(),
             #[cfg(not(target_os = "emscripten"))]
             Storage::Mapped(_, size) => *size,

@@ -177,18 +177,47 @@ impl Tracker {
     /// processor resumes, re-arm its backing observers to flush cached TLBs.
     /// Every host/DMA write must call `mark` in the same physical domain.
     pub unsafe fn capture(&self, pointer: *const u8) -> Image {
+        unsafe { self.capture_with(true, |offset| Ok(pointer.add(offset))) }
+    }
+
+    /// # Safety
+    /// Every page is readable at `pointer`; all CPUs are stopped.
+    pub unsafe fn capture_all(&self, pointer: *const u8) -> Image {
+        unsafe { self.capture_with(false, |offset| Ok(pointer.add(offset))) }
+    }
+
+    /// Paged blocks may appear between keyframes without an observer. Scan
+    /// resident blocks at every stopped boundary and share untouched pages.
+    /// # Safety
+    /// Same stopped CPU and DMA contract as `capture`.
+    pub unsafe fn capture_backing(&self, backing: &super::Backing, full: bool) -> Image {
+        assert_eq!(self.len, backing.len());
+        unsafe {
+            self.capture_with(!full && !backing.is_paged(), |offset| {
+                backing.resident(offset).map(|p| p.cast_const())
+            })
+        }
+    }
+
+    unsafe fn capture_with(
+        &self,
+        tracked: bool,
+        page_at: impl Fn(usize) -> Result<*const u8, u8>,
+    ) -> Image {
         let previous = self.base.borrow();
         let mut pages = Vec::with_capacity(self.len.div_ceil(PAGE_BYTES));
         for offset in (0..self.len).step_by(PAGE_BYTES) {
             let index = offset / PAGE_BYTES;
             let size = PAGE_BYTES.min(self.len - offset);
             let old = previous.as_ref().and_then(|p| p.pages.get(index));
-            if let Some(old) = old.filter(|_| !self.dirty(index)) {
+            if let Some(old) = old.filter(|_| tracked && !self.dirty(index)) {
                 pages.push(old.clone());
                 continue;
             }
-            let bytes = unsafe { std::slice::from_raw_parts(pointer.add(offset), size) };
-            pages.push(retain(old, bytes));
+            pages.push(match page_at(offset) {
+                Ok(pointer) => retain(old, unsafe { std::slice::from_raw_parts(pointer, size) }),
+                Err(fill) => uniform(fill).clone(),
+            });
         }
         let image = Image {
             len: self.len,
@@ -199,34 +228,37 @@ impl Tracker {
         image
     }
 
-    /// Read every page, reusing an equal previous page or a shared uniform
-    /// page. Host writes that bypass dirty tracking are still observed.
-    /// # Safety
-    /// Every page is readable at `pointer`; all CPUs are stopped.
-    pub unsafe fn capture_all(&self, pointer: *const u8) -> Image {
-        let previous = self.base.borrow();
-        let mut pages = Vec::with_capacity(self.len.div_ceil(PAGE_BYTES));
-        for offset in (0..self.len).step_by(PAGE_BYTES) {
-            let index = offset / PAGE_BYTES;
-            let size = PAGE_BYTES.min(self.len - offset);
-            let old = previous.as_ref().and_then(|p| p.pages.get(index));
-            let bytes = unsafe { std::slice::from_raw_parts(pointer.add(offset), size) };
-            pages.push(retain(old, bytes));
-        }
-        let image = Image {
-            len: self.len,
-            pages: pages.into(),
-        };
-        drop(previous);
-        self.set_base(&image);
-        image
-    }
     /// # Safety
     /// Exclusive paused access to writable backing. Notify code caches and
     /// monitors of the returned ranges, then re-arm all engine observers.
     pub unsafe fn restore(
         &self,
         image: &Image,
+        pointer: *mut u8,
+    ) -> Result<Vec<(usize, usize)>, String> {
+        unsafe { self.restore_with(image, None, pointer) }
+    }
+
+    /// # Safety
+    /// As for `restore`, all processors and devices must be stopped.
+    pub unsafe fn restore_backing(
+        &self,
+        image: &Image,
+        backing: &super::Backing,
+    ) -> Result<Vec<(usize, usize)>, String> {
+        if self.len != backing.len() {
+            return Err("keyframe backing extent differs".into());
+        }
+        if backing.is_paged() {
+            unsafe { self.restore_with(image, Some(backing), std::ptr::null_mut()) }
+        } else {
+            unsafe { self.restore(image, backing.as_ptr()) }
+        }
+    }
+    unsafe fn restore_with(
+        &self,
+        image: &Image,
+        paged: Option<&super::Backing>,
         pointer: *mut u8,
     ) -> Result<Vec<(usize, usize)>, String> {
         if self.len != image.len {
@@ -236,22 +268,40 @@ impl Tracker {
         let mut changed: Vec<(usize, usize)> = Vec::new();
         for (index, page) in image.pages.iter().enumerate() {
             let old = previous.as_ref().and_then(|p| p.pages.get(index));
-            if !self.dirty(index) && old.is_some_and(|old| Arc::ptr_eq(old, page)) {
+            if paged.is_none()
+                && !self.dirty(index)
+                && old.is_some_and(|old| Arc::ptr_eq(old, page))
+            {
                 continue;
             }
             let offset = index * PAGE_BYTES;
             let size = PAGE_BYTES.min(self.len - offset);
-            let current = unsafe { std::slice::from_raw_parts(pointer.add(offset), size) };
+            let destination = if let Some(backing) = paged {
+                match backing.resident(offset) {
+                    Ok(pointer) => pointer,
+                    Err(fill)
+                        if Arc::ptr_eq(page, uniform(fill))
+                            || page[..size].iter().all(|&b| b == fill) =>
+                    {
+                        continue;
+                    }
+                    Err(_) => backing.chunk(offset)?.0.as_ptr(),
+                }
+            } else {
+                unsafe { pointer.add(offset) }
+            };
+            let current = unsafe { std::slice::from_raw_parts(destination, size) };
             if current == &page[..size] {
                 continue;
             }
-            unsafe { std::ptr::copy_nonoverlapping(page.as_ptr(), pointer.add(offset), size) };
+            unsafe { std::ptr::copy_nonoverlapping(page.as_ptr(), destination, size) };
             fujimod_perf::add_bytes(
                 fujimod_perf::ByteCounter::CheckpointPagesCopied,
                 size as u64,
             );
             if let Some((start, bytes)) = changed.last_mut()
                 && *start + *bytes == offset
+                && paged.is_none_or(|b| b.chunk_start(offset) != offset)
             {
                 *bytes += size;
             } else {
