@@ -2598,7 +2598,7 @@
             "pulses_per_radius": 16,
             "target_position": 320
           },
-          "phase_source": 1
+          "phase_source": 0
         },
         "lz": {
           "kind": "lz",
@@ -3702,7 +3702,7 @@
           ]
         },
         "focus_imaging": {
-          "basis": "Declared catalog input.",
+          "basis": "In the X30 1.03 emulator, REC clocks the primary image input continuously. The secondary input produces one startup edge, leaving live view and the shooting menu waiting for another frame.",
           "contrast": {
             "kind": "squared_horizontal_gradients",
             "luma_bits": 12
@@ -3710,7 +3710,7 @@
           "face_detector": {
             "mode": "retained_words"
           },
-          "frame_phase": 1,
+          "frame_phase": 0,
           "input_clock_mode": "source_mask",
           "input_command": "packed_words",
           "input_period_ticks": 200000,
