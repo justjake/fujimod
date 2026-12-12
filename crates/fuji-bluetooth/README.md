@@ -433,7 +433,7 @@ Run `cargo test -p fujimod-fuji-bluetooth --test virtual_controller` to exercise
 basic registration and a GPS update through a simulated Bluetooth controller.
 The [test](tests/virtual_controller.rs) reads the token from a legacy advertisement.
 A scripted camera host reads the SDK requests from the UART, verifies their bytes
-and writes the replies. The [controller guide](../emulator-parts-io/BLUETOOTH.md)
+and writes the replies. The [controller guide](../emulator-parts-bluetooth/README.md)
 describes the board configuration and the remaining camera startup work.
 
 `att::Client::discover` takes an exclusive connected `att::Bearer`, the requested

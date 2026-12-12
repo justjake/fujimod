@@ -1,6 +1,8 @@
 //! A single-link virtual LE controller on an H4 UART. The external central
 //! exchanges L2CAP frames. ATT and GATT belong to the two hosts.
-//! See BLUETOOTH.md for the supported HCI commands and limits.
+//! See README.md for the supported HCI commands and limits.
+mod broadcom;
+use broadcom::Broadcom;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 
@@ -8,13 +10,24 @@ const ACL_BYTES: usize = 251;
 const MAX_FRAME: usize = 521; // L2CAP header and a maximum-size ATT PDU
 const QUEUE: usize = 16;
 const HANDLE: u16 = 1;
+// BR/EDR Not Supported, LE Supported (Controller), Extended Features.
+const LMP_FEATURES: [u8; 8] = [0, 0, 0, 0, 0x60, 0, 0, 0x80];
 const LE_META: u64 = 1 << 61;
 const DISCONNECTION_COMPLETE: u64 = 1 << 4;
+
+/// Vendor commands are opt-in. The standard model refuses them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Model {
+    Standard,
+    Broadcom,
+}
 
 /// An explicitly assigned public device address in HCI byte order.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
+    pub model: Model,
     pub address: [u8; 6],
 }
 
@@ -41,10 +54,13 @@ struct Frame(#[serde(with = "fujimod_emulator_devices::checkpoint::bytes")] Vec<
 #[serde(deny_unknown_fields)]
 pub struct Controller {
     config: Config,
+    broadcom: Option<Broadcom>,
     #[serde(with = "fujimod_emulator_devices::checkpoint::bytes")]
     packet: Vec<u8>,
     event_mask: u64,
     le_mask: u64,
+    #[serde(default)]
+    le_host: bool,
     intervals: [u16; 2],
     channels: u8,
     advertising: bool,
@@ -92,18 +108,20 @@ fn valid_parameters([low, high]: [u16; 2], channels: u8) -> bool {
 }
 
 impl Controller {
-    /// Disconnect returns both Command Status and Disconnection Complete.
-    pub const MAX_RESPONSE_BYTES: usize = 7 + 7;
+    /// H4 Command Complete with status and the supported command mask.
+    pub const MAX_RESPONSE_BYTES: usize = 7 + 64;
 
     pub fn new(config: Config) -> Result<Self, String> {
         if !address_valid(config.address) {
             return Err("invalid virtual Bluetooth address".into());
         }
         Ok(Self {
+            broadcom: (config.model == Model::Broadcom).then(Broadcom::default),
             config,
             packet: Vec::new(),
             event_mask: 0x0000_1fff_ffff_ffff,
             le_mask: 0x1f,
+            le_host: false,
             intervals: [0x0800; 2],
             channels: 7,
             advertising: false,
@@ -120,6 +138,8 @@ impl Controller {
     pub fn valid(&self) -> bool {
         let fragment = &self.fragment.0;
         address_valid(self.config.address)
+            && (self.config.model == Model::Broadcom) == self.broadcom.is_some()
+            && self.broadcom.as_ref().is_none_or(Broadcom::valid)
             && valid_parameters(self.intervals, self.channels)
             && self.data.len() <= 31
             && self.scan_response.len() <= 31
@@ -138,6 +158,7 @@ impl Controller {
     }
     pub fn diagnostic_state(&self) -> serde_json::Value {
         serde_json::json!({
+            "broadcom":self.broadcom.as_ref().map(Broadcom::diagnostic_state),
             "advertising":self.advertising, "connected":self.connected.is_some(),
             "opcode": match self.packet.as_slice() {
                 [1, lo, hi, ..] => Some(format!("{:#06x}",u16::from_le_bytes([*lo,*hi]))),
@@ -190,7 +211,23 @@ impl Controller {
         let [lo, hi] = opcode.to_le_bytes();
         let mut response = vec![4, 0x0e, 4, 1, lo, hi, 0];
         match opcode {
-            0x0c03 if args.is_empty() => *self = Self::new(self.config.clone())?,
+            0x0c03 if args.is_empty() => {
+                // HCI reset leaves the transport baud and controller RAM intact.
+                let mut next = Self::new(self.config.clone())?;
+                next.broadcom = self.broadcom.take();
+                *self = next;
+            }
+            0xfc00..=0xffff if self.broadcom.is_some() => {
+                if self.advertising || self.connected.is_some() {
+                    return Err(
+                        "Bluetooth startup command during active link or advertising".into(),
+                    );
+                }
+                self.broadcom
+                    .as_mut()
+                    .expect("selected above")
+                    .command(opcode, args)?;
+            }
             0x0c01 | 0x2001 if args.len() == 8 => {
                 let mask = u64::from_le_bytes(args.try_into().expect("eight bytes"));
                 if opcode == 0x0c01 {
@@ -199,6 +236,38 @@ impl Controller {
                     self.le_mask = mask;
                 }
             }
+            // Virtual LE-only controller, HCI and LL version 4.0. No physical
+            // manufacturer or firmware revision is inferred from the UART.
+            0x1001 if args.is_empty() => response.extend([6, 0, 0, 6, 0xff, 0xff, 0, 0]),
+            0x1002 if args.is_empty() => {
+                // Core Vol 4 Part E §6.27. Octet 14 bit 4 is reserved.
+                let mut mask = [0u8; 64];
+                mask[0] = 1 << 5; // Disconnect
+                mask[5] = 0xc0; // Set Event Mask, Reset
+                mask[14] = 0xe8; // Version, features, buffer size
+                mask[15] = 1 << 1; // BD_ADDR
+                mask[24] = 0x60; // Read and Write LE Host Support
+                mask[25] = 0xa7; // LE mask, buffers, features, advertising parameters and data
+                mask[26] = 3; // Scan response and advertising enable
+                mask[28] = 1 << 3; // LE Read Supported States
+                response.extend(mask);
+            }
+            0x0c6c if args.is_empty() => response.extend([u8::from(self.le_host), 0]),
+            0x0c6d if args.len() == 2 && args[0] <= 1 => self.le_host = args[0] == 1,
+            0x1003 if args.is_empty() => response.extend(LMP_FEATURES),
+            0x1004 if args.len() == 1 => {
+                // The highest nonzero page changes with LE Supported (Host).
+                response.extend([args[0], u8::from(self.le_host)]);
+                response.extend(match args[0] {
+                    0 => LMP_FEATURES,
+                    1 if self.le_host => 2u64.to_le_bytes(),
+                    _ => [0; 8],
+                });
+            }
+            0x1005 if args.is_empty() => response.extend([0; 7]), // Only dedicated LE buffers.
+            0x2003 if args.is_empty() => response.extend([0; 8]), // No optional LE features.
+            // Connectable undirected advertising and peripheral role, separately.
+            0x201c if args.is_empty() => response.extend(0x84u64.to_le_bytes()),
             0x1009 if args.is_empty() => response.extend(self.config.address),
             0x2002 if args.is_empty() => {
                 response.extend((ACL_BYTES as u16).to_le_bytes());
@@ -251,7 +320,8 @@ impl Controller {
                 return Ok(result);
             }
             0x0c03 | 0x0c01 | 0x2001 | 0x1009 | 0x2002 | 0x2006 | 0x2008 | 0x2009 | 0x200a
-            | 0x0406 => response[6] = 0x12,
+            | 0x0406 | 0x0c6c | 0x0c6d | 0x1004 | 0x1001 | 0x1002 | 0x1003 | 0x1005 | 0x2003
+            | 0x201c => response[6] = 0x12,
             _ => return Err(format!("unsupported Bluetooth HCI command {opcode:#06x}")),
         }
         response[2] = (response.len() - 3) as u8;

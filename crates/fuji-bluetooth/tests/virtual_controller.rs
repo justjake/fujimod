@@ -1,7 +1,7 @@
 //! Real SDK ATT transactions through a PL011/controller with a synthetic camera
 //! host script. No firmware executes and no physical Bluetooth adapter is used.
 use fujimod_emulator_devices::{Cx, Device, test_host::recording::RecordingHost};
-use fujimod_emulator_ip_arm::pl011::{BluetoothConfig, Central, Pl011};
+use fujimod_emulator_ip_arm::pl011::{BluetoothConfig, BluetoothModel, Central, Pl011};
 use fujimod_fuji_bluetooth::{
     AdvertKind, Advertisement, Camera, CameraTime, Error, FujiBle, LOCATION, LocationFix, Options,
     Registration,
@@ -50,8 +50,9 @@ impl CameraHost {
         let mut peer = Self {
             uart: Pl011::with_bluetooth(
                 BASE,
-                Some(297),
+                Some(298),
                 BluetoothConfig {
+                    model: BluetoothModel::Standard,
                     address: [1, 2, 3, 4, 5, 6],
                 },
             )

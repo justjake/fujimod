@@ -2552,12 +2552,15 @@ dependencies = [
  "fujimod-emulator-cpu",
  "fujimod-emulator-devices",
  "fujimod-emulator-exr2-board",
+ "fujimod-emulator-ip-arm",
  "fujimod-emulator-models",
  "fujimod-emulator-parts-lens",
  "fujimod-emulator-session",
+ "fujimod-firmware",
  "fujimod-remote",
  "fujimod-workspace-hack",
  "futures-lite",
+ "png",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -3154,6 +3157,7 @@ name = "fujimod-emulator-ip-arm"
 version = "0.1.0"
 dependencies = [
  "fujimod-emulator-devices",
+ "fujimod-emulator-parts-bluetooth",
  "fujimod-emulator-parts-io",
  "fujimod-workspace-hack",
  "serde",
@@ -3259,6 +3263,16 @@ dependencies = [
  "fujimod-emulator-exr2-system",
  "fujimod-emulator-parts-wifi",
  "fujimod-workspace-hack",
+]
+
+[[package]]
+name = "fujimod-emulator-parts-bluetooth"
+version = "0.1.0"
+dependencies = [
+ "fujimod-emulator-devices",
+ "fujimod-workspace-hack",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

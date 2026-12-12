@@ -56,6 +56,7 @@ mod tests {
     use super::*;
     use fujimod_emulator_devices::test_host::recording::RecordingHost;
     use fujimod_emulator_devices::{Cx, Device};
+    use fujimod_emulator_ip_arm::pl011::BluetoothModel;
 
     const BASE: u64 = 0xff920000;
     const DR: u64 = 0;
@@ -126,12 +127,13 @@ mod tests {
         let port = windows.into_iter().find(|w| w.base == 0xff921000).unwrap();
         assert_eq!(port.kind, "pl011");
         assert_eq!(port.size, WINDOW);
-        assert_eq!(port.options["irq"].as_integer(), Some(297));
+        assert_eq!(port.options["irq"].as_integer(), Some(298));
         assert!(!port.options.contains_key("rl78"));
         port
     }
     fn config() -> BluetoothConfig {
         BluetoothConfig {
+            model: BluetoothModel::Standard,
             address: [1, 2, 3, 4, 5, 6],
         }
     }
@@ -162,7 +164,7 @@ mod tests {
         let mut host = RecordingHost::default();
         write(&mut uart, &mut host, IMSC, 0x50);
         uart1_send(&mut uart, &mut host, &[1, 3, 12, 0]);
-        assert!(host.irqs.contains(&(297, true)));
+        assert!(host.irqs.contains(&(298, true)));
         assert_eq!(uart1_drain(&mut uart, &mut host), [4, 14, 4, 1, 3, 12, 0]);
         // Explicitly enable LE Meta (bit 61) and Disconnection Complete (bit 4).
         uart1_send(
@@ -214,7 +216,7 @@ mod tests {
         assert_eq!(uart.take_bluetooth_acl(), Some(vec![3, 0, 4, 0, 3, 64, 0]));
         assert_eq!(uart.take_bluetooth_acl(), None);
         assert_eq!(uart1_drain(&mut uart, &mut host), [4, 19, 5, 1, 1, 0, 1, 0]);
-        assert_eq!(host.irqs.last(), Some(&(297, false)));
+        assert_eq!(host.irqs.last(), Some(&(298, false)));
     }
 
     #[test]
@@ -226,7 +228,16 @@ mod tests {
         assert!(uart1_drain(&mut uart, &mut host).is_empty());
         assert!(uart.bluetooth_advertisement().is_none());
         assert!(attach_bluetooth(&mut xt5_window(), config()).is_err());
-        assert!(attach_bluetooth(&mut window, BluetoothConfig { address: [0; 6] }).is_err());
+        assert!(
+            attach_bluetooth(
+                &mut window,
+                BluetoothConfig {
+                    address: [0; 6],
+                    ..config()
+                }
+            )
+            .is_err()
+        );
         attach_bluetooth(&mut window, config()).unwrap();
         assert!(attach_bluetooth(&mut window, config()).is_err());
         window

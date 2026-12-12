@@ -41,3 +41,6 @@ unsafe_op_in_unsafe_fn = "deny"
 
 [dev-dependencies]
 futures-lite.workspace = true
+fujimod-emulator-ip-arm.workspace = true
+fujimod-firmware.workspace = true
+png = "0.18"
