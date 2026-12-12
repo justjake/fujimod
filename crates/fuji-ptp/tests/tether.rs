@@ -1,0 +1,245 @@
+use fujimod_fuji_ptp::{
+    controls::{self, Control},
+    tether::{Frame, Tether, Timing},
+};
+use fujimod_ptp::*;
+use futures_lite::future::block_on;
+use std::collections::VecDeque;
+use std::time::Duration;
+
+struct Exchange {
+    op: u16,
+    params: Vec<u32>,
+    write: Option<Vec<u8>>,
+    read: Option<Vec<u8>>,
+    code: u16,
+}
+fn call(op: u16, params: &[u32]) -> Exchange {
+    Exchange {
+        op,
+        params: params.to_vec(),
+        write: None,
+        read: None,
+        code: RESPONSE_OK,
+    }
+}
+fn read(op: u16, params: &[u32], bytes: Vec<u8>) -> Exchange {
+    Exchange {
+        read: Some(bytes),
+        ..call(op, params)
+    }
+}
+fn get(code: u32, value: u16) -> Exchange {
+    read(GET_DEVICE_PROP_VALUE, &[code], value.to_le_bytes().to_vec())
+}
+fn set(code: u32, value: u16) -> Exchange {
+    Exchange {
+        write: Some(value.to_le_bytes().to_vec()),
+        ..call(SET_DEVICE_PROP_VALUE, &[code])
+    }
+}
+fn handles(store: u32, ids: &[u32]) -> Exchange {
+    let mut bytes = (ids.len() as u32).to_le_bytes().to_vec();
+    for id in ids {
+        bytes.extend(id.to_le_bytes());
+    }
+    read(GET_OBJECT_HANDLES, &[store, 0, 0], bytes)
+}
+fn info(store: u32, handle: u32) -> Exchange {
+    read(
+        GET_OBJECT_INFO,
+        &[handle],
+        ObjectInfo {
+            storage: store,
+            size: 4,
+            filename: "IMG.JPG".into(),
+            ..Default::default()
+        }
+        .encode()
+        .unwrap(),
+    )
+}
+struct Camera(VecDeque<Exchange>);
+impl TransactionHandler for Camera {
+    async fn transact(
+        &mut self,
+        c: Container<Vec<u8>>,
+        data: Option<Vec<u8>>,
+    ) -> Result<Vec<Container<Vec<u8>>>> {
+        let e = self.0.pop_front().expect("unexpected command");
+        assert_eq!(c.code, e.op);
+        assert_eq!(
+            c.payload,
+            e.params
+                .into_iter()
+                .flat_map(u32::to_le_bytes)
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(data, e.write);
+        let mut out = Vec::new();
+        if let Some(payload) = e.read {
+            out.push(Container {
+                kind: ContainerKind::Data,
+                transaction: c.transaction,
+                code: c.code,
+                payload,
+            });
+        }
+        out.push(Container {
+            kind: ContainerKind::Response,
+            transaction: c.transaction,
+            code: e.code,
+            payload: vec![],
+        });
+        Ok(out)
+    }
+}
+fn session(steps: Vec<Exchange>) -> Session<ManagedTransport<Camera>> {
+    Session::attached(ManagedTransport::new(Camera(steps.into())), 1)
+}
+fn timing() -> Timing {
+    Timing {
+        settle: Duration::ZERO,
+        poll: Duration::ZERO,
+        attempts: 3,
+    }
+}
+fn capture() -> Exchange {
+    call(INITIATE_CAPTURE, &[0, 0])
+}
+const STILL: u32 = 0x10000001;
+const LIVE: u32 = 0x10000002;
+#[test]
+fn focus_failure_releases_button_and_priority() {
+    block_on(async {
+        let mut s = session(vec![
+            get(0xd16e, 5),
+            get(0xd207, 1),
+            set(0xd207, 2),
+            set(0xd208, 0x200),
+            capture(),
+            get(0xd209, 1),
+            get(0xd209, 3),
+            set(0xd208, 4),
+            capture(),
+            set(0xd207, 1),
+        ]);
+        let mut tether = Tether::usb(&mut s, timing()).await.unwrap();
+        assert!(tether.shoot().await.is_err());
+        tether.release().await.unwrap();
+        assert!(s.into_inner().into_inner().0.is_empty());
+    });
+}
+#[test]
+fn failed_save_keeps_only_copy() {
+    block_on(async {
+        let mut s = session(vec![
+            get(0xd16e, 5),
+            get(0xd207, 2),
+            handles(STILL, &[22]),
+            info(STILL, 22),
+            read(GET_OBJECT, &[22], vec![9; 4]),
+            set(0xd207, 1),
+        ]);
+        let mut tether = Tether::usb(&mut s, timing()).await.unwrap();
+        assert!(
+            tether
+                .save(22, |_, _| Err(Error::Transport("disk full".into())))
+                .await
+                .is_err()
+        );
+        tether.release().await.unwrap();
+        assert!(s.into_inner().into_inner().0.is_empty());
+    });
+}
+#[test]
+fn burst_waits_for_file_and_drains_after_persist() {
+    block_on(async {
+        let mut s = session(vec![
+            get(0xd16e, 5),
+            get(0xd207, 2),
+            handles(STILL, &[]),
+            set(0xd208, 0x200),
+            capture(),
+            get(0xd209, 2),
+            set(0xd208, 0x304),
+            Exchange {
+                code: DEVICE_BUSY,
+                ..capture()
+            },
+            capture(),
+            get(0xd209, 2),
+            handles(STILL, &[]),
+            handles(STILL, &[33]),
+            handles(STILL, &[33]),
+            info(STILL, 33),
+            read(GET_OBJECT, &[33], vec![9; 4]),
+            call(DELETE_OBJECT, &[33, 0]),
+            set(0xd207, 1),
+        ]);
+        let mut tether = Tether::usb(&mut s, timing()).await.unwrap();
+        let mut files = vec![];
+        assert_eq!(
+            tether
+                .sequence(
+                    &[Frame::default()],
+                    1,
+                    || false,
+                    |index, info, bytes| {
+                        files.push((index, info.filename.clone(), bytes.to_vec()));
+                        Ok(())
+                    }
+                )
+                .await
+                .unwrap(),
+            1
+        );
+        assert_eq!(files, [(0, "IMG.JPG".into(), vec![9; 4])]);
+        tether.release().await.unwrap();
+        assert!(s.into_inner().into_inner().0.is_empty());
+    });
+}
+#[test]
+fn previews_drain_only_live_store() {
+    block_on(async {
+        let jpeg = vec![255, 216, 255, 217];
+        let mut s = session(vec![
+            get(0xd16e, 5),
+            get(0xd207, 2),
+            call(INITIATE_OPEN_CAPTURE, &[0, 0]),
+            handles(LIVE, &[7]),
+            read(GET_OBJECT, &[7], jpeg.clone()),
+            info(LIVE, 7),
+            call(DELETE_OBJECT, &[7, 0]),
+            call(TERMINATE_OPEN_CAPTURE, &[0]),
+            set(0xd207, 1),
+        ]);
+        let mut tether = Tether::usb(&mut s, timing()).await.unwrap();
+        tether.start_live_view().await.unwrap();
+        assert_eq!(tether.preview().await.unwrap(), Some(jpeg));
+        tether.release().await.unwrap();
+        assert!(s.into_inner().into_inner().0.is_empty());
+    });
+}
+#[test]
+fn refuses_wrong_mode_and_detects_ignored_dial_write() {
+    block_on(async {
+        let mut s = session(vec![
+            get(0xd16e, 6),
+            read(
+                GET_DEVICE_PROP_DESC,
+                &[0x5007],
+                vec![7, 0x50, 4, 0, 1, 0, 0, 100, 0, 0],
+            ),
+            set(0x5007, 200),
+            get(0x5007, 100),
+        ]);
+        assert!(Tether::usb(&mut s, timing()).await.is_err());
+        assert!(
+            controls::change(&mut s, Control::FNumber, &Value::U16(200))
+                .await
+                .is_err()
+        );
+        assert!(s.into_inner().into_inner().0.is_empty());
+    });
+}
