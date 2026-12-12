@@ -254,9 +254,73 @@ impl RestoreReview {
         }
     }
 }
+/// Counts over expanded settings bytes only. No fields or ranges are ignored.
+/// Differences establish inequality, not which camera setting caused it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RestoreVerification {
+    pub expected_bytes: usize,
+    pub observed_bytes: usize,
+    /// Unequal byte positions, including unmatched bytes in a longer payload.
+    pub differing_bytes: usize,
+}
+impl RestoreVerification {
+    pub fn is_exact(&self) -> bool {
+        self.differing_bytes == 0
+    }
+}
+/// A fresh bound download and its comparison with the exact approved artifact.
+/// Debug exposes neither settings nor registration/observation values.
+#[derive(Debug)]
+pub struct VerifiedReadback {
+    verification: RestoreVerification,
+    artifact: BoundBackup,
+}
+impl VerifiedReadback {
+    pub fn verification(&self) -> &RestoreVerification {
+        &self.verification
+    }
+    pub fn artifact(&self) -> &BoundBackup {
+        &self.artifact
+    }
+    pub fn into_artifact(self) -> BoundBackup {
+        self.artifact
+    }
+}
 impl ApprovedRestore {
     pub fn artifact(&self) -> &BoundBackup {
         &self.artifact
+    }
+    /// Compare a separately downloaded/reopened bound backup. This local method
+    /// cannot prove freshness or that a restore occurred. Both representations
+    /// are validated against the supplied limits before comparing expanded bytes.
+    /// Requires identical registration and the same exact observation set.
+    pub fn verify_readback(
+        &self,
+        observed: &BoundBackup,
+        limits: PayloadLimits,
+    ) -> Result<RestoreVerification, BoundError> {
+        let expected = &self.artifact;
+        if expected.binding.registered != observed.binding.registered
+            || expected.binding.observations.len() != observed.binding.observations.len()
+            || !expected
+                .binding
+                .observations
+                .iter()
+                .all(|entry| observed.binding.observations.contains(entry))
+        {
+            return Err(BoundError(Error::Invalid("backup camera binding mismatch")));
+        }
+        validate_registered(&expected.binding.registered).map_err(BoundError)?;
+        validate(&expected.backup, limits).map_err(BoundError)?;
+        validate(&observed.backup, limits).map_err(BoundError)?;
+        let left = &expected.backup.data;
+        let right = &observed.backup.data;
+        Ok(RestoreVerification {
+            expected_bytes: left.len(),
+            observed_bytes: right.len(),
+            differing_bytes: left.iter().zip(right).filter(|(a, b)| a != b).count()
+                + left.len().abs_diff(right.len()),
+        })
     }
 }
 impl<G: GattClient> Registered<G> {
@@ -283,6 +347,58 @@ impl<G: GattClient> Registered<G> {
                 observations,
             },
             backup,
+        })
+    }
+    /// After the caller reconnects, download a fresh backup and compare it to
+    /// the exact approved restore. This does not reconnect, restore, or claim
+    /// that settings were applied to active camera behavior. Optional identity
+    /// observations must match before requesting a backup; missing fields fail.
+    /// Download request/acknowledgment writes are the normal readback protocol,
+    /// never restore or settings writes. Drop follows backup_settings cleanup
+    /// rules; retain the registration and recover/disconnect on interruption.
+    pub async fn verify_restored(
+        &mut self,
+        approval: &ApprovedRestore,
+    ) -> Result<VerifiedReadback, BoundError> {
+        self.verify_restored_inner(approval)
+            .await
+            .map_err(BoundError)
+    }
+    async fn verify_restored_inner(
+        &mut self,
+        approval: &ApprovedRestore,
+    ) -> Result<VerifiedReadback, Error> {
+        let expected = &approval.artifact;
+        if self.saved != expected.binding.registered {
+            return Err(Error::Invalid("registered camera mismatch"));
+        }
+        validate_registered(&self.saved)?;
+        let limits = PayloadLimits {
+            wire_bytes: self.camera.options.max_file_size,
+            expanded_bytes: self.camera.options.max_expanded_size,
+        };
+        validate(&expected.backup, limits)?;
+        let mut observations = Vec::new();
+        for (id, value) in &expected.binding.observations {
+            let actual = observe(&self.camera, *id).await?;
+            if actual != *value {
+                return Err(Error::Invalid("camera identity or firmware changed"));
+            }
+            observations.push((*id, actual));
+        }
+        let artifact = BoundBackup {
+            binding: Binding {
+                registered: self.saved.clone(),
+                observations,
+            },
+            backup: self.camera.backup_settings().await?,
+        };
+        let verification = approval
+            .verify_readback(&artifact, limits)
+            .map_err(|e| e.0)?;
+        Ok(VerifiedReadback {
+            verification,
+            artifact,
         })
     }
     /// Local identity/metadata checks precede all I/O. Optional remote observations

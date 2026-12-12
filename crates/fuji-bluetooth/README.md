@@ -386,3 +386,43 @@ handler supplies no dedicated movie/zoom/standby command. The existing pinned
 slr-remote movie-mode evidence above remains the basis for movie pulses.
 Synthetic tests cover each focus/press/hold/release cancellation window, cleanup
 failure and cancellation during cleanup, plus registration ownership/privacy.
+
+### Read back a reviewed restore after reconnect
+
+After `restore_approved` succeeds, retain its `ApprovedRestore`, disconnect and
+reconnect through the normal registration workflow, then explicitly call
+`registered.verify_restored(&approval).await`. This requests a fresh bound backup
+and returns `VerifiedReadback`. Its `verification()` reports expected and observed
+expanded byte lengths, the count of unequal positions (including unmatched bytes
+at the end), and `is_exact()`. Its `artifact()`/`into_artifact()` exposes the fresh
+`BoundBackup` for protected persistence using the existing artifact format.
+
+The exact saved registration must match before any I/O. The approved artifact
+must fit the new session's wire/expanded limits and pass its existing checksum
+and representation validation. Every optional model/serial/firmware observation
+selected for the approved backup is required again and compared exactly before
+the download request. Missing or changed observations are errors, without a
+silent downgrade. The downloaded representation is also validated before the
+comparison. No restore, settings, or inferred repair command is issued: only the
+existing backup request/transfer acknowledgments used to read settings.
+
+`approval.verify_readback(&fresh_bound_backup, limits)` performs the same local
+comparison for separately downloaded or reopened artifacts. It requires the same
+registration and exact observation set. Local comparison cannot establish that
+an artifact is fresh; the registered-session method establishes a new download,
+but the caller remains responsible for reconnecting after the restore.
+
+Comparison covers **all expanded settings bytes**. Compression/framing, file
+names and transport checksums do not determine equality. No presumed volatile
+range is masked, and no byte is interpreted as a camera setting. Exact equality
+verifies this backup representation, not that a restore caused it, that every
+setting is active in the current camera mode, or that it persisted across an
+unobserved power cycle. Differences are reported without settings bytes, byte
+values, hashes or identity strings; no automatic corrective restore follows.
+The report and wrapper's Debug are safe to log; the explicitly accessed artifact
+still contains sensitive settings and must be protected.
+
+This is readback policy over the already documented backup protocol; it adds no
+wire encoding. Scripted tests cover post-reconnect downloads, compressed/plain
+equivalence, changed bytes and lengths, persisted readback, binding/observation
+mismatch, session limits and redacted diagnostics. No hardware result is claimed.
