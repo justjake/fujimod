@@ -5,7 +5,7 @@ use fujimod::{
             archive, backup,
             controls::{self, Control},
             media, settings,
-            tether::{Frame, Tether, Timing},
+            tether::{CaptureSink, Frame, Tether, Timing},
         },
         ptp::{self, Session, UsbTransport},
     },
@@ -88,20 +88,52 @@ fn main() -> Result<()> {
         result.and(close)
     })
 }
-fn publish(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let parent = path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
-    tmp.write_all(bytes)?;
-    tmp.as_file().sync_all()?;
-    tmp.persist_noclobber(path)?;
-    #[cfg(unix)]
-    std::fs::File::open(parent)?.sync_all()?;
-    Ok(())
+struct PendingFile {
+    path: std::path::PathBuf,
+    tmp: tempfile::NamedTempFile,
 }
-fn save(dir: &Path, info: &ptp::ObjectInfo, bytes: &[u8]) -> ptp::Result<()> {
+impl PendingFile {
+    fn create(path: &Path) -> std::io::Result<Self> {
+        let tmp = tempfile::NamedTempFile::new_in(parent(path))?;
+        Ok(Self {
+            path: path.to_owned(),
+            tmp,
+        })
+    }
+    fn publish(self) -> std::io::Result<()> {
+        self.tmp.as_file().sync_all()?;
+        self.tmp.persist_noclobber(&self.path)?;
+        #[cfg(unix)]
+        std::fs::File::open(parent(&self.path))?.sync_all()?;
+        Ok(())
+    }
+}
+fn parent(path: &Path) -> &Path {
+    path.parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
+}
+fn publish(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut file = PendingFile::create(path)?;
+    file.tmp.write_all(bytes)?;
+    file.publish()
+}
+fn io_error(e: std::io::Error) -> ptp::Error {
+    ptp::Error::Transport(e.to_string())
+}
+impl CaptureSink for PendingFile {
+    fn write(&mut self, bytes: &[u8]) -> ptp::Result<()> {
+        self.tmp.write_all(bytes).map_err(io_error)
+    }
+    fn finish(self) -> ptp::Result<()> {
+        let path = self.path.clone();
+        self.publish()
+            .map_err(|e| ptp::Error::Transport(format!("{}: {e}", path.display())))?;
+        println!("{}", path.display());
+        Ok(())
+    }
+}
+fn open_capture(dir: &Path, info: &ptp::ObjectInfo) -> ptp::Result<PendingFile> {
     let name = &info.filename;
     if name.is_empty()
         || name.starts_with('.')
@@ -112,11 +144,15 @@ fn save(dir: &Path, info: &ptp::ObjectInfo, bytes: &[u8]) -> ptp::Result<()> {
         return Err(ptp::Error::Protocol("invalid camera filename".into()));
     }
     let path = dir.join(name);
-    publish(&path, bytes).map_err(|e| ptp::Error::Transport(format!("{}: {e}", path.display())))?;
-    println!("{}", path.display());
-    Ok(())
+    if path.try_exists().map_err(io_error)? {
+        return Err(ptp::Error::Transport(format!(
+            "{} already exists",
+            path.display()
+        )));
+    }
+    PendingFile::create(&path).map_err(io_error)
 }
-async fn run<T: ptp::Transport>(s: &mut Session<T>, task: Task<'_>) -> Result<()> {
+async fn run<T: ptp::StreamingTransport>(s: &mut Session<T>, task: Task<'_>) -> Result<()> {
     let info = s.device_info().await?;
     if !info.manufacturer.eq_ignore_ascii_case("FUJIFILM") {
         return Err("unexpected PTP manufacturer".into());
@@ -228,12 +264,19 @@ async fn run<T: ptp::Transport>(s: &mut Session<T>, task: Task<'_>) -> Result<()
                     }
                     Task::Drain(dir) => {
                         for handle in tether.pending().await? {
-                            tether.save(handle, |i, b| save(dir, i, b)).await?;
+                            tether
+                                .save_streamed(handle, |i| open_capture(dir, i))
+                                .await?;
                         }
                     }
                     Task::Shoot(dir, n) => {
                         tether
-                            .sequence(&[Frame::default()], n, || false, |_, i, b| save(dir, i, b))
+                            .sequence_streamed(
+                                &[Frame::default()],
+                                n,
+                                || false,
+                                |_, i| open_capture(dir, i),
+                            )
                             .await?;
                     }
                     _ => unreachable!(),

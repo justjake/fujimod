@@ -294,6 +294,28 @@ impl<'a, T: Transport> Tether<'a, T> {
         self.active()?;
         self.session.handles(STILLS, 0, 0).await
     }
+    async fn still_info(&mut self, handle: u32) -> Result<ObjectInfo> {
+        self.active()?;
+        if matches!(handle, 0 | u32::MAX) || !self.pending().await?.contains(&handle) {
+            return Err(Error::Protocol("no such pending frame".into()));
+        }
+        let info = self.session.object_info(handle).await?;
+        if info.storage != STILLS || info.size == 0 || info.size == u32::MAX {
+            return Err(Error::Protocol(
+                "expected a volatile still of known size".into(),
+            ));
+        }
+        Ok(info)
+    }
+    async fn release_saved(&mut self, handle: u32, saved: &ObjectInfo) -> Result<()> {
+        // A destination can take time to publish its file. Recheck the handle
+        // before authorizing deletion, without downloading the object twice.
+        if self.session.object_info(handle).await? != *saved {
+            return Err(Error::Protocol("capture changed before release".into()));
+        }
+        self.session.delete_object(handle).await
+    }
+
     /// Release only a validated volatile object, after the destination
     /// confirms a durable save. Failure leaves the frame on the camera.
     pub async fn save(
@@ -301,20 +323,13 @@ impl<'a, T: Transport> Tether<'a, T> {
         handle: u32,
         persist: impl FnOnce(&ObjectInfo, &[u8]) -> Result<()>,
     ) -> Result<()> {
-        self.active()?;
-        if !self.pending().await?.contains(&handle) {
-            return Err(Error::Protocol("no such pending frame".into()));
-        }
-        let info = self.session.object_info(handle).await?;
-        if info.storage != STILLS || info.size == 0 {
-            return Err(Error::Protocol("expected a volatile still".into()));
-        }
+        let info = self.still_info(handle).await?;
         let data = self.session.object(handle).await?;
         if data.len() != info.size as usize {
             return Err(Error::Protocol("incomplete capture".into()));
         }
         persist(&info, &data)?;
-        self.session.delete_object(handle).await
+        self.release_saved(handle, &info).await
     }
     pub async fn start_live_view(&mut self) -> Result<()> {
         self.active()?;
@@ -402,8 +417,28 @@ impl<T: Transport> Tether<'_, T> {
         &mut self,
         frames: &[Frame],
         files_per_frame: usize,
-        mut canceled: impl FnMut() -> bool,
+        canceled: impl FnMut() -> bool,
         mut persist: impl FnMut(usize, &ObjectInfo, &[u8]) -> Result<()>,
+    ) -> Result<usize> {
+        self.run_frames(
+            frames,
+            files_per_frame,
+            canceled,
+            async |camera, index, handle| {
+                camera
+                    .save(handle, |info, bytes| persist(index, info, bytes))
+                    .await
+            },
+        )
+        .await
+    }
+
+    async fn run_frames(
+        &mut self,
+        frames: &[Frame],
+        files_per_frame: usize,
+        mut canceled: impl FnMut() -> bool,
+        mut deliver: impl AsyncFnMut(&mut Self, usize, u32) -> Result<()>,
     ) -> Result<usize> {
         if files_per_frame == 0 || !self.pending().await?.is_empty() {
             return Err(Error::Protocol(
@@ -432,8 +467,7 @@ impl<T: Transport> Tether<'_, T> {
                     ));
                 }
                 for handle in handles {
-                    self.save(handle, |info, bytes| persist(index, info, bytes))
-                        .await?;
+                    deliver(self, index, handle).await?;
                     saved += 1;
                 }
                 if saved == files_per_frame {
@@ -449,5 +483,82 @@ impl<T: Transport> Tether<'_, T> {
             completed += 1;
         }
         Ok(completed)
+    }
+}
+
+/// One unpublished capture. A sink must discard unfinished output on drop.
+/// Only return success from finish after the entire file is durable.
+pub trait CaptureSink {
+    fn write(&mut self, bytes: &[u8]) -> Result<()>;
+    fn finish(self) -> Result<()>;
+}
+
+struct Delivery<S> {
+    expected: usize,
+    sink: S,
+    failure: Option<Error>,
+}
+
+impl<S: CaptureSink> ptp::ChunkSink for Delivery<S> {
+    fn begin(&mut self, header: ptp::Container<usize>) -> Result<()> {
+        if header.payload != self.expected {
+            return Err(Error::Protocol(
+                "capture size differs from ObjectInfo".into(),
+            ));
+        }
+        Ok(())
+    }
+    fn write(&mut self, bytes: &[u8]) -> Result<()> {
+        // A local write error need not desynchronize PTP. Drain the rest of
+        // this validated data phase and its response so release remains usable.
+        if self.failure.is_none() {
+            self.failure = self.sink.write(bytes).err();
+        }
+        Ok(())
+    }
+}
+
+impl<T: ptp::StreamingTransport> Tether<'_, T> {
+    /// Stream one exposure file without a whole-image allocation. The caller
+    /// can reject the name or size before GetObject by returning an error.
+    pub async fn save_streamed<S: CaptureSink>(
+        &mut self,
+        handle: u32,
+        open: impl FnOnce(&ObjectInfo) -> Result<S>,
+    ) -> Result<()> {
+        let info = self.still_info(handle).await?;
+        let mut delivery = Delivery {
+            expected: info.size as usize,
+            sink: open(&info)?,
+            failure: None,
+        };
+        self.session
+            .download_to(ptp::GET_OBJECT, &[handle], &mut delivery)
+            .await?;
+        if let Some(error) = delivery.failure {
+            return Err(error);
+        }
+        delivery.sink.finish()?;
+        self.release_saved(handle, &info).await
+    }
+
+    /// Like sequence, streaming each file to a fresh sink. Cancellation is
+    /// checked between exposures so all files for a started frame are drained.
+    pub async fn sequence_streamed<S: CaptureSink>(
+        &mut self,
+        frames: &[Frame],
+        files_per_frame: usize,
+        canceled: impl FnMut() -> bool,
+        mut open: impl FnMut(usize, &ObjectInfo) -> Result<S>,
+    ) -> Result<usize> {
+        self.run_frames(
+            frames,
+            files_per_frame,
+            canceled,
+            async |camera, index, handle| {
+                camera.save_streamed(handle, |info| open(index, info)).await
+            },
+        )
+        .await
     }
 }

@@ -179,6 +179,7 @@ fn burst_waits_for_file_and_drains_after_persist() {
             handles(STILL, &[33]),
             info(STILL, 33),
             read(GET_OBJECT, &[33], vec![9; 4]),
+            info(STILL, 33),
             call(DELETE_OBJECT, &[33, 0]),
             get(0xd207, 2),
             set(0xd207, 1),
