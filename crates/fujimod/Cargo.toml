@@ -18,6 +18,7 @@ camera-sdk = [
   "dep:fujimod-fuji-wireless",
   "dep:fujimod-fuji-bluetooth",
   "dep:fujimod-photo-metadata",
+  "dep:fujimod-qr",
   "dep:fujimod-raw-conversion",
 ]
 remote = ["dep:fujimod-remote"]
@@ -49,6 +50,7 @@ fujimod-fuji-ptp = { workspace = true, optional = true }
 fujimod-fuji-wireless = { workspace = true, optional = true }
 fujimod-fuji-bluetooth = { workspace = true, optional = true }
 fujimod-photo-metadata = { workspace = true, optional = true }
+fujimod-qr = { workspace = true, optional = true }
 
 fujimod-remote = { workspace = true, optional = true }
 fujimod-catalog = { workspace = true, optional = true }

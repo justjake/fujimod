@@ -1,18 +1,19 @@
 # Fujifilm camera SDK
 
-Use the Rust SDK to talk to a stock camera. The `camera-sdk` feature of
+Use the Rust SDK to talk to a stock camera or share documents with FujiMod. The `camera-sdk` feature of
 `fujimod` exposes the following modules under `fujimod::camera`. An app can
 also depend on the individual crates. The caller supplies sockets, USB or
 Bluetooth access, timeouts, durable storage and permission dialogs.
 
-| Module                                              | Where it runs          | What it does                                                                                                             |
-| --------------------------------------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| [`ptp`](crates/ptp/README.md)                       | USB or TCP             | Sessions, descriptors, events, objects, capture and [streaming](crates/ptp/STREAMING.md)                                 |
-| [`fuji`](crates/fuji-ptp/README.md)                 | Over a PTP session     | Fujifilm controls, [media](crates/fuji-ptp/MEDIA.md), tether capture, [recipes and backups](crates/fuji-ptp/SETTINGS.md) |
-| [`wireless`](crates/fuji-wireless/README.md)        | Wi-Fi                  | PC AUTO SAVE, [gallery, remote shooting, video and tether discovery](crates/fuji-wireless/GALLERY.md)                    |
-| [`bluetooth`](crates/fuji-bluetooth/README.md)      | Bluetooth LE           | Pairing, reconnect, Wi-Fi launch, shutter, clock, location and settings transfer                                         |
-| [`photo_metadata`](crates/photo-metadata/README.md) | Local files            | EXIF, Fujifilm MakerNotes, GPS, capture clocks and GPX interpolation                                                     |
-| [`raw_conversion`](crates/raw-conversion/README.md) | Local profiles and USB | X RAW Studio FP1–FP3 import, recipe conversion and in-camera RAF development                                             |
+| Module                                              | Where it runs                      | What it does                                                                                                             |
+| --------------------------------------------------- | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| [`ptp`](crates/ptp/README.md)                       | USB or TCP                         | Sessions, descriptors, events, objects, capture and [streaming](crates/ptp/STREAMING.md)                                 |
+| [`fuji`](crates/fuji-ptp/README.md)                 | Over a PTP session                 | Fujifilm controls, [media](crates/fuji-ptp/MEDIA.md), tether capture, [recipes and backups](crates/fuji-ptp/SETTINGS.md) |
+| [`wireless`](crates/fuji-wireless/README.md)        | Wi-Fi                              | PC AUTO SAVE, [gallery, remote shooting, video and tether discovery](crates/fuji-wireless/GALLERY.md)                    |
+| [`bluetooth`](crates/fuji-bluetooth/README.md)      | Bluetooth LE                       | Pairing, reconnect, Wi-Fi launch, shutter, clock, location and settings transfer                                         |
+| [`photo_metadata`](crates/photo-metadata/README.md) | Local files                        | EXIF, Fujifilm MakerNotes, GPS, capture clocks and GPX interpolation                                                     |
+| [`qr`](crates/qr/README.md)                         | Local, for cameras running FujiMod | FujiMod v1 recipe and settings links, QR symbols and scanner input                                                       |
+| [`raw_conversion`](crates/raw-conversion/README.md) | Local profiles and USB             | X RAW Studio FP1–FP3 import, recipe conversion and in-camera RAF development                                             |
 
 The `fuji` prefix identifies a Fujifilm protocol. PTP itself is shared across
 vendors. Bluetooth uses GATT, independent of PTP. After Bluetooth launches Wi-Fi,
@@ -63,6 +64,14 @@ cargo run -p fujimod-fuji-wireless --example import -- --listen DIRECTORY
 cargo run -p fujimod-fuji-wireless --example import -- HOST:PORT DIRECTORY track.gpx -18000 -30
 cargo run -p fujimod-photo-metadata --bin geotag -- track.gpx input.jpg output.jpg -18000 -30
 ```
+
+## Share a recipe with FujiMod
+
+Use `qr::Document` with a FujiMod recipe file to display a code on the phone.
+On a camera with FujiMod QR sharing, choose DRIVE → QR CODE SCANNER, review the
+recipe and choose ADD TO LIBRARY. The camera reads the display directly.
+For a stock camera, a supported settings write uses USB and a separate
+confirmation. See [QR sharing](crates/qr/README.md) for the reverse direction.
 
 ## Other connection modes
 
@@ -131,7 +140,7 @@ and resized transfer lack qualified sequences. Sources and test boundaries
 are recorded with each protocol.
 
 ```sh
-cargo test --locked --all-targets -p fujimod-ptp -p fujimod-fuji-ptp -p fujimod-fuji-wireless -p fujimod-fuji-bluetooth -p fujimod-photo-metadata -p fujimod-raw-conversion
+cargo test --locked --all-targets -p fujimod-ptp -p fujimod-fuji-ptp -p fujimod-fuji-wireless -p fujimod-fuji-bluetooth -p fujimod-photo-metadata -p fujimod-qr -p fujimod-raw-conversion
 cargo test --locked -p fujimod --features camera-sdk,usb --example camera_usb
 cargo test --locked -p fujimod-mcp-camera --features dynarmic --lib pc_auto_save
 ```
