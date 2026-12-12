@@ -38,7 +38,7 @@ fn free_port() -> u16 {
 
 /// Imports every photo the camera offers, connecting once the bridge listens,
 /// and waits for the camera to close the connection.
-fn import(port: u16) -> Result<Vec<(String, Vec<u8>)>, String> {
+fn import(port: u16, already_saved: bool) -> Result<Vec<(String, Vec<u8>)>, String> {
     let started = Instant::now();
     let stream = loop {
         match TcpStream::connect(("127.0.0.1", port)) {
@@ -58,7 +58,12 @@ fn import(port: u16) -> Result<Vec<(String, Vec<u8>)>, String> {
         let (mut session, camera) = connect(AssertAsync::new(stream), &client).await?;
         assert_eq!(camera.name, "X70");
         let count = begin_import(&mut session).await?;
-        let offered = unsaved(&mut session, count, |_| false).await?;
+        assert_eq!(count, 1);
+        let offered = unsaved(&mut session, count, |p| {
+            already_saved && p.filename == "DSCF0001.JPG" && p.size as usize == photo().len()
+        })
+        .await?;
+        assert_eq!(offered.len(), usize::from(!already_saved));
         progress(&mut session, 0, offered.len() as u32).await?;
         let mut photos = vec![];
         for (handle, info) in &offered {
@@ -90,12 +95,23 @@ fn press(camera: &mut Camera, control: &str, settle_ms: u64) {
 
 #[test]
 fn the_x70_sends_a_photo_to_the_registered_pc() {
+    run_import(false);
+}
+
+#[test]
+fn the_x70_completes_when_the_pc_already_has_every_photo() {
+    run_import(true);
+}
+
+fn run_import(already_saved: bool) {
     if !x70_is_openable() {
         eprintln!("skipped: the library holds no openable x70-110");
         return;
     }
-    let directory =
-        std::env::temp_dir().join(format!("fujimod-mcp-pc-auto-save-{}", std::process::id()));
+    let directory = std::env::temp_dir().join(format!(
+        "fujimod-mcp-pc-auto-save-{already_saved}-{}",
+        std::process::id()
+    ));
     let file = directory.join(PHOTO);
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     std::fs::write(&file, photo()).unwrap();
@@ -172,7 +188,7 @@ fn the_x70_sends_a_photo_to_the_registered_pc() {
     press(camera, "menu_ok_button", 2000);
 
     let (sender, received) = mpsc::channel();
-    std::thread::spawn(move || sender.send(import(port)));
+    std::thread::spawn(move || sender.send(import(port, already_saved)));
     let photos = loop {
         if let Ok(result) = received.try_recv() {
             break result.unwrap();
@@ -183,6 +199,10 @@ fn the_x70_sends_a_photo_to_the_registered_pc() {
         );
         camera.run_for(0.25).unwrap();
     };
-    assert_eq!(photos, [("DSCF0001.JPG".to_string(), photo())]);
+    if already_saved {
+        assert!(photos.is_empty());
+    } else {
+        assert_eq!(photos, [("DSCF0001.JPG".to_string(), photo())]);
+    }
     std::fs::remove_dir_all(&directory).unwrap();
 }
