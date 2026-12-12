@@ -27,9 +27,23 @@ determines which operations are available, even on the same cable.
 Fujifilm's [Camera Control SDK](https://www.fujifilm-x.com/global/camera-control-sdk/)
 provides remote controls and image delivery during tethered shooting on
 supported cameras. Fujifilm lists desktop USB and network connections, and
-USB only for Android. This Rust implementation uses the camera protocols
-directly. It has no dependency on Fujifilm's libraries. An SDK function
-number and a camera PTP operation or property code are separate identifiers.
+USB only for Android. FujiMod implements the camera protocols directly
+in Rust. It does not load or redistribute Fujifilm's SDK.
+
+- **USB tethering uses PTP.** A high-level SDK call may involve several PTP
+  transactions. On a [GFX100RF running 1.12](https://github.com/Junsudo/fuji-ptp-notes/blob/4cb8503f48e9739dda8f1589d1b79a33b1cc9f2c/TETHER.md#6-exposure-focus-and-the-af-grid),
+  Fujifilm's depth-of-field scale setter writes vendor property `0xD028`.
+  FujiMod's `Tether::set_depth_of_field_scale` checks the camera and property
+  descriptor, then verifies the requested value. SDK function numbers and PTP
+  codes are separate identifiers.
+- **Wireless tethering adds discovery.** The [observed SDK exchange](https://github.com/Junsudo/fuji-ptp-notes/blob/4cb8503f48e9739dda8f1589d1b79a33b1cc9f2c/TETHER.md#10-wi-fi)
+  finds the camera on the LAN, then connects to TCP port 15740. The
+  [SDK discovery profile](crates/fuji-wireless/GALLERY.md#sdk-tether-discovery-variant)
+  covers that exchange. The exact initialization on that endpoint remains
+  unverified. The camera's own Wi-Fi access point uses a different setup.
+- **Bluetooth LE uses GATT.** Registration, shutter buttons, Wi-Fi launch
+  and settings transfer have their own characteristic and message formats.
+  Starting Wi-Fi over Bluetooth still requires a separate network session.
 
 A tethered capture delivers a new exposure. PC AUTO SAVE imports existing
 photos. Camera Remote and XApp provide other modes for browsing and selection.
@@ -276,6 +290,10 @@ cargo run -p fujimod --features camera-sdk,usb --example camera_usb -- inspect
 ```
 
 Use `controls` to list codes, known names and groups, descriptor types and access without printing values.
+Use `watch 10 5007 500f` for ten [read-only polls](crates/fuji-ptp/MONITOR.md)
+of aperture and ISO. Codes are hexadecimal. The first poll reports availability
+and later polls flag changed codes without logging values. Use `battery` for
+[advertised battery readings](crates/fuji-ptp/BATTERY.md) and documented field layouts.
 Replace `inspect` with `list`, `slot 1`, `archive slots.json`, `diff slots.json`,
 `backup camera.dat` or `preview frame.jpg` in the corresponding mode.
 Reading a stored slot moves the camera's edit cursor. `shoot DIRECTORY 2`
