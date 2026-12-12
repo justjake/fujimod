@@ -520,8 +520,11 @@ system.
 ## XP5 SD boot v2
 
 `sd-boot-v2 FIRMWARE NEW_DIRECTORY` writes `marble_init.bin` for a start that runs the firmware
-already installed in the camera and patches it in RAM. It reads no update file: the file holds no
-firmware bytes, and nothing writes internal flash. It takes the body's XP5 setup facts from the
+already installed in the camera and patches it in RAM. It reads no update file: `marble_init.bin`
+holds no firmware bytes, and nothing writes internal flash. `FUJIMOD.BIN` carries the stock value of
+each word it changes (4 bytes each) and no other firmware data. A header flag makes the stub show its
+result on the status lamp: three orange blinks when the words are applied, three red blinks when
+they are refused. It takes the body's XP5 setup facts from the
 recovery recipe and the firmware's `sd-boot-v2.generated.json` from the catalog (addresses, sizes,
 stock words and CRC-32 values), and refuses a firmware without both.
 
