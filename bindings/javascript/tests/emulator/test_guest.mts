@@ -370,6 +370,66 @@ async function run(scenario: string, jit: boolean, options: RunOptions) {
     camera.close();
   }
 }
+async function narrowVectorLoads(jit: boolean) {
+  // Scalar SIMD shifts exercise halfword loads from the vector register
+  // file. The first visit runs in TCI even when the JIT takes over the loop.
+  const image = new Uint8Array(0x30000);
+  const view = new DataView(image.buffer);
+  [
+    0x52900020, // mov w0, #0x8001
+    0x1e270000, // fmov s0, w0
+    0xb27107e3, // mov x3, #0x18000
+    0x5f117401, // sqshl h1, h0, #1
+    0x0e023c21, // umov w1, v1.h[0]
+    0x7f117402, // uqshl h2, h0, #1
+    0x0e023c42, // umov w2, v2.h[0]
+    0x29000861, // stp w1, w2, [x3]
+    0x17fffffb, // b back to sqshl
+  ].forEach((word, n) => view.setUint32(n * 4, word, true));
+  const config = configuration(image, 1, false, {
+    ratio: 1,
+    quantum: 100,
+    protectedCode: false,
+    protectStack: false,
+  });
+  const { execution } = config.graph;
+  const graph = {
+    ...config.graph,
+    // The graph needs a device, but an R-profile interrupt controller cannot
+    // be connected to the AArch64 core. Use a passive output block.
+    devices: {
+      ...config.graph.devices,
+      nodes: [
+        {
+          ...config.graph.devices.nodes[0],
+          name: 'output',
+          windows: [{ base: 0xfff86000, size: 12 }],
+          model: { kind: 'block86000', options: {} },
+        },
+      ],
+    },
+    execution: {
+      ...execution,
+      peripherals: [],
+      processors: [{ ...execution.processors[0], model: 'armv8a', rprofile: null }],
+    },
+  };
+  const module = await loadNodeModule(modulePath, {
+    executionPolicy: 'exact',
+    tcgJit: jit ? { threshold: 2, batchSize: 2 } : false,
+  });
+  const camera = module.Camera.fromGraph(JSON.stringify({ ...config, graph }), image);
+  try {
+    camera.runUntil(1000n);
+    const words = new DataView(camera.memoryRead(0x18000n, 8).slice().buffer);
+    assert.equal(words.getUint32(0, true), 0x8000);
+    assert.equal(words.getUint32(4, true), 0xffff);
+  } finally {
+    camera.close();
+  }
+}
+await narrowVectorLoads(false);
+await narrowVectorLoads(true);
 for (const options of [
   { ratio: 1, quantum: 100 },
   { ratio: 24, quantum: 17 },
