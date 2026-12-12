@@ -46,7 +46,14 @@ in Rust. It does not load or redistribute Fujifilm's SDK.
   Starting Wi-Fi over Bluetooth still requires a separate network session.
 
 A tethered capture delivers a new exposure. PC AUTO SAVE imports existing
-photos. Camera Remote and XApp provide other modes for browsing and selection.
+photos. For phone-style browsing, **Camera Remote** and **XApp** are names
+for two generations of Fujifilm's camera protocol. FujiMod talks directly to
+the camera in both cases. Neither Fujifilm phone app needs to be installed.
+The [gallery](crates/fuji-wireless/GALLERY.md) can detect the protocol from the
+camera's replies. The choice affects which photo IDs, filters, SD card slots and
+[battery indicators](crates/fuji-wireless/GALLERY.md#camera-battery-level-over-xapp-wi-fi) are available.
+PC AUTO SAVE works independently of both gallery protocols.
+
 FujiMod [backs up camera settings directly over USB](#back-up-camera-settings-over-usb).
 The camera mode, firmware and active controls determine what a session can do.
 
