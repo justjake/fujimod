@@ -67,7 +67,7 @@ cannot be distinguished from the requested conversion by handle alone.
    Reconnect after interruption during I/O or `State::Uncertain`. Account for
    any late result before issuing another conversion.
 
-`recipe::from_native_look` converts an inspected X-T5 or X100VI backup look
+`recipe::from_native_look` converts an inspected X100F, X-T3, X-T5 or X100VI backup look
 to `Settings` when its reported fields are resolved and supported by D185.
 If the inspector reports unresolved bytes, review those fields before using
 `recipe::to_settings` with a deliberately edited recipe.
@@ -294,8 +294,9 @@ Not yet confirmed on a camera:
 [`photo-metadata`](../photo-metadata/README.md) for JPEG, RAF, HEIF and TIFF,
 the [XRFC converter](XRAW_RECIPE.md) for FP1/FP2/FP3, and
 [`fuji-ptp`](../fuji-ptp/SETTINGS.md) for a FujiKit look, portable SDK recipe
-or a single X-T5 or X100VI backup slot. Look and slot numbers start at 1.
-The X-T5 file import checks the sample checksum rule. For investigating
+or a single X100F, X-T3, X-T5 or X100VI backup slot. Look and slot numbers start at 1.
+Use `Source::LegacyBackup` or `recipe_file legacy FILE SLOT` for X100F and X-T3.
+The X-T3 and X-T5 imports check their respective sample checksum rules. For investigating
 other X-T5 files, use the read-only inspector directly. X100VI currently
 requires the 1.31 layout. Neither route authorizes restoring the source file.
 
