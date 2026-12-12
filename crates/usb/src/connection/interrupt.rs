@@ -216,12 +216,8 @@ mod tests {
         future::Future,
         pin::pin,
         sync::{Mutex, atomic::AtomicUsize},
-        task::{Context, Poll, Wake, Waker},
+        task::{Context, Poll, Waker},
     };
-    struct Noop;
-    impl Wake for Noop {
-        fn wake(self: Arc<Self>) {}
-    }
     struct Fake {
         packet: usize,
         result: Option<std::result::Result<Vec<u8>, String>>,
@@ -335,9 +331,10 @@ mod tests {
         let mut out = [0; 24];
         {
             let mut future = pin!(r.read(&mut out));
-            let waker = Waker::from(Arc::new(Noop));
             assert!(matches!(
-                future.as_mut().poll(&mut Context::from_waker(&waker)),
+                future
+                    .as_mut()
+                    .poll(&mut Context::from_waker(Waker::noop())),
                 Poll::Pending
             ));
         }

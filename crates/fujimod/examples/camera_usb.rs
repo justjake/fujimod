@@ -21,13 +21,18 @@ use std::{
     time::Duration,
 };
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-const HELP: &str = "camera_usb inspect | controls | list | slot N | export-recipe N FILE | review-recipe N FILE | apply-recipe N FILE RECOVERY --qualification REFERENCE | archive FILE | diff FILE | backup FILE | focus-area [X Y SIZE] | autofocus | preview JPEG | shoot DIRECTORY FILES_PER_EXPOSURE | drain DIRECTORY";
+const HELP: &str = "camera_usb inspect | controls | list | download HANDLE FILE MAX_BYTES | event | slot N | export-recipe N FILE | review-recipe N FILE | apply-recipe N FILE RECOVERY --qualification REFERENCE | archive FILE | diff FILE | backup FILE | focus-area [X Y SIZE] | focus-position [POSITION] | histogram | autofocus | preview JPEG | shoot DIRECTORY FILES_PER_EXPOSURE | drain DIRECTORY";
 
 #[derive(Debug)]
 enum Task<'a> {
     Inspect,
     Controls,
     List,
+    Download(u32, &'a Path, u64),
+    #[cfg(not(target_arch = "wasm32"))]
+    Event,
+    FocusPosition(Option<i16>),
+    Histogram,
     Slot(u8),
     ExportRecipe(u8, &'a Path),
     ReviewRecipe(u8, Recipe),
@@ -72,6 +77,26 @@ fn parse(args: &[String]) -> Result<Task<'_>> {
         ["inspect"] => Task::Inspect,
         ["controls"] => Task::Controls,
         ["list"] => Task::List,
+        ["download", handle, file, cap] => {
+            let handle = match handle.strip_prefix("0x") {
+                Some(hex) => u32::from_str_radix(hex, 16)?,
+                None => handle.parse::<u32>()?,
+            };
+            let cap = cap.parse::<u64>()?;
+            let path = Path::new(file);
+            if matches!(handle, 0 | u32::MAX) || cap == 0 || path.file_name().is_none() {
+                return Err(HELP.into());
+            }
+            if path.try_exists()? {
+                return Err("download path already exists".into());
+            }
+            Task::Download(handle, path, cap)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        ["event"] => Task::Event,
+        ["histogram"] => Task::Histogram,
+        ["focus-position"] => Task::FocusPosition(None),
+        ["focus-position", position] => Task::FocusPosition(Some(position.parse()?)),
         ["slot", n] => Task::Slot(slot(n)?),
         ["export-recipe", n, file] => Task::ExportRecipe(slot(n)?, Path::new(*file)),
         ["review-recipe", n, file] => Task::ReviewRecipe(slot(n)?, load_recipe(file)?),
@@ -136,16 +161,33 @@ fn main() -> Result<()> {
         let [selection] = interfaces.as_slice() else {
             return Err("expected one USB bulk interface".into());
         };
-        let pipe = Connection::open(
+        let connection = Connection::open(
             device,
             *selection,
             TransferOptions {
                 timeout: Duration::from_secs(30),
-                max_reply_bytes: NonZeroU32::new(1 << 20).unwrap(),
+                max_reply_bytes: NonZeroU32::new(64 << 20).unwrap(),
             },
         )
-        .await?
-        .into_bulk()?;
+        .await?;
+        #[cfg(not(target_arch = "wasm32"))]
+        if matches!(task, Task::Event) {
+            use ptp::EventSource;
+            let connection::PtpPipes { bulk, events } = connection.into_ptp()?;
+            let Some(mut events) = events else {
+                bulk.close().await?;
+                return Err("no USB interrupt endpoint".into());
+            };
+            let session = Session::open(UsbTransport::new(bulk)).await?;
+            let event = events.next_event().await;
+            let drain = events.into_inner().close().await;
+            session.close().await?.into_inner().close().await?;
+            drain?;
+            let event = event?;
+            println!("{:?} {:?}", event, event.kind()?);
+            return Ok(());
+        }
+        let pipe = connection.into_bulk()?;
         let mut session = Session::open(UsbTransport::new(pipe)).await?;
         let result = run(&mut session, task).await;
         let close = async {
@@ -326,6 +368,39 @@ async fn run<T: ptp::StreamingTransport>(s: &mut Session<T>, task: Task<'_>) -> 
                 }
             }
         }
+        Task::Download(handle, path, max_bytes) => {
+            let mut output = PendingFile::create(path)?;
+            let object = media::MediaObject {
+                handle,
+                info: ptp::ObjectInfo::parse(
+                    &s.download_bounded(ptp::GET_OBJECT_INFO, &[handle], 4096)
+                        .await?
+                        .data,
+                )?,
+            };
+            if media::kind(&object.info) == media::Kind::Folder {
+                return Err("select a file handle".into());
+            }
+            let camera = format!("{} {}", info.model, info.serial_number);
+            let result = media::download_whole(
+                s,
+                media::ObjectIdentity::new(camera, &object),
+                &info,
+                media::WholeDownloadOptions {
+                    max_bytes,
+                    write_bytes: 1 << 20,
+                    expected_crc32: None,
+                },
+                |_, bytes| output.write(bytes),
+                || false,
+            )
+            .await?;
+            let media::WholeDownloadOutcome::Complete(saved) = result else {
+                return Err("download canceled".into());
+            };
+            output.finish()?;
+            println!("{} bytes, CRC32 {:08x}", saved.size, saved.crc32);
+        }
         Task::Slot(slot) => {
             let caps = settings::Capabilities::documented(identity)?;
             let saved = settings::read_slot(s, &caps, slot).await?;
@@ -412,6 +487,18 @@ async fn run<T: ptp::StreamingTransport>(s: &mut Session<T>, task: Task<'_>) -> 
                 match exposure {
                     Task::FocusArea(None) => println!("{:?}", tether.focus_area().await?),
                     Task::FocusArea(Some(area)) => tether.set_focus_area(area).await?,
+                    Task::FocusPosition(None) => println!("{}", tether.focus_position().await?),
+                    Task::FocusPosition(Some(position)) => {
+                        let result = tether.set_focus_position(position).await?;
+                        println!("{result:?}");
+                        if !result.reached() {
+                            return Err("lens did not report the requested position".into());
+                        }
+                    }
+                    Task::Histogram => {
+                        tether.start_live_view().await?;
+                        println!("{:?}", tether.histogram().await?.diagnostics());
+                    }
                     Task::Autofocus => println!("{:?}", tether.autofocus().await?),
                     Task::Preview(file) => {
                         tether.start_live_view().await?;
@@ -462,6 +549,12 @@ async fn run<T: ptp::StreamingTransport>(s: &mut Session<T>, task: Task<'_>) -> 
 fn invalid_requests_do_not_connect() {
     for args in [
         vec!["slot", "0"],
+        vec!["download", "0", "output", "1"],
+        vec!["download", "0xffffffff", "output", "1"],
+        vec!["download", "1", "output", "0"],
+        vec!["download", "1", "output"],
+        vec!["download", "1", "output", "18446744073709551616"],
+        vec!["focus-position", "32768"],
         vec!["slot", "8"],
         vec!["shoot", "dir", "0"],
         vec!["drain"],
@@ -574,4 +667,20 @@ fn recipe_file_and_scope_are_checked_before_usb_access() {
     assert!(parse(&changed).is_err());
     std::fs::write(dest, b"existing").unwrap();
     assert!(parse(&args).is_err());
+}
+
+#[test]
+fn download_arguments_accept_list_handles_and_large_sizes() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("file.mov");
+    for handle in ["26", "0x1a"] {
+        let args = ["download", handle, file.to_str().unwrap(), "4294967300"].map(String::from);
+        assert!(matches!(parse(&args),Ok(Task::Download(26,path,4294967300)) if path==file));
+    }
+    std::fs::write(&file, b"existing").unwrap();
+    assert!(parse(&["download", "26", file.to_str().unwrap(), "32"].map(String::from)).is_err());
+    assert!(matches!(
+        parse(&["focus-position", "-20"].map(String::from)),
+        Ok(Task::FocusPosition(Some(-20)))
+    ));
 }
