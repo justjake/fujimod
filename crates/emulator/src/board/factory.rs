@@ -960,11 +960,30 @@ impl Graph {
         self.validate()?;
         let peripheral_pages = self.peripheral_pages()?;
         let coherence = self.coherence_domain(&options)?;
+        // Keep small boards on contiguous maps. The sum of physical regions
+        // can exceed usize even though each individual region fits wasm32.
+        let constrained = cfg!(target_os = "emscripten")
+            && self.ram.iter().map(|r| r.size as u64).sum::<u64>() >= 1 << 30;
         // Validate maps before creating a process-wide native VM.
         let mut ram = super::memory::Memory::new(
             self.ram
                 .iter()
                 .map(|r| {
+                    // Switchable decoder views require contiguous remapping.
+                    if constrained
+                        && r.size >= 16 << 20
+                        && !self
+                            .decoders
+                            .iter()
+                            .flat_map(|d| &d.choices)
+                            .flat_map(|c| &c.processors)
+                            .any(|a| a.physical >= r.base && a.physical < r.base + r.size as u64)
+                    {
+                        return Ok((
+                            r.base,
+                            Backing::paged(r.size, options.ram_fill.unwrap_or(0))?,
+                        ));
+                    }
                     let backing = Backing::aligned_zeros(r.size, 0x4000)?;
                     if let Some(byte) = options.ram_fill {
                         // The backing is exclusively owned and not yet mapped by a CPU.
@@ -1026,6 +1045,7 @@ impl Graph {
             })
             .collect::<Result<Vec<_>, _>>()?;
         for (core, cpu) in cpus.iter().enumerate() {
+            let mut pager = super::memory::Pager::default();
             for a in self.mappings.iter().filter(|a| a.core == core) {
                 let (base, b) = ram
                     .regions()
@@ -1034,6 +1054,10 @@ impl Graph {
                         a.physical >= *base && a.physical + a.size as u64 <= *base + b.len() as u64
                     })
                     .ok_or("RAM mapping backing disappeared")?;
+                if b.is_paged() {
+                    pager.add(a.clone(), *base, b.clone());
+                    continue;
+                }
                 let pointer = unsafe { b.as_ptr().add((a.physical - base) as usize) };
                 unsafe {
                     cpu.map_physical(
@@ -1047,6 +1071,11 @@ impl Graph {
                         format!("CPU{core} RAM {:#x}+{:#x}: {error}", a.address, a.size)
                     })?;
                 }
+            }
+            if !pager.is_empty() {
+                // The pager retains the same immutable allocations as the bus
+                // for the lifetime of the installed processor mappings.
+                unsafe { cpu.install_ram_pager(std::rc::Rc::new(pager))? };
             }
             for &(r, value) in &self.processors[core].registers {
                 set(&**cpu, r, value)
