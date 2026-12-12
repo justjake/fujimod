@@ -239,7 +239,7 @@ private struct Camera: View {
           if view.illustration != nil { illustration.frame(width: 90, height: 56) }
           Text(name).font(.title3.weight(.semibold))
           Spacer(minLength: 0)
-        }
+        }.frame(minHeight: 56)
       } else if view.camera != nil {
         VStack(spacing: 12) {
           if view.illustration != nil { illustration.frame(maxWidth: 300, maxHeight: 200) }

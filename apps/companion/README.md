@@ -243,8 +243,13 @@ Use an X70 with FujiMod shooting-mode transfers and QR pairing support.
    in Photos. Stop receiving before choosing Forget Camera in Camera Settings.
    Forget removes the iPhone’s trust key. The camera retains its own copy.
 
-This setup supports one X70. The phone relies on the user’s confirmation of
-the scan. A successful authenticated transfer verifies the connection.
+The phone keeps one active pairing. The QR goes from phone to camera.
+Tapping Done records the user’s confirmation of the scan. A successful
+authenticated transfer verifies the connection. Until an imported Fujifilm
+JPEG supplies a model, the app uses a generic name. A recognized model
+selects its matching illustration. The model is a display label only.
+Each pairing has a separate receipt scope, so forgetting a camera and
+pairing it again can import previously received files again.
 Actual hotspot association and locked-phone delivery still need a device trial.
 
 ### Pairing wire format

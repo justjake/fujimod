@@ -169,7 +169,9 @@ is inaccessible, distinguish missing permission from a missing asset.
 
 Commit the original to the chosen destination before recording success.
 Preserve the stock receipt key of camera name, file name, capture date and
-size. Handle the crash window between publication and receipt creation.
+size. Paired transfers use the pairing identity in place of a stock camera
+name. Keep setup model-neutral. A received JPEG can supply a display model
+from EXIF, but it cannot establish a new trust relationship. Handle the crash window between publication and receipt creation.
 Allow explicit reimport. Never mark an incomplete transfer saved. Preserve
 Nagle on the camera TCP path.
 
