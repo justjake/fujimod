@@ -12,6 +12,13 @@ test = false
 doctest = false
 
 [features]
+camera-ble = [
+  "camera-sdk",
+  "dep:async-trait",
+  "dep:btleplug",
+  "dep:dbus",
+  "dep:tokio",
+]
 camera-sdk = [
   "dep:futures-channel",
   "dep:futures-lite",
@@ -72,6 +79,14 @@ fujimod-emulator-cpu-unicorn = { workspace = true, optional = true }
 
 [target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
 fujimod-emulator-cpu-hvf = { workspace = true, optional = true }
+
+[target.'cfg(any(target_vendor = "apple", target_os = "android", target_os = "linux", target_os = "windows"))'.dependencies]
+async-trait = { version = "0.1", optional = true }
+btleplug = { version = "0.13.5", optional = true }
+tokio = { workspace = true, features = ["rt", "time", "sync"], optional = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+dbus = { version = "0.9", features = ["vendored"], optional = true }
 
 [dev-dependencies]
 async-trait = "0.1"
