@@ -77,3 +77,51 @@ the advertised complete object size, returning the embedded JPEG's checked
 and end against that size, without requiring preview bytes in the header. Fetch
 that range (or a bounded prefix of it), then use `read_jpeg_prefix` to validate
 and decode its EXIF. The range alone does not verify the preview's JPEG content.
+
+## GPS fix details
+
+Opt in with `write_gps_details(bytes, GpsDetails)` and read with
+`Metadata::gps_details()`. The writer selects TIFF, JPEG, RAF or HEIF using the
+same container implementations and preservation rules as the coordinate-only
+APIs. `GpsDetails::from(location)` initializes all optional details as absent.
+For example, a caller receiving a live location fix can set:
+
+```rust
+use fujimod_photo_metadata::{GpsDetails, GpsUtc, Location, write_gps_details};
+let mut fix = GpsDetails::from(Location {
+    latitude: 48.8566, longitude: 2.3522, altitude_meters: Some(35.0),
+});
+fix.utc = Some(GpsUtc {
+    year: 2026, month: 12, day: 12, hour: 16, minute: 30, second: 5,
+    microsecond: 125_000,
+});
+fix.horizontal_error_meters = Some(3.5);
+let tagged = write_gps_details(b"\xff\xd8\xff\xd9", fix)?;
+# Ok::<(), fujimod_photo_metadata::Error>(())
+```
+
+UTC date/time represents the GPS fix, not the image's local capture clock. Its
+calendar is validated (years 1–9999), with exact microsecond output; leap-second
+values are rejected. Speed preserves explicit km/h, mph or knots (`SpeedUnit`).
+Travel direction (`track`) and camera direction (`image_direction`) are separate,
+with explicit true/magnetic north references and degrees in [0, 360). Horizontal
+positioning error is in meters. Nonfinite/negative speed or error and invalid
+reference/value pairs fail. Speed/error encoding prefers 0.001-unit precision,
+reducing precision for large values to fit EXIF's unsigned 32-bit rational
+numerator; values above `u32::MAX` fail. Directions use 0.001-degree precision;
+a value that would round up to 360 is rejected. Readers reject incomplete pairs,
+invalid dates, malformed types and zero rational denominators.
+
+The detailed writer replaces standard GPS tags 0–31, removing omitted fields
+rather than carrying a previous fix's time, speed, bearing, status, dilution or
+destination into a new location. Unknown GPS tags above 31 remain, as do unrelated
+EXIF, MakerNotes and encoded images. Old bytes remain physically present under
+the append-based preservation policy. Existing `write_*_gps` and `Track::geotag`
+retain their coordinate-only behavior, including retention of other GPS tags.
+Callers choose their own fix age/accuracy policy and perform all I/O explicitly.
+
+Independent implementation based on public EXIF field definitions in ExifTool:
+[UTC time](https://github.com/exiftool/exiftool/blob/a0eb57a5eb9f043bd67530fec6efece88931bb64/lib/Image/ExifTool/GPS.pm#L128-L142),
+[speed and direction units](https://github.com/exiftool/exiftool/blob/a0eb57a5eb9f043bd67530fec6efece88931bb64/lib/Image/ExifTool/GPS.pm#L197-L235),
+and [UTC date/horizontal positioning error](https://github.com/exiftool/exiftool/blob/a0eb57a5eb9f043bd67530fec6efece88931bb64/lib/Image/ExifTool/GPS.pm#L309-L347).
+This is file metadata handling, not a camera GPS synchronization wire protocol.

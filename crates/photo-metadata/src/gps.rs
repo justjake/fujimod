@@ -38,9 +38,20 @@ fn entry(tag: u16, kind: u16, count: u32, value: [u8; 4], l: bool) -> Vec<u8> {
 /// remain unchanged, including thumbnails, unknown tags and MakerNotes.
 /// Previous GPS bytes remain in the file; this is not a location erasure API.
 pub fn write_tiff_gps(bytes: &[u8], location: Location) -> Result<Vec<u8>> {
+    write_tiff(bytes, location, None)
+}
+pub(crate) fn write_tiff(
+    bytes: &[u8],
+    location: Location,
+    details: Option<&crate::GpsDetails>,
+) -> Result<Vec<u8>> {
     let location = location.validate()?;
     let t = Tiff::new(bytes)?;
     let l = t.little;
+    let extra = details
+        .map(|d| d.fields(l))
+        .transpose()?
+        .unwrap_or_default();
     let at = t.u32(4)? as usize;
     let original = t.fields(at)?;
     let count = t.u16(at)? as usize;
@@ -80,14 +91,15 @@ pub fn write_tiff_gps(bytes: &[u8], location: Location) -> Result<Vec<u8>> {
     if let Some(pointer) = original.get(&0x8825) {
         let old_gps = t.pointer(pointer)?;
         t.fields(old_gps)?;
+        let last_replaced_tag = if details.is_some() { 31 } else { 6 };
         for i in 0..t.u16(old_gps)? as usize {
             let e = old_gps + 2 + 12 * i;
-            if t.u16(e)? > 6 {
+            if t.u16(e)? > last_replaced_tag {
                 retained.push(bytes[e..e + 12].to_vec());
             }
         }
     }
-    let n = retained.len() as u32
+    let n = (retained.len() + extra.len()) as u32
         + if location.altitude_meters.is_some() {
             7
         } else {
@@ -143,7 +155,33 @@ pub fn write_tiff_gps(bytes: &[u8], location: Location) -> Result<Vec<u8>> {
         data.extend(u32b((alt.abs() * 1000.0).round() as u32, l));
         data.extend(u32b(1000, l));
     }
+    for field in extra {
+        let value = if field.bytes.len() <= 4 {
+            let mut inline = [0; 4];
+            inline[..field.bytes.len()].copy_from_slice(&field.bytes);
+            inline
+        } else {
+            let offset = base
+                .checked_add(u32::try_from(data.len()).map_err(|_| Error::TooLarge)?)
+                .ok_or(Error::TooLarge)?;
+            data.extend(field.bytes);
+            if !data.len().is_multiple_of(2) {
+                data.push(0);
+            }
+            u32b(offset, l)
+        };
+        gps_entries.push(entry(field.tag, field.kind, field.count, value, l));
+    }
+    base.checked_add(u32::try_from(data.len()).map_err(|_| Error::TooLarge)?)
+        .ok_or(Error::TooLarge)?;
     gps_entries.extend(retained);
+    gps_entries.sort_by_key(|e| {
+        if l {
+            u16::from_le_bytes([e[0], e[1]])
+        } else {
+            u16::from_be_bytes([e[0], e[1]])
+        }
+    });
     out.extend(u16b(n as u16, l));
     for e in gps_entries {
         out.extend(e)
@@ -156,10 +194,17 @@ pub fn write_tiff_gps(bytes: &[u8], location: Location) -> Result<Vec<u8>> {
 /// Replace or insert the EXIF APP1 segment, preserving every other byte.
 /// Rejects duplicate EXIF segments and segments exceeding JPEG's 64 KiB limit.
 pub fn write_jpeg_gps(bytes: &[u8], location: Location) -> Result<Vec<u8>> {
+    write_jpeg(bytes, location, None)
+}
+pub(crate) fn write_jpeg(
+    bytes: &[u8],
+    location: Location,
+    details: Option<&crate::GpsDetails>,
+) -> Result<Vec<u8>> {
     let range = containers::jpeg_exif(bytes)?;
     let empty = b"II*\0\x08\0\0\0\0\0\0\0\0\0";
     let old = range.map(|(a, z)| &bytes[a + 10..z]).unwrap_or(empty);
-    let tiff = write_tiff_gps(old, location)?;
+    let tiff = write_tiff(old, location, details)?;
     let length = u16::try_from(tiff.len() + 8).map_err(|_| Error::TooLarge)?;
     let (start, end) = range.unwrap_or((2, 2));
     let mut out = bytes[..start].to_vec();
@@ -176,6 +221,13 @@ pub fn write_jpeg_gps(bytes: &[u8], location: Location) -> Result<Vec<u8>> {
 /// the file and retains old location bytes. Only the documented RAF header
 /// layout with a JPEG at offsets 84/88 is accepted.
 pub fn write_raf_gps(bytes: &[u8], location: Location) -> Result<Vec<u8>> {
+    write_raf(bytes, location, None)
+}
+pub(crate) fn write_raf(
+    bytes: &[u8],
+    location: Location,
+    details: Option<&crate::GpsDetails>,
+) -> Result<Vec<u8>> {
     if !bytes.starts_with(b"FUJIFILMCCD-RAW ") {
         return Err(Error::Invalid("RAF header"));
     }
@@ -184,7 +236,7 @@ pub fn write_raf_gps(bytes: &[u8], location: Location) -> Result<Vec<u8>> {
     if offset < 92 {
         return Err(Error::Invalid("RAF preview offset"));
     }
-    let preview = write_jpeg_gps(crate::slice(bytes, offset, len)?, location)?;
+    let preview = write_jpeg(crate::slice(bytes, offset, len)?, location, details)?;
     let start = u32::try_from(bytes.len()).map_err(|_| Error::TooLarge)?;
     let len = u32::try_from(preview.len()).map_err(|_| Error::TooLarge)?;
     start.checked_add(len).ok_or(Error::TooLarge)?;
@@ -199,8 +251,15 @@ pub fn write_raf_gps(bytes: &[u8], location: Location) -> Result<Vec<u8>> {
 /// single-extent file-offset items with 32/64-bit iloc fields. The old Exif item
 /// remains byte-for-byte in place; only the active iloc is redirected.
 pub fn write_heif_gps(bytes: &[u8], location: Location) -> Result<Vec<u8>> {
+    write_heif(bytes, location, None)
+}
+pub(crate) fn write_heif(
+    bytes: &[u8],
+    location: Location,
+    details: Option<&crate::GpsDetails>,
+) -> Result<Vec<u8>> {
     let tiff = containers::extract(bytes)?;
-    let updated = write_tiff_gps(&tiff, location)?;
+    let updated = write_tiff(&tiff, location, details)?;
     containers::rewrite_heif(bytes, &updated)
 }
 

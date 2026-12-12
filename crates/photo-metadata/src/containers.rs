@@ -402,6 +402,32 @@ mod tests {
         }
     }
     #[test]
+    fn heif_detailed_gps_roundtrip() {
+        let b = fixture();
+        let details = crate::GpsDetails {
+            horizontal_error_meters: Some(1.25),
+            ..crate::GpsDetails::from(crate::Location {
+                latitude: 1.0,
+                longitude: 2.0,
+                altitude_meters: None,
+            })
+        };
+        let out = crate::write_gps_details(&b, details).unwrap();
+        assert_eq!(
+            crate::read(&out).unwrap().gps_details().unwrap(),
+            Some(details)
+        );
+        assert!(out.windows(20).any(|v| v == b"opaque encoded image"));
+        let diffs: Vec<_> = b
+            .iter()
+            .zip(&out)
+            .enumerate()
+            .filter(|(_, (a, b))| a != b)
+            .map(|(i, _)| i)
+            .collect();
+        assert!(diffs.last().unwrap() - diffs.first().unwrap() < 8);
+    }
+    #[test]
     fn invalid_box_sizes_are_errors() {
         assert!(boxes(b"\0\0\0\x04free").is_err());
         assert!(boxes(b"\0\0\0\x20free").is_err());
