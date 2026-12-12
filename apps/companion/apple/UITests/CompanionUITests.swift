@@ -12,6 +12,23 @@ import XCTest
     return app
   }
 
+  func testCancelTrialPairing() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-X70Trial", "YES", "-ShowTab", "0"]
+    app.launch()
+    let pair = app.buttons["receiverAction"]
+    XCTAssertTrue(pair.waitForExistence(timeout: 6))
+    XCTAssertEqual(pair.label, "Pair X70")
+    pair.tap()
+    let cancel = app.buttons["Cancel"].firstMatch
+    XCTAssertTrue(cancel.waitForExistence(timeout: 8))
+    cancel.tap()
+    XCTAssertTrue(pair.waitForExistence(timeout: 5))
+    XCTAssertTrue(pair.isEnabled)
+    XCTAssertEqual(pair.label, "Pair X70")
+  }
+
   func testPairedReceiverHasSeparateStatusAndStop() {
     continueAfterFailure = false
     let app = XCUIApplication()

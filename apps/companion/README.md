@@ -2,8 +2,8 @@
 
 The iPhone, iPad and Mac app listens for PC AUTO SAVE on the same Wi-Fi network as
 the camera. The initial targets are X70 1.10 and X100T 1.11. Stock cameras
-start each import from playback. The simulator also accepts encrypted
-JPEGs directly from a paired test sender. Pairing on a physical device and
+start each import from playback. Debug builds can also receive
+encrypted JPEGs directly from a paired sender. Pairing on a physical device and
 shooting-mode transfers on a camera still need qualification.
 
 See the [product specification and implementation checklist](SPEC.md) for
@@ -210,7 +210,7 @@ mise exec -- cargo run --locked --example live -- 127.0.0.1 "$peer" "$JPEG" "$st
 
 Expect one original in Photos and zero image bytes on the second offer.
 The test uses its own Keychain entry and bypasses stock registration.
-Only the Debug simulator exports this file. It contains a 32-byte secret
+Only the Debug simulator exports a test key to this directory. It contains a 32-byte secret
 and four destination address bytes. Keep it inside the test sandbox and
 out of logs, backups and version control. Relaunch without the test argument
 to return to PC AUTO SAVE.
@@ -220,6 +220,32 @@ after 45 seconds with Settings in front and simulated location updates on.
 With geotagging off, a separate offer waited until the app returned to the
 foreground. Repeat both conditions on hardware before relying on background
 delivery.
+
+### X70 developer trial on iPhone
+
+Use a signed Debug build with the scheme argument `-X70Trial YES` and an
+X70 with shooting-mode transfer support. This trial uses one camera and a
+removable SD card reader. It is separate from the stock receiver and from
+the planned QR and USB setup.
+
+1. Save the phone’s Personal Hotspot as the first camera network. Enable the
+   hotspot. Confirm the SD card already contains `FUJIMOD/NETWORKS.JSN`.
+2. With the camera off, connect its SD card to the iPhone. In Camera, tap +
+   beside Pair X70 and select the FUJIMOD folder. Allow Photos additions
+   and local network access. The app creates a new Keychain secret and
+   writes `RECEIVE.BIN` with that key and a zero address for the hotspot
+   gateway. It refuses to replace an existing file.
+3. Return the SD card to the camera. Start with the app open. Take a second
+   shot during the first transfer. Verify both originals in Photos. Keep the
+   trial argument enabled on subsequent launches to resume this receiver.
+4. To revoke trust, stop receiving and choose Forget X70 in Camera Settings.
+   This removes the phone key. Remove the old pairing file separately before
+   pairing again. Treat both SD card files as secrets. A copied pairing
+   key can impersonate either device.
+
+The folder picker, removable-volume identification and wireless path still
+need a physical iPhone trial. The simulator tests the file writer in an
+isolated directory, including duplicate refusal and Keychain rollback.
 
 ## Locked phone and battery trial
 
