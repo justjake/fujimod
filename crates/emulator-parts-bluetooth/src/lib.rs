@@ -10,6 +10,8 @@ const ACL_BYTES: usize = 251;
 const MAX_FRAME: usize = 521; // L2CAP header and a maximum-size ATT PDU
 const QUEUE: usize = 16;
 const HANDLE: u16 = 1;
+// BR/EDR Not Supported, LE Supported (Controller), Extended Features.
+const LMP_FEATURES: [u8; 8] = [0, 0, 0, 0, 0x60, 0, 0, 0x80];
 const LE_META: u64 = 1 << 61;
 const DISCONNECTION_COMPLETE: u64 = 1 << 4;
 
@@ -57,6 +59,8 @@ pub struct Controller {
     packet: Vec<u8>,
     event_mask: u64,
     le_mask: u64,
+    #[serde(default)]
+    le_host: bool,
     intervals: [u16; 2],
     channels: u8,
     advertising: bool,
@@ -117,6 +121,7 @@ impl Controller {
             packet: Vec::new(),
             event_mask: 0x0000_1fff_ffff_ffff,
             le_mask: 0x1f,
+            le_host: false,
             intervals: [0x0800; 2],
             channels: 7,
             advertising: false,
@@ -239,15 +244,26 @@ impl Controller {
                 let mut mask = [0u8; 64];
                 mask[0] = 1 << 5; // Disconnect
                 mask[5] = 0xc0; // Set Event Mask, Reset
-                mask[14] = 0xa8; // Version, features, buffer size
+                mask[14] = 0xe8; // Version, features, buffer size
                 mask[15] = 1 << 1; // BD_ADDR
+                mask[24] = 0x60; // Read and Write LE Host Support
                 mask[25] = 0xa7; // LE mask, buffers, features, advertising parameters and data
                 mask[26] = 3; // Scan response and advertising enable
                 mask[28] = 1 << 3; // LE Read Supported States
                 response.extend(mask);
             }
-            // BR/EDR Not Supported and LE Supported (Controller).
-            0x1003 if args.is_empty() => response.extend([0, 0, 0, 0, 0x60, 0, 0, 0]),
+            0x0c6c if args.is_empty() => response.extend([u8::from(self.le_host), 0]),
+            0x0c6d if args.len() == 2 && args[0] <= 1 => self.le_host = args[0] == 1,
+            0x1003 if args.is_empty() => response.extend(LMP_FEATURES),
+            0x1004 if args.len() == 1 => {
+                // The highest nonzero page changes with LE Supported (Host).
+                response.extend([args[0], u8::from(self.le_host)]);
+                response.extend(match args[0] {
+                    0 => LMP_FEATURES,
+                    1 if self.le_host => 2u64.to_le_bytes(),
+                    _ => [0; 8],
+                });
+            }
             0x1005 if args.is_empty() => response.extend([0; 7]), // Only dedicated LE buffers.
             0x2003 if args.is_empty() => response.extend([0; 8]), // No optional LE features.
             // Connectable undirected advertising and peripheral role, separately.
@@ -304,7 +320,8 @@ impl Controller {
                 return Ok(result);
             }
             0x0c03 | 0x0c01 | 0x2001 | 0x1009 | 0x2002 | 0x2006 | 0x2008 | 0x2009 | 0x200a
-            | 0x0406 | 0x1001 | 0x1002 | 0x1003 | 0x1005 | 0x2003 | 0x201c => response[6] = 0x12,
+            | 0x0406 | 0x0c6c | 0x0c6d | 0x1004 | 0x1001 | 0x1002 | 0x1003 | 0x1005 | 0x2003
+            | 0x201c => response[6] = 0x12,
             _ => return Err(format!("unsupported Bluetooth HCI command {opcode:#06x}")),
         }
         response[2] = (response.len() - 3) as u8;
