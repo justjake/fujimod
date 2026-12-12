@@ -145,7 +145,15 @@ pub async fn read<T: Transport>(
     caps: &Capabilities,
     target: Target,
 ) -> Result<Snapshot, String> {
-    check(s, &caps.identity, caps.required_usb_mode).await?;
+    if target == Target::Live && caps.properties.values().all(|p| p.live_code.is_none()) {
+        return Err("live settings are not qualified for this body".into());
+    }
+    let mode = if target == Target::Live && caps.identity.model == "GFX100RF" {
+        5
+    } else {
+        caps.required_usb_mode
+    };
+    check(s, &caps.identity, mode).await?;
     select(s, caps, target).await?;
     let mut values = BTreeMap::new();
     for (setting, property) in &caps.properties {
@@ -165,11 +173,16 @@ impl Snapshot {
             .values
             .iter()
             .filter_map(|(key, raw)| {
+                if *key == Setting::Grain && matches!(raw.as_slice(), [6, 0] | [7, 0]) {
+                    return Some((*key, Value::Choice("OFF".into())));
+                }
                 caps.properties
                     .get(key)?
                     .values
                     .iter()
-                    .find(|(_, bytes)| *bytes == raw)
+                    .find(|(value, bytes)| {
+                        encoded(*key, value, bytes, raw.len()).is_ok_and(|bytes| bytes == *raw)
+                    })
                     .map(|(value, _)| (*key, value.clone()))
             })
             .collect();
@@ -208,9 +221,7 @@ pub fn plan(
             .get(value)
             .ok_or("unsupported setting value")?;
         let old = before.values.get(setting).ok_or("missing recovery value")?;
-        if raw.len() != old.len() {
-            return Err("wire width differs from snapshot".into());
-        }
+        let raw = encoded(*setting, value, raw, old.len())?;
         for (dependency, allowed) in &property.requires {
             if !resulting
                 .get(dependency)
@@ -219,8 +230,8 @@ pub fn plan(
                 return Err(format!("unsatisfied prerequisite for {setting:?}"));
             }
         }
-        if old != raw {
-            writes.push((*setting, raw.clone()));
+        if *old != raw {
+            writes.push((*setting, raw));
         }
     }
     Ok(writes)
@@ -237,7 +248,8 @@ pub async fn apply<T: Transport>(
         cause,
         rollback_errors: Vec::new(),
     };
-    if caps.qualification.trim().is_empty() || permit.identity != before.identity {
+    write_authorized(caps, permit).map_err(failure)?;
+    if permit.identity != before.identity {
         return Err(failure(
             "write not authorized for this qualification".into(),
         ));
@@ -251,10 +263,10 @@ pub async fn apply<T: Transport>(
     for (setting, bytes) in writes {
         let code = code(&caps.properties[&setting], before.target).map_err(failure)?;
         attempted.push((setting, code));
-        if let Err(cause) = put(s, code, &bytes).await {
+        if let Err(cause) = put_setting(s, setting, code, &bytes).await {
             let mut rollback_errors = Vec::new();
             for (setting, code) in attempted.iter().rev() {
-                if let Err(error) = put(s, *code, &before.values[setting]).await {
+                if let Err(error) = put_setting(s, *setting, *code, &before.values[setting]).await {
                     rollback_errors.push(error);
                 }
             }
@@ -274,7 +286,11 @@ impl Capabilities {
     pub fn documented(identity: Identity) -> Result<Self, String> {
         if !matches!(
             (identity.model.as_str(), identity.firmware.as_str()),
-            ("X100VI", "1.31" | "1.32") | ("X-T5", "4.00")
+            ("X100VI", "1.31" | "1.32")
+                | ("X-T5", "4.00" | "4.20")
+                | ("X-H2", "5.20")
+                | ("X-T30 II", "2.04")
+                | ("GFX100RF", _)
         ) {
             return Err("no documented settings profile for this model/firmware".into());
         }
@@ -296,6 +312,13 @@ impl Capabilities {
             (ColorChrome, 0xd196, 0xd029),
             (ColorChromeBlue, 0xd197, 0xd030),
             (NoiseReduction, 0xd1a1, 0xd01c),
+            (MonochromeWarmCool, 0xd193, 0xd104),
+            (MonochromeMagentaGreen, 0xd194, 0xd031),
+            (ImageSize, 0xd18e, 0xd1a5),
+            (ImageQuality, 0xd18f, 0xd018),
+            (SmoothSkin, 0xd198, 0xd189),
+            (LensModulationOptimizer, 0xd1a3, 0xd34d),
+            (ColorSpace, 0xd1a4, 0xd00a),
         ];
         let mut properties = BTreeMap::new();
         let choice = |name: &str| Value::Choice(name.into());
@@ -351,12 +374,28 @@ impl Capabilities {
                     }
                 }
                 DynamicRangePriority => {
-                    insert(choice("OFF"), 0);
+                    for (name, raw) in [
+                        ("OFF", 0),
+                        ("WEAK", 1),
+                        ("STRONG", 2),
+                        ("AUTO", 0x8000u16 as i16),
+                    ] {
+                        insert(choice(name), raw);
+                    }
                 }
                 WhiteBalance => {
-                    for (name, raw) in [("AUTO", 2), ("DAYLIGHT", 4), ("KELVIN", 0x8007u16 as i16)]
-                    {
-                        insert(choice(name), raw);
+                    for (name, raw) in [
+                        ("AUTO", 2u16),
+                        ("DAYLIGHT", 4),
+                        ("KELVIN", 0x8007),
+                        ("SHADE", 0x8006),
+                        ("FLUORESCENT_1", 0x8001),
+                        ("FLUORESCENT_2", 0x8002),
+                        ("FLUORESCENT_3", 0x8003),
+                        ("INCANDESCENT", 6),
+                        ("UNDERWATER", 8),
+                    ] {
+                        insert(choice(name), raw as i16);
                     }
                 }
                 Kelvin => {
@@ -385,7 +424,7 @@ impl Capabilities {
                         insert(Value::Integer(value), value as i16);
                     }
                 }
-                ColorChrome | ColorChromeBlue => {
+                ColorChrome | ColorChromeBlue | SmoothSkin => {
                     for (name, raw) in [("OFF", 1), ("WEAK", 2), ("STRONG", 3)] {
                         insert(choice(name), raw);
                     }
@@ -408,7 +447,44 @@ impl Capabilities {
                         insert(Value::Integer(value), raw as i16);
                     }
                 }
-                _ => unreachable!(),
+                MonochromeWarmCool | MonochromeMagentaGreen => {
+                    for value in -18..=18 {
+                        insert(Value::Integer(value), (value * 10) as i16);
+                    }
+                }
+                ImageSize => {
+                    for (label, raw) in [
+                        ("L 3:2", 7),
+                        ("L 16:9", 8),
+                        ("L 1:1", 9),
+                        ("M 3:2", 4),
+                        ("M 16:9", 5),
+                        ("M 1:1", 6),
+                        ("S 3:2", 1),
+                        ("S 16:9", 2),
+                        ("S 1:1", 3),
+                    ] {
+                        insert(choice(label), raw);
+                    }
+                }
+                ImageQuality => {
+                    for (label, raw) in [
+                        ("FINE", 2),
+                        ("NORMAL", 3),
+                        ("FINE+RAW", 4),
+                        ("NORMAL+RAW", 5),
+                        ("RAW", 1),
+                    ] {
+                        insert(choice(label), raw);
+                    }
+                }
+                LensModulationOptimizer => {
+                    insert(choice("ON"), 1);
+                    insert(choice("OFF"), 2);
+                }
+                ColorSpace => {
+                    insert(choice("SRGB"), 1);
+                }
             }
             let mut requires = BTreeMap::new();
             if matches!(setting, DynamicRange | Highlight | Shadow) {
@@ -420,6 +496,24 @@ impl Capabilities {
             if matches!(setting, Color | ColorChrome | ColorChromeBlue) {
                 requires.insert(FilmSimulation, color_films.clone());
             }
+            if matches!(setting, MonochromeWarmCool | MonochromeMagentaGreen) {
+                requires.insert(
+                    FilmSimulation,
+                    [
+                        "Monochrome",
+                        "Monochrome+Ye",
+                        "Monochrome+R",
+                        "Monochrome+G",
+                        "ACROS",
+                        "ACROS+Ye",
+                        "ACROS+R",
+                        "ACROS+G",
+                    ]
+                    .into_iter()
+                    .map(choice)
+                    .collect(),
+                );
+            }
             properties.insert(
                 setting,
                 Property {
@@ -430,14 +524,336 @@ impl Capabilities {
                 },
             );
         }
+        let mut write_order: Vec<_> = codes.into_iter().map(|(setting, _, _)| setting).collect();
+        if identity.model == "X-T30 II" {
+            write_order.retain(|setting| {
+                matches!(
+                    setting,
+                    FilmSimulation
+                        | DynamicRange
+                        | Grain
+                        | ColorChrome
+                        | ColorChromeBlue
+                        | WhiteBalance
+                        | WhiteBalanceRed
+                        | WhiteBalanceBlue
+                        | Kelvin
+                        | Highlight
+                        | Shadow
+                        | Color
+                        | Sharpness
+                        | NoiseReduction
+                        | Clarity
+                )
+            });
+            for property in properties.values_mut() {
+                property.live_code = None;
+            }
+            properties
+                .get_mut(&FilmSimulation)
+                .unwrap()
+                .values
+                .retain(|_, raw| {
+                    matches!(
+                        raw.as_slice(),
+                        [1, 0] | [2, 0] | [11, 0] | [17, 0] | [18, 0]
+                    )
+                });
+            properties
+                .get_mut(&DynamicRange)
+                .unwrap()
+                .values
+                .insert(choice("AUTO"), 65535u16.to_le_bytes().to_vec());
+        }
+        if matches!(identity.model.as_str(), "X-H2" | "X-T30 II" | "GFX100RF") {
+            let wb = &mut properties.get_mut(&WhiteBalance).unwrap().values;
+            wb.insert(
+                choice("AUTO WHITE PRIORITY"),
+                0x8020u16.to_le_bytes().to_vec(),
+            );
+            wb.insert(
+                choice("AUTO AMBIENCE PRIORITY"),
+                0x8021u16.to_le_bytes().to_vec(),
+            );
+            if identity.model == "X-H2" {
+                for (name, code) in [
+                    ("CUSTOM 1", 0x8008u16),
+                    ("CUSTOM 2", 0x8009),
+                    ("CUSTOM 3", 0x800a),
+                ] {
+                    wb.insert(choice(name), code.to_le_bytes().to_vec());
+                }
+            }
+        }
+        if identity.model == "GFX100RF" {
+            // Measurements omit firmware identity and conflict with X-series film codes.
+            // Keep this a read-only measurement map, with no inherited write capability.
+            write_order.clear();
+            let films = &mut properties.get_mut(&FilmSimulation).unwrap().values;
+            for (name, code) in [
+                ("Monochrome", 4u16),
+                ("Sepia", 5),
+                ("PRO Neg. Hi", 6),
+                ("PRO Neg. Std", 7),
+                ("Monochrome+Ye", 8),
+                ("Monochrome+R", 9),
+                ("Monochrome+G", 10),
+            ] {
+                films.insert(choice(name), code.to_le_bytes().to_vec());
+            }
+            for setting in [ImageSize, ImageQuality, LensModulationOptimizer, ColorSpace] {
+                properties.remove(&setting);
+            }
+            for setting in [MonochromeWarmCool, MonochromeMagentaGreen] {
+                properties
+                    .get_mut(&setting)
+                    .unwrap()
+                    .values
+                    .remove(&Value::Integer(0));
+            }
+            properties.remove(&Clarity); // JPEG/HEIF gate has no undisputed slot selector.
+        }
         Ok(Self {
             identity,
             slots: 7,
             selector: Some(0xd18c),
             required_usb_mode: 6,
             properties,
-            write_order: codes.into_iter().map(|(setting, _, _)| setting).collect(),
+            write_order,
             qualification: String::new(),
         })
     }
+}
+
+/// Numeric wire widths are learned from the camera; preserve signed extension.
+fn encoded(setting: Setting, value: &Value, raw: &[u8], width: usize) -> Result<Vec<u8>, String> {
+    if raw.len() == width {
+        return Ok(raw.to_vec());
+    }
+    if !matches!(raw.len(), 1 | 2 | 4 | 8) || !matches!(width, 1 | 2 | 4 | 8) {
+        return Err("unsupported wire width".into());
+    }
+    let negative = setting != Setting::NoiseReduction
+        && (matches!(value,Value::Integer(v) if *v < 0)
+            || matches!(value,Value::HalfSteps(v) if *v < 0));
+    let fill = if negative { 0xff } else { 0 };
+    if width < raw.len() && raw[width..].iter().any(|b| *b != fill) {
+        return Err("value does not fit camera wire width".into());
+    }
+    let mut output = raw[..raw.len().min(width)].to_vec();
+    output.resize(width, fill);
+    Ok(output)
+}
+
+#[derive(Debug, Clone)]
+pub struct SavedSlot {
+    pub snapshot: Snapshot,
+    pub name: String,
+}
+pub async fn read_slot<T: Transport>(
+    s: &mut Session<T>,
+    caps: &Capabilities,
+    slot: u8,
+) -> Result<SavedSlot, String> {
+    let snapshot = read(s, caps, Target::Slot(slot)).await?;
+    let raw = get(s, 0xd18d).await?;
+    let name = ptp::Reader::new(&raw).string().map_err(|e| e.to_string())?;
+    Ok(SavedSlot { snapshot, name })
+}
+fn write_authorized(caps: &Capabilities, permit: &WritePermit) -> Result<(), String> {
+    Capabilities::documented(caps.identity.clone())?;
+    if caps.identity.model == "GFX100RF" {
+        return Err(
+            "GFX100RF measurements lack exact firmware qualification; read-only profile".into(),
+        );
+    }
+    if caps.qualification.trim().is_empty()
+        || permit.identity != caps.identity
+        || caps.identity.serial.is_empty()
+    {
+        return Err("write needs a qualified documented body and nonempty serial identity".into());
+    }
+    Ok(())
+}
+pub async fn rename_slot<T: Transport>(
+    s: &mut Session<T>,
+    caps: &Capabilities,
+    before: &SavedSlot,
+    name: &str,
+    permit: &WritePermit,
+) -> Result<(), ApplyFailure> {
+    let fail = |cause| ApplyFailure {
+        cause,
+        rollback_errors: Vec::new(),
+    };
+    write_authorized(caps, permit).map_err(fail)?;
+    if name.len() > 14 || !name.bytes().all(|b| (0x20..=0x7e).contains(&b)) {
+        return Err(fail(
+            "slot names must be at most 14 printable ASCII characters".into(),
+        ));
+    }
+    let Target::Slot(slot) = before.snapshot.target else {
+        return Err(fail("rename requires a slot".into()));
+    };
+    let now = read_slot(s, caps, slot).await.map_err(fail)?;
+    if now.name != before.name
+        || now.snapshot.values != before.snapshot.values
+        || now.snapshot.identity != before.snapshot.identity
+    {
+        return Err(fail("slot changed since snapshot".into()));
+    }
+    let mut bytes = Vec::new();
+    ptp::write_string(&mut bytes, name);
+    if let Err(cause) = put(s, 0xd18d, &bytes).await {
+        let mut original = Vec::new();
+        ptp::write_string(&mut original, &before.name);
+        let rollback_errors = put(s, 0xd18d, &original).await.err().into_iter().collect();
+        return Err(ApplyFailure {
+            cause,
+            rollback_errors,
+        });
+    }
+    Ok(())
+}
+fn active_recipe(slot: &SavedSlot, caps: &Capabilities) -> Result<Recipe, String> {
+    let mut recipe = slot.snapshot.recipe(caps);
+    if recipe.settings.len() != slot.snapshot.values.len() {
+        return Err("slot contains unknown encodings".into());
+    }
+    let all = recipe.settings.clone();
+    recipe.settings.retain(|setting, _| {
+        caps.properties[setting]
+            .requires
+            .iter()
+            .all(|(dependency, allowed)| {
+                all.get(dependency)
+                    .is_some_and(|value| allowed.contains(value))
+            })
+    });
+    Ok(recipe)
+}
+async fn transfer_slot<T: Transport>(
+    s: &mut Session<T>,
+    caps: &Capabilities,
+    source: &SavedSlot,
+    destination: &SavedSlot,
+    permit: &WritePermit,
+) -> Result<(), ApplyFailure> {
+    let desired = active_recipe(source, caps).map_err(|cause| ApplyFailure {
+        cause,
+        rollback_errors: Vec::new(),
+    })?;
+    apply(s, caps, &destination.snapshot, &desired, permit).await?;
+    let Target::Slot(slot) = destination.snapshot.target else {
+        return Err(ApplyFailure {
+            cause: "destination is not a slot".into(),
+            rollback_errors: Vec::new(),
+        });
+    };
+    let now = read_slot(s, caps, slot)
+        .await
+        .map_err(|cause| ApplyFailure {
+            cause,
+            rollback_errors: Vec::new(),
+        })?;
+    rename_slot(s, caps, &now, &source.name, permit).await
+}
+/// Copies the source's active recipe and name. Inapplicable remembered controls
+/// remain at their destination values; they are not part of the active look.
+pub async fn copy_slot<T: Transport>(
+    s: &mut Session<T>,
+    caps: &Capabilities,
+    source: &SavedSlot,
+    destination: &SavedSlot,
+    permit: &WritePermit,
+) -> Result<(), ApplyFailure> {
+    let fail = |cause| ApplyFailure {
+        cause,
+        rollback_errors: Vec::new(),
+    };
+    write_authorized(caps, permit).map_err(fail)?;
+    if source.snapshot.identity != caps.identity || destination.snapshot.identity != caps.identity {
+        return Err(fail("slot identity mismatch".into()));
+    }
+    active_recipe(source, caps).map_err(fail)?;
+    active_recipe(destination, caps).map_err(fail)?;
+    for slot in [source, destination] {
+        if slot.name.len() > 14 || !slot.name.bytes().all(|b| (0x20..=0x7e).contains(&b)) {
+            return Err(fail(
+                "copy/swap requires names within the qualified 14-character ASCII limit".into(),
+            ));
+        }
+    }
+    let Target::Slot(target) = destination.snapshot.target else {
+        return Err(fail("copy destination is not a slot".into()));
+    };
+    let current = read_slot(s, caps, target).await.map_err(fail)?;
+    if current.name != destination.name || current.snapshot.values != destination.snapshot.values {
+        return Err(fail("destination changed since snapshot".into()));
+    }
+
+    if let Err(mut error) = transfer_slot(s, caps, source, destination, permit).await {
+        if let Target::Slot(slot) = destination.snapshot.target {
+            match read_slot(s, caps, slot).await {
+                Ok(current) => {
+                    if let Err(rollback) =
+                        transfer_slot(s, caps, destination, &current, permit).await
+                    {
+                        error.rollback_errors.push(rollback.to_string());
+                    }
+                }
+                Err(e) => error.rollback_errors.push(e),
+            }
+        }
+        return Err(error);
+    }
+    Ok(())
+}
+pub async fn swap_slots<T: Transport>(
+    s: &mut Session<T>,
+    caps: &Capabilities,
+    a: &SavedSlot,
+    b: &SavedSlot,
+    permit: &WritePermit,
+) -> Result<(), ApplyFailure> {
+    if a.snapshot.target == b.snapshot.target {
+        return Err(ApplyFailure {
+            cause: "swap requires two distinct slots".into(),
+            rollback_errors: Vec::new(),
+        });
+    }
+    copy_slot(s, caps, a, b, permit).await?;
+    if let Err(mut error) = copy_slot(s, caps, b, a, permit).await {
+        if let Target::Slot(slot) = b.snapshot.target {
+            match read_slot(s, caps, slot).await {
+                Ok(current) => {
+                    if let Err(rollback) = transfer_slot(s, caps, b, &current, permit).await {
+                        error.rollback_errors.push(rollback.to_string());
+                    }
+                }
+                Err(e) => error.rollback_errors.push(e),
+            }
+        }
+        return Err(error);
+    }
+    Ok(())
+}
+
+async fn put_setting<T: Transport>(
+    s: &mut Session<T>,
+    setting: Setting,
+    code: u16,
+    bytes: &[u8],
+) -> Result<(), String> {
+    if setting != Setting::Grain || !matches!(bytes, [1, 0] | [6, 0] | [7, 0]) {
+        return put(s, code, bytes).await;
+    }
+    s.call(ptp::SET_DEVICE_PROP_VALUE, &[code.into()], Some(&[1, 0]))
+        .await
+        .map_err(|e| e.to_string())?;
+    let readback = get(s, code).await?;
+    if !matches!(readback.as_slice(), [1, 0] | [6, 0] | [7, 0]) {
+        return Err("grain OFF readback mismatch".into());
+    }
+    Ok(())
 }
