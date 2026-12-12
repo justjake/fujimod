@@ -14,7 +14,15 @@ declare global {
 const url = process.env.FUJIMOD_WEB_URL;
 const manifest = process.env.FUJIMOD_TEST_CATALOG;
 const files: Record<string, string> = JSON.parse(process.env.FUJIMOD_TEST_FIRMWARE_FILES || '{}');
-type MenuCheck = { sha256: string; rec: number; mode: number; active: number; cursor: number };
+type MenuCheck = {
+  sha256: string;
+  rec: number;
+  mode: number;
+  modeSize?: 1 | 4;
+  active: number;
+  cursor: number;
+  settleSeconds?: number;
+};
 const checks: Record<string, MenuCheck | null> | undefined = process.env.FUJIMOD_TEST_MENU
   ? JSON.parse(process.env.FUJIMOD_TEST_MENU)
   : undefined;
@@ -62,7 +70,7 @@ try {
         source.observations = (['mode', 'active', 'cursor'] as const).map((name) => ({
           name,
           address: String(check[name]),
-          size: 4,
+          size: name === 'mode' ? (check.modeSize ?? 4) : 4,
         }));
         await route.fulfill({ json: source });
       });
@@ -127,6 +135,8 @@ try {
           document.querySelector(
             '#controls button[data-id="menu_ok_button"], #controls button[data-id="selector.press"]',
           ),
+        undefined,
+        { timeout: 1_800_000 },
       );
       assert.equal(await page.evaluate(() => window.catalogError), undefined);
       assert.equal(
@@ -142,11 +152,13 @@ try {
         });
         assert.equal(await page.evaluate(() => window.catalogError), undefined);
       }
-      async function waitTicks(ticks: number) {
-        const start = await page.evaluate(() => window.cameraPerformance?.guestTicks ?? 0);
+      // Processor clocks range from 12 MHz to 1 GHz. Wait in camera seconds.
+      async function waitForDisplay() {
+        const start = await page.evaluate(() => window.cameraPerformance?.virtualSeconds ?? 0);
         await page.waitForFunction(
-          (target) => window.catalogError || (window.cameraPerformance?.guestTicks ?? 0) >= target,
-          start + ticks,
+          (target) =>
+            window.catalogError || (window.cameraPerformance?.virtualSeconds ?? 0) >= target,
+          start + (check?.settleSeconds ?? 0.5),
         );
         assert.equal(await page.evaluate(() => window.catalogError), undefined);
       }
@@ -161,18 +173,32 @@ try {
         );
         await settled();
         // Readiness is observed from the running guest, with no UI fixture.
-        await waitTicks(6_000_000);
+        await waitForDisplay();
       }
       await settled();
       console.log(`${firmware.id}: input queue settled`);
-      await waitTicks(6_000_000);
+      await waitForDisplay();
       console.log(`${firmware.id}: initial guest interval completed`);
-      const menuId = await page
-        .locator(
-          '#controls button[data-id="menu_ok_button"], #controls button[data-id="selector.press"]',
-        )
-        .getAttribute('data-id');
-      assert.ok(menuId, 'The body must expose its MENU/OK contact');
+      const ids = await page
+        .locator('#controls button[data-id]')
+        .evaluateAll((buttons) => buttons.map((button) => button.getAttribute('data-id')));
+      function contact(...choices: string[]) {
+        const id = choices.find((candidate) => ids.includes(candidate));
+        assert.ok(id, `Missing panel control among ${choices.join(', ')}`);
+        return id;
+      }
+      const menuId = contact('menu_ok_button', 'selector.press');
+      const downId = contact(
+        'selector.down',
+        'down_button',
+        'selector_down_button',
+        'focus_stick.down',
+      );
+      const backId = contact(
+        'disp_back_button',
+        'display_back_button',
+        'disp_back_bluetooth_button',
+      );
       const pixels = () =>
         page.locator('#lcd-source').evaluate(async (canvas: HTMLCanvasElement) => {
           const pixels = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height);
@@ -188,7 +214,9 @@ try {
         });
         const word = (name: string) => {
           const bytes = Uint8Array.from(values[name]!);
-          assert.equal(bytes.length, 4);
+          const width = name === 'mode' ? (check?.modeSize ?? 4) : 4;
+          assert.equal(bytes.length, width);
+          if (width === 1) return bytes[0]!;
           return new DataView(bytes.buffer).getUint32(0, true);
         };
         return { mode: word('mode'), active: word('active'), cursor: word('cursor') };
@@ -205,7 +233,7 @@ try {
       if (opened) assert.equal(opened.active, 1, 'MENU did not open the camera menu');
       assert.notEqual(menu, shooting, 'MENU did not change the guest LCD');
       await page.screenshot({ path: `${output}/${firmware.id}-menu.png`, fullPage: true });
-      await press('selector.down');
+      await press(downId);
       const selection = await pixels();
       const moved = check && (await menuState());
       if (moved && opened) {
@@ -213,7 +241,7 @@ try {
         assert.equal(moved.cursor, opened.cursor + 1, 'DOWN did not advance one row');
       }
       assert.notEqual(menu, selection, 'Selector did not change the guest LCD');
-      await press('disp_back_button');
+      await press(backId);
       const back = check && (await menuState());
       if (back && check) {
         assert.equal(back.active, 0, 'BACK left a menu open');
