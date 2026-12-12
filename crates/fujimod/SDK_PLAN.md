@@ -1,0 +1,137 @@
+# Camera SDK implementation plan
+
+Use this list to choose the next SDK change. Close an item only with a link to
+its implementation and a test or a camera result. Track hardware results by
+model, firmware, camera mode, platform and operation. A successful build or a
+scripted peer covers only that layer.
+
+**First milestone** — receive and geotag photos over PC AUTO SAVE on Android,
+iPhone, iPad and Mac. Start camera testing with X70 1.10 and X100T 1.11.
+The SDK covers all bodies with supported operations. Pick capabilities by
+the current mode, advertised operations and verified model-specific mappings.
+
+## 1. Share the platform boundary
+
+**Next change** — bring the [companion's PC AUTO SAVE selection flow](https://github.com/justjake/fujimod/pull/1352)
+into the shared receiver. The draft already has a Crux state machine, Rust
+discovery and import worker, SwiftUI, PhotoKit and Core Location integration.
+Retain automatic import as the default. Test paging, thumbnail refusal,
+selection, cancellation and repeat imports before switching the worker over.
+
+- [x] Expose a shared [receiver](../fuji-wireless/RECEIVER.md), [photo library](../../SDK.md#browse-and-save-selected-photos),
+      [shutter](SHUTTER.md) and [Bluetooth to Wi-Fi handoff](../../SDK.md#from-bluetooth-to-a-camera-network).
+      The [handoff tests](tests/handoff.rs) cover failed joins and cleanup.
+- [ ] Connect the SDK owners to the existing Crux core. Share typed requests, progress,
+      cancellation, cleanup errors and ownership of files. Send file references
+      across the language boundary. Keep image data off the UI event queue.
+- [ ] Test a common adapter contract with denied permissions, user cancellation,
+      busy cameras, interrupted I/O, dropped connections and a fresh reconnect.
+      Assert that reconnect never replays a shutter, restore or delete.
+- [ ] Exercise platform bindings with repeatable tests on each target in the
+      table. Include suspend, resume, app termination, network changes and storage
+      exhaustion. Track which operations require the app to stay in the foreground.
+
+Rust owns discovery messages, PTP framing, BLE payloads, mode negotiation,
+retry decisions, file identity, transfer progress, receipts, EXIF and GPS.
+Keep native code limited to OS operations. Reuse the existing adapters below
+where the platform allows them. Share the Apple implementation across its
+three targets, and try the same desktop USB implementation on Mac and Linux.
+
+| Boundary             | Existing Rust interface                                                                                                    | Native responsibility                                                                   |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| Bluetooth central    | [BlePlatform and GattClient](../fuji-bluetooth/README.md#portable-reconnect-and-wi-fi-handoff)                             | Scan, select, bond, subscribe, reconnect and store opaque identities securely           |
+| Bluetooth accessory  | [Grip](../fuji-bluetooth/GRIP.md)                                                                                          | Advertise, host services and report peer disconnects where available                    |
+| USB PTP              | [Managed session](../ptp/MANAGED.md) or [bulk and interrupt endpoints](../usb/README.md#native-stock-camera-ptp-endpoints) | Get consent and own the camera session or claim the interface, never both               |
+| Network              | [Network](src/camera/handoff.rs), [native sockets](../fuji-wireless/README.md#direct-wi-fi-sessions)                       | Join and leave, route each socket, grant local network access. Preserve Nagle           |
+| Location and storage | [Provider](../fuji-bluetooth/SYNC.md), [Track](../photo-metadata/README.md), [Destination](../fuji-wireless/src/import.rs) | Supply permissions, timestamps and fixes. Publish durable files into the chosen library |
+
+## 2. Qualify the platforms
+
+The following are implementation targets. The core build uses `camera-sdk`.
+The desktop USB example also enables `usb`. Neither result proves device access.
+
+| Priority | Platform       | Verified without a camera                                        | Remaining integration work                                                                                                                                 |
+| -------- | -------------- | ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| First    | Android        | ARM64 core build                                                 | Kotlin bridge, BluetoothGatt, USB host permission and endpoints, network selection, foreground transfer and MediaStore                                     |
+| First    | iOS and iPadOS | ARM64 device and simulator core builds                           | Reuse the Swift shell and extend it with CoreBluetooth and managed USB where available. Exercise permissions, location and Photos on both phone and tablet |
+| First    | macOS          | ARM64 tests and Intel core build, USB example checked on both    | Share Swift adapters, test managed and direct USB separately, handle competing image importers                                                             |
+| Next     | Linux          | ARM64 SDK tests and x86-64 USB example tests in Linux containers | BlueZ adapter, network selection, USB permissions and real-device tests                                                                                    |
+| Deferred | Windows        | x86-64 core build                                                | Native USB example toolchain, BLE and networking adapters, driver choice and hardware tests when a host is available                                       |
+
+For Linux, run the following on the target or in a Linux container. The first
+suite excludes the optional RAW command-line USB adapter. The second covers the
+desktop USB example without connecting to a camera.
+
+```sh
+cargo test --locked --no-default-features --tests -p fujimod --features fujimod/camera-sdk -p fujimod-ptp -p fujimod-fuji-ptp -p fujimod-fuji-bluetooth -p fujimod-fuji-wireless -p fujimod-photo-metadata -p fujimod-qr -p fujimod-raw-conversion
+cargo test --locked -p fujimod --features camera-sdk,usb --example camera_usb
+```
+
+## 3. Prove the first import
+
+- [x] Register, import a new photo, then finish with zero new photos in the
+      [X70 emulator](../mcp-camera/src/camera/pc_auto_save.rs). The emulator uses
+      the virtual PC. [Loopback tests](../fuji-wireless/tests/receiver.rs) exercise
+      the native receiver separately.
+- [x] Match GPS by capture time, preserve existing GPS and originals, retain
+      original receipts after rewriting, and skip gaps in the location track.
+      See [camera date tests](../fuji-wireless/tests/camera_dates.rs) and
+      [track tests](../photo-metadata/tests/ptp_time.rs).
+- [ ] Run the same menu workflow on X100T 1.11 in the emulator and record
+      completion, cancellation and interruption behavior.
+- [ ] On both physical cameras, register a fresh destination and test new,
+      mixed and already-saved offers. Check camera completion, disconnect during
+      a large transfer, resume, no overwrite and camera names sharing a destination.
+- [ ] Verify that JPEG and RAF files arrive in the platform library with the
+      expected GPS and capture time. Repeat with location denied, unknown offset,
+      an interrupted track, camera clock drift and a failed library publication.
+
+## 4. Close camera feature gaps
+
+These items extend the [implemented workflows](../../SDK.md). Keep operations
+with missing wire evidence separate from operations awaiting integration tests.
+
+- [ ] **Photo transfer.** Qualify the companion’s GetThumb path and try embedded
+      EXIF previews from original chunks where GetThumb is unavailable. Verify camera-selected imports
+      and dual SD card behavior. Qualify newer automatic transfer mode 21, legacy
+      resizing and legacy GPS mode entry from actual exchanges.
+- [ ] **Remote shooting.** Verify still capture on the newer phone protocol.
+      Exercise focus, movie recording, event and video reconnects and cancellation
+      without multiple exposures. Verify [live-view release](../fuji-ptp/LIVE_VIEW.md)
+      with simultaneous preview and capture objects.
+- [ ] **Tethering.** Verify initialization after SDK-style network discovery,
+      camera-priority and host-priority behavior, restoration of priority, RAW and
+      JPEG delivery, and sustained capture under backpressure.
+- [ ] **Bluetooth.** Qualify both pairing generations, time and location
+      prompts, wake and handoff. Obtain verified commands for client-role movie,
+      zoom, standby, activity and vitals. Distinguish the accessory role.
+- [ ] **Settings.** Qualify each writable body and firmware with a backup,
+      one reviewed change, readback, restore and restart. Verify native USB and BLE
+      backup round trips separately. Extend custom bank, name, recipe and dial
+      mappings from evidence. Start with the [existing maps](../../SDK.md#coverage-and-verification).
+- [ ] **RAW and metadata.** Compare single and batch conversions against camera
+      output for each supported profile, including substitutions, TIFF and HEIF.
+      Check recipe extraction, paired originals and GPS with real files.
+- [ ] **Interchange.** Test FujiMod v1 QR import/export with a compatible
+      camera. Keep third-party QR schemes outside this scope.
+- [ ] **Distribution.** Publish buildable Swift and Kotlin examples and a
+      desktop example for each supported transport. Document dependencies, known
+      limitations and an operation-by-operation hardware matrix.
+
+## Open-source comparison
+
+No project below is a strict substitute for the others. Compare a specific
+workflow and its evidence before deciding to port code.
+
+| Project                                                                                                       | Common ground                                                                                             | Remaining difference                                                                                                                                                                                                                                                                                                           |
+| ------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| [libfuji](https://github.com/petabyt/libfuji/tree/59034fb7aa26a7a62f9c20e2f5f9442454753c1f)                   | Both phone Wi-Fi generations, basic and secure BLE, PC AUTO SAVE, USB and wireless tether, RAW conversion | Its [experimental AUTO SAVE thumbnail path](https://github.com/petabyt/libfuji/blob/59034fb7aa26a7a62f9c20e2f5f9442454753c1f/lib/fuji.c#L687-L753) requests partial EXIF. FujiMod currently provides thumbnails in gallery and USB browsing. FujiMod adds track-based geotagging, durable receipts and reviewed recipe changes |
+| [FujiKit](https://github.com/maam00/fujikit/tree/becd89398116602c0a6151a02d1cdb528f758c91)                    | USB custom settings, backups, BLE wake, Wi-Fi import, in-camera RAW conversion                            | FujiKit ships Apple adapters, a slot qualification workflow and a look-count report. It reports physical slot-write verification on X100VI 1.31 and X-E5 1.12. FujiMod adds PC AUTO SAVE, tether sequences and cross-platform Rust protocols                                                                                   |
+| [Fuji Bridge](https://github.com/Th0rgal/fuji-bridge/tree/66721e82345b637f8c1e045cc381708189dcf859)           | Rust BLE, USB and Wi-Fi import, paired files, MakerNotes and resumed downloads                            | Fuji Bridge ships Android and Linux integration. Review its adapters first. FujiMod also covers PC AUTO SAVE, tether control and RAW development                                                                                                                                                                               |
+| [libgphoto2](https://github.com/gphoto/libgphoto2/tree/29e59e2d03620cb65da0ebde4ea4113a697757ca/camlibs/ptp2) | PTP operations, USB camera controls and capture                                                           | Its multi-vendor driver covers many cameras. Compare Fujifilm operations per body, including alternate live-view handles. FujiMod also implements Fujifilm phone Wi-Fi and BLE workflows                                                                                                                                       |
+
+FujiMod [adapted Fuji Bridge BLE code](../fuji-bluetooth/THIRD_PARTY.md)
+and uses its [Wi-Fi observations](../fuji-wireless/GALLERY.md#fast-browsing-metadata).
+The Android and Linux adapters remain separate work. Preserve license notices
+for each source port. A protocol reference alone does not establish hardware
+support.
