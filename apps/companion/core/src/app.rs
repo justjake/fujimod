@@ -107,6 +107,9 @@ pub enum AssetFailure {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Input {
+    Recipes {
+        event: crate::recipes::Event,
+    },
     Refresh {},
     TransferExpired {
         request: u64,
@@ -186,6 +189,11 @@ pub enum Input {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Operation {
+    LoadRecipes {},
+    SaveRecipes {
+        request: u64,
+        content: String,
+    },
     LoadHistory {},
     ClearCode {},
     SavePairing {
@@ -287,6 +295,7 @@ pub enum Setup {
 
 #[derive(Default)]
 pub struct Model {
+    pub recipes: crate::recipes::Library,
     pub status: View,
     pub tab: Tab,
     pub imported: bool,
@@ -399,6 +408,7 @@ impl Model {
     pub fn update(&mut self, input: Input, ops: &mut Vec<Operation>) {
         use Input::*;
         match input {
+            Recipes { event } => self.recipes.update(event, ops),
             Refresh {} => self.transfer_runtime(ops),
             TransferExpired { request } if self.transfer == Some(request) => {
                 // The OS already released the assertion. Retain this ID until the
@@ -471,6 +481,9 @@ impl Model {
                     self.cancel_pairing(ops);
                 }
                 self.tab = tab;
+                if tab == Tab::Recipes {
+                    self.recipes.load(ops);
+                }
                 self.close_photo(ops);
                 self.activity = false;
             }

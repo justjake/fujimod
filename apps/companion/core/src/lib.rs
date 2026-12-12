@@ -2,6 +2,7 @@
 mod app;
 mod pairing;
 mod presentation;
+mod recipes;
 use app::{Input, Model, Operations};
 use presentation::AppView;
 mod browse;

@@ -13,6 +13,7 @@ crate-type = ["staticlib", "rlib"]
 [dependencies]
 base64 = "0.22"
 qrcodegen = "1.8"
+fujimod-qr = { path = "../../../crates/qr" }
 crux_core = "0.17"
 fujimod-fuji-wireless = { path = "../../../crates/fuji-wireless" }
 fujimod-ptp = { path = "../../../crates/ptp" }

@@ -195,7 +195,7 @@ pub struct AppView {
     connection: String,
     favorites: &'static str,
     unavailable: &'static str,
-    no_recipes: &'static str,
+    recipes: Option<crate::recipes::Browser>,
     log: Vec<String>,
     sources: Vec<Control>,
     source: Action,
@@ -557,7 +557,7 @@ impl Model {
             },
             favorites: "Favorites",
             unavailable: "Unavailable",
-            no_recipes: "No recipes",
+            recipes: (self.tab == Tab::Recipes).then(|| self.recipes.view()),
             log: if self.activity {
                 self.log.iter().rev().cloned().collect()
             } else {
