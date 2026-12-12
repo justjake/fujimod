@@ -51,6 +51,32 @@ impl<'a> Listener<'a> {
         }))
     }
 
+    pub(super) fn wait_and_accept(&self, shell: &Shell) -> Result<()> {
+        #[cfg(unix)]
+        {
+            use std::os::fd::AsRawFd;
+            let mut descriptor = libc::pollfd {
+                fd: self.socket.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            // SAFETY: one writable descriptor, borrowed from the listener for the call.
+            if unsafe { libc::poll(&mut descriptor, 1, 1000) } < 0 {
+                let error = io::Error::last_os_error();
+                if error.kind() == io::ErrorKind::Interrupted {
+                    return Ok(());
+                }
+                return Err(error.into());
+            }
+        }
+        #[cfg(not(unix))]
+        std::thread::sleep(Duration::from_millis(250));
+        if shell.stopped() {
+            return Ok(());
+        }
+        self.accept(shell)
+    }
+
     // Serial with stock imports. Neither path can replace the other's incoming.part.
     pub(super) fn accept(&self, shell: &Shell) -> Result<()> {
         let (mut stream, _) = match self.socket.accept() {
@@ -189,4 +215,129 @@ async fn receive(
     // A lost reply is harmless. The next offer gets STORED without a file body.
     let _ = session.send(stream, u32::MAX, &[STORED]);
     Ok(status)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Application, Publication, stage};
+    use std::{
+        ffi::{c_char, c_void},
+        fs,
+        sync::atomic::AtomicBool,
+        thread,
+    };
+
+    struct Sink {
+        allow: bool,
+        photos: Vec<Vec<u8>>,
+        folder: std::path::PathBuf,
+    }
+    extern "C" fn publish(context: *mut c_void, _: *const c_char, out: *mut Publication) -> bool {
+        if out.is_null() {
+            return true;
+        }
+        let sink = unsafe { &mut *context.cast::<Sink>() };
+        if !sink.allow {
+            return false;
+        }
+        sink.photos
+            .push(fs::read(sink.folder.join("incoming.part")).unwrap());
+        unsafe { crate::fm_photo_saved(out, c"asset".as_ptr(), false) };
+        true
+    }
+
+    #[test]
+    fn live_only_requires_an_explicit_pairing() {
+        let mut opts: Options = serde_json::from_value(serde_json::json!({
+            "folder":".","name":"FUJI","camera":"X70","guid":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+            "liveOnly":true
+        }))
+        .unwrap();
+        assert!(opts.live_only);
+        assert!(Listener::bind(&opts).unwrap().is_none());
+        opts.live_key = Some([0; 32]);
+        assert!(Listener::bind(&opts).is_err());
+    }
+
+    #[test]
+    fn authenticated_retries_and_duplicate_receipt() {
+        let folder = std::env::temp_dir().join(format!("rec-{}", std::process::id()));
+        fs::create_dir(&folder).unwrap();
+        let mut sink = Sink {
+            allow: false,
+            photos: vec![],
+            folder: folder.clone(),
+        };
+        let listener = Listener {
+            socket: TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap(),
+            camera: "X70",
+            key: &[7; 32],
+            folder: &folder,
+        };
+        let address = listener.socket.local_addr().unwrap();
+        let mut image = vec![0x5a; CHUNK * 2 + 13];
+        image[..3].copy_from_slice(&[0xff, 0xd8, 0xff]);
+        image[CHUNK * 2 + 11..].copy_from_slice(&[0xff, 0xd9]);
+        for attempt in 0..6 {
+            sink.allow = attempt != 3;
+            let shell = Shell {
+                context: std::ptr::from_mut(&mut sink).cast(),
+                callback: publish,
+                core: &Application::default(),
+                canceled: &AtomicBool::new(false),
+            };
+            thread::scope(|scope| {
+                let data = &image;
+                let camera = scope.spawn(move || {
+                    let mut stream = TcpStream::connect(address).unwrap();
+                    stream
+                        .set_read_timeout(Some(Duration::from_secs(4)))
+                        .unwrap();
+                    assert!(!stream.nodelay().unwrap());
+                    let mut salt = [attempt; 64];
+                    stream.write_all(&salt[..32]).unwrap();
+                    stream.read_exact(&mut salt[32..]).unwrap();
+                    let session =
+                        Session::new(if attempt == 0 { &[8; 32] } else { &[7; 32] }, &salt);
+                    let proof = session.read(&mut stream, 0, 0);
+                    if attempt == 0 {
+                        assert!(proof.is_err());
+                        return;
+                    }
+                    proof.unwrap();
+                    let mut metadata = b"DSCF0001.JPG20261212T111213".to_vec();
+                    metadata.extend((data.len() as u32).to_be_bytes());
+                    session.send(&mut stream, 1, &metadata).unwrap();
+                    let reply = session.read(&mut stream, 2, 1).unwrap();
+                    if attempt == 5 {
+                        assert_eq!(reply, [STORED]);
+                        return;
+                    }
+                    assert_eq!(reply, [WANT]);
+                    for (index, bytes) in data.chunks(CHUNK).enumerate() {
+                        // Truncation, then a replay of a record at the wrong offset.
+                        if attempt == 1 && index == 1 {
+                            return;
+                        }
+                        if attempt == 2 && index == 1 {
+                            session.send(&mut stream, 3, bytes).unwrap();
+                            return;
+                        }
+                        session.send(&mut stream, index as u32 + 3, bytes).unwrap();
+                    }
+                    if attempt == 3 {
+                        assert!(session.read(&mut stream, u32::MAX, 1).is_err());
+                    }
+                    // Disconnect without reading the final acknowledgment on attempt 4.
+                });
+                assert_eq!(listener.accept(&shell).is_err(), (1..=3).contains(&attempt));
+                camera.join().unwrap();
+            });
+            assert_eq!(stage::history(&folder).len(), usize::from(attempt >= 4));
+            assert!(!folder.join("incoming.part").exists());
+        }
+        assert_eq!(sink.photos, [image]);
+        fs::remove_dir_all(folder).unwrap();
+    }
 }
