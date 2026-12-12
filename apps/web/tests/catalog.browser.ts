@@ -14,6 +14,9 @@ declare global {
 const url = process.env.FUJIMOD_WEB_URL;
 const manifest = process.env.FUJIMOD_TEST_CATALOG;
 const files: Record<string, string> = JSON.parse(process.env.FUJIMOD_TEST_FIRMWARE_FILES || '{}');
+// Vite can stream large firmware files over HTTP. A route.fulfill body
+// travels as a single base64 DevTools message, which crashes Chromium on XP5.
+const mounted: Record<string, string> = JSON.parse(process.env.FUJIMOD_LOCAL_FIRMWARES || '{}');
 type MenuCheck = {
   sha256: string;
   rec: number;
@@ -40,7 +43,12 @@ const browser = await (browserName === 'webkit' ? webkit : chromium).launch({ he
 let failures = 0;
 try {
   for (const firmware of catalog.firmwares.filter((entry) => entry.emulate)) {
-    assert.ok(files[firmware.id], `Missing DAT input for ${firmware.id}`);
+    const stream = mounted[firmware.id];
+    assert.ok(stream || files[firmware.id], `Missing DAT input for ${firmware.id}`);
+    if (stream && files[firmware.id])
+      assert.equal(resolve(stream), resolve(files[firmware.id]), 'Conflicting firmware sources');
+    if (browserName === 'chromium' && firmware.bytes >= 75 * 1024 * 1024)
+      assert.ok(stream, 'Set FUJIMOD_LOCAL_FIRMWARES on Vite and the test for large updates');
     const check = checks?.[firmware.id];
     if (checks) assert.notEqual(check, undefined, 'Missing qualification for ' + firmware.id);
     if (check) assert.equal(check.sha256, firmware.sha256);
@@ -77,11 +85,15 @@ try {
     }
     if (!installed)
       await context.route('**/runtime/catalog.json', (route) => route.fulfill({ json: catalog }));
-    await context.route('**/local/firmware/**', (route) =>
-      new URL(route.request().url()).pathname === `/local/firmware/${firmware.id}.dat`
-        ? route.fulfill({ path: files[firmware.id] })
-        : route.fulfill({ status: 404 }),
-    );
+    await context.route('**/local/firmware/**', (route) => {
+      const requested = new URL(route.request().url());
+      if (
+        requested.origin !== new URL(url).origin ||
+        requested.pathname !== `/local/firmware/${firmware.id}.dat`
+      )
+        return route.fulfill({ status: 404 });
+      return stream ? route.continue() : route.fulfill({ path: files[firmware.id] });
+    });
     await context.addInitScript(() => {
       const OriginalWorker = window.Worker;
       window.Worker = class extends OriginalWorker {
