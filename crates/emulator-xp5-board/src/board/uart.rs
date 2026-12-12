@@ -19,6 +19,24 @@ struct Options {
     bluetooth: Option<BluetoothConfig>,
 }
 
+/// Select a virtual controller on an otherwise unoccupied UART before board assembly.
+pub fn attach_bluetooth(window: &mut DeviceWindow, config: BluetoothConfig) -> Result<(), String> {
+    if window.kind != "pl011"
+        || window.options.contains_key("rl78")
+        || window.options.contains_key("bluetooth")
+    {
+        return Err("Bluetooth requires an unoccupied PL011 window".into());
+    }
+    let mut candidate = window.clone();
+    candidate.options.insert(
+        "bluetooth".into(),
+        toml::Value::try_from(config).map_err(|e| e.to_string())?,
+    );
+    port(&candidate)?;
+    *window = candidate;
+    Ok(())
+}
+
 pub fn port(window: &DeviceWindow) -> Result<Pl011, String> {
     if window.size != WINDOW {
         return Err("a pl011 window is one 4 KiB page".into());
@@ -55,12 +73,12 @@ mod tests {
     }
     fn write(u: &mut Pl011, h: &mut RecordingHost, offset: u64, value: u64) {
         let mut cx = Cx::new(h, 0, 0, 0);
-        u.write(&mut cx, BASE + offset, 4, value);
+        u.write(&mut cx, u.base() + offset, 4, value);
         assert_eq!(cx.refusal(), None, "write {offset:#x} = {value:#x}");
     }
     fn read(u: &mut Pl011, h: &mut RecordingHost, offset: u64) -> u64 {
         let mut cx = Cx::new(h, 0, 0, 0);
-        let value = u.read(&mut cx, BASE + offset, 4);
+        let value = u.read(&mut cx, u.base() + offset, 4);
         assert_eq!(cx.refusal(), None, "read {offset:#x}");
         value
     }
@@ -101,42 +119,35 @@ mod tests {
     }
 
     fn xe5_uart1_window() -> DeviceWindow {
-        let catalog: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../../catalog/soc/xp5/blocks/uart1.json"
-        ))
-        .unwrap();
-        assert_eq!(catalog["base"].as_u64(), Some(0xff921000));
-        assert_eq!(catalog["interrupts"][0]["line"].as_u64(), Some(297));
-        DeviceWindow {
-            base: catalog["base"].as_u64().unwrap(),
-            size: 0x1000,
-            kind: "pl011".into(),
-            domain: None,
-            options: toml::from_str("irq = 297\n[bluetooth]\naddress = [1, 2, 3, 4, 5, 6]")
-                .unwrap(),
-        }
+        use crate::boot::{catalog_dram, device_windows};
+        use fujimod_catalog_resolution::ResolvedConfiguration;
+        let resolved = ResolvedConfiguration::bundled("xe5-112").unwrap();
+        let windows = device_windows(&resolved, &catalog_dram(&resolved)).unwrap();
+        let port = windows.into_iter().find(|w| w.base == 0xff921000).unwrap();
+        assert_eq!(port.kind, "pl011");
+        assert_eq!(port.size, WINDOW);
+        assert_eq!(port.options["irq"].as_integer(), Some(297));
+        assert!(!port.options.contains_key("rl78"));
+        port
     }
-    fn uart1_write(u: &mut Pl011, h: &mut RecordingHost, offset: u64, value: u8) {
-        let mut cx = Cx::new(h, 0, 0, 0);
-        u.write(&mut cx, 0xff921000 + offset, 4, u64::from(value));
-        assert_eq!(cx.refusal(), None);
+    fn config() -> BluetoothConfig {
+        BluetoothConfig {
+            address: [1, 2, 3, 4, 5, 6],
+        }
     }
     fn uart1_drain(u: &mut Pl011, h: &mut RecordingHost) -> Vec<u8> {
         let mut bytes = Vec::new();
         for _ in 0..256 {
-            let mut cx = Cx::new(h, 0, 0, 0);
-            if u.read(&mut cx, 0xff921000 + FR, 4) & 0x10 != 0 {
-                assert_eq!(cx.refusal(), None);
+            if read(u, h, FR) & 0x10 != 0 {
                 return bytes;
             }
-            bytes.push(u.read(&mut cx, 0xff921000 + DR, 4) as u8);
-            assert_eq!(cx.refusal(), None);
+            bytes.push(read(u, h, DR) as u8);
         }
         panic!("synthetic UART response exceeded bound");
     }
     fn uart1_send(u: &mut Pl011, h: &mut RecordingHost, bytes: &[u8]) {
         for &byte in bytes {
-            uart1_write(u, h, DR, byte);
+            write(u, h, DR, u64::from(byte));
         }
     }
 
@@ -145,9 +156,11 @@ mod tests {
     #[test]
     fn xe5_uart1_explicit_bluetooth_hci_and_bidirectional_att() {
         use fujimod_emulator_ip_arm::pl011::Central;
-        let mut uart = port(&xe5_uart1_window()).unwrap();
+        let mut window = xe5_uart1_window();
+        attach_bluetooth(&mut window, config()).unwrap();
+        let mut uart = port(&window).unwrap();
         let mut host = RecordingHost::default();
-        uart1_write(&mut uart, &mut host, IMSC, 0x50);
+        write(&mut uart, &mut host, IMSC, 0x50);
         uart1_send(&mut uart, &mut host, &[1, 3, 12, 0]);
         assert!(host.irqs.contains(&(297, true)));
         assert_eq!(uart1_drain(&mut uart, &mut host), [4, 14, 4, 1, 3, 12, 0]);
@@ -207,13 +220,15 @@ mod tests {
     #[test]
     fn bluetooth_is_explicit_and_cannot_share_the_rl78_port() {
         let mut window = xe5_uart1_window();
-        window.options.remove("bluetooth");
         let mut uart = port(&window).unwrap();
         let mut host = RecordingHost::default();
         uart1_send(&mut uart, &mut host, &[1, 3, 12, 0]);
         assert!(uart1_drain(&mut uart, &mut host).is_empty());
         assert!(uart.bluetooth_advertisement().is_none());
-        let mut window = xe5_uart1_window();
+        assert!(attach_bluetooth(&mut xt5_window(), config()).is_err());
+        assert!(attach_bluetooth(&mut window, BluetoothConfig { address: [0; 6] }).is_err());
+        attach_bluetooth(&mut window, config()).unwrap();
+        assert!(attach_bluetooth(&mut window, config()).is_err());
         window
             .options
             .insert("rl78".into(), xt5_window().options["rl78"].clone());
