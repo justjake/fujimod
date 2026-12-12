@@ -13,6 +13,7 @@ doctest = false
 
 [features]
 camera-sdk = [
+  "dep:futures-lite",
   "dep:fujimod-ptp",
   "dep:fujimod-fuji-ptp",
   "dep:fujimod-fuji-wireless",
@@ -44,6 +45,7 @@ emulator-cpu-unicorn = ["emulator-cpu", "dep:fujimod-emulator-cpu-unicorn"]
 emulator-cpu-hvf = ["emulator-cpu", "dep:fujimod-emulator-cpu-hvf"]
 
 [dependencies]
+futures-lite = { workspace = true, optional = true }
 fujimod-raw-conversion = { workspace = true, optional = true }
 fujimod-ptp = { workspace = true, optional = true }
 fujimod-fuji-ptp = { workspace = true, optional = true }
@@ -70,6 +72,7 @@ fujimod-emulator-cpu-unicorn = { workspace = true, optional = true }
 fujimod-emulator-cpu-hvf = { workspace = true, optional = true }
 
 [dev-dependencies]
+async-trait = "0.1"
 futures-lite.workspace = true
 futures-timer.workspace = true
 serde_json.workspace = true
@@ -78,3 +81,7 @@ tempfile = "3"
 [[example]]
 name = "camera_usb"
 required-features = ["camera-sdk", "usb"]
+
+[[test]]
+name = "handoff"
+required-features = ["camera-sdk"]
