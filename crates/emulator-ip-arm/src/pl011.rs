@@ -16,8 +16,8 @@
 //! outbound bytes are buffered without baud timing. MIS = RIS & IMSC drives
 //! the optional level interrupt line.
 use fujimod_emulator_devices::{Cx, Device};
-use fujimod_emulator_parts_io::bluetooth::Controller as Bluetooth;
-pub use fujimod_emulator_parts_io::bluetooth::{
+use fujimod_emulator_parts_bluetooth::Controller as Bluetooth;
+pub use fujimod_emulator_parts_bluetooth::{
     Advertisement, Central, Config as BluetoothConfig, Model as BluetoothModel,
 };
 pub use fujimod_emulator_parts_io::rl78_programmer::Config as Rl78Config;

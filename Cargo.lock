@@ -3156,6 +3156,7 @@ name = "fujimod-emulator-ip-arm"
 version = "0.1.0"
 dependencies = [
  "fujimod-emulator-devices",
+ "fujimod-emulator-parts-bluetooth",
  "fujimod-emulator-parts-io",
  "fujimod-workspace-hack",
  "serde",
@@ -3261,6 +3262,16 @@ dependencies = [
  "fujimod-emulator-exr2-system",
  "fujimod-emulator-parts-wifi",
  "fujimod-workspace-hack",
+]
+
+[[package]]
+name = "fujimod-emulator-parts-bluetooth"
+version = "0.1.0"
+dependencies = [
+ "fujimod-emulator-devices",
+ "fujimod-workspace-hack",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

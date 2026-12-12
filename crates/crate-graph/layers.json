@@ -35,6 +35,7 @@
       "fujimod-emulator-ip-arm",
       "fujimod-emulator-ip-dmp",
       "fujimod-emulator-parts-controls",
+      "fujimod-emulator-parts-bluetooth",
       "fujimod-emulator-parts-io",
       "fujimod-emulator-parts-usb",
       "fujimod-emulator-parts-wifi",

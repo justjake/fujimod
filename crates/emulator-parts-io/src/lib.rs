@@ -1,7 +1,6 @@
 //! Serial, SPI, I2C and audio sink parts.
 pub mod audio_sink;
 pub mod bis_configuration;
-pub mod bluetooth;
 pub mod command_data_output;
 pub mod framed_command_peer;
 pub mod i2c;

@@ -92,6 +92,7 @@ members = [
   "crates/emulator-xp5-display",
   "crates/emulator-xp5-storage",
   "crates/emulator-xp5-imaging",
+  "crates/emulator-parts-bluetooth",
   "crates/emulator-parts-io",
   "crates/emulator-parts-usb",
   "crates/emulator-parts-wifi",
@@ -228,6 +229,7 @@ fujimod-emulator-xp5-io = { path = "crates/emulator-xp5-io", version = "0.1.0" }
 fujimod-emulator-xp5-display = { path = "crates/emulator-xp5-display", version = "0.1.0" }
 fujimod-emulator-xp5-storage = { path = "crates/emulator-xp5-storage", version = "0.1.0" }
 fujimod-emulator-xp5-imaging = { path = "crates/emulator-xp5-imaging", version = "0.1.0" }
+fujimod-emulator-parts-bluetooth = { path = "crates/emulator-parts-bluetooth", version = "0.1.0" }
 fujimod-emulator-parts-io = { path = "crates/emulator-parts-io", version = "0.1.0" }
 fujimod-emulator-parts-usb = { path = "crates/emulator-parts-usb", version = "0.1.0" }
 fujimod-emulator-parts-wifi = { path = "crates/emulator-parts-wifi", version = "0.1.0" }
