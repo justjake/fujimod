@@ -33,9 +33,24 @@ number and a camera PTP operation or property code are separate identifiers.
 
 A tethered capture delivers a new exposure. PC AUTO SAVE imports existing
 photos. Camera Remote and XApp provide other modes for browsing and selection.
-For settings backup, see [X Acquire](https://www.fujifilm-x.com/global/support/download/software/x-acquire/)
-and the [native file restrictions](crates/fuji-ptp/SETTINGS.md). The camera
-mode, firmware and active controls determine what a session can do.
+FujiMod [backs up camera settings directly over USB](#back-up-camera-settings-over-usb).
+The camera mode, firmware and active controls determine what a session can do.
+
+## Back up camera settings over USB
+
+Select **USB RAW CONV./BACKUP RESTORE** on the camera, connect it by USB
+and choose a new file name. The SDK talks directly to the camera.
+
+```sh
+cargo run -p fujimod --features camera-sdk,usb --example camera_usb -- backup camera.dat
+```
+
+In an app, call [`fuji::backup::download`](crates/fuji-ptp/SETTINGS.md#native-usb-backup-and-restore)
+and store `backup.file().bytes()` in private storage. The native file can
+contain camera identifiers, network settings and pairing data. Use
+`archive slots.json` for a portable copy of custom settings on supported bodies.
+[Offline inspection](#inspect-settings-offline), editing and whole-camera
+restore each have their own model and firmware requirements.
 
 ## Receive and geotag photos
 

@@ -34,6 +34,8 @@ transaction still receive recovery attempts. Slot selection is itself a
 verified PTP write, including during snapshot reads. The edit cursor stays on
 the requested slot.
 
+## Native USB backup and restore
+
 `backup::download` obtains native settings object zero using GetObjectInfo and
 GetObject, checks format and declared size, and parses the backup header.
 Bytes stay binary, separate from recipe JSON. Save `backup.file().bytes()` in
