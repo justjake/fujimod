@@ -1,4 +1,5 @@
 //! Transport-independent Fujifilm BLE protocol. See the crate README for qualification.
+pub mod att;
 mod uuids;
 use async_trait::async_trait;
 use std::time::Duration;
