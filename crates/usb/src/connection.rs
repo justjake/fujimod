@@ -10,6 +10,10 @@ use nusb::{
     transfer::{Buffer, Bulk, ControlOut, ControlType, In, Out, Recipient},
 };
 use std::{num::NonZeroU32, time::Duration};
+#[cfg(not(target_arch = "wasm32"))]
+mod interrupt;
+#[cfg(not(target_arch = "wasm32"))]
+pub use interrupt::{InterruptPipe, PtpPipes};
 
 /// USB discovery scope; model/firmware identity is established separately.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -263,6 +267,14 @@ impl Connection {
                     input,
                     output,
                     timeout: options.timeout,
+                    interrupt_addresses: descriptor
+                        .endpoints
+                        .iter()
+                        .filter(|e| e.kind == "interrupt" && e.address & 0x80 != 0)
+                        .map(|e| e.address)
+                        .collect(),
+                    #[cfg(not(target_arch = "wasm32"))]
+                    ptp_lease: None,
                     lease: Some(lease),
                 }),
                 max_reply_bytes: options.max_reply_bytes.get(),
@@ -380,6 +392,16 @@ impl Connection {
                 input,
                 output,
                 timeout: options.timeout,
+                interrupt_addresses: descriptor
+                    .endpoints()
+                    .filter(|e| {
+                        e.transfer_type() == nusb::descriptors::TransferType::Interrupt
+                            && e.address() & 0x80 != 0
+                    })
+                    .map(|e| e.address())
+                    .collect(),
+                #[cfg(not(target_arch = "wasm32"))]
+                ptp_lease: None,
                 lease: None,
             }),
             max_reply_bytes: options.max_reply_bytes.get(),
@@ -508,22 +530,44 @@ impl Connection {
         if self.uncertain {
             return Err(Error::CompletionUnknown);
         }
-        Ok(BulkPipe { io: self.io })
+        Ok(BulkPipe {
+            io: self.io,
+            usable: true,
+            max_buffered_payload: self.max_reply_bytes as usize,
+        })
     }
 }
 
 /// Raw bulk transfers on an opened local, owned or proxied interface.
 pub struct BulkPipe {
     io: Backend,
+    usable: bool,
+    max_buffered_payload: usize,
 }
 impl BulkPipe {
     /// One OUT transfer; an empty slice sends a zero-length packet.
     pub async fn write(&mut self, bytes: &[u8]) -> Result<()> {
-        self.io.write(bytes).await
+        if !self.usable {
+            return Err(Error::CompletionUnknown);
+        }
+        self.usable = false;
+        self.io.write(bytes).await?;
+        self.usable = true;
+        Ok(())
     }
     /// One IN transfer of at most `maximum` bytes, rounded up to whole packets.
     pub async fn read(&mut self, maximum: usize) -> Result<Vec<u8>> {
-        self.io.read(maximum).await
+        if !self.usable {
+            return Err(Error::CompletionUnknown);
+        }
+        self.usable = false;
+        let bytes = self.io.read(maximum).await?;
+        self.usable = true;
+        Ok(bytes)
+    }
+    /// Failed or canceled raw transfers require dropping this pipe, never retry.
+    pub fn is_usable(&self) -> bool {
+        self.usable
     }
     /// The OUT endpoint's wMaxPacketSize, which decides when a transfer needs
     /// a terminating zero-length packet.
@@ -535,6 +579,9 @@ impl BulkPipe {
         }
     }
     pub async fn close(mut self) -> Result<()> {
+        if !self.usable {
+            return Err(Error::CompletionUnknown);
+        }
         self.io.release().await
     }
 }
@@ -554,6 +601,16 @@ impl fujimod_ptp::UsbPipe for BulkPipe {
 
     fn packet_size(&self) -> usize {
         BulkPipe::packet_size(self)
+    }
+    fn input_packet_size(&self) -> usize {
+        match &self.io {
+            Backend::Usb(io) => io.input.max_packet_size(),
+            Backend::Proxy(io) => io.packet_size,
+            _ => 512,
+        }
+    }
+    fn max_buffered_payload(&self) -> usize {
+        self.max_buffered_payload
     }
 }
 
@@ -608,6 +665,11 @@ pub(crate) struct UsbIo {
     timeout: Duration,
     // Drop endpoints before releasing the logical owner claim.
     lease: Option<crate::owner::LocalLease>,
+    // Endpoint discovery is inert until the explicit PTP split is requested.
+    #[allow(dead_code)]
+    interrupt_addresses: Vec<u8>,
+    #[cfg(not(target_arch = "wasm32"))]
+    ptp_lease: Option<std::sync::Arc<interrupt::SharedLease>>,
 }
 
 pub(crate) async fn deadline<T>(
@@ -624,6 +686,10 @@ pub(crate) async fn deadline<T>(
 
 impl Io for UsbIo {
     async fn release(&mut self) -> Result<()> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(lease) = &self.ptp_lease {
+            lease.closed();
+        }
         if let Some(lease) = &mut self.lease {
             lease.release();
         }
@@ -926,5 +992,76 @@ mod reclaim_tests {
             block_on(connection.reclaim_session()),
             Err(Error::CompletionUnknown)
         ));
+    }
+}
+
+#[cfg(test)]
+mod bulk_pipe_tests {
+    use super::*;
+    use crate::testing::{Exchange, Script};
+    use std::{
+        future::Future,
+        pin::pin,
+        sync::Arc,
+        task::{Context, Poll, Wake, Waker},
+    };
+    struct Noop;
+    impl Wake for Noop {
+        fn wake(self: Arc<Self>) {}
+    }
+    #[test]
+    fn canceled_raw_read_is_never_resubmitted() {
+        let script = Script::new([Exchange::PendingRead { maximum: 512 }]);
+        let mut pipe = script.connection(4096).unwrap().into_bulk().unwrap();
+        {
+            let mut future = pin!(pipe.read(512));
+            let waker = Waker::from(Arc::new(Noop));
+            assert!(matches!(
+                future.as_mut().poll(&mut Context::from_waker(&waker)),
+                Poll::Pending
+            ));
+        }
+        assert!(!pipe.is_usable());
+        futures_lite::future::block_on(async {
+            assert!(matches!(
+                pipe.read(512).await,
+                Err(Error::CompletionUnknown)
+            ));
+            assert!(matches!(
+                pipe.write(&[]).await,
+                Err(Error::CompletionUnknown)
+            ));
+            assert!(matches!(pipe.close().await, Err(Error::CompletionUnknown)));
+        });
+        assert_eq!(script.remaining(), 0);
+    }
+    #[test]
+    fn failed_write_poison_and_successful_transfer_limits() {
+        futures_lite::future::block_on(async {
+            let script = Script::new([Exchange::Write(vec![1])]);
+            let mut pipe = script.connection(4096).unwrap().into_bulk().unwrap();
+            assert_eq!(fujimod_ptp::UsbPipe::max_buffered_payload(&pipe), 4096);
+            assert_eq!(fujimod_ptp::UsbPipe::input_packet_size(&pipe), 512);
+            pipe.write(&[1]).await.unwrap();
+            assert!(pipe.is_usable());
+            // A strict synthetic peer mismatch is a transport failure.
+            assert!(pipe.write(&[2]).await.is_err());
+            assert!(!pipe.is_usable());
+            assert!(matches!(
+                pipe.write(&[2]).await,
+                Err(Error::CompletionUnknown)
+            ));
+        });
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn replay_split_has_no_native_event_endpoint() {
+        let pipes = Script::new([])
+            .connection(4096)
+            .unwrap()
+            .into_ptp()
+            .unwrap();
+        assert!(pipes.events.is_none());
+        futures_lite::future::block_on(pipes.bulk.close()).unwrap();
     }
 }
