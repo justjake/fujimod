@@ -28,6 +28,9 @@ struct Companion: App {
 
 func symbol(_ role: String) -> String {
   switch role {
+  case "info": "info.circle"
+  case "infoFilled": "info.circle.fill"
+  case "activity": "waveform.path.ecg"
   case "add": "plus"
   case "camera": "camera.fill"
   case "photos": "photo.stack.fill"
@@ -65,8 +68,8 @@ struct CommandButton: View {
 struct Root: View {
   @ObservedObject var session: Session
   private var view: AppView { session.view }
-  private var selection: Binding<String> {
-    Binding(get: { view.tab }, set: { session.send(.init(event: "navigate", tab: $0)) })
+  private var selection: Binding<Screen> {
+    Binding(get: { view.tab }, set: { session.send(.navigate(tab: $0)) })
   }
 
   var body: some View {
@@ -81,33 +84,36 @@ struct Root: View {
           }
         }.navigationSplitViewColumnWidth(min: 168, ideal: 190)
       } detail: {
-        destination(view.tab).id(view.tab)
+        if let screen = view.destinations.first(where: { $0.id == view.tab }) {
+          destination(screen).id(view.tab)
+        }
       }
     #else
       TabView(selection: selection) {
         ForEach(view.destinations) { d in
           Tab(d.title, systemImage: symbol(d.icon), value: d.id) {
-            destination(d.id)
+            destination(d)
           }
         }
       }.tabViewStyle(.sidebarAdaptable).tint(.white)
     #endif
   }
 
-  private func destination(_ id: String) -> some View {
+  private func destination(_ screen: Destination) -> some View {
     NavigationStack {
       Group {
-        switch id {
-        case "camera": Camera()
-        case "photos": PhotosGrid()
-        case "settings": CameraSettings()
-        case "recipes": Recipes()
-        default: EmptyView()
+        switch screen.id {
+        case .camera: Camera()
+        case .photos: PhotosGrid()
+        case .settings: CameraSettings()
+        case .recipes: Recipes()
         }
-      }.navigationDestination(
+      }.navigationTitle(screen.heading).navigationDestination(
         isPresented: Binding(
-          get: { view.tab == id && view.detail != nil },
-          set: { if !$0 && view.tab == id { session.invoke("close") } })
+          get: { view.tab == screen.id && view.detail != nil },
+          set: {
+            if !$0, view.tab == screen.id, let detail = view.detail { session.invoke(detail.close) }
+          })
       ) {
         if let detail = view.detail, let receipt = view.history.first(where: { $0.id == detail.id })
         {
@@ -146,7 +152,7 @@ private struct Camera: View {
                   Image(systemName: "wifi").font(.title3).frame(width: 26)
                   VStack(alignment: .leading, spacing: 4) {
                     Text(view.status).font(.headline)
-                    Text("PC AUTO SAVE · \(view.destination)").font(.caption).foregroundStyle(
+                    Text(view.connection).font(.caption).foregroundStyle(
                       .secondary)
                   }
                   Spacer()
@@ -178,9 +184,9 @@ private struct Camera: View {
           }
           if let last = view.history.first {
             VStack(alignment: .leading, spacing: 12) {
-              Text("Last import").font(.title3.bold())
+              Text(view.lastImport).font(.title3.bold())
               Button {
-                session.invoke("open", id: last.id)
+                session.invoke(view.open, id: last.id)
               } label: {
                 HStack(spacing: 14) {
                   Thumbnail(url: Library.thumbnail(last.id)).frame(width: 74, height: 74)
@@ -202,15 +208,16 @@ private struct Camera: View {
         }.frame(maxWidth: 540).padding(.horizontal, 20).padding(.bottom, 24).frame(
           maxWidth: .infinity, minHeight: size.size.width > 600 ? size.size.height * 0.91 : 0)
       }
-    }.background(.black).navigationTitle("Camera")
+    }.background(.black)
       .toolbar {
-        Button("Session activity", systemImage: "waveform.path.ecg") { session.invoke("activity") }
+        CommandButton(view.activityButton)
       }.navigationDestination(
-        isPresented: Binding(get: { view.activity }, set: { if !$0 { session.invoke("dismiss") } })
+        isPresented: Binding(
+          get: { view.activity }, set: { if !$0 { session.invoke(view.dismiss) } })
       ) {
         List(view.log.indices, id: \.self) { index in
           Text(view.log[index]).font(.footnote.monospaced()).textSelection(.enabled)
-        }.navigationTitle("Session activity")
+        }.navigationTitle(view.activityButton.title)
           .toolbar { ShareLink(item: view.log.joined(separator: "\n")) }
       }
   }
@@ -234,7 +241,7 @@ private struct CameraSettings: View {
           ForEach(group.controls) { control in CommandButton(control) }
         }
       }
-    }.scrollContentBackground(.hidden).background(.black).navigationTitle("Camera Settings")
+    }.scrollContentBackground(.hidden).background(.black)
   }
 }
 
@@ -243,16 +250,16 @@ private struct Recipes: View {
   var body: some View {
     List {
       if !session.view.slots.isEmpty {
-        Section("Favorites") {
+        Section(session.view.favorites) {
           ForEach(session.view.slots, id: \.self) { slot in
-            LabeledContent(slot, value: "Unavailable")
+            LabeledContent(slot, value: session.view.unavailable)
           }
         }
       }
     }.overlay {
       if session.view.slots.isEmpty {
-        ContentUnavailableView("No recipes", systemImage: "camera.filters")
+        ContentUnavailableView(session.view.noRecipes, systemImage: "camera.filters")
       }
-    }.scrollContentBackground(.hidden).background(.black).navigationTitle("Recipes")
+    }.scrollContentBackground(.hidden).background(.black)
   }
 }

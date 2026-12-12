@@ -61,6 +61,7 @@ pub enum Action {
     Open,
     Close,
     Info,
+    ToggleChrome,
     EditLocation,
     CancelLocation,
     SaveLocation,
@@ -71,10 +72,35 @@ pub enum Action {
     NextPhoto,
 }
 
+#[derive(Deserialize, Debug, Default, PartialEq, Eq, Clone, Copy)]
+#[serde(rename_all = "camelCase")]
+pub enum ReadAccess {
+    #[default]
+    Undetermined,
+    Denied,
+    Limited,
+    Full,
+}
+impl ReadAccess {
+    fn readable(self) -> bool {
+        matches!(self, Self::Full | Self::Limited)
+    }
+}
+
+#[derive(Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub enum AssetFailure {
+    Missing,
+    Denied,
+    Unavailable,
+}
+
+// Externally tagged variants match Swift's synthesized Codable representation.
+// An empty request uses an empty object as its payload.
 #[derive(Deserialize)]
-#[serde(tag = "event", rename_all = "camelCase")]
+#[serde(rename_all = "camelCase")]
 pub enum Input {
-    Refresh,
+    Refresh {},
     Launch {
         name: String,
         #[serde(default)]
@@ -119,10 +145,12 @@ pub enum Input {
         time: f64,
     },
     PhotoAccess {
-        granted: bool,
+        access: ReadAccess,
+        request: Option<u64>,
     },
     Asset {
-        id: String,
+        request: u64,
+        failure: Option<AssetFailure>,
         available: bool,
         editable: bool,
         located: bool,
@@ -138,9 +166,9 @@ pub enum Input {
 }
 
 #[derive(Debug, Clone, Serialize)]
-#[serde(tag = "effect", rename_all = "camelCase")]
+#[serde(rename_all = "camelCase")]
 pub enum Operation {
-    LoadHistory,
+    LoadHistory {},
     AuthorizePhotos {
         run: u64,
     },
@@ -148,7 +176,7 @@ pub enum Operation {
         run: u64,
         camera: Option<String>,
     },
-    Stop,
+    Stop {},
     Preferences {
         camera: Option<String>,
         resume: bool,
@@ -156,7 +184,7 @@ pub enum Operation {
     Gallery {
         input: browse::Action,
     },
-    AuthorizeLocation,
+    AuthorizeLocation {},
     Track {
         enabled: bool,
     },
@@ -166,11 +194,16 @@ pub enum Operation {
     OpenUrl {
         url: String,
     },
-    CancelFetch,
+    CancelFetch {},
+    AuthorizeRead {
+        request: u64,
+    },
     Fetch {
+        request: u64,
         id: String,
     },
     SetLocation {
+        request: u64,
         id: String,
         point: Option<[f64; 2]>,
     },
@@ -190,12 +223,20 @@ pub enum Run {
     Stopping,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PhotoTask {
+    Authorizing(u64),
+    Fetching(u64),
+    Writing(u64),
+}
+
 #[derive(Default)]
 pub struct Detail {
     pub id: String,
     pub info: bool,
     pub editing: bool,
-    pub loading: bool,
+    pub immersive: bool,
+    pub task: Option<PhotoTask>,
     pub available: bool,
     pub editable: bool,
     pub located: bool,
@@ -218,7 +259,8 @@ pub struct Model {
     pub history_version: u64,
     pub detail: Option<Detail>,
     pub activity: bool,
-    can_read: bool,
+    read_access: ReadAccess,
+    sequence: u64,
     pub log: VecDeque<String>,
     pub wanted: bool,
     pub tracking: bool,
@@ -296,14 +338,14 @@ impl Model {
                 self.name = name;
                 self.hotspot = hotspot;
                 self.camera = camera;
-                ops.push(Operation::LoadHistory);
+                ops.push(Operation::LoadHistory {});
                 if resume {
                     self.begin(false, ops);
                 }
             }
             Navigate { tab } => {
                 self.tab = tab;
-                self.detail = None;
+                self.close_photo(ops);
                 self.activity = false;
             }
             Invoke { action, id, handle } => self.invoke(action, id, handle, ops),
@@ -394,23 +436,63 @@ impl Model {
                     .copied();
                 ops.push(Operation::Matched { fix });
             }
-            PhotoAccess { granted } => self.can_read = granted,
+            PhotoAccess { access, request } => {
+                if let Some(request) = request {
+                    let Some(d) = &mut self.detail else { return };
+                    if d.task != Some(PhotoTask::Authorizing(request)) {
+                        return;
+                    }
+                    self.read_access = access;
+                    d.task = None;
+                    if !access.readable() {
+                        d.issue = Some("Allow access to this photo in Settings.".into());
+                    } else if let Some(r) = self.history.iter().find(|r| r.item.id == d.id) {
+                        d.fetch(r, access, &mut self.sequence, ops);
+                    }
+                } else if access != self.read_access {
+                    self.read_access = access;
+                    if let Some(d) = &mut self.detail {
+                        // A foreground notification can precede the completion of the prompt.
+                        if matches!(d.task, Some(PhotoTask::Authorizing(_))) {
+                            return;
+                        }
+                        d.release(ops);
+                        if access.readable()
+                            && let Some(r) = self.history.iter().find(|r| r.item.id == d.id)
+                        {
+                            d.fetch(r, access, &mut self.sequence, ops);
+                        }
+                    }
+                }
+            }
             Asset {
-                id,
+                request,
                 available,
                 editable,
                 located,
                 error,
+                failure,
             } => {
                 if let Some(d) = &mut self.detail
-                    && d.id == id
-                    && d.loading
+                    && matches!(d.task, Some(PhotoTask::Fetching(n) | PhotoTask::Writing(n)) if n == request)
                 {
-                    d.loading = false;
+                    d.task = None;
                     d.available = available;
-                    d.editable = editable;
+                    d.editable = editable && available;
                     d.located = located;
-                    d.issue = error;
+                    d.issue = match failure {
+                        Some(AssetFailure::Denied) => {
+                            Some("Allow access to this photo in Settings.".into())
+                        }
+                        Some(AssetFailure::Missing) if self.read_access == ReadAccess::Limited => {
+                            Some("This photo isn’t shared with FujiMod.".into())
+                        }
+                        Some(AssetFailure::Missing) => {
+                            Some("This photo is no longer in Photos.".into())
+                        }
+                        Some(AssetFailure::Unavailable) => Some("Couldn’t load the photo.".into()),
+                        None => error,
+                    };
                 }
             }
             Center {
@@ -425,6 +507,12 @@ impl Model {
             }
             Activity { message } => self.record(message),
             _ => {}
+        }
+    }
+
+    fn close_photo(&mut self, ops: &mut Vec<Operation>) {
+        if let Some(mut d) = self.detail.take() {
+            d.release(ops);
         }
     }
 
@@ -454,7 +542,7 @@ impl Model {
                     self.run = Run::Idle;
                 } else {
                     self.run = Run::Stopping;
-                    ops.push(Operation::Stop);
+                    ops.push(Operation::Stop {});
                 }
             }
             Geotag => {
@@ -463,7 +551,7 @@ impl Model {
                     self.stop_tracking(ops);
                 } else {
                     self.wanted = true;
-                    ops.push(Operation::AuthorizeLocation);
+                    ops.push(Operation::AuthorizeLocation {});
                 }
             }
             Activity => self.activity = true,
@@ -483,7 +571,7 @@ impl Model {
                         .find(|r| Some(&r.item.id) == id.as_ref()),
                     _ => self.detail.as_ref().and_then(|d| self.adjacent(d, action)),
                 };
-                let Some(r) = item else {
+                let Some(r) = item.cloned() else {
                     return;
                 };
                 if self.detail.as_ref().is_some_and(|d| d.id == r.item.id) {
@@ -494,19 +582,34 @@ impl Model {
                     info: self.detail.as_ref().is_some_and(|d| d.info),
                     ..Default::default()
                 };
-                if self.can_read {
-                    detail.fetch(r, ops);
+                if let Some(previous) = &mut self.detail {
+                    detail.immersive = previous.immersive;
+                    previous.release(ops);
+                }
+                if self.read_access.readable() {
+                    detail.fetch(&r, self.read_access, &mut self.sequence, ops);
                 }
                 self.detail = Some(detail);
             }
-            Close => self.detail = None,
+            Close => self.close_photo(ops),
+            ToggleChrome => {
+                if let Some(d) = &mut self.detail
+                    && !d.editing
+                {
+                    d.immersive = !d.immersive;
+                    if d.immersive {
+                        d.info = false;
+                    }
+                }
+            }
             CancelFetch => {
                 if let Some(d) = &mut self.detail
-                    && d.loading
-                    && !d.available
+                    && matches!(
+                        d.task,
+                        Some(PhotoTask::Authorizing(_) | PhotoTask::Fetching(_))
+                    )
                 {
-                    d.loading = false;
-                    ops.push(Operation::CancelFetch);
+                    d.release(ops);
                 }
             }
             Info | FullSize | EditLocation | CancelLocation | SaveLocation | RemoveLocation => {
@@ -517,6 +620,7 @@ impl Model {
                     return;
                 };
                 if action == Info {
+                    d.immersive = false;
                     d.info = !d.info;
                     return;
                 }
@@ -524,8 +628,8 @@ impl Model {
                     return;
                 };
                 match action {
-                    FullSize => d.fetch(r, ops),
-                    EditLocation if d.editable && !d.loading => {
+                    FullSize => d.fetch(r, self.read_access, &mut self.sequence, ops),
+                    EditLocation if d.editable && d.task.is_none() => {
                         d.editing = true;
                         d.center = None;
                     }
@@ -540,8 +644,10 @@ impl Model {
                             }) =>
                     {
                         d.editing = false;
-                        d.loading = true;
+                        self.sequence += 1;
+                        d.task = Some(PhotoTask::Writing(self.sequence));
                         ops.push(Operation::SetLocation {
+                            request: self.sequence,
                             id: asset.clone(),
                             point: if action == SaveLocation {
                                 d.center
@@ -579,14 +685,44 @@ impl Receipt {
 }
 
 impl Detail {
-    fn fetch(&mut self, receipt: &Receipt, ops: &mut Vec<Operation>) {
-        if !self.loading
-            && !self.available
-            && let Some(id) = receipt.full_size_asset()
-        {
-            self.issue = None;
-            self.loading = true;
-            ops.push(Operation::Fetch { id: id.clone() });
+    fn release(&mut self, ops: &mut Vec<Operation>) {
+        if self.task.take().is_some() || self.available {
+            ops.push(Operation::CancelFetch {});
+        }
+        self.available = false;
+        self.editable = false;
+        self.located = false;
+        self.editing = false;
+        self.center = None;
+    }
+
+    fn fetch(
+        &mut self,
+        receipt: &Receipt,
+        access: ReadAccess,
+        sequence: &mut u64,
+        ops: &mut Vec<Operation>,
+    ) {
+        if self.task.is_some() || self.available {
+            return;
+        }
+        let Some(id) = receipt.full_size_asset() else {
+            return;
+        };
+        self.issue = None;
+        *sequence += 1;
+        let request = *sequence;
+        if access.readable() {
+            self.task = Some(PhotoTask::Fetching(request));
+            ops.push(Operation::Fetch {
+                request,
+                id: id.clone(),
+            });
+        } else if access == ReadAccess::Undetermined {
+            self.task = Some(PhotoTask::Authorizing(request));
+            ops.push(Operation::AuthorizeRead { request });
+        } else {
+            self.issue = Some("Allow access to this photo in Settings.".into());
         }
     }
 }
@@ -606,7 +742,7 @@ mod tests {
         app.dispatch(Event::Input(serde_json::from_value(input).unwrap()))
     }
     fn invoke(app: &Application, action: &str) -> Frame {
-        send(app, json!({"event":"invoke","action":action}))
+        send(app, json!({"invoke":{"action":action}}))
     }
     fn view(frame: Frame) -> Value {
         serde_json::to_value(frame.view).unwrap()
@@ -614,7 +750,7 @@ mod tests {
     fn launch(app: &Application) -> Frame {
         send(
             app,
-            json!({"event":"launch","name":"FUJI-TEST","camera":"X70","resume":true}),
+            json!({"launch":{"name":"FUJI-TEST","camera":"X70","resume":true}}),
         )
     }
 
@@ -624,13 +760,13 @@ mod tests {
         assert!(matches!(
             launch(&app).effects[..],
             [
-                Operation::LoadHistory,
+                Operation::LoadHistory {},
                 Operation::AuthorizePhotos { run: 1 }
             ]
         ));
         assert!(launch(&app).effects.is_empty());
         invoke(&app, "stop");
-        let grant = |run| send(&app, json!({"event":"permission","granted":true,"run":run}));
+        let grant = |run| send(&app, json!({"permission":{"granted":true,"run":run}}));
         assert!(grant(1).effects.is_empty());
         assert!(matches!(
             invoke(&app, "start").effects[..],
@@ -649,15 +785,15 @@ mod tests {
         assert!(invoke(&app, "register").effects.is_empty());
         assert!(matches!(
             invoke(&app, "stop").effects.last(),
-            Some(Operation::Stop)
+            Some(Operation::Stop {})
         ));
         assert!(invoke(&app, "stop").effects.is_empty());
         assert_eq!(
-            view(send(&app, json!({"event":"ended","run":1})))["primary"]["enabled"],
+            view(send(&app, json!({"ended":{"run":1}})))["primary"]["enabled"],
             false
         );
         assert_eq!(
-            view(send(&app, json!({"event":"ended","run":2})))["primary"]["action"],
+            view(send(&app, json!({"ended":{"run":2}})))["primary"]["action"],
             "start"
         );
     }
@@ -675,7 +811,7 @@ mod tests {
         ));
         assert_eq!(view(frame)["settings"][0]["controls"][0]["enabled"], false);
         app.dispatch(Event::Registered("X100T".into()));
-        let end = send(&app, json!({"event":"ended","run":1}));
+        let end = send(&app, json!({"ended":{"run":1}}));
         assert!(matches!(
             end.effects[..],
             [
@@ -683,8 +819,8 @@ mod tests {
                 Operation::AuthorizePhotos { run: 2 }
             ]
         ));
-        send(&app, json!({"event":"navigate","tab":"photos"}));
-        let frame = send(&app, json!({"event":"permission","run":2,"granted":true}));
+        send(&app, json!({"navigate":{"tab":"photos"}}));
+        let frame = send(&app, json!({"permission":{"run":2,"granted":true}}));
         assert!(
             matches!(frame.effects.last(),Some(Operation::Receive {camera:Some(c),..}) if c=="X100T")
         );
@@ -704,13 +840,13 @@ mod tests {
                 ..Default::default()
             })))
         };
-        assert_eq!(finish(0)["imported"], false);
-        assert_eq!(finish(1)["imported"], true);
+        assert_eq!(finish(0)["source"], "onCamera");
+        assert_eq!(finish(1)["source"], "imported");
         invoke(&app, "onCamera");
-        assert_eq!(finish(0)["imported"], false);
+        assert_eq!(finish(0)["source"], "onCamera");
         let item = json!({"item":{"id":"one","camera":"X70","photo":{"filename":"x.jpg","capture_date":"20261212T105959","size":33}},"saved":10.0,"tagged":false});
-        send(&app, json!({"event":"saved","item":item}));
-        let v = view(send(&app, json!({"event":"history","items":[item]})));
+        send(&app, json!({"saved":{"item":item}}));
+        let v = view(send(&app, json!({"history":{"items":[item]}})));
         assert_eq!(v["receipts"].as_array().unwrap().len(), 1);
     }
 
@@ -720,47 +856,131 @@ mod tests {
         let receipt = |id: &str, saved| json!({"item":{"id":id,"camera":"X70","photo":{"filename":"x.jpg","capture_date":"","size":1}},"assetID":id,"saved":saved,"tagged":false});
         send(
             &app,
-            json!({"event":"history","items":[receipt("first",2),receipt("second",1)]}),
+            json!({"history":{"items":[receipt("first",2),receipt("second",1)]}}),
         );
-        let first = send(&app, json!({"event":"invoke","action":"open","id":"first"}));
+        let first = send(&app, json!({"invoke":{"action":"open","id":"first"}}));
         assert!(first.effects.is_empty());
         assert_eq!(view(first)["detail"]["previous"]["enabled"], false);
-        send(&app, json!({"event":"photoAccess","granted":true}));
+        send(&app, json!({"photoAccess":{"access":"full"}}));
         let page = invoke(&app, "nextPhoto");
-        assert!(matches!(page.effects.as_slice(),[Operation::Fetch{id}] if id == "second"));
+        assert!(
+            matches!(page.effects.as_slice(),[Operation::CancelFetch {}, Operation::Fetch{id, request: 2}] if id == "second")
+        );
         let current = view(send(
             &app,
-            json!({"event":"asset","id":"first","available":true,"editable":true,"located":true}),
+            json!({"asset":{"request":1,"available":true,"editable":true,"located":true}}),
         ));
         assert_eq!(current["detail"]["loading"], true);
         assert_eq!(current["detail"]["next"]["enabled"], false);
         assert_eq!(current["detail"]["fullSize"]["action"], "cancelFetch");
         assert!(matches!(
             invoke(&app, "cancelFetch").effects[..],
-            [Operation::CancelFetch]
+            [Operation::CancelFetch {}]
+        ));
+        let retry = invoke(&app, "fullSize");
+        assert!(matches!(
+            retry.effects[..],
+            [Operation::Fetch { request: 3, .. }]
         ));
         let late = view(send(
             &app,
-            json!({"event":"asset","id":"second","available":true,"editable":true,"located":false}),
+            json!({"asset":{"request":2,"available":true,"editable":true,"located":false}}),
         ));
-        assert_eq!(late["detail"]["fullSize"]["action"], "fullSize");
+        assert_eq!(late["detail"]["fullSize"]["action"], "cancelFetch");
         assert!(late["detail"]["edit"].is_null());
         assert_eq!(view(invoke(&app, "nextPhoto"))["detail"]["id"], "second");
         assert_eq!(view(invoke(&app, "previousPhoto"))["detail"]["id"], "first");
     }
 
     #[test]
+    fn reading_and_writing_an_asset_require_current_permission_and_operation() {
+        let app = Application::default();
+        let item = json!({"item":{"id":"a","camera":"X70","photo":{"filename":"x.jpg","capture_date":"","size":1}},"assetID":"asset","saved":1,"tagged":false});
+        send(&app, json!({"saved":{"item":item}}));
+        send(&app, json!({"invoke":{"action":"open","id":"a"}}));
+        assert!(matches!(
+            invoke(&app, "fullSize").effects[..],
+            [Operation::AuthorizeRead { request: 1 }]
+        ));
+        invoke(&app, "cancelFetch");
+        assert!(
+            send(&app, json!({"photoAccess":{"request":1,"access":"full"}}))
+                .effects
+                .is_empty()
+        );
+        invoke(&app, "fullSize");
+        let denied = view(send(
+            &app,
+            json!({"photoAccess":{"request":2,"access":"denied"}}),
+        ));
+        assert!(
+            denied["detail"]["issue"]
+                .as_str()
+                .unwrap()
+                .contains("Settings")
+        );
+        let access = |access| send(&app, json!({"photoAccess":{"access":access}}));
+        assert!(matches!(
+            access("limited").effects[..],
+            [Operation::Fetch { request: 3, .. }]
+        ));
+        let missing = view(send(
+            &app,
+            json!({"asset":{"request":3,"available":false,"editable":false,"located":false,"failure":"missing"}}),
+        ));
+        assert!(
+            missing["detail"]["issue"]
+                .as_str()
+                .unwrap()
+                .contains("shared")
+        );
+        access("full");
+        let loaded = view(send(
+            &app,
+            json!({"asset":{"request":4,"available":true,"editable":true,"located":false}}),
+        ));
+        assert_eq!(loaded["detail"]["edit"]["title"], "Add location");
+        invoke(&app, "editLocation");
+        assert!(invoke(&app, "saveLocation").effects.is_empty());
+        send(&app, json!({"center":{"latitude":12,"longitude":23}}));
+        assert!(matches!(
+            invoke(&app, "saveLocation").effects[..],
+            [Operation::SetLocation {
+                request: 5,
+                point: Some([12., 23.]),
+                ..
+            }]
+        ));
+        let saved = view(send(
+            &app,
+            json!({"asset":{"request":5,"available":true,"editable":true,"located":true}}),
+        ));
+        assert_eq!(saved["detail"]["edit"]["title"], "Adjust location");
+        let revoke = access("denied");
+        assert!(matches!(revoke.effects[..], [Operation::CancelFetch {}]));
+        assert!(view(revoke)["detail"]["edit"].is_null());
+        let info = view(invoke(&app, "info"));
+        assert_eq!(
+            info["detail"]["metadata"][4]["value"]["text"]["value"],
+            "None"
+        );
+        let immersive = view(invoke(&app, "toggleChrome"));
+        assert_eq!(immersive["detail"]["immersive"], true);
+        assert_eq!(immersive["detail"]["metadata"], json!([]));
+    }
+
+    #[test]
     fn geotags_match_only_usable_samples_in_the_active_outing() {
         let app = Application::default();
         invoke(&app, "geotag");
-        send(&app, json!({"event":"locationPermission","granted":true}));
+        send(&app, json!({"locationPermission":{"granted":true}}));
         for (time, accuracy) in [(0, 25), (120, 250), (128, -1), (134, 5500)] {
             send(
                 &app,
-                json!({"event":"location","fix":{"time":time,"accuracy":accuracy,"latitude":30,"longitude":15}}),
+                json!({"location":{"fix":{"time":time,"accuracy":accuracy,"latitude":30,"longitude":15}}}),
             );
         }
-        let closest = |time| match &send(&app, json!({"event":"match","time":time})).effects[0] {
+        let closest = |time| match &send(&app, json!({"match":{"time":time}})).effects[0] {
             Operation::Matched { fix } => fix.map(|f| f.time),
             _ => unreachable!(),
         };

@@ -14,7 +14,7 @@ final class AppCore: @unchecked Sendable {
         let result = fm_dispatch(
           pointer, String(decoding: data, as: UTF8.self), previous?.historyVersion ?? UInt64.max)
       else {
-        preconditionFailure("Invalid companion event \(event.event)")
+        preconditionFailure("Invalid companion event")
       }
       defer { fm_frame_free(result) }
       var frame = try JSONDecoder().decode(
@@ -25,7 +25,8 @@ final class AppCore: @unchecked Sendable {
   }
 
   func closest(to date: Date) -> CLLocation? {
-    dispatch(.init(event: "match", time: date)).effects.first?.fix?.location
+    guard case .matched(let fix) = dispatch(.match(time: date)).effects.first else { return nil }
+    return fix?.location
   }
 }
 
@@ -55,14 +56,14 @@ private final class Worker: @unchecked Sendable {
         guard let ptr, let json else { return false }
         let worker = Unmanaged<Worker>.fromOpaque(ptr).takeUnretainedValue()
         guard let publication else {
-          worker.send(.init(event: "refresh"))
+          worker.send(.refresh)
           return true
         }
         return autoreleasepool {
           worker.publish(Data(bytes: json, count: strlen(json)), publication)
         }
       }
-    } catch { send(.init(event: "failure", message: error.localizedDescription)) }
+    } catch { send(.failure(message: error.localizedDescription)) }
   }
   private func publish(_ data: Data, _ publication: UnsafeMutableRawPointer) -> Bool {
     do {
@@ -70,7 +71,7 @@ private final class Worker: @unchecked Sendable {
       try Library.save(delivery, core: core, publication: publication)
       return true
     } catch {
-      send(.init(event: "failure", message: error.localizedDescription))
+      send(.failure(message: error.localizedDescription))
       return false
     }
   }
@@ -90,7 +91,7 @@ private final class Worker: @unchecked Sendable {
   init() {
     let app = AppCore()
     core = app
-    view = app.dispatch(.init(event: "refresh")).view
+    view = app.dispatch(.refresh).view
     guid = defaults.string(forKey: "guid").flatMap(UUID.init(uuidString:)) ?? UUID()
     defaults.set(guid.uuidString, forKey: "guid")
     location.send = { [weak self] in self?.send($0) }
@@ -105,7 +106,7 @@ private final class Worker: @unchecked Sendable {
   }
   func reportPhotoAccess() {
     let access = PHPhotoLibrary.authorizationStatus(for: .readWrite)
-    send(.init(event: "photoAccess", granted: access == .authorized || access == .limited))
+    send(.photoAccess(access: ReadAccess(access)))
   }
   func start() {
     reportPhotoAccess()
@@ -113,8 +114,8 @@ private final class Worker: @unchecked Sendable {
       UIDevice.current.isBatteryMonitoringEnabled = true
     #endif
     send(
-      .init(
-        event: "launch", name: "FUJI-" + guid.uuidString.prefix(6),
+      .launch(
+        name: "FUJI-" + guid.uuidString.prefix(6),
         hotspot: hotspot, camera: defaults.string(forKey: "camera"),
         resume: defaults.bool(forKey: "receive")))
     #if DEBUG
@@ -122,7 +123,7 @@ private final class Worker: @unchecked Sendable {
       if defaults.object(forKey: "ShowTab") != nil,
         view.destinations.indices.contains(index)
       {
-        send(.init(event: "navigate", tab: view.destinations[index].id))
+        send(.navigate(tab: view.destinations[index].id))
       }
       if defaults.bool(forKey: "ShowImported") { invoke("imported") }
       if defaults.bool(forKey: "Geotag") { invoke("geotag") }
@@ -135,10 +136,10 @@ private final class Worker: @unchecked Sendable {
       let level = UIDevice.current.batteryLevel
       if level >= 0 { line += " · \(Int((level*100).rounded()))%" }
     #endif
-    send(.init(event: "activity", message: line))
+    send(.activity(message: line))
   }
   func invoke(_ action: String, id: String? = nil, handle: UInt32? = nil) {
-    send(.init(event: "invoke", action: action, id: id, handle: handle))
+    send(.invoke(action: action, id: id, handle: handle))
   }
   func send(_ input: Input) {
     pending.append(input)
@@ -147,42 +148,41 @@ private final class Worker: @unchecked Sendable {
     defer { dispatching = false }
     while !pending.isEmpty {
       let next = core.dispatch(pending.removeFirst(), previous: view)
-      if view.detail?.id != next.view.detail?.id { assets.reset() }
       view = next.view
       for effect in next.effects { execute(effect) }
     }
   }
 
   private func execute(_ command: Operation) {
-    switch command.effect {
+    switch command {
     case .loadHistory:
       Task {
         let app = core
         await Task.detached(priority: .utility) {
           fm_restore_history(app.pointer, Library.folder.path)
         }.value
-        send(.init(event: "refresh"))
+        send(.refresh)
         #if DEBUG
           if defaults.bool(forKey: "ShowPhoto"), let first = view.history.first {
             invoke("open", id: first.id)
           }
         #endif
       }
-    case .preferences:
-      defaults.set(command.camera, forKey: "camera")
-      defaults.set(command.resume, forKey: "receive")
-    case .authorizePhotos:
+    case .preferences(let camera, let resume):
+      defaults.set(camera, forKey: "camera")
+      defaults.set(resume, forKey: "receive")
+    case .authorizePhotos(let run):
       Task {
         let result = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
         send(
-          .init(
-            event: "permission", run: command.run,
+          .permission(
+            run: run,
             granted: result == .authorized || result == .limited))
       }
-    case .receive:
-      if command.camera == nil { requestLocalNetworkAccess() }
+    case .receive(let run, let camera):
+      if camera == nil { requestLocalNetworkAccess() }
       let options = Options(
-        name: view.destination, camera: command.camera,
+        name: view.destination, camera: camera,
         guid: withUnsafeBytes(of: guid.uuid) { Array($0) })
       let receiver = Worker(core: core) { [weak self] event in
         DispatchQueue.main.async { self?.send(event) }
@@ -192,28 +192,33 @@ private final class Worker: @unchecked Sendable {
         receiver.run(options)
         DispatchQueue.main.async {
           self?.worker = nil
-          self?.send(.init(event: "ended", run: command.run))
+          self?.send(.ended(run: run))
         }
       }
       #if DEBUG
-        if command.camera != nil && defaults.bool(forKey: "BrowseNext") { invoke("choose") }
+        if camera != nil && defaults.bool(forKey: "BrowseNext") { invoke("choose") }
       #endif
     case .stop: if let worker { fm_receiver_stop(worker.token) }
-    case .gallery:
-      guard let worker, let data = try? JSONEncoder().encode(command.input),
+    case .gallery(let input):
+      guard let worker, let data = try? JSONEncoder().encode(input),
         fm_gallery_action(worker.token, String(decoding: data, as: UTF8.self))
       else {
-        send(.init(event: "failure", message: "Camera is busy."))
+        send(.failure(message: "Camera is busy."))
         return
       }
     case .authorizeLocation: location.request()
-    case .track: location.track(command.enabled == true)
+    case .track(let enabled): location.track(enabled)
     case .matched: break
     case .cancelFetch: assets.reset()
-    case .fetch, .setLocation:
-      if let photo = view.detail { assets.execute(command, photo: photo.id) }
-    case .openUrl:
-      guard let url = command.url else { return }
+    case .authorizeRead(let request):
+      Task {
+        let access = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+        send(.photoAccess(access: ReadAccess(access), request: request))
+      }
+    case .fetch(let request, let id): assets.fetch(request, id: id)
+    case .setLocation(let request, let id, let point):
+      assets.setLocation(request, id: id, point: point)
+    case .openUrl(let url):
       #if os(macOS)
         NSWorkspace.shared.open(url)
       #else

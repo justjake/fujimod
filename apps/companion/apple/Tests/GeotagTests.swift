@@ -15,9 +15,9 @@ final class GeotagTests: XCTestCase {
 
   func testClosestUsableSampleAtCapture() {
     let track = AppCore()
-    _ = track.dispatch(.init(event: "invoke", action: "geotag"))
-    _ = track.dispatch(.init(event: "locationPermission", granted: true))
-    func append(_ sample: Fix) { _ = track.dispatch(.init(event: "location", fix: sample)) }
+    _ = track.dispatch(.invoke(action: "geotag"))
+    _ = track.dispatch(.locationPermission(granted: true))
+    func append(_ sample: Fix) { _ = track.dispatch(.location(fix: sample)) }
     append(fix(0))
     append(fix(120))
     append(fix(128, accuracy: -1))
@@ -28,7 +28,7 @@ final class GeotagTests: XCTestCase {
     XCTAssertNotNil(track.closest(to: start.addingTimeInterval(420)))
     XCTAssertNil(track.closest(to: start.addingTimeInterval(421)))
     XCTAssertNil(track.closest(to: start.addingTimeInterval(-301)))
-    _ = track.dispatch(.init(event: "invoke", action: "geotag"))
+    _ = track.dispatch(.invoke(action: "geotag"))
     XCTAssertNil(track.closest(to: start))
   }
   func testCameraClock() {
@@ -49,18 +49,20 @@ final class AppCoreTests: XCTestCase {
   func testMenusAndAuthorizationAcrossBridge() {
     let app = AppCore()
     let first = app.dispatch(
-      .init(event: "launch", name: "FUJI-TEST", hotspot: true, resume: false)
+      .launch(name: "FUJI-TEST", hotspot: true, resume: false)
     ).view
-    XCTAssertEqual(first.destinations.map(\.id), ["camera", "photos", "settings", "recipes"])
+    XCTAssertEqual(first.destinations.map(\.id), [.camera, .photos, .settings, .recipes])
     let register = first.settings[0].controls[0]
     XCTAssertTrue(register.enabled)
-    let started = app.dispatch(.init(event: "invoke", action: register.action))
-    XCTAssertEqual(started.effects.first?.effect, .receive)
+    let started = app.dispatch(.invoke(action: register.action))
+    guard case .receive(let run, nil) = started.effects.first else {
+      return XCTFail("Expect registration")
+    }
     XCTAssertFalse(started.view.settings[0].controls[0].enabled)
-    XCTAssertEqual(started.view.tab, "camera")
-    let stopping = app.dispatch(.init(event: "invoke", action: started.view.primary.action))
-    XCTAssertEqual(stopping.effects.last?.effect, .stop)
-    let stopped = app.dispatch(.init(event: "ended", run: started.effects.first?.run))
+    XCTAssertEqual(started.view.tab, .camera)
+    let stopping = app.dispatch(.invoke(action: started.view.primary.action))
+    guard case .stop = stopping.effects.last else { return XCTFail("Expect stop") }
+    let stopped = app.dispatch(.ended(run: run))
     XCTAssertEqual(stopped.view.primary.action, register.action)
   }
 
@@ -73,17 +75,19 @@ final class AppCoreTests: XCTestCase {
         saved: Date(timeIntervalSinceReferenceDate: Double(100 - index)), tagged: false, assetID: id
       )
     }
-    let loaded = core.dispatch(.init(event: "history", items: history))
+    let loaded = core.dispatch(.history(items: history))
     XCTAssertEqual(loaded.view.history.first?.id, "a")
-    _ = core.dispatch(.init(event: "photoAccess", granted: true))
-    let opened = core.dispatch(.init(event: "invoke", action: "open", id: "a"))
-    XCTAssertEqual(opened.effects.first?.effect, .fetch)
+    _ = core.dispatch(.photoAccess(access: .full))
+    let opened = core.dispatch(.invoke(action: "open", id: "a"))
+    guard case .fetch(_, "a") = opened.effects.first else { return XCTFail("Expect first asset") }
     let next = try XCTUnwrap(opened.view.detail?.next)
-    let second = core.dispatch(.init(event: "invoke", action: next.action))
-    XCTAssertEqual(second.effects.first?.id, "b")
+    let second = core.dispatch(.invoke(action: next.action))
+    guard case .cancelFetch = second.effects.first,
+      case .fetch(let request, "b") = second.effects.last
+    else { return XCTFail("Expect second asset") }
     XCTAssertEqual(second.view.detail?.position, "2 of 2")
     let loadedAsset = core.dispatch(
-      .init(event: "asset", id: "b", available: true, editable: true, located: false))
+      .asset(request: request, available: true, editable: true, located: false))
     XCTAssertNil(loadedAsset.view.detail?.fullSize)
     XCTAssertEqual(loadedAsset.view.detail?.edit?.action, "editLocation")
   }

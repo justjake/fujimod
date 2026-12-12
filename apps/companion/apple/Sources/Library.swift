@@ -14,7 +14,10 @@ struct Capture: Codable {
   let capture_date: String
   let size: UInt32
   var time: Date? {
-    let stamp = String(capture_date.prefix(15))
+    Self.date(capture_date)
+  }
+  static func date(_ value: String) -> Date? {
+    let stamp = String(value.prefix(15))
     guard stamp.utf8.count == 15 else { return nil }
     let format = DateFormatter()
     format.locale = Locale(identifier: "en_US_POSIX")

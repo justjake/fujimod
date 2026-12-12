@@ -9,6 +9,17 @@ import SwiftUI
   extension Image { init(platform: PlatformImage) { self.init(uiImage: platform) } }
 #endif
 
+extension ReadAccess {
+  init(_ status: PHAuthorizationStatus) {
+    switch status {
+    case .authorized: self = .full
+    case .limited: self = .limited
+    case .notDetermined: self = .undetermined
+    default: self = .denied
+    }
+  }
+}
+
 @MainActor final class PhotoAdapter: ObservableObject {
   @Published private(set) var image: PlatformImage?
   private(set) var asset: PHAsset?
@@ -24,61 +35,58 @@ import SwiftUI
     image = nil
   }
 
-  func execute(_ command: Operation, photo: String) {
-    guard let id = command.id else { return }
+  func fetch(_ operation: UInt64, id: String) {
+    let access = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+    guard access == .authorized || access == .limited else {
+      return report(operation, failure: .denied)
+    }
+    guard let found = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject
+    else {
+      return report(operation, failure: .missing)
+    }
+    let options = PHImageRequestOptions()
+    options.deliveryMode = .highQualityFormat
+    options.isNetworkAccessAllowed = true
     let token = generation
-    Task { [self] in
-      if command.effect == .fetch {
-        let permission = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
-        guard generation == token else { return }
-        send?(
-          .init(event: "photoAccess", granted: permission == .authorized || permission == .limited))
-        guard permission == .authorized || permission == .limited else {
-          report(photo, "Allow access to this photo in Settings.")
-          return
-        }
-        guard let found = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject
-        else {
-          report(
-            photo,
-            permission == .limited
-              ? "This photo isn’t shared with FujiMod." : "This photo is no longer in Photos.")
-          return
-        }
-        let options = PHImageRequestOptions()
-        options.deliveryMode = .highQualityFormat
-        options.isNetworkAccessAllowed = true
-        request = PHImageManager.default().requestImage(
-          for: found, targetSize: PHImageManagerMaximumSize, contentMode: .aspectFit,
-          options: options
-        ) { [weak self] result, _ in
-          DispatchQueue.main.async {
-            guard let self, self.generation == token else { return }
-            self.asset = found
-            self.image = result
-            self.report(photo, result == nil ? "Couldn’t load the photo." : nil)
-          }
-        }
-      } else if let asset, asset.localIdentifier == id {
-        let location = command.point.map { CLLocation(latitude: $0[0], longitude: $0[1]) }
-        do {
-          try await PHPhotoLibrary.shared().performChanges {
-            PHAssetChangeRequest(for: asset).location = location
-          }
-          guard generation == token else { return }
-          self.asset = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject
-          report(photo, nil)
-        } catch {
-          if generation == token { report(photo, error.localizedDescription) }
-        }
+    request = PHImageManager.default().requestImage(
+      for: found, targetSize: PHImageManagerMaximumSize, contentMode: .aspectFit,
+      options: options
+    ) { [weak self] result, _ in
+      DispatchQueue.main.async {
+        guard let self, self.generation == token else { return }
+        self.request = nil
+        self.asset = result == nil ? nil : found
+        self.image = result
+        self.report(operation, failure: result == nil ? .unavailable : nil)
       }
     }
   }
-  private func report(_ photo: String, _ error: String?) {
+
+  func setLocation(_ operation: UInt64, id: String, point: [Double]?) {
+    guard let asset, asset.localIdentifier == id else {
+      return report(operation, failure: .missing)
+    }
+    let token = generation
+    let location = point.map { CLLocation(latitude: $0[0], longitude: $0[1]) }
+    Task {
+      do {
+        try await PHPhotoLibrary.shared().performChanges {
+          PHAssetChangeRequest(for: asset).location = location
+        }
+        guard generation == token else { return }
+        self.asset = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject
+        report(operation, failure: self.asset == nil ? .missing : nil)
+      } catch {
+        if generation == token { report(operation, error: error.localizedDescription) }
+      }
+    }
+  }
+
+  private func report(_ operation: UInt64, failure: AssetFailure? = nil, error: String? = nil) {
     send?(
-      .init(
-        event: "asset", id: photo, available: image != nil,
+      .asset(
+        request: operation, available: image != nil,
         editable: asset?.canPerform(.properties) == true,
-        located: asset?.location != nil, error: error))
+        located: asset?.location != nil, failure: failure, error: error))
   }
 }
