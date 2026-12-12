@@ -159,6 +159,15 @@ impl<'a, T: Transport> Tether<'a, T> {
         self.active()?;
         controls::change(self.session, control, value).await
     }
+    /// Change the depth-of-field indicator on a qualified tethered camera.
+    pub async fn set_depth_of_field_scale(
+        &mut self,
+        scale: controls::DepthOfFieldScale,
+    ) -> Result<controls::Observed> {
+        self.change(Control::DepthOfFieldScale, &Value::U16(scale as u16))
+            .await
+    }
+
     pub async fn set_shutter(
         &mut self,
         value: controls::ShutterMicros,

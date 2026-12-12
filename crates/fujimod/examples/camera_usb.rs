@@ -361,7 +361,7 @@ async fn run<T: ptp::StreamingTransport>(s: &mut Session<T>, task: Task<'_>) -> 
             use controls::Descriptor;
             controls::visit_descriptors(s, &info, |code, entry| {
                 print!("{code:#06x} ");
-                if let Some(control) = Control::from_code(code) {
+                if let Some(control) = Control::resolve(&info, code) {
                     print!("{:?}/{control:?} ", control.group());
                 }
                 match entry {
