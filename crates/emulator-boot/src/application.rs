@@ -30,6 +30,9 @@ pub struct CatalogStartup {
     pub configuration_id: String,
     #[serde(default)]
     pub overlays: Vec<String>,
+    /// Initial settings supported by the selected firmware's flash journal.
+    #[serde(default)]
+    pub settings: BTreeMap<String, String>,
 }
 
 pub struct CatalogCamera {
@@ -37,6 +40,29 @@ pub struct CatalogCamera {
     pub firmware_id: String,
     pub update_sha256: String,
     pub storage: fujimod_emulator_session::durable::Spec,
+    pub controls: CatalogControls,
+}
+
+/// The physical panel must be rebuilt with the firmware's loaded thresholds
+/// once the host releases its boot inputs, including after each cold start.
+pub struct CatalogControls {
+    selection: Box<fujimod_catalog::reference::ResolvedSelection>,
+    ticks_per_second: u64,
+}
+
+impl CatalogControls {
+    pub fn connect(&self, session: &mut Session) -> Result<(), String> {
+        let provisional = session.controls.take();
+        let driver = session.contact_driver.take();
+        match fujimod_emulator_controls::connect(session, &self.selection, self.ticks_per_second) {
+            Ok(_) => Ok(()),
+            Err(error) => {
+                session.controls = provisional;
+                session.contact_driver = driver;
+                Err(error)
+            }
+        }
+    }
 }
 
 impl CatalogStartup {
@@ -67,11 +93,12 @@ impl CatalogStartup {
             .ok_or("firmware has no update identity")?
             .sha256
             .clone();
-        let selection = resolved.reference.clone();
+        let selection = Box::new(resolved.reference.clone());
         let mut camera = crate::open(
             resolved,
             crate::StartupInputs::Application(Startup {
                 update: crate::FirmwareFile::Bytes(update),
+                camera_settings: self.settings,
                 ..Default::default()
             }),
         )?;
@@ -83,6 +110,10 @@ impl CatalogStartup {
         )?;
         let (storage, _) = crate::catalog_media(&camera.session, &selection.body.durable_media)?;
         Ok(CatalogCamera {
+            controls: CatalogControls {
+                selection,
+                ticks_per_second: camera.ticks_per_second,
+            },
             camera,
             firmware_id,
             update_sha256,
@@ -1430,6 +1461,18 @@ mod tests {
             .unwrap()
             .resolve_firmware(id)
             .unwrap()
+    }
+
+    #[test]
+    fn application_camera_panels_locate_loaded_calibration() {
+        let catalog = ReferenceCatalog::bundled().unwrap();
+        for id in [
+            "xt2-441", "xt20-211", "xt3-511", "xt4-212", "xt30-201", "xs10-311", "xe4-201",
+        ] {
+            let selection = catalog.resolve_firmware(id).unwrap();
+            let panel = fujimod_catalog_wiring::locate(&selection).unwrap();
+            assert!(panel.calibration.is_some(), "{id}");
+        }
     }
 
     #[test]

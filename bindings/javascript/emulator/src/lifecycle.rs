@@ -143,6 +143,13 @@ impl Session {
         for (id, position) in poses {
             self.core.set_position(&id, &position)?;
         }
+        if let Some(panel) = self
+            .camera
+            .as_ref()
+            .and_then(|m| m.application_controls.as_ref())
+        {
+            panel.connect(&mut self.core)?;
+        }
         self.session_state()
     }
     fn cold(

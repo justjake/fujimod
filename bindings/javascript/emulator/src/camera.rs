@@ -154,6 +154,7 @@ pub(super) struct Preview {
     pub cadence: fujimod_emulator_devices::capability::StatisticsCadence,
 }
 pub(super) struct Metadata {
+    pub application_controls: Option<fujimod_emulator_boot::application::CatalogControls>,
     pub card: Option<Card>,
     pub storage: fujimod_emulator_session::durable::Spec,
     pub identity: [u8; 32],
@@ -235,6 +236,7 @@ fn camera_sections(
 
 /// Everything a constructed camera needs beyond its boot-time core session.
 struct Attachments {
+    application_controls: Option<fujimod_emulator_boot::application::CatalogControls>,
     quantum: usize,
     gpio: Vec<Gpio>,
     watch_pcs: Vec<u64>,
@@ -325,6 +327,7 @@ impl Session {
         }
         fujimod_emulator_models::register();
         let browser = config.browser;
+        let mut application_controls = None;
         let (mut core, quantum, firmware_id, firmware_sha256, scanout, storage) =
             if config.prepared.get("application").is_some() {
                 let document: ApplicationDocument =
@@ -339,6 +342,7 @@ impl Session {
                     return Err("application startup accepts only the firmware update".into());
                 }
                 let opened = document.application.open(update)?;
+                application_controls = Some(opened.controls);
                 (
                     opened.camera.session,
                     opened.camera.quantum,
@@ -406,6 +410,7 @@ impl Session {
         let mut session = Self::start_camera(
             core,
             Attachments {
+                application_controls,
                 quantum,
                 gpio: vec![],
                 watch_pcs: browser.watch_pcs,
@@ -530,6 +535,7 @@ impl Session {
         let mut session = Self::start_camera(
             core,
             Attachments {
+                application_controls: None,
                 quantum: g.quantum,
                 gpio: g.gpio,
                 watch_pcs: g.watch_pcs,
@@ -602,6 +608,7 @@ impl Session {
             failed: false,
             owner: super::session::next_owner(),
             camera: Some(Metadata {
+                application_controls: a.application_controls,
                 card: a.card,
                 storage: a.storage,
                 identity: a.identity,
