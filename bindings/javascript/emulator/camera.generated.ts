@@ -499,7 +499,13 @@ export interface EndpointOptions {
 export interface JitOptions {
     threshold?: number;
     batchSize?: number;
+    /**
+     * Per guest architecture. Dispatchers and compiled code cannot be shared.
+     */
     maxFunctions?: number;
+    /**
+     * Resident code budget per guest architecture.
+     */
     maxBytes?: number;
 }
 
