@@ -170,6 +170,9 @@ the slot's film, white balance and D range priority rules.
 
 ## Job file
 
+See [Shooting Condition and white balance](PROFILE_CONTROLS.md) for optional
+overrides, including the camera's three custom measurements and Auto priorities.
+
 ```json
 {
   "base": {

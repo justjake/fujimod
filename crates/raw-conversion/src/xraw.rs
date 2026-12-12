@@ -284,9 +284,14 @@ pub fn parse(xml: &str, format: Format) -> Result<Imported, String> {
             "RotationAngle" if value == "0" => {
                 raw_only.insert(name, value);
             }
-            "ShootingCondition" | "DigitalTeleConv" | "PortraitEnhancer" | "HDR"
-                if value == "OFF" =>
-            {
+            "ShootingCondition" => {
+                settings.shooting_condition = Some(match value.as_str() {
+                    "ON" => OnOff::On,
+                    "OFF" => OnOff::Off,
+                    _ => return Err("invalid shooting condition".into()),
+                })
+            }
+            "DigitalTeleConv" | "PortraitEnhancer" | "HDR" if value == "OFF" => {
                 raw_only.insert(name, value);
             }
             _ => {
