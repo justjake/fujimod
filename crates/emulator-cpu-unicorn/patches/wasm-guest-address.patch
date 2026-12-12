@@ -53,3 +53,29 @@
  {
      CPUArchState *env = opaque;
      uintptr_t ra = tci_wasm_return_address(pc);
+--- a/qemu/tcg/tci.c
++++ b/qemu/tcg/tci.c
+@@ -708,11 +708,20 @@
+             break;
+         case INDEX_op_ld8s_i32:
+-            TODO();
++            t0 = *tb_ptr++;
++            t1 = tci_read_r(regs, &tb_ptr);
++            t2 = tci_read_s32(&tb_ptr);
++            tci_write_reg32(regs, t0, (int8_t)ldub_p((void *)(t1 + t2)));
+             break;
+         case INDEX_op_ld16u_i32:
+-            TODO();
++            t0 = *tb_ptr++;
++            t1 = tci_read_r(regs, &tb_ptr);
++            t2 = tci_read_s32(&tb_ptr);
++            tci_write_reg32(regs, t0, lduw_le_p((void *)(t1 + t2)));
+             break;
+         case INDEX_op_ld16s_i32:
+-            TODO();
++            t0 = *tb_ptr++;
++            t1 = tci_read_r(regs, &tb_ptr);
++            t2 = tci_read_s32(&tb_ptr);
++            tci_write_reg32(regs, t0, (int16_t)lduw_le_p((void *)(t1 + t2)));
+             break;
+         case INDEX_op_ld_i32:
