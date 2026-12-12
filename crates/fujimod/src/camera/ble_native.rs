@@ -172,6 +172,14 @@ where
         &mut self,
         wait: Duration,
     ) -> Result<Option<Candidate<Self::Peer>>, Error> {
+        self.scan_until(wait, &mut |_| true).await
+    }
+
+    async fn scan_until(
+        &mut self,
+        wait: Duration,
+        select: &mut (dyn FnMut(&Candidate<Self::Peer>) -> bool + Send),
+    ) -> Result<Option<Candidate<Self::Peer>>, Error> {
         check_duration(wait)?;
         let permit = self.reserve()?;
         let deadline = Instant::now() + wait;
@@ -209,6 +217,7 @@ where
                 };
                 if let Some(props) = peer.properties().await.map_err(transport)?
                     && let Some(candidate) = catalog::candidate(peer, &props)
+                    && select(&candidate)
                 {
                     return Ok(Some(candidate));
                 }

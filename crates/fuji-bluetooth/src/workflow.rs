@@ -38,6 +38,21 @@ pub trait BlePlatform: Send {
         &mut self,
         timeout: Duration,
     ) -> Result<Option<Candidate<Self::Peer>>, Error>;
+    /// Continue observing until the caller selects a candidate or ends its
+    /// observation budget. A native scanner can keep one scan open across
+    /// rejected observations instead of replaying the same cached device.
+    async fn scan_until(
+        &mut self,
+        timeout: Duration,
+        select: &mut (dyn FnMut(&Candidate<Self::Peer>) -> bool + Send),
+    ) -> Result<Option<Candidate<Self::Peer>>, Error> {
+        while let Some(candidate) = self.next_candidate(timeout).await? {
+            if select(&candidate) {
+                return Ok(Some(candidate));
+            }
+        }
+        Ok(None)
+    }
     /// With a saved bond, configure GattClient::secure to reuse that exact bond
     /// and refuse replacement/new pairing. Without one, secure registration may
     /// create a bond. Errors and Rediscover must release any partial connection.
@@ -241,14 +256,19 @@ pub async fn connect_registered<P: BlePlatform>(
         ));
     }
     let mut attempts = 0;
-    for _ in 0..limits.observations {
+    let mut remaining = limits.observations;
+    while remaining > 0 {
+        let previous = remaining;
         let candidate = platform
-            .next_candidate(limits.scan_timeout)
+            .scan_until(limits.scan_timeout, &mut |candidate| {
+                remaining = remaining.saturating_sub(1);
+                remaining == 0 || request.matches(candidate)
+            })
             .await
             .map_err(|e| WorkflowError::protocol(Phase::Scan, e))?
             .ok_or_else(|| WorkflowError::new(Phase::Scan, WorkflowReason::NotFound))?;
-        if !request.matches(&candidate) {
-            continue;
+        if remaining == previous || !request.matches(&candidate) {
+            return Err(WorkflowError::new(Phase::Scan, WorkflowReason::Exhausted));
         }
         let bond = match request {
             ConnectRequest::Reconnect(SavedCamera::Secure { bond, .. }) => Some(bond.as_slice()),
