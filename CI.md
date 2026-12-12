@@ -63,10 +63,18 @@ Three workflows keep a pull request's code away from write access:
 A pull request can change its own checks, so a reviewer reads workflow changes
 before approving.
 
-Every run restores caches and saves its own: Rust compiles through sccache, downloaded
-crates, mise tools, and uv and pnpm packages keyed on their lockfiles. GitHub
+## Compiler cache
+
+Each build runs sccache with a 1 GiB local disk cache. Linux x64 builds restore
+one archive keyed on `Cargo.lock` and `mise.toml`. An older archive can seed a
+new key because sccache checks each compilation's inputs locally. Only the
+Rust test build on `main` saves a missing archive. Other platforms start with
+an empty disk cache. A cold build can finish without the compiler cache.
+
+This keeps per-compilation requests off GitHub's cache service. Downloaded
+crates, mise tools, and uv and pnpm packages have separate caches. GitHub
 evicts the least recently used entries beyond the repository's 10 GB.
-Runs share only the Rust test archive between their own jobs, kept for a day.
+The Rust test archive is a separate artifact shared within a run for one day.
 
 ## Main branch packages
 
