@@ -68,6 +68,9 @@ impl Backup {
         {
             return Err("restore requires camera firmware and body identifiers".into());
         }
+        if self.file.bytes().len() == 0xa8 {
+            return Err("restore requires a nonempty settings payload".into());
+        }
         match self.file.model() {
             "X100VI" => self.file.qualify(&self.identity.firmware),
             "X100F" | "X-T3" => {

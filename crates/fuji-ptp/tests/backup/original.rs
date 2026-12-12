@@ -127,6 +127,7 @@ fn unknown_body_empty_identity_bad_size_and_checksum_never_upload() {
             ("X100F", 5661),
             ("X-T3", 33404),
             ("X-S20", 4096),
+            ("X-E5", 0xa8),
         ] {
             let caps = capability(model);
             let mut bytes = synthetic(model, size);
