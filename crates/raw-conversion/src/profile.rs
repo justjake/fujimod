@@ -501,6 +501,12 @@ fn on_off(v: OnOff) -> u32 {
 pub struct Profile(pub Vec<u8>);
 
 impl Profile {
+    pub(crate) fn validate_layout(&self) -> Result<(), String> {
+        if self.get(Field::FileType).is_none() || self.0.len() < PROPERTIES + self.count() * 4 {
+            return Err("truncated or empty D185 profile".into());
+        }
+        Ok(())
+    }
     /// How many property words the camera's header declares.
     pub fn count(&self) -> usize {
         self.0
