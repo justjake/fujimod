@@ -305,6 +305,7 @@ private final class Worker: @unchecked Sendable {
         #if DEBUG
           if defaults.bool(forKey: "ShowPhoto"), let first = view.history.first {
             invoke("open", id: first.id)
+            if defaults.bool(forKey: "ShowInfo") { invoke("info") }
           }
         #endif
       }

@@ -34,6 +34,16 @@ contains it and the build setting `ENTITLEMENT_FILE=Multicast.entitlements`.
 See [Apple's local network guidance](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy).
 The default build accepts a directed test offer without that entitlement.
 
+## Photo info
+
+Open an imported photo and tap Info. On new JPEG imports the receiver reads
+exposure, lens, dimensions and film simulation when available from the same
+bounded header used to identify the camera. The app uses the shared Fujifilm
+MakerNote mapping and stores only selected fields in the local receipt.
+Opening Info requires no additional Photos access. A missing or unsupported
+header leaves the import details available. Existing receipts keep their
+original information.
+
 ## Recipes
 
 Open Recipes without pairing to create a local recipe or import a named JSON or

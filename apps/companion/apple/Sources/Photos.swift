@@ -191,6 +191,56 @@ struct PhotosGrid: View {
   }
 }
 
+private struct PhotoInspector: View {
+  let detail: Detail
+  @Environment(\.dynamicTypeSize) private var typeSize
+
+  var body: some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 14) {
+        if !detail.exposure.isEmpty {
+          ViewThatFits(in: .horizontal) {
+            HStack(spacing: 0) {
+              ForEach(detail.exposure, id: \.title) { item in
+                if item.title != detail.exposure.first?.title {
+                  Divider().padding(.horizontal, 8)
+                }
+                VStack(spacing: 4) {
+                  Text(item.title).font(.caption2).foregroundStyle(.secondary)
+                  Text(item.value).font(.subheadline.weight(.semibold)).monospacedDigit()
+                }.fixedSize().frame(maxWidth: .infinity).accessibilityElement(children: .combine)
+              }
+            }
+            VStack(spacing: 10) {
+              ForEach(detail.exposure, id: \.title) { item in
+                LabeledContent(item.title, value: item.value).monospacedDigit()
+              }
+            }
+          }
+          Divider()
+        }
+        VStack(spacing: 9) {
+          ForEach(detail.metadata) { row in
+            switch row.value {
+            case .text(let value): LabeledContent(row.title, value: value)
+            case .cameraTime(let stamp):
+              if let date = Capture.date(stamp) {
+                LabeledContent(row.title, value: date.formatted())
+              }
+            case .timestamp(let date): LabeledContent(row.title, value: date.formatted())
+            case .bytes(let count):
+              LabeledContent(row.title, value: Int64(count), format: .byteCount(style: .file))
+            }
+          }
+        }.font(.subheadline)
+      }
+      .padding(typeSize.isAccessibilitySize ? 12 : 16).panel()
+    }
+    .scrollBounceBehavior(.basedOnSize)
+    .id(detail.id)
+  }
+}
+
 struct PhotoDetail: View {
   @EnvironmentObject private var session: Session
   let receipt: Receipt
@@ -198,32 +248,30 @@ struct PhotoDetail: View {
   @ObservedObject var assets: PhotoAdapter
   var body: some View {
     VStack(spacing: 0) {
-      ViewerImage(receipt: receipt, detail: detail, assets: assets)
-        .overlay(alignment: .bottomTrailing) {
-          if detail.loading { ProgressView().padding(16) }
-        }
+      GeometryReader { proxy in
+        let size = proxy.size
+        let wide = size.width >= 660 && size.width > size.height * 0.86
+        let layout =
+          wide ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
+        layout {
+          ViewerImage(receipt: receipt, detail: detail, assets: assets)
+            .overlay(alignment: .bottomTrailing) {
+              if detail.loading { ProgressView().padding(16) }
+            }
+          if !detail.metadata.isEmpty && !detail.immersive {
+            PhotoInspector(detail: detail)
+              .frame(
+                maxWidth: wide ? min(366, size.width * 0.4) : 540,
+                maxHeight: wide ? nil : min(size.height * 0.49, detail.exposure.isEmpty ? 204 : 322)
+              )
+              .padding(.horizontal, 16)
+              .padding(.vertical, wide ? 12 : 4)
+          }
+        }.frame(width: size.width, height: size.height)
+      }
       if !detail.immersive {
         if let issue = detail.issue {
           Text(issue).font(.footnote).foregroundStyle(.orange).padding()
-        }
-        if !detail.metadata.isEmpty {
-          ScrollView {
-            VStack(spacing: 10) {
-              ForEach(detail.metadata) { row in
-                switch row.value {
-                case .text(let value): LabeledContent(row.title, value: value)
-                case .cameraTime(let stamp):
-                  if let date = Capture.date(stamp) {
-                    LabeledContent(row.title, value: date.formatted())
-                  }
-                case .timestamp(let date): LabeledContent(row.title, value: date.formatted())
-                case .bytes(let count):
-                  LabeledContent(row.title, value: Int64(count), format: .byteCount(style: .file))
-                }
-              }
-            }.font(.subheadline).padding(18).panel()
-          }.scrollBounceBehavior(.basedOnSize).frame(maxWidth: 540, maxHeight: 190).padding(
-            .horizontal)
         }
         Filmstrip(detail: detail)
         HStack(spacing: 16) {
