@@ -112,12 +112,17 @@ impl Imported {
         }
         if let Some(v) = s.white_balance {
             match v {
-                WhiteBalance::AsShot => issue!("white_balance", v, RawOnly),
+                WhiteBalance::AsShot
+                | WhiteBalance::Custom1
+                | WhiteBalance::Custom2
+                | WhiteBalance::Custom3 => issue!("white_balance", v, RawOnly),
                 _ => {
                     put!(
                         WhiteBalance,
                         choice(match v {
                             WhiteBalance::Auto => "AUTO",
+                            WhiteBalance::AutoWhitePriority => "AUTO WHITE PRIORITY",
+                            WhiteBalance::AutoAmbiencePriority => "AUTO AMBIENCE PRIORITY",
                             WhiteBalance::Daylight => "DAYLIGHT",
                             WhiteBalance::Shade => "SHADE",
                             WhiteBalance::Fluorescent1 => "FLUORESCENT_1",
@@ -126,7 +131,10 @@ impl Imported {
                             WhiteBalance::Incandescent => "INCANDESCENT",
                             WhiteBalance::Underwater => "UNDERWATER",
                             WhiteBalance::Kelvin => "KELVIN",
-                            WhiteBalance::AsShot => unreachable!(),
+                            WhiteBalance::AsShot
+                            | WhiteBalance::Custom1
+                            | WhiteBalance::Custom2
+                            | WhiteBalance::Custom3 => unreachable!(),
                         })
                     );
                 }
@@ -214,6 +222,9 @@ impl Imported {
         integer!(clarity, Clarity);
         integer!(monochrome_warm_cool, MonochromeWarmCool);
         integer!(monochrome_magenta_green, MonochromeMagentaGreen);
+        if let Some(v) = s.shooting_condition {
+            issue!("shooting_condition", v, RawOnly);
+        }
         if let Some(v) = s.image_size {
             put!(
                 ImageSize,

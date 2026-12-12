@@ -50,6 +50,8 @@ pub fn to_settings(recipe: &Recipe) -> Result<Settings, String> {
                     "Classic Neg." => "CLASSIC_NEG",
                     "Nostalgic Neg." => "NOSTALGIC_NEG",
                     "ETERNA Bleach Bypass" => "ETERNA_BLEACH_BYPASS",
+                    "AUTO WHITE PRIORITY" => "AUTO_WHITE_PRIORITY",
+                    "AUTO AMBIENCE PRIORITY" => "AUTO_AMBIENCE_PRIORITY",
                     "REALA ACE" => "REALA_ACE",
                     "Monochrome+Ye" => "MONOCHROME_YE",
                     "Monochrome+R" => "MONOCHROME_R",

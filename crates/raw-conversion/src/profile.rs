@@ -16,6 +16,7 @@ const PROPERTIES: usize = 0x201;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Field {
+    ShootingCondition = 0,
     FileType = 1,
     ImageSize = 2,
     ImageQuality = 3,
@@ -112,6 +113,15 @@ pub enum GrainSize {
 pub enum WhiteBalance {
     AsShot,
     Auto,
+    AutoWhitePriority,
+    AutoAmbiencePriority,
+    /// Selects the camera's stored measurement; does not transfer calibration.
+    #[serde(rename = "CUSTOM_1")]
+    Custom1,
+    #[serde(rename = "CUSTOM_2")]
+    Custom2,
+    #[serde(rename = "CUSTOM_3")]
+    Custom3,
     Daylight,
     Shade,
     #[serde(rename = "FLUORESCENT_1")]
@@ -136,6 +146,10 @@ pub enum OnOff {
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Settings {
+    /// Explicit D185 Shooting Condition switch (1 ON, 2 OFF). Absent preserves
+    /// the uploaded RAF profile. Independent of the white-balance source switch.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shooting_condition: Option<OnOff>,
     /// Requested final image type. Absent selects JPEG after applying job defaults.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub output_format: Option<Format>,
@@ -241,6 +255,7 @@ impl Settings {
     /// `other`'s fields replace this one's.
     pub fn overlay(&self, other: &Settings) -> Settings {
         Settings {
+            shooting_condition: other.shooting_condition.or(self.shooting_condition),
             output_format: other.output_format.or(self.output_format),
             film: other.film.or(self.film),
             image_size: other.image_size.or(self.image_size),
@@ -283,7 +298,11 @@ impl Settings {
 
     /// The profile words this setting list writes, in field order.
     pub fn words(&self) -> Result<Vec<(Field, u32)>, String> {
-        let mut out = vec![(Field::FileType, self.format().code())];
+        let mut out = Vec::new();
+        if let Some(value) = self.shooting_condition {
+            out.push((Field::ShootingCondition, on_off(value)));
+        }
+        out.push((Field::FileType, self.format().code()));
         let tenths = |v: i32, lo: i32, hi: i32, name: &str| {
             if (lo..=hi).contains(&v) {
                 Ok((v * 10) as u32)
@@ -367,6 +386,11 @@ impl Settings {
             let mode = match v {
                 WhiteBalance::AsShot => None,
                 WhiteBalance::Auto => Some(0x2),
+                WhiteBalance::AutoWhitePriority => Some(0x8020),
+                WhiteBalance::AutoAmbiencePriority => Some(0x8021),
+                WhiteBalance::Custom1 => Some(0x8008),
+                WhiteBalance::Custom2 => Some(0x8009),
+                WhiteBalance::Custom3 => Some(0x800a),
                 WhiteBalance::Daylight => Some(0x4),
                 WhiteBalance::Shade => Some(0x8006),
                 WhiteBalance::Fluorescent1 => Some(0x8001),
