@@ -9,7 +9,7 @@ export function bodyPath(model: string) {
   return '/bodies/' + bodySlug(model) + '/';
 }
 // Release links use compact model names, independent of firmware and body page paths.
-function releaseBody(model: string) {
+export function releaseBody(model: string) {
   return model.toLowerCase().replace(/[- ]/g, '');
 }
 

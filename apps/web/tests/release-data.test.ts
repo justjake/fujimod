@@ -17,12 +17,22 @@ test('reads every page and counts from 0.0.1, including published prereleases', 
     body: '## New features',
     draft: false,
     prerelease: true,
+    assets: [
+      { name: 'x70-110.fmpatch', state: 'uploaded' },
+      { name: 'X70-110-latest.json', state: 'uploaded' },
+      { name: 'xe2-411.fmpatch', state: 'uploaded' },
+      { name: 'XE2S-111-latest.json', state: 'uploaded' },
+      { name: 'xt5-431.fmpatch', state: 'new' },
+      { name: 'unknown-110.fmpatch', state: 'uploaded' },
+      { name: 'patches.json', state: 'uploaded' },
+    ],
   };
   const start = {
     tag_name: 'v0.0.1',
     published_at: '2026-03-31T23:55:00Z',
     body: null,
     draft: false,
+    assets: [{ name: 'x70-110.fmpatch', state: 'uploaded' }],
   };
   const oldest = { ...start, tag_name: '0.0.0', published_at: '2026-03-01T00:00:00Z' };
   const request = vi
@@ -44,10 +54,11 @@ test('reads every page and counts from 0.0.1, including published prereleases', 
     version: 'v2.0.0',
     publishedAt: '2026-04-02T00:05:00.000Z',
     notes: '## New features',
+    models: ['X70', 'X-E2', 'X-E2S'],
   });
   expect(data.past).toEqual([
-    { version: 'v0.0.1', publishedAt: '2026-03-31T23:55:00.000Z', notes: '' },
-    { version: '0.0.0', publishedAt: '2026-03-01T00:00:00.000Z', notes: '' },
+    { version: 'v0.0.1', publishedAt: '2026-03-31T23:55:00.000Z', notes: '', models: ['X70'] },
+    { version: '0.0.0', publishedAt: '2026-03-01T00:00:00.000Z', notes: '', models: ['X70'] },
   ]);
   expect(data.personalNote.daysSinceFirstRelease).toBe(daysToNote('2026-03-31T23:55:00Z'));
 });
