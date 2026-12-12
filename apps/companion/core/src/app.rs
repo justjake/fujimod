@@ -49,6 +49,7 @@ pub enum Action {
     Dismiss,
     OnCamera,
     Imported,
+    ShowImports,
     Choose,
     Done,
     Download,
@@ -557,6 +558,10 @@ impl Model {
             Activity => self.activity = true,
             Dismiss => self.activity = false,
             Imported | OnCamera => self.imported = action == Imported,
+            ShowImports if self.tab == Tab::Camera && self.detail.is_none() && !self.activity => {
+                self.tab = Tab::Photos;
+                self.imported = true;
+            }
             Install => ops.push(Operation::OpenUrl {
                 url: "https://fujimod.com/".into(),
             }),
@@ -829,6 +834,30 @@ mod tests {
         assert_eq!(v["slots"][6], "C7");
         assert_eq!(v["illustration"], "X100T");
         assert_eq!(v["destinations"].as_array().unwrap().len(), 4);
+    }
+
+    #[test]
+    fn camera_preview_tracks_this_camera_and_opens_all_imports() {
+        let app = Application::default();
+        launch(&app);
+        let receipt = |id: &str, camera: &str, saved| json!({"item":{"id":id,"camera":camera,"photo":{"filename":"x.jpg","capture_date":"","size":1}},"saved":saved,"tagged":false});
+        let history = view(send(
+            &app,
+            json!({"history":{"items":[
+                receipt("other","X100T",3),receipt("previous","X70",2)
+            ]}}),
+        ));
+        assert_eq!(history["recent"], json!(["previous"]));
+        assert_eq!(history["receipts"][0]["item"]["id"], "other");
+        let saved = view(send(&app, json!({"saved":{"item":receipt("new","X70",4)}})));
+        assert_eq!(saved["recent"][0], "new");
+        let all = view(invoke(
+            &app,
+            saved["showImports"]["action"].as_str().unwrap(),
+        ));
+        assert_eq!(all["tab"], "photos");
+        assert_eq!(all["source"], "imported");
+        assert_eq!(all["receipts"].as_array().unwrap().len(), 3);
     }
 
     #[test]

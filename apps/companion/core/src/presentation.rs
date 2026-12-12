@@ -150,6 +150,8 @@ pub struct AppView {
     activity: bool,
     activity_button: Control,
     dismiss: Action,
+    recent: Vec<String>,
+    show_imports: Control,
     last_import: &'static str,
     open: Action,
     source_label: &'static str,
@@ -175,6 +177,13 @@ impl Model {
     pub fn view(&self) -> AppView {
         use Action::*;
         let registered = self.camera.is_some();
+        let recent: Vec<_> = self
+            .history
+            .iter()
+            .filter(|r| self.camera.as_ref() == Some(&r.item.camera))
+            .take(6)
+            .map(|r| r.item.id.clone())
+            .collect();
         let idle = self.run == Run::Idle;
         let ready = matches!(self.status.phase, Phase::Listening | Phase::Complete)
             && self.run == Run::Running;
@@ -221,7 +230,7 @@ impl Model {
             } else {
                 "On the camera, open PC AUTO SAVE SETTING and select the same Wi-Fi network as this device."
             }.into())
-        } else if ready && self.history.is_empty() {
+        } else if ready && recent.is_empty() {
             Some(format!(
                 "On the camera, open PLAYBACK MENU → PC AUTO SAVE and select {}.",
                 self.name
@@ -440,6 +449,8 @@ impl Model {
             activity: self.activity,
             activity_button: button(Activity, "Session activity", "activity", true),
             dismiss: Dismiss,
+            recent,
+            show_imports: button(ShowImports, "All imports", "next", true),
             last_import: "Last import",
             open: Open,
             source_label: "Source",

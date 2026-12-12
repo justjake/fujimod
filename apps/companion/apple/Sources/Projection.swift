@@ -109,6 +109,8 @@ struct AppView: Decodable {
   let sources: [Control]
   let activityButton: Control
   let dismiss: String
+  let recent: [String]
+  let showImports: Control
   let lastImport: String
   let open: String
   let sourceLabel: String
