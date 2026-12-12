@@ -196,49 +196,54 @@ private struct PhotoInspector: View {
   @Environment(\.dynamicTypeSize) private var typeSize
 
   var body: some View {
-    ScrollView {
-      VStack(alignment: .leading, spacing: 14) {
-        if !detail.exposure.isEmpty {
-          ViewThatFits(in: .horizontal) {
-            HStack(spacing: 0) {
-              ForEach(detail.exposure, id: \.title) { item in
-                if item.title != detail.exposure.first?.title {
-                  Divider().padding(.horizontal, 8)
-                }
-                VStack(spacing: 4) {
-                  Text(item.title).font(.caption2).foregroundStyle(.secondary)
-                  Text(item.value).font(.subheadline.weight(.semibold)).monospacedDigit()
-                }.fixedSize().frame(maxWidth: .infinity).accessibilityElement(children: .combine)
-              }
-            }
-            VStack(spacing: 10) {
-              ForEach(detail.exposure, id: \.title) { item in
-                LabeledContent(item.title, value: item.value).monospacedDigit()
-              }
-            }
-          }
-          Divider()
-        }
-        VStack(spacing: 9) {
-          ForEach(detail.metadata) { row in
-            switch row.value {
-            case .text(let value): LabeledContent(row.title, value: value)
-            case .cameraTime(let stamp):
-              if let date = Capture.date(stamp) {
-                LabeledContent(row.title, value: date.formatted())
-              }
-            case .timestamp(let date): LabeledContent(row.title, value: date.formatted())
-            case .bytes(let count):
-              LabeledContent(row.title, value: Int64(count), format: .byteCount(style: .file))
-            }
-          }
-        }.font(.subheadline)
-      }
-      .padding(typeSize.isAccessibilitySize ? 12 : 16).panel()
+    ViewThatFits(in: .vertical) {
+      rows.fixedSize(horizontal: false, vertical: true)
+      ScrollView { rows }.scrollBounceBehavior(.basedOnSize)
     }
-    .scrollBounceBehavior(.basedOnSize)
+    .clipShape(.rect(cornerRadius: 22)).panel()
     .accessibilityElement(children: .contain).accessibilityIdentifier("photoInspector")
     .id(detail.id)
+  }
+
+  private var rows: some View {
+    VStack(alignment: .leading, spacing: 14) {
+      if !detail.exposure.isEmpty {
+        ViewThatFits(in: .horizontal) {
+          HStack(spacing: 0) {
+            ForEach(detail.exposure, id: \.title) { item in
+              if item.title != detail.exposure.first?.title {
+                Divider().padding(.horizontal, 8)
+              }
+              VStack(spacing: 4) {
+                Text(item.title).font(.caption2).foregroundStyle(.secondary)
+                Text(item.value).font(.subheadline.weight(.semibold)).monospacedDigit()
+              }.fixedSize().frame(maxWidth: .infinity).accessibilityElement(children: .combine)
+            }
+          }
+          VStack(spacing: 10) {
+            ForEach(detail.exposure, id: \.title) { item in
+              LabeledContent(item.title, value: item.value).monospacedDigit()
+            }
+          }
+        }
+        Divider()
+      }
+      VStack(spacing: 9) {
+        ForEach(detail.metadata) { row in
+          switch row.value {
+          case .text(let value): LabeledContent(row.title, value: value)
+          case .cameraTime(let stamp):
+            if let date = Capture.date(stamp) {
+              LabeledContent(row.title, value: date.formatted())
+            }
+          case .timestamp(let date): LabeledContent(row.title, value: date.formatted())
+          case .bytes(let count):
+            LabeledContent(row.title, value: Int64(count), format: .byteCount(style: .file))
+          }
+        }
+      }.font(.subheadline)
+    }
+    .padding(typeSize.isAccessibilitySize ? 12 : 16)
   }
 }
 
@@ -247,6 +252,30 @@ struct PhotoDetail: View {
   let receipt: Receipt
   let detail: Detail
   @ObservedObject var assets: PhotoAdapter
+  #if os(iOS)
+    @Environment(\.verticalSizeClass) private var heightClass
+  #endif
+  private var compact: Bool {
+    #if os(iOS)
+      heightClass == .compact
+    #else
+      false
+    #endif
+  }
+
+  private var navigation: some View {
+    HStack(spacing: compact ? 6 : 16) {
+      CommandButton(detail.previous).labelStyle(.iconOnly).frame(width: 44, height: 44)
+        .keyboardShortcut(.leftArrow, modifiers: [])
+      if !compact { Spacer(minLength: 0) }
+      Text(detail.position).accessibilityIdentifier("photoPosition").monospacedDigit()
+        .font(.subheadline).foregroundStyle(.secondary).fixedSize()
+      if !compact { Spacer(minLength: 0) }
+      CommandButton(detail.next).labelStyle(.iconOnly).frame(width: 44, height: 44)
+        .keyboardShortcut(.rightArrow, modifiers: [])
+    }.buttonStyle(.plain).padding(.horizontal, 12)
+  }
+
   var body: some View {
     VStack(spacing: 0) {
       GeometryReader { proxy in
@@ -274,18 +303,15 @@ struct PhotoDetail: View {
         if let issue = detail.issue {
           Text(issue).font(.footnote).foregroundStyle(.orange).padding()
         }
-        Filmstrip(detail: detail)
-        HStack(spacing: 16) {
-          CommandButton(detail.previous).labelStyle(.iconOnly).frame(width: 44, height: 44)
-            .keyboardShortcut(.leftArrow, modifiers: [])
-          Spacer(minLength: 0)
-          Text(detail.position).accessibilityIdentifier("photoPosition").monospacedDigit().font(
-            .subheadline
-          ).foregroundStyle(.secondary)
-          Spacer(minLength: 0)
-          CommandButton(detail.next).labelStyle(.iconOnly).frame(width: 44, height: 44)
-            .keyboardShortcut(.rightArrow, modifiers: [])
-        }.buttonStyle(.plain).padding(.horizontal, 12).frame(maxWidth: 600)
+        if compact {
+          HStack(spacing: 0) {
+            Filmstrip(detail: detail)
+            navigation
+          }
+        } else {
+          Filmstrip(detail: detail)
+          navigation.frame(maxWidth: 600)
+        }
       }
     }.background(.black).navigationTitle(receipt.item.photo.filename)
       .ignoresSafeArea(edges: detail.immersive ? .all : [])
