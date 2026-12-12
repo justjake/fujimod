@@ -5,7 +5,7 @@ import { downloadBlob } from '@fujimod/emulator-ui/ui/download';
 import { reportDownload } from '../../downloads/report.ts';
 import { shownError } from '@fujimod/emulator-ui/ui/shown-error';
 import type { Firmware } from '../../catalog';
-import type { LoadedRelease } from '../../patch/release';
+import type { ReleaseFiles } from '../../patch/release';
 import { loadOtaRelease, type SdBootV2Release } from '../../ota/release';
 import {
   sdBootV2For,
@@ -23,7 +23,7 @@ import './sd-card.css';
 
 export function SdBootV2Download(props: {
   selection?: { models: readonly string[]; onChange: (models: readonly string[]) => void };
-  release?: LoadedRelease;
+  release?: ReleaseFiles;
   catalog: readonly Firmware[];
 }) {
   const card = () => props.release?.sd_card_files ?? [];

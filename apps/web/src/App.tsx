@@ -1,6 +1,6 @@
 // First, so errors during hydration are logged.
 import './error-log';
-import { isLatestReleasePage } from './patch/releases';
+import { releasePageTag } from './patch/releases';
 import { bodyAt } from './bodies/routes';
 import { Errored, lazy, Loading } from 'solid-js';
 import { getRequestEvent, type JSX } from '@solidjs/web';
@@ -10,7 +10,7 @@ import { isManualPath } from './docs/manual-routes';
 import { textPagePath } from './text/routes';
 import { CrashPage, ErrorPage } from './error-pages/ErrorPage';
 import { servedErrorStatus } from './error-pages/routes';
-const LatestRelease = lazy(() => import('./releases/Latest'));
+const ReleasePage = lazy(() => import('./releases/Page'));
 const Body = lazy(() => import('./bodies/Page'));
 const Home = lazy(() => import('./home/Page'));
 const DevTools = lazy(() => import('./dev-tools/Page'));
@@ -50,7 +50,8 @@ export default function App() {
   const path = new URL(getRequestEvent()?.request.url ?? window.location.href).pathname;
   const error = servedErrorStatus(path);
   if (error) return <ErrorPage status={error} />;
-  if (isLatestReleasePage(path)) return <Guarded page={() => <LatestRelease />} />;
+  const tag = releasePageTag(path);
+  if (tag) return <Guarded page={() => <ReleasePage tag={tag} />} />;
   const body = bodyAt(path);
   if (body) return <Guarded page={() => <Body body={body} />} />;
   const textRoute = textPagePath(path);

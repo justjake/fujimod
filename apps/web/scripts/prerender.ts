@@ -1,3 +1,4 @@
+import { releasePageTag } from '../src/patch/releases.ts';
 import { bodyPages, bodyAt } from '../src/bodies/routes.ts';
 import { access, mkdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -49,41 +50,51 @@ export function siteRoutes(client: string) {
 export async function prerender(output = 'dist') {
   process.env.FUJIMOD_PRERENDER_OUTPUT = resolve(output);
   const { handleRequest } = await import(pathToFileURL(resolve(output, 'server/server.js')).href);
-  for (const route of siteRoutes(resolve(output, 'client'))) {
+  const routes = siteRoutes(resolve(output, 'client'));
+  for (const route of routes) {
     const response = await handleRequest(
       new Request(`https://prerender.invalid${route}`, { headers: { accept: 'text/html' } }),
       { renderMode: 'async' },
     );
     if (!response.ok) throw Error(`Prerender ${route}: HTTP ${response.status}`);
     const html = await response.text();
+    // Follow the history that this build actually rendered, without fetching the list twice.
+    if (route === '/releases') {
+      for (const [, href] of html.matchAll(/href="(\/releases\/[^/"]+\/)"/g)) {
+        if (releasePageTag(href) && !routes.includes(href)) routes.push(href);
+      }
+    }
     const body = bodyAt(route);
-    const expected = body
-      ? 'data-body="' + body.model + '"'
-      : textPagePath(route)
-        ? 'class="text-page'
-        : isManualPath(route)
-          ? 'class="shell manual"'
-          : route.startsWith('/docs/sdk/focal/') || route.startsWith(fluidKitRoot)
-            ? 'class="shell sdk-docs"'
-            : tools.includes(route)
-              ? 'Dev Tools'
-              : {
-                  '/': 'id="workspace"',
-                  '/dev-tools/': 'Dev Tools',
-                  '/bug/': 'class="shell bug-report"',
-                  '/releases/latest/': 'class="latest-release"',
-                  '/recovery/': 'class="shell recovery"',
-                  '/device/': 'class="shell device"',
-                  '/docs/': 'class="shell docs-overview"',
-                  '/404': 'data-status="404"',
-                  '/500': 'data-status="500"',
-                  '/503': 'data-status="503"',
-                  '/docs/design/': 'class="shell design-index"',
-                  '/docs/design/custom-settings-editor/': 'class="shell design-page"',
-                  '/docs/design/kit/': 'class="shell design-page"',
-                  '/features/custom-settings-editor/': 'class="feature-page"',
-                  '/features/playback/': 'class="feature-page playback-page"',
-                }[route];
+    const expected = releasePageTag(route)
+      ? 'class="release-page"'
+      : route === '/releases'
+        ? 'class="releases-page"'
+        : body
+          ? 'data-body="' + body.model + '"'
+          : textPagePath(route)
+            ? 'class="text-page'
+            : isManualPath(route)
+              ? 'class="shell manual"'
+              : route.startsWith('/docs/sdk/focal/') || route.startsWith(fluidKitRoot)
+                ? 'class="shell sdk-docs"'
+                : tools.includes(route)
+                  ? 'Dev Tools'
+                  : {
+                      '/': 'id="workspace"',
+                      '/dev-tools/': 'Dev Tools',
+                      '/bug/': 'class="shell bug-report"',
+                      '/recovery/': 'class="shell recovery"',
+                      '/device/': 'class="shell device"',
+                      '/docs/': 'class="shell docs-overview"',
+                      '/404': 'data-status="404"',
+                      '/500': 'data-status="500"',
+                      '/503': 'data-status="503"',
+                      '/docs/design/': 'class="shell design-index"',
+                      '/docs/design/custom-settings-editor/': 'class="shell design-page"',
+                      '/docs/design/kit/': 'class="shell design-page"',
+                      '/features/custom-settings-editor/': 'class="feature-page"',
+                      '/features/playback/': 'class="feature-page playback-page"',
+                    }[route];
     if (
       !html.includes('class="site-header"') ||
       !html.includes(expected) ||

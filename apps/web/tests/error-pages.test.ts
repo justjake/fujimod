@@ -35,8 +35,13 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-test('latest release pages pass through to the website with the selected camera', async () => {
-  for (const path of ['/releases/latest', '/releases/latest/']) {
+test('latest and numbered release pages pass through to the website with the selected camera', async () => {
+  for (const path of [
+    '/releases/latest',
+    '/releases/latest/',
+    '/releases/0.2.5/',
+    '/releases/0.2.5',
+  ]) {
     const response = await serve(path + '?body=x70&body=xe2s', true);
     expect(await response.text()).toBe('page ' + path);
     expect(new URL(pages.mock.calls.at(-1)![0].url).search).toBe('?body=x70&body=xe2s');
@@ -75,4 +80,12 @@ test('a GitHub outage shows the Temporarily unavailable page', async () => {
   const response = await serve('/releases/v0.2.0/patches.json', true);
   expect(response.status).toBe(502);
   expect(await response.text()).toBe('page /503');
+});
+
+test('a version published after prerender uses the shared release page without a redirect', async () => {
+  pages.mockResolvedValueOnce(new Response('missing', { status: 404 }));
+  const response = await serve('/releases/0.9.0/?body=x70', true);
+  expect(response.status).toBe(200);
+  expect(await response.text()).toBe('page /releases/latest/');
+  expect(new URL(pages.mock.calls.at(-1)![0].url).search).toBe('?body=x70');
 });

@@ -1,35 +1,35 @@
-import { latestReleasePath } from '../bodies/routes';
-import { onSettled } from 'solid-js';
-import { ReleaseNotes } from '../cameras/ReleaseNotes';
-import { loadLiveReleases, releaseData, releaseDate } from '../release-data';
-import TextPage, { type TextSection } from './TextPage';
+import { For, onSettled, Show } from 'solid-js';
+import { releasePath } from '../patch/releases';
+import { loadLiveReleases, releaseHistory, releaseDate } from '../release-data';
+import { Breadcrumb } from '../ui/Breadcrumb';
+import { SiteFrame } from '../ui/SiteFrame';
 import './releases.css';
-
-function sections(): readonly TextSection[] {
-  const data = releaseData();
-  const releases = data.current ? [data.current, ...data.past] : data.past;
-  return releases.map((release) => ({
-    id: `release-${release.version}`,
-    title: `Fujimod ${release.version}`,
-    level: 2,
-    content: () => (
-      <>
-        <time datetime={release.publishedAt}>
-          {releaseDate.format(new Date(release.publishedAt))}
-        </time>
-        <ReleaseNotes title={`Fujimod ${release.version}`} text={release.notes} />
-      </>
-    ),
-  }));
-}
 
 export default function Releases() {
   onSettled(() => void loadLiveReleases());
   return (
-    <TextPage title="Releases" class="releases-page" sections={sections()}>
-      <a class="latest-link" href={latestReleasePath()}>
-        Download &amp; install the latest release ›
-      </a>
-    </TextPage>
+    <SiteFrame>
+      <main class="releases-page">
+        <Breadcrumb current="Releases" />
+        <h1>Releases</h1>
+        <ol>
+          <For each={releaseHistory()} fallback={<li>No releases yet.</li>}>
+            {(entry, index) => (
+              <li>
+                <a href={releasePath(entry.version)}>
+                  <strong>Fujimod {entry.version}</strong>
+                  <Show when={index() === 0}>
+                    <span>Latest</span>
+                  </Show>
+                  <time datetime={entry.publishedAt}>
+                    {releaseDate.format(new Date(entry.publishedAt))}
+                  </time>
+                </a>
+              </li>
+            )}
+          </For>
+        </ol>
+      </main>
+    </SiteFrame>
   );
 }
