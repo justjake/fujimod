@@ -66,11 +66,13 @@ sooner. Unselected photos remain eligible for future automatic imports.
 **Imported** shows local previews and receipts. New imports store the
 Apple Photos identifier when available. Viewing a full-size photo or
 changing its location requires read/write permission for that asset.
-The filmstrip, swipes and arrow keys select adjacent imports. Pinch or
-double-tap to zoom and drag to pan. With read access the viewer requests
+The filmstrip, swipes and arrow keys select adjacent imports. Tap the
+image to hide or restore the controls. Swipe while the controls are hidden
+to keep browsing. Pinch or double-tap to zoom and drag to pan. With read access the viewer requests
 the full image on open. Otherwise the expand action asks for that access.
 Cancel loading returns to the preview and ignores late image callbacks.
-Location edits affect Apple Photos. The receipt retains the import-time
+Move the map to position the crosshair before saving a location. This
+changes the asset in Apple Photos. The receipt keeps the import-time
 geotag status.
 
 The Crux core matches the nearest usable fix within five minutes of capture,
@@ -95,7 +97,14 @@ The worker borrows the same application for each PC AUTO SAVE session.
 
 [Session.swift](apple/Sources/Session.swift) interprets commands and publishes
 immutable snapshots. The shell links a static library through a JSON/C
-interface. Platform adapters provide location, Photos access, preference
+interface. Swift Codable enums carry typed events and effects. Menu actions
+are opaque IDs. The core orders metadata rows, supplies adjacent preview IDs
+and decides which controls to show. The renderer handles gesture movement,
+native transitions, date and size formatting, and image decoding. The core
+matches each authorization, image load and location write to a request ID
+so a canceled request cannot finish a later attempt on the same photo.
+
+Platform adapters provide location, Photos access, preference
 storage and the synchronous PhotoKit publication callback. Rust stages
 and commits receipts and restores the library off the UI thread. Progress
 frames carry a library revision so unchanged receipts stay out of the bridge.
@@ -115,10 +124,25 @@ bridge and location matching. The UI tests exercise photo sources,
 navigation, Settings and the viewer. Use the local peer below to import
 at least two distinct JPEGs before running the viewer tests.
 
-Run the cancellation case with add-only access and the location editor
-case with read/write access to the imported asset. The latter opens the
-editor and cancels without changing the asset. A Photos permission prompt
-that never appears prevents checking full-size viewing and location editing.
+Use separate runs for the two Photos authorization states. With add-only
+access, run `testCancelPendingPhotoRequest`. With read/write access, run
+the full-size and location tests. The round-trip test runs only in the
+simulator. It uses the most recent import if it is an untagged photo from
+`FUJIFILM-X70-TEST`, adds a location, verifies the readback and removes it.
+
+For an isolated simulator with the app installed and test photos imported,
+set `UDID` to the simulator identifier. Run from `apple` with XcodeGen's
+project already generated.
+
+```sh
+xcrun simctl privacy "$UDID" grant photos com.fujimod.companion
+xcodebuild -scheme Companion -destination "platform=iOS Simulator,id=$UDID" \
+  -parallel-testing-enabled NO -jobs 2 CODE_SIGN_IDENTITY=- test
+```
+
+The cancellation UI case requires an add-only session, so it skips when
+full access is granted. The bridge test checks cancellation, retry and a
+late permission result regardless of simulator access.
 
 From `core`, with PC AUTO SAVE ports free, run
 

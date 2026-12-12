@@ -192,7 +192,6 @@ struct PhotoDetail: View {
   let receipt: Receipt
   let detail: Detail
   @ObservedObject var assets: PhotoAdapter
-  @State private var position: MapCameraPosition = .automatic
   var body: some View {
     VStack(spacing: 0) {
       ViewerImage(receipt: receipt, detail: detail, assets: assets)
@@ -253,30 +252,45 @@ struct PhotoDetail: View {
         isPresented: Binding(
           get: { detail.editing }, set: { if !$0 { session.invoke(detail.cancel.action) } })
       ) {
-        NavigationStack {
-          Map(position: $position).onMapCameraChange {
-            session.send(
-              .center(
-                latitude: $0.region.center.latitude,
-                longitude: $0.region.center.longitude))
-          }.overlay {
-            Image(systemName: "plus.circle.fill").font(.title).foregroundStyle(.blue, .white)
-              .allowsHitTesting(false)
-          }.navigationTitle(detail.locationTitle)
-            .toolbar {
-              ToolbarItem(placement: .cancellationAction) { CommandButton(detail.cancel) }
-              ToolbarItem(placement: .confirmationAction) { CommandButton(detail.save) }
-              if let remove = detail.remove { ToolbarItem { CommandButton(remove) } }
-            }
-        }
-        .frame(minWidth: 300, minHeight: 320)
-        .onAppear {
-          if let location = assets.asset?.location {
-            position = .region(
-              .init(center: location.coordinate, latitudinalMeters: 1500, longitudinalMeters: 1500))
-          }
-        }
+        LocationEditor(detail: detail, initial: assets.asset?.location)
       }
+  }
+}
+
+private struct LocationEditor: View {
+  @EnvironmentObject private var session: Session
+  let detail: Detail
+  @State private var position: MapCameraPosition
+
+  init(detail: Detail, initial: CLLocation?) {
+    self.detail = detail
+    _position = State(
+      initialValue: initial.map {
+        .region(.init(center: $0.coordinate, latitudinalMeters: 1500, longitudinalMeters: 1500))
+      } ?? .automatic)
+  }
+
+  var body: some View {
+    NavigationStack {
+      Map(position: $position).onMapCameraChange { context in
+        // The initial viewport, layout changes and rotation are not location choices.
+        guard position.positionedByUser else { return }
+        let center = context.camera.centerCoordinate
+        session.send(.center(latitude: center.latitude, longitude: center.longitude))
+      }.overlay {
+        Image(systemName: "plus.circle.fill").font(.title).foregroundStyle(.blue, .white)
+          .allowsHitTesting(false).accessibilityHidden(true)
+      }.navigationTitle(detail.locationTitle)
+        #if os(iOS)
+          .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .toolbar {
+          ToolbarItem(placement: .cancellationAction) { CommandButton(detail.cancel) }
+          ToolbarItem(placement: .confirmationAction) { CommandButton(detail.save) }
+          if let remove = detail.remove { ToolbarItem { CommandButton(remove) } }
+        }
+    }
+    .frame(minWidth: 300, minHeight: 320)
   }
 }
 

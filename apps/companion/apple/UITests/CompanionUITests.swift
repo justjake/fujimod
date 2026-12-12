@@ -62,10 +62,47 @@ import XCTest
     XCTAssertTrue(edit.waitForExistence(timeout: 10))
     edit.tap()
     XCTAssertTrue(app.navigationBars["Photo location"].waitForExistence(timeout: 6))
+    XCTAssertFalse(app.buttons["Save"].isEnabled)
     capture("Location")
     app.buttons["Cancel"].tap()
     XCTAssertTrue(edit.waitForExistence(timeout: 4))
   }
+
+  #if targetEnvironment(simulator)
+    func testLocationRoundTripOnTestPeerPhoto() throws {
+      let app = launch()
+      let first = app.buttons.matching(identifier: "importedPhoto").firstMatch
+      try XCTSkipUnless(first.waitForExistence(timeout: 6), "Import the local test peer’s JPEGs.")
+      first.tap()
+      let add = app.buttons["Add location"]
+      try XCTSkipUnless(add.waitForExistence(timeout: 7), "Requires an untagged, writable asset.")
+      capture("Original")
+      app.buttons["Info"].tap()
+      let peer = app.staticTexts.matching(
+        NSPredicate(format: "label CONTAINS %@", "FUJIFILM-X70-TEST")
+      ).firstMatch
+      try XCTSkipUnless(
+        peer.waitForExistence(timeout: 4), "Only change a simulator test peer photo.")
+      app.buttons["Info"].tap()
+      add.tap()
+      let save = app.buttons["Save"]
+      XCTAssertTrue(save.waitForExistence(timeout: 6))
+      XCTAssertFalse(save.isEnabled)
+      let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.62))
+      start.press(forDuration: 0.2, thenDragTo: start.withOffset(CGVector(dx: 80, dy: -50)))
+      XCTAssertTrue(save.wait(for: \.isEnabled, toEqual: true, timeout: 6))
+      save.tap()
+      // The adapter reads the updated asset back from Photos before Crux offers Adjust.
+      let adjust = app.buttons["Adjust location"]
+      XCTAssertTrue(adjust.waitForExistence(timeout: 8))
+      adjust.tap()
+      let remove = app.buttons["Remove location"]
+      XCTAssertTrue(remove.waitForExistence(timeout: 6))
+      capture("Adjusted")
+      remove.tap()
+      XCTAssertTrue(add.waitForExistence(timeout: 8))
+    }
+  #endif
 
   func testImmersivePaging() throws {
     let app = launch()
