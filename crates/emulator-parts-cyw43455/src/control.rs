@@ -5,6 +5,7 @@
 //! - <https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/bcdc.c#L108-L140>
 //! - <https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/fwil.c#L216-L241>
 //! - <https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/common.c#L285-L288>
+//!
 //! Magic, command IDs and D11AC ioctl ABI version 2:
 //! <https://android.googlesource.com/kernel/common/+/f02fac63308349b1dbde468adfd084fdb560eeae/drivers/net/wireless/bcmdhd/include/wlioctl.h>
 //!
@@ -45,10 +46,11 @@ pub fn reply(payload: &[u8], mac: [u8; 6]) -> Result<Vec<u8>, String> {
         return Err("invalid BCDC input/output lengths".into());
     }
     let input = &payload[HEADER..];
+    // GET reuses the caller’s buffer. Only the iovar name is input here.
     let mut answer = [0u8; 6];
     let size = match command {
         0 | 1 => {
-            if input.len() != 4 || input.iter().any(|&b| b != 0) {
+            if input.len() != 4 {
                 return Err("invalid BCDC scalar query".into());
             }
             let value: u32 = if command == 0 { 0x14e4_6c77 } else { 2 };
@@ -57,7 +59,7 @@ pub fn reply(payload: &[u8], mac: [u8; 6]) -> Result<Vec<u8>, String> {
         }
         262 => {
             let name = b"cur_etheraddr\0";
-            if !input.starts_with(name) || input[name.len()..].iter().any(|&b| b != 0) {
+            if !input.starts_with(name) {
                 return Err("unsupported BCDC iovar query".into());
             }
             if mac == [0; 6] || mac[0] & 1 != 0 {
@@ -98,7 +100,7 @@ mod tests {
         for id in [0u16, 1, u16::MAX] {
             for (command, expected) in [(0, 0x14e4_6c77u32), (1, 2)] {
                 let flags = u32::from(id) << 16;
-                let output = reply(&request(command, 4, flags, &[0; 4]), MAC).unwrap();
+                let output = reply(&request(command, 4, flags, &[0xa5; 4]), MAC).unwrap();
                 assert_eq!(output, request(command, 4, flags, &expected.to_le_bytes()));
             }
         }
@@ -106,7 +108,7 @@ mod tests {
     #[test]
     fn mac_query_accepts_linux_buffer_and_explicit_lengths() {
         let mut input = b"cur_etheraddr\0".to_vec();
-        input.extend([0; 6]);
+        input.extend([0xa5; 6]);
         for lengths in [input.len() as u32, ((input.len() as u32) << 16) | 6] {
             let out = reply(&request(262, lengths, 0x1234_0000, &input), MAC).unwrap();
             assert_eq!(out, request(262, 6, 0x1234_0000, &MAC));
@@ -139,7 +141,7 @@ mod tests {
     fn iovars_require_exact_name_termination_and_valid_mac() {
         for name in [
             b"cur_etheraddr".as_slice(),
-            b"cur_etheraddr\0x",
+            b"cur_etheraddrx\0",
             b"ver\0",
             b"cap\0",
         ] {

@@ -88,9 +88,9 @@ fn discover_and_register_through_the_station_fifo() {
         Default::default(),
     )
     .unwrap();
-    // Enable functions 1 and 2 and unmask the F2 interrupt.
+    // Enable functions 1 and 2 and unmask the F1 interrupt.
     s.direct(0x8000_0406).unwrap();
-    s.direct(0x8000_0805).unwrap();
+    s.direct(0x8000_0803).unwrap();
     let discover = b"DISCOVER * HTTP/1.1\r\nMX:3\r\nHOST:192.168.4.255:$\r\nDSCADDR:192.168.4.100\r\nSERVICE:PCAUTOSAVE/1.0\r\n";
     let udp = udp_frame(
         &[255; 6],
