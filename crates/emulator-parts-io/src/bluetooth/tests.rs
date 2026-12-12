@@ -1,0 +1,241 @@
+use super::*;
+
+fn controller() -> Controller {
+    Controller::new(Config {
+        address: [1, 2, 3, 4, 5, 6],
+    })
+    .unwrap()
+}
+fn feed(c: &mut Controller, bytes: &[u8]) -> Result<Vec<u8>, String> {
+    let mut output = Vec::new();
+    for &byte in bytes {
+        output.extend(c.receive(byte)?);
+    }
+    Ok(output)
+}
+fn command(c: &mut Controller, opcode: u16, args: &[u8]) -> Vec<u8> {
+    let mut packet = vec![1];
+    packet.extend(opcode.to_le_bytes());
+    packet.push(args.len() as u8);
+    packet.extend(args);
+    feed(c, &packet).unwrap()
+}
+fn connect(c: &mut Controller) {
+    assert_eq!(command(c, 0x200a, &[1])[6], 0);
+    c.central(Central::Connect {
+        address: [6, 5, 4, 3, 2, 1],
+    })
+    .unwrap();
+}
+fn frame(payload: usize) -> Vec<u8> {
+    let mut bytes = (payload as u16).to_le_bytes().to_vec();
+    bytes.extend(4u16.to_le_bytes());
+    bytes.extend((0..payload).map(|i| i as u8));
+    bytes
+}
+fn acl(boundary: u16, bytes: &[u8]) -> Vec<u8> {
+    let mut packet = vec![2];
+    packet.extend((HANDLE | boundary << 12).to_le_bytes());
+    packet.extend((bytes.len() as u16).to_le_bytes());
+    packet.extend(bytes);
+    packet
+}
+
+#[test]
+fn host_fragments_reassemble_and_each_packet_returns_one_credit() {
+    let mut c = controller();
+    connect(&mut c);
+    assert_eq!(
+        command(&mut c, 0x2002, &[]),
+        [4, 14, 7, 1, 2, 32, 0, 251, 0, 1]
+    );
+    let original = frame(517);
+    for (i, chunk) in original.chunks(251).enumerate() {
+        assert_eq!(
+            feed(&mut c, &acl(u16::from(i != 0), chunk)).unwrap(),
+            [4, 19, 5, 1, 1, 0, 1, 0]
+        );
+        assert!(c.valid());
+        if i < 2 {
+            assert!(c.take_acl().is_none());
+        }
+    }
+    assert_eq!(c.take_acl(), Some(original));
+    assert!(c.take_acl().is_none());
+}
+
+#[test]
+fn central_fragments_preserve_l2cap_bytes_and_boundaries() {
+    let mut c = controller();
+    connect(&mut c);
+    let original = frame(517);
+    let packets = c.central(Central::Acl(original.clone())).unwrap();
+    let mut at = 0;
+    let mut recovered = Vec::new();
+    let mut index = 0;
+    while at < packets.len() {
+        assert_eq!(
+            &packets[at..at + 3],
+            &[2, 1, if index == 0 { 32 } else { 16 }]
+        );
+        let length = usize::from(word(&packets[at + 3..]));
+        assert_eq!(length, if index < 2 { 251 } else { 19 });
+        recovered.extend(&packets[at + 5..at + 5 + length]);
+        at += 5 + length;
+        index += 1;
+    }
+    assert_eq!(index, 3);
+    assert_eq!(recovered, original);
+    assert!(c.valid());
+}
+
+#[test]
+fn backpressure_retains_final_byte_and_retry_does_not_duplicate() {
+    let mut c = controller();
+    connect(&mut c);
+    let original = frame(1);
+    let packet = acl(0, &original);
+    for _ in 0..QUEUE {
+        feed(&mut c, &packet).unwrap();
+    }
+    assert!(feed(&mut c, &packet).unwrap_err().contains("queue full"));
+    assert_eq!(c.packet, packet[..packet.len() - 1]);
+    assert!(c.valid());
+    assert_eq!(c.take_acl(), Some(original.clone()));
+    assert_eq!(
+        c.receive(*packet.last().unwrap()).unwrap(),
+        [4, 19, 5, 1, 1, 0, 1, 0]
+    );
+    for _ in 0..QUEUE {
+        assert_eq!(c.take_acl(), Some(original.clone()));
+    }
+    assert!(c.take_acl().is_none());
+}
+
+#[test]
+fn masks_suppress_events_without_suppressing_link_state_or_credits() {
+    let mut c = controller();
+    command(&mut c, 0x0c01, &0u64.to_le_bytes());
+    command(&mut c, 0x200a, &[1]);
+    assert!(
+        c.central(Central::Connect { address: [9; 6] })
+            .unwrap()
+            .is_empty()
+    );
+    assert!(!c.advertising);
+    assert!(c.connected.is_some());
+    assert!(!feed(&mut c, &acl(0, &frame(1))).unwrap().is_empty());
+    assert!(c.central(Central::Disconnect).unwrap().is_empty());
+    assert!(c.connected.is_none());
+    command(&mut c, 0x0c01, &LE_META.to_le_bytes());
+    command(&mut c, 0x2001, &0u64.to_le_bytes());
+    command(&mut c, 0x200a, &[1]);
+    assert!(
+        c.central(Central::Connect { address: [9; 6] })
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn disconnect_and_reset_clear_acl_state_and_reset_defaults() {
+    let mut c = controller();
+    connect(&mut c);
+    feed(&mut c, &acl(0, &frame(1))).unwrap();
+    feed(&mut c, &acl(0, &frame(10)[..5])).unwrap();
+    assert_eq!(
+        c.central(Central::Disconnect).unwrap(),
+        [4, 5, 4, 0, 1, 0, 19]
+    );
+    assert!(c.fragment.0.is_empty());
+    assert!(c.take_acl().is_none());
+    assert!(c.central(Central::Acl(frame(1))).is_err());
+    connect(&mut c);
+    feed(&mut c, &acl(0, &frame(10)[..5])).unwrap();
+    assert_eq!(command(&mut c, 0x0c03, &[]), [4, 14, 4, 1, 3, 12, 0]);
+    assert_eq!(c, controller());
+}
+
+#[test]
+fn malformed_packets_and_vendor_commands_fail_without_invented_success() {
+    let mut c = controller();
+    assert!(c.receive(3).is_err());
+    assert!(c.packet.is_empty());
+    for byte in [1, 0x27, 0xfc] {
+        assert!(c.receive(byte).unwrap().is_empty());
+    }
+    assert!(c.receive(0).unwrap_err().contains("0xfc27"));
+    assert_eq!(c.packet, [1, 0x27, 0xfc]);
+    assert_eq!(c.diagnostic_state()["opcode"], "0xfc27");
+    assert!(c.valid());
+    for packet in [
+        acl(1, &frame(1)),
+        acl(2, &frame(1)),
+        acl(0, &[0, 0, 0, 0]),
+        acl(0, &[0, 0, 4, 0, 1]),
+        acl(0, &[0; 252]),
+    ] {
+        let mut c = controller();
+        connect(&mut c);
+        assert!(feed(&mut c, &packet).is_err());
+        assert!(c.take_acl().is_none());
+        assert!(c.valid());
+    }
+    let mut c = controller();
+    connect(&mut c);
+    assert!(c.central(Central::Acl(frame(518))).is_err());
+    assert!(c.central(Central::Acl(vec![0, 0, 0, 0])).is_err());
+}
+
+#[test]
+fn checkpoint_round_trip_continues_partial_uart_and_l2cap() {
+    let mut c = controller();
+    connect(&mut c);
+    let original = frame(300);
+    feed(&mut c, &acl(0, &original[..251])).unwrap();
+    let continuation = acl(1, &original[251..]);
+    feed(&mut c, &continuation[..3]).unwrap();
+    use fujimod_emulator_devices::checkpoint::Checkpoint;
+    let serialized = Checkpoint::encode("controller", &c).unwrap();
+    let mut restored: Controller = serialized.decode("controller").unwrap();
+    assert!(restored.valid());
+    assert_eq!(c, restored);
+    assert_eq!(
+        feed(&mut c, &continuation[3..]).unwrap(),
+        feed(&mut restored, &continuation[3..]).unwrap()
+    );
+    assert_eq!(restored.take_acl(), Some(original));
+}
+
+#[test]
+fn checkpoint_validation_rejects_impossible_states() {
+    let c = controller();
+    let mut bad = c.clone();
+    bad.config.address = [0; 6];
+    assert!(!bad.valid());
+    let mut bad = c.clone();
+    bad.packet = vec![1, 3, 12, 0];
+    assert!(!bad.valid());
+    let mut bad = c.clone();
+    bad.packet = vec![3];
+    assert!(!bad.valid());
+    let mut bad = c.clone();
+    bad.channels = 0;
+    assert!(!bad.valid());
+    let mut bad = c.clone();
+    bad.data = vec![0; 32];
+    assert!(!bad.valid());
+    let mut bad = c.clone();
+    bad.fragment = Frame(frame(1));
+    assert!(!bad.valid());
+    let mut bad = c.clone();
+    bad.outgoing.push_back(Frame(frame(1)));
+    assert!(!bad.valid());
+    let mut bad = c;
+    connect(&mut bad);
+    bad.advertising = true;
+    assert!(!bad.valid());
+    bad.advertising = false;
+    bad.outgoing = (0..=QUEUE).map(|_| Frame(frame(1))).collect();
+    assert!(!bad.valid());
+}
