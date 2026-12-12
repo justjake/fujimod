@@ -485,9 +485,9 @@ impl Model {
                     instruction: if code {
                         "On the X70, open DRIVE → QR CODE SCANNER. Scan this code and select PAIR. Tap Done when the camera confirms."
                     } else {
-                        "In Settings → Personal Hotspot, turn on Allow Others to Join. Enter your iPhone’s name and hotspot password."
+                        "In Settings → Personal Hotspot, turn on Allow Others to Join and Maximize Compatibility if available."
                     },
-                    name: "Hotspot name",
+                    name: "Hotspot name (iPhone name)",
                     password: "Wi-Fi password",
                     submit: if code {
                         button(ConfirmPairing, "Done", "save", self.pairing.is_none())

@@ -18,7 +18,7 @@ The first targets are X70 1.10 and X100T 1.11.
 | Apple | Shared SwiftUI on iPhone, iPad and Mac, four destinations, recipe placeholders | A working library on compact and wide screens |
 | Android | No shell yet | Render and interact with the same library in Kotlin and Compose |
 | Shared core | Crux 0.17 owns the [app model](#crux-application-architecture), screen state, receiver policy and platform commands. | Exercise the same contract from Kotlin |
-| Transfers | Stock PC AUTO SAVE registration, automatic or selective import, local receipts, optional location matching | Verify both bodies, including zero new photos. Prove uninterrupted shooting separately. |
+| Transfers | Stock PC AUTO SAVE registration, automatic or selective import, X70 QR pairing and encrypted delivery, local receipts, optional location matching | Verify both bodies, including zero new photos. Prove uninterrupted shooting separately. |
 | FujiMod | Recipe QR, camera control and transfer building blocks exist in the [SDK](../../SDK.md) | Establish which operations each body and connection can actually perform |
 
 ## Four destinations
@@ -134,9 +134,9 @@ ownership, who opens a socket and who initiates an import are separate choices.
 | Path | User experience | Contract |
 | --- | --- | --- |
 | Stock PC AUTO SAVE | Register a destination once. Start each batch from camera playback. | Camera announces itself, app connects back over PTP. Registration checks names and addresses. |
-| FujiMod pairing, proposed | Add Camera → show QR → scan on camera → confirm both devices | Provision network credentials and a short-lived, one-use pairing secret. Authenticate the link, store trust securely and allow revocation. |
+| FujiMod pairing on iPhone | Pair X70 → enter hotspot credentials → Show QR Code → PAIR on camera → Done on phone | A private code provisions one reusable device key. Forget X70 revokes it locally. A future one-use exchange should limit the impact of copied codes. |
 | USB, proposed | Connect by cable for supported direct operations or choose to pair for wireless use | Verify device identity and approve provisioning. Unplug and reconnect wirelessly without a second pairing. |
-| FujiMod live transfer, proposed | Enable once and continue shooting in REC | Test camera push, phone pull and notification followed by fetch against capture latency, battery and recovery. Choose after measurements. |
+| FujiMod live transfer | Start receiving once and continue shooting in REC | A paired sender offers each JPEG over authenticated TCP. The receiver checks its receipt before requesting the body. Measure capture latency, battery use and recovery on hardware. |
 | Direct Wi-Fi gallery or remote | Explicitly enter a compatible camera-hosted session | Explain any network change before switching. Restore the previous session when finished. |
 
 Guide manual hotspot setup when the OS requires it. Never put credentials
@@ -343,7 +343,9 @@ platforms given the same capabilities. Layout may differ.
 - [ ] Run the [receiver tests](README.md#repeatable-tests) and repeat the import
       on both physical bodies. Cover zero new photos, cancel, partial file, denied permission,
       interrupted publication, reconnect and duplicate offers.
-- [ ] Prototype QR trust and USB-to-wireless handoff. Test revoked trust,
+- [x] Implement the iPhone hotspot form, QR rendering, Keychain storage,
+      revocation and encrypted JPEG offers. Keep stock registration separate.
+- [ ] Test physical QR setup and USB-to-wireless handoff. Test revoked trust,
       reused codes, wrong network, unplugging and a second camera.
 - [ ] Measure a fixed shooting sequence with transfer off and each live
       strategy enabled. Record camera and phone drain per hour, shutter
