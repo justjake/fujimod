@@ -6,6 +6,7 @@ use crate::{
         listener::{Camera, Listener},
     },
     import::{self, Destination, Progress},
+    selection,
 };
 use std::{
     io,
@@ -134,13 +135,67 @@ impl Receiver {
     pub fn receive(
         &mut self,
         destination: &mut impl Destination,
+        approve: impl FnMut(&Discover, SocketAddr, Option<&Request>) -> bool,
+        canceled: &AtomicBool,
+        progress: impl FnMut(Progress) -> bool,
+    ) -> Result<Outcome, Error> {
+        self.receive_using(
+            destination,
+            approve,
+            canceled,
+            self.deadline()?,
+            selection::Automatic,
+            progress,
+        )
+    }
+
+    /// As in [Self::receive], with host selection for import offers. Registration
+    /// does not invoke the picker. Both the overall and per-reply budgets apply.
+    pub fn receive_with_picker(
+        &mut self,
+        destination: &mut impl Destination,
+        approve: impl FnMut(&Discover, SocketAddr, Option<&Request>) -> bool,
+        canceled: &AtomicBool,
+        limits: selection::Limits,
+        picker: &mut impl selection::Picker,
+        progress: impl FnMut(Progress) -> bool,
+    ) -> Result<Outcome, Error> {
+        limits.validate().map_err(|_| Error::InvalidLimits)?;
+        let deadline = self.deadline()?;
+        let stop = async {
+            loop {
+                match stop_reason(deadline, canceled) {
+                    Some(Stop::Canceled) => return wireless::Error::Canceled,
+                    Some(Stop::TimedOut) => {
+                        return wireless::Error::Timeout("receiver expired".into());
+                    }
+                    None => futures_timer::Delay::new(Duration::from_millis(10)).await,
+                }
+            }
+        };
+        let plan = selection::Interactive {
+            limits,
+            picker,
+            stop,
+        };
+        self.receive_using(destination, approve, canceled, deadline, plan, progress)
+    }
+
+    fn deadline(&self) -> Result<Instant, Error> {
+        Instant::now()
+            .checked_add(self.limits.overall)
+            .ok_or(Error::InvalidLimits)
+    }
+
+    fn receive_using(
+        &mut self,
+        destination: &mut impl Destination,
         mut approve: impl FnMut(&Discover, SocketAddr, Option<&Request>) -> bool,
         canceled: &AtomicBool,
+        deadline: Instant,
+        plan: impl selection::Plan,
         mut progress: impl FnMut(Progress) -> bool,
     ) -> Result<Outcome, Error> {
-        let deadline = Instant::now()
-            .checked_add(self.limits.overall)
-            .ok_or(Error::InvalidLimits)?;
         let camera = self
             .listener
             .wait_approved(
@@ -184,21 +239,36 @@ impl Receiver {
         let camera_name = identity.name;
         let reason = std::cell::Cell::new(None);
         let operation = async {
-            import::receive(session, &camera_name, destination, |p| {
-                let stop = stop_reason(deadline, canceled).or_else(|| {
-                    let keep = progress(p);
-                    // A progress callback cannot cancel an already published final item.
-                    let last = p.total > 0 && p.saved == p.total;
-                    stop_reason(deadline, canceled)
-                        .or_else(|| (!keep && !last).then_some(Stop::Canceled))
-                });
-                if let Some(stop) = stop {
-                    reason.set(Some(stop));
-                    false
-                } else {
-                    true
-                }
-            })
+            import::receive_plan(
+                session,
+                &camera_name,
+                destination,
+                plan,
+                |p| {
+                    let stop = stop_reason(deadline, canceled).or_else(|| {
+                        let keep = progress(p);
+                        // A progress callback cannot cancel an already published final item.
+                        let last = p.total > 0 && p.saved == p.total;
+                        stop_reason(deadline, canceled)
+                            .or_else(|| (!keep && !last).then_some(Stop::Canceled))
+                    });
+                    if let Some(stop) = stop {
+                        reason.set(Some(stop));
+                        false
+                    } else {
+                        true
+                    }
+                },
+                |error| {
+                    if reason.get().is_none() {
+                        match error {
+                            wireless::Error::Canceled => reason.set(Some(Stop::Canceled)),
+                            wireless::Error::Timeout(_) => reason.set(Some(Stop::TimedOut)),
+                            _ => {}
+                        }
+                    }
+                },
+            )
             .await
         };
         let stop = async {

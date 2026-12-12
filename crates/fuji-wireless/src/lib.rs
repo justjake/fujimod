@@ -9,6 +9,7 @@ pub mod import;
 pub mod native;
 #[cfg(any(unix, windows))]
 pub mod receiver;
+pub mod selection;
 mod state;
 #[cfg(any(unix, windows))]
 pub mod storage;
