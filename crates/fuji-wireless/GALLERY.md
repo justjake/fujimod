@@ -350,18 +350,17 @@ across refresh and SD card changes. `entry_at` and `entry_by_handle` retrieve
 loaded entries without I/O. No thumbnail is fetched implicitly.
 
 `cached_page(offset, count, CatalogOrder::Newest)` orders loaded entries by valid
-PTP basic capture wall clock (`YYYYMMDDThhmmss`), newest first; absent, malformed
+PTP basic capture wall clock (`YYYYMMDDThhmmss`), newest first. Absent, malformed
 or unsupported date forms appear last. Ties retain list order. Camera handle
 ordering is never interpreted as time. Pages report `total`, `loaded`, and
-`complete`: until complete, newest means newest **among loaded metadata**, not
-newest across the whole camera. To obtain a global newest page, explicitly load
-the bounded metadata pages once; subsequent sorting and paging reuse the cache.
+`complete`. Until `complete` is true, the order covers only the loaded metadata. To obtain a global newest page, explicitly load
+the bounded metadata pages once. Subsequent sorting and paging reuse the cache.
 `CatalogOrder::Camera` preserves the original list order among loaded entries.
 
 `thumbnail(&entry, canceled)` freshly primes the handle, compares its filename
 and available capture date, then performs the existing profile-specific thumbnail
 operation with a preallocation byte cap. Known finite ObjectInfo sizes are also
-compared while the catalog has not changed transfer representation; DC04 sizes
+compared while the catalog has not changed transfer representation. DC04 sizes
 and sizes after an original-mode inspection are not compared against default
 thumbnail-priming sizes. `select(&entry, canceled)` performs a
 fresh `inspect_original`, including its existing transfer-property cleanup, and
@@ -371,21 +370,21 @@ representation size. Batch download rechecks this identity again. Metadata canno
 detect replacement by an object with identical metadata.
 
 `refresh(canceled)` invalidates cached entries before relisting. SD card switching
-also invalidates before mutation; failed switches leave an unusable snapshot.
+also invalidates before mutation. Failed switches leave an unusable snapshot.
 Successful refresh/switch updates the borrowed Gallery. Entry tokens belong to
 one catalog revision and cannot be reused after refresh, across catalogs or after
-metadata errors. Legacy handles remain positional and session-local; XApp handles
+metadata errors. Legacy handles remain positional and session-local. XApp handles
 come from the camera's current list. Do not persist either as camera-global IDs.
-After any error that interrupts a PTP transaction, reconnect and reopen the gallery;
-refresh alone is for completed transactions whose snapshot became stale.
+After any error that interrupts a PTP transaction, reconnect and reopen the gallery.
+Refresh alone is for completed transactions whose snapshot became stale.
 
-Cancellation is checked between metadata reads and before explicit operations;
-completed metadata remains cached when paging is canceled. The caller supplies
+Cancellation is checked between metadata reads and before explicit operations.
+Completed metadata remains cached when paging is canceled. The caller supplies
 transport deadlines or cancels an in-flight future, which requires reconnection.
 For transfer, either drop the catalog or call `into_parts()` to obtain the borrowed
 session and Gallery, then pass the freshly selected BatchItems to `download_batch`.
 
-The catalog adds no wire constants or protocol assumptions: it composes the
+The catalog uses the
 existing listing, metadata, thumbnail, inspection and SD card operations documented
 and sourced above. Synthetic tests cover caching, date ordering, explicit previews,
 selection, revision invalidation, fallback, cancellation and byte/page limits.

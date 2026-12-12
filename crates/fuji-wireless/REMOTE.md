@@ -75,14 +75,14 @@ wins before that operation is polled and cannot send a command.
 ## Legacy still capture and preview
 
 `Shooting::capture_photo(&mut streams.events, max_preview, timeout, canceled)`
-requests exactly one exposure and completes the legacy handshake:
+requests one legacy exposure. The sequence is
 `0x100E(0,0)` → `0xC004` ObjectAdded → `0xC001` PreviewAvailable →
 `0x9022` preview data → `0x400D` CaptureComplete. The preview notification's
 second parameter gives the expected payload size, which must be nonzero, within
 `max_preview`, and equal to the received data length. The command transport must
-implement `StreamingTransport`; the bounded download rejects an oversized data
+implement `StreamingTransport`. The bounded download rejects an oversized data
 header before allocating payload storage.
-Completion is matched to the preview request transaction; the first two events
+Completion is matched to the preview request transaction. The first two events
 are matched to the exposure transaction. Out-of-order matching capture events
 fail closed. XApp entry rejects this workflow before I/O.
 
@@ -91,7 +91,7 @@ request begins, any failure leaves `capture_pending()` true and blocks another
 exposure on this owner. Reconnect and reconcile camera state rather than retrying
 a possibly successful shutter. A cancellation already ready sends no command.
 The low-level `Shooting::shutter` also latches pending state, since it does not
-complete this handshake; use `capture_photo` for repeated captures.
+complete this handshake. Use `capture_photo` for repeated captures.
 
 `take_capture_notifications()` returns every consumed notification in wire order,
 including unknown or unrelated events, after either success or failure. Drain
@@ -100,27 +100,26 @@ so unrelated event traffic cannot grow memory without bound. Do not concurrently
 consume the same event stream while capture owns it. Notifications already
 consumed by another reader cannot be reconstructed.
 
-Legacy notifications are **28-byte frames**, not ordinary USB PTP event
-containers: length at offset 0, `0x0004` at 4, event code at 6, an opaque word at
+Legacy notifications use **28-byte frames** with a length at offset 0, `0x0004` at 4, event code at 6, an opaque word at
 8, transaction at 12 and three parameters at 16/20/24. `Notification` preserves
-the opaque word; `EventStream::next_notification` validates this layout.
+the opaque word. `EventStream::next_notification` validates this layout.
 `EventSource::next_event` also decodes these frames, exposing the standard event
-fields; its existing shorter PTP-container support remains available. Failed,
+fields. Shorter PTP event containers remain supported. Failed,
 truncated or canceled reads poison the reader and require reconnecting.
 
-Primary public evidence:
+### Protocol sources
 
 - [malc0mn/ptp-ip packets_fuji.go, pinned 992d64b](https://github.com/malc0mn/ptp-ip/blob/992d64b242028a5370c879514ea9623943652195/ip/packets_fuji.go#L374-L428)
-  records the legacy bytes and extra opaque word; the same file documents
+  records the legacy bytes and extra opaque word. The same file documents
   event codes and `FujiInitiateCapture` ordering. Protocol facts were used for
-  this independent implementation; that project is MIT licensed.
+  this independent implementation. The source project uses the MIT license.
 - [The pinned responder test](https://github.com/malc0mn/ptp-ip/blob/992d64b242028a5370c879514ea9623943652195/ip/mockresponder_fuji_test.go#L95-L124)
   associates completion with the preview transaction.
 - [hkr's pinned shutter workflow](https://github.com/hkr/fuji-cam-wifi-tool/blob/c597fc42151f0e4c726714e63dd13552b9fad3aa/lib/src/commands.cpp#L403-L449)
-  confirms two notifications before preview and one afterward;
-  [the maintainer's observation](https://github.com/hkr/fuji-cam-wifi-tool/issues/8#issuecomment-306177321)
+  confirms two notifications before preview and one afterward.
+  [The maintainer's observation](https://github.com/hkr/fuji-cam-wifi-tool/issues/8#issuecomment-306177321)
   explains why waiting for CaptureComplete before fetching the preview stalls.
 
-These establish the legacy Camera Remote path, not XApp capture behavior.
-Tests use synthetic transports and frames; no additional camera qualification
-is implied.
+The sources cover legacy Camera Remote. XApp still capture remains unverified.
+Tests use synthetic frames and include a loopback session with separate
+command, event and video sockets.
