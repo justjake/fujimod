@@ -103,6 +103,7 @@ export interface PreparedInputs {
 }
 
 interface ApplicationSession {
+  lensMounted?: boolean;
   configurationId: string;
   overlays?: string[];
   settings?: Record<string, string>;
@@ -111,7 +112,10 @@ interface ApplicationSession {
 function applicationSession(value: unknown): value is ApplicationSession {
   return (
     record(value) &&
-    Object.keys(value).every((key) => ['configurationId', 'overlays', 'settings'].includes(key)) &&
+    Object.keys(value).every((key) =>
+      ['configurationId', 'overlays', 'settings', 'lensMounted'].includes(key),
+    ) &&
+    (value.lensMounted === undefined || typeof value.lensMounted === 'boolean') &&
     (value.settings === undefined ||
       (record(value.settings) &&
         !Array.isArray(value.settings) &&
@@ -137,10 +141,11 @@ export function createApplicationCamera(
   update: Uint8Array,
   overlays: readonly string[] = [],
   settings?: Readonly<Record<string, string>>,
+  lensMounted?: boolean,
 ): Camera {
   const document = JSON.stringify({
     schema: 1,
-    prepared: { application: { configurationId, overlays, settings } },
+    prepared: { application: { configurationId, overlays, settings, lensMounted } },
     browser: {},
   });
   return module.Camera.fromPrepared(JSON.stringify({ document }), update, new Uint8Array());
@@ -164,6 +169,7 @@ export function createCamera(
         dat,
         config.overlays,
         config.settings,
+        config.lensMounted,
       );
     case 'resolved':
       return module.Camera.fromResolved(JSON.stringify(config), dat);

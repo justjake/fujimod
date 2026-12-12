@@ -16,7 +16,14 @@ await test('application startup passes the selected catalog run and update witho
       assert.equal(rom.length, 0);
       assert.deepEqual(JSON.parse(JSON.parse(request).document), {
         schema: 1,
-        prepared: { application: { configurationId: 'xt3-511', overlays: ['input'], settings } },
+        prepared: {
+          application: {
+            configurationId: 'xt3-511',
+            overlays: ['input'],
+            settings,
+            lensMounted: false,
+          },
+        },
         browser: {},
       });
       return new Camera();
@@ -28,9 +35,10 @@ await test('application startup passes the selected catalog run and update witho
     () => '',
   );
   assert.ok(
-    createApplicationCamera(module, 'xt3-511', update, ['input'], settings) instanceof Camera,
+    createApplicationCamera(module, 'xt3-511', update, ['input'], settings, false) instanceof
+      Camera,
   );
-  const session = { configurationId: 'xt3-511', overlays: ['input'], settings };
+  const session = { configurationId: 'xt3-511', overlays: ['input'], settings, lensMounted: false };
   const manifest = parseEmulatorManifest({
     schema: 1,
     abi: 1,
@@ -52,6 +60,7 @@ await test('application startup passes the selected catalog run and update witho
   );
   for (const invalid of [
     {},
+    { ...session, lensMounted: 'false' },
     { ...session, plan: 'file' },
     { ...session, overlays: [5] },
     { ...session, settings: [] },

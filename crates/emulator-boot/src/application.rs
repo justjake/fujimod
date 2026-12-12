@@ -29,6 +29,8 @@ use std::{
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CatalogStartup {
     pub configuration_id: String,
+    /// Override the mounted state of the catalog lens for this session only.
+    pub lens_mounted: Option<bool>,
     #[serde(default)]
     pub overlays: Vec<String>,
     /// Initial settings supported by the selected firmware's flash journal.
@@ -67,21 +69,36 @@ impl CatalogControls {
 }
 
 impl CatalogStartup {
-    pub fn open(
-        self,
-        update: Vec<u8>,
-        policy: fujimod_emulator_cpu::ExecutionPolicy,
-    ) -> Result<CatalogCamera, String> {
+    fn resolve(&self) -> Result<ResolvedConfiguration, String> {
         // Match the native library's resolution for bodies that declare an
         // application startup but need no separate emulator run configuration.
         let id = &self.configuration_id;
-        let resolved = if RunConfiguration::bundled_ids().any(|name| name == id) {
+        let mut resolved = if RunConfiguration::bundled_ids().any(|name| name == id) {
             ResolvedConfiguration::with_overlays(id, &self.overlays)?
         } else if self.overlays.is_empty() {
             ResolvedConfiguration::from_records(id)?
         } else {
             return Err(format!("{id} has no run configuration for overlays"));
         };
+        if let Some(mounted) = self.lens_mounted {
+            let mount = resolved
+                .reference
+                .body
+                .hardware
+                .as_mut()
+                .and_then(|hardware| hardware.xp4_lens_mount.as_mut())
+                .ok_or_else(|| format!("{id} has no selectable application lens mount"))?;
+            mount.mounted = mounted;
+        }
+        Ok(resolved)
+    }
+
+    pub fn open(
+        self,
+        update: Vec<u8>,
+        policy: fujimod_emulator_cpu::ExecutionPolicy,
+    ) -> Result<CatalogCamera, String> {
+        let resolved = self.resolve()?;
         let inputs = match crate::startup_path(&resolved)? {
             crate::StartupPath::Application if resolved.reference.application_startup.is_some() => {
                 crate::StartupInputs::Application(Startup {
@@ -1453,6 +1470,37 @@ mod tests {
         fs::File,
         io::{Read, Seek, SeekFrom, Write},
     };
+
+    #[test]
+    fn application_lens_selection_is_local_to_the_requested_mount() {
+        let request = |value| {
+            serde_json::from_value::<CatalogStartup>(value)
+                .unwrap()
+                .resolve()
+        };
+        let mounted = |value| {
+            request(value)
+                .unwrap()
+                .reference
+                .body
+                .hardware
+                .unwrap()
+                .xp4_lens_mount
+                .unwrap()
+                .mounted
+        };
+        for id in ["xt3-511", "xe4-201"] {
+            assert!(!mounted(json!({"configurationId":id,"lensMounted":false})));
+            assert!(mounted(json!({"configurationId":id})));
+            assert!(mounted(json!({"configurationId":id,"lensMounted":true})));
+        }
+        assert!(
+            request(json!({"configurationId":"xt30-201", "lensMounted":false}))
+                .err()
+                .unwrap()
+                .contains("no selectable application lens mount")
+        );
+    }
 
     #[test]
     fn profile_header_matches_the_application_loader_and_controller() {
