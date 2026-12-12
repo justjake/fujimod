@@ -1949,6 +1949,7 @@ dependencies = [
  "fujimod-fuji-wireless",
  "fujimod-photo-metadata",
  "fujimod-ptp",
+ "fujimod-qr",
  "fujimod-raw-conversion",
  "fujimod-remote",
  "fujimod-usb",
@@ -4040,6 +4041,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "fujimod-qr"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "heatshrink-lib",
+ "qrcodegen",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "fujimod-raw-conversion"
 version = "0.1.0"
 dependencies = [
@@ -4903,6 +4916,12 @@ dependencies = [
  "hash32",
  "stable_deref_trait",
 ]
+
+[[package]]
+name = "heatshrink-lib"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "801436f3e1065124c04d5235d1621dc3dd2f1b1cb9f4848f91727e0945221de0"
 
 [[package]]
 name = "heck"
@@ -7108,6 +7127,12 @@ dependencies = [
  "quote",
  "syn 3.0.9",
 ]
+
+[[package]]
+name = "qrcodegen"
+version = "1.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4339fc7a1021c9c1621d87f5e3505f2805c8c105420ba2f2a4df86814590c142"
 
 [[package]]
 name = "quanta"

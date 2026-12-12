@@ -53,5 +53,6 @@ pub mod camera {
     pub use fujimod_fuji_wireless as wireless;
     pub use fujimod_photo_metadata as photo_metadata;
     pub use fujimod_ptp as ptp;
+    pub use fujimod_qr as qr;
     pub use fujimod_raw_conversion as raw_conversion;
 }

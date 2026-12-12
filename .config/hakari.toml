@@ -26,5 +26,6 @@ workspace-members = [
   "fujimod-fuji-wireless",
   "fujimod-fuji-bluetooth",
   "fujimod-photo-metadata",
+  "fujimod-qr",
   "fujimod-raw-conversion",
 ]
