@@ -3269,6 +3269,7 @@ dependencies = [
 name = "fujimod-emulator-parts-bluetooth"
 version = "0.1.0"
 dependencies = [
+ "aes 0.8.4",
  "fujimod-emulator-devices",
  "fujimod-workspace-hack",
  "serde",
@@ -3284,6 +3285,15 @@ dependencies = [
  "parking_lot",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "fujimod-emulator-parts-cyw43455"
+version = "0.1.0"
+dependencies = [
+ "fujimod-emulator-parts-wifi-network",
+ "fujimod-workspace-hack",
+ "smoltcp",
 ]
 
 [[package]]

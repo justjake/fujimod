@@ -2,6 +2,10 @@
 //! exchanges L2CAP frames. ATT and GATT belong to the two hosts.
 //! See README.md for the supported HCI commands and limits.
 mod broadcom;
+use aes::{
+    Aes128,
+    cipher::{BlockEncrypt, KeyInit},
+};
 use broadcom::Broadcom;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -33,6 +37,8 @@ pub struct Config {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Advertisement {
+    /// HCI address type: 0 public, 1 random.
+    pub address_type: u8,
     pub address: [u8; 6],
     pub data: Vec<u8>,
     pub scan_response: Vec<u8>,
@@ -61,6 +67,17 @@ pub struct Controller {
     le_mask: u64,
     #[serde(default)]
     le_host: bool,
+    #[serde(default)]
+    random_address: Option<[u8; 6]>,
+    #[serde(default)]
+    own_address_type: u8,
+    #[serde(default)]
+    rand_counter: u64,
+    #[serde(
+        default = "empty_local_name",
+        with = "fujimod_emulator_devices::checkpoint::bytes"
+    )]
+    local_name: Vec<u8>,
     intervals: [u16; 2],
     channels: u8,
     advertising: bool,
@@ -71,8 +88,32 @@ pub struct Controller {
     outgoing: VecDeque<Frame>,
 }
 
+fn empty_local_name() -> Vec<u8> {
+    vec![0; 248]
+}
+
+fn local_name_valid(bytes: &[u8]) -> bool {
+    bytes.len() == 248
+        && std::str::from_utf8(&bytes[..bytes.iter().position(|b| *b == 0).unwrap_or(bytes.len())])
+            .is_ok()
+}
+
 fn address_valid(address: [u8; 6]) -> bool {
     address != [0; 6] && address != [0xff; 6]
+}
+
+// Core Vol 6 Part B §1.3.2: static/nonresolvable random portions are 46 bits;
+// resolvable addresses have a 22-bit prand. The random portion cannot be all 0/1.
+fn random_address_valid(address: [u8; 6]) -> bool {
+    let kind = address[5] >> 6;
+    if kind == 2 {
+        return false;
+    }
+    let start = if kind == 1 { 3 } else { 0 };
+    let random = &address[start..5];
+    let high = address[5] & 0x3f;
+    !(high == 0 && random.iter().all(|b| *b == 0)
+        || high == 0x3f && random.iter().all(|b| *b == 255))
 }
 
 fn word(bytes: &[u8]) -> u16 {
@@ -108,8 +149,8 @@ fn valid_parameters([low, high]: [u16; 2], channels: u8) -> bool {
 }
 
 impl Controller {
-    /// H4 Command Complete with status and the supported command mask.
-    pub const MAX_RESPONSE_BYTES: usize = 7 + 64;
+    /// H4 Command Complete with status and the 248-octet local name.
+    pub const MAX_RESPONSE_BYTES: usize = 7 + 248;
 
     pub fn new(config: Config) -> Result<Self, String> {
         if !address_valid(config.address) {
@@ -122,6 +163,10 @@ impl Controller {
             event_mask: 0x0000_1fff_ffff_ffff,
             le_mask: 0x1f,
             le_host: false,
+            random_address: None,
+            own_address_type: 0,
+            rand_counter: 0,
+            local_name: empty_local_name(),
             intervals: [0x0800; 2],
             channels: 7,
             advertising: false,
@@ -137,9 +182,13 @@ impl Controller {
     }
     pub fn valid(&self) -> bool {
         let fragment = &self.fragment.0;
-        address_valid(self.config.address)
+        local_name_valid(&self.local_name)
+            && address_valid(self.config.address)
             && (self.config.model == Model::Broadcom) == self.broadcom.is_some()
             && self.broadcom.as_ref().is_none_or(Broadcom::valid)
+            && self.own_address_type <= 1
+            && self.random_address.is_none_or(random_address_valid)
+            && (!self.advertising || self.own_address_type == 0 || self.random_address.is_some())
             && valid_parameters(self.intervals, self.channels)
             && self.data.len() <= 31
             && self.scan_response.len() <= 31
@@ -170,7 +219,12 @@ impl Controller {
     }
     pub fn advertisement(&self) -> Option<Advertisement> {
         self.advertising.then(|| Advertisement {
-            address: self.config.address,
+            address: if self.own_address_type == 1 {
+                self.random_address.expect("validated advertising")
+            } else {
+                self.config.address
+            },
+            address_type: self.own_address_type,
             data: self.data.clone(),
             scan_response: self.scan_response.clone(),
         })
@@ -215,6 +269,10 @@ impl Controller {
                 // HCI reset leaves the transport baud and controller RAM intact.
                 let mut next = Self::new(self.config.clone())?;
                 next.broadcom = self.broadcom.take();
+                next.rand_counter = self.rand_counter;
+                // Core 5.4 Vol 4 Part E §§6.23,7.3.2 defines no Local_Name
+                // reset default. This virtual controller retains the assigned name.
+                next.local_name = std::mem::take(&mut self.local_name);
                 *self = next;
             }
             0xfc00..=0xffff if self.broadcom.is_some() => {
@@ -244,14 +302,31 @@ impl Controller {
                 let mut mask = [0u8; 64];
                 mask[0] = 1 << 5; // Disconnect
                 mask[5] = 0xc0; // Set Event Mask, Reset
+                mask[7] = 0xc3; // Write/Read Local Name, Read/Write Scan Enable
                 mask[14] = 0xe8; // Version, features, buffer size
                 mask[15] = 1 << 1; // BD_ADDR
                 mask[24] = 0x60; // Read and Write LE Host Support
-                mask[25] = 0xa7; // LE mask, buffers, features, advertising parameters and data
+                mask[25] = 0xb7; // LE mask, buffers, features, advertising parameters and data
                 mask[26] = 3; // Scan response and advertising enable
+                mask[27] = 0xc0; // LE Encrypt, LE Rand
                 mask[28] = 1 << 3; // LE Read Supported States
                 response.extend(mask);
             }
+            0x0c13 if args.len() == 248 => {
+                // String octets retain their order, including the nonsignificant tail.
+                if !local_name_valid(args) {
+                    response[6] = 0x12;
+                } else {
+                    self.local_name.copy_from_slice(args);
+                }
+            }
+            0x0c14 if args.is_empty() => response.extend_from_slice(&self.local_name),
+            0x0c19 if args.is_empty() => response.push(0), // Neither inquiry nor page scan.
+            0x0c1a if args.len() == 1 => match args[0] {
+                0 => {}
+                1..=3 => return Err("Classic inquiry/page scanning is not modeled".into()),
+                _ => response[6] = 0x12,
+            },
             0x0c6c if args.is_empty() => response.extend([u8::from(self.le_host), 0]),
             0x0c6d if args.len() == 2 && args[0] <= 1 => self.le_host = args[0] == 1,
             0x1003 if args.is_empty() => response.extend(LMP_FEATURES),
@@ -273,15 +348,52 @@ impl Controller {
                 response.extend((ACL_BYTES as u16).to_le_bytes());
                 response.push(1);
             }
+            0x2017 if args.len() == 32 => {
+                let mut key: [u8; 16] = args[..16].try_into().expect("length checked");
+                let mut input: [u8; 16] = args[16..].try_into().expect("length checked");
+                key.reverse();
+                input.reverse();
+                let mut block = input.into();
+                Aes128::new(&key.into()).encrypt_block(&mut block);
+                response.extend(block.iter().rev().copied());
+            }
+            0x2018 if args.is_empty() => {
+                // Virtual-only deterministic random stream, not cryptographic entropy.
+                // Address-keyed AES counter allows replay; Reset must not reuse its stream.
+                let next = self
+                    .rand_counter
+                    .checked_add(1)
+                    .ok_or("virtual LE random stream exhausted")?;
+                let mut key = [0; 16];
+                key[..6].copy_from_slice(&self.config.address);
+                key[6..].copy_from_slice(b"VirtualRNG");
+                let mut input = [0; 16];
+                input[..8].copy_from_slice(&self.rand_counter.to_le_bytes());
+                let mut block = input.into();
+                Aes128::new(&key.into()).encrypt_block(&mut block);
+                response.extend_from_slice(&block[..8]);
+                self.rand_counter = next;
+            }
+            0x2005 if args.len() == 6 => {
+                let address = args.try_into().expect("length checked");
+                if self.advertising {
+                    response[6] = 0x0c;
+                } else if !random_address_valid(address) {
+                    response[6] = 0x12;
+                } else {
+                    self.random_address = Some(address);
+                }
+            }
             0x2006 if args.len() == 15 => {
                 let intervals = [word(args), word(&args[2..])];
                 if self.advertising {
                     response[6] = 0x0c;
                 } else if !valid_parameters(intervals, args[13]) {
                     response[6] = 0x12;
-                } else if args[4] != 0 || args[5] != 0 || args[14] != 0 {
-                    return Err("only undirected public connectable advertising without filtering is modeled".into());
+                } else if args[4] != 0 || args[5] > 1 || args[14] != 0 {
+                    return Err("only undirected public/random connectable advertising without filtering is modeled".into());
                 } else {
+                    self.own_address_type = args[5];
                     self.intervals = intervals;
                     self.channels = args[13];
                 }
@@ -301,6 +413,9 @@ impl Controller {
             }
             0x200a if args.len() == 1 => match args[0] {
                 0 => self.advertising = false,
+                1 if self.own_address_type == 1 && self.random_address.is_none() => {
+                    response[6] = 0x12
+                }
                 1 if self.connected.is_none() => self.advertising = true,
                 1 => response[6] = 0x0c,
                 _ => response[6] = 0x12,
@@ -321,7 +436,9 @@ impl Controller {
             }
             0x0c03 | 0x0c01 | 0x2001 | 0x1009 | 0x2002 | 0x2006 | 0x2008 | 0x2009 | 0x200a
             | 0x0406 | 0x0c6c | 0x0c6d | 0x1004 | 0x1001 | 0x1002 | 0x1003 | 0x1005 | 0x2003
-            | 0x201c => response[6] = 0x12,
+            | 0x201c | 0x2017 | 0x2018 | 0x2005 | 0x0c13 | 0x0c14 | 0x0c19 | 0x0c1a => {
+                response[6] = 0x12
+            }
             _ => return Err(format!("unsupported Bluetooth HCI command {opcode:#06x}")),
         }
         response[2] = (response.len() - 3) as u8;

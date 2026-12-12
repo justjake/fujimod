@@ -7,6 +7,43 @@ transactions only. Operations are planned without effects and committed by the
 host at its virtual transfer deadline. The endpoint has no program inspection
 interface.
 
+## Architecture and tested scope
+
+The [SDIO endpoint](src/lib.rs) implements enumeration, ROM download and the
+[MT5931 HIF protocol](src/mt5931.rs). Its register/FIFO framing, command replies,
+credits and interrupts belong to that chip model. The separate
+[Wi-Fi network crate](../emulator-parts-wifi-network/src/lib.rs) provides reusable
+Ethernet services including [DHCP, ARP, DNS, NTP and TCP relay](../emulator-parts-wifi-network/src/virtual_network.rs),
+[a virtual PC](../emulator-parts-wifi-network/src/pc.rs), and
+[a virtual phone](../emulator-parts-wifi-network/src/phone.rs). The phone also
+exchanges 802.11 authentication and association management frames. Its
+[TCP bridge](../emulator-parts-wifi-network/src/phone_tcp.rs) carries native
+clients over the emulated network.
+
+The camera-specific [X70 1.10 PC AUTO SAVE tests](../mcp-camera/src/camera/pc_auto_save.rs)
+register a PC through the camera menus, import a synthetic JPEG through the
+wireless SDK and assert camera-side completion. A second case covers an already
+saved photo. These tests require an openable X70 firmware library and skip when
+it is unavailable. Camera-hosted phone coverage in the
+[MT5931 tests](src/mt5931.rs) uses synthetic frames in `phone_joins_the_hosted_network`,
+`phone_takes_a_dhcp_lease_from_the_host_and_answers_arp`,
+`phone_connects_sends_and_keeps_what_the_host_answers`, and
+`phone_bridges_a_native_client_to_the_host`. Those cases exercise open
+association, DHCP, ARP and TCP. The WPA2 test exercises the configured access
+point's authenticator and rejection of an incorrect station MIC. The phone has
+no WPA2 supplicant or SSID/password selection interface.
+
+An XP5 CYW43455 device needs its own evidenced SDIO functions, SDPCM transport,
+BDC Ethernet framing, flow control and firmware command/event behavior before
+it can use these network peers. The current endpoint has no Broadcom/Cypress
+Wi-Fi protocol implementation. Reusing the Ethernet services requires an
+adapter for that device's data and association events. A virtual phone handoff
+also needs explicit coordination of BLE-provided network credentials and the
+phone's connection lifecycle. Existing MT5931 and X70 tests do not establish
+CYW43455 or XP5 end-to-end coverage.
+
+## MT5931 protocol
+
 Protocol references are the MediaTek driver published in
 [Galland/MTK5931 at 462989f3998e9818f5be76d5e43bac08720098c7](https://github.com/Galland/MTK5931/tree/462989f3998e9818f5be76d5e43bac08720098c7/wifi/mtk_5931):
 
