@@ -608,3 +608,60 @@ Native Python exposes `Connection.open`, `reclaim_session`, `begin_session`,
 `FirmwareLimits`. The returned value is reply bytes or `None`.
 
 These mechanisms were adapted from Tal Shiri's work with permission.
+
+## Native stock-camera PTP endpoints
+
+On native targets, `connection::Connection::into_ptp()` returns
+`connection::PtpPipes { bulk, events }`. Wrap `bulk` in
+`fujimod_ptp::UsbTransport` and open a PTP session. `events` is an optional
+`fujimod_ptp::UsbEventReader<connection::InterruptPipe>`. Import
+`fujimod_ptp::EventSource` to call `next_event` independently of command transfers.
+The adapter opens the single interrupt-IN endpoint advertised on the already
+selected interface. No endpoint means `None`. Multiple candidates fail rather
+than selecting arbitrarily. Discovery does not send camera protocol commands.
+Proxy and emulated connections retain bulk support and return `events: None`.
+The native split API is not exposed on WebAssembly.
+
+The event reader has its own native endpoint and retains the same interface
+claim. For owned devices, the exclusive logical lease stays alive until both
+halves are dropped. Close the PTP session, then close its underlying `BulkPipe`.
+Drop the event reader when done. A successful bulk close is remembered while
+an event reader remains alive, so dropping that reader afterward releases the
+logical claim cleanly. Dropping an unclosed or poisoned bulk pipe retains the
+existing owned-device fencing behavior. No asynchronous camera close runs in
+Drop. FF80 continues using its existing session and endpoint path.
+
+Interrupt transfers allocate a whole number of endpoint packets, bounded to
+1024 bytes, but accept only 12–24 actual event bytes. Oversized or short events
+are rejected, not truncated. A timeout, transfer failure or canceled read
+poisons the interrupt pipe. Cancellation of its future requests native transfer
+cancellation immediately. Do not recreate a reader around that pipe. Close or drop
+it. `events.into_inner().close().await` cancels and drains outstanding native
+completions with a deadline. Dropping it also cancels via nusb's endpoint
+lifetime. Idle reads use the configured transfer timeout, so applications should
+choose it for their event scheduling policy rather than treating timeout as an
+empty event. The current portable event contract requires a complete container
+per transfer. Fragmented events are rejected explicitly.
+
+Raw `BulkPipe` transfers now mark completion uncertain before awaiting I/O.
+Errors or cancellation make `is_usable()` false and all later reads/writes
+refuse before submitting another transfer. Drop the pipe and reconnect. A
+poisoned `close` returns `CompletionUnknown` and drops resources without marking
+the owned claim clean. A canceled wait can leave native work pending until pipe
+destruction. It cannot be retried or silently consumed by another raw request.
+Normal successful transfers leave the pipe usable. This guard is above the
+backend and does not change FF80 framing, remote transfer encoding or WebUSB
+transfer behavior.
+
+`UsbPipe::packet_size()` reports the OUT endpoint packet size.
+`input_packet_size()` reports the native/proxy IN size independently.
+`max_buffered_payload()` carries `TransferOptions.max_reply_bytes` into the
+portable PTP transport. Streaming payload bounds remain the PTP caller's policy.
+
+This implementation uses the [nusb endpoint API](https://docs.rs/nusb/0.2.8/nusb/struct.Endpoint.html)
+for separate bulk/interrupt queues and explicit cancellation. Protocol framing
+and event interpretation remain in `fujimod-ptp`. Synthetic tests exercise the
+same interrupt reader with scripted completions, buffer alignment, malformed
+lengths, timeouts and canceled futures. Raw-pipe tests verify that failed or
+canceled operations cannot resubmit. No hardware behavior is claimed by those
+tests.
