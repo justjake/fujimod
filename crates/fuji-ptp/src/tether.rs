@@ -1,5 +1,8 @@
 //! Host-priority capture on cameras exposing Fujifilm's tethering stores.
 //! Session owner must call release, including after a failed sequence.
+mod autofocus;
+pub use autofocus::{FocusArea, FocusAreaDescriptor, FocusResult};
+
 use crate::controls::{self, Control, UsbMode};
 use fujimod_ptp::{self as ptp, DataType, Error, ObjectInfo, Result, Session, Transport, Value};
 use futures_timer::Delay;
@@ -38,6 +41,7 @@ impl Default for Timing {
 enum Held {
     None,
     Half,
+    Autofocus(u16),
     Bulb,
     Movie,
 }
@@ -214,16 +218,17 @@ impl<'a, T: Transport> Tether<'a, T> {
         }
         Err(Error::Protocol("capture timed out".into()))
     }
-    async fn wait_focus(&mut self) -> Result<()> {
+    async fn wait_focus(&mut self) -> Result<FocusResult> {
         for _ in 0..self.timing.attempts {
             match read16(self.session, Control::AfStatus).await {
                 Ok(1) => Delay::new(self.timing.poll).await,
+                Ok(2) => return Ok(FocusResult::Locked),
                 Ok(3) => return Err(Error::Protocol("focus failed".into())),
                 Ok(_)
                 | Err(Error::Response {
                     code: ptp::DEVICE_PROP_NOT_SUPPORTED,
                     ..
-                }) => return Ok(()),
+                }) => return Ok(FocusResult::Unconfirmed),
                 Err(e) => return Err(e),
             }
         }
@@ -270,7 +275,7 @@ impl<'a, T: Transport> Tether<'a, T> {
             return self.recover(e).await;
         }
         self.held = Held::None;
-        self.wait_focus().await
+        self.wait_focus().await.map(|_| ())
     }
     pub async fn start_movie(&mut self) -> Result<()> {
         self.start(Held::Movie, 0x0800).await
@@ -283,6 +288,7 @@ impl<'a, T: Transport> Tether<'a, T> {
         let action = match self.held {
             Held::None => return Ok(()),
             Held::Half => 4,
+            Held::Autofocus(stop) => stop,
             Held::Bulb => 0x0c,
             Held::Movie => 0x80,
         };
