@@ -16,8 +16,8 @@ The first targets are X70 1.10 and X100T 1.11.
 | Area | In the app today | Next proof |
 | --- | --- | --- |
 | Apple | Shared SwiftUI on iPhone, iPad and Mac, four destinations, offline recipe library and editor | Read assignments from a connected camera and compare copies |
-| Android | No shell yet | Render and interact with the same library in Kotlin and Compose |
-| Shared core | Crux 0.17 owns the [app model](#crux-application-architecture), screen state, receiver policy and platform commands. | Exercise the same contract from Kotlin |
+| Android | [Kotlin binding and arm64 library](README.md#android-library) | Render and interact with the same library in Compose |
+| Shared core | Crux 0.17 owns the [app model](#crux-application-architecture), screen state, receiver policy and platform commands. | Extend the [shared contract](BRIDGE.md) to recipe editing and photo selection |
 | Transfers | Stock PC AUTO SAVE registration, automatic or selective import, X70 QR pairing and encrypted delivery, local receipts, optional location matching | Verify both bodies, including zero new photos. Prove uninterrupted shooting separately. |
 | FujiMod | Recipe QR, camera control and transfer building blocks exist in the [SDK](../../SDK.md) | Establish which operations each body and connection can actually perform |
 
@@ -192,8 +192,9 @@ and off. Never rely on location permission for uninterrupted execution.
 
 **Decision** — One long-lived Crux application owns all product state,
 screens, menu definitions and behavior. This applies to the existing Apple
-app and every new shell. The choice of Swift and Kotlin bindings remains
-open. It cannot change who owns a decision.
+app and every new shell. The [binding decision](BRIDGE.md) keeps SDK events
+inside Rust. Swift and Kotlin send typed shell inputs and consume one
+snapshot and its effects together.
 
 Follow the [Crux Elm architecture](https://docs.rs/crux_core/0.17.0/crux_core/).
 The root composes Camera, Photos, Settings and Recipes modules. Each can
@@ -308,14 +309,14 @@ platforms given the same capabilities. Layout may differ.
 ### 1. Move the app into Crux
 
 - [x] [Trace an import](#original-import-path-and-migration) from Swift through Rust to PhotoKit and back.
-- [ ] Compare the current JSON/C interface with Crux type generation and
+- [x] [Compare the JSON interface](BRIDGE.md) with Crux type generation and
       bridge support for Swift and Kotlin. Exercise one asynchronous success,
       error, cancellation and late completion in both languages.
-- [ ] Build the same Rust example for iOS device and simulator, iPad, macOS
-      and Android. Document reproducible packaging, code generation, minimum
-      versions, CI checks and the cost of keeping bindings current.
-- [ ] Record the decision, rejected options and incremental migration in a
-      short architecture note. Keep the existing receiver working throughout.
+- [x] Build the same Rust core for iOS device and simulator, iPad, macOS
+      and Android. Document [packaging](README.md#build), versions,
+      code generation, [CI checks and maintenance](BRIDGE.md#verification).
+- [x] Record the decision, rejected options and incremental migration in a
+      [short architecture note](BRIDGE.md). Keep the existing receiver working throughout.
 - [x] Introduce the app-lifetime core and single-window navigation. Render all four
       destinations, Camera actions and Settings sections from Rust.
 - [x] Move permission sequencing, receiver policy, photo source selection

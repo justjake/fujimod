@@ -65,6 +65,8 @@ extensions.configure<com.android.build.api.dsl.LibraryExtension> {
 
 tasks.withType<Test>().configureEach {
     dependsOn(hostCore)
+    // A Rust-only change must invalidate the JVM test even if classes are unchanged.
+    inputs.file(output.map { it.file("debug/" + System.mapLibraryName("fujimod_companion")) })
     systemProperty("java.library.path", output.get().dir("debug").asFile.path)
 }
 
