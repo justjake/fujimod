@@ -1004,6 +1004,12 @@ pub struct Features {
     /// The backend reports each store that covers translated bytes
     /// (`observe_code_stores`), before retiring that translation.
     pub code_store_observation: bool,
+    /// Stores by any processor of the owning VM to ranges chosen with
+    /// `watch_stores_of_peers` stop that processor before the store lands,
+    /// and the owner learns of them through `take_peer_store_hits` once
+    /// every processor is parked. Native runs, whose stores have no hook,
+    /// use this to learn what a parked processor's peers write.
+    pub peer_store_watch: bool,
 }
 #[derive(Clone, Copy, Debug)]
 pub enum HookRange {
@@ -1744,6 +1750,22 @@ pub trait Cpu {
     /// Whether a run may start while peers execute.
     fn runs_beside_peers(&self) -> bool {
         true
+    }
+    /// Replace the backing ranges (host address, bytes) whose stores every
+    /// processor of the VM reports: a store to one stops its processor
+    /// before the store lands, and the owner completes it while all
+    /// processors are parked. Every processor must be parked.
+    /// # Safety
+    /// Each range must be live backing that stays mapped until a later call
+    /// replaces it or the backend is destroyed.
+    unsafe fn watch_stores_of_peers(&self, _ranges: &[(usize, usize)]) -> Result<(), String> {
+        Err("backend cannot watch peer stores".into())
+    }
+    /// Take the host-address ranges that stores completed since the last
+    /// call wrote to, within the ranges `watch_stores_of_peers` set. Ranges
+    /// cover whole protection granules, not just the bytes stored.
+    fn take_peer_store_hits(&self) -> Vec<(usize, usize)> {
+        Vec::new()
     }
     /// Reject one callback parked by [`Cpu::poll_run`] without invoking its
     /// owner callback. This lets a failed cluster barrier drain worker threads

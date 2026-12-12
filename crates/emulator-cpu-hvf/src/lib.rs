@@ -660,6 +660,7 @@ impl Cpu for Core {
             architectural_exits: true,
             tighten_instruction_limit: true,
             backing_observation: true,
+            peer_store_watch: true,
             ..Features::default()
         }
     }
@@ -1047,6 +1048,14 @@ impl Cpu for Core {
 
     fn runs_beside_peers(&self) -> bool {
         self.machine.code_watches_current(&self.code_tracker)
+    }
+
+    unsafe fn watch_stores_of_peers(&self, ranges: &[(usize, usize)]) -> Result<(), String> {
+        self.machine.set_store_watches(ranges)
+    }
+
+    fn take_peer_store_hits(&self) -> Vec<(usize, usize)> {
+        self.machine.take_store_hits()
     }
 
     fn cancel_pending_callback(&self, run: RunToken) -> Result<(), ExecutionError> {

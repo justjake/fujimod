@@ -2910,7 +2910,7 @@ impl Board {
                     && concurrent_monitor,
                 watching,
                 reserved,
-                spinning: s.spins.any_held(),
+                spinning: s.spins.any_ordered_held(),
             };
             let gated = need.clears_reservations_only();
             self.bindings[core]
