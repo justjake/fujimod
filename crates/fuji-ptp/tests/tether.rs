@@ -116,13 +116,16 @@ fn focus_failure_releases_button_and_priority() {
             get(0xd16e, 5),
             get(0xd207, 1),
             set(0xd207, 2),
+            get(0xd207, 2),
             set(0xd208, 0x200),
             capture(),
             get(0xd209, 1),
             get(0xd209, 3),
             set(0xd208, 4),
             capture(),
+            get(0xd207, 2),
             set(0xd207, 1),
+            get(0xd207, 1),
         ]);
         let mut tether = Tether::usb(&mut s, timing()).await.unwrap();
         assert!(tether.shoot().await.is_err());
@@ -139,7 +142,9 @@ fn failed_save_keeps_only_copy() {
             handles(STILL, &[22]),
             info(STILL, 22),
             read(GET_OBJECT, &[22], vec![9; 4]),
+            get(0xd207, 2),
             set(0xd207, 1),
+            get(0xd207, 1),
         ]);
         let mut tether = Tether::usb(&mut s, timing()).await.unwrap();
         assert!(
@@ -175,7 +180,9 @@ fn burst_waits_for_file_and_drains_after_persist() {
             info(STILL, 33),
             read(GET_OBJECT, &[33], vec![9; 4]),
             call(DELETE_OBJECT, &[33, 0]),
+            get(0xd207, 2),
             set(0xd207, 1),
+            get(0xd207, 1),
         ]);
         let mut tether = Tether::usb(&mut s, timing()).await.unwrap();
         let mut files = vec![];
@@ -212,7 +219,9 @@ fn previews_drain_only_live_store() {
             info(LIVE, 7),
             call(DELETE_OBJECT, &[7, 0]),
             call(TERMINATE_OPEN_CAPTURE, &[0]),
+            get(0xd207, 2),
             set(0xd207, 1),
+            get(0xd207, 1),
         ]);
         let mut tether = Tether::usb(&mut s, timing()).await.unwrap();
         tether.start_live_view().await.unwrap();
@@ -240,6 +249,103 @@ fn refuses_wrong_mode_and_detects_ignored_dial_write() {
                 .await
                 .is_err()
         );
+        assert!(s.into_inner().into_inner().0.is_empty());
+    });
+}
+
+#[test]
+fn typed_exposure_units_are_exact_and_descriptor_guarded() {
+    use controls::{ApertureHundredths, CompensationMilliEv, ShutterMicros};
+    assert_eq!(
+        ShutterMicros::new(Duration::from_micros(8000))
+            .unwrap()
+            .value(),
+        Value::U32(8000)
+    );
+    assert!(ShutterMicros::new(Duration::from_nanos(1001)).is_err());
+    assert!(ShutterMicros::new(Duration::ZERO).is_err());
+    assert!(ShutterMicros::new(Duration::from_micros(u64::from(u32::MAX) + 1)).is_err());
+    assert_eq!(
+        ApertureHundredths::new(280).unwrap().value(),
+        Value::U16(280)
+    );
+    assert!(ApertureHundredths::new(0).is_err());
+    assert_eq!(CompensationMilliEv(-667).value(), Value::I16(-667));
+    block_on(async {
+        let mut s = session(vec![
+            read(
+                GET_DEVICE_PROP_DESC,
+                &[0x5007],
+                vec![7, 0x50, 4, 0, 1, 0, 0, 100, 0, 0],
+            ),
+            set(0x5007, 280),
+            get(0x5007, 280),
+        ]);
+        assert_eq!(
+            controls::aperture(&mut s, ApertureHundredths::new(280).unwrap())
+                .await
+                .unwrap()
+                .support,
+            controls::Support::Verified
+        );
+        assert!(s.into_inner().into_inner().0.is_empty());
+    });
+}
+#[test]
+fn missing_descriptor_does_not_claim_property_is_absent() {
+    block_on(async {
+        let mut s = session(vec![Exchange {
+            code: DEVICE_PROP_NOT_SUPPORTED,
+            ..call(GET_DEVICE_PROP_DESC, &[0xd001])
+        }]);
+        assert_eq!(
+            controls::Observed::inspect(&mut s, Control::FilmSimulation)
+                .await
+                .unwrap()
+                .support,
+            controls::Support::Unknown
+        );
+    });
+}
+#[test]
+fn ignored_priority_is_detected_before_capture() {
+    block_on(async {
+        let mut s = session(vec![
+            get(0xd16e, 5),
+            get(0xd207, 1),
+            set(0xd207, 2),
+            get(0xd207, 1),
+            set(0xd207, 1),
+        ]);
+        assert!(Tether::usb(&mut s, timing()).await.is_err());
+        assert!(s.into_inner().into_inner().0.is_empty());
+    });
+}
+#[test]
+fn failed_button_release_remains_retryable_after_camera_priority_restored() {
+    block_on(async {
+        let mut s = session(vec![
+            get(0xd16e, 5),
+            get(0xd207, 2),
+            set(0xd208, 0x200),
+            capture(),
+            get(0xd209, 2),
+            Exchange {
+                code: 0x2002,
+                ..set(0xd208, 4)
+            },
+            get(0xd207, 2),
+            set(0xd207, 1),
+            get(0xd207, 1),
+            set(0xd208, 4),
+            capture(),
+            get(0xd207, 1),
+        ]);
+        let mut tether = Tether::usb(&mut s, timing()).await.unwrap();
+        tether.half_press().await.unwrap();
+        assert!(tether.release().await.is_err());
+        tether.release().await.unwrap();
+        tether.release().await.unwrap();
         assert!(s.into_inner().into_inner().0.is_empty());
     });
 }

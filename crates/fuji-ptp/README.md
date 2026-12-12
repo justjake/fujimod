@@ -45,3 +45,29 @@ and [operating notes](https://github.com/mikefsq/ptp/blob/main/fuji/OPERATION.md
 These workflows have scripted Rust tests. Movie and bulb actions are
 model-dependent. In particular the reference X-T5 did not support host bulb.
 A successful action response does not establish that a file was recorded.
+
+### Typed tether controls and release verification
+
+`controls::ShutterMicros` represents Fujifilm tether exposure time as an exact
+nonzero 32-bit microsecond count (8,000 means 1/125 s); it rejects fractional
+microseconds and overflow. `ApertureHundredths` uses f-number × 100 (280 means
+f/2.8), and `CompensationMilliEv` uses signed EV × 1,000. Typed setters for these,
+ISO, exposure program, focus mode and drive mode still obtain a fresh property
+descriptor, enforce its type/range/enumeration, and read back the write. They do
+not round to a nearby advertised speed or override a physical dial.
+
+Priority acquisition and release are read back. Release skips redundant writes
+when camera priority is already restored, attempts all cleanup steps, and remains
+retryable when a shutter/live-view cleanup fails. It never drains unsaved stills
+merely to regain camera priority. A missing descriptor yields unknown support,
+not a claim that direct property reads are unavailable.
+
+These units and enum facts follow the public MIT-licensed
+[mikefsq/ptp Fujifilm capture implementation](https://github.com/mikefsq/ptp/blob/main/fuji/capture.go)
+and [settings implementation](https://github.com/mikefsq/ptp/blob/main/fuji/settings.go).
+The [GFX100RF notes](https://github.com/Junsudo/fuji-ptp-notes/blob/main/README.md)
+distinguish its live state from the stored-slot cursor and describe physical-dial
+constraints. Neither source establishes portable XY focus-coordinate packing;
+`Control::FocusPoint` and `Control::FocusArea` therefore retain descriptor-typed
+raw values rather than inventing a coordinate conversion. These are synthetic
+protocol tests, not new physical-camera qualification.

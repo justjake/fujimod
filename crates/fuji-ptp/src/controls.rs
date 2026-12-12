@@ -82,13 +82,13 @@ impl Observed {
         let descriptor = match s.property(control as u16).await {
             Ok(p) => Some(p),
             Err(Error::Response {
-                code: ptp::DEVICE_PROP_NOT_SUPPORTED,
+                code: ptp::DEVICE_PROP_NOT_SUPPORTED | 0x2002,
                 ..
             }) => None,
             Err(e) => return Err(e),
         };
         let support = match &descriptor {
-            None => Support::Unsupported,
+            None => Support::Unknown,
             Some(p) if p.writable => Support::Writable,
             Some(_) => Support::Readable,
         };
@@ -191,4 +191,112 @@ pub enum Step {
 pub async fn step<T: Transport>(s: &mut Session<T>, control: Step, increase: bool) -> Result<()> {
     s.call(control as u16, &[increase.into()], None).await?;
     Ok(())
+}
+
+/// Fujifilm tether shutter duration uses microseconds, unlike generic PTP's
+/// conventional exposure-time unit. No rounding or automatic speed snapping.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ShutterMicros(u32);
+impl ShutterMicros {
+    pub fn new(duration: std::time::Duration) -> Result<Self> {
+        let micros = duration.as_micros();
+        if micros == 0
+            || micros > u128::from(u32::MAX)
+            || !duration.subsec_nanos().is_multiple_of(1000)
+        {
+            return Err(Error::Protocol(
+                "shutter must be an exact nonzero u32 microsecond duration".into(),
+            ));
+        }
+        Ok(Self(micros as u32))
+    }
+    pub fn duration(self) -> std::time::Duration {
+        std::time::Duration::from_micros(u64::from(self.0))
+    }
+    pub fn value(self) -> Value {
+        Value::U32(self.0)
+    }
+}
+/// f-number times 100: f/2.8 is 280. The camera descriptor supplies lens limits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ApertureHundredths(u16);
+impl ApertureHundredths {
+    pub fn new(hundredths: u16) -> Result<Self> {
+        if hundredths == 0 {
+            return Err(Error::Protocol("aperture must be nonzero".into()));
+        }
+        Ok(Self(hundredths))
+    }
+    pub fn hundredths(self) -> u16 {
+        self.0
+    }
+    pub fn value(self) -> Value {
+        Value::U16(self.0)
+    }
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CompensationMilliEv(pub i16);
+impl CompensationMilliEv {
+    pub fn value(self) -> Value {
+        Value::I16(self.0)
+    }
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u16)]
+pub enum ExposureProgram {
+    Manual = 1,
+    AperturePriority = 3,
+    ShutterPriority = 4,
+    Program = 6,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u16)]
+pub enum FocusMode {
+    Manual = 1,
+    Single = 0x8001,
+    Continuous = 0x8002,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u16)]
+pub enum DriveMode {
+    ContinuousHigh = 2,
+    ContinuousLow = 3,
+    Single = 4,
+    MultipleExposure = 5,
+    Movie = 8,
+    ExposureBracket = 0x0a,
+    IsoBracket = 0x0b,
+    FocusBracket = 0x0f,
+    PixelShift = 0x10,
+}
+
+pub async fn shutter<T: Transport>(s: &mut Session<T>, value: ShutterMicros) -> Result<Observed> {
+    change(s, Control::ExposureTime, &value.value()).await
+}
+pub async fn aperture<T: Transport>(
+    s: &mut Session<T>,
+    value: ApertureHundredths,
+) -> Result<Observed> {
+    change(s, Control::FNumber, &value.value()).await
+}
+pub async fn compensation<T: Transport>(
+    s: &mut Session<T>,
+    value: CompensationMilliEv,
+) -> Result<Observed> {
+    change(s, Control::Compensation, &value.value()).await
+}
+pub async fn iso<T: Transport>(s: &mut Session<T>, value: u16) -> Result<Observed> {
+    change(s, Control::Iso, &Value::U16(value)).await
+}
+pub async fn exposure_program<T: Transport>(
+    s: &mut Session<T>,
+    value: ExposureProgram,
+) -> Result<Observed> {
+    change(s, Control::ExposureProgram, &Value::U16(value as u16)).await
+}
+pub async fn focus_mode<T: Transport>(s: &mut Session<T>, value: FocusMode) -> Result<Observed> {
+    change(s, Control::FocusMode, &Value::U16(value as u16)).await
+}
+pub async fn drive_mode<T: Transport>(s: &mut Session<T>, value: DriveMode) -> Result<Observed> {
+    change(s, Control::Drive, &Value::U16(value as u16)).await
 }
