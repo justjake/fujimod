@@ -369,6 +369,7 @@ impl Body {
                 base,
                 count,
                 local,
+                span,
                 target: address,
             } => {
                 let layout = environment
@@ -379,7 +380,7 @@ impl Body {
                     self.constant(target(address)?);
                     self.constant(target(&instruction.next)?);
                 }
-                self.budget_miss(*base, *count, *local, layout);
+                self.budget_miss(*base, *count, *local, *span, layout);
                 if self.forward_block.is_some() {
                     self.forward_branch(target(address)?, true)?;
                 } else {

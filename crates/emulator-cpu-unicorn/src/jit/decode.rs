@@ -235,16 +235,27 @@ impl Cursor<'_> {
                 count: self.word()?,
                 offset: self.word()? as i32,
             },
-            Opcode::Debit => Operation::Debit {
-                base: self.register()?,
-                count: self.word()?,
-                local: match self.byte()? {
-                    0 => false,
-                    1 if guest == Guest::Aarch64 => true,
-                    _ => return Err("invalid TCI private block flag".into()),
-                },
-                target: self.word()?,
-            },
+            Opcode::Debit => {
+                let base = self.register()?;
+                let count = self.word()?;
+                let flags = self.byte()?;
+                let local = flags & 1 != 0;
+                if flags > 3 || (local && guest != Guest::Aarch64) {
+                    return Err("invalid TCI block accounting flags".into());
+                }
+                let span = if flags & 2 != 0 {
+                    Some((u64::from(self.word()?) << 32) | u64::from(self.word()?))
+                } else {
+                    None
+                };
+                Operation::Debit {
+                    base,
+                    count,
+                    local,
+                    span,
+                    target: self.word()?,
+                }
+            }
             Opcode::BranchIf => Operation::BranchIf {
                 lhs: self.register()?,
                 rhs: self.value()?,
@@ -386,10 +397,28 @@ mod tests {
                 base: r(3),
                 count: 0x01020304,
                 local: true,
+                span: None,
                 target: 0x5010
             }
         );
         assert!(arm.decode(&bytes, 0x5000).is_err());
+        let mut exact = bytes.to_vec();
+        exact[1] = 20;
+        exact[7] = 2;
+        exact.splice(8..8, [0, 0, 0, 0x80, 9, 0, 0, 0]);
+        assert!(matches!(
+            arm.decode(&exact, 0x5000).unwrap()[0].operation,
+            Operation::Debit {
+                span: Some(0x8000000000000009),
+                local: false,
+                ..
+            }
+        ));
+        exact[7] = 3;
+        assert!(arm.decode(&exact, 0x5000).is_err());
+        assert!(a64.decode(&exact, 0x5000).is_ok());
+        bytes[7] = 4;
+        assert!(a64.decode(&bytes, 0x5000).is_err());
         bytes[7] = 2;
         assert!(a64.decode(&bytes, 0x5000).is_err());
         bytes[7] = 0;

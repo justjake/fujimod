@@ -148,6 +148,7 @@ pub enum Operation {
         base: Register,
         count: u32,
         local: bool,
+        span: Option<u64>,
         target: u32,
     },
     BranchIf {
