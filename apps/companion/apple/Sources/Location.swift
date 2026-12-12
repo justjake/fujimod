@@ -55,14 +55,14 @@ final class LocationAdapter: NSObject, CLLocationManagerDelegate {
   func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
     switch manager.authorizationStatus {
     case .notDetermined: return
-    case .denied, .restricted: send?(.init(event: "locationPermission", granted: false))
-    default: send?(.init(event: "locationPermission", granted: true))
+    case .denied, .restricted: send?(.locationPermission(granted: false))
+    default: send?(.locationPermission(granted: true))
     }
   }
   func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-    for sample in locations { send?(.init(event: "location", fix: Fix(sample))) }
+    for sample in locations { send?(.location(fix: Fix(sample))) }
   }
   func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
-    send?(.init(event: "locationError", message: error.localizedDescription))
+    send?(.locationError(message: error.localizedDescription))
   }
 }

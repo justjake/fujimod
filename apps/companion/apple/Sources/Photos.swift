@@ -39,16 +39,16 @@ struct PhotosGrid: View {
   var body: some View {
     VStack(spacing: 0) {
       Picker(
-        "Source",
+        view.sourceLabel,
         selection: Binding(
-          get: { view.imported ? "imported" : "onCamera" }, set: { session.invoke($0) })
+          get: { view.source }, set: { session.invoke($0) })
       ) {
         ForEach(view.sources) { control in Text(control.title).tag(control.id) }
       }.pickerStyle(.segmented).frame(maxWidth: 420).padding(.horizontal, 18).padding(.vertical, 12)
-      if view.imported {
+      if view.source == "imported" {
         history
-      } else if let gallery = view.receiver.gallery {
-        cameraGrid(gallery)
+      } else if let gallery = view.receiver.gallery, let controls = view.galleryControls {
+        cameraGrid(gallery, controls)
       } else if let progress = view.progress {
         Spacer()
         ProgressView(value: progress).frame(maxWidth: 250)
@@ -65,18 +65,18 @@ struct PhotosGrid: View {
           }
         }
       }
-    }.background(.black).navigationTitle("Photos")
+    }.background(.black)
   }
 
   @ViewBuilder private var history: some View {
     if view.history.isEmpty {
-      ContentUnavailableView("No imports", systemImage: "photo.stack")
+      ContentUnavailableView(view.noImports, systemImage: "photo.stack")
     } else {
       ScrollView {
         LazyVGrid(columns: columns, spacing: 2) {
           ForEach(view.history) { receipt in
             Button {
-              session.invoke("open", id: receipt.id)
+              session.invoke(session.view.open, id: receipt.id)
             } label: {
               Thumbnail(url: Library.thumbnail(receipt.id)).aspectRatio(1, contentMode: .fit)
                 .overlay(alignment: .bottomTrailing) {
@@ -93,12 +93,14 @@ struct PhotosGrid: View {
     }
   }
 
-  private func cameraGrid(_ gallery: Status.Gallery) -> some View {
+  private func cameraGrid(_ gallery: Status.Gallery, _ controls: AppView.GalleryControls)
+    -> some View
+  {
     VStack(spacing: 10) {
       HStack {
         Text(view.receiver.camera).font(.subheadline).foregroundStyle(.secondary)
         Spacer()
-        if let done = view.galleryControls.first { CommandButton(done).labelStyle(.titleOnly) }
+        CommandButton(controls.done).labelStyle(.titleOnly)
       }.padding(.horizontal)
       if gallery.loading { ProgressView().controlSize(.small) }
       ScrollView {
@@ -106,7 +108,7 @@ struct PhotosGrid: View {
           ForEach(gallery.items) { item in
             let chosen = item.selected
             Button {
-              session.invoke("toggle", handle: item.handle)
+              session.invoke(controls.toggle, handle: item.handle)
             } label: {
               Thumbnail(
                 url: item.saved
@@ -134,21 +136,17 @@ struct PhotosGrid: View {
           }
         }.id(gallery.page)
       }
-      if !view.page.isEmpty {
+      if let paging = controls.paging {
         HStack {
-          ForEach(view.galleryControls.dropFirst().dropLast()) { control in
-            CommandButton(control).labelStyle(.iconOnly)
-            if control.action == "previous" {
-              Spacer()
-              Text(view.page).monospacedDigit()
-              Spacer()
-            }
-          }
-        }.padding(.horizontal, 24)
+          CommandButton(paging.previous)
+          Spacer()
+          Text(paging.position).monospacedDigit()
+          Spacer()
+          CommandButton(paging.next)
+        }.labelStyle(.iconOnly).padding(.horizontal, 24)
       }
-      if let download = view.galleryControls.last {
-        CommandButton(download).buttonStyle(.borderedProminent).controlSize(.large).tint(.blue)
-      }
+      CommandButton(controls.download).buttonStyle(.borderedProminent).controlSize(.large).tint(
+        .blue)
     }.padding(.bottom, 8)
   }
 }
@@ -165,56 +163,55 @@ struct PhotoDetail: View {
         .overlay(alignment: .bottomTrailing) {
           if detail.loading { ProgressView().padding(16) }
         }
-      if let issue = detail.issue { Text(issue).font(.footnote).foregroundStyle(.orange).padding() }
-      if detail.info {
-        Grid(alignment: .leading, horizontalSpacing: 24, verticalSpacing: 8) {
-          GridRow {
-            Text("Camera").foregroundStyle(.secondary)
-            Text(receipt.item.camera)
-          }
-          if let date = receipt.item.photo.time {
-            GridRow {
-              Text("Captured").foregroundStyle(.secondary)
-              Text(date.formatted())
-            }
-          }
-          GridRow {
-            Text("Saved").foregroundStyle(.secondary)
-            Text(receipt.saved.formatted())
-          }
-          GridRow {
-            Text("Size").foregroundStyle(.secondary)
-            Text(Int64(receipt.item.photo.size), format: .byteCount(style: .file))
-          }
-          GridRow {
-            Text("Geotag at import").foregroundStyle(.secondary)
-            Text(receipt.tagged ? "Added" : "None")
-          }
-        }.font(.subheadline).padding(18).panel().padding()
+      if !detail.immersive {
+        if let issue = detail.issue {
+          Text(issue).font(.footnote).foregroundStyle(.orange).padding()
+        }
+        if !detail.metadata.isEmpty {
+          ScrollView {
+            VStack(spacing: 10) {
+              ForEach(detail.metadata) { row in
+                switch row.value {
+                case .text(let value): LabeledContent(row.title, value: value)
+                case .cameraTime(let stamp):
+                  if let date = Capture.date(stamp) {
+                    LabeledContent(row.title, value: date.formatted())
+                  }
+                case .timestamp(let date): LabeledContent(row.title, value: date.formatted())
+                case .bytes(let count):
+                  LabeledContent(row.title, value: Int64(count), format: .byteCount(style: .file))
+                }
+              }
+            }.font(.subheadline).padding(18).panel()
+          }.scrollBounceBehavior(.basedOnSize).frame(maxWidth: 540, maxHeight: 190).padding(
+            .horizontal)
+        }
+        Filmstrip(detail: detail)
+        HStack(spacing: 16) {
+          CommandButton(detail.previous).labelStyle(.iconOnly).frame(width: 44, height: 44)
+            .keyboardShortcut(.leftArrow, modifiers: [])
+          Spacer(minLength: 0)
+          Text(detail.position).accessibilityIdentifier("photoPosition").monospacedDigit().font(
+            .subheadline
+          ).foregroundStyle(.secondary)
+          Spacer(minLength: 0)
+          CommandButton(detail.next).labelStyle(.iconOnly).frame(width: 44, height: 44)
+            .keyboardShortcut(.rightArrow, modifiers: [])
+        }.buttonStyle(.plain).padding(.horizontal, 12).frame(maxWidth: 600)
       }
-      Filmstrip(detail: detail)
-      HStack(spacing: 16) {
-        CommandButton(detail.previous).labelStyle(.iconOnly).frame(width: 44, height: 44)
-          .keyboardShortcut(.leftArrow, modifiers: [])
-        Spacer(minLength: 0)
-        Text(detail.position).accessibilityIdentifier("photoPosition").monospacedDigit().font(
-          .subheadline
-        ).foregroundStyle(.secondary)
-        Spacer(minLength: 0)
-        CommandButton(detail.next).labelStyle(.iconOnly).frame(width: 44, height: 44)
-          .keyboardShortcut(.rightArrow, modifiers: [])
-      }.buttonStyle(.plain).padding(.horizontal, 12).frame(maxWidth: 600)
     }.background(.black).navigationTitle(receipt.item.photo.filename)
+      .ignoresSafeArea(edges: detail.immersive ? .all : [])
+
       #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
+        .toolbar(detail.immersive ? .hidden : .visible, for: .navigationBar)
+        .statusBarHidden(detail.immersive)
       #endif
       .toolbar {
         if let full = detail.fullSize { CommandButton(full).labelStyle(.iconOnly) }
         if let edit = detail.edit { CommandButton(edit).labelStyle(.iconOnly) }
-        Button("Info", systemImage: detail.info ? "info.circle.fill" : "info.circle") {
-          session.invoke("info")
-        }
+        CommandButton(detail.info).labelStyle(.iconOnly)
       }
       .sheet(
         isPresented: Binding(
@@ -223,13 +220,13 @@ struct PhotoDetail: View {
         NavigationStack {
           Map(position: $position).onMapCameraChange {
             session.send(
-              .init(
-                event: "center", latitude: $0.region.center.latitude,
+              .center(
+                latitude: $0.region.center.latitude,
                 longitude: $0.region.center.longitude))
           }.overlay {
             Image(systemName: "plus.circle.fill").font(.title).foregroundStyle(.blue, .white)
               .allowsHitTesting(false)
-          }.navigationTitle("Photo location")
+          }.navigationTitle(detail.locationTitle)
             .toolbar {
               ToolbarItem(placement: .cancellationAction) { CommandButton(detail.cancel) }
               ToolbarItem(placement: .confirmationAction) { CommandButton(detail.save) }
@@ -257,7 +254,7 @@ private struct Filmstrip: View {
           ForEach(session.view.history) { item in
             let selected = item.id == detail.id
             Button {
-              session.invoke("open", id: item.id)
+              session.invoke(session.view.open, id: item.id)
             } label: {
               Thumbnail(url: Library.thumbnail(item.id))
                 .frame(width: selected ? 58 : 42, height: 46)
@@ -322,6 +319,10 @@ private struct ViewerImage: View {
               offset = clamp(translation: translation, scale: 2, photo: fitted, canvas: size)
             }
           }
+        }
+        .onTapGesture { session.invoke(detail.chrome.action) }
+        .accessibilityAction(named: Text(detail.chrome.title)) {
+          session.invoke(detail.chrome.action)
         }
         .gesture(
           MagnifyGesture().updating($scale) { value, state, _ in state = value.magnification }

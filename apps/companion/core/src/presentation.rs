@@ -9,6 +9,7 @@ use serde::Serialize;
 pub struct Destination {
     id: Tab,
     title: &'static str,
+    heading: &'static str,
     icon: &'static str,
 }
 
@@ -38,9 +39,78 @@ pub struct Section {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct GalleryControls {
+    done: Control,
+    toggle: Action,
+    paging: Option<Paging>,
+    download: Control,
+}
+
+#[derive(Serialize)]
+struct Paging {
+    previous: Control,
+    position: String,
+    next: Control,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+enum Value {
+    Text { value: String },
+    CameraTime { value: String },
+    Timestamp { value: f64 },
+    Bytes { value: u32 },
+}
+#[derive(Serialize)]
+struct Metadata {
+    title: &'static str,
+    value: Value,
+}
+
+fn metadata(r: &Receipt) -> Vec<Metadata> {
+    use Value::*;
+    vec![
+        Metadata {
+            title: "Camera",
+            value: Text {
+                value: r.item.camera.clone(),
+            },
+        },
+        Metadata {
+            title: "Captured",
+            value: CameraTime {
+                value: r.item.photo.capture_date.clone(),
+            },
+        },
+        Metadata {
+            title: "Saved",
+            value: Timestamp { value: r.saved },
+        },
+        Metadata {
+            title: "Size",
+            value: Bytes {
+                value: r.item.photo.size,
+            },
+        },
+        Metadata {
+            title: "Geotag at import",
+            value: Text {
+                value: if r.tagged { "Added" } else { "None" }.into(),
+            },
+        },
+    ]
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PhotoView {
     id: String,
-    info: bool,
+    info: Control,
+    metadata: Vec<Metadata>,
+    immersive: bool,
+    chrome: Control,
+    close: Action,
+    location_title: &'static str,
     previous: Control,
     next: Control,
     position: String,
@@ -71,13 +141,22 @@ pub struct AppView {
     issue: Option<String>,
     hint: Option<String>,
     activity: bool,
+    activity_button: Control,
+    dismiss: Action,
+    last_import: &'static str,
+    open: Action,
+    source_label: &'static str,
+    no_imports: &'static str,
+    connection: String,
+    favorites: &'static str,
+    unavailable: &'static str,
+    no_recipes: &'static str,
     log: Vec<String>,
     sources: Vec<Control>,
-    imported: bool,
+    source: Action,
     waiting: String,
     offer: Option<Control>,
-    gallery_controls: Vec<Control>,
-    page: String,
+    gallery_controls: Option<GalleryControls>,
     pub history_version: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub receipts: Option<std::sync::Arc<Vec<Receipt>>>,
@@ -168,38 +247,61 @@ impl Model {
         } else {
             status.clone()
         };
-        let mut gallery_controls = vec![];
-        let mut page = String::new();
-        if let Some((count, label)) = self.status.gallery_info() {
-            page = label;
-            let mut add = |action, title, icon| {
-                gallery_controls.push(button(
+        let gallery_controls = self.status.gallery_info().map(|(count, position)| {
+            let control = |action, title: String, icon| {
+                button(
                     action,
                     title,
                     icon,
                     self.run == Run::Running && self.status.action(action, None).is_some(),
-                ))
+                )
             };
-            add(Done, String::from("Done"), "dismiss");
-            if !page.is_empty() {
-                add(Previous, "Previous".into(), "previous");
-                add(Next, "Next".into(), "next");
+            GalleryControls {
+                done: control(Done, "Done".into(), "dismiss"),
+                toggle: Toggle,
+                paging: (!position.is_empty()).then(|| Paging {
+                    previous: control(Previous, "Previous".into(), "previous"),
+                    position,
+                    next: control(Next, "Next".into(), "next"),
+                }),
+                download: control(
+                    Download,
+                    if count == 0 {
+                        "Import".into()
+                    } else {
+                        format!("Import {count}")
+                    },
+                    "download",
+                ),
             }
-            add(
-                Download,
-                if count == 0 {
-                    "Import".into()
-                } else {
-                    format!("Import {count}")
-                },
-                "download",
-            );
-        }
+        });
         let detail = self.detail.as_ref().and_then(|d| {
             let r = self.history.iter().find(|r| r.item.id == d.id)?;
             Some(PhotoView {
                 id: d.id.clone(),
-                info: d.info,
+                info: Control {
+                    checked: Some(d.info),
+                    ..button(
+                        Info,
+                        "Info",
+                        if d.info { "infoFilled" } else { "info" },
+                        true,
+                    )
+                },
+                metadata: if d.info { metadata(r) } else { vec![] },
+                chrome: button(
+                    ToggleChrome,
+                    if d.immersive {
+                        "Show controls"
+                    } else {
+                        "Hide controls"
+                    },
+                    "expand",
+                    !d.editing,
+                ),
+                immersive: d.immersive,
+                close: Close,
+                location_title: "Photo location",
                 previous: button(
                     PreviousPhoto,
                     "Previous photo",
@@ -218,10 +320,10 @@ impl Model {
                     self.history.len()
                 ),
                 editing: d.editing,
-                loading: d.loading,
+                loading: d.task.is_some(),
                 issue: d.issue.clone(),
                 full_size: (r.full_size_asset().is_some() && !d.available).then(|| {
-                    if d.loading {
+                    if d.task.is_some() {
                         button(CancelFetch, "Cancel loading", "dismiss", true)
                     } else {
                         button(FullSize, "View full size", "expand", true)
@@ -236,7 +338,7 @@ impl Model {
                             "Add location"
                         },
                         "location",
-                        !d.loading,
+                        d.task.is_none(),
                     )
                 }),
                 remove: d
@@ -253,21 +355,25 @@ impl Model {
                 Destination {
                     id: Tab::Camera,
                     title: "Camera",
+                    heading: "Camera",
                     icon: "camera",
                 },
                 Destination {
                     id: Tab::Photos,
                     title: "Photos",
+                    heading: "Photos",
                     icon: "photos",
                 },
                 Destination {
                     id: Tab::Settings,
                     title: "Settings",
+                    heading: "Camera Settings",
                     icon: "settings",
                 },
                 Destination {
                     id: Tab::Recipes,
                     title: "Recipes",
+                    heading: "Recipes",
                     icon: "recipes",
                 },
             ],
@@ -322,6 +428,16 @@ impl Model {
             issue,
             hint,
             activity: self.activity,
+            activity_button: button(Activity, "Session activity", "activity", true),
+            dismiss: Dismiss,
+            last_import: "Last import",
+            open: Open,
+            source_label: "Source",
+            no_imports: "No imports",
+            connection: format!("PC AUTO SAVE · {}", self.name),
+            favorites: "Favorites",
+            unavailable: "Unavailable",
+            no_recipes: "No recipes",
             log: if self.activity {
                 self.log.iter().rev().cloned().collect()
             } else {
@@ -331,11 +447,10 @@ impl Model {
                 button(OnCamera, "On Camera", "camera", true),
                 button(Imported, "Imported", "photos", true),
             ],
-            imported: self.imported,
+            source: if self.imported { Imported } else { OnCamera },
             waiting,
             offer,
             gallery_controls,
-            page,
             history_version: self.history_version,
             receipts: Some(self.history.clone()),
             detail,

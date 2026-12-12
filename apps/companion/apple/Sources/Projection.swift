@@ -28,8 +28,11 @@ struct GalleryAction: Codable {
   var enabled: Bool?
 }
 
+enum Screen: String, Codable { case camera, photos, settings, recipes }
+
 struct Destination: Decodable, Identifiable {
-  let id: String
+  let id: Screen
+  let heading: String
   let title: String
   let icon: String
 }
@@ -52,7 +55,23 @@ struct SettingsSection: Decodable, Identifiable {
 
 struct Detail: Decodable, Identifiable {
   let id: String
-  let info: Bool
+  let info: Control
+  let immersive: Bool
+  let chrome: Control
+  let close: String
+  let locationTitle: String
+  let metadata: [Metadata]
+  struct Metadata: Decodable, Identifiable {
+    let title: String
+    var id: String { title }
+    let value: Value
+    enum Value: Decodable {
+      case text(value: String)
+      case cameraTime(value: String)
+      case timestamp(value: Date)
+      case bytes(value: UInt32)
+    }
+  }
   let next: Control
   let previous: Control
   let position: String
@@ -69,7 +88,7 @@ struct Detail: Decodable, Identifiable {
 struct AppView: Decodable {
   let receiver: Status
   let destinations: [Destination]
-  let tab: String
+  let tab: Screen
   let settings: [SettingsSection]
   let camera: String?
   let illustration: String
@@ -83,11 +102,31 @@ struct AppView: Decodable {
   let activity: Bool
   let log: [String]
   let sources: [Control]
-  let imported: Bool
+  let activityButton: Control
+  let dismiss: String
+  let lastImport: String
+  let open: String
+  let sourceLabel: String
+  let noImports: String
+  let connection: String
+  let favorites: String
+  let unavailable: String
+  let noRecipes: String
+  let source: String
   let waiting: String
   let offer: Control?
-  let galleryControls: [Control]
-  let page: String
+  let galleryControls: GalleryControls?
+  struct GalleryControls: Decodable {
+    let done: Control
+    let toggle: String
+    let paging: Paging?
+    let download: Control
+    struct Paging: Decodable {
+      let previous: Control
+      let position: String
+      let next: Control
+    }
+  }
   let historyVersion: UInt64
   var receipts: [Receipt]?
   var history: [Receipt] { receipts ?? [] }
@@ -95,47 +134,48 @@ struct AppView: Decodable {
   let slots: [String]
 }
 
-struct Input: Encodable {
-  let event: String
-  var action: String?
-  var tab: String?
-  var id: String?
-  var handle: UInt32?
-  var name: String?
-  var hotspot: Bool?
-  var camera: String?
-  var resume: Bool?
-  var run: UInt64?
-  var granted: Bool?
-  var items: [Receipt]?
-  var item: Receipt?
-  var message: String?
-  var fix: Fix?
-  var time: Date?
-  var latitude: Double?
-  var longitude: Double?
-  var available: Bool?
-  var editable: Bool?
-  var located: Bool?
-  var error: String?
+// Control IDs are opaque. A new menu item using existing effects needs no shell change.
+enum ReadAccess: String, Encodable { case undetermined, denied, limited, full }
+enum AssetFailure: String, Encodable { case missing, denied, unavailable }
+
+enum Input: Encodable {
+  case refresh
+  case launch(name: String, hotspot: Bool, camera: String? = nil, resume: Bool)
+  case navigate(tab: Screen)
+  case invoke(action: String, id: String? = nil, handle: UInt32? = nil)
+  case permission(run: UInt64, granted: Bool)
+  case ended(run: UInt64)
+  case failure(message: String)
+  case history(items: [Receipt])
+  case locationPermission(granted: Bool)
+  case location(fix: Fix)
+  case locationError(message: String)
+  case match(time: Date)
+  case photoAccess(access: ReadAccess, request: UInt64? = nil)
+  case asset(
+    request: UInt64, available: Bool, editable: Bool, located: Bool, failure: AssetFailure? = nil,
+    error: String? = nil)
+  case center(latitude: Double, longitude: Double)
+  case activity(message: String)
 }
 
-struct Operation: Decodable {
-  enum Kind: String, Decodable {
-    case loadHistory, authorizePhotos, receive, stop, preferences, gallery
-    case authorizeLocation, track, matched, openUrl, fetch, cancelFetch, setLocation
-  }
-  let effect: Kind
-  let run: UInt64?
-  let camera: String?
-  let enabled: Bool?
-  let resume: Bool?
-  let input: GalleryAction?
-  let url: URL?
-  let fix: Fix?
-  let id: String?
-  let point: [Double]?
+enum Operation: Decodable {
+  case loadHistory
+  case authorizePhotos(run: UInt64)
+  case receive(run: UInt64, camera: String?)
+  case stop
+  case preferences(camera: String?, resume: Bool)
+  case gallery(input: GalleryAction)
+  case authorizeLocation
+  case track(enabled: Bool)
+  case matched(fix: Fix?)
+  case openUrl(url: URL)
+  case authorizeRead(request: UInt64)
+  case fetch(request: UInt64, id: String)
+  case cancelFetch
+  case setLocation(request: UInt64, id: String, point: [Double]?)
 }
+
 struct Frame: Decodable {
   var view: AppView
   let effects: [Operation]
