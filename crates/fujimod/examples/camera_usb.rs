@@ -2,10 +2,10 @@
 use fujimod::{
     camera::{
         fuji::{
-            archive, backup,
+            archive, backup, battery,
             controls::{self, Control},
             focus::Cell,
-            media,
+            media, monitor,
             recipe::{MAX_RECIPE_BYTES, Recipe},
             settings,
             tether::{CaptureSink, FocusArea, Frame, Tether, Timing},
@@ -21,12 +21,14 @@ use std::{
     time::Duration,
 };
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-const HELP: &str = "camera_usb inspect | controls | list | download HANDLE FILE MAX_BYTES | event | slot N | export-recipe N FILE | review-recipe N FILE | apply-recipe N FILE RECOVERY --qualification REFERENCE | archive FILE | diff FILE | backup FILE [--receipt RECEIPT] | focus-area [X Y SIZE] | focus-position [POSITION] | histogram | autofocus | preview JPEG | shoot DIRECTORY FILES_PER_EXPOSURE | drain DIRECTORY";
+const HELP: &str = "camera_usb inspect | controls | battery | watch POLLS HEX_PROPERTY... | list | download HANDLE FILE MAX_BYTES | event | slot N | export-recipe N FILE | review-recipe N FILE | apply-recipe N FILE RECOVERY --qualification REFERENCE | archive FILE | diff FILE | backup FILE [--receipt RECEIPT] | focus-area [X Y SIZE] | focus-position [POSITION] | histogram | autofocus | preview JPEG | shoot DIRECTORY FILES_PER_EXPOSURE | drain DIRECTORY";
 
 #[derive(Debug)]
 enum Task<'a> {
     Inspect,
     Controls,
+    Battery,
+    Watch(NonZeroU32, monitor::Monitor),
     List,
     Download(u32, &'a Path, u64),
     #[cfg(not(target_arch = "wasm32"))]
@@ -76,6 +78,23 @@ fn parse(args: &[String]) -> Result<Task<'_>> {
     Ok(match v.as_slice() {
         ["inspect"] => Task::Inspect,
         ["controls"] => Task::Controls,
+        ["battery"] => Task::Battery,
+        ["watch", count, properties @ ..] => {
+            if properties.len() > monitor::MAX_PROPERTIES {
+                return Err(HELP.into());
+            }
+            let codes = properties
+                .iter()
+                .map(|s| {
+                    let hex = s.strip_prefix("0x").unwrap_or(s);
+                    if hex.len() != 4 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+                        return Err(HELP.into());
+                    }
+                    Ok(u16::from_str_radix(hex, 16)?)
+                })
+                .collect::<Result<Vec<_>>>()?;
+            Task::Watch(count.parse()?, monitor::Monitor::new(&codes)?)
+        }
         ["list"] => Task::List,
         ["download", handle, file, cap] => {
             let handle = match handle.strip_prefix("0x") {
@@ -355,6 +374,43 @@ async fn run<T: ptp::StreamingTransport>(s: &mut Session<T>, task: Task<'_>) -> 
             .await?
             {
                 println!("{item:?}");
+            }
+        }
+        Task::Battery => {
+            use battery::Observation;
+            for reading in battery::read(s, battery::Limits::default(), || false).await? {
+                print!("{:?} ", reading.control);
+                match reading.observation {
+                    Observation::Described { property, encoding } => {
+                        println!("{:?} {encoding:?}", property.data_type);
+                    }
+                    Observation::NotAdvertised => println!("not advertised"),
+                    Observation::Refused(code) => println!("refused {code:#06x}"),
+                    Observation::OpaqueDescriptor(bytes) => {
+                        println!("opaque ({} bytes)", bytes.len())
+                    }
+                }
+            }
+        }
+        Task::Watch(count, mut monitor) => {
+            for index in 0..count.get() {
+                if index > 0 {
+                    futures_timer::Delay::new(Duration::from_millis(500)).await;
+                }
+                let poll = monitor.poll(s, || false).await?;
+                println!("{} {:?}", index + 1, poll.kind);
+                if poll.kind == monitor::Kind::Changes {
+                    for delta in poll.deltas {
+                        println!(
+                            "{:#06x} {:?} -> {:?}",
+                            delta.code, delta.before, delta.after
+                        );
+                    }
+                } else {
+                    for (code, state) in poll.states {
+                        println!("{code:#06x} {state:?}");
+                    }
+                }
             }
         }
         Task::Controls => {
@@ -738,4 +794,23 @@ fn backup_requires_distinct_new_output_paths_before_connecting() {
     assert!(parse(&pair).is_err());
     std::fs::write(file, b"existing").unwrap();
     assert!(parse(&["backup", file].map(String::from)).is_err());
+}
+
+#[test]
+fn watch_requires_unique_hex_properties_and_nonzero_poll_count_before_connecting() {
+    assert!(matches!(parse(&["battery".into()]), Ok(Task::Battery)));
+    assert!(
+        matches!(parse(&["watch", "3", "0x5007", "D028"].map(String::from)), Ok(Task::Watch(n, _)) if n.get() == 3)
+    );
+    for args in [
+        vec!["watch", "3"],
+        vec!["watch", "0", "5007"],
+        vec!["watch", "1", "d028", "0xD028"],
+        vec!["watch", "2", "500"],
+        vec!["watch", "2", "ffff"],
+        vec!["watch", "2", "0000"],
+        vec!["watch", "2", "+001"],
+    ] {
+        assert!(parse(&args.into_iter().map(String::from).collect::<Vec<_>>()).is_err());
+    }
 }

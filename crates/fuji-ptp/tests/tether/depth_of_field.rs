@@ -108,3 +108,51 @@ fn generic_control_cannot_bypass_ambiguous_property_guard() {
         assert!(s.into_inner().into_inner().0.is_empty());
     });
 }
+
+#[test]
+fn poll_and_battery_reads_respect_tether_ownership() {
+    use fujimod_fuji_ptp::{battery, monitor};
+    block_on(async {
+        let mut monitor = monitor::Monitor::new(&[0xd028]).unwrap();
+        let mut s = session(vec![
+            get(0xd16e, 5),
+            get(0xd207, 2),
+            gfx(),
+            descriptor(1, 2),
+            get(0xd028, 1),
+            descriptor(1, 2),
+            gfx(),
+            gfx(),
+            get(0xd207, 2),
+            set(0xd207, 1),
+            get(0xd207, 1),
+        ]);
+        let mut tether = Tether::usb(&mut s, timing()).await.unwrap();
+        let baseline = tether.poll_controls(&mut monitor, || false).await.unwrap();
+        assert_eq!(
+            baseline.states[&0xd028],
+            monitor::State::Value(Value::U16(1))
+        );
+        let readings = tether
+            .batteries(battery::Limits::default(), || false)
+            .await
+            .unwrap();
+        assert!(
+            readings
+                .iter()
+                .all(|r| matches!(r.observation, battery::Observation::NotAdvertised))
+        );
+        tether.release().await.unwrap();
+        assert_eq!(
+            tether.poll_controls(&mut monitor, || false).await,
+            Err(monitor::PollError::Released)
+        );
+        assert!(
+            tether
+                .batteries(battery::Limits::default(), || false)
+                .await
+                .is_err()
+        );
+        assert!(s.into_inner().into_inner().0.is_empty());
+    });
+}
