@@ -276,7 +276,9 @@ private struct Camera: View {
         }.contentShape(Rectangle())
       }.buttonStyle(.plain).accessibilityIdentifier("latestImport")
       if view.recent.count > 1 {
-        HStack(spacing: 5) {
+        LazyVGrid(
+          columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: 5), spacing: 5
+        ) {
           ForEach(view.recent.dropFirst(), id: \.self) { id in
             if let item = view.history.first(where: { $0.id == id }) {
               Button {
@@ -291,11 +293,10 @@ private struct Camera: View {
               }.buttonStyle(.plain).accessibilityLabel(item.item.photo.filename)
             }
           }
-        }.frame(maxHeight: 96).padding(.top, 2)
+        }.padding(.top, 2)
       }
     }
   }
-
 }
 
 extension View {

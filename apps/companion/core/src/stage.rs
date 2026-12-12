@@ -46,9 +46,8 @@ impl<'a> Inbox<'a> {
 
 impl Destination for Inbox<'_> {
     fn saved(&self, camera: &str, photo: &Photo) -> bool {
-        self.folder
-            .join(format!("{}.saved", id(camera, photo)))
-            .is_file()
+        let path = self.folder.join(format!("{}.saved", id(camera, photo)));
+        committed(&path).is_some()
     }
     async fn resume(&mut self, _: &str, photo: &Photo) -> Result<u32> {
         if photo.size == 0
@@ -128,24 +127,27 @@ impl Drop for Inbox<'_> {
     }
 }
 
+// The sender may stop retrying permanently on a positive acknowledgment.
+// Apply the same integrity check here as when restoring the visible library.
+fn committed(path: &Path) -> Option<Receipt> {
+    if path.extension()? != "saved" {
+        return None;
+    }
+    let receipt: Receipt = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
+    let item = &receipt.item;
+    if path.file_stem()?.to_str()? != item.id || item.id != id(&item.camera, &item.photo) {
+        return None;
+    }
+    Some(receipt)
+}
+
 pub(super) fn history(folder: &Path) -> Vec<Receipt> {
     let Ok(files) = fs::read_dir(folder) else {
         return vec![];
     };
     files
         .flatten()
-        .filter_map(|file| {
-            let path = file.path();
-            if path.extension()? != "saved" {
-                return None;
-            }
-            let receipt: Receipt = serde_json::from_slice(&fs::read(&path).ok()?).ok()?;
-            let item = &receipt.item;
-            if path.file_stem()?.to_str()? != item.id || item.id != id(&item.camera, &item.photo) {
-                return None;
-            }
-            Some(receipt)
-        })
+        .filter_map(|file| committed(&file.path()))
         .collect()
 }
 
@@ -189,8 +191,12 @@ mod tests {
         });
         let path = folder.join(format!("{}.saved", id("camera", &photo)));
         let contents = fs::read(&path).unwrap();
-        let bad = folder.join("wrong.saved");
+        let inbox = Inbox::new(&folder, &shell).unwrap();
+        assert!(inbox.saved("camera", &photo));
+        let bad = folder.join(format!("{}.saved", id("other", &photo)));
         fs::write(&bad, contents).unwrap();
+        assert!(!inbox.saved("other", &photo));
+        drop(inbox);
         let items = history(&folder);
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].item.photo, photo);
@@ -229,7 +235,7 @@ mod tests {
             assert!(!inbox.saved("camera", &photo));
             let saved = folder.join(format!("{}.saved", id("camera", &photo)));
             fs::write(&saved, b"receipt").unwrap();
-            assert!(inbox.saved("camera", &photo));
+            assert!(!inbox.saved("camera", &photo));
             assert!(!inbox.saved("other", &photo));
             let changed = Photo { size: 4, ..photo };
             assert!(!inbox.saved("camera", &changed));
