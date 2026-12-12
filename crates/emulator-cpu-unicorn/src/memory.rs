@@ -130,6 +130,9 @@ struct State {
     cores: Vec<bool>,
     views: Vec<View>,
     bindings: Vec<View>,
+    // Consecutive DMA writes tend to touch the same page. This proves only
+    // the correspondence of host and physical bytes, never write visibility.
+    validated_page: Option<(usize, u64)>,
     pages: HashMap<usize, Page>,
     watches: HashMap<usize, Vec<u64>>,
     exclusive_pages: HashSet<u64>,
@@ -454,7 +457,15 @@ impl Memory {
         let Some(physical) = physical else {
             return Ok(());
         };
-        for v in &self.state().bindings {
+        Self::validate_span(&self.state().bindings, pointer, bytes, physical)
+    }
+    fn validate_span(
+        bindings: &[View],
+        pointer: usize,
+        bytes: usize,
+        physical: u64,
+    ) -> Result<(), String> {
+        for v in bindings {
             let Some(other) = v.physical else {
                 continue;
             };
@@ -484,6 +495,7 @@ impl Memory {
         physical: Option<u64>,
     ) {
         let mut s = self.state();
+        s.validated_page = None;
         s.bindings.push(View {
             core,
             address,
@@ -506,11 +518,14 @@ impl Memory {
             .collect()
     }
     pub(crate) fn undeclare(&self, core: usize, address: u64, bytes: usize) {
-        Self::remove_range(&mut self.state().bindings, core, address, bytes);
+        let mut s = self.state();
+        s.validated_page = None;
+        Self::remove_range(&mut s.bindings, core, address, bytes);
     }
     pub(crate) fn forget(&self, core: usize) {
         let mut s = self.state();
         s.views.retain(|v| v.core != core);
+        s.validated_page = None;
         s.bindings.retain(|v| v.core != core);
         s.watches.remove(&core);
         s.invalidations
@@ -943,6 +958,28 @@ impl Memory {
         }
         Ok(changed)
     }
+    fn validate_write(&self, pointer: usize, bytes: usize, physical: u64) -> Result<(), String> {
+        const PAGE: usize = 4096;
+        let offset = pointer % PAGE;
+        let mut state = self.state();
+        if bytes <= PAGE - offset
+            && let Some(base) = physical.checked_sub(offset as u64)
+            && base.checked_add(PAGE as u64).is_some()
+            && (pointer - offset).checked_add(PAGE).is_some()
+        {
+            let page = (pointer - offset, base);
+            if state.validated_page == Some(page) {
+                return Ok(());
+            }
+            if Self::validate_span(&state.bindings, page.0, PAGE, base).is_ok() {
+                state.validated_page = Some(page);
+                return Ok(());
+            }
+        }
+        // A page may contain unrelated sub-page mappings. A conflict outside
+        // the actual write must neither reject the write nor certify the page.
+        Self::validate_span(&state.bindings, pointer, bytes, physical)
+    }
     pub(crate) fn backing_written(
         &self,
         physical: u64,
@@ -952,7 +989,7 @@ impl Memory {
         if bytes == 0 {
             return Ok(false);
         }
-        self.validate_mapping(pointer, bytes, Some(physical))?;
+        self.validate_write(pointer, bytes, physical)?;
         self.shared
             .monitors
             .lock()
@@ -1111,6 +1148,40 @@ mod tests {
         let owner_ref: Rc<dyn CodeOwner> = owner.clone();
         let id = memory.register(Rc::downgrade(&owner_ref));
         (id, owner_ref)
+    }
+
+    #[test]
+    fn dma_validation_is_scoped_to_both_addresses_and_current_bindings() {
+        let memory = Memory::default();
+        let peer = memory.shared().processor();
+        let (id, _owner) = register_owner(&peer, &Rc::new(RecordingOwner::default()));
+        peer.declare(id, 0, 0x4000, 4096, Some(0x8000));
+        memory.backing_written(0x8000, 0x4000, 4).unwrap();
+        assert_eq!(memory.state().validated_page, Some((0x4000, 0x8000)));
+        memory.backing_written(0x8010, 0x4010, 4).unwrap();
+        assert!(memory.backing_written(0x9010, 0x4010, 4).is_err());
+        assert!(memory.backing_written(0x8010, 0x5010, 4).is_err());
+        peer.undeclare(id, 0, 4096);
+        memory.backing_written(0x8000, 0x4000, 4).unwrap();
+        peer.declare(id, 0, 0x4000, 4096, Some(0x9000));
+        assert!(memory.backing_written(0x8000, 0x4000, 4).is_err());
+        memory.backing_written(0x9000, 0x4000, 4).unwrap();
+        peer.forget(id);
+        assert_eq!(memory.state().validated_page, None);
+    }
+
+    #[test]
+    fn dma_validation_checks_crossings_and_allows_distinct_subpage_bindings() {
+        let memory = Memory::default();
+        memory.declare(0, 0, 0x4ff0, 16, Some(0xaff0));
+        memory.backing_written(0x8000, 0x4000, 4).unwrap();
+        assert!(memory.state().validated_page.is_none());
+        assert!(memory.backing_written(0x8fef, 0x4fef, 2).is_err());
+        memory.declare(0, 16, 0x5000, 4096, Some(0xb000));
+        memory.backing_written(0xb000, 0x5000, 4).unwrap();
+        memory.declare(0, 4112, 0x6000, 4096, Some(0xd000));
+        memory.backing_written(0xb000, 0x5000, 4).unwrap();
+        assert!(memory.backing_written(0xbfff, 0x5fff, 2).is_err());
     }
 
     #[test]
