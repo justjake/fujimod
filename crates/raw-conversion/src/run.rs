@@ -2,6 +2,7 @@
 //! result in `manifest.jsonl`, one line per finished job, so an interrupted
 //! run resumes where it stopped.
 mod files;
+use crate::output::Format;
 use crate::profile::{Field, Profile, ProfilePass, Settings};
 use fujimod_ptp::{self as ptp, DeviceInfo, Session, Transport};
 use serde::{Deserialize, Serialize};
@@ -89,9 +90,17 @@ pub struct Adjusted {
     pub camera: u32,
 }
 
+// Entries written before multiple formats were supported always contain JPEGs.
+fn default_format() -> Format {
+    Format::Jpeg
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Output {
     pub file: String,
+    /// Actual format, independently detected from the image header.
+    #[serde(default = "default_format")]
+    pub format: Format,
     pub sha256: String,
     pub bytes: usize,
     pub width: u16,
@@ -112,8 +121,8 @@ pub struct Entry {
     pub raf_sha256: String,
     pub settings: serde_json::Value,
     pub camera: Camera,
-    /// `converted`, or `unsupported` when the body lacks or refused a setting
-    /// the job names; nothing is converted then.
+    /// `converted`, `substituted` for a camera fallback, `unsupported` for a
+    /// refused profile, or `failed` for a job to retry.
     pub status: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
@@ -370,17 +379,20 @@ pub async fn execute<T: ptp::StreamingTransport>(
             record(&options.out, entry)?;
             continue;
         }
-        let name = format!("{}.jpg", job.id);
-        let jpeg = match convert(
-            session,
-            options.conversion_timeout,
-            &options.out.join(&name),
-        )
-        .await?
-        {
-            Ok(jpeg) => jpeg,
-            Err(reason) => {
-                // A refusal or timeout may pass: a later run tries the job again.
+        let requested = settings.format();
+        let image = match convert(session, options, &job.id, requested).await? {
+            Conversion::Saved(image) => image,
+            Conversion::Timeout => {
+                let reason = format!(
+                    "no converted image for {}. Resolve the pending conversion before retrying",
+                    job.id
+                );
+                entry.status = "failed".into();
+                entry.reason = Some(reason.clone());
+                record(&options.out, entry)?;
+                return Err(reason);
+            }
+            Conversion::Refused(reason) => {
                 entry.status = "failed".into();
                 log(&format!("{}: skipped, {reason}", job.id));
                 entry.reason = Some(reason);
@@ -388,18 +400,37 @@ pub async fn execute<T: ptp::StreamingTransport>(
                 continue;
             }
         };
-        let (summary, inspect_error) = match crate::jpeg::inspect(&jpeg.header) {
-            Ok(s) => (s, None),
-            Err(e) => (Default::default(), Some(e)),
+        if image.format != requested {
+            entry.status = "substituted".into();
+            let reason = format!("camera returned {:?} for {requested:?}", image.format);
+            log(&format!("{}: {reason}", job.id));
+            entry.reason = Some(reason);
+        }
+        let inspection = if image.format == Format::Jpeg {
+            crate::jpeg::inspect(&image.header)
+        } else {
+            image
+                .format
+                .dimensions(&image.header)
+                .map(|(width, height)| crate::jpeg::Summary {
+                    width,
+                    height,
+                    ..Default::default()
+                })
+        };
+        let (summary, inspect_error) = match inspection {
+            Ok(info) => (info, None),
+            Err(error) => (Default::default(), Some(error)),
         };
         log(&format!(
-            "{}: {}x{} {} bytes",
-            job.id, summary.width, summary.height, jpeg.bytes
+            "{}: {:?}, {} bytes",
+            image.name, image.format, image.bytes
         ));
         entry.output = Some(Output {
-            file: name,
-            sha256: jpeg.sha256,
-            bytes: jpeg.bytes,
+            file: image.name,
+            format: image.format,
+            sha256: image.sha256,
+            bytes: image.bytes,
             width: summary.width,
             height: summary.height,
             maker_note: summary.maker_note,
@@ -423,7 +454,8 @@ fn job_fields(job: &Settings, film: Option<crate::profile::Film>) -> Vec<Field> 
         .into_iter()
         .map(|(f, _)| f)
         .collect();
-    fields.retain(|f| *f != Field::FileType && (*f != Field::FilmSimulation || job.film.is_some()));
+    // Never silently accept a rewritten format, even if inherited from the base.
+    fields.retain(|f| *f != Field::FilmSimulation || job.film.is_some());
     if job.monochrome_warm_cool.is_none() {
         fields.retain(|f| *f != Field::MonochromeWarmCool);
     }
@@ -532,14 +564,21 @@ pub(crate) async fn result_handle<T: Transport>(
     Ok(now.difference(before).next().copied())
 }
 
-/// Starts conversion and saves the output before releasing it from camera RAM.
-/// Objects that were already present are left alone. The inner error is a
-/// conversion the camera refused or never finished; the run goes on without it.
+enum Conversion {
+    Saved(files::Image),
+    Refused(String),
+    Timeout,
+}
+
+/// Save before releasing camera RAM. A refusal resolves the job. An unresolved
+/// timeout must stop the batch to prevent attributing a late result to another RAF.
 async fn convert<T: ptp::StreamingTransport>(
     session: &mut Session<T>,
-    timeout: Duration,
-    path: &Path,
-) -> Result<Result<files::Jpeg, String>, String> {
+    options: &Options,
+    id: &str,
+    requested: Format,
+) -> Result<Conversion, String> {
+    let timeout = options.conversion_timeout;
     let before = handles(session).await?;
     let start = session
         .call(
@@ -550,7 +589,7 @@ async fn convert<T: ptp::StreamingTransport>(
         .await;
     match start {
         Err(ptp::Error::Response { code, .. }) => {
-            return Ok(Err(format!(
+            return Ok(Conversion::Refused(format!(
                 "camera refused the conversion with {code:#06x}"
             )));
         }
@@ -562,15 +601,13 @@ async fn convert<T: ptp::StreamingTransport>(
         if let Some(h) = result_handle(session, &before).await? {
             break h;
         }
-        if started.elapsed() >= timeout {
-            return Ok(Err(discard_late(session, &before, timeout).await?));
+        let remaining = timeout.saturating_sub(started.elapsed());
+        if remaining.is_zero() {
+            return Ok(Conversion::Timeout);
         }
-        futures_timer::Delay::new(poll).await;
+        futures_timer::Delay::new(poll.min(remaining)).await;
     };
-    let jpeg = files::save(session, handle, path).await?;
-    if !jpeg.header.starts_with(&[0xff, 0xd8]) {
-        return Err("unexpected output, leaving camera object in place".into());
-    }
+    let image = files::save(session, handle, &options.out, id, requested).await?;
     if result_handle(session, &before).await? != Some(handle) {
         return Err("conversion output changed after saving".into());
     }
@@ -578,30 +615,7 @@ async fn convert<T: ptp::StreamingTransport>(
         .delete_object(handle)
         .await
         .map_err(|e| e.to_string())?;
-    Ok(Ok(jpeg))
-}
-
-/// After a timeout, waits one more timeout for the image the camera may still
-/// produce and deletes it, so the next job cannot take it for its own.
-async fn discard_late<T: Transport>(
-    session: &mut Session<T>,
-    before: &BTreeSet<u32>,
-    timeout: Duration,
-) -> Result<String, String> {
-    let poll = Duration::from_millis(500);
-    let started = std::time::Instant::now();
-    loop {
-        if let Some(h) = result_handle(session, before).await? {
-            call(session, ptp::DELETE_OBJECT, &[h, 0], None).await?;
-            return Ok(format!(
-                "no converted image after {timeout:?}; the late image was deleted"
-            ));
-        }
-        if started.elapsed() >= timeout {
-            return Ok(format!("no converted image after {timeout:?}"));
-        }
-        futures_timer::Delay::new(poll).await;
-    }
+    Ok(Conversion::Saved(image))
 }
 
 fn record(out: &Path, mut entry: Entry) -> Result<(), String> {
@@ -805,13 +819,13 @@ mod tests {
     }
 
     #[test]
-    fn refused_or_unfinished_conversions_are_skipped() {
+    fn a_refusal_allows_the_next_job_but_a_timeout_stops_the_batch() {
         let s = setup("noconvert");
         let mut camera = FakeCamera::new(512);
         camera.refuse_conversion = Some(1);
         camera.drop_conversion = Some(2);
         let (result, camera) = run(&s, camera);
-        result.unwrap();
+        assert!(result.unwrap_err().contains("pending conversion"));
         let entries = manifest(&s);
         assert!(
             entries[0]
@@ -828,30 +842,32 @@ mod tests {
                 .contains("no converted image")
         );
         assert_eq!(entries[1].status, "failed");
-        assert!(entries[2..].iter().all(|e| e.status == "converted"));
-        assert_eq!(camera.conversions, 2);
+        assert_eq!(entries.len(), 2);
+        assert_eq!(camera.conversions, 0);
         assert!(!finished(&s.options.out).contains(&entries[0].id));
         std::fs::remove_dir_all(&s.dir).unwrap();
     }
 
     #[test]
-    fn a_late_image_is_deleted_before_the_next_job() {
-        let s = setup("late");
+    fn a_late_image_remains_on_camera_without_starting_the_next_job() {
+        let mut s = setup("late");
+        s.options.conversion_timeout = Duration::ZERO;
         let mut camera = FakeCamera::new(512);
         camera.late_conversion = Some(1);
-        let (result, camera) = run(&s, camera);
-        result.unwrap();
-        let entries = manifest(&s);
-        assert_eq!(entries[0].status, "failed");
-        assert!(
-            entries[0]
-                .reason
-                .as_ref()
-                .unwrap()
-                .contains("late image was deleted")
-        );
-        assert!(entries[1..].iter().all(|e| e.status == "converted"));
-        assert!(camera.objects.is_empty());
+        block_on(async {
+            let mut session = Session::open(UsbTransport::new(camera)).await.unwrap();
+            let result = execute(&mut session, &s.file, &s.options, |_| {}).await;
+            assert!(result.unwrap_err().contains("pending conversion"));
+            let entries = manifest(&s);
+            assert_eq!(entries.len(), 1);
+            assert_eq!(entries[0].status, "failed");
+            for _ in 0..4 {
+                handles(&mut session).await.unwrap();
+            }
+            let camera = session.close().await.unwrap().into_inner();
+            assert_eq!(camera.conversions, 1);
+            assert!(camera.objects[&16].starts_with(&[0xff, 0xd8]));
+        });
         std::fs::remove_dir_all(&s.dir).unwrap();
     }
 
