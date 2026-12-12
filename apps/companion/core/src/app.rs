@@ -1056,6 +1056,7 @@ mod tests {
         );
         let v = view(frame);
         assert_eq!(v["source"], "imported");
+        assert_eq!(v["primaryRow"], false);
         assert!(v["hint"].is_null());
         assert!(v["offer"].is_null());
         assert_eq!(v["sources"].as_array().unwrap().len(), 1);
@@ -1085,7 +1086,9 @@ mod tests {
         assert_eq!(view(invoke(&app, "geotag"))["status"], "Keep app open");
         invoke(&app, "stop");
         let frame = send(&app, json!({"ended":{"run":1}}));
-        assert_eq!(view(frame)["status"], "Start receiving");
+        let stopped = view(frame);
+        assert_eq!(stopped["status"], "Start receiving");
+        assert_eq!(stopped["primaryRow"], true);
     }
 
     #[test]

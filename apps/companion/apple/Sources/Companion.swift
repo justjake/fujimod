@@ -205,6 +205,18 @@ private struct Camera: View {
     }
   }
 
+  private func receiverRow<Trailing: View>(@ViewBuilder trailing: () -> Trailing) -> some View {
+    HStack(spacing: 14) {
+      Image(systemName: "wifi").font(.title3).frame(width: 26).accessibilityHidden(true)
+      VStack(alignment: .leading, spacing: 4) {
+        Text(view.status).font(.headline).monospacedDigit()
+        Text(view.connection).font(.caption).foregroundStyle(.secondary)
+      }.accessibilityElement(children: .combine).accessibilityIdentifier("receiverStatus")
+      Spacer(minLength: 0)
+      trailing()
+    }.padding(.vertical, 9).frame(minHeight: 66).contentShape(Rectangle())
+  }
+
   @ViewBuilder private var receiverButton: some View {
     let action = CommandButton(view.primary).labelStyle(.iconOnly)
       .accessibilityIdentifier("receiverAction")
@@ -237,15 +249,18 @@ private struct Camera: View {
       }
       VStack(alignment: .leading, spacing: 10) {
         VStack(alignment: .leading, spacing: 0) {
-          HStack(spacing: 14) {
-            Image(systemName: "wifi").font(.title3).frame(width: 26).accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 4) {
-              Text(view.status).font(.headline).monospacedDigit()
-              Text(view.connection).font(.caption).foregroundStyle(.secondary)
-            }.accessibilityElement(children: .combine).accessibilityIdentifier("receiverStatus")
-            Spacer(minLength: 0)
-            receiverButton
-          }.padding(.vertical, 9).frame(minHeight: 64)
+          if view.primaryRow {
+            Button { session.invoke(view.primary.action) } label: {
+              receiverRow {
+                Image(systemName: symbol(view.primary.icon))
+                  .font(.title3.weight(.medium)).frame(width: 48, height: 48)
+                  .background(.white.opacity(0.1), in: Circle())
+              }
+            }.buttonStyle(.plain).disabled(!view.primary.enabled)
+              .accessibilityLabel(view.primary.title).accessibilityIdentifier("receiverAction")
+          } else {
+            receiverRow { receiverButton }
+          }
           Divider().padding(.leading, 40).overlay(alignment: .leading) {
             if let progress = view.progress {
               ProgressView(value: progress).padding(.leading, 40)
