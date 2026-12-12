@@ -512,6 +512,7 @@ export function build(selected: BuildOptions) {
       'cmake',
       `-DSOURCE_DIR=${join(unicornRoot, 'vendor/unicorn')}`,
       `-DOUTPUT_DIR=${join(out, 'unicorn-source')}`,
+      '-DWASM_GUESTS=ON',
       '-P',
       join(unicornRoot, 'stage-source.cmake'),
     ],
@@ -664,6 +665,9 @@ export function build(selected: BuildOptions) {
     unicorn_dirty: false,
     unicorn_patch_sha256: hash(
       readFileSync(join(unicornRoot, 'patches/translated-code-backing.patch')),
+    ),
+    unicorn_guest_address_patch_sha256: hash(
+      readFileSync(join(unicornRoot, 'patches/wasm-guest-address.patch')),
     ),
     unicorn_tci_sha256: hash(readFileSync(join(vendor, 'qemu/tcg/tci.c'))),
   };

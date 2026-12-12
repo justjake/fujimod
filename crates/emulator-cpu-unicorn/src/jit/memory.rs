@@ -5,12 +5,15 @@ impl Body {
         &mut self,
         store: bool,
         data: Data,
-        address: Register,
+        address: Data,
         memop: u32,
         pc: u32,
     ) -> Result<(), String> {
         self.get(0);
-        self.reg(address);
+        match address {
+            Data::Word(r) => self.reg(r),
+            Data::Double(pair) => self.pair(pair.map(Value::Register)),
+        }
         if store {
             match data {
                 Data::Word(r) => {
@@ -44,7 +47,7 @@ impl Body {
         &mut self,
         store: bool,
         data: Data,
-        address: Register,
+        address: Data,
         oi: u32,
         pc: u32,
         layout: Option<&MemoryLayout>,
@@ -76,7 +79,11 @@ impl Body {
             return Err("unsupported TCI memory alignment".into());
         }
         let page_mask = u32::MAX << (l.page_bits);
-        self.reg(address);
+        let low = match address {
+            Data::Word(r) => r,
+            Data::Double([lo, _]) => lo,
+        };
+        self.reg(low);
         self.set(ADDRESS);
         self.get(0);
         self.constant(l.tlb.wrapping_add(mode.wrapping_mul(l.stride)));
@@ -100,6 +107,14 @@ impl Body {
         self.get(ADDRESS);
         self.constant(page_mask);
         self.emit(&[0x71, 0x46]);
+        if let Data::Double([_, high]) = address {
+            // A wasm32 host indexes the direct-mapped TLB by the low word,
+            // but the complete guest page tag must match before using RAM.
+            self.get(ENTRY);
+            self.mem(0x28, 0, 4 + if store { l.write } else { l.read });
+            self.reg(high);
+            self.emit(&[0x46, 0x71]);
+        }
         if alignment != 0 {
             self.get(ADDRESS);
             self.constant((1u32 << alignment) - 1);
