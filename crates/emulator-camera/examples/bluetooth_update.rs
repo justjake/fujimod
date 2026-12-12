@@ -1,7 +1,7 @@
-//! Offline X-E5 1.12 controller qualification. Decode the caller's update and
+//! Identify the shared USI module patch or qualify X-E5 1.12 startup. Decode the caller's update and
 //! replay the initializer's HCI commands through a fresh UART. No CPUs run.
 //! The separate bluetooth example boots the actual camera firmware.
-use fujimod_emulator_camera::Library;
+use fujimod_catalog::ReferenceCatalog;
 use fujimod_emulator_devices::{Cx, Device, test_host::recording::RecordingHost};
 use fujimod_emulator_ip_arm::pl011::{BluetoothConfig, BluetoothModel, Pl011};
 use fujimod_firmware::{Encoding, Mapping, decode, inner_header, sha256};
@@ -39,38 +39,78 @@ fn command(port: &mut Pl011, host: &mut RecordingHost, hci: &[u8]) -> Result<(),
 
 fn main() -> Result<(), Box<dyn Error>> {
     let mut args = std::env::args_os().skip(1);
-    let path = args.next().ok_or("usage: bluetooth_update FWUP0036.DAT")?;
+    let usage = "usage: bluetooth_update [--identify] UPDATE.DAT";
+    let first = args.next().ok_or(usage)?;
+    let identify = first == "--identify";
+    let path = if identify {
+        args.next().ok_or(usage)?
+    } else {
+        first
+    };
     if args.next().is_some() {
-        return Err("expected one update".into());
+        return Err(usage.into());
     }
-    let library = Library::without_directory()?;
-    let firmware = library.firmware("xe5-112")?;
-    let update = firmware.update.as_ref().ok_or("missing update identity")?;
-    if fs::metadata(&path)?.len() != update.size {
-        return Err("expected the X-E5 1.12 update".into());
-    }
+    let catalog = ReferenceCatalog::bundled()?;
     let source = fs::read(path)?;
-    if sha256(&source) != update.sha256 {
-        return Err("X-E5 1.12 update SHA-256 mismatch".into());
+    let digest = sha256(&source);
+    let id = catalog
+        .firmware_versions()
+        .iter()
+        .find(|v| v.update_sha256 == digest)
+        .ok_or("unrecognized update SHA-256")?
+        .firmware_id
+        .as_str();
+    // Method 4 stream offset, decoded image base, patch offset within the image.
+    let (offset, base, patch) = match id {
+        "xe5-112" => (0x9c02bc, 0x11c1000, 0xbd6104),
+        "xt5-431" => (0x300274, 0x1101000, 0xa9e104),
+        "xt50-132" => (0x9c02bc, 0x11c1000, 0xb21104),
+        "x100vi-131" => (0x9c02bc, 0x11c1000, 0xa8d104),
+        _ => return Err("no verified Bluetooth patch location for this update".into()),
+    };
+    if !identify && id != "xe5-112" {
+        return Err("use --identify for updates other than X-E5 1.12".into());
     }
-    let section = firmware
-        .installation
-        .as_ref()
-        .and_then(|i| i.image_sections.iter().find(|s| s.name == "camera-app"))
-        .ok_or("missing camera-app")?;
+    let section = catalog
+        .firmware(id)
+        .and_then(|f| f.installation.as_ref())
+        .and_then(|i| i.image_sections.iter().find(|s| s.name == "camera-app"));
     let image = decode(
         &source,
         &[Mapping {
-            name: section.name.clone(),
-            offset: 0x9c02bc,
-            size: section.size,
-            base: section.address,
+            name: "camera-app".into(),
+            offset,
+            size: section.map_or((patch + 0xdcdd) as u64, |s| s.size),
+            base,
             executable: true,
             encoding: Encoding::Method4,
         }],
     )?;
     let app = &image.units[0].bytes;
     let header = inner_header(app).ok_or("camera-app header")?;
+    if header.base != base {
+        return Err("camera-app base mismatch".into());
+    }
+    let mut records = app.get(patch..patch + 0xdcdd).ok_or("truncated patch")?;
+    let digest = sha256(records);
+    if digest != "943e39ed5e4b5e8230f611d9856ca75e8e8fe6503365c9357fd70ecd69c7f3a3"
+        || !records[0x63..].starts_with(b"4345C0 UART 37.4 MHz")
+        || !records
+            .windows(b"USI-WM-BAC-BM-25".len())
+            .any(|w| w == b"USI-WM-BAC-BM-25")
+    {
+        return Err("controller image identity mismatch".into());
+    }
+    if identify {
+        println!(
+            "{}",
+            serde_json::json!({"firmware":id,"module":"USI WM-BAC-BM-25",
+            "controller":"4345C0","patch_address":format!("{:#x}",base + patch as u64),
+            "records_sha256":digest})
+        );
+        return Ok(());
+    }
+    let section = section.ok_or("missing camera-app")?;
     if header.base != section.address
         || app.len() as u64 != section.size
         || sha256(app) != section.sha256
@@ -109,8 +149,6 @@ fn main() -> Result<(), Box<dyn Error>> {
         command(&mut port, &mut host, &h4[1..])?;
     }
     // 0x1535da8..0x1535e0c prefixes each length-delimited record with H4 type 1.
-    let mut records = at(0x1d97104, 0xdcdd);
-    let digest = sha256(records);
     let mut count = 0;
     while !records.is_empty() {
         let size = 3 + usize::from(*records.get(2).ok_or("short HCI record")?);
@@ -145,7 +183,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     println!(
         "{}",
-        serde_json::json!({"firmware":firmware.id,"records":count,"records_sha256":digest,"controller":controller,"commands":count+5})
+        serde_json::json!({"firmware":id,"records":count,"records_sha256":digest,"controller":controller,"commands":count+5})
     );
     Ok(())
 }
