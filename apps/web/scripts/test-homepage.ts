@@ -159,8 +159,8 @@ for (const engine of [chromium, webkit]) {
             (cue.start + cue.end) / 2,
           );
           assert.ok(await inset.isVisible());
-          const angle = await inset.evaluate((el) => {
-            const wheel = new DOMMatrix(getComputedStyle(el, '::after').transform);
+          const angle = await inset.locator('.exposure-wheel').evaluate((el) => {
+            const wheel = new DOMMatrix(getComputedStyle(el).transform);
             return (Math.atan2(wheel.b, wheel.a) * 180) / Math.PI;
           });
           assert.ok(Math.abs(angle + 15 * cue.dial.thirds) < 0.01);

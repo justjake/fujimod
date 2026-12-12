@@ -27,7 +27,7 @@ export function player(
     const time = Math.max(clip.start, video.currentTime);
     const angle = clip.angle?.(time);
     dial.hidden = angle === undefined;
-    if (angle !== undefined) dial.style.setProperty('--angle', angle + 'deg');
+    if (angle !== undefined) dial.style.setProperty('--exposure-angle', angle + 'deg');
     const title = clip.title(time);
     if (title !== lastTitle) {
       lastTitle = title;

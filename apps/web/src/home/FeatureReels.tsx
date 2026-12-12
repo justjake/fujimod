@@ -1,6 +1,7 @@
 import { Show, createSignal, onSettled } from 'solid-js';
 import type { JSX } from '@solidjs/web';
 import { ManualFeatureLink as Link } from '../ui/ManualFeatureLink';
+import { ExposureDialDrawing } from '@fujimod/emulator-ui/ui/control-drawings';
 import { player } from './reel-player';
 import type { Group } from './reel-direction';
 
@@ -70,7 +71,9 @@ export function FeatureReels(props: { recipeCount: number }) {
             ref={(el) => {
               dial = el;
             }}
-          />
+          >
+            <ExposureDialDrawing />
+          </span>
         </div>
         <div class="reel-transport">
           <button

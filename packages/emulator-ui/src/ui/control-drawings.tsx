@@ -222,3 +222,56 @@ function RockerShape() {
     </>
   );
 }
+
+const exposureStops = Array.from({ length: 19 }, (_, i) => i - 9);
+
+/** X70 top plate. Only the engraved wheel turns under the fixed index. */
+export function ExposureDialDrawing() {
+  return (
+    <span class="control-drawing exposure-drawing">
+      <svg viewBox="0 0 138 104" aria-hidden="true">
+        <path class="housing" d="M1 2H106Q136 2 136 32V72Q136 102 106 102H1Z" />
+        <circle class="groove line" cx="17" cy="22" r="15" />
+        <circle class="face" cx="17" cy="22" r="11.5" />
+        <circle class="groove line" cx="40" cy="10" r="5" />
+        <rect class="groove line" x="5" y="73" width="33" height="17" rx="5" />
+        <text x="21.5" y="84.5" font-size="9">
+          DRIVE
+        </text>
+        <path d="M18 50H32V54H18a2 2 0 0 1 0-4Z" fill="white" />
+        <g transform="translate(82 52)">
+          <g class="exposure-wheel">
+            <circle class="groove line" r="48" />
+            <circle
+              r="45.5"
+              fill="none"
+              stroke="#e5e5ea"
+              stroke-width="4"
+              pathLength="144"
+              stroke-dasharray="1 1"
+            />
+            <circle class="face" r="43" />
+            <circle class="groove" r="40.5" />
+            <For each={exposureStops}>
+              {(thirds) => (
+                <g transform={`rotate(${thirds * 15})`}>
+                  <path
+                    d={thirds % 3 ? 'M-39 0h4' : 'M-40 0h5'}
+                    stroke="white"
+                    stroke-width={thirds % 3 ? 1.5 : 3}
+                  />
+                  <Show when={thirds % 3 === 0}>
+                    <text x="-24" y="3.9" font-size="11">
+                      {thirds > 0 ? '+' : thirds < 0 ? '−' : ''}
+                      {Math.abs(thirds / 3)}
+                    </text>
+                  </Show>
+                </g>
+              )}
+            </For>
+          </g>
+        </g>
+      </svg>
+    </span>
+  );
+}
