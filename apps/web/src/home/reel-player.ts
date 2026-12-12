@@ -1,4 +1,4 @@
-import { cut, direction, groups, type Group, type Cut } from './reel-direction';
+import { cut, groups, type Group, type Cut } from './reel-direction';
 import { reelMedia } from './feature-media';
 
 const root = '/artifacts/docs/';
@@ -7,7 +7,6 @@ const root = '/artifacts/docs/';
  * play call. A tap can start the selected video within its user gesture. */
 export function player(
   video: HTMLVideoElement,
-  scene: HTMLElement,
   progress: HTMLElement,
   selection: (group: Group) => void,
   playback: (playing: boolean) => void,
@@ -25,15 +24,11 @@ export function player(
   function draw() {
     if (!clip) return;
     const time = Math.max(clip.start, video.currentTime);
-    const shot = direction(group, clip, time);
-    if (shot.title !== lastTitle) {
-      lastTitle = shot.title;
-      caption(lastTitle);
+    const title = clip.title(time);
+    if (title !== lastTitle) {
+      lastTitle = title;
+      caption(title);
     }
-    scene.style.opacity = String(shot.photo);
-    scene.style.setProperty('--crop', shot.crop + '%');
-    video.style.transformOrigin = shot.origin;
-    video.style.transform = 'scale(' + shot.zoom + ')';
     progress.style.transform =
       'scaleX(' + Math.min(1, (time - clip.start) / (clip.end - clip.start)) + ')';
   }
@@ -95,8 +90,7 @@ export function player(
     if (!media || !clip) {
       video.removeAttribute('src');
       video.load();
-      scene.style.opacity = '1';
-      scene.style.setProperty('--crop', '0%');
+      video.removeAttribute('poster');
       progress.style.transform = 'scaleX(0)';
       lastTitle = '';
       caption('');
@@ -136,8 +130,8 @@ export function player(
     choose(id: Group) {
       requested = true;
       select(id, true);
-      if (scene.getBoundingClientRect().top < 0)
-        scene.scrollIntoView({ block: 'start', behavior: motion.matches ? 'instant' : 'smooth' });
+      if (video.getBoundingClientRect().top < 0)
+        video.scrollIntoView({ block: 'start', behavior: motion.matches ? 'instant' : 'smooth' });
     },
     toggle() {
       if (!video.paused) {

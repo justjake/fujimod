@@ -117,6 +117,7 @@ for (const engine of [chromium, webkit]) {
       const player = page.locator('.reel-player');
       const video = player.locator('video');
       assert.equal(await video.count(), 1);
+      assert.equal(await player.locator('img, canvas').count(), 0);
       assert.ok(await video.isVisible());
       assert.ok(
         await video.evaluate((v: HTMLVideoElement) => v.playsInline && (v.muted || v.defaultMuted)),
@@ -132,13 +133,14 @@ for (const engine of [chromium, webkit]) {
         assert.equal(await video.getAttribute('src'), '/artifacts/docs/' + reel.video);
         await page.waitForFunction((group) => {
           const v = document.querySelector<HTMLVideoElement>('.reel-player video');
-          const scene = document.querySelector<HTMLElement>('.reel-scene');
           return (
             v &&
             v.readyState >= 2 &&
             !v.paused &&
             v.playbackRate < 1 &&
-            scene?.style.opacity === '0' &&
+            getComputedStyle(v).objectFit === 'contain' &&
+            getComputedStyle(v).transform === 'none' &&
+            getComputedStyle(v).clipPath === 'none' &&
             (group !== 'looks' || v.currentTime > v.duration * 0.25)
           );
         }, id);

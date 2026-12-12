@@ -2,7 +2,6 @@ import { Show, createSignal, onSettled } from 'solid-js';
 import type { JSX } from '@solidjs/web';
 import { ManualFeatureLink as Link } from '../ui/ManualFeatureLink';
 import { player } from './reel-player';
-import scenePhoto from '../../../../build/assets/scenes/default-scene.jpg?url';
 import type { Group } from './reel-direction';
 
 const titles = {
@@ -14,11 +13,11 @@ const titles = {
 export function FeatureReels(props: { recipeCount: number }) {
   const [active, select] = createSignal<Group>('shooting');
   const [playing, playback] = createSignal(false);
-  const [title, caption] = createSignal('Frame a panorama');
-  let screen!: HTMLDivElement, footage!: HTMLVideoElement, progress!: HTMLSpanElement;
+  const [title, caption] = createSignal('65:24 panorama');
+  let footage!: HTMLVideoElement, progress!: HTMLSpanElement;
   let reels: ReturnType<typeof player>;
   onSettled(() => {
-    reels = player(footage, screen, progress, select, playback, caption);
+    reels = player(footage, progress, select, playback, caption);
     return () => reels.dispose();
   });
   function Reel(item: { id: Group; children: JSX.Element }) {
@@ -54,25 +53,15 @@ export function FeatureReels(props: { recipeCount: number }) {
   return (
     <section class="home-reels" aria-label="Features">
       <div class="reel-player">
-        <div class="reel-picture">
-          <video
-            ref={(el) => {
-              footage = el;
-            }}
-            aria-label={titles[active()] + ' walkthrough reel'}
-            muted
-            playsinline
-            preload="metadata"
-          />
-          <div
-            class="reel-scene"
-            ref={(el) => {
-              screen = el;
-            }}
-          >
-            <img src={scenePhoto} alt="" />
-          </div>
-        </div>
+        <video
+          ref={(el) => {
+            footage = el;
+          }}
+          aria-label={titles[active()] + ' walkthrough reel'}
+          muted
+          playsinline
+          preload="metadata"
+        />
         <div class="reel-transport">
           <button
             type="button"

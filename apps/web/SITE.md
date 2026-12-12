@@ -19,12 +19,13 @@ In this order:
    The inline video drives the edit. Each reel plays an excerpt identified
    by the recording's chapter cues. A tap starts playback directly. The
    captions and progress bar sit below the LCD. Use the recorded camera
-   interface for every menu, control and setting.
+   interface for every menu, control and setting. Keep the entire LCD in
+   frame. Any magnification must happen in camera playback.
 
-   - Shooting tools narrows the original scene to 65:24, then shows the
-     aspect ratio picker and live view.
-   - Image looks and recipes follows the same scene through the selection of
-     CineStill 800T and HALATION to the photograph in playback.
+   - Shooting tools shows the native 65:24 picker, live framing and the
+     saved panorama.
+   - Image looks and recipes opens with two saved photographs of the bridge,
+     then shows how to apply CineStill 800T and HALATION.
    - Controls and system shows the EV dial assignment and the ISO changes in
      live view.
 
