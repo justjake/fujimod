@@ -6,7 +6,7 @@ use std::{
     io::{Read, Write},
 };
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-const HELP: &str = "settings_file slot FIRMWARE FILE N | look FIRMWARE FILE N | diff FIRMWARE BEFORE AFTER\nsettings_file xt5-slot FILE N | xt5-look FILE N | xt5-checksum FILE | xt5-diff BEFORE AFTER\nsettings_file legacy-slot FILE N | legacy-look FILE N | legacy-checksum FILE | legacy-diff BEFORE AFTER\nsettings_file legacy-plan FILE N RECIPE [--output NEW_FILE]\nsettings_file xe5-look FILE POSITION | xe5-plan FILE POSITION RECIPE [--output NEW_FILE]";
+const HELP: &str = "settings_file slot FIRMWARE FILE N | look FIRMWARE FILE N | diff FIRMWARE BEFORE AFTER\nsettings_file xt5-slot FILE N | xt5-look FILE N | xt5-checksum FILE | xt5-diff BEFORE AFTER\nsettings_file legacy-slot FILE N | legacy-look FILE N | legacy-checksum FILE | legacy-diff BEFORE AFTER\nsettings_file x100vi-plan FIRMWARE FILE N RECIPE [--output NEW_FILE]\nsettings_file legacy-plan FILE N RECIPE [--output NEW_FILE]\nsettings_file xe5-look FILE POSITION | xe5-plan FILE POSITION RECIPE [--output NEW_FILE]";
 
 fn load(path: &str) -> Result<SettingsFile> {
     let mut data = Vec::new();
@@ -38,12 +38,16 @@ fn main() -> Result<()> {
             print_look(xe5::Inspector::new(&load(path)?)?.inspect_look(position.parse()?)?)?;
         }
         [
-            command @ ("legacy-plan" | "xe5-plan"),
-            path,
-            slot,
-            recipe,
-            rest @ ..,
+            command @ ("legacy-plan" | "xe5-plan" | "x100vi-plan"),
+            args @ ..,
         ] => {
+            let (firmware, args) = match (*command, args) {
+                ("x100vi-plan", [firmware, rest @ ..]) => (Some(*firmware), rest),
+                _ => (None, args),
+            };
+            let [path, slot, recipe, rest @ ..] = args else {
+                return Err(HELP.into());
+            };
             let output = match rest {
                 [] => None,
                 ["--output", path] => Some(*path),
@@ -58,7 +62,16 @@ fn main() -> Result<()> {
             if recipe.settings.is_empty() {
                 return Err("empty recipe".into());
             }
-            let edited = if *command == "xe5-plan" {
+            let edited = if let Some(firmware) = firmware {
+                let plan = source.plan_recipe(firmware, slot.parse()?, &recipe)?;
+                for dependency in plan.dependencies() {
+                    println!("Requires {dependency:?}");
+                }
+                for change in plan.changes() {
+                    println!("{change}");
+                }
+                output.map(|_| plan.apply(&source)).transpose()?
+            } else if *command == "xe5-plan" {
                 let plan = xe5::Inspector::new(&source)?.plan_recipe(slot.parse()?, &recipe)?;
                 for change in plan.changes() {
                     println!(
