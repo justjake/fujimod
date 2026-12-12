@@ -2,8 +2,10 @@
 //! Wire references: libfuji `fuji.c` / `fujiptp.h`; see GALLERY.md.
 mod batch;
 mod inspect;
+mod metadata;
 pub use batch::{BatchItem, BatchLimits, BatchProgress, BatchSelection, download_batch};
 pub use inspect::{Inspection, inspect_original};
+pub use metadata::{BrowseMetadata, MetadataReader, MetadataSource, resized_size_hint};
 
 use crate::import::{Destination, Progress, save_original};
 use crate::{CAMERA_STATE, CLIENT_STATE, CORRECT_FILE_SIZE, Error, OBJECT_COUNT, Result, events};
