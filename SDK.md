@@ -237,7 +237,9 @@ handle partially completed joins. See the [scripted adapter tests](crates/fujimo
   BLE connection open through the handoff. For settings, use
   [`Registered::backup_bound`](crates/fuji-bluetooth/README.md) and save the
   registration separately. Reopen the backup, review it, then use
-  `restore_approved` on the matching registered camera.
+  `restore_approved` on the matching registered camera. Reconnect and use
+  [`verify_restored`](crates/fuji-bluetooth/README.md#read-back-a-reviewed-restore-after-reconnect)
+  to compare the expanded settings with the approved backup.
   `Camera::sync_location` sends a live fix to the camera. For XApp prompts
   or scheduled clock and position updates, use the opt-in
   [background service](crates/fuji-bluetooth/SYNC.md). Local GPX matching
@@ -314,6 +316,7 @@ These have a separate layout from the seven C banks.
 ```sh
 cargo run -p fujimod-fuji-ptp --example settings_file -- slot 1.31 camera.dat 1
 cargo run -p fujimod-fuji-ptp --example settings_file -- look 1.31 camera.dat 1
+cargo run -p fujimod-fuji-ptp --example settings_file -- x100vi-plan 1.31 camera.dat 1 recipe.json
 cargo run -p fujimod-fuji-ptp --example settings_file -- diff 1.31 before.dat after.dat
 cargo run -p fujimod-fuji-ptp --example settings_file -- xt5-slot xt5.dat 7
 cargo run -p fujimod-fuji-ptp --example settings_file -- xt5-look xt5.dat 1
@@ -341,13 +344,15 @@ The [X-T50](crates/fuji-ptp/XT50.md) has seven slots (1.31 read-only, 1.32
 limited writes). The [GFX100S 2.13 and X-M5 1.30](crates/fuji-ptp/BANK_REPORTS.md)
 have six and four respectively. These three profiles cover stored looks only.
 [X-S20](crates/fuji-ptp/XS20.md) exposes raw snapshots of advertised bank
-settings for C1 to C4. Reading a slot changes the edit cursor.
+settings for C1 to C4 and names when advertised. Reading a slot changes the edit cursor.
 
 The [USB restore API](crates/fuji-ptp/SETTINGS.md#native-usb-backup-and-restore)
 supports original downloads for X100F, X-T3, X-T5, X-S20, X-E5 and X100VI 1.31
-with explicit firmware qualification. X100VI 1.31 also supports restoring
-reviewed edits. [X100F and X-T3 bank edits](crates/fuji-ptp/LEGACY_BACKUP.md)
-and [X-E5 dial edits](crates/fuji-ptp/XE5_DIAL.md) are offline only.
+with explicit firmware qualification. The [restore workflow](crates/fuji-ptp/RESTORE.md)
+also accepts reviewed [X100VI 1.31 edits](crates/fuji-ptp/X100VI_RECIPE.md),
+[X100F and X-T3 bank edits](crates/fuji-ptp/LEGACY_BACKUP.md) and
+[X-E5 dial edits](crates/fuji-ptp/XE5_DIAL.md) based on a fresh download.
+After reconnecting, check which requested bytes persisted with `RestorePlan::readback`.
 Other bodies can use generic operations and advertised
 controls without inheriting these write maps. In the BLE client role, movie,
 zoom, standby, activity and vitals need caller-supplied profiles. Legacy Wi-Fi

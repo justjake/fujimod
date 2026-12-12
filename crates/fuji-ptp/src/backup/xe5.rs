@@ -1,5 +1,5 @@
 //! X-E5 FS dial arrays: independent encoding of published numeric facts.
-//! See XE5_DIAL.md for evidence, checksum limits and offline-only scope.
+//! See XE5_DIAL.md for evidence and checksum limits. USB approval is separate.
 use super::{NativeLook, SettingsFile};
 use crate::recipe::{Recipe, Setting, Value};
 use Setting::*;

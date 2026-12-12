@@ -6,6 +6,14 @@ are C1–C7. Review `edits()`, `changes()` and `dependencies()` before calling
 `apply(&original)` to produce a new in-memory file. Application requires the
 exact original bytes. It performs no I/O or camera authorization.
 
+Preview a C1 edit without connecting a camera. Add `--output edited.dat` to
+save a separate file. For a USB upload, use the plan with
+[`RestoreRequest::X100viRecipe`](RESTORE.md) on the current download.
+
+```sh
+cargo run -p fujimod-fuji-ptp --example settings_file -- x100vi-plan 1.31 camera.dat 1 recipe.json
+```
+
 Supported settings are sharpness (−4…+4), highlight/shadow (−2…+4 in half
 steps), color chrome and blue (OFF/WEAK/STRONG), grain (OFF or strength and
 size), color space (SRGB/ADOBE_RGB), and smooth skin (OFF/WEAK only). Recipe

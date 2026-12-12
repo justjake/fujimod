@@ -75,6 +75,8 @@ rejected even if its model, size and checksum agree. Applying returns a new
 `SettingsFile` without changing the original. No files are written by the
 library. The application must use an explicit save action and its own path/
 overwrite policy. An edited file will fail the original download receipt check.
+For a qualified USB upload, pass the plan to [`RestoreRequest::LegacyBanks`](RESTORE.md)
+on the exact recovery download.
 
 The independently implemented mappings, X-T3
 name span and checksum parameters are documented by
