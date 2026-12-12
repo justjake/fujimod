@@ -14,7 +14,7 @@ Implemented built-in operations:
 - Register/reconnect with a saved four-byte basic token or an OS secure bond,
   acknowledge the fresh secure status and identify the client on each connection.
 - Subscribe to available camera notifications, launch Wi-Fi image viewing/import
-  or remote shooting, wait for AP readiness, and read fresh SSID/password values.
+  or remote shooting, wait for AP readiness, and read the current SSID and authentication details.
 - Press/release the shutter and focus button; send validated calendar time,
   UTC geolocation and a location synchronization interval.
 - Download settings with bounded allocation, sequence checks, mandatory terminal
@@ -141,7 +141,7 @@ backend. Save the returned `Registered.saved` using the application's storage.
 
 `workflow::prepare_wifi_handoff` performs that connection flow, immediately calls
 `wake_wifi`, waits for AP readiness and reads fresh credentials. It returns a
-`WifiHandoff` containing the registered BLE link and SSID/password. The caller
+`WifiHandoff` containing the registered BLE link, SSID and authentication details. The caller
 then joins that network and opens its chosen Wi-Fi protocol sockets. The BLE
 link stays open on success so the platform can retain or close it as required;
 there is no implicit network switch or assumed socket address. Registration or
@@ -314,3 +314,30 @@ cancellation during the preamble, press, delay and release.
 The separate [`grip` peripheral API](GRIP.md) provides typed zoom, movie, focus
 and shutter button states with caller-owned GATT server integration and bounded
 hold/release state. It is distinct from the camera-client Bluetooth workflow.
+
+### Open and protected camera access points
+
+`Camera::wake_wifi` and `workflow::prepare_wifi_handoff` take a `WifiRequest`
+containing the launch `function` and `OpenNetworkPolicy`. Choose `Reject` unless
+an application has deliberately opted in to an open camera network. Rejection
+occurs before the launch write. `Allow` permits an open network only when
+successful GATT discovery affirmatively reports that the password characteristic
+is absent. `GattClient::has` must return an error for incomplete or failed
+discovery. A present characteristic requires a successful, nonempty fresh
+password read after AP readiness; read errors and empty values never downgrade
+to open access.
+
+`WifiCredentials::authentication` distinguishes `WifiAuthentication::Open` from
+`Passphrase(String)`. Credential Debug output is redacted. The returned
+`WifiHandoff` also retains the exact `function` and BLE `client_name`; use that
+same name for the wireless introduction and retain the registered BLE link
+through startup. Handoff Debug remains fully redacted.
+
+The open-network distinction follows [FujiKit section 3.8](https://github.com/maam00/fujikit/blob/becd89398116602c0a6151a02d1cdb528f758c91/docs/FUJIFILM-PROTOCOL.md#38-wi-fi-launch),
+which reports an absent password characteristic and open AP on basic X100VI
+firmware, while secure firmware uses a passphrase. The same-name requirement
+comes from its section 5.3. The SDK still waits for readiness before reading
+credentials; it does not cache a previous passphrase or infer security from the
+SSID, model name or empty strings. Application opt-in is SDK policy, not an
+additional camera command. Synthetic tests cover absence, discovery failure,
+empty/failed reads, protected credentials and retained handoff intent.

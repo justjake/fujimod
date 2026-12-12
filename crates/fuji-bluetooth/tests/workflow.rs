@@ -188,14 +188,22 @@ fn standby_rediscovery_uses_saved_token_then_fresh_wifi_credentials() {
             &mut s,
             &basic(),
             "app",
-            WifiFunction::InCameraViewing,
+            WifiRequest {
+                function: WifiFunction::InCameraViewing,
+                open_network: OpenNetworkPolicy::Reject,
+            },
             Options::default(),
             limits(),
         )
         .await
         .unwrap();
         assert_eq!(result.credentials.ssid, "fresh-network");
-        assert_eq!(result.credentials.password, "fresh-password");
+        assert_eq!(
+            result.credentials.authentication,
+            WifiAuthentication::Passphrase("fresh-password".into())
+        );
+        assert_eq!(result.function, WifiFunction::InCameraViewing);
+        assert_eq!(result.client_name, "app");
         assert_eq!(
             result.registered.saved().clone(),
             match basic() {
@@ -345,7 +353,10 @@ fn wifi_failure_disconnects_without_relaunch() {
                 local_name: b"body".to_vec(),
             },
             "app",
-            WifiFunction::RemoteShooting,
+            WifiRequest {
+                function: WifiFunction::RemoteShooting,
+                open_network: OpenNetworkPolicy::Reject,
+            },
             Options::default(),
             limits(),
         )

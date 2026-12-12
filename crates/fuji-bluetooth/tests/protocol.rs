@@ -3,6 +3,7 @@ use fujimod_fuji_bluetooth::*;
 use std::{collections::VecDeque, sync::Mutex, time::Duration};
 #[derive(Debug)]
 enum Op {
+    Has(Uuid, Result<bool, Error>),
     Read(Uuid, Result<Vec<u8>, Error>),
     Write(Uuid, Vec<u8>),
     Next(Uuid, Option<Vec<u8>>),
@@ -33,8 +34,16 @@ impl Script {
 }
 #[async_trait]
 impl GattClient for Script {
-    async fn has(&self, _: Uuid) -> Result<bool, Error> {
-        Ok(true)
+    async fn has(&self, id: Uuid) -> Result<bool, Error> {
+        let mut ops = self.ops.lock().unwrap();
+        if matches!(ops.front(), Some(Op::Has(expected, _)) if *expected == id) {
+            match ops.pop_front().unwrap() {
+                Op::Has(_, result) => result,
+                _ => unreachable!(),
+            }
+        } else {
+            Ok(true)
+        }
     }
     async fn secure(&self) -> Result<(), Error> {
         assert!(matches!(self.pop(), Op::Secure));
@@ -187,8 +196,17 @@ fn wifi_waits_until_up_and_reads_fresh_credentials() {
             ]),
             Options::default(),
         );
-        let wifi = c.wake_wifi(WifiFunction::InCameraViewing).await.unwrap();
-        assert_eq!(wifi.password, "fresh secret");
+        let wifi = c
+            .wake_wifi(WifiRequest {
+                function: WifiFunction::InCameraViewing,
+                open_network: OpenNetworkPolicy::Reject,
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            wifi.authentication,
+            WifiAuthentication::Passphrase("fresh secret".into())
+        );
         assert_eq!(wifi.ssid, "Camera");
         c.into_transport().done();
     });
@@ -205,7 +223,12 @@ fn wifi_timeout_is_not_success() {
             Options::default(),
         );
         assert_eq!(
-            c.wake_wifi(WifiFunction::RemoteShooting).await.err(),
+            c.wake_wifi(WifiRequest {
+                function: WifiFunction::RemoteShooting,
+                open_network: OpenNetworkPolicy::Reject
+            })
+            .await
+            .err(),
             Some(Error::Timeout(FujiBle::INDICATION_1))
         );
         c.into_transport().done();
@@ -705,5 +728,96 @@ fn only_xapp_location_encodes_ground_speed() {
         camera.sync_xapp_location(fix, 1234).await.unwrap();
         camera.sync_location(fix).await.unwrap();
         camera.into_transport().done();
+    });
+}
+
+#[test]
+fn open_wifi_requires_affirmative_absence_and_explicit_permission() {
+    run(async {
+        for (discovery, policy, expected) in [
+            (
+                Ok(false),
+                OpenNetworkPolicy::Reject,
+                Error::Invalid("open camera network requires explicit opt-in"),
+            ),
+            (
+                Err(Error::Transport("discovery failed".into())),
+                OpenNetworkPolicy::Allow,
+                Error::Transport("discovery failed".into()),
+            ),
+        ] {
+            let mut c = Camera::new(
+                Script::new(vec![Op::Has(FujiBle::PASSWORD, discovery)]),
+                Options::default(),
+            );
+            assert_eq!(
+                c.wake_wifi(WifiRequest {
+                    function: WifiFunction::InCameraViewing,
+                    open_network: policy
+                })
+                .await
+                .unwrap_err(),
+                expected
+            );
+            c.into_transport().done();
+        }
+        let mut c = Camera::new(
+            Script::new(vec![
+                Op::Has(FujiBle::PASSWORD, Ok(false)),
+                Op::Next(FujiBle::INDICATION_1, None),
+                w(FujiBle::WIFI_WAKE, &[3, 0]),
+                n(FujiBle::INDICATION_1, &[1, 0]),
+                r(FujiBle::SSID, b"private-network"),
+            ]),
+            Options::default(),
+        );
+        let credentials = c
+            .wake_wifi(WifiRequest {
+                function: WifiFunction::InCameraViewing,
+                open_network: OpenNetworkPolicy::Allow,
+            })
+            .await
+            .unwrap();
+        assert_eq!(credentials.authentication, WifiAuthentication::Open);
+        assert!(!format!("{credentials:?}").contains("private-network"));
+        c.into_transport().done();
+    });
+}
+#[test]
+fn present_password_never_downgrades_to_open() {
+    run(async {
+        for read in [
+            Ok(vec![]),
+            Ok(vec![0]),
+            Err(Error::Transport("read failed".into())),
+        ] {
+            let mut c = Camera::new(
+                Script::new(vec![
+                    Op::Has(FujiBle::PASSWORD, Ok(true)),
+                    Op::Next(FujiBle::INDICATION_1, None),
+                    w(FujiBle::WIFI_WAKE, &[3, 0]),
+                    n(FujiBle::INDICATION_1, &[1, 0]),
+                    r(FujiBle::SSID, b"camera"),
+                    Op::Read(FujiBle::PASSWORD, read.clone()),
+                ]),
+                Options::default(),
+            );
+            let error = c
+                .wake_wifi(WifiRequest {
+                    function: WifiFunction::InCameraViewing,
+                    open_network: OpenNetworkPolicy::Allow,
+                })
+                .await
+                .unwrap_err();
+            assert_eq!(
+                error,
+                read.err()
+                    .unwrap_or(Error::Malformed("empty camera Wi-Fi passphrase"))
+            );
+            c.into_transport().done();
+        }
+        assert!(
+            !format!("{:?}", WifiAuthentication::Passphrase("secret".into())).contains("secret")
+        );
     });
 }

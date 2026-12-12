@@ -1,7 +1,7 @@
 //! Discovery/connection orchestration over caller-owned platform adapters.
 use crate::{
     AdvertKind, Advertisement, Camera, Error, GattClient, Options, Registration, WifiCredentials,
-    WifiFunction,
+    WifiFunction, WifiRequest,
 };
 use async_trait::async_trait;
 use std::{fmt, time::Duration};
@@ -138,6 +138,8 @@ impl<G> Registered<G> {
 pub struct WifiHandoff<G> {
     pub registered: Registered<G>,
     pub credentials: WifiCredentials,
+    pub function: WifiFunction,
+    pub client_name: String,
 }
 macro_rules! redacted_debug {
     ($name:ident) => {
@@ -343,13 +345,13 @@ pub async fn prepare_wifi_handoff<P: BlePlatform>(
     platform: &mut P,
     request: &ConnectRequest,
     client_name: &str,
-    function: WifiFunction,
+    wifi: WifiRequest,
     options: Options,
     limits: WorkflowLimits,
 ) -> Result<WifiHandoff<P::Gatt>, WorkflowError> {
     let mut registered =
         connect_registered(platform, request, client_name, options, limits).await?;
-    let credentials = match registered.camera.wake_wifi(function).await {
+    let credentials = match registered.camera.wake_wifi(wifi).await {
         Ok(credentials) => credentials,
         Err(e) => {
             let mut error = WorkflowError::protocol(Phase::WakeWifi, e);
@@ -360,5 +362,7 @@ pub async fn prepare_wifi_handoff<P: BlePlatform>(
     Ok(WifiHandoff {
         registered,
         credentials,
+        function: wifi.function,
+        client_name: client_name.to_owned(),
     })
 }
