@@ -1933,6 +1933,7 @@ dependencies = [
 name = "fujimod"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "fujimod-catalog",
  "fujimod-catalog-configuration",
  "fujimod-catalog-firmware-identity",
