@@ -31,7 +31,7 @@ connection. These lists preserve duplicate codes and camera order. They are
 independent of notifications on the event socket.
 
 On legacy sessions, `Shooting::step` adjusts shutter speed, aperture or exposure
-compensation by one camera step. Use `remote::Direction::Increment` or
+compensation by one camera step. Use `remote::StepDirection::Increment` or
 `Decrement` and observe the actual value with a property read or status poll.
 The [operation codes](https://github.com/hkr/fuji-cam-wifi-tool/blob/c597fc42151f0e4c726714e63dd13552b9fad3aa/lib/include/message.hpp)
 and [direction argument](https://github.com/hkr/fuji-cam-wifi-tool/blob/c597fc42151f0e4c726714e63dd13552b9fad3aa/lib/src/commands.cpp#L289-L308)

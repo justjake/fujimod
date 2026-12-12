@@ -223,22 +223,22 @@ pub async fn unlock_focus<T: Transport>(s: &mut Session<T>) -> Result<()> {
 /// Relative exposure commands on legacy Camera Remote bodies.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u16)]
-pub enum Step {
+pub enum ExposureControl {
     ShutterSpeed = 0x902c,
     Aperture = 0x902d,
     Compensation = 0x902e,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
-pub enum Direction {
+pub enum StepDirection {
     Decrement = 0,
     Increment = 1,
 }
 /// Request one step. Poll changed properties to observe the resulting value.
 pub async fn step<T: Transport>(
     s: &mut Session<T>,
-    control: Step,
-    direction: Direction,
+    control: ExposureControl,
+    direction: StepDirection,
 ) -> Result<()> {
     s.call(control as u16, &[direction as u32], None).await?;
     Ok(())
