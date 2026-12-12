@@ -251,6 +251,110 @@ impl<'a, T: StreamingTransport> Catalog<'a, T> {
         }
         result
     }
+    /// Explicit refresh in supported gallery modes. Older cameras require no I/O.
+    pub async fn battery_level(&mut self) -> Result<Option<f64>> {
+        self.check()?;
+        if self.gallery.profile != Profile::XApp {
+            return Ok(None);
+        }
+        Ok(self
+            .gallery
+            .xapp_battery(self.reader.session())
+            .await?
+            .fraction())
+    }
+
+    /// Save an explicit selection without losing the session's lazy metadata cache.
+    /// Preflight with original ObjectInfo only; no JPEG/RAF data is fetched until
+    /// the complete batch meets the byte limits. Each transfer rechecks identity.
+    pub async fn download(
+        &mut self,
+        entries: &[&CatalogEntry],
+        camera: &str,
+        destination: &mut impl Destination,
+        limits: BatchLimits,
+        mut notify: impl FnMut(BatchProgress) -> bool,
+    ) -> Result<BatchProgress> {
+        self.check()?;
+        limits.validate_count(entries.len())?;
+        if entries.is_empty() || camera.trim().is_empty() {
+            return Err(error("missing camera or empty selection"));
+        }
+        let mut unique = BTreeSet::new();
+        for entry in entries {
+            if !unique.insert(self.entry(entry)?) {
+                return Err(error("duplicate gallery selection"));
+            }
+        }
+        let mut items = Vec::with_capacity(entries.len());
+        let profile = self.gallery.profile;
+        let inspecting = BatchProgress {
+            total: entries.len() as u32,
+            ..Default::default()
+        };
+        for entry in entries {
+            if !notify(inspecting) {
+                return Err(Error::Canceled);
+            }
+            self.sizes_comparable = false;
+            let handle = entry.metadata.handle;
+            let session = self.reader.session();
+            let mut result = crate::remote_session::bounded(
+                limits.item_timeout,
+                std::future::pending(),
+                async {
+                    let info =
+                        prepare_download(session, profile, handle, TransferSize::Original).await?;
+                    finish_download(session, profile).await?;
+                    Ok(info)
+                },
+            )
+            .await;
+            if matches!(result, Err(Error::Timeout(_))) {
+                let cleanup = crate::remote_session::bounded(
+                    limits.cleanup_timeout,
+                    std::future::pending(),
+                    finish_download(session, profile),
+                )
+                .await;
+                result = with_cleanup(result, cleanup);
+            }
+            match result {
+                Ok(expected) if Self::matches(entry, &expected) => {
+                    items.push(BatchItem { handle, expected })
+                }
+                Ok(_) => {
+                    self.invalidate();
+                    return Err(error("gallery handle identity changed"));
+                }
+                Err(e) => {
+                    self.invalidate();
+                    return Err(e);
+                }
+            }
+        }
+        let selection = BatchSelection {
+            gallery: self.gallery,
+            camera,
+            items: &items,
+        };
+        let result = download_batch(
+            self.reader.session(),
+            selection,
+            destination,
+            limits,
+            notify,
+        )
+        .await;
+        if result
+            .as_ref()
+            .is_err_and(|e| !matches!(e, Error::Canceled))
+        {
+            self.invalidate();
+        }
+        result
+    }
+
     /// Fresh original-mode inspection produces the BatchItem identity. Browsing
     /// size is not compared because it can describe a different representation.
     pub async fn select(
