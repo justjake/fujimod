@@ -459,23 +459,7 @@ impl<'a, T: StreamingTransport> Catalog<'a, T> {
 fn error(message: &str) -> Error {
     Error::Protocol(message.into())
 }
-fn date_key(value: Option<&str>) -> Option<i64> {
-    let v = value?;
-    // Supported PTP basic capture clock. Other forms remain visible but unknown
-    // for ordering, rather than guessing offsets or accepting impossible dates.
-    if v.len() != 15 || !v.is_ascii() || &v[8..9] != "T" {
-        return None;
-    }
-    let date = format!(
-        "{}:{}:{} {}:{}:{}",
-        &v[..4],
-        &v[4..6],
-        &v[6..8],
-        &v[9..11],
-        &v[11..13],
-        &v[13..15]
-    );
-    fujimod_photo_metadata::CaptureTime::parse(&date, None, None)
-        .ok()
-        .map(|t| t.local_unix_seconds)
+fn date_key(value: Option<&str>) -> Option<(i64, u32)> {
+    let t = fujimod_photo_metadata::CaptureTime::parse_ptp(value?).ok()?;
+    Some((t.local_unix_seconds, t.nanosecond))
 }

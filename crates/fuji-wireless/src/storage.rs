@@ -172,6 +172,7 @@ pub struct Disk<'a> {
     track: Option<Track>,
     options: GeotagOptions,
     max_tag_bytes: u32,
+    use_camera_dates: bool,
     published: Option<Callback<'a>>,
     _lock: File,
 }
@@ -192,6 +193,7 @@ impl<'a> Disk<'a> {
         Ok(Self {
             _lock: lock,
             max_tag_bytes: 0,
+            use_camera_dates: false,
             published: None,
             root,
             staging,
@@ -205,6 +207,13 @@ impl<'a> Disk<'a> {
         self.track = Some(track);
         self.options = options;
         self.max_tag_bytes = max_bytes;
+        self
+    }
+    /// Trust original PTP capture dates for files missing DateTimeOriginal.
+    /// Leave this off for cameras reporting placeholder dates. A date without
+    /// a zone still requires an explicit UTC offset in the geotagging options.
+    pub fn with_camera_date_fallback(mut self) -> Self {
+        self.use_camera_dates = true;
         self
     }
     /// Invoked after durable publication, once per newly saved file.
@@ -379,7 +388,12 @@ impl Destination for Disk<'_> {
             if bytes.len() as u64 != u64::from(photo.size) {
                 return Err(err("short staged photo"));
             }
-            match track.geotag(&bytes, self.options) {
+            let fallback = if self.use_camera_dates {
+                fujimod_photo_metadata::CaptureTime::parse_ptp(&photo.capture_date).ok()
+            } else {
+                None
+            };
+            match track.geotag_with_fallback(&bytes, self.options, fallback) {
                 Ok(GeotagOutcome::Written(out)) => {
                     tagging = Tagging::Written;
                     hash = digest(&out);
