@@ -122,3 +122,15 @@ required-features = ["camera-sdk"]
 [[test]]
 name = "publication"
 required-features = ["camera-sdk"]
+
+[[test]]
+name = "ble_catalog"
+required-features = ["camera-ble"]
+
+[[test]]
+name = "ble_inbox"
+required-features = ["camera-ble"]
+
+[[test]]
+name = "ble_native"
+required-features = ["camera-ble"]
