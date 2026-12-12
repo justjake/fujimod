@@ -7,10 +7,11 @@ on:
 permissions:
   contents: read
 
-# Keep one main build running. Preserve queued commits and allow branch rehearsals.
+# Finish the active build and keep only the latest waiting run for each ref.
 concurrency:
   group: ci-packages-${{ github.ref }}
-  queue: max
+  queue: single
+  cancel-in-progress: false
 
 jobs:
   checks:
