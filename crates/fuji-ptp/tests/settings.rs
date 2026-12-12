@@ -1066,3 +1066,262 @@ fn unresolved_or_unqualified_slot_import_cannot_mutate() {
         assert_eq!(session.close().await.unwrap().selections, selections);
     });
 }
+
+fn xe5_caps() -> Capabilities {
+    Capabilities::documented(Identity {
+        model: "X-E5".into(),
+        firmware: "1.12".into(),
+        serial: "synthetic".into(),
+    })
+    .unwrap()
+}
+
+fn xe5_snapshot(caps: &Capabilities) -> Snapshot {
+    let mut values: BTreeMap<_, _> = caps
+        .properties
+        .iter()
+        .map(|(setting, property)| (*setting, property.values.values().next().unwrap().clone()))
+        .collect();
+    values.insert(Setting::FilmSimulation, 11u16.to_le_bytes().to_vec());
+    values.insert(Setting::WhiteBalance, 0x8007u16.to_le_bytes().to_vec());
+    Snapshot {
+        identity: caps.identity.clone(),
+        target: Target::Slot(7),
+        values,
+    }
+}
+
+#[test]
+fn xe5_112_profile_matches_pinned_qualification_encodings() {
+    use Setting::*;
+    let caps = xe5_caps();
+    assert_eq!(
+        (caps.slots, caps.selector, caps.required_usb_mode),
+        (7, Some(0xd18c), 6)
+    );
+    assert!(caps.qualification.is_empty());
+    assert!(caps.properties.values().all(|p| p.live_code.is_none()));
+    let expected = [
+        (FilmSimulation, 0xd192, 20),
+        (DynamicRangePriority, 0xd191, 1),
+        (DynamicRange, 0xd190, 1),
+        (Grain, 0xd195, 5),
+        (ColorChrome, 0xd196, 3),
+        (ColorChromeBlue, 0xd197, 3),
+        (SmoothSkin, 0xd198, 1),
+        (WhiteBalance, 0xd199, 9),
+        (Kelvin, 0xd19c, 1),
+        (WhiteBalanceRed, 0xd19a, 1),
+        (WhiteBalanceBlue, 0xd19b, 1),
+        (Highlight, 0xd19d, 1),
+        (Shadow, 0xd19e, 1),
+        (Color, 0xd19f, 1),
+        (Sharpness, 0xd1a0, 1),
+        (NoiseReduction, 0xd1a1, 1),
+        (Clarity, 0xd1a2, 1),
+    ];
+    assert_eq!(caps.properties.len(), expected.len());
+    assert_eq!(caps.write_order, expected.map(|(setting, _, _)| setting));
+    for (setting, code, count) in expected {
+        assert_eq!(caps.properties[&setting].slot_code, Some(code));
+        assert_eq!(caps.properties[&setting].values.len(), count);
+    }
+    for (name, code) in [
+        ("AUTO", 2u16),
+        ("AUTO AMBIENCE PRIORITY", 0x8021),
+        ("DAYLIGHT", 4),
+        ("SHADE", 0x8006),
+        ("FLUORESCENT_1", 0x8001),
+        ("FLUORESCENT_2", 0x8002),
+        ("FLUORESCENT_3", 0x8003),
+        ("INCANDESCENT", 6),
+        ("KELVIN", 0x8007),
+    ] {
+        assert_eq!(
+            caps.properties[&WhiteBalance].values[&Value::Choice(name.into())],
+            code.to_le_bytes()
+        );
+    }
+    for (setting, value, wire) in [
+        (DynamicRangePriority, Value::Choice("OFF".into()), 0i16),
+        (DynamicRange, Value::Integer(100), 100),
+        (SmoothSkin, Value::Choice("OFF".into()), 1),
+        (Kelvin, Value::Integer(5600), 5600),
+        (WhiteBalanceRed, Value::Integer(2), 2),
+        (WhiteBalanceBlue, Value::Integer(-3), -3),
+        (Highlight, Value::HalfSteps(-1), -5),
+        (Shadow, Value::HalfSteps(2), 10),
+        (Color, Value::Integer(1), 10),
+        (Sharpness, Value::Integer(-1), -10),
+        (NoiseReduction, Value::Integer(-2), 0x4000),
+        (Clarity, Value::Integer(0), 0),
+    ] {
+        assert_eq!(caps.properties[&setting].values[&value], wire.to_le_bytes());
+    }
+    for (index, name) in [
+        "PROVIA",
+        "Velvia",
+        "Astia",
+        "PRO Neg. Hi",
+        "PRO Neg. Std",
+        "Monochrome",
+        "Monochrome+Ye",
+        "Monochrome+R",
+        "Monochrome+G",
+        "Sepia",
+        "Classic Chrome",
+        "ACROS",
+        "ACROS+Ye",
+        "ACROS+R",
+        "ACROS+G",
+        "ETERNA",
+        "Classic Neg.",
+        "ETERNA Bleach Bypass",
+        "Nostalgic Neg.",
+        "REALA ACE",
+    ]
+    .iter()
+    .enumerate()
+    {
+        assert_eq!(
+            caps.properties[&FilmSimulation].values[&Value::Choice((*name).into())],
+            (index as u16 + 1).to_le_bytes()
+        );
+    }
+    for (index, name) in [
+        "OFF",
+        "WEAK SMALL",
+        "STRONG SMALL",
+        "WEAK LARGE",
+        "STRONG LARGE",
+    ]
+    .iter()
+    .enumerate()
+    {
+        assert_eq!(
+            caps.properties[&Grain].values[&Value::Choice((*name).into())],
+            (index as u16 + 1).to_le_bytes()
+        );
+    }
+    for setting in [ColorChrome, ColorChromeBlue] {
+        for (index, name) in ["OFF", "WEAK", "STRONG"].iter().enumerate() {
+            assert_eq!(
+                caps.properties[&setting].values[&Value::Choice((*name).into())],
+                (index as u16 + 1).to_le_bytes()
+            );
+        }
+    }
+}
+
+#[test]
+fn xe5_does_not_inherit_untested_values_targets_or_firmware() {
+    use Setting::*;
+    let caps = xe5_caps();
+    let before = xe5_snapshot(&caps);
+    for (setting, value) in [
+        (Kelvin, Value::Integer(5500)),
+        (DynamicRange, Value::Integer(200)),
+        (DynamicRangePriority, Value::Choice("WEAK".into())),
+        (Highlight, Value::HalfSteps(0)),
+        (Shadow, Value::HalfSteps(0)),
+        (Color, Value::Integer(0)),
+        (Sharpness, Value::Integer(0)),
+        (NoiseReduction, Value::Integer(-4)),
+        (Clarity, Value::Integer(1)),
+        (WhiteBalanceRed, Value::Integer(0)),
+        (WhiteBalanceBlue, Value::Integer(0)),
+        (WhiteBalance, Value::Choice("UNDERWATER".into())),
+        (WhiteBalance, Value::Choice("AUTO WHITE PRIORITY".into())),
+        (SmoothSkin, Value::Choice("WEAK".into())),
+        (MonochromeWarmCool, Value::Integer(0)),
+        (ImageQuality, Value::Choice("FINE".into())),
+    ] {
+        let desired = Recipe {
+            name: String::new(),
+            settings: BTreeMap::from([(setting, value)]),
+        };
+        assert!(plan(&caps, &before, &desired).is_err(), "{setting:?}");
+    }
+    for firmware in ["1.11", "1.13", "1.120", ""] {
+        let mut identity = caps.identity.clone();
+        identity.firmware = firmware.into();
+        assert!(Capabilities::documented(identity).is_err());
+    }
+    for name in ["ACROS", "Sepia"] {
+        let desired = Recipe {
+            name: String::new(),
+            settings: BTreeMap::from([
+                (FilmSimulation, Value::Choice(name.into())),
+                (WhiteBalanceRed, Value::Integer(2)),
+            ]),
+        };
+        assert!(plan(&caps, &before, &desired).is_err());
+    }
+    let mut opaque = before.clone();
+    opaque.values.insert(Sharpness, vec![0, 0]);
+    let desired = Recipe {
+        name: String::new(),
+        settings: BTreeMap::from([(FilmSimulation, Value::Choice("PROVIA".into()))]),
+    };
+    assert!(plan(&caps, &opaque, &desired).is_err());
+    let mut live = before.clone();
+    live.target = Target::Live;
+    assert!(plan(&caps, &live, &desired).is_err());
+    assert!(plan(&caps, &before, &desired).is_ok());
+}
+
+#[test]
+fn xe5_slot_addressing_empty_name_and_write_qualification() {
+    block_on(async {
+        let caps = xe5_caps();
+        let before = xe5_snapshot(&caps);
+        let mut camera = Camera::new();
+        camera.model = "X-E5".into();
+        camera.firmware = "1.12".into();
+        for slot in camera.slots.values_mut() {
+            for (setting, raw) in &before.values {
+                slot.insert(caps.properties[setting].slot_code.unwrap(), raw.clone());
+            }
+            // The pinned qualification found this camera's unnamed C7.
+            slot.insert(0xd18d, vec![1, 0, 0]);
+        }
+        let mut session = Session::open(camera).await.unwrap();
+        for slot in [1, 7] {
+            let saved = read_slot(&mut session, &caps, slot).await.unwrap();
+            assert_eq!(saved.snapshot.target, Target::Slot(slot));
+            assert_eq!(saved.snapshot.values, before.values);
+            assert!(saved.name.is_empty());
+        }
+        let mut camera = session.into_inner();
+        camera.writes.clear();
+        let mut session = Session::open(camera).await.unwrap();
+        for target in [Target::Slot(0), Target::Slot(8), Target::Live] {
+            assert!(read(&mut session, &caps, target).await.is_err());
+        }
+        let desired = Recipe {
+            name: String::new(),
+            settings: BTreeMap::from([(Setting::FilmSimulation, Value::Choice("PROVIA".into()))]),
+        };
+        let permit = WritePermit::approve(caps.identity.clone());
+        let failure = apply(&mut session, &caps, &before, &desired, &permit)
+            .await
+            .unwrap_err();
+        assert!(!failure.mutation_attempted);
+        let mut camera = session.into_inner();
+        assert!(camera.writes.is_empty());
+        camera.reset_on_film = true;
+        let untouched = camera.slots[&1].clone();
+        let mut session = Session::open(camera).await.unwrap();
+        let mut qualified = caps.clone();
+        qualified.qualification = "synthetic test only".into();
+        apply(&mut session, &qualified, &before, &desired, &permit)
+            .await
+            .unwrap();
+        let after = read_slot(&mut session, &qualified, 7).await.unwrap();
+        assert!(after.name.is_empty());
+        let mut expected = before.values.clone();
+        expected.insert(Setting::FilmSimulation, vec![1, 0]);
+        assert_eq!(after.snapshot.values, expected);
+        assert_eq!(session.into_inner().slots[&1], untouched);
+    });
+}
