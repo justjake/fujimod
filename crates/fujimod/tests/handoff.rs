@@ -150,7 +150,8 @@ fn gallery_keeps_ble_name_and_bound_interface_and_releases_once() {
                 data(9, &[1, 0]),
                 ok(10),
                 data(11, &[2, 0]),
-                ok(12),
+                data(12, &[0, 0]),
+                ok(13),
             ]
             .concat(),
             ..Default::default()
@@ -178,7 +179,7 @@ fn gallery_keeps_ble_name_and_bound_interface_and_releases_once() {
         assert_eq!(log.ports, [PTP_PORT]);
         assert_eq!(&log.sent[24..28], &[7, 0, 168, 192]);
         assert_eq!(&log.sent[28..42], b"T\0E\0S\0T\0A\0P\0P\0");
-        assert!(log.sent.ends_with(&packet(1, 0x1003, 12, &[])));
+        assert!(log.sent.ends_with(&packet(1, 0x1003, 13, &[])));
     });
 }
 #[test]
@@ -279,5 +280,62 @@ fn import_leaves_initial_events_to_receiver_and_close_proceeds_after_ptp_failure
         assert!(matches!(errors.as_slice(), [CleanupError::Command(_)]));
         assert_eq!(history.lock().unwrap().departures, 1);
         assert_eq!(platform.disconnects, 1);
+    });
+}
+
+#[test]
+fn reject_unmatched_remote_before_mode_writes() {
+    block_on(async {
+        let (mut platform, handoff) = ble::ready(WifiFunction::RemoteShooting).await;
+        let net = Adapter {
+            replies: [access(false), ok(7)].concat(),
+            ..Default::default()
+        };
+        let history = net.history.clone();
+        let mut link = Link::new(handoff, net);
+        link.connect(TIME, pending()).await.unwrap();
+        assert!(
+            link.start_remote(Entry::XApp, ACCESS, 1024, TIME, pending())
+                .await
+                .is_err()
+        );
+        assert!(link.remote().is_none());
+        link.close(&mut platform, TIME).await.unwrap();
+        let log = history.lock().unwrap();
+        assert_eq!(log.ports, [PTP_PORT]);
+        assert!(log.sent.ends_with(&packet(1, 0x1003, 7, &[])));
+    });
+}
+
+#[test]
+fn dropped_join_and_preflight_rejection_leave_only_acquired_resources() {
+    block_on(async {
+        for bad_name in [true, false] {
+            let (mut platform, mut handoff) = ble::ready(WifiFunction::InCameraViewing).await;
+            if bad_name {
+                handoff.client_name = "a".repeat(27);
+            }
+            let net = Adapter {
+                hang: true,
+                ..Default::default()
+            };
+            let history = net.history.clone();
+            let mut link = Link::new(handoff, net);
+            if bad_name {
+                assert!(link.connect(TIME, pending()).await.is_err());
+            } else {
+                assert!(
+                    futures_lite::future::poll_once(link.connect(TIME, pending()))
+                        .await
+                        .is_none()
+                );
+            }
+            link.close(&mut platform, TIME).await.unwrap();
+            assert_eq!(platform.disconnects, 1);
+            let log = history.lock().unwrap();
+            assert_eq!(log.joins, usize::from(!bad_name));
+            assert_eq!(log.departures, log.joins);
+            assert!(log.ports.is_empty());
+        }
     });
 }

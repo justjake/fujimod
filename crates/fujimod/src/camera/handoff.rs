@@ -48,6 +48,12 @@ pub enum CleanupError {
     DisconnectTimeout,
 }
 
+/// Borrow commands and streams together for independent scheduling.
+pub struct Remote<'a, S> {
+    pub shooting: &'a mut Shooting<StreamTransport<S>>,
+    pub streams: &'a mut Streams<S>,
+}
+
 enum Mode<S> {
     Fresh,
     Starting,
@@ -232,14 +238,12 @@ where
         .await
     }
 
-    pub fn remote(
-        &mut self,
-    ) -> Option<(
-        &mut Shooting<StreamTransport<N::Stream>>,
-        &mut Streams<N::Stream>,
-    )> {
+    pub fn remote(&mut self) -> Option<Remote<'_, N::Stream>> {
         match &mut self.mode {
-            Mode::Remote(streams) => Some((self.shooting.as_mut()?, streams)),
+            Mode::Remote(streams) => Some(Remote {
+                shooting: self.shooting.as_mut()?,
+                streams,
+            }),
             _ => None,
         }
     }
