@@ -44,6 +44,16 @@ not assert compatibility with every camera or HEIF producer.
 
 ## Track geotagging
 
+`CaptureTime::parse_ptp` reads the [PIMA 15740 DateTime format](https://people.ece.cornell.edu/land/courses/ece4760/FinalProjects/f2012/jmv87/site/files/pima15740-2000.pdf#page=25)
+(section 5.3.4.1). It accepts `YYYYMMDDThhmmss`, optional tenths and an
+optional `Z` or signed `HHMM` offset. Missing zones stay unspecified.
+`Track::from_segments` accepts a sequence of recording intervals from a native
+location provider. It checks ordering across intervals and never interpolates
+between them. `Track::geotag_with_fallback` uses a per-photo capture time
+only when EXIF lacks DateTimeOriginal. A caller-supplied
+`GeotagOptions::capture_time` overrides both sources for every file using
+those options. Leave it unset for ordinary batches.
+
 `Track::from_gpx` imports GPX track points and keeps segment boundaries: it never
 interpolates across separate segments. XML size, nesting and point counts are
 bounded. Points require strictly increasing timestamps with an explicit UTC offset. Missing elevation stays missing.

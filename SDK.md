@@ -1,5 +1,8 @@
 # Fujifilm camera SDK
 
+See the [implementation checklist, platform matrix and open-source comparison](crates/fujimod/SDK_PLAN.md)
+for the next work and the evidence behind each target.
+
 Use the Rust SDK to talk to a stock camera or share documents with FujiMod. The `camera-sdk` feature of
 `fujimod` exposes the following modules under `fujimod::camera`. An app can
 also depend on the individual crates. The caller manages platform permissions,
@@ -9,6 +12,7 @@ the provided listener and file destination or supply their own.
 | Module                                              | Where it runs                        | What it does                                                                                                                          |
 | --------------------------------------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
 | [`receiver`](crates/fuji-wireless/RECEIVER.md)      | Wi-Fi                                | Register a PC AUTO SAVE destination or receive photos on a worker thread                                                              |
+| [`clock`](#camera-clock)                            | PTP over USB or TCP                  | Read or set an advertised camera clock and inspect the returned time                                                                  |
 | [`photos`](#browse-and-save-selected-photos)        | USB or Wi-Fi                         | Browse, request thumbnails and save selected originals                                                                                |
 | [`shutter`](crates/fujimod/SHUTTER.md)              | Bluetooth LE, legacy Wi-Fi or tether | Trigger once on the chosen connection                                                                                                 |
 | [`ptp`](crates/ptp/README.md)                       | USB or TCP                           | Sessions, [events](crates/ptp/EVENTS.md), [object lists](crates/ptp/OBJECT_LIST.md), capture and [streaming](crates/ptp/STREAMING.md) |
@@ -120,6 +124,27 @@ cargo run -p fujimod-fuji-wireless --example import -- --listen DIRECTORY
 cargo run -p fujimod-fuji-wireless --example import -- HOST:PORT DIRECTORY track.gpx -18000 -30
 cargo run -p fujimod-photo-metadata --bin geotag -- track.gpx input.jpg output.jpg -18000 -30
 ```
+
+## Camera clock
+
+`clock::read(&mut session).await?` reports the PTP DateTime value and whether
+the current mode advertises writes. To set a clock explicitly, pass a validated
+`clock::DateTime::parse("20261212T152300")?` to `clock::set`. It checks the
+current descriptor, submits one write and returns the observed time. Inspect
+that time before reporting a match. A failed readback leaves the result
+unknown. The USB example accepts `clock` and `set-clock YYYYMMDDThhmmss`.
+
+The [GFX100RF descriptor](https://github.com/Junsudo/fuji-ptp-notes/blob/4cb8503f48e9739dda8f1589d1b79a33b1cc9f2c/data/gfx100rf_tether_propdesc.tsv#L10)
+reports property 5011 as a writable string. [Measurements](https://github.com/Junsudo/fuji-ptp-notes/blob/4cb8503f48e9739dda8f1589d1b79a33b1cc9f2c/TETHER.md#4-session-behaviour)
+show zero seconds through the vendor SDK. Avoid estimating second-level
+drift from a clock of unknown precision. [Bluetooth clock sync](crates/fuji-bluetooth/SYNC.md)
+uses a separate service.
+
+For imports, `Disk::with_camera_date_fallback()` opts into using the original
+photo's PTP capture date if EXIF lacks DateTimeOriginal. Leave it disabled
+for bodies reporting placeholder dates. Supply a UTC offset for local times.
+Use [separate track segments](crates/photo-metadata/README.md#track-geotagging)
+to prevent interpolation across gaps in location recording.
 
 ## Browse and save selected photos
 
@@ -267,7 +292,9 @@ handle partially completed joins. See the [scripted adapter tests](crates/fujimo
   object again before saving it. For multiple photos, convert inspections
   to `BatchItem`s and use `gallery::download_batch` with an explicit time
   and byte budget. Use `download_original` for direct transfers
-  or `download_resized` for a bounded XApp JPEG.
+  or `download_resized` for a bounded XApp JPEG. For
+  [resized batches](crates/fuji-wireless/RESIZED_BATCH.md), save each resolution
+  separately so a smaller copy never marks the original saved.
 - **Wi-Fi remote shooting.** Choose a [remote entry sequence](crates/fuji-wireless/REMOTE.md)
   for `wireless::remote_session::Shooting`. Supply a connector and deadlines.
   Read events and video independently. For a legacy still, `capture_photo`
@@ -376,6 +403,9 @@ size and identity checks succeed. It leaves the original on the camera.
 `event` waits up to 30 seconds for one interrupt event on native USB.
 
 In USB tether mode, `histogram` reports channel diagnostics from live view.
+For [bounded previews](crates/fuji-ptp/LIVE_VIEW.md), select a supported
+resolution, read with `preview_frame` and call `release_preview` on the same
+tether before another read.
 `focus-position` reads the current lens position. `focus-position -20` requests
 a move in signed lens units and checks the reported position.
 `focus-area` lists the current AF position, size and
@@ -445,7 +475,7 @@ GPS mode negotiation and resized transfer lack qualified sequences. Sources and 
 are recorded with each protocol.
 
 ```sh
-cargo test --locked -p fujimod --features camera-sdk --test handoff --test photos --test shutter
+cargo test --locked -p fujimod --features camera-sdk --test handoff --test photos --test shutter --test clock
 cargo test --locked --all-targets -p fujimod-ptp -p fujimod-fuji-ptp -p fujimod-fuji-wireless -p fujimod-fuji-bluetooth -p fujimod-photo-metadata -p fujimod-qr -p fujimod-raw-conversion
 cargo test --locked -p fujimod --features camera-sdk,usb --example camera_usb
 cargo test --locked -p fujimod-mcp-camera --features dynarmic --lib pc_auto_save

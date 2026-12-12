@@ -356,7 +356,8 @@ across refresh and SD card changes. `entry_at` and `entry_by_handle` retrieve
 loaded entries without I/O. No thumbnail is fetched implicitly.
 
 `cached_page(offset, count, CatalogOrder::Newest)` orders loaded entries by valid
-PTP basic capture wall clock (`YYYYMMDDThhmmss`), newest first. Absent, malformed
+PTP capture wall clock, newest first. Tenths participate in sorting.
+The optional zone is validated and ordering uses local camera time. Absent, malformed
 or unsupported date forms appear last. Ties retain list order. Camera handle
 ordering is never interpreted as time. Pages report `total`, `loaded`, and
 `complete`. Until `complete` is true, the order covers only the loaded metadata. To obtain a global newest page, explicitly load
@@ -436,6 +437,9 @@ from that response or `None` when absent. DF41 reports a count. The current
 do not establish how to identify and acknowledge the next image in the queue.
 
 ## Streaming resized JPEGs
+
+Use [resized batches](RESIZED_BATCH.md) to save a selection with independent
+receipts for each requested rate.
 
 `download_resized_to(session, handle, options, open, notify)` delivers an XApp
 resized JPEG to a caller-owned `ResizedSink`, retaining only a bounded partial
