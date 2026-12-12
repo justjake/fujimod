@@ -1,6 +1,6 @@
 use fujimod_fuji_wireless::{
     Error, Result,
-    remote::{Direction, Step},
+    remote::{ExposureControl, StepDirection},
     remote_session::*,
 };
 use fujimod_ptp::{Container, ContainerKind, Session, Transport};
@@ -251,7 +251,12 @@ fn xapp_rejects_legacy_controls_before_io() {
         assert!(shooting.start_movie(LIMIT, pending()).await.is_err());
         assert!(
             shooting
-                .step(Step::Aperture, Direction::Increment, LIMIT, pending())
+                .step(
+                    ExposureControl::Aperture,
+                    StepDirection::Increment,
+                    LIMIT,
+                    pending()
+                )
                 .await
                 .is_err()
         );
@@ -322,14 +327,19 @@ fn relative_steps_and_status_preserve_wire_order() {
         assert_eq!(streams.initial_changes, [(0x5007, 12)]);
         assert!(matches!(
             shooting
-                .step(Step::Aperture, Direction::Decrement, LIMIT, async {})
+                .step(
+                    ExposureControl::Aperture,
+                    StepDirection::Decrement,
+                    LIMIT,
+                    async {}
+                )
                 .await,
             Err(Error::Canceled)
         ));
         for (control, direction) in [
-            (Step::ShutterSpeed, Direction::Increment),
-            (Step::Aperture, Direction::Decrement),
-            (Step::Compensation, Direction::Increment),
+            (ExposureControl::ShutterSpeed, StepDirection::Increment),
+            (ExposureControl::Aperture, StepDirection::Decrement),
+            (ExposureControl::Compensation, StepDirection::Increment),
         ] {
             shooting
                 .step(control, direction, LIMIT, pending())

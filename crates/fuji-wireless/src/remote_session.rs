@@ -191,8 +191,8 @@ impl<T: Transport> Shooting<T> {
     /// Request one relative exposure adjustment on a legacy remote session.
     pub async fn step(
         &mut self,
-        control: remote::Step,
-        direction: remote::Direction,
+        control: remote::ExposureControl,
+        direction: remote::StepDirection,
         timeout: Duration,
         canceled: impl Future<Output = ()>,
     ) -> Result<()> {
