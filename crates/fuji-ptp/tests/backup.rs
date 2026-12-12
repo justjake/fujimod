@@ -4,6 +4,7 @@ fn file() -> SettingsFile {
     bytes[..16].copy_from_slice(b"FUJIFILMX-BACKUP");
     bytes[16..20].copy_from_slice(b"0100");
     bytes[20..26].copy_from_slice(b"X100VI");
+    bytes[0x34..0x38].copy_from_slice(b"TEST");
     bytes[0x98..0x9c].copy_from_slice(&0xa8u32.to_le_bytes());
     bytes[0xa0..0xa4].copy_from_slice(&(70524u32 - 0xa8).to_le_bytes());
     bytes[0x108..0x10c].copy_from_slice(&0x1234ffffu32.to_le_bytes());
@@ -242,26 +243,60 @@ fn native_backup_restore_uses_exact_object_info_and_byte_scoped_permit() {
         let backup = download(&mut s, &caps).await.unwrap();
         let permit = RestorePermit::approve(&backup);
         restore(&mut s, &caps, &backup, &permit).await.unwrap();
-        let changed = Backup {
-            identity: backup.identity.clone(),
-            file: backup
-                .file
-                .edit(
-                    "1.31",
-                    &[FileEdit {
-                        slot: 1,
-                        field: FileField::Sharpness,
-                        raw: 1,
-                    }],
-                )
-                .unwrap(),
-        };
+        let edits = [FileEdit {
+            slot: 1,
+            field: FileField::Sharpness,
+            raw: 1,
+        }];
+        let changed = backup.edit(&edits).unwrap();
+        assert!(changed.verify_fields(&backup, &edits).is_err());
+        assert!(changed.verify_fields(&changed, &edits).is_ok());
+        assert!(changed.verify_fields(&changed, &[]).is_err());
+        let mut bytes = changed.file().bytes().to_vec();
+        bytes[0xf71e] ^= 1;
+        let reopened = backup
+            .reopen_trusted(SettingsFile::parse(bytes.clone()).unwrap())
+            .unwrap();
+        changed.verify_fields(&reopened, &edits).unwrap();
+        for offset in [0x34, 0x10a, 0x108, 0xf6c6, 0xf72a, 0x11079] {
+            let mut corrupt = bytes.clone();
+            corrupt[offset] ^= 1;
+            assert!(
+                backup
+                    .reopen_trusted(SettingsFile::parse(corrupt).unwrap())
+                    .is_err(),
+                "{offset:#x}"
+            );
+        }
         assert!(restore(&mut s, &caps, &changed, &permit).await.is_err());
         let wire = s.close().await.unwrap();
         assert_eq!(wire.uploads.len(), 2);
         assert_eq!(wire.uploads[0].0, 0x100c);
         assert_eq!(wire.uploads[0].1.len(), 1076);
         assert_eq!(&wire.uploads[0].1[4..6], &0x5000u16.to_le_bytes());
-        assert_eq!(wire.uploads[1].1, backup.file.bytes());
+        assert_eq!(wire.uploads[1].1, backup.file().bytes());
     });
+}
+
+#[test]
+fn auto_iso_components_are_three_parallel_arrays() {
+    use FileField::*;
+    let original = file();
+    for (slot, base) in [(1, 0xf800), (7, 0x11000)] {
+        for bank in 1..=3 {
+            for (field, offset, raw) in [
+                (AutoIsoDefault(bank), 0xaa, 20),
+                (AutoIsoMaximum(bank), 0xad, 1),
+                (AutoIsoMinimumShutter(bank), 0xb0, 13),
+            ] {
+                let edited = original
+                    .edit("1.31", &[FileEdit { slot, field, raw }])
+                    .unwrap();
+                let mut expected = original.bytes().to_vec();
+                expected[base + offset + usize::from(bank - 1)] = raw;
+                expected[0x108..0x10a].copy_from_slice(&u16::from(raw - 1).to_le_bytes());
+                assert!(edited.bytes() == expected, "C{slot} {field:?}");
+            }
+        }
+    }
 }

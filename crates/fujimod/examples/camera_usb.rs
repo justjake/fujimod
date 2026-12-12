@@ -13,11 +13,12 @@ use fujimod::{
 };
 use std::{io::Write, num::NonZeroU32, path::Path, time::Duration};
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-const HELP: &str = "camera_usb inspect | list | slot N | archive FILE | diff FILE | backup FILE | preview JPEG | shoot DIRECTORY FILES_PER_EXPOSURE | drain DIRECTORY";
+const HELP: &str = "camera_usb inspect | controls | list | slot N | archive FILE | diff FILE | backup FILE | preview JPEG | shoot DIRECTORY FILES_PER_EXPOSURE | drain DIRECTORY";
 
 #[derive(Debug)]
 enum Task<'a> {
     Inspect,
+    Controls,
     List,
     Slot(u8),
     Archive(&'a Path),
@@ -31,6 +32,7 @@ fn parse(args: &[String]) -> Result<Task<'_>> {
     let v: Vec<_> = args.iter().map(String::as_str).collect();
     Ok(match v.as_slice() {
         ["inspect"] => Task::Inspect,
+        ["controls"] => Task::Controls,
         ["list"] => Task::List,
         ["slot", n] => Task::Slot(
             n.parse::<u8>()
@@ -150,6 +152,22 @@ async fn run<T: ptp::Transport>(s: &mut Session<T>, task: Task<'_>) -> Result<()
                 println!("{item:?}");
             }
         }
+        Task::Controls => {
+            use controls::Descriptor;
+            controls::visit_descriptors(s, &info, |code, entry| {
+                match entry {
+                    Descriptor::Known(p) => {
+                        println!("{code:#06x} {:?} writable={}", p.data_type, p.writable)
+                    }
+                    Descriptor::Refused(reason) => println!("{code:#06x} refused {reason:#06x}"),
+                    Descriptor::Opaque(bytes) => {
+                        println!("{code:#06x} opaque ({} bytes)", bytes.len())
+                    }
+                }
+                true
+            })
+            .await?;
+        }
         Task::List => {
             for id in s.storage_ids().await? {
                 println!("Storage {id:#x} {:?}", s.storage_info(id).await?);
@@ -187,7 +205,7 @@ async fn run<T: ptp::Transport>(s: &mut Session<T>, task: Task<'_>) -> Result<()
                 maximum_bytes: 4 * 1024 * 1024,
                 qualification: String::new(),
             };
-            publish(file, backup::download(s, &caps).await?.file.bytes())?;
+            publish(file, backup::download(s, &caps).await?.file().bytes())?;
         }
         exposure => {
             if let Task::Drain(dir) | Task::Shoot(dir, _) = exposure {

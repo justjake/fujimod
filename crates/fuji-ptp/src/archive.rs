@@ -220,6 +220,7 @@ pub async fn restore<T: Transport>(
     permit: &WritePermit,
 ) -> Result<Vec<SlotDiff>, ApplyFailure> {
     let fail = |cause| ApplyFailure {
+        mutation_attempted: false,
         cause,
         rollback_errors: Vec::new(),
     };
@@ -249,11 +250,14 @@ pub async fn restore<T: Transport>(
             {
                 return Err(fail("slot changed during archive restore".into()));
             }
-            attempted.push(change.slot);
             settings::copy_slot(s, caps, &source, &destination, permit).await
         }
         .await;
         if let Err(mut error) = attempt {
+            if error.mutation_attempted {
+                attempted.push(change.slot);
+            }
+            error.mutation_attempted |= !attempted.is_empty();
             for number in attempted.into_iter().rev() {
                 let original = recovery.saved(caps, number).map_err(fail)?;
                 match settings::read_slot(s, caps, number).await {
@@ -269,6 +273,7 @@ pub async fn restore<T: Transport>(
             }
             return Err(error);
         }
+        attempted.push(change.slot);
     }
     Ok(differences)
 }

@@ -18,6 +18,23 @@ and [libgphoto2](https://github.com/gphoto/libgphoto2/blob/master/camlibs/ptp2/p
 The [legacy wireless protocol](https://github.com/hkr/fuji-cam-wifi-tool)
 uses relative steps for aperture, shutter and exposure compensation.
 
+For a complete inventory in the active mode, use `controls::visit_descriptors`.
+It visits each advertised code once, including vendor controls without names.
+The visitor receives a typed property, a camera refusal or an opaque payload.
+Stop by returning false. Transport failures, busy responses and mismatched
+codes stop the walk. Avoid logging descriptor values, which can contain
+camera-specific information. Recheck capabilities when priority or mode changes.
+After acquiring host priority, call `Tether::inspect` for selected controls or
+`Tether::visit_descriptors` for a new inventory on that session.
+
+For live view, `focus::FocusGrid` maps a point on the displayed image to an AF
+cell and clips the selected region to the visible crop. Supply the sensor origin,
+cell pitch, direction and current bounds. Remove letterboxing and account for
+display rotation before passing normalized coordinates. The
+[GFX100RF measurements](https://github.com/Junsudo/fuji-ptp-notes/blob/main/TETHER.md#6-exposure-focus-and-the-af-grid)
+illustrate why bounds must follow the current aspect ratio. Grid coordinates
+still need the camera's own AF command encoding.
+
 ## Tethered capture
 
 1. Select USB tether shooting, open PTP and call `Tether::usb`. For a

@@ -12,24 +12,44 @@ Additional bodies use explicit maps, widths, semantic values, dependency order
 and prerequisites; unknown bodies never inherit a nearby body's map.
 
 Read a snapshot, persist the recovery data, inspect `plan`, and explicitly create
-`WritePermit` before `apply`. Apply rechecks camera identity, USB mode and all
-snapshot properties, writes in dependency order and reads each value back.
-Failures attempt reverse-order recovery of every attempted property, including
-the failing one, and report individual recovery errors. This is best-effort
-recovery, not an atomic transaction. Some gated properties cannot be restored
-until their gate is changed. Readback is exact except the explicitly documented grain OFF aliases 1/6/7.
-Slot selection is itself a verified PTP write, including during snapshot reads.
-The edit cursor stays on the requested slot.
+`WritePermit` before `apply`. Planning a film change includes reapplying known
+active writable look fields, even when their values matched before the switch.
+[Film selection can reset tone and color](https://github.com/Junsudo/fuji-ptp-notes/blob/main/README.md). Writes that would replace an opaque original
+value or reset an opaque active field are refused before any camera operation.
+Unknown unrelated values do not prevent recovery of known fields and are never
+written as guessed encodings.
+
+Apply rechecks camera identity, USB mode and all snapshot properties, writes in
+dependency order and reads each value back. It then verifies the complete final
+active state to detect side effects of later writes. Failures recover in forward
+dependency order (film and gates before dependent values), then verify recovery.
+The caller receives individual write and verification failures. Recovery is best
+effort. Readback is exact except the explicitly
+documented grain OFF aliases 1/6/7.
+
+`ApplyFailure::mutation_attempted` distinguishes precondition/stale-state failures
+from failures after a recipe/name write. Copy and archive restore never roll back
+a destination rejected before its first write. Prior slots changed by the
+transaction still receive recovery attempts. Slot selection is itself a
+verified PTP write, including during snapshot reads. The edit cursor stays on
+the requested slot.
 
 `backup::download` obtains native settings object zero using GetObjectInfo and
 GetObject, checks format and declared size, and parses the backup header.
-Bytes stay binary, separate from recipe JSON. Files can contain private camera
-identity, network names and pairing data; applications choose their storage.
-`restore` uploads a 1076-byte vendor ObjectInfo followed by the whole file.
-It is restricted to the documented X100VI 1.31 70,524-byte layout, requires a nonempty serial identity, an explicit qualification and a permit bound to exact file bytes and
-camera identity. The application supplies the documented fresh power-on session
-and reconnects after power cycling to verify persistence. Successful upload only
-means the camera accepted the transfer.
+Bytes stay binary, separate from recipe JSON. Save `backup.file().bytes()` in
+private storage because the file can include pairing and network settings.
+
+1. Start with a download. Use `Backup::edit` to apply qualified edits, or
+   `reopen_trusted` to compare a saved camera backup against the download.
+   The full header, including the opaque body identifier, must match. The
+   checksum comparison accounts for two volatile spans. This check detects
+   accidental corruption. Use only backups from trusted storage.
+2. Create a `RestorePermit` for the exact reviewed bytes. In a fresh power-on
+   session, `restore` sends a 1,076-byte vendor ObjectInfo and the whole file.
+   It requires X100VI 1.31, 70,524 bytes, nonempty camera and file identities,
+   and explicit qualification. Success means the camera accepted the transfer.
+3. Power cycle, reconnect and download again. Use `verify_fields` to compare
+   requested edits to the new download. This checks only the listed fields.
 
 File parsing retains unknown payload bytes. Editing is limited to X100VI 1.31,
 70,524-byte files and qualified single-byte look, AF, shutter and setup fields. Other
@@ -37,6 +57,24 @@ layouts remain readable but uneditable. Incremental checksum validation is
 relative to the trusted original: it preserves the checksum high half and adds
 only covered-byte deltas to its low half. It does not claim an independently
 known body-specific checksum constant. Global, name, and speculative offsets are not writable. AUTO ISO edits accept only the documented observed default/max/shutter encodings. Subject detection requires face/eye detection off. Unit tests use synthetic files, never camera captures.
+
+## Recipe interchange
+
+- [FujiKit files](https://github.com/maam00/fujikit/blob/becd89398116602c0a6151a02d1cdb528f758c91/Sources/FujiKit/Recipe.swift)
+  use `fujikit::Document::from_json` and `to_json`. Read each recipe through
+  `looks()`. Keep the document to preserve notes, inactive Kelvin values and
+  exposure suggestions when editing a list, day plan or moment plan.
+- [FujiSync QR text](https://github.com/ILFforever/FujiSync/blob/ec570e91c2713332480a28cd5765d7df26c8e4a9/app/src/main/java/com/ilfforever/fujisync/data/qr/RecipeQr.kt)
+  uses `fujisync::Document::decode` and `encode`. Supply limits for the text,
+  compressed bytes and expanded JSON. The app scans or renders the QR image.
+  Use `recipe()` to extract the camera settings and `with_recipe` to update
+  those fields while retaining additional metadata. Use `from_recipe` to
+  start a new document with just the portable settings.
+
+Both formats use `recipe::Recipe`. Format-specific notes stay with the original
+document. Run `settings::plan` against a fresh snapshot before applying a look.
+A file can name a film simulation or white balance that a particular body
+cannot accept. Importing a document never authorizes a camera write.
 
 ## Public sources and attribution
 

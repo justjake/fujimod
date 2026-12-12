@@ -77,3 +77,40 @@ and `BLEBackupPayload.swift` at the same revision. Synthetic tests cover a
 70,524-byte expanded payload, compressed wire length/checksum, exact unchanged
 restore, dictionary refusal, trailing/concatenated streams and separate wire
 and expanded limits. No camera captures were included.
+
+### Activity and vitals payloads
+
+`decode_activity(wire, PayloadLimits)` decodes one gzip member, verifies its
+checksum and size trailer, rejects trailing bytes or concatenated members, and
+bounds compressed and expanded bytes independently. It returns UTF-8 text
+without rewriting activity records. `Vitals::parse(expanded_json, max_bytes)`
+accepts a bounded JSON object, preserves unknown and nested fields, and provides
+checked unsigned-integer access through `counter(name)`. The JSON parser retains
+its default nesting limit. These are offline payload decoders: acquiring these
+files still requires a caller-qualified command profile. Vitals compression is
+not inferred, and gzip is not added to settings restore formats.
+
+The public [fffw Bluetooth notes](https://github.com/tiredboffin/fffw/wiki/Notes-on-Bluetooth#file-operations)
+state that activity logs use gzip and share file-transfer framing with backups
+and vitals. The [public vitals example](https://github.com/tiredboffin/fffw/blob/ccee949884a6dad10095231441e4d608c10e59f0/ffbt/camera/vitals.json)
+contains `total_shot_count`, `electronic_shutter_count`, nested `battery_age`,
+and `error_log`. The SDK does not require all models to expose these fields.
+No sample camera identity is included in tests.
+
+### Movie mode and standby reconnect
+
+The community [slr-remote implementation](https://github.com/iinde/slr-remote/blob/78d0130ee5dc7967cfe729cc266dc16d22826e2c/firmware/lib/core/src/modes.cpp#L705-L714)
+implements its VIDEO action as an ordinary shutter pulse. Its
+[instructions](https://github.com/iinde/slr-remote/blob/78d0130ee5dc7967cfe729cc266dc16d22826e2c/README.md#L66-L68)
+require switching the camera to movie mode first. The existing `shutter(Press)`
+and `shutter(Release)` operations expose those writes; callers supply pulse timing.
+This is a toggle dependent on camera mode, not an explicit start/stop command or
+recording-state acknowledgment. Do not automatically retry an uncertain press.
+
+The [fffw standby notes](https://github.com/tiredboffin/fffw/wiki/Notes-on-Bluetooth#standby-state)
+describe an initial rejected connection followed by temporary ordinary XApp
+advertising. The caller may need to rediscover and reconnect, register the saved
+identity, then promptly request its operation. Keep rediscovery and retries
+bounded in the adapter. The SDK recognizes standby advertisements but does not
+infer a power-off command from them. These observations describe the public
+sources' cameras; they do not establish identical behavior on every firmware.

@@ -474,3 +474,26 @@ fn cancellation_between_transactions_reports_interruption() {
     assert!(sent.lock().unwrap().ends_with(&END));
     assert!(store.bytes.is_empty());
 }
+
+#[test]
+fn camera_remote_waits_before_open_session() {
+    let mut replies = acknowledgement("camera");
+    replies.extend(ok(1));
+    let sent = Arc::new(Mutex::new(Vec::new()));
+    let camera = Camera {
+        replies: Cursor::new(replies),
+        sent: sent.clone(),
+    };
+    let started = std::time::Instant::now();
+    let (_session, _) = block_on(fujimod_fuji_wireless::connect_camera_remote(
+        camera,
+        &client(),
+    ))
+    .unwrap();
+    assert!(started.elapsed() >= std::time::Duration::from_millis(50));
+    let bytes = sent.lock().unwrap();
+    assert_eq!(
+        &bytes[82 + 6..82 + 8],
+        &fujimod_ptp::OPEN_SESSION.to_le_bytes()
+    );
+}

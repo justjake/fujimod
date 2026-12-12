@@ -349,3 +349,118 @@ fn failed_button_release_remains_retryable_after_camera_priority_restored() {
         assert!(s.into_inner().into_inner().0.is_empty());
     });
 }
+
+fn info_bytes(properties: &[u16]) -> Vec<u8> {
+    let mut bytes = vec![0; 8];
+    write_string(&mut bytes, "");
+    bytes.extend([0; 2]);
+    for values in [&[GET_DEVICE_PROP_DESC][..], &[], properties, &[], &[]] {
+        bytes.extend((values.len() as u32).to_le_bytes());
+        for value in values {
+            bytes.extend(value.to_le_bytes());
+        }
+    }
+    bytes.extend([0; 4]);
+    bytes
+}
+fn camera_info(properties: &[u16]) -> DeviceInfo {
+    DeviceInfo::parse(&info_bytes(properties)).unwrap()
+}
+
+#[test]
+fn discover_mixed_descriptors_without_guessing_types_or_repeating_requests() {
+    use controls::{Descriptor, visit_descriptors};
+    block_on(async {
+        let info = camera_info(&[0xd212, 0xd229, 0xd212, 0xd043, 0xd222]);
+        let opaque = vec![0x12, 0xd2, 0, 0, 0, 0, 0, 0];
+        let mut refused = call(GET_DEVICE_PROP_DESC, &[0xd229]);
+        refused.code = 0x2002;
+        let mut s = session(vec![
+            read(GET_DEVICE_PROP_DESC, &[0xd212], opaque.clone()),
+            refused,
+            read(
+                GET_DEVICE_PROP_DESC,
+                &[0xd043],
+                vec![0x43, 0xd0, 3, 0, 1, 0, 0, 0xff, 0xff, 0],
+            ),
+        ]);
+        let mut entries = vec![];
+        visit_descriptors(&mut s, &info, |code, entry| {
+            entries.push((code, entry));
+            entries.len() < 3
+        })
+        .await
+        .unwrap();
+        assert_eq!(entries[0], (0xd212, Descriptor::Opaque(opaque)));
+        assert_eq!(entries[1], (0xd229, Descriptor::Refused(0x2002)));
+        assert!(
+            matches!(&entries[2],(0xd043, Descriptor::Known(p)) if p.current == Value::I16(-1))
+        );
+    });
+}
+
+#[test]
+fn descriptor_walk_stops_on_wrong_property_and_busy() {
+    block_on(async {
+        let info = camera_info(&[0xd212, 0xd229]);
+        let mut busy = call(GET_DEVICE_PROP_DESC, &[0xd212]);
+        busy.code = DEVICE_BUSY;
+        for first in [busy, read(GET_DEVICE_PROP_DESC, &[0xd212], vec![0, 0])] {
+            let mut s = session(vec![first]);
+            assert!(
+                controls::visit_descriptors(&mut s, &info, |_, _| panic!())
+                    .await
+                    .is_err()
+            );
+        }
+    });
+}
+
+#[test]
+fn host_priority_inspection_uses_current_advertisements() {
+    block_on(async {
+        let mut s = session(vec![
+            get(0xd16e, 5),
+            get(0xd207, 1),
+            set(0xd207, 2),
+            get(0xd207, 2),
+            read(GET_DEVICE_INFO, &[], info_bytes(&[0xd209])),
+            read(
+                GET_DEVICE_PROP_DESC,
+                &[0xd209],
+                vec![9, 0xd2, 4, 0, 0, 0, 0, 2, 0, 0],
+            ),
+            read(GET_DEVICE_INFO, &[], info_bytes(&[0xd212])),
+            read(
+                GET_DEVICE_PROP_DESC,
+                &[0xd212],
+                vec![0x12, 0xd2, 0, 0, 0, 0, 0, 0],
+            ),
+            get(0xd207, 2),
+            set(0xd207, 1),
+            get(0xd207, 1),
+        ]);
+        let mut tether = Tether::usb(&mut s, timing()).await.unwrap();
+        let observed = tether
+            .inspect(&[Control::Drive, Control::AfStatus])
+            .await
+            .unwrap();
+        assert_eq!(observed[0].support, controls::Support::Unknown);
+        assert_eq!(
+            observed[1].descriptor.as_ref().unwrap().current,
+            Value::U16(2)
+        );
+        let mut seen = Vec::new();
+        tether
+            .visit_descriptors(|code, _| {
+                seen.push(code);
+                true
+            })
+            .await
+            .unwrap();
+        assert_eq!(seen, [0xd212]);
+        tether.release().await.unwrap();
+        assert!(tether.inspect(&[Control::Drive]).await.is_err());
+        assert!(s.into_inner().into_inner().0.is_empty());
+    });
+}

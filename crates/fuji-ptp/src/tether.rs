@@ -130,6 +130,23 @@ impl<'a, T: Transport> Tether<'a, T> {
             Err(Error::Protocol("tether has been released".into()))
         }
     }
+    /// Host priority can change both the available controls and their choices.
+    pub async fn inspect(&mut self, selected: &[Control]) -> Result<Vec<controls::Observed>> {
+        self.active()?;
+        let info = self.session.device_info().await?;
+        controls::inspect(self.session, &info, selected).await
+    }
+
+    /// Enumerate the active host-priority control set without releasing the session.
+    pub async fn visit_descriptors(
+        &mut self,
+        visit: impl FnMut(u16, controls::Descriptor) -> bool,
+    ) -> Result<()> {
+        self.active()?;
+        let info = self.session.device_info().await?;
+        controls::visit_descriptors(self.session, &info, visit).await
+    }
+
     pub async fn change(&mut self, control: Control, value: &Value) -> Result<controls::Observed> {
         self.active()?;
         controls::change(self.session, control, value).await

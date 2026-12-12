@@ -3,10 +3,18 @@ use crate::settings::{Identity, check};
 use fujimod_ptp::{ObjectInfo, Session, Transport};
 
 const MAGIC: &[u8] = b"FUJIFILMX-BACKUP";
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct SettingsFile {
     bytes: Vec<u8>,
     model: String,
+}
+impl std::fmt::Debug for SettingsFile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SettingsFile")
+            .field("model", &self.model)
+            .field("length", &self.bytes.len())
+            .finish_non_exhaustive()
+    }
 }
 impl SettingsFile {
     pub fn parse(bytes: Vec<u8>) -> Result<Self, String> {
@@ -39,6 +47,20 @@ impl SettingsFile {
         }
         Ok(())
     }
+    // X100VI 1.31 only. The checksum and two volatile ranges are excluded
+    // from the payload sum (FujiKit protocol §4.6).
+    fn checksum_bias(&self) -> u16 {
+        let stored = u16::from_le_bytes(self.bytes[0x108..0x10a].try_into().unwrap());
+        [
+            &self.bytes[0xa8..0x108],
+            &self.bytes[0x10c..0xf6bc],
+            &self.bytes[0xf6c6..0xf71e],
+            &self.bytes[0xf72a..],
+        ]
+        .into_iter()
+        .flatten()
+        .fold(stored, |sum, &b| sum.wrapping_sub(u16::from(b)))
+    }
     /// Incremental checksum consistency relative to a trusted same-body original.
     /// This is not an independent whole-file checksum validation: the constant is body-specific.
     pub fn verify_edit(&self, original: &Self, firmware: &str) -> Result<(), String> {
@@ -67,14 +89,7 @@ impl SettingsFile {
         let mut output = self.clone();
         let mut checksum = u16::from_le_bytes(self.bytes[0x108..0x10a].try_into().unwrap());
         for change in changes {
-            if !(1..=7).contains(&change.slot) {
-                return Err("invalid slot".into());
-            }
-            let offset = change.field.offset()?;
-            if !change.field.allowed(change.raw) {
-                return Err("file field value outside qualified range".into());
-            }
-            let at = (0xf800isize + isize::from(change.slot - 1) * 0x400 + offset) as usize;
+            let at = change.position()?;
             checksum = checksum
                 .wrapping_sub(u16::from(output.bytes[at]))
                 .wrapping_add(u16::from(change.raw));
@@ -208,11 +223,12 @@ impl FileField {
                 if !(1..=3).contains(&bank) {
                     return Err("AUTO ISO bank outside 1..3".into());
                 }
-                0xaa + isize::from(bank - 1) * 3
+                // Three parallel arrays of AUTO1, AUTO2, AUTO3 (settings map §6).
+                isize::from(bank - 1)
                     + match self {
-                        AutoIsoDefault(_) => 0,
-                        AutoIsoMaximum(_) => 1,
-                        _ => 2,
+                        AutoIsoDefault(_) => 0xaa,
+                        AutoIsoMaximum(_) => 0xad,
+                        _ => 0xb0,
                     }
             }
         })
@@ -240,6 +256,17 @@ pub struct FileEdit {
     pub field: FileField,
     pub raw: u8,
 }
+impl FileEdit {
+    fn position(&self) -> Result<usize, String> {
+        if !(1..=7).contains(&self.slot) {
+            return Err("invalid slot".into());
+        }
+        if !self.field.allowed(self.raw) {
+            return Err("file field value outside qualified range".into());
+        }
+        Ok((0xf800isize + isize::from(self.slot - 1) * 0x400 + self.field.offset()?) as usize)
+    }
+}
 fn editable_offset(at: usize) -> bool {
     const OFFSETS: &[isize] = &[
         -0x52, -0x4e, -0x4d, -0x4a, -0x48, -0x47, -0x45, -0x44, -0x3e, -0x3a, -0x27, -0x25, -0x24,
@@ -263,8 +290,68 @@ pub struct BackupCapability {
 }
 #[derive(Debug, Clone)]
 pub struct Backup {
-    pub identity: Identity,
-    pub file: SettingsFile,
+    identity: Identity,
+    file: SettingsFile,
+}
+impl Backup {
+    pub fn identity(&self) -> &Identity {
+        &self.identity
+    }
+
+    pub fn file(&self) -> &SettingsFile {
+        &self.file
+    }
+
+    /// Build a restore candidate only from qualified edits to a known backup.
+    pub fn edit(&self, changes: &[FileEdit]) -> Result<Self, String> {
+        Ok(Self {
+            identity: self.identity.clone(),
+            file: self.file.edit(&self.identity.firmware, changes)?,
+        })
+    }
+
+    /// Reopen a previously stored, trusted camera backup using a fresh download
+    /// as the reference. The checksum detects accidents, not malicious edits.
+    /// Use a separate, freshly powered session for the actual upload.
+    pub fn reopen_trusted(&self, saved: SettingsFile) -> Result<Self, String> {
+        self.file.qualify(&self.identity.firmware)?;
+        saved.qualify(&self.identity.firmware)?;
+        if saved.bytes[..0xa8] != self.file.bytes[..0xa8]
+            || saved.bytes[0x10a..0x10c] != self.file.bytes[0x10a..0x10c]
+            || saved.checksum_bias() != self.file.checksum_bias()
+        {
+            return Err("saved header or checksum differs from this body and firmware".into());
+        }
+        Ok(Self {
+            identity: self.identity.clone(),
+            file: saved,
+        })
+    }
+
+    /// Compare a post-power-cycle download with the expected values at the
+    /// requested fields. Unrelated counters can change across a restart.
+    pub fn verify_fields(&self, readback: &Self, fields: &[FileEdit]) -> Result<(), String> {
+        if self.identity != readback.identity
+            || self.file.body_identity() != readback.file.body_identity()
+        {
+            return Err("readback is from a different camera".into());
+        }
+        self.file.qualify(&self.identity.firmware)?;
+        readback.file.qualify(&self.identity.firmware)?;
+        if fields.is_empty() {
+            return Err("no fields to verify".into());
+        }
+        for change in fields {
+            let at = change.position()?;
+            if self.file.bytes[at] != change.raw || readback.file.bytes[at] != change.raw {
+                return Err(format!(
+                    "C{} {:?} differs from requested value",
+                    change.slot, change.field
+                ));
+            }
+        }
+        Ok(())
+    }
 }
 pub async fn download<T: Transport>(
     s: &mut Session<T>,
@@ -297,7 +384,6 @@ pub async fn download<T: Transport>(
     })
 }
 /// Explicit approval of a whole-camera replacement, scoped to exact bytes and identity.
-#[derive(Debug)]
 pub struct RestorePermit {
     identity: Identity,
     bytes: Vec<u8>,
@@ -332,7 +418,8 @@ pub async fn restore<T: Transport>(
         return Err("backup exceeds transfer limit".into());
     }
     backup.file.qualify(&caps.identity.firmware)?;
-    if caps.identity.serial.is_empty() {
+    if caps.identity.serial.trim().is_empty() || backup.file.body_identity().iter().all(|&b| b == 0)
+    {
         return Err("restore requires camera serial identity".into());
     }
     check(s, &caps.identity, 6).await?;

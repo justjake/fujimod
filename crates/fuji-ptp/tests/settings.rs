@@ -57,6 +57,11 @@ struct Camera {
     property: u16,
     ignore_once: Option<u16>,
     writes: Vec<u16>,
+    reset_on_film: bool,
+    corrupt_after: Option<(u16, u16)>,
+    ignore_values: Vec<(u16, Vec<u8>)>,
+    selections: usize,
+    mutate_on_select: Option<(usize, u8, u16, Vec<u8>)>,
 }
 impl Camera {
     fn new() -> Self {
@@ -84,6 +89,11 @@ impl Camera {
             property: 0,
             ignore_once: None,
             writes: Vec::new(),
+            reset_on_film: false,
+            corrupt_after: None,
+            ignore_values: Vec::new(),
+            selections: 0,
+            mutate_on_select: None,
         }
     }
     fn response(&mut self, transaction: u32, code: u16, payload: Vec<u8>, kind: ContainerKind) {
@@ -99,7 +109,13 @@ impl Transport for Camera {
     async fn send(&mut self, c: Container<&[u8]>) -> ptp::Result<()> {
         if c.kind == ContainerKind::Data {
             self.writes.push(self.property);
-            if self.ignore_once == Some(self.property) {
+            if self
+                .ignore_values
+                .iter()
+                .any(|(code, bytes)| *code == self.property && bytes == c.payload)
+            {
+                // A camera may acknowledge a value but leave the old value intact.
+            } else if self.ignore_once == Some(self.property) {
                 self.ignore_once = None;
             } else {
                 if (0xd18d..=0xd1a4).contains(&self.property) {
@@ -108,8 +124,32 @@ impl Transport for Camera {
                         .get_mut(&slot)
                         .unwrap()
                         .insert(self.property, c.payload.to_vec());
+                    if self.reset_on_film && self.property == 0xd192 {
+                        for code in [0xd19d, 0xd19e, 0xd19f] {
+                            self.slots.get_mut(&slot).unwrap().insert(code, vec![0, 0]);
+                        }
+                    }
+                    if let Some((trigger, target)) = self.corrupt_after
+                        && self.property == trigger
+                    {
+                        self.slots
+                            .get_mut(&slot)
+                            .unwrap()
+                            .insert(target, vec![0, 0]);
+                    }
                 } else {
                     self.properties.insert(self.property, c.payload.to_vec());
+                    if self.property == 0xd18c {
+                        self.selections += 1;
+                        if let Some((count, slot, code, value)) = &self.mutate_on_select
+                            && self.selections == *count
+                        {
+                            self.slots
+                                .get_mut(slot)
+                                .unwrap()
+                                .insert(*code, value.clone());
+                        }
+                    }
                 }
             }
             self.response(
@@ -199,7 +239,15 @@ fn rejected_write_rolls_back_attempted_properties() {
         let camera = session.close().await.unwrap();
         assert_eq!(camera.slots[&7][&0xd1a0], vec![0, 0]);
         assert_eq!(camera.slots[&7][&0xd1a2], vec![0, 0]);
-        assert_eq!(&camera.writes[2..], &[0xd1a0, 0xd1a2, 0xd1a2, 0xd1a0]);
+        assert_eq!(
+            camera
+                .writes
+                .iter()
+                .copied()
+                .filter(|code| *code != 0xd18c)
+                .collect::<Vec<_>>(),
+            [0xd1a0, 0xd1a2, 0xd1a0]
+        );
     });
 }
 #[test]
@@ -505,5 +553,274 @@ fn archive_stale_recovery_and_read_only_policy_refuse_before_recipe_writes() {
             .is_err()
         );
         assert!(s.close().await.unwrap().writes.is_empty());
+    });
+}
+
+fn film_caps() -> Capabilities {
+    let mut caps = caps();
+    caps.properties.retain(|setting, _| {
+        matches!(
+            setting,
+            Setting::FilmSimulation
+                | Setting::DynamicRangePriority
+                | Setting::Highlight
+                | Setting::Shadow
+                | Setting::Color
+                | Setting::Clarity
+                | Setting::Sharpness
+        )
+    });
+    caps.write_order
+        .retain(|setting| caps.properties.contains_key(setting));
+    caps.qualification = "synthetic film reset behavior".into();
+    caps
+}
+// Public reset observation: Junsudo/fuji-ptp-notes README section 7 (film
+// selection resets tone/color). This synthetic peer deliberately models it.
+fn film_camera() -> Camera {
+    let mut camera = Camera::new();
+    camera.reset_on_film = true;
+    for slot in camera.slots.values_mut() {
+        slot.extend([
+            (0xd192, vec![1, 0]),
+            (0xd191, vec![0, 0]),
+            (0xd19d, vec![20, 0]),
+            (0xd19e, vec![10, 0]),
+            (0xd19f, vec![10, 0]),
+        ]);
+    }
+    camera
+}
+#[test]
+fn film_switch_preserves_equal_tones_in_apply_copy_and_archive() {
+    use fujimod_fuji_ptp::archive::{self, Archive};
+    block_on(async {
+        let caps = film_caps();
+        let permit = WritePermit::approve(caps.identity.clone());
+        let mut s = Session::open(film_camera()).await.unwrap();
+        let before = read(&mut s, &caps, Target::Slot(1)).await.unwrap();
+        let desired = Recipe {
+            name: String::new(),
+            settings: BTreeMap::from([(Setting::FilmSimulation, Value::Choice("Velvia".into()))]),
+        };
+        let writes = plan(&caps, &before, &desired).unwrap();
+        assert!(writes.contains(&(Setting::Highlight, vec![20, 0])));
+        apply(&mut s, &caps, &before, &desired, &permit)
+            .await
+            .unwrap();
+        let source = read_slot(&mut s, &caps, 1).await.unwrap();
+        let destination = read_slot(&mut s, &caps, 2).await.unwrap();
+        copy_slot(&mut s, &caps, &source, &destination, &permit)
+            .await
+            .unwrap();
+        let copied = read_slot(&mut s, &caps, 2).await.unwrap();
+        assert_eq!(copied.snapshot.values[&Setting::Highlight], [20, 0]);
+        assert_eq!(copied.snapshot.values[&Setting::Color], [10, 0]);
+        let recovery = archive::capture(&mut s, &caps).await.unwrap();
+        let mut json: serde_json::Value =
+            serde_json::from_str(&recovery.to_json().unwrap()).unwrap();
+        json["slots"]["3"]["values"]["FilmSimulation"] = serde_json::json!({"Choice":"Velvia"});
+        let desired = Archive::from_json(&json.to_string(), &caps).unwrap();
+        archive::restore(&mut s, &caps, &desired, &recovery, &permit)
+            .await
+            .unwrap();
+        let restored = read_slot(&mut s, &caps, 3).await.unwrap();
+        assert_eq!(restored.snapshot.values[&Setting::Highlight], [20, 0]);
+        assert_eq!(restored.snapshot.values[&Setting::Shadow], [10, 0]);
+    });
+}
+#[test]
+fn rollback_restores_film_before_resettable_tones_and_verifies_recovery() {
+    block_on(async {
+        let caps = film_caps();
+        let mut camera = film_camera();
+        camera.ignore_once = Some(0xd1a2);
+        let mut s = Session::open(camera).await.unwrap();
+        let before = read(&mut s, &caps, Target::Slot(1)).await.unwrap();
+        let desired = Recipe {
+            name: String::new(),
+            settings: BTreeMap::from([
+                (Setting::FilmSimulation, Value::Choice("Velvia".into())),
+                (Setting::Clarity, Value::Integer(3)),
+            ]),
+        };
+        let error = apply(
+            &mut s,
+            &caps,
+            &before,
+            &desired,
+            &WritePermit::approve(caps.identity.clone()),
+        )
+        .await
+        .unwrap_err();
+        assert!(error.mutation_attempted);
+        assert!(error.rollback_errors.is_empty(), "{error}");
+        assert_eq!(
+            read(&mut s, &caps, Target::Slot(1)).await.unwrap().values,
+            before.values
+        );
+    });
+}
+#[test]
+fn later_write_side_effect_and_failed_recovery_are_reported() {
+    block_on(async {
+        let caps = film_caps();
+        let mut camera = film_camera();
+        camera.corrupt_after = Some((0xd1a0, 0xd19d));
+        let mut s = Session::open(camera).await.unwrap();
+        let before = read(&mut s, &caps, Target::Slot(1)).await.unwrap();
+        let desired = Recipe {
+            name: String::new(),
+            settings: BTreeMap::from([(Setting::Sharpness, Value::Integer(2))]),
+        };
+        let error = apply(
+            &mut s,
+            &caps,
+            &before,
+            &desired,
+            &WritePermit::approve(caps.identity.clone()),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            error
+                .cause
+                .contains("final verification mismatch for Highlight")
+        );
+        assert!(
+            error
+                .rollback_errors
+                .iter()
+                .any(|e| e.contains("recovery final verification mismatch for Highlight")),
+            "{error}"
+        );
+    });
+}
+#[test]
+fn archive_inner_stale_check_never_restores_over_unwritten_slot() {
+    use fujimod_fuji_ptp::archive::{self, Archive};
+    block_on(async {
+        let caps = narrow_caps();
+        let mut s = Session::open(Camera::new()).await.unwrap();
+        let recovery = archive::capture(&mut s, &caps).await.unwrap();
+        let mut json: serde_json::Value =
+            serde_json::from_str(&recovery.to_json().unwrap()).unwrap();
+        json["slots"]["1"]["values"]["Sharpness"] = serde_json::json!({"Integer":2});
+        let desired = Archive::from_json(&json.to_string(), &caps).unwrap();
+        let mut camera = s.close().await.unwrap();
+        camera.selections = 0;
+        camera.writes.clear();
+        camera.mutate_on_select = Some((10, 1, 0xd1a0, vec![30, 0]));
+        let mut s = Session::open(camera).await.unwrap();
+        let error = archive::restore(
+            &mut s,
+            &caps,
+            &desired,
+            &recovery,
+            &WritePermit::approve(caps.identity.clone()),
+        )
+        .await
+        .unwrap_err();
+        assert!(!error.mutation_attempted);
+        assert!(error.cause.contains("changed"));
+        assert!(error.rollback_errors.is_empty());
+        let camera = s.close().await.unwrap();
+        assert_eq!(camera.slots[&1][&0xd1a0], [30, 0]);
+        assert!(camera.writes.iter().all(|code| *code == 0xd18c));
+    });
+}
+
+#[test]
+fn opaque_active_values_that_would_be_replaced_or_reset_are_rejected_before_writes() {
+    block_on(async {
+        let caps = film_caps();
+        let mut camera = film_camera();
+        camera
+            .slots
+            .get_mut(&1)
+            .unwrap()
+            .insert(0xd19f, vec![255, 127]);
+        let mut s = Session::open(camera).await.unwrap();
+        let before = read(&mut s, &caps, Target::Slot(1)).await.unwrap();
+        let camera = s.close().await.unwrap();
+        let mut camera = camera;
+        camera.writes.clear();
+        let mut s = Session::open(camera).await.unwrap();
+        for settings in [
+            BTreeMap::from([(Setting::Color, Value::Integer(1))]),
+            BTreeMap::from([(Setting::FilmSimulation, Value::Choice("ACROS".into()))]),
+        ] {
+            let error = apply(
+                &mut s,
+                &caps,
+                &before,
+                &Recipe {
+                    name: String::new(),
+                    settings,
+                },
+                &WritePermit::approve(caps.identity.clone()),
+            )
+            .await
+            .unwrap_err();
+            assert!(!error.mutation_attempted);
+            assert!(error.cause.contains("opaque"));
+        }
+        assert!(s.close().await.unwrap().writes.is_empty());
+    });
+}
+#[test]
+fn opaque_unrelated_and_inactive_values_do_not_block_known_recovery() {
+    block_on(async {
+        for inactive in [false, true] {
+            let mut caps = film_caps();
+            let mut camera = film_camera();
+            camera.ignore_once = Some(0xd1a2);
+            if inactive {
+                // X-H2 reports DR=65535 while D-range priority is active. Do not
+                // treat that placeholder as an encodable dynamic-range value.
+                let base = self::caps();
+                caps.properties.insert(
+                    Setting::DynamicRange,
+                    base.properties[&Setting::DynamicRange].clone(),
+                );
+                caps.write_order.insert(2, Setting::DynamicRange);
+                camera
+                    .slots
+                    .get_mut(&1)
+                    .unwrap()
+                    .insert(0xd190, vec![255, 255]);
+                camera.slots.get_mut(&1).unwrap().insert(0xd191, vec![1, 0]);
+            } else {
+                camera
+                    .slots
+                    .get_mut(&1)
+                    .unwrap()
+                    .insert(0xd19f, vec![255, 127]);
+            }
+            let mut s = Session::open(camera).await.unwrap();
+            let before = read(&mut s, &caps, Target::Slot(1)).await.unwrap();
+            let desired = Recipe {
+                name: String::new(),
+                settings: BTreeMap::from([
+                    (Setting::Sharpness, Value::Integer(2)),
+                    (Setting::Clarity, Value::Integer(3)),
+                ]),
+            };
+            let error = apply(
+                &mut s,
+                &caps,
+                &before,
+                &desired,
+                &WritePermit::approve(caps.identity.clone()),
+            )
+            .await
+            .unwrap_err();
+            assert!(error.mutation_attempted);
+            assert!(error.rollback_errors.is_empty(), "{error}");
+            assert_eq!(
+                read(&mut s, &caps, Target::Slot(1)).await.unwrap().values,
+                before.values
+            );
+        }
     });
 }

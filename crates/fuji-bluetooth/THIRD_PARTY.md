@@ -78,3 +78,12 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+Activity/vitals payload support independently implements the format descriptions
+in [fffw's Bluetooth wiki](https://github.com/tiredboffin/fffw/wiki/Notes-on-Bluetooth)
+(page last edited May 5, 2025), and the JSON field examples in
+[tiredboffin/fffw](https://github.com/tiredboffin/fffw/tree/ccee949884a6dad10095231441e4d608c10e59f0/ffbt/camera).
+No sample identifiers or upstream implementation code were copied.
+Movie-mode documentation references
+[iinde/slr-remote](https://github.com/iinde/slr-remote/tree/78d0130ee5dc7967cfe729cc266dc16d22826e2c),
+README and `firmware/lib/core/src/modes.cpp`, as behavioral evidence only.

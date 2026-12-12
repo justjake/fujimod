@@ -15,9 +15,12 @@ operations return the original PTP error; callers can present that state.
 
 XApp initialization performs DF28 negotiation, D226/D227 initialization, the
 0x10000001 startup preview requests, filter-property discovery and import-date
-request. Filters expose D601–D605 with caller-encoded property values; discover
-the schema from the camera before writing. This module does not invent universal
-file-type, subject or folder values. Preview data is returned intact.
+request. The gallery retains the date payload and filter schema in `import`.
+Use `ImportMetadata::descriptors` to read the active slot's folder choices
+and supported ranges. The [libfuji sample](https://github.com/petabyt/libfuji/blob/59034fb7aa26a7a62f9c20e2f5f9442454753c1f/lib/fujiptp.h#L519)
+shows size-prefixed PTP property descriptors. `apply_filter` accepts a PTP
+value only when the descriptor allows its type and value. An unknown schema
+still permits browsing. The date payload remains opaque.
 
 `prepare_download` sets the requested representation before reading ObjectInfo:
 XApp originals use D226=2, resized output uses caller-supplied u16 D22E and
@@ -151,3 +154,39 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+## Compatibility and camera-offered transfers
+
+Use `connect_camera_remote` for Camera Remote/XApp introductions. It waits 50 ms
+between the acknowledgment and OpenSession, matching
+[libfuji's initialization](https://github.com/petabyt/libfuji/blob/59034fb7aa26a7a62f9c20e2f5f9442454753c1f/lib/fuji.c#L493).
+`connect` retains its existing PC AUTO SAVE timing. Neither API changes socket
+Nagle settings. Gallery thumbnails now prime the exact handle with GetObjectInfo
+immediately before the thumbnail request, following the public
+[X100VI compatibility report](https://github.com/maam00/fujikit/blob/main/docs/FUJIFILM-PROTOCOL.md#56-downloading).
+
+An unavailable or malformed XApp D620/D621 list falls back to standard
+GetObjectHandles and validates the actual handles. Limits, changed counts,
+transport errors and unrelated camera errors are not converted into fallback.
+After `apply_filter`, fallback is disabled: returning an unfiltered list would
+silently widen the requested scope. Zero, sentinel and duplicate handles fail
+validation.
+
+`receive_selected` implements the legacy camera-offered DF00=1 queue. An explicit
+state-1 event offers handle 1 again; D222 is not used as its length. The receiver
+enters DF01=1, reads the current ObjectInfo, transfers with the shared resumable
+Destination, and preserves end-of-transfer events for the next offer. Existing
+receipts avoid duplicate output, while the offered bytes are still consumed;
+there is no invented skip-acknowledgment command. Offer, event-poll and per-object
+byte limits bound the lifecycle. Empty polls do not repeat downloads. Camera exit
+from state 1 completes the receiver; END, timeout and cancellation remain explicit
+errors. Transfer property D227 is reset after failure or cancellation where the
+session still permits commands. The caller owns session closure/reconnection.
+
+This follows libfuji's
+[handle-1 event routing](https://github.com/petabyt/libfuji/blob/59034fb7aa26a7a62f9c20e2f5f9442454753c1f/lib/fuji.c#L198)
+and [selected-mode count restriction](https://github.com/petabyt/libfuji/blob/59034fb7aa26a7a62f9c20e2f5f9442454753c1f/lib/fuji.c#L522).
+It does not claim the different client-requested mode 8 or XApp automatic mode 21
+has the same queue protocol; their request/status primitives remain available.
+Synthetic tests cover repeated handle 1, preserved offer events, duplicates,
+cancellation, limits, thumbnail priming, malformed-list fallback, and timing.
