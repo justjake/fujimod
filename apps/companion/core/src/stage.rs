@@ -209,15 +209,22 @@ mod tests {
             core: &Application::default(),
             canceled: &AtomicBool::new(false),
         };
+        // A complete EXIF APP1 with a single ISO tag in the Exif subdirectory.
+        // Delivery boundaries can fall in a directory entry or its value.
+        let header = b"\xff\xd8\xff\xe1\x00\x34Exif\0\0II\x2a\0\x08\0\0\0\
+            \x01\0\x69\x87\x04\0\x01\0\0\0\x1a\0\0\0\0\0\0\0\
+            \x01\0\x27\x88\x03\0\x01\0\0\0\x90\x01\0\0\0\0\0\0";
         let photo = Photo {
             filename: "a.jpg".into(),
             capture_date: "20261212T120000".into(),
-            size: 3,
+            size: header.len() as u32,
         };
         block_on(async {
             let mut inbox = Inbox::new(&folder, &shell).unwrap();
             inbox.resume("camera", &photo).await.unwrap();
-            inbox.write(0, b"abc").await.unwrap();
+            for (i, bytes) in header.chunks(7).enumerate() {
+                inbox.write((i * 7) as u32, bytes).await.unwrap();
+            }
             assert!(history(&folder).is_empty());
             inbox.complete("camera", &photo).await.unwrap();
         });
@@ -232,6 +239,11 @@ mod tests {
         let items = history(&folder);
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].item.photo, photo);
+        let rows = items[0].shooting.as_ref().unwrap().exposure();
+        assert_eq!(
+            serde_json::to_value(rows).unwrap(),
+            serde_json::json!([{"title":"ISO","value":"400"}])
+        );
         assert!(items[0].tagged);
         assert_eq!(items[0].asset_id.as_deref(), Some("asset"));
         fs::remove_file(path).unwrap();
