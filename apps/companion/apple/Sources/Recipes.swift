@@ -164,7 +164,8 @@ private struct RecipePage: View {
       get: { field.value }, set: { session.recipe(.change(key: field.key, value: $0)) })
     if field.editable && field.choices.isEmpty {
       LabeledContent(field.label) {
-        TextField(field.label, text: value).textFieldStyle(.plain).multilineTextAlignment(.trailing)
+        TextField("", text: value).accessibilityLabel(field.label).textFieldStyle(.plain)
+          .multilineTextAlignment(.trailing)
           .accessibilityIdentifier(field.key)
       }
     } else if field.editable {

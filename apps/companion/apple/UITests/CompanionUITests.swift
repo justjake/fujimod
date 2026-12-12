@@ -13,15 +13,24 @@ import XCTest
     return app
   }
 
+  private func captureRecipe(_ name: String) {
+    let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    attachment.name = name
+    attachment.lifetime = .keepAlways
+    add(attachment)
+  }
+
   func testRecipeEditorAndShare() throws {
     continueAfterFailure = false
     let app = XCUIApplication()
     app.launchArguments = [
-      "-receive", "NO", "-ShowTab", "3", "-TestRecipeLibrary", UUID().uuidString,
+      "-receive", "NO", "-ShowTab", "3", "-camera", " ", "-TestRecipeLibrary", UUID().uuidString,
     ]
     app.launch()
     let create = app.buttons["New Recipe"].firstMatch
     XCTAssertTrue(create.waitForExistence(timeout: 8))
+    XCTAssertFalse(app.staticTexts["C1"].exists)
+    captureRecipe("LocalEmpty")
     create.tap()
     let name = app.textFields["name"]
     XCTAssertTrue(name.waitForExistence(timeout: 4))
@@ -31,12 +40,14 @@ import XCTest
     let code = app.descendants(matching: .any)["recipeQR"]
     XCTAssertTrue(code.waitForExistence(timeout: 5))
     XCTAssertTrue(app.buttons["Share JSON"].exists)
+    captureRecipe("LocalDetail")
     let image = try XCTUnwrap(CIImage(image: code.screenshot().image))
     let scanner = try XCTUnwrap(CIDetector(ofType: CIDetectorTypeQRCode, context: nil))
     let feature = try XCTUnwrap(scanner.features(in: image).first as? CIQRCodeFeature)
     XCTAssertTrue(try XCTUnwrap(feature.messageString).hasPrefix("https://fujimod.com/recipe#?v1="))
     app.buttons["Edit"].firstMatch.tap()
     XCTAssertTrue(name.waitForExistence(timeout: 4))
+    captureRecipe("LocalEdit")
     name.tap()
     name.typeText(" Changed")
     app.buttons["Cancel"].firstMatch.tap()
@@ -45,6 +56,7 @@ import XCTest
     app.launch()
     let row = app.buttons.containing(.staticText, identifier: "Summer Light").firstMatch
     XCTAssertTrue(row.waitForExistence(timeout: 6))
+    captureRecipe("LocalLibrary")
     row.tap()
     XCTAssertTrue(code.waitForExistence(timeout: 4))
   }

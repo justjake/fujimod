@@ -112,7 +112,10 @@ impl Entry {
         let link = (!self.film())
             .then(|| {
                 Document::new(Kind::Recipe, &content)
-                    .and_then(|doc| doc.link())
+                    .and_then(|doc| {
+                        doc.symbol()?;
+                        doc.link()
+                    })
                     .ok()
             })
             .flatten();

@@ -34,6 +34,22 @@ contains it and the build setting `ENTITLEMENT_FILE=Multicast.entitlements`.
 See [Apple's local network guidance](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy).
 The default build accepts a directed test offer without that entitlement.
 
+## Recipes
+
+Open Recipes without pairing to create a local recipe or import a named JSON or
+JSN file. The library searches names, films and authors. Custom film documents
+with a base film are available for reference and JSON sharing. Imported settings
+outside the editor, including processor overrides, stay in the file.
+
+Edit changes the local copy. Remix saves a separate file for protected recipes
+and credited originals, retaining the original author and source. My Recipes
+includes remixes. Share QR uses the [FujiMod recipe format](../../crates/qr/README.md)
+when the document fits. Share JSON remains available for larger documents.
+
+The library stays on this device. Registration exposes the C1–C7 positions,
+but neither photo receiver reads or writes camera recipes. Unavailable slots
+have no confirmed assignment.
+
 ## PC AUTO SAVE
 
 1. Enable Personal Hotspot on the iPhone. Start registration on Camera. Allow
