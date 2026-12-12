@@ -3,7 +3,8 @@
 use fujimod_emulator_devices::{Cx, Device, test_host::recording::RecordingHost};
 use fujimod_emulator_ip_arm::pl011::{BluetoothConfig, Central, Pl011};
 use fujimod_fuji_bluetooth::{
-    Camera, CameraTime, Error, FujiBle, LOCATION, LocationFix, Options, Registration,
+    AdvertKind, Advertisement, Camera, CameraTime, Error, FujiBle, LOCATION, LocationFix, Options,
+    Registration,
     att::{Bearer, Client},
 };
 use std::{collections::VecDeque, time::Duration};
@@ -45,7 +46,7 @@ impl CameraHost {
         let [lo, hi] = opcode.to_le_bytes();
         assert_eq!(self.drain_h4(), [4, 14, 4, 1, lo, hi, 0]);
     }
-    fn new(exchanges: Vec<(Vec<u8>, Vec<u8>)>) -> Self {
+    fn new(exchanges: Vec<(Vec<u8>, Vec<u8>)>) -> (Self, Registration) {
         let mut peer = Self {
             uart: Pl011::with_bluetooth(
                 BASE,
@@ -62,10 +63,15 @@ impl CameraHost {
         peer.command(0x0c03, &[]);
         peer.command(0x0c01, &[0x10, 0, 0, 0, 0, 0, 0, 0x20]);
         let mut advertising = [0; 32];
-        advertising[..4].copy_from_slice(&[3, 2, 1, 6]);
+        advertising[..13].copy_from_slice(&[12, 2, 1, 6, 8, 0xff, 0xd8, 4, 2, 11, 22, 33, 44]);
         peer.command(0x2008, &advertising);
         peer.command(0x200a, &[1]);
-        assert_eq!(peer.uart.bluetooth_advertisement().unwrap().data, [2, 1, 6]);
+        let report = peer.uart.bluetooth_advertisement().unwrap();
+        let ad = Advertisement::parse_legacy(&report.data, &report.scan_response)
+            .unwrap()
+            .unwrap();
+        assert_eq!(ad.kind, AdvertKind::BasicPairing);
+        let registration = Registration::Basic(ad.token.unwrap());
         {
             let mut cx = Cx::new(&mut peer.host, 0, 0, 0);
             peer.uart
@@ -84,7 +90,7 @@ impl CameraHost {
                 4, 62, 19, 1, 0, 1, 0, 1, 0, 7, 8, 9, 10, 11, 12, 24, 0, 0, 0, 200, 0, 0
             ]
         );
-        peer
+        (peer, registration)
     }
 }
 fn l2cap(att: &[u8]) -> Vec<u8> {
@@ -148,7 +154,7 @@ fn sdk_registration_and_location_cross_uart_hci_and_att() {
     location_write.extend([
         1, 0, 0, 0, 255, 255, 255, 255, 2, 0, 0, 0, 0, 0, 0, 0, 234, 7, 1, 2, 3, 4, 5,
     ]);
-    let peer = CameraHost::new(vec![
+    let (peer, registration) = CameraHost::new(vec![
         (vec![2, 128, 0], vec![3, 128, 0]),
         (vec![8, 1, 0, 255, 255, 3, 40], declarations),
         (vec![8, 6, 0, 255, 255, 3, 40], vec![1, 8, 6, 0, 10]),
@@ -159,10 +165,7 @@ fn sdk_registration_and_location_cross_uart_hci_and_att() {
     let client = Client::discover(peer, 128, Duration::from_secs(1)).unwrap();
     let mut camera = Camera::new(client, Options::default());
     futures::executor::block_on(async {
-        camera
-            .register(Registration::Basic([11, 22, 33, 44]), "TEST")
-            .await
-            .unwrap();
+        camera.register(registration, "TEST").await.unwrap();
         camera
             .sync_location(LocationFix {
                 latitude_e7: 1,

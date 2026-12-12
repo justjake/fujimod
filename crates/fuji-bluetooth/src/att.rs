@@ -45,7 +45,7 @@ fn word(bytes: &[u8]) -> u16 {
 }
 fn uuid(bytes: &[u8]) -> Uuid {
     if bytes.len() == 2 {
-        Uuid::from_u128((u128::from(word(bytes)) << 96) | 0x0000_0000_0000_1000_8000_00805f9b34fb)
+        Uuid::from_u128((u128::from(word(bytes)) << 96) | 0x0000_0000_0000_1000_8000_0080_5f9b_34fb)
     } else {
         Uuid::from_u128(u128::from_le_bytes(bytes.try_into().expect("128-bit UUID")))
     }

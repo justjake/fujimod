@@ -79,6 +79,51 @@ pub struct Advertisement {
     pub token: Option<[u8; 4]>,
 }
 impl Advertisement {
+    /// Parse the two raw legacy LE advertising fields supplied by a controller.
+    /// Only Fujifilm manufacturer data and advertised 128-bit service UUIDs
+    /// participate in camera identification.
+    pub fn parse_legacy(data: &[u8], scan_response: &[u8]) -> Result<Option<Self>, Error> {
+        let mut services = Vec::new();
+        let mut manufacturer = None;
+        for mut bytes in [data, scan_response] {
+            if bytes.len() > 31 {
+                return Err(Error::Malformed("legacy advertising length"));
+            }
+            while let Some((&length, rest)) = bytes.split_first() {
+                if length == 0 {
+                    if rest.iter().any(|&b| b != 0) {
+                        return Err(Error::Malformed("advertising padding"));
+                    }
+                    break;
+                }
+                let (field, remaining) = rest
+                    .split_at_checked(usize::from(length))
+                    .ok_or(Error::Malformed("truncated advertising field"))?;
+                bytes = remaining;
+                let value = &field[1..];
+                match field[0] {
+                    0x06 | 0x07 => {
+                        if !value.len().is_multiple_of(16) {
+                            return Err(Error::Malformed("advertised service UUIDs"));
+                        }
+                        for chunk in value.chunks_exact(16) {
+                            services.push(Uuid::from_u128(u128::from_le_bytes(
+                                chunk.try_into().expect("UUID"),
+                            )));
+                        }
+                    }
+                    0xff if value.starts_with(&FujiBle::COMPANY_ID.to_le_bytes()) => {
+                        if value.len() < 3 || manufacturer.replace(value).is_some() {
+                            return Err(Error::Malformed("camera manufacturer data"));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Ok(Self::parse(manufacturer.unwrap_or_default(), &services))
+    }
+
     /// Manufacturer bytes include the little-endian company identifier.
     pub fn parse(manufacturer: &[u8], services: &[Uuid]) -> Option<Self> {
         if manufacturer.len() < 3 || manufacturer[..2] != FujiBle::COMPANY_ID.to_le_bytes() {
