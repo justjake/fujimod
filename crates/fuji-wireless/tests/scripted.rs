@@ -344,3 +344,133 @@ fn an_import_without_a_photo_count_is_refused() {
     });
     assert!(matches!(error, Error::Protocol(_)), "{error}");
 }
+
+use fujimod_fuji_wireless::{
+    Result as ImportResult,
+    import::{Destination, SavedList, receive},
+};
+
+struct Store {
+    saved: SavedList,
+    bytes: Vec<u8>,
+    fail: bool,
+}
+
+impl Destination for Store {
+    fn saved(&self, camera: &str, photo: &Photo) -> bool {
+        self.saved.contains(camera, photo)
+    }
+    async fn resume(&mut self, _: &str, _: &Photo) -> ImportResult<u32> {
+        Ok(self.bytes.len() as u32)
+    }
+    async fn write(&mut self, offset: u32, bytes: &[u8]) -> ImportResult<()> {
+        assert_eq!(self.bytes.len(), offset as usize);
+        self.bytes.extend_from_slice(bytes);
+        Ok(())
+    }
+    async fn complete(&mut self, camera: &str, photo: &Photo) -> ImportResult<()> {
+        if self.fail {
+            return Err(Error::Destination("disk full".into()));
+        }
+        self.saved.record(camera, photo.clone());
+        Ok(())
+    }
+}
+
+fn offer(count: u32) -> Vec<u8> {
+    [
+        acknowledgement("X100T"),
+        ok(1),
+        data(2, &events(&[(CAMERA_STATE, 3), (OBJECT_COUNT, count)])),
+        ok(3),
+        data(4, &events(&[])),
+        data(5, &2u32.to_le_bytes()),
+        ok(6),
+        ok(7),
+    ]
+    .concat()
+}
+
+#[test]
+fn resume_behind_a_saved_photo_and_record_only_after_publication() {
+    for fail in [false, true] {
+        let newer = Photo {
+            filename: "DSCF0001.JPG".into(),
+            capture_date: "20261212T101500".into(),
+            size: 4,
+        };
+        let older = Photo {
+            capture_date: "20261211T101500".into(),
+            ..newer.clone()
+        };
+        let mut saved = SavedList::default();
+        saved.record("X100T", newer.clone());
+        saved.record("X70", older.clone());
+        let mut store = Store {
+            saved: serde_json::from_slice(&serde_json::to_vec(&saved).unwrap()).unwrap(),
+            bytes: vec![1, 2],
+            fail,
+        };
+        let old_info = object_info(&older.filename, &older.capture_date, 4);
+        let replies = [
+            offer(2),
+            data(8, &object_info(&newer.filename, &newer.capture_date, 4)),
+            data(9, &old_info),
+            ok(10),
+            data(11, &old_info),
+            data(12, &[3, 4]),
+            ok(13),
+            if fail {
+                [ok(14), ok(15)].concat()
+            } else {
+                END.to_vec()
+            },
+        ]
+        .concat();
+        let sent = Arc::default();
+        let stream = Camera {
+            replies: Cursor::new(replies),
+            sent: Arc::clone(&sent),
+        };
+        let result = block_on(async {
+            let (session, camera) = connect(stream, &client()).await.unwrap();
+            receive(session, &camera.name, &mut store, |_| true).await
+        });
+        assert_eq!(store.bytes, [1, 2, 3, 4]);
+        assert_eq!(store.saved.contains("X100T", &older), !fail);
+        let sent = sent.lock().unwrap();
+        let packets = sent_containers(&sent);
+        assert!(packets.contains(&(1, 0x101b, 12, params(&[1, 2, PART]))));
+        if fail {
+            assert!(matches!(result, Err(Error::Destination(_))));
+            assert!(sent.ends_with(&END));
+            assert!(packets.iter().any(|p| p.3 == progress_text("0/1:ERR(-1)")));
+        } else {
+            let done = result.unwrap();
+            assert_eq!(
+                (done.offered, done.total, done.saved, done.bytes),
+                (2, 1, 1, 4)
+            );
+        }
+    }
+}
+#[test]
+fn cancellation_between_transactions_reports_interruption() {
+    let sent = Arc::default();
+    let stream = Camera {
+        replies: Cursor::new([offer(2), ok(8), ok(9), ok(10)].concat()),
+        sent: Arc::clone(&sent),
+    };
+    let mut store = Store {
+        saved: Default::default(),
+        bytes: vec![],
+        fail: false,
+    };
+    let result = block_on(async {
+        let (session, camera) = connect(stream, &client()).await.unwrap();
+        receive(session, &camera.name, &mut store, |_| false).await
+    });
+    assert!(matches!(result, Err(Error::Canceled)));
+    assert!(sent.lock().unwrap().ends_with(&END));
+    assert!(store.bytes.is_empty());
+}

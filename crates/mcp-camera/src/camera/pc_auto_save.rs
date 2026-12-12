@@ -4,7 +4,8 @@
 //! import.
 use super::*;
 use fujimod_fuji_wireless::{
-    Client, PTP_PORT, begin_import, connect, download, finish, progress, unsaved,
+    Client, PTP_PORT, Photo, Result as ImportResult, connect,
+    import::{Destination, receive},
 };
 use futures_lite::io::AssertAsync;
 use std::net::{TcpListener, TcpStream};
@@ -36,6 +37,34 @@ fn free_port() -> u16 {
         .port()
 }
 
+#[derive(Default)]
+struct Inbox {
+    already_saved: bool,
+    partial: Vec<u8>,
+    photos: Vec<(String, Vec<u8>)>,
+}
+impl Destination for Inbox {
+    fn saved(&self, camera: &str, p: &Photo) -> bool {
+        assert_eq!(camera, "X70");
+        self.already_saved && p.filename == "DSCF0001.JPG" && p.size as usize == photo().len()
+    }
+    async fn resume(&mut self, _: &str, _: &Photo) -> ImportResult<u32> {
+        assert!(self.partial.is_empty());
+        Ok(0)
+    }
+    async fn write(&mut self, offset: u32, bytes: &[u8]) -> ImportResult<()> {
+        assert_eq!(offset as usize, self.partial.len());
+        self.partial.extend_from_slice(bytes);
+        Ok(())
+    }
+    async fn complete(&mut self, _: &str, p: &Photo) -> ImportResult<()> {
+        assert_eq!(self.partial.len(), p.size as usize);
+        self.photos
+            .push((p.filename.clone(), std::mem::take(&mut self.partial)));
+        Ok(())
+    }
+}
+
 /// Imports every photo the camera offers, connecting once the bridge listens,
 /// and waits for the camera to close the connection.
 fn import(port: u16, already_saved: bool) -> Result<Vec<(String, Vec<u8>)>, String> {
@@ -55,26 +84,16 @@ fn import(port: u16, already_saved: bool) -> Result<Vec<(String, Vec<u8>)>, Stri
     };
     let watcher = stream.try_clone().unwrap();
     let photos = futures_lite::future::block_on(async {
-        let (mut session, camera) = connect(AssertAsync::new(stream), &client).await?;
-        assert_eq!(camera.name, "X70");
-        let count = begin_import(&mut session).await?;
-        assert_eq!(count, 1);
-        let offered = unsaved(&mut session, count, |p| {
-            already_saved && p.filename == "DSCF0001.JPG" && p.size as usize == photo().len()
-        })
-        .await?;
-        assert_eq!(offered.len(), usize::from(!already_saved));
-        progress(&mut session, 0, offered.len() as u32).await?;
-        let mut photos = vec![];
-        for (handle, info) in &offered {
-            photos.push((
-                info.filename.clone(),
-                download(&mut session, *handle, info).await?,
-            ));
-            progress(&mut session, photos.len() as u32, offered.len() as u32).await?;
-        }
-        finish(session).await?;
-        Ok(photos)
+        let (session, camera) = connect(AssertAsync::new(stream), &client).await?;
+        let mut inbox = Inbox {
+            already_saved,
+            ..Default::default()
+        };
+        let batch = receive(session, &camera.name, &mut inbox, |_| true).await?;
+        assert_eq!(batch.offered, 1);
+        assert_eq!(batch.total, u32::from(!already_saved));
+        assert_eq!(batch.saved, batch.total);
+        Ok(inbox.photos)
     })
     .map_err(|error: fujimod_fuji_wireless::Error| error.to_string())?;
     let mut watcher = watcher;

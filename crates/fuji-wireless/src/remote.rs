@@ -1,0 +1,154 @@
+//! Wi-Fi open-capture control and independently scheduled event/video streams.
+use crate::gallery::{Profile, echo, get, set};
+use crate::{CAMERA_STATE, CLIENT_STATE, Error, Result, events};
+use fujimod_ptp::{
+    Event, EventSource, INITIATE_OPEN_CAPTURE, Session, TERMINATE_OPEN_CAPTURE, Transport,
+};
+use futures_lite::io::{AsyncRead, AsyncReadExt};
+
+pub const EVENT_PORT: u16 = 55741;
+pub const VIDEO_PORT: u16 = 55742;
+pub const REMOTE_VERSION: u16 = 0xdf24;
+pub const GET_PROPERTY_DESCRIPTORS: u16 = 0x902b;
+/// The transaction ID passed to TerminateOpenCapture is the original start ID,
+/// not the current session transaction or a magic constant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LiveView {
+    transaction: u32,
+}
+impl LiveView {
+    pub fn transaction(&self) -> u32 {
+        self.transaction
+    }
+}
+/// Negotiate remote mode and start capture. The caller then connects dedicated
+/// event/video streams to EVENT_PORT and VIDEO_PORT. Keep command TCP Nagle on.
+pub async fn start<T: Transport>(s: &mut Session<T>, profile: Profile) -> Result<LiveView> {
+    if profile == Profile::Legacy {
+        return Err(Error::Protocol(
+            "legacy non-remote profile has no live view".into(),
+        ));
+    }
+    set(s, CAMERA_STATE, &6u16.to_le_bytes()).await?;
+    if profile == Profile::XApp {
+        set(s, CLIENT_STATE, &22u16.to_le_bytes()).await?;
+        echo(s, 0xdf2a).await?;
+    } else {
+        events(s).await?;
+        set(s, CLIENT_STATE, &5u16.to_le_bytes()).await?;
+        get(s, REMOTE_VERSION).await?;
+        set(s, REMOTE_VERSION, &0x2000cu32.to_le_bytes()).await?;
+        events(s).await?;
+    }
+    s.call(GET_PROPERTY_DESCRIPTORS, &[], None).await?;
+    let transaction = s.next_transaction();
+    s.call(INITIATE_OPEN_CAPTURE, &[0, 0], None).await?;
+    // Return the start token immediately: a failed optional status poll must not
+    // strand an open capture without its termination transaction ID.
+    Ok(LiveView { transaction })
+}
+pub async fn stop<T: Transport>(s: &mut Session<T>, capture: LiveView) -> Result<()> {
+    s.call(TERMINATE_OPEN_CAPTURE, &[capture.transaction], None)
+        .await?;
+    Ok(())
+}
+/// A bounded reader for Fujifilm's 18-byte video framing. Header fields other
+/// than total length are preserved as opaque bytes; they are not guessed flags.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VideoFrame {
+    pub header: [u8; 18],
+    pub payload: Vec<u8>,
+}
+pub struct VideoStream<S> {
+    stream: S,
+    max_frame: usize,
+    failed: bool,
+}
+impl<S> VideoStream<S> {
+    pub fn new(stream: S, max_frame: usize) -> Self {
+        Self {
+            stream,
+            max_frame,
+            failed: false,
+        }
+    }
+    pub fn into_inner(self) -> S {
+        self.stream
+    }
+}
+impl<S: AsyncRead + Unpin> VideoStream<S> {
+    /// A canceled/failed read poisons framing; reopen the socket before reuse.
+    pub async fn next_frame(&mut self) -> Result<VideoFrame> {
+        if self.failed {
+            return Err(Error::Protocol("video stream requires reconnect".into()));
+        }
+        self.failed = true;
+        let mut header = [0; 18];
+        self.stream.read_exact(&mut header).await.map_err(io)?;
+        let total = u32::from_le_bytes(header[..4].try_into().unwrap()) as usize;
+        if total < 18 || total - 18 > self.max_frame {
+            return Err(Error::Protocol("video frame length exceeds bounds".into()));
+        }
+        let mut payload = Vec::new();
+        (&mut self.stream)
+            .take((total - 18) as u64)
+            .read_to_end(&mut payload)
+            .await
+            .map_err(io)?;
+        if payload.len() != total - 18 {
+            return Err(Error::Protocol("truncated video frame".into()));
+        }
+        self.failed = false;
+        Ok(VideoFrame { header, payload })
+    }
+}
+/// Dedicated event sockets use PTP event containers. Unlike command transports,
+/// this bounded reader requires only AsyncRead and never sends a command.
+pub struct EventStream<S> {
+    stream: S,
+    failed: bool,
+}
+impl<S> EventStream<S> {
+    pub fn new(stream: S) -> Self {
+        Self {
+            stream,
+            failed: false,
+        }
+    }
+    pub fn into_inner(self) -> S {
+        self.stream
+    }
+}
+impl<S: AsyncRead + Unpin> EventSource for EventStream<S> {
+    async fn next_event(&mut self) -> fujimod_ptp::Result<Event> {
+        if self.failed {
+            return Err(fujimod_ptp::Error::Protocol(
+                "event stream requires reconnect".into(),
+            ));
+        }
+        self.failed = true;
+        let mut header = [0; 12];
+        self.stream
+            .read_exact(&mut header)
+            .await
+            .map_err(|e| fujimod_ptp::Error::Transport(e.to_string()))?;
+        let len = u32::from_le_bytes(header[..4].try_into().unwrap()) as usize;
+        if !(12..=24).contains(&len) {
+            return Err(fujimod_ptp::Error::Protocol(
+                "event length exceeds bounds".into(),
+            ));
+        }
+        let mut packet = header.to_vec();
+        packet.resize(len, 0);
+        self.stream
+            .read_exact(&mut packet[12..])
+            .await
+            .map_err(|e| fujimod_ptp::Error::Transport(e.to_string()))?;
+        let event = Event::parse(&packet)?;
+        self.failed = false;
+        Ok(event)
+    }
+}
+fn io(e: std::io::Error) -> Error {
+    Error::Ptp(fujimod_ptp::Error::Transport(e.to_string()))
+}

@@ -1,0 +1,128 @@
+# Gallery, remote view and wireless tether
+
+These modules operate on an already-open `fujimod_ptp::Session`. Platform code
+owns BLE handoff, Wi-Fi association, sockets, deadlines and reconnection. Keep
+Nagle enabled on the command TCP socket: the existing `StreamTransport` writes
+command and data containers separately and must not be replaced with a coalescing
+writer. No module reads the environment or opens a socket itself.
+
+`gallery::open` waits for camera-granted access and records advertised revisions before explicitly selecting legacy, legacy remote or XApp negotiation. `open_detected` returns those revisions and selects from advertised properties; `switch_gallery` handles subsequent mode switches. The first XApp gallery entry does not write DF00.
+Legacy object handles are session-local positions `1..=D222`. XApp uses the
+actual handle array from D621, bounded by a caller limit and checked against
+D620. `switch_sd_card` writes the one-byte D244 slot, invalidates the old list
+and reinitializes the XApp gallery. Empty SD card slots and rejected camera
+operations return the original PTP error; callers can present that state.
+
+XApp initialization performs DF28 negotiation, D226/D227 initialization, the
+0x10000001 startup preview requests, filter-property discovery and import-date
+request. Filters expose D601–D605 with caller-encoded property values; discover
+the schema from the camera before writing. This module does not invent universal
+file-type, subject or folder values. Preview data is returned intact.
+
+`prepare_download` sets the requested representation before reading ObjectInfo:
+XApp originals use D226=2, resized output uses caller-supplied u16 D22E and
+D226=1; D227=1 requests real sizes. `finish_download` resets D227 and returns
+XApp compression to 2. The returned size can still describe the original when
+requesting resized output. `download_resized` reads bounded partial objects through a marker-aware JPEG parser and stops at the true EOI, skipping EXIF thumbnail payloads and entropy byte stuffing. It runs transfer-property cleanup on success and failure. Legacy resized output is not qualified and returns
+an error before writes. Use `download_original` with the same `Destination` as PC AUTO SAVE.
+It checks receipts, resumes by original identity, delivers bounded chunks and
+restores transfer properties on completion, cancellation or error. Selected and automatic
+transfer modes expose distinct DF01 requests and their event status, leaving
+polling and transfer policy to the caller.
+
+`remote::start` negotiates remote mode, retrieves property descriptors and
+initiates open capture. Keep the returned `LiveView` token: `stop` sends that
+exact transaction ID to TerminateOpenCapture. Connect event TCP port 55741 and
+video TCP port 55742 after start. `VideoStream` reads an 18-byte header and bounded
+payload with fragmented-read support. Header metadata remains opaque.
+`EventStream` reads bounded PTP event containers. Failed or canceled reads poison
+the stream so framing cannot silently resume halfway through a packet. Socket
+reopening, liveness and camera-specific setup timing belong to the caller.
+
+`tether::discovery` produces PCSS/1.0 UDP announcements for port 51562 using an
+explicit interface address; the caller chooses its broadcast address and listens
+on TCP 51560. `accept` incrementally parses DSC/DSCPORT/CAMERANAME and sends the
+source-observed acknowledgment (including its trailing NUL). Validate the
+advertised endpoint against the accepted network peer before opening the PTP
+session. The codec does not imply trust in a LAN advertisement.
+
+All new functionality is qualified by scripted protocol tests, not physical
+camera tests. Sources do not establish a complete legacy D500 location-write
+handshake; no location encoder is claimed here. BLE GPS synchronization lives
+in `fujimod-fuji-bluetooth`.
+
+## SDK tether discovery variant
+
+`DiscoveryProfile::Sdk` adds the NUL-terminated beacon and six-line PCSS
+invitation layout reported by
+[Junsudo's GFX100RF notes](https://github.com/Junsudo/fuji-ptp-notes/blob/4cb8503f48e9739dda8f1589d1b79a33b1cc9f2c/TETHER.md#10-wi-fi).
+It validates NOTIFY, DSC, CAMERANAME, MX and SERVICE, permits the documented
+arbitrary fourth line, and selects port 15740 explicitly. The advertised-port
+profile continues requiring DSCPORT. Select the profile from the intended
+connection flow; SDK endpoint discovery does not establish the subsequent raw
+PTP initialization bytes on that endpoint.
+
+`DiscoveryPlan` computes directed broadcast from the selected address and actual
+contiguous netmask, including non-/24 networks. It rejects /31 and /32. Platform
+code must bind the chosen interface for broadcasts, the listener and outbound
+connections when LAN routes overlap. It also decides whether an advertised
+endpoint is acceptable for the connected peer or an intentional relay.
+
+The beacon terminator is independently corroborated by
+[FujiKit's discovery message](https://github.com/Junsudo/FujiKit/blob/12a15fb4e7cd436bf0a8442fd6f2c340baf49259/Sources/FujiPTP/FujiDiscoveryMessage.swift).
+These additions implement public protocol facts independently; no SDK binaries
+or upstream implementation code were incorporated. Tests cover fragmented I/O,
+invalid invitations, port selection and subnet calculations; hardware
+qualification remains the source's GFX100RF report.
+
+## Sources and license
+
+Wire behavior is adapted from public MIT sources:
+
+- [libfuji fuji.c](https://github.com/petabyt/libfuji/blob/59034fb7aa26a7a62f9c20e2f5f9442454753c1f/lib/fuji.c), [fujiptp.h](https://github.com/petabyt/libfuji/blob/59034fb7aa26a7a62f9c20e2f5f9442454753c1f/lib/fujiptp.h), and [discovery.c](https://github.com/petabyt/libfuji/blob/59034fb7aa26a7a62f9c20e2f5f9442454753c1f/lib/discovery.c): gallery sequences, modes, filters, SD card slots, remote capture, video framing and PCSS discovery.
+- [fuji-bridge session.rs](https://github.com/Th0rgal/fuji-bridge/blob/66721e82345b637f8c1e045cc381708189dcf859/crates/fuji-core/src/session.rs): XApp gallery and resize/real-size preparation.
+- [FujiKit protocol documentation](https://github.com/maam00/fujikit/blob/becd89398116602c0a6151a02d1cdb528f758c91/docs/FUJIFILM-PROTOCOL.md): public hardware qualification and resized-length limitations.
+
+The crate remains GPL-2.0-only. Upstream MIT notices for adapted code follow.
+MIT License
+
+Copyright (c) 2026 Daniel Cook
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+MIT License
+
+Copyright (c) 2026 Thomas Marchand
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

@@ -1,0 +1,638 @@
+//! Legacy Camera Remote and XApp gallery negotiation and transfer preparation.
+//! Wire references: libfuji `fuji.c` / `fujiptp.h`; see GALLERY.md.
+use crate::import::{Destination, Progress, save_original};
+use crate::{CAMERA_STATE, CLIENT_STATE, CORRECT_FILE_SIZE, Error, OBJECT_COUNT, Result, events};
+use fujimod_ptp::{
+    GET_DEVICE_PROP_VALUE, GET_THUMB, ObjectInfo, SET_DEVICE_PROP_VALUE, Session, Transport,
+};
+
+pub const COMPRESS_SMALL: u16 = 0xd226;
+pub const SD_CARD_SLOT: u16 = 0xd244;
+pub const FILTER_COUNT: u16 = 0xd620;
+pub const FILTER_HANDLES: u16 = 0xd621;
+pub const SELECTED_IMAGES: u16 = 0xd220;
+pub const AUTO_TRANSFER_REMAINING: u16 = 0xdf41;
+pub const GET_FILTER_PROPERTIES: u16 = 0x9050;
+pub const GET_IMPORT_DATES: u16 = 0x9053;
+pub const GET_PREVIEW_INFO: u16 = 0x9054;
+pub const GET_PREVIEW_THUMB: u16 = 0x9055;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Profile {
+    Legacy,
+    LegacyRemote,
+    XApp,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransferSize {
+    Original,
+    Resized { rate: u16 },
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SdCardSlot {
+    Single,
+    One,
+    Two,
+}
+impl SdCardSlot {
+    fn value(self) -> u8 {
+        match self {
+            Self::Single => 0,
+            Self::One => 1,
+            Self::Two => 2,
+        }
+    }
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Gallery {
+    pub profile: Profile,
+    pub sd_card_slot: SdCardSlot,
+    pub handles: Vec<u32>,
+}
+
+pub(crate) async fn get<T: Transport>(s: &mut Session<T>, property: u16) -> Result<Vec<u8>> {
+    Ok(s.call(GET_DEVICE_PROP_VALUE, &[u32::from(property)], None)
+        .await?
+        .data)
+}
+pub(crate) async fn set<T: Transport>(
+    s: &mut Session<T>,
+    property: u16,
+    value: &[u8],
+) -> Result<()> {
+    s.call(SET_DEVICE_PROP_VALUE, &[u32::from(property)], Some(value))
+        .await?;
+    Ok(())
+}
+pub(crate) fn number(bytes: &[u8]) -> Result<u32> {
+    match bytes {
+        [v] => Ok(u32::from(*v)),
+        [a, b] => Ok(u32::from(u16::from_le_bytes([*a, *b]))),
+        [a, b, c, d] => Ok(u32::from_le_bytes([*a, *b, *c, *d])),
+        _ => Err(Error::Protocol("invalid scalar property length".into())),
+    }
+}
+pub(crate) async fn echo<T: Transport>(s: &mut Session<T>, property: u16) -> Result<()> {
+    let value = get(s, property).await?;
+    number(&value)?;
+    set(s, property, &value).await
+}
+
+/// Select a gallery mode using the caller's detected wire profile, never its model name.
+/// Maximum object count bounds both positional legacy lists and real XApp handle lists.
+pub async fn switch_gallery<T: Transport>(
+    s: &mut Session<T>,
+    profile: Profile,
+    max_objects: usize,
+) -> Result<Gallery> {
+    match profile {
+        Profile::Legacy => {
+            set(s, CLIENT_STATE, &2u16.to_le_bytes()).await?;
+            events(s).await?;
+            echo(s, 0xdf22).await?;
+        }
+        Profile::LegacyRemote | Profile::XApp => {
+            events(s).await?;
+            set(s, CAMERA_STATE, &6u16.to_le_bytes()).await?;
+            events(s).await?;
+            events(s).await?;
+            let mode: u16 = if profile == Profile::XApp { 20 } else { 11 };
+            set(s, CLIENT_STATE, &mode.to_le_bytes()).await?;
+            if profile == Profile::XApp {
+                echo(s, 0xdf28).await?;
+            } else {
+                events(s).await?;
+                get(s, 0xdf25).await?;
+                set(s, 0xdf25, &5u32.to_le_bytes()).await?;
+            }
+        }
+    }
+    let sd_card_slot = if profile == Profile::Legacy {
+        SdCardSlot::Single
+    } else {
+        current_sd_card_slot(s).await?
+    };
+    if profile == Profile::XApp {
+        configure_xapp(s).await?;
+    }
+    let handles = list_handles(s, profile, max_objects).await?;
+    events(s).await?;
+    Ok(Gallery {
+        profile,
+        sd_card_slot,
+        handles,
+    })
+}
+async fn configure_xapp<T: Transport>(s: &mut Session<T>) -> Result<()> {
+    set(s, COMPRESS_SMALL, &0u16.to_le_bytes()).await?;
+    set(s, CORRECT_FILE_SIZE, &0u16.to_le_bytes()).await?;
+    // The startup preview sentinel is defined by XApp, not a listed object's handle.
+    s.call(GET_PREVIEW_INFO, &[0x10000001], None).await?;
+    s.call(GET_PREVIEW_THUMB, &[0x10000001], None).await?;
+    s.call(GET_FILTER_PROPERTIES, &[], None).await?;
+    get(s, 0xd22b).await?;
+    s.call(GET_IMPORT_DATES, &[0, 30000], None).await?;
+    Ok(())
+}
+pub async fn current_sd_card_slot<T: Transport>(s: &mut Session<T>) -> Result<SdCardSlot> {
+    let value = match get(s, SD_CARD_SLOT).await {
+        Ok(v) => number(&v)?,
+        Err(Error::Ptp(fujimod_ptp::Error::Response {
+            code: fujimod_ptp::DEVICE_PROP_NOT_SUPPORTED,
+            ..
+        })) => 0,
+        Err(e) => return Err(e),
+    };
+    match value {
+        0 | u32::MAX => Ok(SdCardSlot::Single),
+        1 => Ok(SdCardSlot::One),
+        2 => Ok(SdCardSlot::Two),
+        _ => Err(Error::Protocol(format!("unknown SD card slot {value}"))),
+    }
+}
+/// Invalidate old handles as soon as the camera accepts the SD card slot change.
+pub async fn switch_sd_card<T: Transport>(
+    s: &mut Session<T>,
+    gallery: &mut Gallery,
+    slot: SdCardSlot,
+    max_objects: usize,
+) -> Result<()> {
+    if gallery.profile != Profile::XApp {
+        return Err(Error::Protocol(
+            "SD card switching requires XApp gallery".into(),
+        ));
+    }
+    if slot == gallery.sd_card_slot {
+        return Ok(());
+    }
+    if slot == SdCardSlot::Single {
+        return Err(Error::Protocol("cannot select single-slot mode".into()));
+    }
+    set(s, SD_CARD_SLOT, &[slot.value()]).await?;
+    // The previous list cannot be used after the camera accepted the slot change.
+    gallery.handles.clear();
+    gallery.sd_card_slot = slot;
+    configure_xapp(s).await?;
+    gallery.handles = list_handles(s, Profile::XApp, max_objects).await?;
+    Ok(())
+}
+pub fn parse_handles(data: &[u8], max_objects: usize) -> Result<Vec<u32>> {
+    let count = number(
+        data.get(..4)
+            .ok_or_else(|| Error::Protocol("missing handle count".into()))?,
+    )? as usize;
+    if count > max_objects
+        || count.checked_mul(4).and_then(|n| n.checked_add(4)) != Some(data.len())
+    {
+        return Err(Error::Protocol("handle count/length exceeds bounds".into()));
+    }
+    let handles: Vec<u32> = data[4..]
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| u32::from_le_bytes(*b))
+        .collect();
+    if handles.contains(&0) {
+        return Err(Error::Protocol("zero object handle".into()));
+    }
+    Ok(handles)
+}
+pub async fn list_handles<T: Transport>(
+    s: &mut Session<T>,
+    profile: Profile,
+    max_objects: usize,
+) -> Result<Vec<u32>> {
+    if profile == Profile::XApp {
+        let count = number(&get(s, FILTER_COUNT).await?)? as usize;
+        let handles = parse_handles(&get(s, FILTER_HANDLES).await?, max_objects)?;
+        if count != handles.len() {
+            return Err(Error::Protocol(
+                "filtered handle count changed; refresh gallery".into(),
+            ));
+        }
+        Ok(handles)
+    } else {
+        let count = number(&get(s, OBJECT_COUNT).await?)?;
+        if count as usize > max_objects {
+            return Err(Error::Protocol("object count exceeds limit".into()));
+        }
+        Ok((1..=count).collect())
+    }
+}
+/// Filter values are encoded according to the camera's property descriptor. This
+/// retains unknown firmware schemas instead of inventing universal enum values.
+#[derive(Debug, Clone, Copy)]
+#[repr(u16)]
+pub enum Filter {
+    DateRange = 0xd601,
+    Folder = 0xd602,
+    StarRating = 0xd603,
+    FileType = 0xd604,
+    Subject = 0xd605,
+}
+pub async fn filter_properties<T: Transport>(s: &mut Session<T>) -> Result<Vec<u8>> {
+    Ok(s.call(GET_FILTER_PROPERTIES, &[], None).await?.data)
+}
+pub async fn apply_filter<T: Transport>(
+    s: &mut Session<T>,
+    gallery: &mut Gallery,
+    filter: Filter,
+    encoded_value: &[u8],
+    max_objects: usize,
+) -> Result<()> {
+    if gallery.profile != Profile::XApp || encoded_value.is_empty() {
+        return Err(Error::Protocol(
+            "filter requires XApp and a nonempty encoded value".into(),
+        ));
+    }
+    set(s, filter as u16, encoded_value).await?;
+    gallery.handles.clear();
+    gallery.handles = list_handles(s, Profile::XApp, max_objects).await?;
+    Ok(())
+}
+pub async fn preview_info<T: Transport>(s: &mut Session<T>, handle: u32) -> Result<Vec<u8>> {
+    Ok(s.call(GET_PREVIEW_INFO, &[handle], None).await?.data)
+}
+pub async fn thumbnail<T: Transport>(
+    s: &mut Session<T>,
+    profile: Profile,
+    handle: u32,
+) -> Result<Vec<u8>> {
+    let code = if profile == Profile::XApp {
+        GET_PREVIEW_THUMB
+    } else {
+        GET_THUMB
+    };
+    Ok(s.call(code, &[handle], None).await?.data)
+}
+/// Set transfer properties *before* reading ObjectInfo, so its size reflects the
+/// requested representation. Resized images may still report original size;
+/// the transfer reader must handle a shorter representation. Always call
+/// `finish_download` when finished.
+pub async fn prepare_download<T: Transport>(
+    s: &mut Session<T>,
+    profile: Profile,
+    handle: u32,
+    size: TransferSize,
+) -> Result<ObjectInfo> {
+    if profile != Profile::XApp && matches!(size, TransferSize::Resized { .. }) {
+        return Err(Error::Protocol(
+            "legacy resized transfer has no qualified encoding".into(),
+        ));
+    }
+    let result = async {
+        match profile {
+            Profile::XApp => {
+                let compression = match size {
+                    TransferSize::Original => 2u16,
+                    TransferSize::Resized { rate } => {
+                        set(s, 0xd22e, &rate.to_le_bytes()).await?;
+                        1u16
+                    }
+                };
+                set(s, COMPRESS_SMALL, &compression.to_le_bytes()).await?;
+                set(s, CORRECT_FILE_SIZE, &1u16.to_le_bytes()).await?;
+            }
+            _ => {
+                events(s).await?;
+                set(s, CORRECT_FILE_SIZE, &1u16.to_le_bytes()).await?;
+            }
+        }
+        Ok(s.object_info(handle).await?)
+    }
+    .await;
+    match result {
+        Ok(info) => Ok(info),
+        Err(e) => with_cleanup(Err(e), finish_download(s, profile).await),
+    }
+}
+fn with_cleanup<T>(result: Result<T>, cleanup: Result<()>) -> Result<T> {
+    match (result, cleanup) {
+        (Ok(data), Ok(())) => Ok(data),
+        (Err(cause), Err(cleanup)) => Err(Error::Cleanup {
+            cause: Box::new(cause),
+            cleanup: Box::new(cleanup),
+        }),
+        (Err(e), _) | (_, Err(e)) => Err(e),
+    }
+}
+
+/// Import one gallery, selected or automatically offered original. Shares
+/// receipts and verified resume offsets with PC AUTO SAVE. A saved photo
+/// returns total=0. Reset transfer mode even after an interrupted write.
+pub async fn download_original<T: Transport>(
+    s: &mut Session<T>,
+    profile: Profile,
+    handle: u32,
+    camera: &str,
+    destination: &mut impl Destination,
+    mut notify: impl FnMut(Progress) -> bool,
+) -> Result<Progress> {
+    let info = prepare_download(s, profile, handle, TransferSize::Original).await?;
+    let photo = crate::Photo::from(&info);
+    let mut status = Progress {
+        offered: 1,
+        ..Default::default()
+    };
+    let result = async {
+        if !destination.saved(camera, &photo) {
+            status.total = 1;
+            save_original(
+                s,
+                handle,
+                camera,
+                &photo,
+                destination,
+                &mut status,
+                &mut notify,
+            )
+            .await?;
+            notify(status);
+        }
+        Ok(status)
+    }
+    .await;
+    with_cleanup(result, finish_download(s, profile).await)
+}
+pub async fn finish_download<T: Transport>(s: &mut Session<T>, profile: Profile) -> Result<()> {
+    if profile == Profile::XApp {
+        set(s, COMPRESS_SMALL, &2u16.to_le_bytes()).await?;
+        set(s, CORRECT_FILE_SIZE, &0u16.to_le_bytes()).await
+    } else {
+        events(s).await?;
+        set(s, CORRECT_FILE_SIZE, &0u16.to_le_bytes()).await
+    }
+}
+#[derive(Debug, Clone, Copy)]
+pub enum SelectionMode {
+    AcceptCameraSelection,
+    RequestCameraSelection,
+    XAppAutomatic,
+}
+pub async fn begin_selection<T: Transport>(s: &mut Session<T>, mode: SelectionMode) -> Result<()> {
+    let value: u16 = match mode {
+        SelectionMode::AcceptCameraSelection => 1,
+        SelectionMode::RequestCameraSelection => 8,
+        SelectionMode::XAppAutomatic => 21,
+    };
+    set(s, CLIENT_STATE, &value.to_le_bytes()).await?;
+    Ok(())
+}
+/// Read the camera's next selection/remaining-count update. The caller schedules
+/// polling and transfers the offered handles through the ordinary download path.
+pub async fn selection_status<T: Transport>(s: &mut Session<T>) -> Result<SelectionStatus> {
+    let mut status = SelectionStatus::default();
+    for (code, value) in events(s).await? {
+        match code {
+            OBJECT_COUNT => status.object_count = Some(value),
+            SELECTED_IMAGES => status.selection_mode = Some(value),
+            AUTO_TRANSFER_REMAINING => status.automatic_remaining = Some(value),
+            CAMERA_STATE => status.camera_state = Some(value),
+            _ => {}
+        }
+    }
+    Ok(status)
+}
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SelectionStatus {
+    pub object_count: Option<u32>,
+    pub selection_mode: Option<u32>,
+    pub automatic_remaining: Option<u32>,
+    pub camera_state: Option<u32>,
+}
+
+/// Observed access and advertised protocol revisions. Unsupported properties are
+/// absent; transport errors and other camera refusals are never treated as absence.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Negotiation {
+    pub camera_state: u32,
+    pub object_version: Option<u32>,
+    pub remote_version: Option<u32>,
+    pub remote_object_version: Option<u32>,
+    pub xapp_view_version: Option<u32>,
+}
+async fn optional_number<T: Transport>(s: &mut Session<T>, property: u16) -> Result<Option<u32>> {
+    match get(s, property).await {
+        Ok(bytes) => Ok(Some(number(&bytes)?)),
+        Err(Error::Ptp(fujimod_ptp::Error::Response {
+            code: fujimod_ptp::DEVICE_PROP_NOT_SUPPORTED,
+            ..
+        })) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+/// Wait for camera-granted access before mode writes, then discover revisions.
+/// Poll budget and interval are caller inputs; each transport call also needs a deadline.
+pub async fn negotiate<T: Transport>(
+    s: &mut Session<T>,
+    polls: usize,
+    interval: std::time::Duration,
+) -> Result<Negotiation> {
+    let mut state = None;
+    for index in 0..polls {
+        for (code, value) in events(s).await? {
+            if code == CAMERA_STATE {
+                state = Some(value);
+            }
+        }
+        if matches!(state, Some(1 | 2 | 3 | 6 | 11 | 20)) {
+            break;
+        }
+        if let Some(other) = state.filter(|v| *v != 0) {
+            return Err(Error::Protocol(format!(
+                "unrecognized access state {other}"
+            )));
+        }
+        if index + 1 < polls {
+            futures_timer::Delay::new(interval).await;
+        }
+    }
+    let camera_state = state
+        .filter(|v| *v != 0)
+        .ok_or_else(|| Error::Timeout("camera access was not granted".into()))?;
+    Ok(Negotiation {
+        camera_state,
+        object_version: optional_number(s, 0xdf22).await?,
+        remote_version: optional_number(s, 0xdf24).await?,
+        remote_object_version: optional_number(s, 0xdf25).await?,
+        xapp_view_version: optional_number(s, 0xdf28).await?,
+    })
+}
+impl Negotiation {
+    /// Select from properties actually advertised by the camera. An explicit
+    /// override remains available for bodies that advertise ambiguous capabilities.
+    pub fn profile(&self) -> Profile {
+        if self
+            .xapp_view_version
+            .is_some_and(|v| v > 0 && v != u32::MAX)
+        {
+            Profile::XApp
+        } else if self.remote_version.is_some_and(|v| v > 0 && v != u32::MAX) {
+            Profile::LegacyRemote
+        } else {
+            Profile::Legacy
+        }
+    }
+}
+#[derive(Debug, Clone)]
+pub struct NegotiatedGallery {
+    pub negotiation: Negotiation,
+    pub gallery: Gallery,
+}
+/// First-entry flow. XApp does not write DF00 before its first gallery entry;
+/// later gallery/live-view switches use `switch_gallery` instead.
+pub async fn open<T: Transport>(
+    s: &mut Session<T>,
+    profile: Profile,
+    max_objects: usize,
+) -> Result<Gallery> {
+    let n = negotiate(s, 100, std::time::Duration::from_millis(100)).await?;
+    open_after_access(s, profile, max_objects, &n).await
+}
+pub async fn open_detected<T: Transport>(
+    s: &mut Session<T>,
+    max_objects: usize,
+    polls: usize,
+    interval: std::time::Duration,
+) -> Result<NegotiatedGallery> {
+    let negotiation = negotiate(s, polls, interval).await?;
+    let gallery = open_after_access(s, negotiation.profile(), max_objects, &negotiation).await?;
+    Ok(NegotiatedGallery {
+        negotiation,
+        gallery,
+    })
+}
+async fn open_after_access<T: Transport>(
+    s: &mut Session<T>,
+    profile: Profile,
+    max_objects: usize,
+    n: &Negotiation,
+) -> Result<Gallery> {
+    if n.camera_state == 1 || n.camera_state == 3 {
+        return Err(Error::Protocol(
+            "selected transfer or PC AUTO SAVE requires its own flow".into(),
+        ));
+    }
+    if profile != Profile::XApp {
+        return switch_gallery(s, profile, max_objects).await;
+    }
+    set(s, CLIENT_STATE, &20u16.to_le_bytes()).await?;
+    events(s).await?;
+    echo(s, 0xdf28).await?;
+    let sd_card_slot = current_sd_card_slot(s).await?;
+    configure_xapp(s).await?;
+    let handles = list_handles(s, profile, max_objects).await?;
+    Ok(Gallery {
+        profile,
+        sd_card_slot,
+        handles,
+    })
+}
+
+/// Download a resized XApp JPEG, using parsed JPEG EOI rather than the camera's
+/// possibly original-sized ObjectInfo. Embedded EXIF thumbnails cannot terminate
+/// this transfer. Cleanup runs after both transfer success and failure.
+pub async fn download_resized<T: Transport>(
+    s: &mut Session<T>,
+    handle: u32,
+    rate: u16,
+    max_bytes: usize,
+    part_bytes: u32,
+) -> Result<Vec<u8>> {
+    if part_bytes == 0 || part_bytes > 0x10_0000 || max_bytes < 4 || max_bytes > u32::MAX as usize {
+        return Err(Error::Protocol("invalid resized transfer limits".into()));
+    }
+    prepare_download(s, Profile::XApp, handle, TransferSize::Resized { rate }).await?;
+    let result = async {
+        let mut data = Vec::new();
+        loop {
+            let remaining = max_bytes
+                .checked_sub(data.len())
+                .filter(|n| *n > 0)
+                .ok_or_else(|| Error::Protocol("resized JPEG exceeds byte limit".into()))?;
+            let request = part_bytes.min(remaining as u32);
+            let reply = s
+                .call(
+                    fujimod_ptp::GET_PARTIAL_OBJECT,
+                    &[handle, data.len() as u32, request],
+                    None,
+                )
+                .await?;
+            if reply.data.is_empty() || reply.data.len() > request as usize {
+                return Err(Error::Protocol(
+                    "invalid resized partial response length".into(),
+                ));
+            }
+            data.extend(reply.data);
+            if let Some(end) = jpeg_end(&data)? {
+                data.truncate(end);
+                return Ok(data);
+            }
+        }
+    }
+    .await;
+    let cleanup = finish_download(s, Profile::XApp).await;
+    with_cleanup(result, cleanup)
+}
+/// Locate the real JPEG EOI by skipping marker-segment payloads and byte-stuffed
+/// scan data. `None` means a valid prefix needs more data, not transfer success.
+pub fn jpeg_end(data: &[u8]) -> Result<Option<usize>> {
+    if data.len() < 2 {
+        return Ok(None);
+    }
+    if data[..2] != [0xff, 0xd8] {
+        return Err(Error::Protocol("resized output is not JPEG".into()));
+    }
+    let mut at = 2;
+    let mut scan = false;
+    loop {
+        if at >= data.len() {
+            return Ok(None);
+        }
+        if scan {
+            while at < data.len() && data[at] != 0xff {
+                at += 1;
+            }
+            if at >= data.len() {
+                return Ok(None);
+            }
+        } else if data[at] != 0xff {
+            return Err(Error::Protocol("invalid JPEG marker".into()));
+        }
+        while at < data.len() && data[at] == 0xff {
+            at += 1;
+        }
+        if at >= data.len() {
+            return Ok(None);
+        }
+        let marker = data[at];
+        at += 1;
+        if scan && (marker == 0 || (0xd0..=0xd7).contains(&marker)) {
+            continue;
+        }
+        if marker == 0xd9 {
+            return Ok(Some(at));
+        }
+        if marker == 0xd8 || marker == 0 {
+            return Err(Error::Protocol("invalid JPEG marker sequence".into()));
+        }
+        if marker == 1 {
+            continue;
+        }
+        if at + 2 > data.len() {
+            return Ok(None);
+        }
+        let length = u16::from_be_bytes([data[at], data[at + 1]]) as usize;
+        if length < 2 {
+            return Err(Error::Protocol("invalid JPEG segment length".into()));
+        }
+        let end = at
+            .checked_add(length)
+            .ok_or_else(|| Error::Protocol("JPEG length overflow".into()))?;
+        if end > data.len() {
+            return Ok(None);
+        }
+        at = end;
+        scan = marker == 0xda || (scan && marker == 0xdc);
+    }
+}
