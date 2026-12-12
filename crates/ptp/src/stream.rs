@@ -83,3 +83,60 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Transport for StreamTransport<S> {
 fn io_error(error: std::io::Error) -> Error {
     Error::Transport(error.to_string())
 }
+
+impl<S: AsyncRead + AsyncWrite + Unpin> crate::StreamingTransport for StreamTransport<S> {
+    async fn receive_into<K: crate::ChunkSink>(&mut self, sink: &mut K) -> Result<()> {
+        let mut bytes = [0; HEADER_LEN];
+        self.stream
+            .read_exact(&mut bytes[..8])
+            .await
+            .map_err(io_error)?;
+        if bytes[..8] == END {
+            return Err(Error::Ended);
+        }
+        self.stream
+            .read_exact(&mut bytes[8..])
+            .await
+            .map_err(io_error)?;
+        let header = Header::decode(&bytes)?;
+        let mut remaining = header.length - HEADER_LEN;
+        sink.begin(header.with_payload(remaining))?;
+        let mut buffer = vec![0; 64 * 1024];
+        while remaining > 0 {
+            let n = remaining.min(buffer.len());
+            self.stream
+                .read_exact(&mut buffer[..n])
+                .await
+                .map_err(io_error)?;
+            sink.write(&buffer[..n])?;
+            remaining -= n;
+        }
+        Ok(())
+    }
+    async fn send_from<R: AsyncRead + Unpin>(
+        &mut self,
+        kind: crate::ContainerKind,
+        code: u16,
+        transaction: u32,
+        length: u32,
+        source: &mut R,
+    ) -> Result<()> {
+        let header = crate::streaming::header(kind, code, transaction, length)?;
+        self.stream.write_all(&header).await.map_err(io_error)?;
+        let mut buffer = vec![0; 64 * 1024];
+        let mut remaining = length as usize;
+        while remaining > 0 {
+            let n = remaining.min(buffer.len());
+            source
+                .read_exact(&mut buffer[..n])
+                .await
+                .map_err(io_error)?;
+            self.stream
+                .write_all(&buffer[..n])
+                .await
+                .map_err(io_error)?;
+            remaining -= n;
+        }
+        self.stream.flush().await.map_err(io_error)
+    }
+}
