@@ -19,6 +19,13 @@ flash backup and state dumps need. Both stay set until the camera restarts;
 neither is stored. It reads both original values first and records them with
 the state dump.
 
+A flash backup skips that preparation when its reader makes the checks itself
+(`flash::requires_service_session` in the workflow crate; today the X-Processor
+5 command-callback reader). That reader refuses unless the reset guard is
+already armed, enables debug access only for the backup and restores the
+original value. Dev Tools then never writes the guard, and such a firmware
+needs no located service workflow to be backed up.
+
 ## The path
 
 Once a camera is connected in service mode, the tools column starts with a

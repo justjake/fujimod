@@ -39,6 +39,9 @@ pub struct Payload {
     pub control_sha256: String,
     pub update_size: u64,
 }
+/// The catalog flash transport this backend serves.
+pub(super) const TRANSPORT: &str = "xp5-cmd-callback";
+
 #[derive(Debug)]
 pub struct Backup {
     pub device: FlashDevice,
@@ -67,7 +70,7 @@ impl Payload {
             "Flash payload and catalog firmware differ",
         )?;
         require(
-            flash.transport.as_deref() == Some("xp5-cmd-callback"),
+            flash.transport.as_deref() == Some(TRANSPORT),
             format!("Unsupported flash transport {:?}", flash.transport),
         )?;
         require(

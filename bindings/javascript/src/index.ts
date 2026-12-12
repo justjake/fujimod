@@ -120,6 +120,8 @@ export const catalog = Object.freeze({
   bulkProfiles: native.catalogBulkProfiles,
   /** Table generation outcomes for every attempted firmware. */
   generationResults: native.catalogGenerationResults,
+  /** Whether a firmware's flash backup needs `prepareServiceSession` run before it. */
+  flashBackupRequiresServiceSession: native.flashBackupRequiresServiceSession,
   FirmwareIdentity: native.FirmwareIdentity,
   DefinitionFailureKind: native.DefinitionFailureKind,
   isError: isDefinitionError,
