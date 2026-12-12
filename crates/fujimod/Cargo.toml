@@ -96,6 +96,10 @@ serde_json.workspace = true
 tempfile = "3"
 
 [[example]]
+name = "camera_ble"
+required-features = ["camera-ble"]
+
+[[example]]
 name = "camera_usb"
 required-features = ["camera-sdk", "usb"]
 

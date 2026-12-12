@@ -19,6 +19,20 @@ use tokio::{
 
 pub use btleplug;
 
+/// Enumerate native adapters after OS authorization. Android callers must first
+/// initialize the btleplug JNI support on an application class-loader thread.
+pub async fn adapters(wait: Duration) -> Result<Vec<btleplug::platform::Adapter>, Error> {
+    use btleplug::api::Manager;
+    check_duration(wait)?;
+    timeout(wait, async {
+        let manager = btleplug::platform::Manager::new().await?;
+        manager.adapters().await
+    })
+    .await
+    .map_err(|_| Error::Transport("Bluetooth adapter enumeration timed out".into()))?
+    .map_err(transport)
+}
+
 /// A platform must only return an OS-verified bond for this peripheral.
 /// With a saved identity, refuse replacement or pairing with a new device.
 #[async_trait]
