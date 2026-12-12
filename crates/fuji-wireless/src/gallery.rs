@@ -1,5 +1,7 @@
 //! Legacy Camera Remote and XApp gallery negotiation and transfer preparation.
 //! Wire references: libfuji `fuji.c` / `fujiptp.h`; see GALLERY.md.
+mod resized;
+pub use resized::{ResizedOptions, ResizedProgress, ResizedSink, download_resized_to};
 mod batch;
 mod catalog;
 pub use catalog::{Catalog, CatalogEntry, CatalogLimits, CatalogOrder, CatalogPage};
@@ -726,102 +728,26 @@ pub async fn download_resized<T: Transport>(
     max_bytes: usize,
     part_bytes: u32,
 ) -> Result<Vec<u8>> {
-    if part_bytes == 0 || part_bytes > 0x10_0000 || max_bytes < 4 || max_bytes > u32::MAX as usize {
-        return Err(Error::Protocol("invalid resized transfer limits".into()));
-    }
-    prepare_download(s, Profile::XApp, handle, TransferSize::Resized { rate }).await?;
-    let result = async {
-        let mut data = Vec::new();
-        loop {
-            let remaining = max_bytes
-                .checked_sub(data.len())
-                .filter(|n| *n > 0)
-                .ok_or_else(|| Error::Protocol("resized JPEG exceeds byte limit".into()))?;
-            let request = part_bytes.min(remaining as u32);
-            let reply = s
-                .call(
-                    fujimod_ptp::GET_PARTIAL_OBJECT,
-                    &[handle, data.len() as u32, request],
-                    None,
-                )
-                .await?;
-            if reply.data.is_empty() || reply.data.len() > request as usize {
-                return Err(Error::Protocol(
-                    "invalid resized partial response length".into(),
-                ));
-            }
-            data.extend(reply.data);
-            if let Some(end) = jpeg_end(&data)? {
-                data.truncate(end);
-                return Ok(data);
-            }
-        }
-    }
-    .await;
-    let cleanup = finish_download(s, Profile::XApp).await;
-    with_cleanup(result, cleanup)
+    let max_bytes = u32::try_from(max_bytes)
+        .map_err(|_| Error::Protocol("invalid resized transfer limits".into()))?;
+    download_resized_to(
+        s,
+        handle,
+        ResizedOptions {
+            rate,
+            max_bytes,
+            part_bytes,
+        },
+        |_| Ok(resized::Buffered(Vec::new())),
+        |_| true,
+    )
+    .await
 }
+
 /// Locate the real JPEG EOI by skipping marker-segment payloads and byte-stuffed
 /// scan data. `None` means a valid prefix needs more data, not transfer success.
 pub fn jpeg_end(data: &[u8]) -> Result<Option<usize>> {
-    if data.len() < 2 {
-        return Ok(None);
-    }
-    if data[..2] != [0xff, 0xd8] {
-        return Err(Error::Protocol("resized output is not JPEG".into()));
-    }
-    let mut at = 2;
-    let mut scan = false;
-    loop {
-        if at >= data.len() {
-            return Ok(None);
-        }
-        if scan {
-            while at < data.len() && data[at] != 0xff {
-                at += 1;
-            }
-            if at >= data.len() {
-                return Ok(None);
-            }
-        } else if data[at] != 0xff {
-            return Err(Error::Protocol("invalid JPEG marker".into()));
-        }
-        while at < data.len() && data[at] == 0xff {
-            at += 1;
-        }
-        if at >= data.len() {
-            return Ok(None);
-        }
-        let marker = data[at];
-        at += 1;
-        if scan && (marker == 0 || (0xd0..=0xd7).contains(&marker)) {
-            continue;
-        }
-        if marker == 0xd9 {
-            return Ok(Some(at));
-        }
-        if marker == 0xd8 || marker == 0 {
-            return Err(Error::Protocol("invalid JPEG marker sequence".into()));
-        }
-        if marker == 1 {
-            continue;
-        }
-        if at + 2 > data.len() {
-            return Ok(None);
-        }
-        let length = u16::from_be_bytes([data[at], data[at + 1]]) as usize;
-        if length < 2 {
-            return Err(Error::Protocol("invalid JPEG segment length".into()));
-        }
-        let end = at
-            .checked_add(length)
-            .ok_or_else(|| Error::Protocol("JPEG length overflow".into()))?;
-        if end > data.len() {
-            return Ok(None);
-        }
-        at = end;
-        scan = marker == 0xda || (scan && marker == 0xdc);
-    }
+    resized::Jpeg::default().feed(data)
 }
 
 /// Limits for the legacy camera-offered queue (DF00=1). Each offer reuses handle

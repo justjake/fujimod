@@ -4,6 +4,8 @@ mod batch;
 mod inspect;
 #[path = "gallery/metadata.rs"]
 mod metadata;
+#[path = "gallery/resized.rs"]
+mod resized;
 
 use fujimod_fuji_wireless::{CLIENT_STATE, EVENTS, OBJECT_COUNT, gallery::*};
 use fujimod_ptp::{

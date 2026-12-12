@@ -1,7 +1,9 @@
 //! X RAW Studio FP1/FP2/FP3 XML import. Unknown controls remain visible;
 //! converting a profile to a job refuses unsupported active controls.
 mod recipe;
+mod template;
 pub use recipe::{RecipeIssue, RecipeIssueKind, RecipeReport};
+pub use template::{apply_recipe, apply_settings};
 
 use crate::profile::*;
 use quick_xml::{Reader, events::Event};
@@ -43,7 +45,7 @@ pub fn parse(xml: &str, format: Format) -> Result<Imported, String> {
         return Err("profile XML exceeds 1 MiB".into());
     }
     let mut reader = Reader::from_str(xml.trim_start_matches('\u{feff}'));
-    reader.config_mut().trim_text(true);
+    reader.config_mut().trim_text(false);
     reader.config_mut().expand_empty_elements = true;
     let mut stack: Vec<String> = Vec::new();
     let mut fields = BTreeMap::new();
@@ -120,7 +122,17 @@ pub fn parse(xml: &str, format: Format) -> Result<Imported, String> {
             }
             Event::DocType(_) => return Err("DOCTYPE is not allowed".into()),
             Event::Eof => break,
-            Event::CData(_) | Event::GeneralRef(_) => {
+            Event::GeneralRef(e) => {
+                let escaped = format!("&{};", e.as_ref());
+                let value = quick_xml::escape::unescape(&escaped).map_err(|e| e.to_string())?;
+                if stack.len() == 3 && stack[2] != "RejectedValue" {
+                    fields
+                        .get_mut(&stack[2])
+                        .ok_or("unexpected XML reference")?
+                        .push_str(&value);
+                }
+            }
+            Event::CData(_) => {
                 return Err("unsupported XML text construct".into());
             }
             _ => {}
@@ -131,6 +143,9 @@ pub fn parse(xml: &str, format: Format) -> Result<Imported, String> {
     }
     if !matches!(version.as_str(), "1.10.0.0" | "1.11.0.0" | "1.12.0.0") {
         return Err("unsupported XRFC version".into());
+    }
+    for value in fields.values_mut() {
+        *value = value.trim().to_owned();
     }
     let mut settings = Settings::default();
     let mut unsupported = BTreeMap::new();
@@ -160,6 +175,9 @@ pub fn parse(xml: &str, format: Format) -> Result<Imported, String> {
                 settings.white_balance = Some(match value.as_str() {
                     "AsShot" => WhiteBalance::AsShot,
                     "Auto" => WhiteBalance::Auto,
+                    "Custom1" => WhiteBalance::Custom1,
+                    "Custom2" => WhiteBalance::Custom2,
+                    "Custom3" => WhiteBalance::Custom3,
                     "Daylight" => WhiteBalance::Daylight,
                     "Shade" => WhiteBalance::Shade,
                     "FLight1" => WhiteBalance::Fluorescent1,

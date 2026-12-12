@@ -330,6 +330,8 @@ See [MakerNote mappings](MAKERNOTES.md) for exact tags and limitations.
 
 ## Recipe and X RAW Studio adapters
 
+To edit an existing FP1, FP2 or FP3 profile, see [X RAW Studio templates](XRAW_TEMPLATE.md).
+
 The library exposes `recipe::to_settings` for portable SDK recipes and
 `recipe::from_snapshot` for saved custom slots. The result is the same typed
 `profile::Settings` used by conversion jobs; `Settings::words` validates values
