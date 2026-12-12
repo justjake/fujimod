@@ -163,3 +163,43 @@ stale slot detected before its copy is not overwritten. Archive restoration has
 the same active-look semantics as copy: inactive remembered controls remain at
 the destination. The archive is specific to the original physical camera;
 transferring a recipe between bodies is a separate semantic conversion.
+
+## Inspecting a native backup offline
+
+`SettingsFile::inspect_slot("1.31", slot)` reads C1–C7 names and the fields in
+`FileField::mapped()`. `inspect_field` reads one mapped field. These methods require
+an X100VI, the caller-supplied firmware `1.31`, and the existing 70,524-byte layout;
+they do not infer firmware from the file. Names use only their documented 26-byte
+span. Readouts include the absolute offset, raw byte, optional decoded meaning,
+and whether that encoding is in the existing edit allowlist. Unknown values stay
+unknown. Legacy shutter code 3 is labeled Mechanical but remains noneditable.
+`Display` produces a slot or field listing without the opaque body identity.
+
+`SettingsFile::plan_edit(firmware, edits)` runs the existing editor and checksum
+checks on a copy, returning `FileChange` entries for net changes. Repeated edits
+to a field follow the editor's last-value-wins behavior; unchanged values are
+omitted. Each change has before/after readouts and a printable description.
+`diff_fields(firmware, other)` compares mapped fields on files with the same
+header. It is not a full-file diff: names, unknown offsets and checksum changes
+are excluded, and it does not validate whole-file integrity. Inspection and
+planning do not construct a restore permit or change restore qualification.
+
+```rust
+use fujimod_fuji_ptp::backup::{FileEdit, FileField, SettingsFile};
+# fn inspect(bytes: Vec<u8>) -> Result<(), String> {
+let file = SettingsFile::parse(bytes)?;
+println!("{}", file.inspect_slot("1.31", 1)?);
+let changes = file.plan_edit("1.31", &[FileEdit {
+    slot: 1, field: FileField::Sharpness, raw: 4,
+}])?;
+for change in changes { println!("{change}"); }
+# Ok(())
+# }
+```
+
+Field facts follow FujiKit's MIT-licensed
+[verified settings map, sections 2 and 6](https://github.com/maam00/fujikit/blob/main/docs/SETTINGS-FILE-MAP.md)
+and [native backup protocol, section 4.3](https://github.com/maam00/fujikit/blob/main/docs/FUJIFILM-PROTOCOL.md).
+Sharpness uses `4 − raw`, tone uses `raw / 2 − 2`, grain strength reverses the
+Off/Weak/Strong order, and Auto ISO banks are three parallel arrays. Hypothesis
+fields and unverified values have not been added to the write allowlist.

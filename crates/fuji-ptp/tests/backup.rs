@@ -300,3 +300,142 @@ fn auto_iso_components_are_three_parallel_arrays() {
         }
     }
 }
+
+#[test]
+fn inspect_is_bounded_preserves_unknowns_and_decodes_verified_values() {
+    let mut bytes = file().into_bytes();
+    let anchor = 0xf800 + 6 * 0x400;
+    bytes[anchor + 0x1e5..anchor + 0x1e5 + 26].copy_from_slice(b"ABCDEFGHIJKLMNOPQRSTUVWXYZ");
+    bytes[anchor + 0x79] = 8;
+    bytes[anchor + 0x7b] = 7;
+    bytes[anchor + 0x81] = 0;
+    bytes[anchor + 0x144] = 3;
+    bytes[anchor + 0xa2] = 255;
+    bytes[anchor + 0xac] = 20;
+    bytes[anchor + 0xae] = 1;
+    bytes[anchor + 0xb0] = 10;
+    let original = SettingsFile::parse(bytes).unwrap();
+    let read = original.inspect_slot("1.31", 7).unwrap();
+    assert_eq!(read.name.as_deref(), Some("ABCDEFGHIJKLMNOPQRSTUVWXYZ"));
+    let field = |f| read.fields.iter().find(|r| r.field == f).unwrap();
+    assert_eq!(field(FileField::Sharpness).meaning.as_deref(), Some("-4"));
+    assert_eq!(field(FileField::Highlight).meaning.as_deref(), Some("+1.5"));
+    assert_eq!(
+        field(FileField::GrainStrength).meaning.as_deref(),
+        Some("Strong")
+    );
+    assert!(!field(FileField::ShutterType).editable);
+    assert!(
+        field(FileField::ShutterType)
+            .meaning
+            .as_ref()
+            .unwrap()
+            .contains("Mechanical")
+    );
+    assert_eq!(field(FileField::PreAf).raw, 255);
+    assert_eq!(field(FileField::PreAf).meaning, None);
+    assert_eq!(
+        field(FileField::AutoIsoDefault(3)).meaning.as_deref(),
+        Some("125")
+    );
+    assert_eq!(
+        field(FileField::AutoIsoMaximum(2)).meaning.as_deref(),
+        Some("6400")
+    );
+    assert_eq!(
+        field(FileField::AutoIsoMinimumShutter(1))
+            .meaning
+            .as_deref(),
+        Some("1/125 s")
+    );
+    assert!(read.to_string().contains("Unknown (raw 0xff"));
+    assert!(!read.to_string().contains("TEST")); // no opaque body identity
+    for slot in [0, 8, 255] {
+        assert!(original.inspect_slot("1.31", slot).is_err());
+    }
+    assert!(original.inspect_slot("1.32", 1).is_err());
+    assert!(
+        original
+            .inspect_field("1.31", 1, FileField::AutoIsoDefault(0))
+            .is_err()
+    );
+    assert!(
+        original
+            .edit(
+                "1.31",
+                &[FileEdit {
+                    slot: 7,
+                    field: FileField::ShutterType,
+                    raw: 3
+                }]
+            )
+            .is_err()
+    );
+}
+
+#[test]
+fn offline_edit_plan_uses_editor_gates_and_reports_only_net_changes() {
+    let original = file();
+    let edits = [
+        FileEdit {
+            slot: 1,
+            field: FileField::Sharpness,
+            raw: 8,
+        },
+        FileEdit {
+            slot: 1,
+            field: FileField::Sharpness,
+            raw: 4,
+        },
+        FileEdit {
+            slot: 7,
+            field: FileField::AutoIsoMaximum(3),
+            raw: 1,
+        },
+        FileEdit {
+            slot: 1,
+            field: FileField::Shadow,
+            raw: 0,
+        },
+    ];
+    let before = original.bytes().to_vec();
+    let plan = original.plan_edit("1.31", &edits).unwrap();
+    assert_eq!(plan.len(), 2);
+    assert_eq!(plan[0].before.raw, 0);
+    assert_eq!(plan[0].after.raw, 4);
+    assert_eq!(plan[1].after.offset, 0x110af);
+    assert!(
+        plan[0]
+            .to_string()
+            .contains("Sharpness: +4 [0x00] -> +0 [0x04]")
+    );
+    assert_eq!(original.bytes(), before);
+    let edited = original.edit("1.31", &edits).unwrap();
+    assert_eq!(plan, original.diff_fields("1.31", &edited).unwrap());
+    assert!(
+        original
+            .plan_edit(
+                "1.31",
+                &[
+                    FileEdit {
+                        slot: 1,
+                        field: FileField::FaceEyeDetection,
+                        raw: 1
+                    },
+                    FileEdit {
+                        slot: 1,
+                        field: FileField::SubjectDetection,
+                        raw: 0
+                    },
+                ]
+            )
+            .is_err()
+    );
+    let mut bytes = original.bytes().to_vec();
+    bytes[0x34] ^= 1;
+    assert!(
+        original
+            .diff_fields("1.31", &SettingsFile::parse(bytes).unwrap())
+            .is_err()
+    );
+}

@@ -125,7 +125,7 @@ fn ascii_field(bytes: &[u8]) -> Result<String, String> {
     }
     String::from_utf8(bytes[..end].to_vec()).map_err(|e| e.to_string())
 }
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FileField {
     Sharpness,
     Highlight,
@@ -174,6 +174,152 @@ pub enum FileField {
     AutoIsoMinimumShutter(u8),
 }
 impl FileField {
+    /// Fields currently mapped by this bounded inspector/editor.
+    pub fn mapped() -> &'static [Self] {
+        use FileField::*;
+        &[
+            Sharpness,
+            Highlight,
+            Shadow,
+            ColorChrome,
+            ColorChromeBlue,
+            GrainStrength,
+            GrainSize,
+            IsMode,
+            WrapFocusPoint,
+            AfIlluminator,
+            FocusCheck,
+            ColorSpace,
+            LongExposureNoiseReduction,
+            CorrectedAfFrame,
+            MfAssist,
+            InterlockMfAssist,
+            AfMf,
+            NdFilter,
+            ConversionLens,
+            TouchScreenMode,
+            OperationSound,
+            SmoothSkin,
+            AfMode,
+            AfAll,
+            SelfTimer,
+            SaveSelfTimer,
+            SelfTimerLamp,
+            PreAf,
+            ReleasePriorityAfs,
+            InterlockSpotAe,
+            IntervalPriority,
+            RawRecording,
+            Heif,
+            FlickerReduction,
+            FaceEyeDetection,
+            SubjectDetection,
+            AfPointDisplay,
+            NumberFocusPoints,
+            AfcCustom,
+            InstantAf,
+            DepthOfFieldScale,
+            ShutterType,
+            AutoIsoDefault(1),
+            AutoIsoDefault(2),
+            AutoIsoDefault(3),
+            AutoIsoMaximum(1),
+            AutoIsoMaximum(2),
+            AutoIsoMaximum(3),
+            AutoIsoMinimumShutter(1),
+            AutoIsoMinimumShutter(2),
+            AutoIsoMinimumShutter(3),
+        ]
+    }
+    pub fn label(self) -> String {
+        match self {
+            Self::AutoIsoDefault(bank) => format!("Auto ISO {bank} default"),
+            Self::AutoIsoMaximum(bank) => format!("Auto ISO {bank} maximum"),
+            Self::AutoIsoMinimumShutter(bank) => format!("Auto ISO {bank} minimum shutter"),
+            _ => {
+                let name = format!("{self:?}");
+                let mut label = String::new();
+                for (i, c) in name.chars().enumerate() {
+                    if i != 0 && c.is_ascii_uppercase() {
+                        label.push(' ');
+                    }
+                    label.push(c);
+                }
+                label
+            }
+        }
+    }
+    fn position(self, slot: u8) -> Result<usize, String> {
+        if !(1..=7).contains(&slot) {
+            return Err("invalid slot".into());
+        }
+        Ok((0xf800isize + isize::from(slot - 1) * 0x400 + self.offset()?) as usize)
+    }
+    fn meaning(self, raw: u8) -> Option<String> {
+        use FileField::*;
+        // Read-only legacy shutter code 3 is documented; the write range stays 0..1.
+        if self == ShutterType && raw == 3 {
+            return Some("Mechanical (legacy encoding)".into());
+        }
+        if !self.allowed(raw) {
+            return None;
+        }
+        let pair = |a: &str, b: &str| {
+            if raw == 0 {
+                a.to_string()
+            } else {
+                b.to_string()
+            }
+        };
+        Some(match self {
+            Sharpness => format!("{:+}", 4 - i16::from(raw)),
+            Highlight | Shadow => format!("{:+.1}", f32::from(raw) / 2.0 - 2.0),
+            ColorChrome | ColorChromeBlue => ["Off", "Weak", "Strong"][usize::from(raw)].into(),
+            GrainStrength => ["Strong", "Weak", "Off"][usize::from(raw)].into(),
+            GrainSize => pair("Small", "Large"),
+            IsMode => pair("Continuous", "Shooting only"),
+            WrapFocusPoint => pair("Enable", "Disable"),
+            AfIlluminator
+            | FocusCheck
+            | LongExposureNoiseReduction
+            | CorrectedAfFrame
+            | NdFilter
+            | PreAf
+            | SubjectDetection => pair("On", "Off"),
+            ColorSpace => pair("sRGB", "Adobe RGB"),
+            MfAssist => pair("Off", "Split"),
+            ConversionLens => pair("Off", "Wide"),
+            TouchScreenMode => if raw == 1 { "Touch shooting" } else { "AF" }.into(),
+            OperationSound => if raw == 1 { "On" } else { "Off" }.into(),
+            SmoothSkin => pair("Off", "Weak"),
+            AfMode => match raw {
+                0 => "Wide/Tracking",
+                2 => "Single point",
+                _ => "Zone",
+            }
+            .into(),
+            SelfTimer => ["Off", "2 s", "10 s"][usize::from(raw)].into(),
+            ReleasePriorityAfs => pair("Release", "Focus"),
+            RawRecording => ["Uncompressed", "Lossless", "Compressed"][usize::from(raw)].into(),
+            Heif => pair("JPEG", "HEIF"),
+            FlickerReduction => pair("Off", "All frames"),
+            NumberFocusPoints => pair("117", "425"),
+            AfcCustom => format!("Set {}", raw + 1),
+            InstantAf => pair("AF-S", "AF-C"),
+            DepthOfFieldScale => pair("Pixel", "Film format"),
+            ShutterType => pair("Mechanical", "Electronic"),
+            AutoIsoDefault(_) => "125".into(),
+            AutoIsoMaximum(_) => (12800u16 >> raw).to_string(),
+            AutoIsoMinimumShutter(_) => match raw {
+                10 => "1/125 s",
+                13 => "1/60 s",
+                _ => "Auto",
+            }
+            .into(),
+            InterlockMfAssist | AfMf | AfAll | SaveSelfTimer | SelfTimerLamp | InterlockSpotAe
+            | IntervalPriority | FaceEyeDetection | AfPointDisplay => pair("Off", "On"),
+        })
+    }
     fn offset(self) -> Result<isize, String> {
         use FileField::*;
         Ok(match self {
@@ -264,7 +410,7 @@ impl FileEdit {
         if !self.field.allowed(self.raw) {
             return Err("file field value outside qualified range".into());
         }
-        Ok((0xf800isize + isize::from(self.slot - 1) * 0x400 + self.field.offset()?) as usize)
+        self.field.position(self.slot)
     }
 }
 fn editable_offset(at: usize) -> bool {
@@ -433,4 +579,136 @@ pub async fn restore<T: Transport>(
         .await
         .map_err(|e| e.to_string())?;
     Ok(())
+}
+
+/// One mapped byte. Unknown encodings stay raw and are never guessed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FieldReadout {
+    pub field: FileField,
+    pub offset: usize,
+    pub raw: u8,
+    pub meaning: Option<String>,
+    /// Whether this encoding is in the existing edit allowlist, not write authorization.
+    pub editable: bool,
+}
+impl std::fmt::Display for FieldReadout {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{}: {} (raw 0x{:02x}, @0x{:x})",
+            self.field.label(),
+            self.meaning.as_deref().unwrap_or("Unknown"),
+            self.raw,
+            self.offset
+        )
+    }
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SlotReadout {
+    pub slot: u8,
+    /// None when the bounded name field is not printable ASCII.
+    pub name: Option<String>,
+    pub fields: Vec<FieldReadout>,
+}
+impl std::fmt::Display for SlotReadout {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        writeln!(
+            f,
+            "C{}: {}",
+            self.slot,
+            self.name.as_deref().unwrap_or("Unknown name")
+        )?;
+        for field in &self.fields {
+            writeln!(f, "  {field}")?;
+        }
+        Ok(())
+    }
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileChange {
+    pub slot: u8,
+    pub before: FieldReadout,
+    pub after: FieldReadout,
+}
+impl std::fmt::Display for FileChange {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "C{} {}: {} [0x{:02x}] -> {} [0x{:02x}]",
+            self.slot,
+            self.before.field.label(),
+            self.before.meaning.as_deref().unwrap_or("Unknown"),
+            self.before.raw,
+            self.after.meaning.as_deref().unwrap_or("Unknown"),
+            self.after.raw
+        )
+    }
+}
+impl SettingsFile {
+    /// Inspect only the documented X100VI 1.31 layout; never infer firmware from bytes.
+    pub fn inspect_field(
+        &self,
+        firmware: &str,
+        slot: u8,
+        field: FileField,
+    ) -> Result<FieldReadout, String> {
+        self.qualify(firmware)?;
+        let offset = field.position(slot)?;
+        let raw = self.bytes[offset];
+        Ok(FieldReadout {
+            field,
+            offset,
+            raw,
+            meaning: field.meaning(raw),
+            editable: field.allowed(raw),
+        })
+    }
+    /// Inspect the mapped fields and bounded 26-byte name of one C1–C7 slot.
+    pub fn inspect_slot(&self, firmware: &str, slot: u8) -> Result<SlotReadout, String> {
+        self.qualify(firmware)?;
+        FileField::Sharpness.position(slot)?;
+        let at = 0xf800 + usize::from(slot - 1) * 0x400 + 0x1e5;
+        let bytes = &self.bytes[at..at + 26];
+        let end = bytes.iter().position(|b| *b == 0).unwrap_or(bytes.len());
+        let name = bytes[..end]
+            .iter()
+            .all(|b| (0x20..=0x7e).contains(b))
+            .then(|| String::from_utf8(bytes[..end].to_vec()).unwrap());
+        let fields = FileField::mapped()
+            .iter()
+            .map(|&field| self.inspect_field(firmware, slot, field))
+            .collect::<Result<_, _>>()?;
+        Ok(SlotReadout { slot, name, fields })
+    }
+    /// Validate an edit through the existing editor, then report its net mapped changes.
+    /// Repeated edits to the same byte use the editor's last-value-wins behavior.
+    /// This pure offline plan neither authorizes nor performs a camera write.
+    pub fn plan_edit(&self, firmware: &str, edits: &[FileEdit]) -> Result<Vec<FileChange>, String> {
+        let result = self.edit(firmware, edits)?;
+        self.diff_fields(firmware, &result)
+    }
+    /// Compare mapped fields on the same body/layout. This is not a whole-file
+    /// diff or checksum verification; unmapped bytes and slot names are excluded.
+    pub fn diff_fields(&self, firmware: &str, other: &Self) -> Result<Vec<FileChange>, String> {
+        self.qualify(firmware)?;
+        other.qualify(firmware)?;
+        if self.bytes[..0xa8] != other.bytes[..0xa8] {
+            return Err("settings headers differ; field diff requires the same body/layout".into());
+        }
+        let mut changes = Vec::new();
+        for slot in 1..=7 {
+            for &field in FileField::mapped() {
+                let before = self.inspect_field(firmware, slot, field)?;
+                let after = other.inspect_field(firmware, slot, field)?;
+                if before.raw != after.raw {
+                    changes.push(FileChange {
+                        slot,
+                        before,
+                        after,
+                    });
+                }
+            }
+        }
+        Ok(changes)
+    }
 }
