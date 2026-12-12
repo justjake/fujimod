@@ -5,16 +5,23 @@ use fujimod::{
             archive, backup,
             controls::{self, Control},
             focus::Cell,
-            media, settings,
+            media,
+            recipe::{MAX_RECIPE_BYTES, Recipe},
+            settings,
             tether::{CaptureSink, FocusArea, Frame, Tether, Timing},
         },
         ptp::{self, Session, UsbTransport},
     },
     usb::connection::{self, Connection, DeviceFilter, TransferOptions},
 };
-use std::{io::Write, num::NonZeroU32, path::Path, time::Duration};
+use std::{
+    io::{IsTerminal, Read, Write},
+    num::NonZeroU32,
+    path::Path,
+    time::Duration,
+};
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-const HELP: &str = "camera_usb inspect | controls | list | slot N | archive FILE | diff FILE | backup FILE | focus-area [X Y SIZE] | autofocus | preview JPEG | shoot DIRECTORY FILES_PER_EXPOSURE | drain DIRECTORY";
+const HELP: &str = "camera_usb inspect | controls | list | slot N | export-recipe N FILE | review-recipe N FILE | apply-recipe N FILE RECOVERY --qualification REFERENCE | archive FILE | diff FILE | backup FILE | focus-area [X Y SIZE] | autofocus | preview JPEG | shoot DIRECTORY FILES_PER_EXPOSURE | drain DIRECTORY";
 
 #[derive(Debug)]
 enum Task<'a> {
@@ -22,6 +29,14 @@ enum Task<'a> {
     Controls,
     List,
     Slot(u8),
+    ExportRecipe(u8, &'a Path),
+    ReviewRecipe(u8, Recipe),
+    ApplyRecipe {
+        slot: u8,
+        recipe: Recipe,
+        recovery: &'a Path,
+        qualification: &'a str,
+    },
     Archive(&'a Path),
     Diff(&'a Path),
     Backup(&'a Path),
@@ -31,18 +46,54 @@ enum Task<'a> {
     Shoot(&'a Path, usize),
     Drain(&'a Path),
 }
+fn slot(text: &str) -> Result<u8> {
+    Ok(text
+        .parse::<u8>()
+        .ok()
+        .filter(|n| (1..=7).contains(n))
+        .ok_or(HELP)?)
+}
+
+fn load_recipe(path: &str) -> Result<Recipe> {
+    let mut text = String::new();
+    std::fs::File::open(path)?
+        .take(MAX_RECIPE_BYTES as u64 + 1)
+        .read_to_string(&mut text)?;
+    let recipe = Recipe::from_json(&text)?;
+    if recipe.settings.is_empty() {
+        return Err("empty recipe".into());
+    }
+    Ok(recipe)
+}
+
 fn parse(args: &[String]) -> Result<Task<'_>> {
     let v: Vec<_> = args.iter().map(String::as_str).collect();
     Ok(match v.as_slice() {
         ["inspect"] => Task::Inspect,
         ["controls"] => Task::Controls,
         ["list"] => Task::List,
-        ["slot", n] => Task::Slot(
-            n.parse::<u8>()
-                .ok()
-                .filter(|n| (1..=7).contains(n))
-                .ok_or(HELP)?,
-        ),
+        ["slot", n] => Task::Slot(slot(n)?),
+        ["export-recipe", n, file] => Task::ExportRecipe(slot(n)?, Path::new(file)),
+        ["review-recipe", n, file] => Task::ReviewRecipe(slot(n)?, load_recipe(file)?),
+        [
+            "apply-recipe",
+            n,
+            file,
+            recovery,
+            "--qualification",
+            reference,
+        ] if !reference.trim().is_empty() => {
+            let recovery = Path::new(recovery);
+            if recovery.try_exists()? {
+                return Err("choose a new recovery archive path".into());
+            }
+            Task::ApplyRecipe {
+                slot: slot(n)?,
+                recipe: load_recipe(file)?,
+                recovery,
+                qualification: reference,
+            }
+        }
         ["archive", file] => Task::Archive(Path::new(*file)),
         ["diff", file] => Task::Diff(Path::new(*file)),
         ["backup", file] => Task::Backup(Path::new(*file)),
@@ -71,6 +122,11 @@ fn main() -> Result<()> {
         return Ok(());
     }
     let task = parse(&args)?;
+    if matches!(task, Task::ApplyRecipe { .. })
+        && !(std::io::stdin().is_terminal() && std::io::stdout().is_terminal())
+    {
+        return Err("applying a recipe requires an interactive terminal for review".into());
+    }
     futures_lite::future::block_on(async {
         let devices = connection::discover(DeviceFilter::Fujifilm).await?;
         let [device] = devices.as_slice() else {
@@ -164,6 +220,49 @@ fn open_capture(dir: &Path, info: &ptp::ObjectInfo) -> ptp::Result<PendingFile> 
     }
     PendingFile::create(&path).map_err(io_error)
 }
+fn show_review(saved: &settings::SavedSlot, recipe: &Recipe, review: &settings::Review) {
+    println!(
+        "Recipe {:?} to {:?} {:?}",
+        recipe.name, saved.snapshot.target, saved.name
+    );
+    for issue in &review.issues {
+        match issue {
+            settings::ReviewIssue::UnsupportedValue {
+                setting,
+                requested,
+                allowed,
+            } => {
+                println!(
+                    "Unsupported {setting:?} {requested:?} ({} allowed values)",
+                    allowed.len()
+                );
+            }
+            other => println!("{other:?}"),
+        }
+    }
+    for effect in &review.consequences {
+        if effect.was_satisfied != effect.will_be_satisfied {
+            println!(
+                "{:?} requirement {:?} changes from {:?} to {:?}",
+                effect.setting, effect.dependency, effect.was_satisfied, effect.will_be_satisfied
+            );
+        }
+    }
+    for change in &review.planned_changes {
+        let action = if change.implicit {
+            "Preserve"
+        } else if change.reapplied {
+            "Reapply"
+        } else {
+            "Set"
+        };
+        println!(
+            "{action} {:?} {:?} -> {:?}",
+            change.setting, change.before, change.after
+        );
+    }
+}
+
 async fn run<T: ptp::StreamingTransport>(s: &mut Session<T>, task: Task<'_>) -> Result<()> {
     let info = s.device_info().await?;
     if !info.manufacturer.eq_ignore_ascii_case("FUJIFILM") {
@@ -233,6 +332,54 @@ async fn run<T: ptp::StreamingTransport>(s: &mut Session<T>, task: Task<'_>) -> 
             let mut recipe = saved.snapshot.recipe(&caps);
             recipe.name = saved.name;
             println!("{}", serde_json::to_string_pretty(&recipe)?);
+        }
+        Task::ExportRecipe(n, file) => {
+            let caps = settings::Capabilities::documented(identity)?;
+            let saved = settings::read_slot(s, &caps, n).await?;
+            publish(file, saved.portable_recipe(&caps)?.to_json()?.as_bytes())?;
+        }
+        Task::ReviewRecipe(n, recipe) => {
+            let caps = settings::Capabilities::documented(identity)?;
+            let saved = settings::read_slot(s, &caps, n).await?;
+            show_review(
+                &saved,
+                &recipe,
+                &settings::review(&caps, &saved.snapshot, &recipe),
+            );
+        }
+        Task::ApplyRecipe {
+            slot,
+            recipe,
+            recovery,
+            qualification,
+        } => {
+            let mut caps = settings::Capabilities::documented(identity)?;
+            caps.qualification = qualification.to_owned();
+            let archive = archive::capture(s, &caps).await?;
+            let patch = archive.prepare_recipe(&caps, slot, &recipe)?;
+            show_review(patch.destination(), patch.requested(), patch.review());
+            if !patch.review().is_compatible() {
+                return Err("resolve compatibility issues before applying this recipe".into());
+            }
+            if patch.review().planned_changes.is_empty() {
+                println!("No changes");
+                return Ok(());
+            }
+            publish(recovery, archive.to_json()?.as_bytes())?;
+            println!("Recovery archive {recovery:?}");
+            println!("Qualification {qualification:?}");
+            let confirmation = format!("APPLY C{slot}");
+            print!("Type {confirmation} to write the listed settings > ");
+            std::io::stdout().flush()?;
+            let mut answer = String::new();
+            std::io::stdin().read_line(&mut answer)?;
+            if answer.trim_end_matches(['\r', '\n']) != confirmation {
+                return Err("recipe canceled".into());
+            }
+            patch
+                .apply(s, settings::WritePermit::approve(caps.identity.clone()))
+                .await?;
+            println!("C{slot} settings verified");
         }
         Task::Archive(file) => {
             let caps = settings::Capabilities::documented(identity)?;
@@ -379,4 +526,52 @@ fn signed_focus_area_is_distinct_from_an_autofocus_request() {
         })))
     ));
     assert!(matches!(parse(&["autofocus".into()]), Ok(Task::Autofocus)));
+}
+
+#[test]
+fn recipe_file_and_scope_are_checked_before_usb_access() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("look.json");
+    let dest = dir.path().join("recovery.json");
+    let file = src.to_str().unwrap();
+    let recovery = dest.to_str().unwrap();
+    let args = [
+        "apply-recipe",
+        "3",
+        file,
+        recovery,
+        "--qualification",
+        "reference",
+    ]
+    .map(String::from);
+    for bad in [
+        "{}",
+        r#"{"name":"","settings":{}}"#,
+        r#"{"name":"","settings":{"Sharpness":{"Integer":1},"Sharpness":{"Integer":2}}}"#,
+    ] {
+        std::fs::write(&src, bad).unwrap();
+        assert!(parse(&args).is_err());
+    }
+    std::fs::write(
+        &src,
+        r#"{"name":"Test","settings":{"Sharpness":{"Integer":-1}}}"#,
+    )
+    .unwrap();
+    assert!(matches!(
+        parse(&args).unwrap(),
+        Task::ApplyRecipe { slot: 3, .. }
+    ));
+    assert!(matches!(
+        parse(&["review-recipe", "7", file].map(String::from)).unwrap(),
+        Task::ReviewRecipe(7, _)
+    ));
+    assert!(parse(&args[..4]).is_err());
+    let mut changed = args.clone();
+    changed[1] = "0".into();
+    assert!(parse(&changed).is_err());
+    changed = args.clone();
+    changed[5] = "  ".into();
+    assert!(parse(&changed).is_err());
+    std::fs::write(dest, b"existing").unwrap();
+    assert!(parse(&args).is_err());
 }
