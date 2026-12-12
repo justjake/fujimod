@@ -904,7 +904,10 @@ fn archives_preserve_long_names_and_inactive_sentinels_without_widening_writes()
         let inspected = parsed.slot(&caps, 1).unwrap();
         assert_eq!(inspected.name, long_name);
         assert_eq!(inspected.snapshot.values[&Setting::Grain], [6, 0]);
-        assert_eq!(inspected.snapshot.values[&Setting::DynamicRange], [255, 255]);
+        assert_eq!(
+            inspected.snapshot.values[&Setting::DynamicRange],
+            [255, 255]
+        );
         assert!(parsed.slot(&caps, 0).is_err());
         let duplicated = text.replacen(r#""Grain":"#, r#""Grain": null, "Grain":"#, 1);
         assert!(Archive::from_json(&duplicated, &caps).is_err());
