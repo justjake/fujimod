@@ -497,6 +497,23 @@ system.
 
 ## EXR II release startup
 
+## XP5 SD boot v2
+
+`sd-boot-v2 FIRMWARE NEW_DIRECTORY` writes `marble_init.bin` for a start that runs the firmware
+already installed in the camera and patches it in RAM. It reads no update file: the file holds no
+firmware bytes, and nothing writes internal flash. It takes the body's XP5 setup facts from the
+recovery recipe and the firmware's `sd-boot-v2.generated.json` from the catalog (addresses, sizes,
+stock words and CRC-32 values), and refuses a firmware without both.
+
+Offset zero branches to the loader, which sits above the stock stack and below the boot workspace.
+The loader copies the installed header and setup from serial NOR, checks them, runs them, reads
+`FUJIMOD.BIN` from the SD card and redirects the reset stage's section 4 load to a stub that applies
+checked word edits. A different installed firmware, a missing or damaged `FUJIMOD.BIN` or any
+unexpected word leaves a stock start. The command does not write `FUJIMOD.BIN`.
+
+The compiled loader is `assets/sd-boot-v2-xp5-loader.generated.bin`; its `.json` companion gives the
+offsets the packager binds. This startup has not run on a camera.
+
 `sd-boot-v2-sd-card FIRMWARE DAT NEW_DIRECTORY` constructs the board's `ffsys.bin`,
 one universal `ffboot.bin`, and `FM_EXR2.BIN`. The first executable loads stage
 1 from NAND with the ROM's routines, then calls stage 2 without a firmware

@@ -3725,6 +3725,7 @@ pub struct ReferenceCatalog {
     memory_reservations:
         BTreeMap<String, fujimod_catalog_memory_reservations::FirmwareMemoryReservations>,
     card_files: BTreeMap<String, fujimod_catalog_card::FirmwareCard>,
+    sd_boot_v2: BTreeMap<String, fujimod_catalog_sd_boot_v2::FirmwareSdBootV2>,
     settings: BTreeMap<String, fujimod_catalog_settings::FirmwareSettings>,
     flash: BTreeMap<String, crate::capture::FirmwareFlash>,
     state: BTreeMap<String, crate::capture::FirmwareState>,
@@ -4061,6 +4062,14 @@ impl ReferenceCatalog {
         self.card_files.get(firmware_id)
     }
 
+    /// Return the XP5 SD boot v2 facts for a firmware release.
+    pub fn sd_boot_v2(
+        &self,
+        firmware_id: &str,
+    ) -> Option<&fujimod_catalog_sd_boot_v2::FirmwareSdBootV2> {
+        self.sd_boot_v2.get(firmware_id)
+    }
+
     /// Optional located service setup and debug-persistence contract.
     pub fn workflow(
         &self,
@@ -4225,6 +4234,11 @@ impl ReferenceCatalog {
                     value,
                     path,
                 )
+            }
+            ReferenceKind::SdBootV2 => {
+                let value: fujimod_catalog_sd_boot_v2::FirmwareSdBootV2 = decode(bytes, path)?;
+                value.validate()?;
+                insert_unique(&mut self.sd_boot_v2, value.firmware_id.clone(), value, path)
             }
             ReferenceKind::CardFiles => {
                 let value: fujimod_catalog_card::FirmwareCard = decode(bytes, path)?;
@@ -4476,6 +4490,19 @@ impl ReferenceCatalog {
             {
                 return Err(format!(
                     "boot-patch facts for {firmware_id} name update {} instead of {}",
+                    facts.update_sha256, update.sha256
+                ));
+            }
+        }
+        for (firmware_id, facts) in &self.sd_boot_v2 {
+            let firmware = self.firmwares.get(firmware_id).ok_or_else(|| {
+                format!("SD boot v2 facts refer to missing firmware {firmware_id}")
+            })?;
+            if let Some(update) = &firmware.update
+                && update.sha256 != facts.update_sha256
+            {
+                return Err(format!(
+                    "SD boot v2 facts for {firmware_id} name update {} instead of {}",
                     facts.update_sha256, update.sha256
                 ));
             }
@@ -5439,6 +5466,7 @@ enum ReferenceKind {
     BootRom,
     NandBootRom,
     CardFiles,
+    SdBootV2,
     Restart,
     MemoryReservations,
     Settings,
@@ -5483,6 +5511,7 @@ impl ReferenceKind {
             Some("rom-start.generated.json") => Ok(Self::RomStart),
             Some("boot-patch.generated.json") => Ok(Self::BootPatch),
             Some("card-files.generated.json") => Ok(Self::CardFiles),
+            Some("sd-boot-v2.generated.json") => Ok(Self::SdBootV2),
             Some("restart.generated.json") => Ok(Self::Restart),
             Some("memory-reservations.generated.json") => Ok(Self::MemoryReservations),
             Some("settings.generated.json") => Ok(Self::Settings),

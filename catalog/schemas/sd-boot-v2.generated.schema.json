@@ -1,0 +1,305 @@
+{
+  "$defs": {
+    "Extent": {
+      "additionalProperties": false,
+      "description": "A memory range.",
+      "properties": {
+        "address": {
+          "description": "First byte.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "size": {
+          "description": "Bytes.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "address",
+        "size"
+      ],
+      "type": "object"
+    },
+    "FlashExtent": {
+      "additionalProperties": false,
+      "description": "A flash range and the CRC-32 of its bytes.",
+      "properties": {
+        "crc32": {
+          "description": "CRC-32 of the bytes.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "flash_offset": {
+          "description": "Flash offset.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "size": {
+          "description": "Bytes.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "flash_offset",
+        "size",
+        "crc32"
+      ],
+      "type": "object"
+    },
+    "LoadedExtent": {
+      "additionalProperties": false,
+      "description": "A flash range that is copied to memory before it runs.",
+      "properties": {
+        "crc32": {
+          "description": "CRC-32 of the bytes.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "flash_offset": {
+          "description": "Flash offset.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "load_address": {
+          "description": "Address it is copied to.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "size": {
+          "description": "Bytes.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "flash_offset",
+        "size",
+        "load_address",
+        "crc32"
+      ],
+      "type": "object"
+    },
+    "Section4": {
+      "additionalProperties": false,
+      "description": "Section 4, the one section patched as it is loaded.",
+      "properties": {
+        "flash_offset": {
+          "description": "Flash offset of its stored form.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "flash_size": {
+          "description": "Stored bytes.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "load_address": {
+          "description": "Address it is loaded to.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "size": {
+          "description": "Loaded bytes.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "load_address",
+        "size",
+        "flash_offset",
+        "flash_size"
+      ],
+      "type": "object"
+    },
+    "Section4Load": {
+      "additionalProperties": false,
+      "description": "Offsets from the start of the reset stage.",
+      "properties": {
+        "call_site": {
+          "description": "The one call of it.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "call_word": {
+          "description": "The call's stock word.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "decode": {
+          "description": "The decode routine that loads section 4.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "padding": {
+          "$ref": "#/$defs/Extent",
+          "description": "No-operation words the loader may replace with its stub; `address` is an offset too."
+        }
+      },
+      "required": [
+        "decode",
+        "call_site",
+        "call_word",
+        "padding"
+      ],
+      "type": "object"
+    },
+    "SectionExtent": {
+      "additionalProperties": false,
+      "description": "One extent of the section table.",
+      "properties": {
+        "address": {
+          "description": "First byte.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "id": {
+          "description": "Section name.",
+          "type": "string"
+        },
+        "size": {
+          "description": "Bytes.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "address",
+        "size"
+      ],
+      "type": "object"
+    },
+    "StockWord": {
+      "additionalProperties": false,
+      "description": "One stock instruction word.",
+      "properties": {
+        "address": {
+          "description": "Its address.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "word": {
+          "description": "Its value.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "address",
+        "word"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://fujimod.com/schemas/sd-boot-v2.generated.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "SD boot v2 facts of one firmware.",
+  "properties": {
+    "$schema": {
+      "const": "https://fujimod.com/schemas/sd-boot-v2.generated.schema.json",
+      "description": "Stable schema identifier for this document.",
+      "type": "string"
+    },
+    "firmware_id": {
+      "description": "Firmware these facts were read from.",
+      "type": "string"
+    },
+    "header": {
+      "$ref": "#/$defs/FlashExtent",
+      "description": "The flash header the boot ROM reads."
+    },
+    "id": {
+      "description": "Stable document identity.",
+      "type": "string"
+    },
+    "initializer_call": {
+      "$ref": "#/$defs/StockWord",
+      "description": "The setup bootstrap's call of its initializer, which the loader redirects."
+    },
+    "reset_stage": {
+      "$ref": "#/$defs/LoadedExtent",
+      "description": "The reset stage the setup copies to RAM."
+    },
+    "resident_region": {
+      "$ref": "#/$defs/Extent",
+      "description": "DRAM the loader may place a resident image in; no section overlaps it."
+    },
+    "schema": {
+      "description": "Document version.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "section4": {
+      "$ref": "#/$defs/Section4",
+      "description": "Where section 4 is loaded and stored."
+    },
+    "section4_load": {
+      "$ref": "#/$defs/Section4Load",
+      "description": "The reset stage's load of section 4."
+    },
+    "sections": {
+      "description": "Every RAM extent the section table declares, BSS and overlay arena included.",
+      "items": {
+        "$ref": "#/$defs/SectionExtent"
+      },
+      "type": "array"
+    },
+    "setup": {
+      "$ref": "#/$defs/LoadedExtent",
+      "description": "The setup stage the header names."
+    },
+    "update_offset": {
+      "description": "Update file offset of flash offset zero.",
+      "format": "uint64",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "update_sha256": {
+      "description": "SHA-256 of that firmware update file.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "$schema",
+    "schema",
+    "id",
+    "firmware_id",
+    "update_sha256",
+    "update_offset",
+    "header",
+    "setup",
+    "initializer_call",
+    "reset_stage",
+    "section4_load",
+    "section4",
+    "sections",
+    "resident_region"
+  ],
+  "title": "FirmwareSdBootV2",
+  "type": "object"
+}

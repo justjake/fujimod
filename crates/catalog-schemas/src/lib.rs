@@ -101,6 +101,12 @@ pub fn generated_documents() -> BTreeMap<&'static str, Value> {
         ),
     );
     documents.insert(
+        "sd-boot-v2.generated.schema.json",
+        schema::<fujimod_catalog_sd_boot_v2::FirmwareSdBootV2>(
+            fujimod_catalog_sd_boot_v2::SD_BOOT_V2_SCHEMA_URI,
+        ),
+    );
+    documents.insert(
         "sd-boot-v2-autostart.generated.schema.json",
         schema::<fujimod_catalog::nand_boot::FirmwareNandBoot>(
             fujimod_catalog::nand_boot::NAND_BOOT_SCHEMA_URI,

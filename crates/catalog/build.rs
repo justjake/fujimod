@@ -91,6 +91,7 @@ fn main() {
             ("BootRom", name) if name.ends_with(".nand-boot.generated.json") => "NandBootRom",
             ("BootRom", _) => "BootRom",
             ("Firmware", "card-files.generated.json") => "CardFiles",
+            ("Firmware", "sd-boot-v2.generated.json") => "SdBootV2",
             ("Firmware", "execution.generated.json") => "Execution",
             ("Firmware", "restart.generated.json") => "Restart",
             ("Firmware", "memory-reservations.generated.json") => "MemoryReservations",

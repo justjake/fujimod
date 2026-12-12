@@ -2026,6 +2026,7 @@ dependencies = [
  "fujimod-catalog-remote",
  "fujimod-catalog-restart",
  "fujimod-catalog-run-inputs",
+ "fujimod-catalog-sd-boot-v2",
  "fujimod-catalog-settings",
  "fujimod-catalog-workflows",
  "fujimod-workspace-hack",
@@ -2264,12 +2265,27 @@ dependencies = [
  "fujimod-catalog-resolution",
  "fujimod-catalog-restart",
  "fujimod-catalog-run-inputs",
+ "fujimod-catalog-sd-boot-v2",
  "fujimod-catalog-settings",
  "fujimod-catalog-workflows",
  "fujimod-workspace-hack",
  "jsonschema",
  "schemars 1.2.3",
  "serde_json",
+]
+
+[[package]]
+name = "fujimod-catalog-sd-boot-v2"
+version = "0.1.0"
+dependencies = [
+ "fujimod-catalog-identity",
+ "fujimod-workspace-hack",
+ "schemars 1.2.3",
+ "serde",
+ "serde-wasm-bindgen",
+ "serde_json",
+ "tsify",
+ "wasm-bindgen",
 ]
 
 [[package]]
@@ -4026,6 +4042,7 @@ name = "fujimod-recovery"
 version = "0.1.0"
 dependencies = [
  "fujimod-catalog",
+ "fujimod-catalog-sd-boot-v2",
  "fujimod-firmware",
  "fujimod-workspace-hack",
  "serde",
