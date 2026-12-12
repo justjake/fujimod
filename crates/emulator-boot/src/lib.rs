@@ -315,6 +315,9 @@ fn prepared(resolved: ResolvedConfiguration) -> Result<Prepared, String> {
     }
     match resolved.start {
         RunStart::Rom => (),
+        RunStart::RomFlash => {
+            return Err("native X70 boot does not support flash-strap ROM starts".into());
+        }
         RunStart::Loader => {
             return Err("native X70 boot does not support loader-start configurations".into());
         }

@@ -70,7 +70,7 @@ pub(crate) fn needed(
 ) -> Result<bool, String> {
     if !matches!(
         configuration.start,
-        RunStart::Rom | RunStart::SdCard | RunStart::Setup
+        RunStart::Rom | RunStart::RomFlash | RunStart::SdCard | RunStart::Setup
     ) {
         return Ok(false);
     }

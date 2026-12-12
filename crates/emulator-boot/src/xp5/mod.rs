@@ -77,7 +77,7 @@ pub fn device_windows_json(configuration_id: &str) -> Result<String, String> {
 pub(crate) fn boot_rom_use(firmware: &str, start: RunStart) -> crate::BootRomUse {
     match start {
         RunStart::Loader => crate::BootRomUse::Unused,
-        RunStart::Rom => crate::BootRomUse::Required,
+        RunStart::Rom | RunStart::RomFlash => crate::BootRomUse::Required,
         RunStart::SdCard if rom_start::Handoff::for_firmware(firmware).is_some() => {
             crate::BootRomUse::Optional
         }
@@ -185,7 +185,10 @@ pub(super) fn open_startup(
         std::fs::create_dir_all(directory).map_err(|error| error.to_string())?;
     }
     let mut loader = Vec::new();
-    let mut rom = if matches!(start, RunStart::Rom | RunStart::SdCard | RunStart::Setup) {
+    let mut rom = if matches!(
+        start,
+        RunStart::Rom | RunStart::RomFlash | RunStart::SdCard | RunStart::Setup
+    ) {
         if second_card.is_some() {
             return Err("a card in SD slot 2 needs the loader start".into());
         }
@@ -228,8 +231,11 @@ pub(super) fn open_startup(
                 rom_start.use_loader_card = true;
                 rom_start
             }
-            (Some(rom), _) => rom_start::RomStart::load(rom, true, card_files, true)?
-                .with_setup_windows_of(&firmware_id)?,
+            (Some(rom), _) => {
+                let dials_held = start != RunStart::RomFlash;
+                rom_start::RomStart::load(rom, dials_held, card_files, true)?
+                    .with_setup_windows_of(&firmware_id)?
+            }
             (None, RunStart::SdCard) => {
                 let handoff = rom_start::Handoff::for_firmware(&firmware_id)
                     .ok_or("this SD card start requires --boot-rom")??;

@@ -7532,7 +7532,11 @@ type RunSpi0InputProfile = Literal["absent-hot-shoe-flash-fixed-low-miso"]
 
 
 type RunStart = (
-    RunStartVariant0 | RunStartVariant1 | RunStartVariant2 | RunStartVariant3
+    RunStartVariant0
+    | RunStartVariant1
+    | RunStartVariant2
+    | RunStartVariant3
+    | RunStartVariant4
 )
 
 
@@ -7541,14 +7545,18 @@ class RunStartVariant0(TypedDict, total=False):
 
 
 class RunStartVariant1(TypedDict, total=False):
-    kind: Required[Literal["loader"]]
+    kind: Required[Literal["rom_flash"]]
 
 
 class RunStartVariant2(TypedDict, total=False):
-    kind: Required[Literal["sd_card"]]
+    kind: Required[Literal["loader"]]
 
 
 class RunStartVariant3(TypedDict, total=False):
+    kind: Required[Literal["sd_card"]]
+
+
+class RunStartVariant4(TypedDict, total=False):
     kind: Required[Literal["setup"]]
 
 
