@@ -13,6 +13,7 @@ doctest = false
 
 [features]
 camera-sdk = [
+  "dep:futures-channel",
   "dep:futures-lite",
   "dep:fujimod-ptp",
   "dep:fujimod-fuji-ptp",
@@ -45,6 +46,7 @@ emulator-cpu-unicorn = ["emulator-cpu", "dep:fujimod-emulator-cpu-unicorn"]
 emulator-cpu-hvf = ["emulator-cpu", "dep:fujimod-emulator-cpu-hvf"]
 
 [dependencies]
+futures-channel = { workspace = true, optional = true }
 futures-lite = { workspace = true, optional = true }
 fujimod-raw-conversion = { workspace = true, optional = true }
 fujimod-ptp = { workspace = true, optional = true }
@@ -96,4 +98,8 @@ required-features = ["camera-sdk"]
 
 [[test]]
 name = "clock"
+required-features = ["camera-sdk"]
+
+[[test]]
+name = "selection"
 required-features = ["camera-sdk"]
