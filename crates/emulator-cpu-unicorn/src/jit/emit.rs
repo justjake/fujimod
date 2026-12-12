@@ -408,10 +408,22 @@ impl Body {
                 return Ok(true);
             }
             Operation::Goto { link } => {
-                self.spill(modified.iter());
                 let offset = self.source_offset(*link)?;
                 self.get(CODE_BASE);
                 self.mem(0x28, 0, offset);
+                // tcg/tci/tcg-target.inc.c sets the reset target immediately
+                // after the link word. A zero displacement resumes this same
+                // block in TCI, so publish every live destination. A patched
+                // jump enters a fresh block. tcg_qemu_tb_exec initializes only
+                // AREG0 and the call stack there, both reserved and read-only.
+                if modified != Registers::default() {
+                    self.set(ADDRESS);
+                    self.get(ADDRESS);
+                    self.emit(&[0x45, 0x04, 0x40]);
+                    self.spill(modified.iter());
+                    self.emit(&[0x0b]);
+                    self.get(ADDRESS);
+                }
                 self.source_address(link.checked_add(4).ok_or("TCI link address overflow")?)?;
                 self.emit(&[0x6a, 0xad, 0x0f]);
                 return Ok(true);
@@ -685,14 +697,14 @@ impl Compiler {
         b.constant(6);
         b.emit(&[0x6a]);
         b.set(4);
-        for offset in [0, 8, 16] {
-            b.constant(counters);
-            b.constant(counters);
-            b.mem(0x29, 3, offset);
-            b.wide(1);
-            b.emit(&[0x7c]);
-            b.mem(0x37, 3, offset);
-        }
+        // A chained entry always contributes one to both execution totals.
+        // Combine those counters on inspection instead of on every edge.
+        b.constant(counters);
+        b.constant(counters);
+        b.mem(0x29, 3, 16);
+        b.wide(1);
+        b.emit(&[0x7c]);
+        b.mem(0x37, 3, 16);
         b.emit(&[0x0c, 0, 0x0b, 0x00, 0x0b]);
         let mut module = module_header();
         let mut types = Binary::default();

@@ -256,8 +256,9 @@ pub fn statistics() -> Option<Statistics> {
     RUNTIME.with(|runtime| match &*runtime.borrow() {
         Runtime::Enabled { arm, aarch64 } => {
             let count = |index| unsafe {
-                ((Api::arm().count)(index) + (Api::aarch64().count)(index)).to_string()
+                (Api::arm().count)(index).wrapping_add((Api::aarch64().count)(index))
             };
+            let chained = count(2);
             Some(Statistics {
                 enabled: true,
                 stats: arm.stats().combined(aarch64.stats()),
@@ -265,9 +266,9 @@ pub fn statistics() -> Option<Statistics> {
                 retained_bytes: arm.retained_bytes() + aarch64.retained_bytes(),
                 cached_functions: arm.cached() + aarch64.cached(),
                 options: arm.options(),
-                chained_executions: count(2),
-                compiled_executions: count(0),
-                entries: count(1),
+                chained_executions: chained.to_string(),
+                compiled_executions: count(0).wrapping_add(chained).to_string(),
+                entries: count(1).wrapping_add(chained).to_string(),
             })
         }
         _ => None,

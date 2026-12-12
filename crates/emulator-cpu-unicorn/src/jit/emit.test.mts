@@ -158,6 +158,18 @@ if (name === 'scalar') {
       expected,
     );
   }
+  // Link, relocate and unlink the same block. The scratch register is
+  // private to this block except when TCI resumes the local continuation.
+  for (const target of [0x3000, 0x9000]) {
+    reg(0, 1);
+    reg(9, 91);
+    view.setUint32(0x7044, target - 0x7048, true);
+    assert.equal(f.b0(env, bank, scratch, 0x7000), BigInt(target));
+    assert.equal(view.getUint32(bank + 36, true), 91);
+    view.setUint32(0x7044, 0, true);
+    assert.equal(f.b0(env, bank, scratch, 0x7000), 0x7048n);
+    assert.equal(view.getUint32(bank + 36, true), 42);
+  }
   view.setUint32(0x7044, 0, true);
   reg(0, 0);
   assert.equal(f.b0(env, bank, scratch, 0x7000), 0x7048n);
@@ -301,8 +313,11 @@ if (name === 'scalar') {
   }
   assert.equal(invoke(), 0n);
   assert.equal(calls, limit);
-  for (const offset of [0, 8, 16])
-    assert.equal(view.getBigUint64(0x9000 + offset, true), BigInt(limit - 1));
+  // The engine records direct entries only. Chained executions contribute
+  // to both public totals when the host reads the counters.
+  assert.equal(view.getBigUint64(0x9000, true), 0n);
+  assert.equal(view.getBigUint64(0x9008, true), 0n);
+  assert.equal(view.getBigUint64(0x9010, true), BigInt(limit - 1));
   calls = 0;
   view.setUint32(0x1110, 0, true);
   assert.equal(invoke(), 0x1000n);
