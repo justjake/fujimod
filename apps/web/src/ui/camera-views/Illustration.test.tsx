@@ -12,8 +12,8 @@ test('the installation diagram identifies both buttons and the specific rocker a
   try {
     flush();
     expect([...host.querySelectorAll('svg')].map((e) => e.getAttribute('aria-label'))).toEqual([
-      'Top plate, Movie-record button',
-      'Rear, Command control · Center press',
+      'Top, Movie-record button',
+      'Back, Command control · Center press',
     ]);
     expect(
       [...host.querySelectorAll('[data-active]')].map((e) => e.getAttribute('data-part')),
@@ -31,7 +31,7 @@ test('both the drawing and the keyboard control picker update the selected part'
     flush();
     const active = () => host.querySelector('[data-active]')?.getAttribute('data-part');
     expect(active()).toBe('hdmi');
-    const pick = host.querySelector<HTMLSelectElement>('select[aria-label="Right side"]')!;
+    const pick = host.querySelector<HTMLSelectElement>('select[aria-label="Right"]')!;
     pick.value = 'usb';
     pick.dispatchEvent(new Event('change', { bubbles: true }));
     flush();
