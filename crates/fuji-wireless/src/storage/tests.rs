@@ -13,11 +13,11 @@ mod recovery {
         futures_lite::future::block_on(async {
             let dir = tempfile::tempdir().unwrap();
             let p = photo("../../DCIM\\evil.jpg", 6);
-            let mut disk = Disk::new(dir.path().into(), None, GeotagOptions::default()).unwrap();
+            let mut disk = Disk::open(dir.path()).unwrap();
             assert_eq!(disk.resume("camera-a", &p).await.unwrap(), 0);
             disk.write(0, b"abc").await.unwrap();
             drop(disk);
-            let mut disk = Disk::new(dir.path().into(), None, GeotagOptions::default()).unwrap();
+            let mut disk = Disk::open(dir.path()).unwrap();
             assert_eq!(disk.resume("camera-a", &p).await.unwrap(), 3);
             disk.write(3, b"def").await.unwrap();
             disk.complete("camera-a", &p).await.unwrap();
@@ -47,7 +47,7 @@ mod recovery {
                 photo: p.clone(),
             };
             let k = key(&identity).unwrap();
-            let mut disk = Disk::new(dir.path().into(), None, GeotagOptions::default()).unwrap();
+            let mut disk = Disk::open(dir.path()).unwrap();
             disk.resume("c", &p).await.unwrap();
             disk.write(0, b"abc").await.unwrap();
             drop(disk);
@@ -56,7 +56,7 @@ mod recovery {
                 b"bad",
             )
             .unwrap();
-            let mut disk = Disk::new(dir.path().into(), None, GeotagOptions::default()).unwrap();
+            let mut disk = Disk::open(dir.path()).unwrap();
             assert!(disk.resume("c", &p).await.is_err());
             fs::write(
                 dir.path().join(".fujimod-import").join(format!("{k}.part")),
@@ -81,7 +81,7 @@ mod recovery {
                 photo: p.clone(),
             };
             let k = key(&identity).unwrap();
-            let mut disk = Disk::new(dir.path().into(), None, GeotagOptions::default()).unwrap();
+            let mut disk = Disk::open(dir.path()).unwrap();
             disk.resume("c", &p).await.unwrap();
             disk.write(0, b"abc").await.unwrap();
             drop(disk);
@@ -92,7 +92,7 @@ mod recovery {
                 .unwrap()
                 .write_all(b"uncommitted")
                 .unwrap();
-            let mut disk = Disk::new(dir.path().into(), None, GeotagOptions::default()).unwrap();
+            let mut disk = Disk::open(dir.path()).unwrap();
             assert_eq!(disk.resume("c", &p).await.unwrap(), 3);
             assert_eq!(fs::metadata(part).unwrap().len(), 3);
             fs::write(dir.path().join(format!("{k}-image.jpg")), b"abc").unwrap();
@@ -107,8 +107,11 @@ mod recovery {
             let bytes = b"\xff\xd8\xff\xd9";
             let p = photo("image.jpg", bytes.len() as u32);
             let track = Track::new(vec![]).unwrap();
-            let mut disk =
-                Disk::new(dir.path().into(), Some(track), GeotagOptions::default()).unwrap();
+            let mut disk = Disk::open(dir.path()).unwrap().with_geotagging(
+                track,
+                GeotagOptions::default(),
+                1024,
+            );
             disk.resume("c", &p).await.unwrap();
             disk.write(0, bytes).await.unwrap();
             disk.complete("c", &p).await.unwrap();
@@ -154,7 +157,9 @@ mod geotag_write_test {
                 ),
                 ..Default::default()
             };
-            let mut disk = Disk::new(dir.path().into(), Some(track), options).unwrap();
+            let mut disk = Disk::open(dir.path())
+                .unwrap()
+                .with_geotagging(track, options, 1024);
             disk.resume("c", &photo).await.unwrap();
             disk.write(0, bytes).await.unwrap();
             disk.complete("c", &photo).await.unwrap();
@@ -193,8 +198,7 @@ mod efficient_receipts_test {
                 photo: photo.clone(),
             };
             let k = key(&id).unwrap();
-            let mut disk =
-                Disk::new(directory.path().into(), None, GeotagOptions::default()).unwrap();
+            let mut disk = Disk::open(directory.path()).unwrap();
             disk.resume("camera", &photo).await.unwrap();
             disk.write(0, b"abc").await.unwrap();
             disk.complete("camera", &photo).await.unwrap();
