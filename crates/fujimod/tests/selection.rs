@@ -124,3 +124,53 @@ fn delayed_reply_wakes_waiter_and_thumbnails_are_separate_and_borrowed() {
         assert!(matches!(waiting.await.unwrap(), Action::Done));
     });
 }
+
+#[test]
+fn queued_app_worker_handles_abandoned_request_then_new_pages() {
+    // The wire-level receiver harness lives in fuji-wireless/tests/selection.rs.
+    // Exercise the app queue boundary here without duplicating that protocol fixture.
+    let (requests, app_requests) = std::sync::mpsc::channel::<(Page, Responder)>();
+    let (release_old, old_released) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        let (old_page, old_reply) = app_requests.recv().unwrap();
+        assert_eq!(old_page.camera, "abandoned offer");
+        old_released.recv().unwrap();
+        assert!(matches!(
+            old_reply.respond(Action::Download),
+            Err(Action::Download)
+        ));
+        for (index, action) in [(0, Action::Next), (1, Action::Previous), (0, Action::Done)] {
+            let (snapshot, reply) = app_requests.recv().unwrap();
+            assert_eq!(snapshot.camera, "synthetic camera");
+            assert_eq!(snapshot.index, index);
+            assert_eq!(snapshot.items[0].handle, index + 1);
+            reply.respond(action).unwrap();
+        }
+        assert!(app_requests.recv().is_err());
+    });
+    block_on(async {
+        let mut bridge = Bridge::new(move |snapshot, reply| {
+            requests.send((snapshot, reply)).unwrap();
+        });
+        let mut abandoned = page(0);
+        abandoned.camera = "abandoned offer".into();
+        let mut waiting = Box::pin(bridge.choose(&abandoned));
+        assert!(poll_once(&mut waiting).await.is_none());
+        drop(waiting);
+        release_old.send(()).unwrap();
+        assert!(matches!(
+            bridge.choose(&page(0)).await.unwrap(),
+            Action::Next
+        ));
+        assert!(matches!(
+            bridge.choose(&page(1)).await.unwrap(),
+            Action::Previous
+        ));
+        assert!(matches!(
+            bridge.choose(&page(0)).await.unwrap(),
+            Action::Done
+        ));
+        drop(bridge);
+    });
+    worker.join().unwrap();
+}

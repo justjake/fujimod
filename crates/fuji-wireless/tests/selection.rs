@@ -233,6 +233,9 @@ impl Picker for Choose {
         thumbnail: Option<&[u8]>,
     ) -> wireless::Result<()> {
         assert_eq!(camera, "CAMERA");
+        if let Some(bytes) = thumbnail {
+            assert_eq!(bytes, [0xff, 0xd8, 0xff, 0xd9]);
+        }
         self.items.push((page, item.handle, thumbnail.is_some()));
         Ok(())
     }
@@ -424,6 +427,145 @@ fn selecting_saved_unknown_or_over_budget_items_aborts() {
                 .await
                 .is_err()
             );
+            assert!(store.writes.is_empty());
+            exhausted(wire);
+        }
+    });
+}
+
+#[test]
+fn jpeg_thumbnail_is_delivered_and_oversized_or_saved_previews_are_skipped() {
+    block_on(async {
+        for case in 0..3 {
+            let mut script = Script::begin(1);
+            let mut metadata = info(1, true);
+            if case == 1 {
+                metadata[14..18].copy_from_slice(&5u32.to_le_bytes());
+            }
+            script.call(0x1008, &[1], None, Some(&metadata), 0x2001);
+            if case == 0 {
+                script.call(0x100a, &[1], None, Some(&[0xff, 0xd8, 0xff, 0xd9]), 0x2001);
+            }
+            script.progress("0/0");
+            script.finish(None);
+            let (session, wire) = script.session();
+            let mut picker = Choose::new(vec![Action::Done]);
+            let mut store = Store::default();
+            if case == 2 {
+                store.saved.push(photo(1));
+            }
+            let mut bounds = limits();
+            bounds.max_thumbnail_bytes = 4;
+            let result = wireless::import::receive_with_picker(
+                session,
+                "CAMERA",
+                &mut store,
+                bounds,
+                &mut picker,
+                |_| true,
+            )
+            .await
+            .unwrap();
+            assert_eq!(result.total, 0);
+            assert_eq!(picker.items, [(0, 1, case == 0)]);
+            assert_eq!(picker.pages[0].items[0].saved, case == 2);
+            assert!(store.writes.is_empty());
+            exhausted(wire);
+        }
+    });
+}
+
+#[test]
+fn zero_offer_finishes_without_presenting_a_page() {
+    block_on(async {
+        let mut script = Script::begin(0);
+        script.progress("0/0");
+        script.finish(None);
+        let (session, wire) = script.session();
+        let mut picker = Choose::new(vec![]);
+        let mut store = Store::default();
+        let result = wireless::import::receive_with_picker(
+            session,
+            "CAMERA",
+            &mut store,
+            limits(),
+            &mut picker,
+            |_| true,
+        )
+        .await
+        .unwrap();
+        assert_eq!(result, Progress::default());
+        assert!(picker.items.is_empty());
+        assert!(picker.pages.is_empty());
+        assert!(store.completed.is_empty());
+        exhausted(wire);
+    });
+}
+
+#[test]
+fn duplicate_receipt_and_selected_count_cap_abort_before_download() {
+    block_on(async {
+        for duplicate in [false, true] {
+            let mut script = Script::begin(2);
+            script.info(2, 2, false);
+            script.info(1, if duplicate { 2 } else { 1 }, false);
+            script.finish(Some("0/0:ERR(-1)"));
+            let (session, wire) = script.session();
+            let mut picker = Choose::new(vec![Action::Toggle(2), Action::Toggle(1)]);
+            let mut store = Store::default();
+            let mut bounds = limits();
+            if !duplicate {
+                bounds.max_selected = 1;
+            }
+            let result = wireless::import::receive_with_picker(
+                session,
+                "CAMERA",
+                &mut store,
+                bounds,
+                &mut picker,
+                |_| true,
+            )
+            .await;
+            let Err(wireless::Error::Protocol(message)) = result else {
+                panic!("expected selection refusal")
+            };
+            assert!(message.contains(if duplicate {
+                "share a receipt"
+            } else {
+                "item limit"
+            }));
+            assert_eq!(picker.pages[1].selected, 1);
+            assert_eq!(picker.pages[1].selected_bytes, 4);
+            assert!(store.writes.is_empty());
+            assert!(store.completed.is_empty());
+            exhausted(wire);
+        }
+    });
+}
+
+#[test]
+fn excess_offer_aborts_before_metadata_or_chooser() {
+    block_on(async {
+        for offered in [3, u32::MAX] {
+            let mut script = Script::begin(offered);
+            script.finish(Some("0/0:ERR(-1)"));
+            let (session, wire) = script.session();
+            let mut picker = Choose::new(vec![]);
+            let mut store = Store::default();
+            let mut bounds = limits();
+            bounds.max_offered = 2;
+            let result = wireless::import::receive_with_picker(
+                session,
+                "CAMERA",
+                &mut store,
+                bounds,
+                &mut picker,
+                |_| true,
+            )
+            .await;
+            assert!(matches!(result, Err(wireless::Error::Protocol(_))));
+            assert!(picker.items.is_empty());
+            assert!(picker.pages.is_empty());
             assert!(store.writes.is_empty());
             exhausted(wire);
         }
