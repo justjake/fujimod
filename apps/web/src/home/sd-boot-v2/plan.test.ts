@@ -234,3 +234,16 @@ test('home and release downloads start with every compatible camera, including l
     expect(select(query).error).toBeTruthy();
   }
 });
+
+test('a model folder binds the manifest to one firmware version', () => {
+  const cameras = [camera('X100VI-131'), camera('X100VI-132')];
+  const releases = new Map(cameras.map(({ id }) => [id, { firmware: id, version: '1', fs: {} }]));
+  expect(conflicting(cameras, [cameras[0]], [])).toEqual(new Set(['X100VI-132']));
+  const { files, problems } = sdBootV2Plan({ cameras, card: [], releases, excluded: new Set() });
+  expect(problems).toContain('Choose one firmware version for X100VI-132.');
+  const manifests = files.filter((file) => file.path === 'FUJIMOD/SYSTEM/X100VI/A.JSN');
+  expect(manifests).toHaveLength(1);
+  const [manifest] = manifests;
+  if (manifest.from !== 'data') throw Error('Expected an inline manifest.');
+  expect(JSON.parse(new TextDecoder().decode(manifest.data)).firmware).toBe('X100VI-131');
+});
