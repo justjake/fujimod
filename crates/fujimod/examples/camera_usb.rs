@@ -21,7 +21,7 @@ use std::{
     time::Duration,
 };
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-const HELP: &str = "camera_usb inspect | controls | list | download HANDLE FILE MAX_BYTES | event | slot N | export-recipe N FILE | review-recipe N FILE | apply-recipe N FILE RECOVERY --qualification REFERENCE | archive FILE | diff FILE | backup FILE | focus-area [X Y SIZE] | focus-position [POSITION] | histogram | autofocus | preview JPEG | shoot DIRECTORY FILES_PER_EXPOSURE | drain DIRECTORY";
+const HELP: &str = "camera_usb inspect | controls | list | download HANDLE FILE MAX_BYTES | event | slot N | export-recipe N FILE | review-recipe N FILE | apply-recipe N FILE RECOVERY --qualification REFERENCE | archive FILE | diff FILE | backup FILE [--receipt RECEIPT] | focus-area [X Y SIZE] | focus-position [POSITION] | histogram | autofocus | preview JPEG | shoot DIRECTORY FILES_PER_EXPOSURE | drain DIRECTORY";
 
 #[derive(Debug)]
 enum Task<'a> {
@@ -44,7 +44,7 @@ enum Task<'a> {
     },
     Archive(&'a Path),
     Diff(&'a Path),
-    Backup(&'a Path),
+    Backup(&'a Path, Option<&'a Path>),
     FocusArea(Option<FocusArea>),
     Autofocus,
     Preview(&'a Path),
@@ -121,7 +121,23 @@ fn parse(args: &[String]) -> Result<Task<'_>> {
         }
         ["archive", file] => Task::Archive(Path::new(*file)),
         ["diff", file] => Task::Diff(Path::new(*file)),
-        ["backup", file] => Task::Backup(Path::new(*file)),
+        ["backup", file, rest @ ..] => {
+            let file = Path::new(*file);
+            let receipt = match rest {
+                [] => None,
+                ["--receipt", path] => Some(Path::new(*path)),
+                _ => return Err(HELP.into()),
+            };
+            if receipt == Some(file) {
+                return Err("use separate paths for the settings file and receipt".into());
+            }
+            for path in std::iter::once(file).chain(receipt) {
+                if path.file_name().is_none() || path.try_exists()? {
+                    return Err("choose new file paths for backup output".into());
+                }
+            }
+            Task::Backup(file, receipt)
+        }
         ["focus-area"] => Task::FocusArea(None),
         ["focus-area", x, y, size] => Task::FocusArea(Some(FocusArea {
             cell: Cell {
@@ -473,13 +489,18 @@ async fn run<T: ptp::StreamingTransport>(s: &mut Session<T>, task: Task<'_>) -> 
                 println!("{change:?}");
             }
         }
-        Task::Backup(file) => {
+        Task::Backup(file, receipt) => {
             let caps = backup::BackupCapability {
                 identity,
                 maximum_bytes: 4 * 1024 * 1024,
                 qualification: String::new(),
             };
-            publish(file, backup::download(s, &caps).await?.file().bytes())?;
+            let saved = backup::download(s, &caps).await?;
+            publish(file, saved.file().bytes())?;
+            if let Some(path) = receipt {
+                publish(path, &serde_json::to_vec(&saved.receipt())?)
+                    .map_err(|e| format!("backup saved but receipt publication failed: {e}"))?;
+            }
         }
         exposure => {
             if let Task::Drain(dir) | Task::Shoot(dir, _) = exposure {
@@ -687,4 +708,23 @@ fn download_arguments_accept_list_handles_and_large_sizes() {
         parse(&["focus-position", "-20"].map(String::from)),
         Ok(Task::FocusPosition(Some(-20)))
     ));
+}
+
+#[test]
+fn backup_requires_distinct_new_output_paths_before_connecting() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("camera.dat");
+    let receipt = dir.path().join("receipt.json");
+    let [file, receipt] = [file.as_path(), receipt.as_path()].map(|p| p.to_str().unwrap());
+    let pair = ["backup", file, "--receipt", receipt].map(String::from);
+    assert!(matches!(parse(&pair), Ok(Task::Backup(_, Some(_)))));
+    assert!(matches!(
+        parse(&["backup", file].map(String::from)),
+        Ok(Task::Backup(_, None))
+    ));
+    assert!(parse(&["backup", file, "--receipt", file].map(String::from)).is_err());
+    std::fs::write(receipt, b"existing").unwrap();
+    assert!(parse(&pair).is_err());
+    std::fs::write(file, b"existing").unwrap();
+    assert!(parse(&["backup", file].map(String::from)).is_err());
 }

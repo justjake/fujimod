@@ -5,6 +5,13 @@
 remain mandatory. The source records no firmware version. These APIs create
 a local candidate in memory. No device or file operations are performed.
 
+The offline example previews a recipe patch. Append `--output edited.dat`
+to save the result under a new name. Existing files are never overwritten.
+
+```sh
+cargo run -p fujimod-fuji-ptp --example settings_file -- legacy-plan xt3.dat 1 recipe.json
+```
+
 ```rust,ignore
 let inspector = backup::legacy::Inspector::new(&original)?;
 let plan = inspector.plan_recipe(3, &recipe)?;

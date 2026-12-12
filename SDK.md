@@ -45,6 +45,9 @@ and choose a new file name. The SDK talks directly to the camera.
 cargo run -p fujimod --features camera-sdk,usb --example camera_usb -- backup camera.dat
 ```
 
+For a later restore, add `--receipt receipt.json` after `camera.dat` and
+keep the receipt in trusted storage. Both paths must be new.
+
 In an app, call [`fuji::backup::download`](crates/fuji-ptp/SETTINGS.md#native-usb-backup-and-restore)
 and store `backup.file().bytes()` in private storage. The native file can
 contain camera identifiers, network settings and pairing data. Use
@@ -317,6 +320,7 @@ cargo run -p fujimod-fuji-ptp --example settings_file -- xt5-diff xt5.dat change
 cargo run -p fujimod-fuji-ptp --example settings_file -- legacy-slot x100f.dat 7
 cargo run -p fujimod-fuji-ptp --example settings_file -- legacy-look xt3.dat 1
 cargo run -p fujimod-fuji-ptp --example settings_file -- legacy-checksum xt3.dat
+cargo run -p fujimod-fuji-ptp --example settings_file -- legacy-plan xt3.dat 1 recipe.json
 cargo run -p fujimod-fuji-ptp --example settings_file -- legacy-diff x100f.dat changed.dat
 cargo run -p fujimod-raw-conversion --example recipe_file -- legacy xt3.dat 1
 ```
