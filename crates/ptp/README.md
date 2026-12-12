@@ -31,14 +31,19 @@ Use `Session::attached` for a session opened by an OS camera framework and
 `ManagedTransport` to implement its whole-command callback. Use `Event::parse`
 for USB interrupt packets, `EventSource` for a separate stream and
 `Session::take_event` for events interleaved on the command channel.
-If a transaction is interrupted, reconnect before issuing further commands.
+For [standard events](EVENTS.md), use `Event::kind` and a separate
+`UsbEventReader` on the interrupt endpoint. If a transaction is interrupted,
+reconnect before issuing further commands.
 
 `Session::device_info` reports advertised operations, events, properties and
 formats. `property` and `object_property` read PTP and MTP descriptors.
 Use `set_property` to check writability, type, range and enumeration before
 sending a value. Camera-specific controls still need readback. Use
 `storage_ids`, `storage_info`, `handles`, `object_info`, `thumbnail` and
-`partial` for bounded browsing and downloads.
+`partial` for bounded browsing and downloads. Devices that advertise MTP
+GetObjectPropList can return [metadata for multiple objects](OBJECT_LIST.md)
+in one transaction. See [object and property management](MANAGEMENT.md) for
+counting, copying, moving, editing references and resetting one property.
 
 For larger transfers see [streaming USB and TCP](STREAMING.md). A
 `ChunkSink` receives a length before any payload and can reject it up front.
