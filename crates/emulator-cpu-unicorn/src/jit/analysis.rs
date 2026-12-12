@@ -68,7 +68,7 @@ fn effects(operation: &Operation) -> Result<Effects, String> {
             }
             e.writes.insert(*dst);
         }
-        Operation::Debit { base, .. } => e.reads.insert(*base),
+        Operation::Debit { base, .. } | Operation::Retire { base, .. } => e.reads.insert(*base),
         Operation::BranchIf { lhs, rhs, .. } => {
             e.reads.insert(*lhs);
             e.reads.value(*rhs);

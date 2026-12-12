@@ -8,11 +8,12 @@
  #define TCG_TARGET_TLB_DISPLACEMENT_BITS 32
 --- a/qemu/include/tcg/tcg-opc.h
 +++ b/qemu/include/tcg/tcg-opc.h
-@@ -176,5 +176,5 @@
+@@ -176,5 +176,6 @@
  DEF(brcond_i64, 0, 2, 2, TCG_OPF_BB_END | IMPL64)
  #ifdef TCG_TARGET_HAS_embedder_debit
 -DEF(embedder_debit, 0, 1, 3, TCG_OPF_BB_END | TCG_OPF_SIDE_EFFECTS | IMPL64)
 +DEF(embedder_debit, 0, 1, 3, TCG_OPF_BB_END | TCG_OPF_SIDE_EFFECTS)
++DEF(embedder_retire, 0, 1, 2, 0)
  #endif
  DEF(ext8s_i64, 1, 1, 0, IMPL64 | IMPL(TCG_TARGET_HAS_ext8s_i64))
 --- a/qemu/accel/tcg/translator.c
@@ -64,15 +65,21 @@
              }
 --- a/qemu/tcg/tci/tcg-target.inc.c
 +++ b/qemu/tcg/tci/tcg-target.inc.c
-@@ -59,4 +59,5 @@
+@@ -59,4 +59,6 @@
      { INDEX_op_goto_tb, { NULL } },
      { INDEX_op_br, { NULL } },
 +    { INDEX_op_embedder_debit, { R } },
++    { INDEX_op_embedder_retire, { R } },
 
      { INDEX_op_ld8u_i32, { R, R } },
-@@ -588,4 +589,10 @@
+@@ -588,4 +590,15 @@
          set_jmp_reset_offset(s, args[0]);
          break;
++    case INDEX_op_embedder_retire:
++        tcg_out_r(s, args[0]);
++        tcg_out32(s, args[1]);
++        tcg_out32(s, args[2]);
++        break;
 +    case INDEX_op_embedder_debit:
 +        tcg_out_r(s, args[0]);
 +        tcg_out32(s, args[2]);
@@ -83,9 +90,16 @@
          tci_out_label(s, arg_label(args[0]));
 --- a/qemu/tcg/tci.c
 +++ b/qemu/tcg/tci.c
-@@ -659,4 +659,25 @@
+@@ -659,4 +659,32 @@
              }
              break;
++        case INDEX_op_embedder_retire: {
++            uintptr_t base = tci_read_r(regs, &tb_ptr);
++            uint32_t count = tci_read_i32(&tb_ptr);
++            void *counter = (void *)(base + tci_read_s32(&tb_ptr));
++            stq_le_p(counter, ldq_le_p(counter) + count);
++            break;
++        }
 +        case INDEX_op_embedder_debit: {
 +            struct uc_struct *uc = (void *)tci_read_r(regs, &tb_ptr);
 +            uint32_t count = tci_read_i32(&tb_ptr);
@@ -129,3 +143,37 @@
 +        offsetof(struct uc_struct, embedder_acct.budget)
      };
      memcpy(layout, value, sizeof(layout));
+--- a/qemu/tcg/tcg.c
++++ b/qemu/tcg/tcg.c
+@@ -1254,4 +1254,5 @@
+ #ifdef TCG_TARGET_HAS_embedder_debit
+     case INDEX_op_embedder_debit:
++    case INDEX_op_embedder_retire:
+         return true;
+ #endif
+--- a/qemu/include/exec/gen-icount.h
++++ b/qemu/include/exec/gen-icount.h
+@@ -99,15 +99,13 @@
+         tcg_temp_free_i32(tcg_ctx, active);
+
+-        TCGv_i64 retired = tcg_temp_new_i64(tcg_ctx);
+-        TCGv_i64 amount = tcg_temp_new_i64(tcg_ctx);
+-        intptr_t offset = offsetof(ArchCPU, parent_obj.embedder_retired_instructions) -
++        /* On wasm32, movi_i64 emits two movi_i32 operations. Patching
++         * tcg_last_op would put num_insns in the high word. Keep a single
++         * count immediate for gen_tb_end and a full-width counter update. */
++        TCGOp *retire = tcg_emit_op(tcg_ctx, INDEX_op_embedder_retire);
++        retire->args[0] = tcgv_ptr_arg(tcg_ctx, tcg_ctx->cpu_env);
++        retire->args[1] = 0;
++        retire->args[2] = offsetof(ArchCPU, parent_obj.embedder_retired_instructions) -
+                           offsetof(ArchCPU, env);
+-        tcg_gen_ld_i64(tcg_ctx, retired, tcg_ctx->cpu_env, offset);
+-        tcg_gen_movi_i64(tcg_ctx, amount, 0);
+-        tcg_ctx->embedder_retired_insn = tcg_last_op(tcg_ctx);
+-        tcg_gen_add_i64(tcg_ctx, retired, retired, amount);
+-        tcg_gen_st_i64(tcg_ctx, retired, tcg_ctx->cpu_env, offset);
+-        tcg_temp_free_i64(tcg_ctx, amount);
+-        tcg_temp_free_i64(tcg_ctx, retired);
++        tcg_ctx->embedder_retired_insn = retire;
+     }
+ }
