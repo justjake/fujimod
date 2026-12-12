@@ -83,7 +83,7 @@ fn parse(args: &[String]) -> Result<Task<'_>> {
                 None => handle.parse::<u32>()?,
             };
             let cap = cap.parse::<u64>()?;
-            let path = Path::new(file);
+            let path = Path::new(*file);
             if matches!(handle, 0 | u32::MAX) || cap == 0 || path.file_name().is_none() {
                 return Err(HELP.into());
             }
