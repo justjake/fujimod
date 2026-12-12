@@ -94,7 +94,7 @@ fn xt3_boot_inputs_declare_both_sd_hosts_with_the_second_slot_empty() {
 }
 
 #[test]
-fn xt3_boot_wires_the_touch_bus_to_a_declared_byte_i2c_controller() {
+fn xt3_boot_wires_the_fuel_gauge_and_touch_chip_to_declared_byte_i2c_controllers() {
     let soc = fujimod_catalog::ReferenceCatalog::bundled()
         .unwrap()
         .resolve("xt3", "xt3-511")
@@ -102,23 +102,28 @@ fn xt3_boot_wires_the_touch_bus_to_a_declared_byte_i2c_controller() {
         .soc;
     let inputs = resting("xt3");
     let wired = inputs.byte_i2c_inputs.expect("declared byte I2C buses");
-    assert_eq!(wired.keys().collect::<Vec<_>>(), ["2"]);
-    let bus = soc
-        .blocks
-        .iter()
-        .find(|block| block.id == "byte-i2c-2")
-        .expect("declared byte I2C controller 2");
-    let line = bus
-        .interrupts
-        .iter()
-        .find(|row| row.output == "interrupt")
-        .unwrap()
-        .line;
-    assert_eq!((bus.base, line), (0xfff3_f000, 0x43));
-    assert!(matches!(
-        bus.device,
-        Some(fujimod_catalog::soc::BlockDevice::ByteI2c { byte_ticks, .. }) if byte_ticks > 0
-    ));
+    assert_eq!(wired.keys().collect::<Vec<_>>(), ["1", "2"]);
+    let gauge = wired["1"].register_chip.as_ref().expect("battery gauge");
+    assert_eq!(gauge.address, 0x36);
+    assert!(gauge.registers.contains(&(4, 0x60)));
+    assert_eq!(wired["2"].touch_chip.as_ref().unwrap().address, 0x55);
+    for (id, base, irq) in [
+        ("byte-i2c-1", 0xfff3_e000, 0x42),
+        ("byte-i2c-2", 0xfff3_f000, 0x43),
+    ] {
+        let bus = soc.blocks.iter().find(|block| block.id == id).unwrap();
+        let line = bus
+            .interrupts
+            .iter()
+            .find(|row| row.output == "interrupt")
+            .unwrap()
+            .line;
+        assert_eq!((bus.base, line), (base, irq));
+        assert!(matches!(
+            bus.device,
+            Some(fujimod_catalog::soc::BlockDevice::ByteI2c { byte_ticks, .. }) if byte_ticks > 0
+        ));
+    }
 }
 
 #[test]
