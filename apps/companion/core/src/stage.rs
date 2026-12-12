@@ -9,7 +9,7 @@ use std::{
 };
 
 pub(super) struct Inbox<'a> {
-    folder: &'a Path,
+    pub(super) folder: &'a Path,
     shell: &'a Shell<'a>,
     active: Option<File>,
     offset: u32,
@@ -19,7 +19,7 @@ fn fail(e: impl std::fmt::Display) -> Error {
     Error::Destination(e.to_string())
 }
 
-fn id(camera: &str, photo: &Photo) -> String {
+pub(super) fn id(camera: &str, photo: &Photo) -> String {
     let mut digest = Sha256::new();
     for field in [camera, &photo.filename, &photo.capture_date] {
         digest.update((field.len() as u64).to_le_bytes());

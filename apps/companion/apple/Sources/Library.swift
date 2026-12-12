@@ -32,6 +32,7 @@ struct Receipt: Codable, Identifiable {
   let item: Delivery
   let saved: Date
   let tagged: Bool
+  var assetID: String?
   var id: String { item.id }
 }
 
@@ -65,7 +66,7 @@ enum Library {
     defer { try? FileManager.default.removeItem(at: path) }
     let time = item.photo.time
     let fix = time.flatMap(track.closest)
-    let receipt = Receipt(item: item, saved: Date(), tagged: fix != nil)
+    var receipt = Receipt(item: item, saved: Date(), tagged: fix != nil)
     let saved = folder.appending(path: item.id + ".saved")
     let pending = folder.appending(path: item.id + ".pending")
     try JSONEncoder().encode(receipt).write(to: pending, options: .atomic)
@@ -79,6 +80,7 @@ enum Library {
       try? UIImage(cgImage: image).jpegData(compressionQuality: 0.82)?.write(
         to: thumbnail(item.id), options: .atomic)
     }
+    var localID: String?
     do {
       try PHPhotoLibrary.shared().performChangesAndWait {
         let request = PHAssetCreationRequest.forAsset()
@@ -87,6 +89,7 @@ enum Library {
         options.uniformTypeIdentifier = type.identifier
         request.addResource(
           with: type.conforms(to: .movie) ? .video : .photo, fileURL: path, options: options)
+        localID = request.placeholderForCreatedAsset?.localIdentifier
         if let time { request.creationDate = time }
         if let fix { request.location = fix }
       }
@@ -95,6 +98,9 @@ enum Library {
       try? FileManager.default.removeItem(at: thumbnail(item.id))
       throw error
     }
+    receipt.assetID = localID
+    // Preserve the receipt even if saving its optional Photos link fails.
+    try? JSONEncoder().encode(receipt).write(to: pending, options: .atomic)
     try FileManager.default.moveItem(at: pending, to: saved)
     return receipt
   }

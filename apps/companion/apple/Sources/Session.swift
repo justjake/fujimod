@@ -3,7 +3,7 @@ import SwiftUI
 
 struct Status: Decodable {
   enum Phase: String, Decodable {
-    case idle, registering, registered, listening, connecting, importing, complete, failed
+    case idle, registering, registered, listening, connecting, browsing, importing, complete, failed
   }
   var phase: Phase = .idle
   var camera = ""
@@ -11,6 +11,29 @@ struct Status: Decodable {
   var total: UInt32 = 0
   var fraction = 0.0
   var error = ""
+  var choose = false
+  var gallery: Gallery?
+  struct Gallery: Decodable {
+    struct Item: Decodable, Identifiable {
+      let handle: UInt32
+      let id: String
+      let photo: Capture
+      let saved: Bool
+      let preview: Bool
+    }
+    let count: Int
+    let page: Int
+    let pages: Int
+    let items: [Item]
+    let selected: [String: Capture]
+    let loading: Bool
+  }
+}
+
+struct GalleryAction: Encodable {
+  let action: String
+  var handle: UInt32?
+  var enabled: Bool?
 }
 
 private struct Options: Encodable {
@@ -114,6 +137,12 @@ final class Session: ObservableObject {
     log.append("\(Date().ISO8601Format())  \(event)\(power)")
     if log.count > 1000 { log.removeFirst(100) }
   }
+  func galleryAction(_ action: GalleryAction) {
+    guard let worker, let message = try? JSONEncoder().encode(action) else { return }
+    if !fm_gallery_action(worker.token, String(decoding: message, as: UTF8.self)) {
+      issue = "Camera is busy."
+    }
+  }
   func stop() {
     stopping = true
     worker?.stop()
@@ -171,6 +200,11 @@ final class Session: ObservableObject {
     }
     if view.phase == .connecting { issue = nil }
     status = view
+    #if DEBUG
+      if view.phase == .listening && defaults.bool(forKey: "BrowseNext") && !view.choose {
+        galleryAction(.init(action: "choose", enabled: true))
+      }
+    #endif
     if view.phase == .registered {
       camera = view.camera
       defaults.set(view.camera, forKey: "camera")
