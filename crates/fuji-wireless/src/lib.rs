@@ -1,6 +1,7 @@
 //! Fujifilm's Wi-Fi protocols over byte streams the caller opens.
 
 mod autosave;
+pub mod client;
 mod connection;
 pub mod discovery;
 pub mod import;
@@ -38,7 +39,7 @@ pub enum Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Canceled => write!(f, "import canceled"),
+            Self::Canceled => write!(f, "operation canceled"),
             Self::Destination(e) => write!(f, "destination: {e}"),
             Self::Cleanup { cause, cleanup } => write!(f, "{cause}. Cleanup failed: {cleanup}"),
             Self::Ptp(e) => write!(f, "{e}"),

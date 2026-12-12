@@ -2,9 +2,10 @@
 mod ble;
 use fujimod::camera::{
     bluetooth::{WifiAuthentication, WifiCredentials, WifiFunction},
-    handoff::{Access, CleanupError, Link, Network},
+    handoff::{CleanupError, Link, Network},
     wireless::{
         Error, PTP_PORT, Result,
+        client::Access,
         remote::{EVENT_PORT, VIDEO_PORT},
         remote_session::{Connector, Entry},
     },
