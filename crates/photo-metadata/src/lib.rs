@@ -1,6 +1,10 @@
 //! EXIF and geotagging without image decoding or filesystem access.
 mod containers;
 mod gps;
+mod gps_details;
+pub use gps_details::{
+    DirectionReference, GpsDetails, GpsDirection, GpsSpeed, GpsUtc, SpeedUnit, write_gps_details,
+};
 mod time;
 pub use gps::{Location, write_heif_gps, write_jpeg_gps, write_raf_gps, write_tiff_gps};
 use std::collections::BTreeMap;
@@ -366,6 +370,17 @@ mod recipe_tests {
         )
         .unwrap();
         assert_eq!(read(&tagged).unwrap().recipe, metadata.recipe);
+        let detailed = write_gps_details(
+            &tagged,
+            GpsDetails {
+                horizontal_error_meters: Some(2.0),
+                ..GpsDetails::from(read(&tagged).unwrap().location().unwrap().unwrap())
+            },
+        )
+        .unwrap();
+        let checked = read(&detailed).unwrap();
+        assert_eq!(checked.recipe, metadata.recipe);
+        assert_eq!(checked.exif, metadata.exif);
     }
 }
 
