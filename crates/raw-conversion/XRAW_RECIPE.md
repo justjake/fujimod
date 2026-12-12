@@ -34,3 +34,8 @@ bridge introduces no new XML enum aliases. Synthetic tests cover exact semantic
 round trips, unknown controls, metadata exclusion, fractional values and missing
 or dormant grain size. These checks establish conversion behavior, not camera
 support for every extracted value.
+
+The [libfuji file type table](https://github.com/petabyt/libfuji/blob/a3bd237ae3fbb76272e5e08887defabd4d6aefdc/fp/src/data.c#L155-L160)
+maps XRFC `FileType` values `JPG`, `TIF` and `TIF_16BIT` to JPEG, 8-bit TIFF
+and 16-bit TIFF. `into_settings()` retains the output type for RAW conversion.
+A portable recipe reports it as `RawOnly`. Other XML tokens stay unresolved.

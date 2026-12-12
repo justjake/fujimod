@@ -3,7 +3,7 @@
 `fujimod-raw-convert` has an X-Trans IV or V body (X-T4, X-S10, X-E4, X100V,
 X-H2S, X-T5, X100VI, …) develop RAFs with its own processor, the way
 FUJIFILM X RAW STUDIO does. It takes a job file. Each job names a RAF and
-the settings to apply. The tool writes the camera's JPEGs unchanged and adds
+the settings to apply. The tool writes the camera's rendered images unchanged and adds
 one manifest line per job.
 
 Set the camera to **CONNECTION SETTING > CONNECTION MODE > USB RAW
@@ -25,7 +25,7 @@ cargo run --release -p fujimod-raw-conversion --bin fujimod-raw-convert -- \
   says whether `OUT` already has the job. It does not touch USB.
 - A run skips jobs that `OUT/manifest.jsonl` already records, so after an
   interruption it continues from the first unfinished job. A converted job
-  counts as finished only while its JPEG is still there at the recorded
+  counts as finished only while its image is still there at the recorded
   size. A session left open by an interrupted run is reused.
 - Each RAF is uploaded once and converted for all of its consecutive jobs.
   `--upload-each` uploads again before every job.
@@ -41,7 +41,7 @@ cargo run --release -p fujimod-raw-conversion --bin fujimod-raw-convert -- \
 Use `development::Development` with an open PTP session in USB RAW conversion
 mode. The app supplies the RAF, storage and transport deadlines. Keep exclusive
 control of the connection and the camera's RAW processor until the last result
-is saved. A stale conversion or another controller producing a single new JPEG
+is saved. A stale conversion or another controller producing a single new image
 cannot be distinguished from the requested conversion by handle alone.
 
 1. Call `Development::upload(&mut session, raf)` with a byte slice, or
@@ -49,18 +49,19 @@ cannot be distinguished from the requested conversion by handle alone.
    The SDK checks DeviceInfo, the Fujifilm manufacturer and USB mode 6 before
    announcing the RAF. The streamed upload reads exactly the declared length.
 2. Use `as_shot()` to inspect the original profile. For each look, call
-   `preview(&settings)` for a draft JPEG or `start(&settings)` for the final JPEG.
+   `preview(&settings)` for a draft JPEG or `start(&settings)` for the final image.
    Both use the original profile and the same download lifecycle. A missing,
    refused or changed requested word prevents the start command.
 3. Call `wait(timeout)` until it returns `Some(handle)`. A zero timeout polls
    once. `None` leaves the same request pending. A second start is refused.
    A changed existing handle set or multiple new handles stops the operation.
    The wait interval bounds polling. The adapter must bound individual I/O.
-4. Use `download()` for a byte vector or `download_to(&mut sink)` for chunks.
-   In `ChunkSink::begin`, enforce the app's maximum size. Both paths require a
-   complete PTP response and check the JPEG start marker. Keep streamed bytes
-   in temporary storage until the operation succeeds.
-5. Once the JPEG is durable, call `acknowledge_saved()`. This checks the
+4. Use `download()` for an `Image` containing `format` and `bytes`, or
+   `download_to(&mut sink)` to receive chunks and return the detected `Format`.
+   Check the actual type against `settings.format()`. For large TIFFs, use
+   a streaming transport and enforce the app's size limit in `ChunkSink::begin`.
+   Keep streamed bytes in temporary storage until the operation succeeds.
+5. Once the image is durable, call `acknowledge_saved()`. This checks the
    handle set again before deleting the temporary camera result. The next
    look can now use the same RAF. Dropping the owner sends no commands.
    Reconnect after interruption during I/O or `State::Uncertain`. Account for
@@ -71,10 +72,53 @@ to `Settings` when its reported fields are resolved and supported by D185.
 If the inspector reports unresolved bytes, review those fields before using
 `recipe::to_settings` with a deliberately edited recipe.
 
-The batch CLI streams both RAF and JPEG transfers and hashes each as it passes.
+The batch CLI streams both RAF and rendered image transfers and hashes each as it passes.
 It synchronizes a temporary output before renaming it, then rechecks the
 camera handle before cleanup. Inspection uses the first 1 MiB of each JPEG.
 Later frame headers can cause an inspection error without truncating the file.
+
+## Output formats
+
+Set `Settings::output_format` or the JSON field `output_format`. For example,
+`{"film":"PROVIA","output_format":"TIFF16"}` requests a 16-bit TIFF. Jobs
+inherit the base format and can override it. JPEG is the default. Drafts only
+accept JPEG. The camera may reject a profile or substitute a different format.
+
+| JSON     | Rust             | D185 file type | Extension |
+| -------- | ---------------- | -------------- | --------- |
+| `JPEG`   | `Format::Jpeg`   | 7              | jpg       |
+| `TIFF8`  | `Format::Tiff8`  | 9              | tif       |
+| `TIFF16` | `Format::Tiff16` | 11             | tif       |
+| `HEIF`   | `Format::Heif`   | 18             | hif       |
+
+The [published conversion profile](https://github.com/zgrimz/fujifilm-ptp-reference/blob/d78c79b7558169bace8cace483daf6975eb148aa/docs/06-conversion-profile.md#parameter-table)
+describes these values and an X-T50 TIFF16 conversion. Actual camera support
+depends on the body and mode. `Format::identify` checks up to 64 KiB of a
+file header. `output::Probe` accepts consecutive chunks and also follows the
+first TIFF directory offset, keeping up to another 128 KiB around a late
+directory. Both app and batch transfers use this bounded reader. The checks
+identify a format without decoding pixels.
+
+- JPEG requires SOI and the next marker prefix.
+- TIFF requires classic TIFF with uniform 8-bit or 16-bit BitsPerSample in
+  IFD0. Values outside the retained regions and BigTIFF are unsupported.
+- HEIF requires a complete first `ftyp` box with a `heic` or `heix` brand.
+  Generic `mif1` alone is ambiguous. Dimensions come from the primary item's
+  associated `ispe` before rotation or cropping. The complete `meta` must
+  fit in the prefix for this optional measurement.
+
+The following commands reproduce the independent file checks with FFmpeg
+and macOS `sips`. The tests stream each image at multiple chunk sizes and
+also retrieve it through a scripted PTP camera.
+
+```sh
+export RENDER_FIXTURES="$(mktemp -d)"
+for item in rgb24:tiff8.tif rgb48le:tiff16.tif yuvj420p:jpeg.jpg; do
+  ffmpeg -f lavfi -i testsrc2=s=192x128:d=1 -frames:v 1 -pix_fmt "${item%:*}" "$RENDER_FIXTURES/${item#*:}"
+done
+sips -s format heic "$RENDER_FIXTURES/jpeg.jpg" --out "$RENDER_FIXTURES/heif.hif"
+cargo test -p fujimod-raw-conversion independent -- --ignored
+```
 
 ## RAFs on the camera's SD card
 
@@ -162,26 +206,26 @@ when the job leaves them unset.
 
 ## Manifest
 
-`manifest.jsonl` gets one JSON object per finished job: its id, the RAF's
-file name and SHA-256, the merged settings, and the camera's manufacturer,
-model and firmware version from GetDeviceInfo. It also lists profile files
-in `profiles/`: `as_shot` is what the camera reported after the upload, `sent`
-is what the job wrote, and `camera` is the read-back when it differs. The
-output entry gives the JPEG's file, SHA-256, size, frame dimensions and the
-integer tags of its Exif IFD (`exif`, such as ColorSpace `0xa001`) and of its
-Fujifilm MakerNote (`maker_note`, such as film mode `0x1401`). The JPEG
-is saved before it is read, so if it cannot be parsed the file is still
-kept, and `inspect_error` says why.
+`manifest.jsonl` records each job's ID, RAF file name and SHA-256, merged
+settings, camera identity and firmware. The saved profiles show the input
+(`as_shot`), host write (`sent`) and any different readback (`camera`).
+The output entry records the actual format, file name, SHA-256, size and
+dimensions. JPEG inspection also reports integer Exif and MakerNote tags.
+If metadata inspection fails, the image remains saved with an `inspect_error`.
 
-`status` is `converted`, `unsupported` or `failed`. A job is `unsupported`, and nothing
-is converted for it, in three cases: the body's profile has no word for a
-setting the job names (`missing`), the camera refuses the profile (`reason`),
-or the read-back differs from what was sent for a setting the job names
-(`adjusted`). A conversion the camera refuses or never finishes within
-the timeout is `failed`, with the `reason`; a later run with the same
-`--out` tries it again. After a timeout the run waits one more timeout and
-deletes an image that arrives late, so the next job cannot take it. Missing or changed base settings are recorded and the job still
-converts.
+| Status        | Meaning                                                                                                                                             |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `converted`   | Saved the requested format.                                                                                                                         |
+| `substituted` | Saved a different format under `ID.fallback.EXT` and recorded the reason. The job counts as finished while its file is intact.                      |
+| `unsupported` | The profile lacks an explicit field, the camera refused the profile, or readback changed an explicit setting or the output type. No render started. |
+| `failed`      | Conversion was refused or timed out. A subsequent run retries this job.                                                                             |
+
+A refusal lets the batch continue. A timeout stops it so a late result
+cannot be attributed to the next job. Resolve the pending conversion before
+restarting. If format identification fails, the temporary file and the
+camera result remain available. The batch stops before deleting anything.
+Missing or changed base settings other than output type are reported and
+the job can still convert.
 
 ## Protocol
 
