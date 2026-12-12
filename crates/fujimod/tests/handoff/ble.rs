@@ -118,9 +118,12 @@ impl BlePlatform for Platform {
     }
 }
 pub async fn ready(function: WifiFunction) -> (Platform, WifiHandoff<Gatt>) {
+    named(function, "TESTAPP").await
+}
+pub async fn named(function: WifiFunction, name: &str) -> (Platform, WifiHandoff<Gatt>) {
     let ops = Arc::new(Mutex::new(VecDeque::from([
         Op::Write(FujiBle::BASIC_TOKEN, vec![1, 2, 3, 4]),
-        Op::Write(FujiBle::IDENTITY, b"TESTAPP\0".to_vec()),
+        Op::Write(FujiBle::IDENTITY, format!("{name}\0").into_bytes()),
         Op::Next(None),
         Op::Write(FujiBle::WIFI_WAKE, (function as u16).to_le_bytes().to_vec()),
         Op::Next(Some(vec![1, 0])),
@@ -137,7 +140,7 @@ pub async fn ready(function: WifiFunction) -> (Platform, WifiHandoff<Gatt>) {
         &ConnectRequest::RegisterBasic {
             local_name: b"TEST-CAMERA".to_vec(),
         },
-        "TESTAPP",
+        name,
         WifiRequest {
             function,
             open_network: OpenNetworkPolicy::Allow,
@@ -155,7 +158,7 @@ pub async fn ready(function: WifiFunction) -> (Platform, WifiHandoff<Gatt>) {
     assert!(ops.lock().unwrap().is_empty());
     assert_eq!(handoff.credentials.ssid, "TEST-AP");
     assert_eq!(handoff.credentials.authentication, WifiAuthentication::Open);
-    assert_eq!(handoff.client_name, "TESTAPP");
+    assert_eq!(handoff.registered.client_name(), name);
     assert_eq!(handoff.function, function);
     (platform, handoff)
 }

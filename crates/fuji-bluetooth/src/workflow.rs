@@ -122,11 +122,16 @@ impl WorkflowError {
 pub struct Registered<G> {
     pub(crate) camera: Camera<G>,
     pub(crate) saved: SavedCamera,
+    client_name: String,
 }
 impl<G> Registered<G> {
     /// The immutable identity originally registered on this link.
     pub fn saved(&self) -> &SavedCamera {
         &self.saved
+    }
+    /// Name written to the camera during BLE registration.
+    pub fn client_name(&self) -> &str {
+        &self.client_name
     }
     /// Consume the binding when returning to low-level camera operations.
     pub fn into_parts(self) -> (Camera<G>, SavedCamera) {
@@ -139,7 +144,6 @@ pub struct WifiHandoff<G> {
     pub registered: Registered<G>,
     pub credentials: WifiCredentials,
     pub function: WifiFunction,
-    pub client_name: String,
 }
 macro_rules! redacted_debug {
     ($name:ident) => {
@@ -327,7 +331,11 @@ pub async fn connect_registered<P: BlePlatform>(
             )
             .await);
         }
-        return Ok(Registered { camera, saved });
+        return Ok(Registered {
+            camera,
+            saved,
+            client_name: client_name.into(),
+        });
     }
     Err(WorkflowError::new(Phase::Scan, WorkflowReason::Exhausted))
 }
@@ -349,20 +357,32 @@ pub async fn prepare_wifi_handoff<P: BlePlatform>(
     options: Options,
     limits: WorkflowLimits,
 ) -> Result<WifiHandoff<P::Gatt>, WorkflowError> {
-    let mut registered =
-        connect_registered(platform, request, client_name, options, limits).await?;
-    let credentials = match registered.camera.wake_wifi(wifi).await {
-        Ok(credentials) => credentials,
-        Err(e) => {
-            let mut error = WorkflowError::protocol(Phase::WakeWifi, e);
-            error.saved = Some(Box::new(registered.saved));
-            return Err(cleanup(platform, &registered.camera, error).await);
-        }
-    };
-    Ok(WifiHandoff {
-        registered,
-        credentials,
-        function: wifi.function,
-        client_name: client_name.to_owned(),
-    })
+    connect_registered(platform, request, client_name, options, limits)
+        .await?
+        .launch_wifi(platform, wifi)
+        .await
+}
+
+impl<G: GattClient> Registered<G> {
+    /// Launch after the caller has persisted saved(). This lets the application
+    /// recover registration even if Wi-Fi startup is canceled before returning.
+    pub async fn launch_wifi<P: BlePlatform<Gatt = G>>(
+        mut self,
+        platform: &mut P,
+        wifi: WifiRequest,
+    ) -> Result<WifiHandoff<G>, WorkflowError> {
+        let credentials = match self.camera.wake_wifi(wifi).await {
+            Ok(credentials) => credentials,
+            Err(e) => {
+                let mut error = WorkflowError::protocol(Phase::WakeWifi, e);
+                error.saved = Some(Box::new(self.saved));
+                return Err(cleanup(platform, &self.camera, error).await);
+            }
+        };
+        Ok(WifiHandoff {
+            registered: self,
+            credentials,
+            function: wifi.function,
+        })
+    }
 }

@@ -311,10 +311,12 @@ fn reject_unmatched_remote_before_mode_writes() {
 fn dropped_join_and_preflight_rejection_leave_only_acquired_resources() {
     block_on(async {
         for bad_name in [true, false] {
-            let (mut platform, mut handoff) = ble::ready(WifiFunction::InCameraViewing).await;
-            if bad_name {
-                handoff.client_name = "a".repeat(27);
-            }
+            let name = if bad_name {
+                "012345678901234567890123456"
+            } else {
+                "TESTAPP"
+            };
+            let (mut platform, handoff) = ble::named(WifiFunction::InCameraViewing, name).await;
             let net = Adapter {
                 hang: true,
                 ..Default::default()
