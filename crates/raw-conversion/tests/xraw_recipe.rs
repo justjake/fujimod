@@ -140,3 +140,24 @@ fn remembered_kelvin_is_inactive_and_required_kelvin_is_not_defaulted() {
     assert!(!r.recipe.settings.contains_key(&Setting::Kelvin));
     assert_eq!(r.issues[0].kind, RecipeIssueKind::MissingDependency);
 }
+
+#[test]
+fn xraw_output_type_survives_raw_import_but_is_not_a_bank_setting() {
+    use fujimod_raw_conversion::output::Format as Output;
+    for (token, target) in [
+        ("JPG", Output::Jpeg),
+        ("TIF", Output::Tiff8),
+        ("TIF_16BIT", Output::Tiff16),
+    ] {
+        let profile = imported(&format!("<FileType>{token}</FileType>"));
+        let recipe = profile.recipe();
+        assert!(recipe.recipe.settings.is_empty());
+        assert_eq!(recipe.issues[0].kind, RecipeIssueKind::RawOnly);
+        assert_eq!(profile.into_settings().unwrap().output_format, Some(target));
+    }
+    assert!(
+        imported("<FileType>UNKNOWN</FileType>")
+            .into_settings()
+            .is_err()
+    );
+}

@@ -39,6 +39,8 @@ pub struct FakeCamera {
     pub session_open: bool,
     /// Converted images the JPEG reader cannot parse.
     pub unreadable_output: bool,
+    /// Simulate a camera returning a different format after D185 readback.
+    pub rendered_bytes: Option<Vec<u8>>,
     pub model: String,
     pub firmware: String,
     /// CONNECTION MODE as property 0xD16E reports it (6: USB RAW CONV.).
@@ -83,6 +85,7 @@ impl FakeCamera {
             attempts: 0,
             session_open: false,
             unreadable_output: false,
+            rendered_bytes: None,
             model: "X-T5".into(),
             firmware: "1.10".into(),
             usb_mode: 6,
@@ -195,7 +198,7 @@ impl FakeCamera {
                 // one-second test timeout (polls every 500 ms).
                 if let Some((polls, jpeg)) = self.late.take() {
                     if polls == 0 {
-                        self.objects.insert(self.next_handle, jpeg);
+                        self.objects.insert(self.next_handle, image);
                         self.next_handle += 1;
                     } else {
                         self.late = Some((polls - 1, jpeg));
@@ -295,15 +298,17 @@ impl FakeCamera {
                 }
                 self.conversions += 1;
                 let film = self.profile.get(Field::FilmSimulation).unwrap() as u16;
-                let mut jpeg = crate::jpeg::synthetic(width, height, 160, &[(0x1401, film)]);
+                let mut image = self.rendered_bytes.clone().unwrap_or_else(|| {
+                    crate::jpeg::synthetic(width, height, 160, &[(0x1401, film)])
+                });
                 if self.unreadable_output {
-                    jpeg.truncate(40);
+                    image.truncate(40);
                 }
                 if self.late_conversion == Some(self.attempts) {
-                    self.late = Some((4, jpeg));
+                    self.late = Some((4, image));
                     return self.respond(code, id, None);
                 }
-                self.objects.insert(self.next_handle, jpeg);
+                self.objects.insert(self.next_handle, image);
                 self.next_handle += 1;
                 self.respond(code, id, None);
             }

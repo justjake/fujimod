@@ -790,6 +790,105 @@ mod tests {
     }
 
     #[test]
+    fn format_is_inherited_overridden_verified_and_recorded() {
+        let mut s = setup("formats");
+        s.file.base.output_format = Some(Format::Tiff16);
+        s.file.jobs[1].settings.output_format = Some(Format::Jpeg);
+        s.file.jobs[2].settings.output_format = Some(Format::Heif);
+        let (result, camera) = run(&s, FakeCamera::new(32));
+        result.unwrap();
+        let entries = manifest(&s);
+        assert_eq!(entries[0].status, "substituted");
+        assert_eq!(
+            entries[0].output.as_ref().unwrap().file,
+            "provia.fallback.jpg"
+        );
+        assert!(!s.options.out.join("provia.tif").exists());
+        assert_eq!(entries[1].status, "converted");
+        assert_eq!(entries[1].output.as_ref().unwrap().file, "acros-wc+9.jpg");
+        assert_eq!(entries[2].status, "substituted");
+        for (i, code) in [11, 7, 18, 11].into_iter().enumerate() {
+            assert_eq!(camera.sent_profiles[i].get(Field::FileType), Some(code));
+            let output = entries[i].output.as_ref().unwrap();
+            assert_eq!(output.format, Format::Jpeg);
+            assert!(s.options.out.join(&output.file).is_file());
+        }
+        assert!(camera.objects.is_empty());
+        assert_eq!(finished(&s.options.out).len(), 4);
+        std::fs::remove_dir_all(&s.dir).unwrap();
+    }
+
+    #[test]
+    fn changed_format_in_readback_prevents_render_even_when_inherited() {
+        let mut s = setup("clamped-format");
+        s.file.base.output_format = Some(Format::Tiff8);
+        let mut camera = FakeCamera::new(512);
+        camera.clamp = Some(Field::FileType);
+        let (result, camera) = run(&s, camera);
+        result.unwrap();
+        assert_eq!(camera.conversions, 0);
+        for entry in manifest(&s) {
+            assert_eq!(entry.status, "unsupported");
+            assert_eq!(entry.adjusted[0].field, "file_type");
+            assert!(entry.output.is_none());
+        }
+        std::fs::remove_dir_all(&s.dir).unwrap();
+    }
+
+    #[test]
+    fn malformed_format_keeps_partial_and_original() {
+        let mut s = setup("unknown-output");
+        s.file.base.output_format = Some(Format::Heif);
+        let mut camera = FakeCamera::new(512);
+        camera.rendered_bytes = Some(b"unknown result".to_vec());
+        let (result, camera) = run(&s, camera);
+        assert!(result.is_err());
+        assert_eq!(camera.objects[&16], b"unknown result");
+        assert_eq!(
+            std::fs::read(s.options.out.join("provia.partial")).unwrap(),
+            camera.objects[&16]
+        );
+        assert!(!s.options.out.join("provia.hif").exists());
+        assert!(finished(&s.options.out).is_empty());
+        std::fs::remove_dir_all(&s.dir).unwrap();
+    }
+
+    #[test]
+    #[ignore = "set RENDER_FIXTURES to the four 192x128 images described in README.md"]
+    fn batch_publishes_independent_outputs_losslessly() {
+        let mut s = setup("independent");
+        s.file.jobs.truncate(1);
+        let root = PathBuf::from(std::env::var_os("RENDER_FIXTURES").unwrap());
+        for (name, format) in [
+            ("tiff8.tif", Format::Tiff8),
+            ("tiff16.tif", Format::Tiff16),
+            ("jpeg.jpg", Format::Jpeg),
+            ("heif.hif", Format::Heif),
+        ] {
+            s.options.out = s.dir.join(name);
+            s.file.base.output_format = Some(format);
+            let mut camera = FakeCamera::new(512);
+            let bytes = std::fs::read(root.join(name)).unwrap();
+            camera.rendered_bytes = Some(bytes.clone());
+            let (result, camera) = run(&s, camera);
+            result.unwrap();
+            let entry = manifest(&s).pop().unwrap();
+            let output = entry.output.unwrap();
+            assert_eq!(output.format, format);
+            assert_eq!((output.width, output.height), (192, 128), "{name}");
+            assert_eq!(output.inspect_error, None);
+            assert_eq!(output.file, format!("provia.{}", format.extension()));
+            assert_eq!(output.sha256, hex(&Sha256::digest(&bytes)));
+            assert_eq!(
+                std::fs::read(s.options.out.join(&output.file)).unwrap(),
+                bytes
+            );
+            assert!(camera.objects.is_empty());
+        }
+        std::fs::remove_dir_all(&s.dir).unwrap();
+    }
+
+    #[test]
     fn failure_to_publish_keeps_the_camera_result() {
         let s = setup("publish-failure");
         std::fs::create_dir_all(s.options.out.join(format!("{}.jpg", s.file.jobs[0].id))).unwrap();
