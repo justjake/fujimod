@@ -63,6 +63,7 @@ fn main() -> Result<()> {
         match issue {
             Unresolved::MakerNote(tag) => eprintln!("Unresolved MakerNote {tag:#06x}"),
             Unresolved::Profile(i) => eprintln!("Profile field {:?} ({:?})", i.field, i.kind),
+            Unresolved::Inactive(s, _) => eprintln!("Inactive setting {s:?}"),
             Unresolved::NativeSetting(s) => eprintln!("Unresolved setting {s:?}"),
         }
     }

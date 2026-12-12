@@ -73,7 +73,7 @@ fn parse(args: &[String]) -> Result<Task<'_>> {
         ["controls"] => Task::Controls,
         ["list"] => Task::List,
         ["slot", n] => Task::Slot(slot(n)?),
-        ["export-recipe", n, file] => Task::ExportRecipe(slot(n)?, Path::new(file)),
+        ["export-recipe", n, file] => Task::ExportRecipe(slot(n)?, Path::new(*file)),
         ["review-recipe", n, file] => Task::ReviewRecipe(slot(n)?, load_recipe(file)?),
         [
             "apply-recipe",
@@ -83,7 +83,7 @@ fn parse(args: &[String]) -> Result<Task<'_>> {
             "--qualification",
             reference,
         ] if !reference.trim().is_empty() => {
-            let recovery = Path::new(recovery);
+            let recovery = Path::new(*recovery);
             if recovery.try_exists()? {
                 return Err("choose a new recovery archive path".into());
             }

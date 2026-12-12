@@ -23,6 +23,8 @@ pub enum Unresolved {
     MakerNote(u16),
     Profile(xraw::RecipeIssue),
     NativeSetting(Setting),
+    /// A recorded value disabled by an explicit source setting.
+    Inactive(Setting, fujimod_fuji_ptp::recipe::Value),
 }
 
 /// A view of recipe settings only. Keep the source document if you need its
@@ -33,6 +35,15 @@ pub struct Import {
     unresolved: Vec<Unresolved>,
 }
 impl Import {
+    fn recorded(mut self) -> Self {
+        for setting in fujimod_fuji_ptp::settings::inactive_look_fields(&self.known) {
+            if let Some(value) = self.known.settings.remove(&setting) {
+                self.unresolved.push(Unresolved::Inactive(setting, value));
+            }
+        }
+        self
+    }
+
     /// Inspect the recognized subset. To accept a partial import after review,
     /// explicitly select or clone these fields. No missing value is defaulted.
     pub fn known(&self) -> &Recipe {
@@ -66,6 +77,7 @@ impl Import {
                 .map(Unresolved::MakerNote)
                 .collect(),
         }
+        .recorded()
     }
     pub fn from_native(look: NativeLook) -> Self {
         Self {
@@ -76,6 +88,7 @@ impl Import {
                 .map(Unresolved::NativeSetting)
                 .collect(),
         }
+        .recorded()
     }
     pub fn from_profile(profile: &xraw::Imported) -> Self {
         let report = profile.recipe();
@@ -83,6 +96,7 @@ impl Import {
             known: report.recipe,
             unresolved: report.issues.into_iter().map(Unresolved::Profile).collect(),
         }
+        .recorded()
     }
 }
 
@@ -125,9 +139,16 @@ impl Source<'_> {
                 return Ok(Import::from_native(inspector.inspect_look(slot)?));
             }
         };
-        Ok(Import {
+        let result = Import {
             known,
             unresolved: Vec::new(),
+        };
+        // A portable patch is explicit user intent. Preserve every request,
+        // even if the destination's review will reject a conflict.
+        Ok(if matches!(self, Self::Portable) {
+            result
+        } else {
+            result.recorded()
         })
     }
 }
@@ -265,5 +286,29 @@ mod tests {
             .read(&bytes)
             .is_err()
         );
+    }
+
+    #[test]
+    fn recorded_monochrome_settings_exclude_dormant_color_but_explicit_patches_survive() {
+        let xml=br#"<ConversionProfile application="XRFC" version="1.10.0.0"><PropertyGroup><FilmSimulation>Acros</FilmSimulation><Color>3</Color></PropertyGroup></ConversionProfile>"#;
+        let import = Source::XRaw(xraw::Format::Fp1).read(xml).unwrap();
+        assert!(!import.known().settings.contains_key(&Setting::Color));
+        assert_eq!(
+            import.unresolved(),
+            [Unresolved::Inactive(Setting::Color, Value::Integer(3))]
+        );
+        let mut patch = import.known().clone();
+        patch.settings.insert(Setting::Color, Value::Integer(3));
+        let bytes = patch.to_json().unwrap();
+        assert_eq!(
+            Source::Portable
+                .read(bytes.as_bytes())
+                .unwrap()
+                .into_recipe()
+                .unwrap(),
+            patch
+        );
+        patch.settings.remove(&Setting::FilmSimulation);
+        assert!(settings::inactive_look_fields(&patch).is_empty());
     }
 }
