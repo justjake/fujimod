@@ -457,3 +457,26 @@ and partial-transfer behavior follow [FujiKit sections 5.5–5.6](https://github
 and [libfuji's download implementation](https://github.com/petabyt/libfuji/blob/59034fb7aa26a7a62f9c20e2f5f9442454753c1f/lib/fuji.c#L911-L945).
 Legacy resizing, legacy GPS negotiation, and an automatic XApp queue receiver
 still need verified wire sequences.
+
+## XApp battery gauge
+
+`Negotiation::xapp_battery` retains the last battery-bearing D212 response
+seen while waiting for gallery access when the negotiated profile is XApp.
+It costs no extra transactions. Use `XAppBattery::from_events(&changes)` for
+an existing XApp event batch. The last occurrence of each code in that batch
+wins. An older D242 value cannot mask a newer 5001 sample in a later batch.
+
+For an explicit refresh after gallery setup, `gallery.xapp_battery(session)`
+reads D242 (two bytes) and 5001 (one or two bytes) without draining D212.
+DevicePropNotSupported leaves that indicator absent. Invalid widths, transport
+errors and other responses fail the refresh. Legacy profiles refuse before I/O.
+
+`fraction()` returns a coarse gauge using D242 steps 6 through 11 (0.1, 0.2,
+0.4, 0.6, 0.8 and 1.0), then falls back to 5001 steps 1 through 3 in thirds.
+Unrecognized levels remain raw and yield no estimate. Never use this as an
+exact charge measurement or apply it to USB tether descriptors.
+
+The [published XApp mapping](https://github.com/Th0rgal/fuji-bridge/blob/66721e82345b637f8c1e045cc381708189dcf859/crates/fuji-core/src/session.rs#L201-L215),
+[event reads](https://github.com/Th0rgal/fuji-bridge/blob/66721e82345b637f8c1e045cc381708189dcf859/crates/fuji-core/src/session.rs#L578-L591)
+and [Wi-Fi setup reads](https://github.com/Th0rgal/fuji-bridge/blob/66721e82345b637f8c1e045cc381708189dcf859/crates/fuji-core/src/session.rs#L1034-L1054)
+are the basis for this interpretation. Tests use scripted sessions.
