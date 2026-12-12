@@ -1,4 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 45 30">
-  <path id="mark" fill-rule="evenodd" d="M25 26 L26.5 20 L34 12.5 L38.5 17 L31 24.5 Z M27.5 23.5 L28 21 L30 23 Z
-    M35.5 11 L37 9.5 Q38 8.5 39 9.5 L41.5 12 Q42.5 13 41.5 14 L40 15.5 Z"/>
+  <path id="mark" d="M26 26 L27.5 20 L34 13.5 L38.5 18 L32 24.5 Z
+    M28 24 L28.75 21 L31 23.25 Z
+    M35.25 12.25 L38 9.5 L42.5 14 L39.75 16.75 Z"/>
 </svg>

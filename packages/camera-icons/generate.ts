@@ -12,10 +12,12 @@ function layer(name: string, id: string): string {
 }
 
 // The camera is drawn with relative commands after its first move. Shift
-// the entire body four pixels left to balance a corner mark.
+// the entire body three pixels left and one pixel up to balance a corner mark.
 function moveCamera(path: string) {
-  if (!/^M[0-9]+ [0-9]+ [^A-Z]+$/.test(path)) throw Error('Expected a relative camera path');
-  return path.replace(/^M(\d+)/, (_, x: string) => `M${Number(x) - 4}`);
+  const match = /^M(\d+) (\d+) ([^A-Z]+)$/.exec(path);
+  if (!match) throw Error('Expected a relative camera path');
+  const [, x, y, commands] = match;
+  return `M${Number(x) - 3} ${Number(y) - 1} ${commands}`;
 }
 
 function compose(subject: string, modifier?: string) {
