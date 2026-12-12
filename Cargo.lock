@@ -3269,6 +3269,7 @@ dependencies = [
 name = "fujimod-emulator-parts-bluetooth"
 version = "0.1.0"
 dependencies = [
+ "aes 0.8.4",
  "fujimod-emulator-devices",
  "fujimod-workspace-hack",
  "serde",
