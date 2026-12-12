@@ -93,7 +93,7 @@ mod operations;
 mod property;
 pub use dataset::{StorageInfo, checked_string};
 pub use event::{Event, EventKind, EventSource, UsbEventReader, UsbInterruptPipe};
-pub use managed::{ManagedTransport, TransactionHandler};
+pub use managed::{HostPackets, ManagedTransport, PacketHandler, PacketReply, TransactionHandler};
 pub use property::{DataType, ObjectProperty, Property, PropertyForm, Scalar, Value, ValueLimits};
 
 mod streaming;
