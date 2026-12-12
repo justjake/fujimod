@@ -59,7 +59,7 @@ to reproduce that startup, reach advertising under camera firmware and complete
 the same SDK exchange with firmware handling the requests.
 
 Run the controller, UART and resolved board tests with
-`cargo test -p fujimod-emulator-parts-io -p fujimod-emulator-ip-arm -p fujimod-emulator-xp5-board --lib bluetooth`.
+`cargo test -p fujimod-emulator-parts-bluetooth -p fujimod-emulator-ip-arm -p fujimod-emulator-xp5-board --lib bluetooth`.
 Run the phone tests with `cargo test -p fujimod-fuji-bluetooth --test att --test virtual_controller`.
 
 See the Bluetooth Core specifications for [H4 transport](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/Core_v6.3/out/en/host-controller-interface/uart-transport-layer.html),

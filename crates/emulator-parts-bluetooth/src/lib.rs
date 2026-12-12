@@ -1,6 +1,6 @@
 //! A single-link virtual LE controller on an H4 UART. The external central
 //! exchanges L2CAP frames. ATT and GATT belong to the two hosts.
-//! See BLUETOOTH.md for the supported HCI commands and limits.
+//! See README.md for the supported HCI commands and limits.
 mod broadcom;
 use broadcom::Broadcom;
 use serde::{Deserialize, Serialize};
