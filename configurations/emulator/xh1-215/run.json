@@ -12,20 +12,20 @@
     "factory_options": {},
     "power_on_inputs": {
       "adc_input": {
-        "basis": "Borrowed discovery input from xt20-211, not measured on an X-H1. X-T20 2.11 basis: Measured: the twelve key-row values seg5 0xc8ce9c keeps at 0xfdb018, read over the live service in REC after a normal power-on with all keys released (X-T20 2.11, 2026-10-29), assigned to channels 0-11 in order (the xpro-lab emulator model). Channel 3 is the ladder for the 4-way pad, OK, Q and DISP/BACK; channel 2 carries the S1/S2 thresholds 0x28/0x1d0. Channels 0, 1, 7, 8, 10 and 11 vary between power-ons. The channel order and the values of channels 10 and 11 are not confirmed against the converter registers.",
+        "basis": "Measured on an X-H1 in 2.14 service mode (0x04cb:0xff80, 2026-12-13): the 12 u16 ADC samples the sec5 sampler FUN_00cd0fec keeps at 0x1142844, read as 24 bytes over the FF80 memory-read handler (sha256 34442dfe99ea8a2576775c82b651a80f7dc58199a22bb2393f7f02d71022ecf8). Keys released; repeated reads show +/-1 converter jitter. The source branch is the mirror at 0x12ec220 because getbyte(0x3820)=0x21; that mirror reads back within +/-1 of the working array. Channels: 1 drive dial (764 = DRV-ONE [703,832]), 2 metering (66 = MET_CN [34,117]), 3 4-way pad/OK/Q/DISP-B (1013 = released, above DISP_B [660,865]), 5 ISO dial (1021 = ISO_A [1000,1023]), 6 shutter-speed dial (644 = S-1/250 [627,686]), 9 8-direction pad (379 = 8DIR_U [362,421]); windows are u16 pairs from the camera's own configuration image (dump 0xc0000 + offset), resolved in analysis/adc_gpio_blocks_2026-12-13.md. Channels 0,4,7,8,10,11 have no located scanner rows. This is a 2.14 reading; sec5's ADC sampler, scanner table and sec0 converter reader are byte-identical between 2.14 and 2.15, so the block addresses transfer; the VALUES are the camera's current dial states.",
         "samples": [
-          372,
-          600,
-          1014,
-          1022,
-          842,
-          599,
-          59,
-          711,
-          439,
+          324,
+          764,
+          66,
+          1013,
           1021,
-          372,
-          600
+          644,
+          537,
+          1022,
+          379,
+          1022,
+          324,
+          764
         ]
       },
       "execution_clock": {
@@ -78,24 +78,24 @@
         }
       },
       "gpio_input": {
-        "basis": "Borrowed discovery input from xt20-211, not measured on an X-H1. X-T20 2.11 basis: Measured: the sixteen GPIO input words X-T20 2.11 stage 2 snapshots into the boot information (+0x00), read over the live service after a normal SD-boot power-on without a cable (2026-10-29): shutter released, VBUS (bank 1 bit 14) low, lens attached, card inserted. A second normal power-on (2026-10-22) differs only in bank 1 bits 3/5. With VBUS high the start mode becomes JIG. Pin roles from seg5 key rows (table 0xec6e10): bank 0 bit 11 LENS_DET and bank 10 bit 4 CARD_DET active low.",
+        "basis": "Measured on an X-H1 in 2.14 service mode (0x04cb:0xff80, 2026-12-13): the 16 power-on GPIO input words at +0x00 of the 0x5c0-byte stage-2 handoff copied to 0x7f718 by sec0 0x58b74, read as 64 bytes over the FF80 memory-read handler (sha256 5cfc7a782ca357bd5cf145e5165d188845f2919d2c3bebecfc1ab3a97aea1624). Repeat read byte-identical. Live MMIO input registers at 0xfff0c000+port*0x40+0x14 read differently, confirming these are reset-time snapshots. L1/L2 decoding: 0x01100000 -> coarse table 0x8d400, 0x01200000 -> 0x8d800 whose only fault page is 0x12de000. Channel/pin roles from the located 2.15 key scanner 0x10dd8e4 (113 x 32 B, sha 233cfc54...): port 10 pin 4 = CARD, 8 pin 2 = K_PLAY, 13 pin 6 = DELETE, 2 pin 4 = FUNCTION2, 0 pin 14, 0 pin 11, 1 pin 12, 10 pin 8 are active-low contacts; S1/S2 are the kind-4 rows (0,0)/(0,1). Full evidence in analysis/hw_tests/adc_gpio_hw_2026-12-13.md.",
         "levels": [
-          58615,
-          4116,
-          394,
-          559,
+          30548,
+          20668,
+          414,
+          527,
           0,
-          0,
-          16,
           0,
           24,
           0,
-          644,
-          4064,
-          65,
-          537,
+          268,
+          8,
+          7968,
+          472,
+          1,
+          2047,
           12,
-          1
+          3
         ]
       },
       "pll_input": {
