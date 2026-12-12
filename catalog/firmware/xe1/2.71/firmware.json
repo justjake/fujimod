@@ -1,0 +1,18 @@
+{
+  "$schema": "https://fujimod.com/schemas/firmware.schema.json",
+  "schema": 1,
+  "id": "xe1-271",
+  "body_id": "xe1",
+  "version": "2.71",
+  "update": {
+    "size": 38274220,
+    "sha256": "2cd3be7c65a3c269a1be230180d6da9634c37755389963705c35ae1081090a63"
+  },
+  "boot_rom": {
+    "content": {
+      "size": 16384,
+      "sha256": "7dc7e332a90802d9069d54be4487df0cc731820c9942692245e9ce5a5cec31d7"
+    },
+    "address": 2147483648
+  }
+}
