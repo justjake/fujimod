@@ -17,7 +17,9 @@
 //! the optional level interrupt line.
 use fujimod_emulator_devices::{Cx, Device};
 use fujimod_emulator_parts_io::bluetooth::Controller as Bluetooth;
-pub use fujimod_emulator_parts_io::bluetooth::{Advertisement, Central, Config as BluetoothConfig};
+pub use fujimod_emulator_parts_io::bluetooth::{
+    Advertisement, Central, Config as BluetoothConfig, Model as BluetoothModel,
+};
 pub use fujimod_emulator_parts_io::rl78_programmer::Config as Rl78Config;
 use fujimod_emulator_parts_io::rl78_programmer::MAX_RESPONSE_BYTES;
 use fujimod_emulator_parts_io::rl78_programmer::Peer as Rl78;
@@ -164,8 +166,18 @@ impl Pl011 {
         config: BluetoothConfig,
     ) -> Result<Self, String> {
         let mut port = Self::new(base, irq)?;
-        port.state.bluetooth = Some(Bluetooth::new(config)?);
+        port.attach_bluetooth(config)?;
         Ok(port)
+    }
+    /// Attach an explicit peer before any UART configuration or traffic.
+    /// Refusal leaves the port unchanged, including partial packets and IRQ state.
+    pub fn attach_bluetooth(&mut self, config: BluetoothConfig) -> Result<(), String> {
+        if self.state != State::default() {
+            return Err("Bluetooth attachment requires a pristine PL011 without a peer".into());
+        }
+        let peer = Bluetooth::new(config)?;
+        self.state.bluetooth = Some(peer);
+        Ok(())
     }
     pub fn bluetooth_advertisement(&self) -> Option<Advertisement> {
         self.state.bluetooth.as_ref()?.advertisement()
@@ -746,6 +758,7 @@ mod bluetooth_tests {
     fn config() -> BluetoothConfig {
         BluetoothConfig {
             address: [1, 2, 3, 4, 5, 6],
+            model: BluetoothModel::Standard,
         }
     }
     fn port() -> Pl011 {
@@ -805,6 +818,7 @@ mod bluetooth_tests {
             Some(IRQ),
             BluetoothConfig {
                 address: [6, 5, 4, 3, 2, 1],
+                model: BluetoothModel::Standard,
             },
         )
         .unwrap();
@@ -821,6 +835,59 @@ mod bluetooth_tests {
         let reverse = rl78.checkpoint().unwrap();
         assert!(port().restore_checkpoint(&reverse).is_err());
     }
+    #[test]
+    fn attachment_requires_pristine_state_and_never_replaces_a_peer() {
+        let mut empty = Pl011::new(BASE, Some(IRQ)).unwrap();
+        empty.attach_bluetooth(config()).unwrap();
+        assert_eq!(empty.state, port().state);
+        let before = empty.state.clone();
+        assert!(empty.attach_bluetooth(config()).is_err());
+        assert_eq!(empty.state, before);
+        let mut rl78 = Pl011::with_rl78(
+            BASE,
+            Some(IRQ),
+            Some(Rl78Config {
+                flash_bytes: 48 * 1024,
+            }),
+        )
+        .unwrap();
+        let before = rl78.state.clone();
+        assert!(rl78.attach_bluetooth(config()).is_err());
+        assert_eq!(rl78.state, before);
+        // Both guest configuration and a partial H4 packet prevent late attachment.
+        for (offset, value) in [(CR, 0x301), (IBRD, 1), (IMSC, 0x10), (DR, 1)] {
+            let mut used = Pl011::new(BASE, Some(IRQ)).unwrap();
+            write(&mut used, &mut RecordingHost::default(), offset, value);
+            let before = used.state.clone();
+            assert!(used.attach_bluetooth(config()).is_err());
+            assert_eq!(used.state, before);
+        }
+        let mut partial = port();
+        write(&mut partial, &mut RecordingHost::default(), DR, 1);
+        let before = partial.state.clone();
+        assert!(partial.attach_bluetooth(config()).is_err());
+        assert_eq!(partial.state, before);
+    }
+
+    #[test]
+    fn typed_controller_model_is_part_of_checkpoint_identity() {
+        let checkpoint = port().checkpoint().unwrap();
+        let mut broadcom = Pl011::with_bluetooth(
+            BASE,
+            Some(IRQ),
+            BluetoothConfig {
+                model: BluetoothModel::Broadcom,
+                ..config()
+            },
+        )
+        .unwrap();
+        let before = broadcom.state.clone();
+        assert!(broadcom.restore_checkpoint(&checkpoint).is_err());
+        assert_eq!(broadcom.state, before);
+        let checkpoint = broadcom.checkpoint().unwrap();
+        assert!(port().restore_checkpoint(&checkpoint).is_err());
+    }
+
     #[test]
     fn unsupported_input_and_response_overflow_leave_state_unchanged() {
         let mut port = port();

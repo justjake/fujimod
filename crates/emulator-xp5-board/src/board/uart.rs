@@ -56,6 +56,7 @@ mod tests {
     use super::*;
     use fujimod_emulator_devices::test_host::recording::RecordingHost;
     use fujimod_emulator_devices::{Cx, Device};
+    use fujimod_emulator_ip_arm::pl011::BluetoothModel;
 
     const BASE: u64 = 0xff920000;
     const DR: u64 = 0;
@@ -132,6 +133,7 @@ mod tests {
     }
     fn config() -> BluetoothConfig {
         BluetoothConfig {
+            model: BluetoothModel::Standard,
             address: [1, 2, 3, 4, 5, 6],
         }
     }
@@ -226,7 +228,16 @@ mod tests {
         assert!(uart1_drain(&mut uart, &mut host).is_empty());
         assert!(uart.bluetooth_advertisement().is_none());
         assert!(attach_bluetooth(&mut xt5_window(), config()).is_err());
-        assert!(attach_bluetooth(&mut window, BluetoothConfig { address: [0; 6] }).is_err());
+        assert!(
+            attach_bluetooth(
+                &mut window,
+                BluetoothConfig {
+                    address: [0; 6],
+                    ..config()
+                }
+            )
+            .is_err()
+        );
         attach_bluetooth(&mut window, config()).unwrap();
         assert!(attach_bluetooth(&mut window, config()).is_err());
         window

@@ -2,6 +2,7 @@ use super::*;
 
 fn controller() -> Controller {
     Controller::new(Config {
+        model: Model::Standard,
         address: [1, 2, 3, 4, 5, 6],
     })
     .unwrap()
