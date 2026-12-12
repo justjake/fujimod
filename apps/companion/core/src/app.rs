@@ -2,7 +2,7 @@
 use crate::{Event, Phase, View, browse};
 use fujimod_fuji_wireless::Photo;
 use serde::{Deserialize, Serialize};
-use std::collections::VecDeque;
+use std::{collections::VecDeque, sync::Arc};
 
 #[derive(Default, Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -212,7 +212,8 @@ pub struct Model {
     pub run: Run,
     generation: u64,
     pub issue: Option<String>,
-    pub history: Vec<Receipt>,
+    pub history: Arc<Vec<Receipt>>,
+    pub history_version: u64,
     pub detail: Option<Detail>,
     pub activity: bool,
     can_read: bool,
@@ -339,12 +340,13 @@ impl Model {
             History { items } => {
                 let mut ids: std::collections::HashSet<_> =
                     self.history.iter().map(|r| r.item.id.clone()).collect();
-                self.history
-                    .extend(items.into_iter().filter(|r| ids.insert(r.item.id.clone())));
-                self.history.sort_by(|a, b| b.saved.total_cmp(&a.saved));
+                self.history_version += 1;
+                let history = Arc::make_mut(&mut self.history);
+                history.extend(items.into_iter().filter(|r| ids.insert(r.item.id.clone())));
+                history.sort_by(|a, b| b.saved.total_cmp(&a.saved));
             }
             Saved { item } => {
-                self.history.retain(|r| r.item.id != item.item.id);
+                self.history_version += 1;
                 self.record(
                     if item.tagged {
                         "Saved with location"
@@ -353,7 +355,9 @@ impl Model {
                     }
                     .into(),
                 );
-                self.history.insert(0, item);
+                let history = Arc::make_mut(&mut self.history);
+                history.retain(|r| r.item.id != item.item.id);
+                history.insert(0, item);
             }
             LocationPermission { granted } if self.wanted => {
                 if !granted {
@@ -695,7 +699,7 @@ mod tests {
         let item = json!({"item":{"id":"one","camera":"X70","photo":{"filename":"x.jpg","capture_date":"20261212T105959","size":33}},"saved":10.0,"tagged":false});
         send(&app, json!({"event":"saved","item":item}));
         let v = view(send(&app, json!({"event":"history","items":[item]})));
-        assert_eq!(v["history"].as_array().unwrap().len(), 1);
+        assert_eq!(v["receipts"].as_array().unwrap().len(), 1);
     }
 
     #[test]

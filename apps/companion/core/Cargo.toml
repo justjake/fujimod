@@ -15,6 +15,6 @@ crux_core = "0.17"
 fujimod-fuji-wireless = { path = "../../../crates/fuji-wireless" }
 fujimod-ptp = { path = "../../../crates/ptp" }
 futures-lite = "2"
-serde = { version = "1", features = ["derive"] }
+serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 sha2 = "0.10"
