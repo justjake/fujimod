@@ -1,7 +1,9 @@
 //! Host-priority capture on cameras exposing Fujifilm's tethering stores.
 //! Session owner must call release, including after a failed sequence.
 mod autofocus;
+mod manual_focus;
 pub use autofocus::{FocusArea, FocusAreaDescriptor, FocusResult};
+pub use manual_focus::FocusPosition;
 
 use crate::controls::{self, Control, UsbMode};
 use fujimod_ptp::{self as ptp, DataType, Error, ObjectInfo, Result, Session, Transport, Value};
