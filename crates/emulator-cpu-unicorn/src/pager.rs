@@ -66,6 +66,15 @@ impl Pager {
     }
 }
 impl Core {
+    pub(super) fn sync_resident_ram(&self) -> Result<(), String> {
+        if let Some(pager) = self.unmapped.pager.get() {
+            while let Some(address) = pager.source.next_resident() {
+                self.prepare_ram(address, 1)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Host reads and writes bypass the guest fault hook. Advance one mapped
     /// span at a time so a transfer straddling a sparse boundary works too.
     pub(super) fn prepare_ram(&self, address: u64, bytes: usize) -> Result<(), String> {
@@ -121,12 +130,16 @@ mod tests {
     use super::*;
     use crate::{aprofile, memory::Memory, test_support};
     use fujimod_emulator_cpu::{Cpu, Model, Register, Run, arm, memory::Backing};
-    use std::ptr::NonNull;
+    use std::{
+        ptr::NonNull,
+        sync::atomic::{AtomicU64, Ordering},
+    };
 
     struct Pages {
         code: Backing,
         data: Backing,
         requests: Cell<usize>,
+        dirty: AtomicU64,
     }
     impl RamPager for Pages {
         fn resolve(&self, address: u64) -> Result<Option<RamMapping>, String> {
@@ -162,6 +175,7 @@ mod tests {
             code: Backing::aligned_zeros(4096, 4096).unwrap(),
             data: Backing::aligned_zeros(8192, 4096).unwrap(),
             requests: Cell::new(0),
+            dirty: AtomicU64::new(0),
         });
         // The pager is retained by the CPU; no allocation moves or leaves
         // scope while its mappings are live.
@@ -172,6 +186,22 @@ mod tests {
                 .copy_from_nonoverlapping(code.as_ptr(), code.len());
             cpu.install_ram_pager(pages.clone()).unwrap();
             assert!(cpu.install_ram_pager(pages.clone()).is_err());
+            // Board startup writes the backing directly, before the CPU has
+            // materialized any views. TLB observation uses backing pointers.
+            cpu.backing_written(
+                0x1000,
+                NonNull::new(pages.code.as_ptr()).unwrap(),
+                code.len(),
+            )
+            .unwrap();
+            cpu.observe_backings(&[fujimod_emulator_cpu::BackingObserver {
+                backing: NonNull::new(pages.data.as_ptr()).unwrap(),
+                bytes: 8192,
+                bitmap: NonNull::from(&pages.dirty),
+                page_shift: 12,
+                summary: None,
+            }])
+            .unwrap();
         }
         let write = |i: u8, value: u32| {
             if cpu.model() == Model::ArmV8A {
@@ -188,6 +218,7 @@ mod tests {
         assert_eq!(pages.requests.get(), 0);
         run(cpu, begin, 2).unwrap();
         assert_eq!(pages.requests.get(), 3);
+        assert_eq!(pages.dirty.swap(0, Ordering::Relaxed), 1);
         let mut value = [0; 8];
         let output = if cpu.model() == Model::ArmV8A {
             Register::X(2)
@@ -196,6 +227,15 @@ mod tests {
         };
         cpu.read_register(output, &mut value).unwrap();
         assert_eq!(u64::from_le_bytes(value), 0x12345678);
+        // DMA through physical backing is immediately visible at the alias.
+        unsafe {
+            pages.data.as_ptr().write(0xcd);
+            cpu.backing_written(0x4000, NonNull::new(pages.data.as_ptr()).unwrap(), 1)
+                .unwrap();
+        }
+        let mut byte = [0; 1];
+        cpu.read_memory(0x8000, &mut byte).unwrap();
+        assert_eq!(byte, [0xcd]);
         cpu.write_memory(0x4ffe, &[1, 2, 3, 4]).unwrap();
         let mut read = [0; 4];
         cpu.read_memory(0x4ffe, &mut read).unwrap();
@@ -231,5 +271,100 @@ mod tests {
             .unwrap();
         // STR R0,[R1]; LDR R2,[R3]; B .
         check_paging(&cpu, &[8, 0x60, 0x1a, 0x68, 0xfe, 0xe7], 0x1001)
+    }
+
+    #[test]
+    fn a53_walks_tables_populated_by_a_peer_beyond_observer_capacity() {
+        // A sparse board can track many resident chunks itself, independent
+        // of the backend limit on simultaneous dirty-bitmap observers.
+        const COUNT: usize = 40;
+        struct Tables {
+            pages: Backing,
+            cursor: Cell<usize>,
+        }
+        impl RamPager for Tables {
+            fn resolve(&self, address: u64) -> Result<Option<RamMapping>, String> {
+                let base = address & !4095;
+                if !(0x4000..0x4000 + (COUNT * 4096) as u64).contains(&base) {
+                    return Ok(None);
+                }
+                Ok(Some(RamMapping {
+                    address: base,
+                    physical: base,
+                    bytes: 4096,
+                    permissions: 7,
+                    backing: NonNull::new(unsafe {
+                        self.pages.as_ptr().add((base - 0x4000) as usize)
+                    })
+                    .unwrap(),
+                }))
+            }
+            fn next_resident(&self) -> Option<u64> {
+                let i = self.cursor.get();
+                if i == COUNT {
+                    return None;
+                }
+                self.cursor.set(i + 1);
+                Some(0x4000 + (i * 4096) as u64)
+            }
+        }
+        for host in [false, true] {
+            let raw = test_support::library()
+                .open(Model::ArmV8A, 1 << 20)
+                .unwrap();
+            let cpu = aprofile::Core::new(raw, Memory::default()).unwrap();
+            let tables = Rc::new(Tables {
+                pages: Backing::aligned_zeros(COUNT * 4096, 4096).unwrap(),
+                cursor: Cell::new(0),
+            });
+            // Three 4 KiB levels. VA 0x1000 -> PA 0x7000, MOV X0,#7.
+            for (off, value) in [
+                (0usize, 0x5003u64),
+                (4096, 0x6003),
+                (8200, 0x7703),
+                (12288, 0x14000000_d28000e0),
+            ] {
+                unsafe {
+                    tables
+                        .pages
+                        .as_ptr()
+                        .add(off)
+                        .cast::<u64>()
+                        .write(value.to_le())
+                };
+            }
+            unsafe {
+                cpu.install_ram_pager(tables.clone()).unwrap();
+            }
+            cpu.write_register(Register::Pstate, &0x3cdu64.to_le_bytes())
+                .unwrap();
+            for (encoding, value) in [
+                (0xc100, 0x4000u64),
+                (0xc102, 0x3520),
+                (0xc510, 0xff),
+                (0xc080, 0x30d00801),
+            ] {
+                cpu.write_register(
+                    Register::Arm64System(arm::SystemRegister::from_encoding(encoding)),
+                    &value.to_le_bytes(),
+                )
+                .unwrap();
+            }
+            cpu.write_register(Register::Pstate, &0x3c5u64.to_le_bytes())
+                .unwrap();
+            assert_eq!(cpu.checkpoint_backings().unwrap().len(), 0);
+            if host {
+                let mut op = [0; 4];
+                cpu.read_virtual(0x1000, fujimod_emulator_cpu::Access::Read, &mut op)
+                    .unwrap();
+                assert_eq!(u32::from_le_bytes(op), 0xd28000e0);
+            } else {
+                run(&cpu, 0x1000, 1).unwrap();
+                let mut value = [0; 8];
+                cpu.read_register(Register::X(0), &mut value).unwrap();
+                assert_eq!(u64::from_le_bytes(value), 7);
+            }
+            assert_eq!(cpu.checkpoint_backings().unwrap().len(), COUNT);
+        }
     }
 }

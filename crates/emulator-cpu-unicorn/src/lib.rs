@@ -1336,6 +1336,7 @@ impl Cpu for Core {
         })
     }
     fn translate(&self, address: u64, access: Access) -> Result<u64, String> {
+        self.sync_resident_ram()?;
         let mut physical = 0;
         self.inspect(|| unsafe {
             (self.api.uc_vmem_translate)(self.raw, address, protection(access), &mut physical)
@@ -1595,6 +1596,7 @@ impl Cpu for Core {
         if request.instructions == Some(0) {
             return Ok(Exit::Stopped);
         }
+        self.sync_resident_ram()?;
         if request.until != self.run_until.get() {
             let address = request.until.unwrap_or(0);
             self.check(unsafe {

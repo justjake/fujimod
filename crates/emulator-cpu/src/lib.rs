@@ -1207,6 +1207,12 @@ pub struct RamMapping {
 /// access to the normal fault path. Implementations run on the CPU owner.
 pub trait RamPager {
     fn resolve(&self, address: u64) -> Result<Option<RamMapping>, String>;
+    /// Return the next view made resident by another CPU or host operation.
+    /// Drain each processor's pending views before translation, since hardware
+    /// page-table reads bypass guest data-access fault hooks.
+    fn next_resident(&self) -> Option<u64> {
+        None
+    }
 }
 
 pub trait Cpu {
