@@ -1027,7 +1027,7 @@
       "icon": "recipes",
       "title": "Recipes",
       "path": ["SHOOTING MENU", "EDIT/SAVE CUSTOM SETTING"],
-      "summary": "Recipes can store white balance and white balance offset. Keep up to 255 named custom settings on an SD card, with seven favorites for Q and Fn.",
+      "summary": "Keep up to 255 named custom settings on an SD card, with seven favorites for Q and Fn. Yes, they store white balance and white balance shift 🎉",
       "card": null,
       "attached": false,
       "media_cards": ["recipes_library", "recipes_setting_page", "recipes_compare_page"],
