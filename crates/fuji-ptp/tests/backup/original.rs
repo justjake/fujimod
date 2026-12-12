@@ -151,3 +151,191 @@ fn unknown_body_empty_identity_bad_size_and_checksum_never_upload() {
         }
     });
 }
+
+use fujimod_fuji_ptp::recipe::{Recipe, Setting, Value};
+
+fn sharpness() -> Recipe {
+    Recipe {
+        name: String::new(),
+        settings: [(Setting::Sharpness, Value::Integer(2))].into(),
+    }
+}
+
+#[test]
+fn reviewed_legacy_edit_requires_matching_approval_and_new_sessions() {
+    block_on(async {
+        for (model, len, at) in [("X100F", 5660, 3909 + 9), ("X-T3", 33404, 31658 + 11)] {
+            let caps = capability(model);
+            let current = acquire(&caps, synthetic(model, len)).await;
+            let edit = legacy::Inspector::new(current.file())
+                .unwrap()
+                .plan_recipe(1, &sharpness())
+                .unwrap();
+            let plan = current
+                .plan_restore(RestoreRequest::LegacyBanks(&edit))
+                .unwrap();
+            assert_eq!(plan.change_count(), 1);
+            assert_eq!(plan.recovery().file(), current.file());
+            let target = plan.candidate().bytes().to_vec();
+            assert_eq!(target[at], 2);
+            let old = plan.compare(&current).unwrap();
+            assert!(!old.requested_changes_match());
+            assert_eq!(
+                old.unchanged,
+                Differences {
+                    count: 1,
+                    first_offset: Some(at)
+                }
+            );
+            let mut s = Session::open(wire_for(model, "test", "synthetic", vec![]))
+                .await
+                .unwrap();
+            assert!(
+                plan.upload(&mut s, &caps, &RestorePermit::approve(&current))
+                    .await
+                    .is_err()
+            );
+            let mut changed = caps.clone();
+            changed.identity.serial.push('X');
+            assert!(
+                plan.upload(&mut s, &changed, &plan.approve())
+                    .await
+                    .is_err()
+            );
+            assert!(s.is_unused());
+            plan.upload(&mut s, &caps, &plan.approve()).await.unwrap();
+            assert!(plan.readback(&mut s, &caps).await.is_err());
+            let wire = s.close().await.unwrap();
+            assert_eq!(wire.uploads.len(), 2);
+            assert_eq!(wire.uploads[0].1.len(), 1076);
+            assert_eq!(wire.uploads[1], (0x100d, target.clone()));
+            let mut s = Session::open(wire_for(model, "test", "synthetic", target.clone()))
+                .await
+                .unwrap();
+            assert!(plan.readback(&mut s, &changed).await.is_err());
+            assert!(s.is_unused());
+            let (fresh, report) = plan.readback(&mut s, &caps).await.unwrap();
+            assert!(report.exact_match());
+            assert_eq!(report.matched_changes, 1);
+            assert!(s.close().await.unwrap().uploads.is_empty());
+            assert_eq!(fresh.file(), plan.candidate());
+            assert!(
+                fresh
+                    .plan_restore(RestoreRequest::LegacyBanks(&edit))
+                    .is_err()
+            );
+            let mut altered = target;
+            altered[at] = 3;
+            altered[512] = 1;
+            let other = acquire(&caps, altered).await;
+            if model == "X-T3" {
+                assert!(plan.compare(&other).is_err()); // invalid checksum
+            } else {
+                let report = plan.compare(&other).unwrap();
+                assert_eq!(report.unexpected.first_offset, Some(at));
+                assert_eq!(report.unrelated.first_offset, Some(512));
+                assert!(!report.requested_changes_match());
+            }
+        }
+    });
+}
+
+#[test]
+fn verify_dial_changes_separately_from_checksum_and_other_bytes() {
+    block_on(async {
+        let caps = capability("X-E5");
+        let mut bytes = synthetic("X-E5", 70524);
+        bytes[1991] = 1;
+        let current = acquire(&caps, bytes.clone()).await;
+        let recipe = Recipe {
+            name: String::new(),
+            settings: [(Setting::FilmSimulation, Value::Choice("Velvia".into()))].into(),
+        };
+        let edit = xe5::Inspector::new(current.file())
+            .unwrap()
+            .plan_recipe(1, &recipe)
+            .unwrap();
+        let plan = current
+            .plan_restore(RestoreRequest::Xe5Dial(&edit))
+            .unwrap();
+        assert_eq!(plan.change_count(), 1);
+        assert_eq!(plan.candidate().bytes()[1991], 4);
+        assert_eq!(plan.candidate().bytes()[0x120], 3);
+        bytes[600] = 1;
+        let stale = acquire(&caps, bytes.clone()).await;
+        assert!(stale.plan_restore(RestoreRequest::Xe5Dial(&edit)).is_err());
+        bytes[1991] = 4;
+        let fresh = acquire(&caps, bytes).await;
+        let report = plan.compare(&fresh).unwrap();
+        assert!(report.requested_changes_match());
+        assert!(!report.exact_match());
+        assert_eq!(report.checksum.first_offset, Some(0x120));
+        assert_eq!(report.unrelated.first_offset, Some(600));
+    });
+}
+
+#[test]
+fn x100vi_recipe_and_field_plans_agree_and_require_a_download() {
+    block_on(async {
+        let mut caps = capability("X100VI");
+        caps.identity.firmware = "1.31".into();
+        let current = acquire(&caps, file().into_bytes()).await;
+        let edit = current.file().plan_recipe("1.31", 1, &sharpness()).unwrap();
+        let plan = current
+            .plan_restore(RestoreRequest::X100viRecipe(&edit))
+            .unwrap();
+        let fields = current
+            .plan_restore(RestoreRequest::X100viFields(edit.edits()))
+            .unwrap();
+        assert_eq!(fields.candidate(), plan.candidate());
+        assert_eq!(plan.change_count(), 1);
+        assert!(
+            current
+                .plan_restore(RestoreRequest::X100viFields(&[]))
+                .is_err()
+        );
+        let edited = current.edit(edit.edits()).unwrap();
+        assert!(plan.compare(&edited).is_err());
+        let observed = acquire(&caps, edited.file().bytes().to_vec()).await;
+        assert!(plan.compare(&observed).unwrap().exact_match());
+    });
+}
+
+#[test]
+fn original_plan_checks_download_provenance_and_file_identity() {
+    block_on(async {
+        let caps = capability("X-S20");
+        let mut bytes = synthetic("X-S20", 4096);
+        let saved = acquire(&caps, bytes.clone()).await;
+        let receipt = saved.receipt();
+        let request = || RestoreRequest::Original(saved.file().clone(), &receipt);
+        assert!(saved.plan_restore(request()).is_err());
+        bytes[200] = 1;
+        let current = acquire(&caps, bytes.clone()).await;
+        assert!(
+            current
+                .plan_restore(RestoreRequest::Original(current.file().clone(), &receipt))
+                .is_err()
+        );
+        let plan = current.plan_restore(request()).unwrap();
+        let reopened = current
+            .reopen_original(saved.file().clone(), &receipt)
+            .unwrap();
+        assert!(
+            reopened
+                .plan_restore(RestoreRequest::Original(
+                    current.file().clone(),
+                    &current.receipt()
+                ))
+                .is_err()
+        );
+        assert!(plan.compare(&reopened).is_err());
+        assert!(plan.compare(&saved).unwrap().exact_match());
+        bytes[0x34] ^= 1;
+        assert!(plan.compare(&acquire(&caps, bytes).await).is_err());
+        assert!(
+            plan.compare(&acquire(&caps, synthetic("X-S20", 4095)).await)
+                .is_err()
+        );
+    });
+}
