@@ -5,6 +5,14 @@ use crate::{
 use futures_lite::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 /// PTP containers on a byte stream, framed by the little-endian length field.
+///
+/// Either side ends the session with [`END`] in place of a container; a
+/// received one reads as [`Error::Ended`].
+///
+/// Fujifilm cameras drop a data phase that arrives in the same TCP read as its
+/// command and then wait for it forever. Each container is written separately;
+/// on TCP, keep Nagle's algorithm on (no `TCP_NODELAY`) so the data phase
+/// leaves only after the camera acknowledges the command.
 pub struct StreamTransport<S> {
     stream: S,
 }
@@ -16,6 +24,18 @@ impl<S> StreamTransport<S> {
 
     pub fn into_inner(self) -> S {
         self.stream
+    }
+}
+
+/// The 8 bytes that end a session on the stream: a length of 8, then `u32::MAX`.
+pub const END: [u8; 8] = [8, 0, 0, 0, 0xff, 0xff, 0xff, 0xff];
+
+impl<S: AsyncWrite + Unpin> StreamTransport<S> {
+    /// Send [`END`], after which the stream carries nothing more.
+    pub async fn end(mut self) -> Result<S> {
+        self.stream.write_all(&END).await.map_err(io_error)?;
+        self.stream.flush().await.map_err(io_error)?;
+        Ok(self.stream)
     }
 }
 
@@ -32,7 +52,17 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Transport for StreamTransport<S> {
 
     async fn receive(&mut self) -> Result<Container<Vec<u8>>> {
         let mut bytes = [0; HEADER_LEN];
-        self.stream.read_exact(&mut bytes).await.map_err(io_error)?;
+        self.stream
+            .read_exact(&mut bytes[..END.len()])
+            .await
+            .map_err(io_error)?;
+        if bytes[..END.len()] == END {
+            return Err(Error::Ended);
+        }
+        self.stream
+            .read_exact(&mut bytes[END.len()..])
+            .await
+            .map_err(io_error)?;
         let header = Header::decode(&bytes)?;
         let length = header.length - HEADER_LEN;
         // Grow with the bytes received, so a length field alone cannot force

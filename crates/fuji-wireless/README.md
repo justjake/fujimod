@@ -31,10 +31,28 @@ the messages are read leniently. The `discovery` module holds these messages
 without the sockets that carry them; the emulator's virtual PC uses it too.
 
 After an import request the PC connects to the camera's PTP port. Once the
-camera offers the import, its state is 3. The client sets its own state to 3, echoes
-`0xDF23` (the PC AUTO SAVE protocol version) and enables exact file sizes
-(`0xD227` = 1), then lists, describes and downloads the objects the camera
-offers.
+camera offers the import, its state is 3 and `0xD222` holds the number of
+photos on the SD card. The client sets its own state to 3, echoes `0xDF23`
+(the PC AUTO SAVE protocol version) and enables exact file sizes (`0xD227` =
+1). Handles are positions `1..=N`, newest last, and change from one import to
+the next. The camera keeps no record of what it sent, so the PC keeps its own
+list of saved photos, keyed by the camera's name, file name, capture date and
+size; `unsaved` reads from the newest photo back and stops at the first saved
+one. The client reads each photo in 1 MiB parts (`GetPartialObject`) and
+shows its progress on the camera as `0xD228` text, `saved/total`.
+
+After the last photo, the client sets `0xD227` to 0 and the camera answers
+with the stream's end marker (`08 00 00 00 ff ff ff ff`), shows that the
+import completed and closes the connection. After a failure the client shows
+`saved/total:ERR(-1)`, sets `0xD227` to 0, closes the session and sends the
+end marker itself. A camera whose user cancels sends the end marker in place
+of the pending reply. Dropping the connection instead leaves the camera
+showing that the connection was lost.
+
+Fujifilm cameras discard a data phase that arrives in the same TCP read as its
+command, then wait for it forever. Keep Nagle's algorithm on (no
+`TCP_NODELAY`) so the data phase leaves only after the camera acknowledges the
+command.
 
 ## Tests
 
@@ -43,6 +61,8 @@ crate's `pc_auto_save` test opens an emulated X70 1.10 from its update file
 alone, with the emulator's virtual PC on the access point and a photo on the
 SD card. It registers the PC through the camera's menus, starts PC AUTO SAVE
 and imports the photo with this library through the virtual PC's loopback
-bridge to the camera's port 55740.
+bridge to the camera's port 55740; the camera then ends the session and
+closes the connection.
 
-`examples/import.rs` runs the same import against any camera address.
+`examples/import.rs` runs the same import against any camera address and
+saves the photos its directory lacks.

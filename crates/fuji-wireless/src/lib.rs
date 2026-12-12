@@ -5,10 +5,14 @@ mod connection;
 pub mod discovery;
 mod state;
 
-pub use autosave::{begin_import, download, object_handles, object_info};
+pub use autosave::{
+    PART, Photo, abort, begin_import, download, download_part, finish, object_info, progress,
+    unsaved,
+};
 pub use connection::{Camera, Client, Connection, PTP_PORT, connect};
 pub use state::{
-    AUTOSAVE_VERSION, CAMERA_STATE, CLIENT_STATE, CORRECT_FILE_SIZE, CameraState, EVENTS, events,
+    AUTOSAVE_VERSION, CAMERA_STATE, CLIENT_STATE, CORRECT_FILE_SIZE, CameraState, EVENTS,
+    OBJECT_COUNT, PROGRESS, events,
 };
 
 use std::fmt;

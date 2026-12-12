@@ -9,7 +9,7 @@ mod usb;
 pub use container::{Container, ContainerKind};
 pub use dataset::{DeviceInfo, ObjectInfo, Reader, write_string};
 pub use session::{Reply, Session};
-pub use stream::StreamTransport;
+pub use stream::{END, StreamTransport};
 pub use usb::{UsbPipe, UsbTransport};
 
 use std::fmt;
@@ -33,6 +33,7 @@ pub const GET_OBJECT: u16 = 0x1009;
 pub const DELETE_OBJECT: u16 = 0x100b;
 pub const GET_DEVICE_PROP_VALUE: u16 = 0x1015;
 pub const SET_DEVICE_PROP_VALUE: u16 = 0x1016;
+pub const GET_PARTIAL_OBJECT: u16 = 0x101b;
 
 #[derive(Debug)]
 pub enum Error {
@@ -43,6 +44,8 @@ pub enum Error {
         code: u16,
     },
     Protocol(String),
+    /// The device ended the session in place of a reply.
+    Ended,
 }
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -52,6 +55,7 @@ impl fmt::Display for Error {
                 write!(f, "operation {operation:#06x} returned {code:#06x}")
             }
             Self::Protocol(e) => write!(f, "PTP protocol error: {e}"),
+            Self::Ended => write!(f, "the device ended the session"),
         }
     }
 }
