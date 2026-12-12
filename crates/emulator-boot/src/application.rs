@@ -123,6 +123,16 @@ impl CatalogStartup {
                 ));
             }
         };
+        // Native XP5 runs can request Apple Hypervisor. A portable catalog
+        // session must also run on hosts without a virtualization service.
+        #[cfg(feature = "xp5-loader")]
+        let resolved = if matches!(&inputs, crate::StartupInputs::Xp5(_)) {
+            let mut portable = resolved;
+            portable.override_engine(RunEngine::Unicorn)?;
+            portable
+        } else {
+            resolved
+        };
         let firmware = &resolved.reference.firmware;
         let firmware_id = firmware.id.clone();
         let update_sha256 = firmware
