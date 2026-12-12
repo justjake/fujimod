@@ -4,7 +4,7 @@ use crate::{Photo, remote_session::bounded};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, time::Duration};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct ResizedIdentity {
     pub camera: String,
     pub original: Photo,
@@ -91,11 +91,12 @@ pub async fn download_resized_batch<T: Transport>(
         camera,
     } = selection;
     if gallery.profile != Profile::XApp
-        || camera.is_empty()
+        || camera.trim().is_empty()
         || limits.max_items == 0
+        || items.is_empty()
         || items.len() > limits.max_items
         || items.len() > u32::MAX as usize
-        || limits.max_total_bytes == 0
+        || limits.max_total_bytes < 4
         || limits.item_timeout.is_zero()
         || limits.cleanup_timeout.is_zero()
         || limits.output.max_bytes < 4
@@ -106,11 +107,23 @@ pub async fn download_resized_batch<T: Transport>(
             "invalid resized batch limits or profile".into(),
         ));
     }
+    let now = std::time::Instant::now();
+    if now.checked_add(limits.item_timeout).is_none()
+        || now.checked_add(limits.cleanup_timeout).is_none()
+    {
+        return Err(Error::Protocol("batch deadline overflow".into()));
+    }
     let mut handles = BTreeSet::new();
+    let mut identities = BTreeSet::new();
     for item in items {
         if !gallery.handles.contains(&item.handle)
             || matches!(item.handle, 0 | u32::MAX)
             || !handles.insert(item.handle)
+            || !identities.insert(ResizedIdentity::new(
+                camera,
+                &item.expected,
+                limits.output.rate,
+            ))
             || matches!(item.expected.size, 0 | u32::MAX)
             || item.expected.filename.is_empty()
             || item.expected.format == 0x3001
@@ -128,6 +141,9 @@ pub async fn download_resized_batch<T: Transport>(
             return Err(Error::Canceled);
         }
         let remaining = limits.max_total_bytes - status.bytes;
+        if remaining < 4 {
+            return Err(Error::Protocol("resized batch byte limit exhausted".into()));
+        }
         let result = bounded(
             limits.item_timeout,
             futures_lite::future::pending(),
@@ -194,7 +210,7 @@ pub async fn download_resized_batch<T: Transport>(
         status.current_bytes = bytes;
         status.completed += 1;
         status.skipped += u32::from(skipped);
-        if !notify(status) {
+        if !notify(status) && status.completed < status.total {
             return Err(Error::Canceled);
         }
     }
@@ -259,6 +275,11 @@ mod disk {
         type Sink = DiskSink;
         fn saved(&mut self, identity: &ResizedIdentity) -> Result<Option<u32>> {
             let path = self.root.join(format!("{}.json", Self::key(identity)?));
+            if let Ok(meta) = fs::symlink_metadata(&path)
+                && (!meta.file_type().is_file() || meta.len() > 64 * 1024)
+            {
+                return Err(error("invalid resized receipt file"));
+            }
             let file = match File::open(path) {
                 Ok(f) => f,
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -266,11 +287,13 @@ mod disk {
             };
             use std::io::Read;
             let receipt: Receipt = serde_json::from_reader(file.take(64 * 1024)).map_err(error)?;
+            let meta = fs::symlink_metadata(self.output_path(identity)?).map_err(error)?;
             if receipt.identity != *identity
-                || fs::metadata(self.output_path(identity)?)
-                    .map_err(error)?
-                    .len()
-                    != u64::from(receipt.bytes)
+                || receipt.bytes < 4
+                || receipt.digest.len() != 64
+                || !receipt.digest.bytes().all(|b| b.is_ascii_hexdigit())
+                || !meta.file_type().is_file()
+                || meta.len() != u64::from(receipt.bytes)
             {
                 return Err(error("resized receipt/output mismatch"));
             }
@@ -299,7 +322,7 @@ mod disk {
             Ok(())
         }
         fn finish(self, bytes: u32) -> Result<()> {
-            if bytes != self.bytes {
+            if bytes < 4 || bytes != self.bytes {
                 return Err(error("resized length mismatch"));
             }
             let digest = format!("{:x}", self.hash.finalize());
@@ -310,6 +333,13 @@ mod disk {
                 Err(e) if e.error.kind() == std::io::ErrorKind::AlreadyExists => {
                     // Recovery after publication but before receipt: compare once.
                     use std::io::Read;
+                    if !fs::symlink_metadata(&output)
+                        .map_err(error)?
+                        .file_type()
+                        .is_file()
+                    {
+                        return Err(error("invalid resized output file"));
+                    }
                     let mut f = File::open(&output).map_err(error)?;
                     if f.metadata().map_err(error)?.len() != u64::from(bytes) {
                         return Err(error("resized output conflict"));
