@@ -1,6 +1,7 @@
 //! Resumable file destination for PC AUTO SAVE and gallery downloads.
 //! These operations use blocking filesystem calls. Run on a worker thread.
 //! Give each store an application-controlled directory on a local filesystem.
+pub mod library;
 use crate::{Error, Photo, Result, import::Destination};
 use fujimod_photo_metadata::{GeotagOptions, GeotagOutcome, SkipReason, Track};
 use serde::{Deserialize, Serialize};
