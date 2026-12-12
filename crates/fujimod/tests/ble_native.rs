@@ -31,7 +31,9 @@ const TIMEOUT: Duration = Duration::from_secs(2);
 #[derive(Debug, Default)]
 struct State {
     calls: Vec<String>,
+    connected: bool,
     pending_write: bool,
+    pending_discovery: bool,
     fail_discovery: bool,
 }
 #[derive(Clone, Debug)]
@@ -84,18 +86,23 @@ impl Peripheral for FakePeripheral {
         .into()
     }
     async fn is_connected(&self) -> btleplug::Result<bool> {
-        Ok(true)
+        Ok(self.state.lock().unwrap().connected)
     }
     async fn connect(&self) -> btleplug::Result<()> {
         self.record("connect");
+        self.state.lock().unwrap().connected = true;
         Ok(())
     }
     async fn disconnect(&self) -> btleplug::Result<()> {
         self.record("disconnect");
+        self.state.lock().unwrap().connected = false;
         Ok(())
     }
     async fn discover_services(&self) -> btleplug::Result<()> {
         self.record("discover");
+        if self.state.lock().unwrap().pending_discovery {
+            return pending().await;
+        }
         if self.state.lock().unwrap().fail_discovery {
             Err(btleplug::Error::NotConnected)
         } else {
@@ -144,18 +151,37 @@ impl Peripheral for FakePeripheral {
         panic!("no descriptor reads")
     }
 }
-#[derive(Clone)]
-struct FakeCentral;
+#[derive(Clone, Default)]
+struct FakeCentral {
+    scan_log: Arc<Mutex<Vec<&'static str>>>,
+    denied: bool,
+    powered_off: bool,
+    fail_cleanup: bool,
+}
 #[async_trait]
 impl Central for FakeCentral {
     type Peripheral = FakePeripheral;
     async fn events(&self) -> btleplug::Result<Pin<Box<dyn Stream<Item = CentralEvent> + Send>>> {
+        self.scan_log.lock().unwrap().push("events");
+        if self.powered_off {
+            return Ok(Box::pin(stream::once(CentralEvent::StateUpdate(
+                CentralState::PoweredOff,
+            ))));
+        }
         Ok(Box::pin(stream::pending()))
     }
     async fn start_scan(&self, _: ScanFilter) -> btleplug::Result<()> {
-        panic!("not scanning")
+        self.scan_log.lock().unwrap().push("start");
+        if self.denied {
+            return Err(btleplug::Error::PermissionDenied);
+        }
+        Ok(())
     }
     async fn stop_scan(&self) -> btleplug::Result<()> {
+        self.scan_log.lock().unwrap().push("stop");
+        if self.fail_cleanup {
+            return Err(btleplug::Error::UnexpectedCallback);
+        }
         Ok(())
     }
     async fn peripherals(&self) -> btleplug::Result<Vec<FakePeripheral>> {
@@ -200,7 +226,7 @@ fn run(test: impl Future<Output = ()>) {
 fn acknowledged_io_subscription_and_explicit_disconnect() {
     run(async {
         let peer = FakePeripheral::new(23);
-        let mut platform = Platform::new(FakeCentral, Limits::default()).unwrap();
+        let mut platform = Platform::new(FakeCentral::default(), Limits::default()).unwrap();
         let Connection::Connected(gatt) = platform.connect(&peer, None, TIMEOUT).await.unwrap()
         else {
             panic!("connected")
@@ -231,7 +257,7 @@ fn unavailable_or_short_mtu_never_sends_a_write() {
     run(async {
         for mtu in [0, 3] {
             let peer = FakePeripheral::new(mtu);
-            let mut platform = Platform::new(FakeCentral, Limits::default()).unwrap();
+            let mut platform = Platform::new(FakeCentral::default(), Limits::default()).unwrap();
             if let Ok(Connection::Connected(gatt)) = platform.connect(&peer, None, TIMEOUT).await {
                 assert_eq!(gatt.maximum_write_len(), 0);
                 assert!(gatt.write(CHARACTERISTIC, &[1]).await.is_err());
@@ -251,7 +277,8 @@ fn secure_is_idempotent_and_saved_bond_mismatch_is_refused() {
                 identity: vec![7],
             };
             let peer = FakePeripheral::new(23);
-            let mut platform = Platform::with_bonds(FakeCentral, Limits::default(), bonds).unwrap();
+            let mut platform =
+                Platform::with_bonds(FakeCentral::default(), Limits::default(), bonds).unwrap();
             let saved: &[u8] = if mismatch { &[8] } else { &[7] };
             match platform.connect(&peer, Some(saved), TIMEOUT).await {
                 Ok(Connection::Connected(gatt)) => {
@@ -277,7 +304,7 @@ fn pending_write_overlap_is_busy_and_cancellation_poisons_link() {
     run(async {
         let peer = FakePeripheral::new(23);
         peer.state.lock().unwrap().pending_write = true;
-        let mut platform = Platform::new(FakeCentral, Limits::default()).unwrap();
+        let mut platform = Platform::new(FakeCentral::default(), Limits::default()).unwrap();
         let Connection::Connected(gatt) = platform.connect(&peer, None, TIMEOUT).await.unwrap()
         else {
             panic!("connected")
@@ -296,8 +323,135 @@ fn failed_discovery_disconnects_partial_connection() {
     run(async {
         let peer = FakePeripheral::new(23);
         peer.state.lock().unwrap().fail_discovery = true;
-        let mut platform = Platform::new(FakeCentral, Limits::default()).unwrap();
+        let mut platform = Platform::new(FakeCentral::default(), Limits::default()).unwrap();
         assert!(platform.connect(&peer, None, TIMEOUT).await.is_err());
         assert_eq!(peer.calls(), ["connect", "discover", "disconnect"]);
+    });
+}
+
+#[test]
+fn preexisting_connection_is_never_adopted_or_disconnected() {
+    run(async {
+        let peer = FakePeripheral::new(23);
+        peer.state.lock().unwrap().connected = true;
+        let mut platform = Platform::new(FakeCentral::default(), Limits::default()).unwrap();
+        assert!(matches!(
+            platform.connect(&peer, None, TIMEOUT).await,
+            Err(Error::Busy)
+        ));
+        assert!(peer.calls().is_empty());
+        assert!(peer.is_connected().await.unwrap());
+    });
+}
+
+#[test]
+fn dropped_connect_and_dropped_session_release_before_reuse() {
+    run(async {
+        let peer = FakePeripheral::new(23);
+        peer.state.lock().unwrap().pending_discovery = true;
+        let mut platform = Platform::new(FakeCentral::default(), Limits::default()).unwrap();
+        let mut connecting = Box::pin(platform.connect(&peer, None, TIMEOUT));
+        assert!(poll_once(&mut connecting).await.is_none());
+        drop(connecting);
+        assert!(matches!(
+            platform.connect(&peer, None, TIMEOUT).await,
+            Err(Error::Busy)
+        ));
+        tokio::task::yield_now().await;
+        assert_eq!(peer.calls(), ["connect", "discover", "disconnect"]);
+        peer.state.lock().unwrap().pending_discovery = false;
+        let Connection::Connected(gatt) = platform.connect(&peer, None, TIMEOUT).await.unwrap()
+        else {
+            panic!()
+        };
+        assert!(matches!(
+            platform.next_candidate(TIMEOUT).await,
+            Err(Error::Busy)
+        ));
+        let mut other = Platform::new(FakeCentral::default(), Limits::default()).unwrap();
+        assert!(other.disconnect(&gatt).await.is_err());
+        drop(gatt);
+        tokio::task::yield_now().await;
+        assert_eq!(
+            peer.calls(),
+            [
+                "connect",
+                "discover",
+                "disconnect",
+                "connect",
+                "discover",
+                "disconnect"
+            ]
+        );
+    });
+}
+
+#[test]
+fn scan_denial_power_off_timeout_and_abandoned_scan_stop_the_adapter() {
+    run(async {
+        for case in 0..5 {
+            let central = FakeCentral {
+                denied: case == 1,
+                powered_off: case == 2,
+                fail_cleanup: case == 4,
+                ..Default::default()
+            };
+            let log = central.scan_log.clone();
+            let mut platform = Platform::new(central, Limits::default()).unwrap();
+            if case == 3 {
+                let mut scan = Box::pin(platform.next_candidate(TIMEOUT));
+                assert!(poll_once(&mut scan).await.is_none());
+                drop(scan);
+                tokio::task::yield_now().await;
+            } else {
+                let result = platform.next_candidate(Duration::from_millis(5)).await;
+                if case == 0 {
+                    assert!(matches!(result, Ok(None)));
+                } else {
+                    assert!(matches!(result, Err(Error::Transport(_))));
+                }
+                if case == 4 {
+                    assert!(platform.next_candidate(TIMEOUT).await.is_err());
+                }
+            }
+            assert_eq!(*log.lock().unwrap(), ["events", "start", "stop"]);
+        }
+    });
+}
+
+#[test]
+fn timed_out_write_requires_reconnect_and_is_never_replayed() {
+    run(async {
+        let peer = FakePeripheral::new(23);
+        peer.state.lock().unwrap().pending_write = true;
+        let limits = Limits {
+            io_timeout: Duration::from_millis(5),
+            ..Default::default()
+        };
+        let mut platform = Platform::new(FakeCentral::default(), limits).unwrap();
+        let Connection::Connected(gatt) = platform.connect(&peer, None, TIMEOUT).await.unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(
+            gatt.write(CHARACTERISTIC, &[1]).await,
+            Err(Error::Timeout(CHARACTERISTIC))
+        );
+        assert!(gatt.write(CHARACTERISTIC, &[1]).await.is_err());
+        platform.disconnect(&gatt).await.unwrap();
+        peer.state.lock().unwrap().pending_write = false;
+        let Connection::Connected(next) = platform.connect(&peer, None, TIMEOUT).await.unwrap()
+        else {
+            panic!()
+        };
+        next.read(CHARACTERISTIC).await.unwrap();
+        platform.disconnect(&next).await.unwrap();
+        assert_eq!(
+            peer.calls()
+                .iter()
+                .filter(|s| s.starts_with("write:"))
+                .count(),
+            1
+        );
     });
 }
