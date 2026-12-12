@@ -6,6 +6,8 @@ import { zipBlob } from '@fujimod/emulator-ui/archive';
 import { catalog as reference, initialize } from 'fujimod';
 import { shownError } from '@fujimod/emulator-ui/ui/shown-error';
 
+import { recoverySource } from './source';
+import type { MirroredFirmware } from '../cameras/fetch-firmware';
 import { recoveryCameras, recoveryPlan } from './identify';
 import type { LibraryFirmware } from '../cameras/store';
 import { FirmwarePicker } from '../cameras/FirmwarePicker';
@@ -47,9 +49,10 @@ export function RecoveryForm(props: { library: FirmwareLibrary; model?: string }
   const [downloadType, setDownloadType] = createSignal<SdCardUtilityDownload>('system');
   const [cameras, setCameras] = createSignal<DownloadRow[]>([]);
   const [mirrored, setMirrored] = createSignal<Firmware[]>([]);
-  const [selectedMirror, setMirrorSelection] = createSignal('');
-  const mirrorSelection = () => selectedMirror() || (model ? mirrored()[0]?.id : '');
-  const singleMirror = () => !!model && mirrored().length === 1;
+  const [mirrorSelection, setMirrorSelection] = createSignal('');
+  const [source, setSource] = createSignal<MirroredFirmware>();
+  const [mirrorFailed, setMirrorFailed] = createSignal(false);
+  const direct = () => (mirrorFailed() ? undefined : source());
   const [fetching, setFetching] = createSignal(false);
 
   const chosen = () => library.chosen();
@@ -62,35 +65,34 @@ export function RecoveryForm(props: { library: FirmwareLibrary; model?: string }
   );
   // Read files and boot buttons from the Wasm catalog before building the SD card.
   const plan = createMemo(() => {
-    const firmware = chosen();
-    return catalogReady() && firmware ? recoveryPlan(firmware.firmwareId) : undefined;
+    const id = direct()?.id ?? chosen()?.firmwareId;
+    return catalogReady() && id ? recoveryPlan(id) : undefined;
   });
 
   onSettled(() => {
     initialize()
       .then(() => {
         setCameras(recoveryCameras().filter((camera) => !model || camera.model === model));
-        if (model)
-          setSupportedVersions(
-            reference
-              .firmwareVersions()
-              .filter((f) => f.product === model && recoveryPlan(f.firmware_id).canBuild)
-              .map((f) => f.version),
+        if (model) {
+          const supported = reference
+            .firmwareVersions()
+            .filter((f) => f.product === model && recoveryPlan(f.firmware_id).canBuild);
+          setSupportedVersions(supported.map((f) => f.version));
+          setSource(recoverySource(model, (id) => supported.some((f) => f.firmware_id === id)));
+        } else
+          setMirrored(
+            __FUJIMOD_INITIAL_CATALOG__.firmwares
+              .filter((firmware) => {
+                if (!firmwareDownloads[firmware.id]) return false;
+                const recovery = recoveryPlan(firmware.id);
+                return recovery.canBuild || recovery.greenLedFiles.length > 0;
+              })
+              .sort(
+                (a, b) =>
+                  a.model.localeCompare(b.model, 'en', { numeric: true }) ||
+                  b.version.localeCompare(a.version, 'en', { numeric: true }),
+              ),
           );
-        setMirrored(
-          __FUJIMOD_INITIAL_CATALOG__.firmwares
-            .filter((firmware) => {
-              if (model && firmware.model !== model) return false;
-              if (!firmwareDownloads[firmware.id]) return false;
-              const recovery = recoveryPlan(firmware.id);
-              return recovery.canBuild || (!model && recovery.greenLedFiles.length > 0);
-            })
-            .sort(
-              (a, b) =>
-                a.model.localeCompare(b.model, 'en', { numeric: true }) ||
-                b.version.localeCompare(a.version, 'en', { numeric: true }),
-            ),
-        );
         setCatalogReady(true);
       })
       .catch((caught: unknown) => setError(shownError(caught)));
@@ -109,7 +111,23 @@ export function RecoveryForm(props: { library: FirmwareLibrary; model?: string }
     }
   }
 
-  async function download(firmware: LibraryFirmware, kind: SdCardUtilityDownload) {
+  async function download(kind: SdCardUtilityDownload) {
+    if (building() || library.busy() || !library.ready()) return;
+    let firmware: LibraryFirmware | undefined = chosen();
+    const mirror = direct();
+    if (mirror) {
+      setFetching(true);
+      try {
+        firmware = await library.get(mirror);
+      } catch {
+        // Only ask for a local copy when the verified mirror cannot be used.
+        setMirrorFailed(true);
+        return;
+      } finally {
+        setFetching(false);
+      }
+    }
+    if (!firmware) return;
     setBuildError('');
     setDownloadType(kind);
     setBuilding(true);
@@ -156,31 +174,55 @@ export function RecoveryForm(props: { library: FirmwareLibrary; model?: string }
         reflash the official firmware.
       </p>
 
+      <Show when={direct()}>
+        {(firmware) => (
+          <div class="recovery-action">
+            <button
+              type="button"
+              class="launcher-button recovery-download"
+              disabled={!library.ready() || library.busy() || building() || fetching()}
+              onClick={() => void download('system')}
+            >
+              {fetching()
+                ? 'Downloading firmware…'
+                : building() && downloadType() === 'system'
+                  ? 'Building…'
+                  : 'Download recovery image'}
+            </button>
+            <span>
+              {firmware().model} · Firmware {firmware().version}
+            </span>
+            <Show when={buildError()}>
+              <p class="recovery-error" role="alert">
+                {buildError()}
+              </p>
+            </Show>
+          </div>
+        )}
+      </Show>
       <Steps>
         <Step title="Format an SD card as FAT32">
           <FormatGuide />
         </Step>
 
-        <Step
-          title={
-            model
-              ? 'Choose official ' + model + ' firmware ' + supportedVersions().join(' or ')
-              : 'Choose the official Fujifilm firmware'
-          }
-        >
-          <div class="recovery-firmware">
-            <Show when={mirrored().length}>
-              <div class="recovery-mirror">
-                <Show when={!singleMirror()}>
+        <Show when={!direct()}>
+          <Step
+            title={
+              model
+                ? 'Choose official ' + model + ' firmware ' + supportedVersions().join(' or ')
+                : 'Choose the official Fujifilm firmware'
+            }
+          >
+            <div class="recovery-firmware">
+              <Show when={mirrored().length}>
+                <div class="recovery-mirror">
                   <select
                     aria-label="Camera firmware"
                     value={mirrorSelection()}
                     disabled={!library.ready() || library.busy() || building()}
                     onChange={(event) => setMirrorSelection(event.currentTarget.value)}
                   >
-                    <Show when={!model}>
-                      <option value="">Choose a camera</option>
-                    </Show>
+                    <option value="">Choose a camera</option>
                     <For each={mirrored()}>
                       {(firmware) => (
                         <option value={firmware.id}>
@@ -189,36 +231,33 @@ export function RecoveryForm(props: { library: FirmwareLibrary; model?: string }
                       )}
                     </For>
                   </select>
-                </Show>
-                <button
-                  type="button"
-                  class="launcher-button"
-                  disabled={!mirrorSelection() || !library.ready() || library.busy() || building()}
-                  onClick={() => void importMirroredFirmware()}
-                >
-                  {fetching()
-                    ? 'Downloading firmware…'
-                    : singleMirror()
-                      ? 'Download ' + model + ' firmware ' + mirrored()[0].version
-                      : 'Download firmware'}
-                </button>
-              </div>
-            </Show>
-            <FirmwarePicker library={library} inputId="recovery-file" disabled={building()} />
-            <Show when={error()}>
-              <p class="recovery-error" role="alert">
-                {error()}
-              </p>
-            </Show>
-            <Show
-              when={model ? cameras()[0] : undefined}
-              fallback={<FirmwareDownloads heading="Get from fujifilm.com" rows={cameras()} />}
-            >
-              {(camera) => <a href={camera().url}>{camera().model} firmware on fujifilm.com ↗</a>}
-            </Show>
-          </div>
-        </Step>
-
+                  <button
+                    type="button"
+                    class="launcher-button"
+                    disabled={
+                      !mirrorSelection() || !library.ready() || library.busy() || building()
+                    }
+                    onClick={() => void importMirroredFirmware()}
+                  >
+                    {fetching() ? 'Downloading firmware…' : 'Download firmware'}
+                  </button>
+                </div>
+              </Show>
+              <FirmwarePicker library={library} inputId="recovery-file" disabled={building()} />
+              <Show when={error()}>
+                <p class="recovery-error" role="alert">
+                  {error()}
+                </p>
+              </Show>
+              <Show
+                when={model ? cameras()[0] : undefined}
+                fallback={<FirmwareDownloads heading="Get from fujifilm.com" rows={cameras()} />}
+              >
+                {(camera) => <a href={camera().url}>{camera().model} firmware on fujifilm.com ↗</a>}
+              </Show>
+            </div>
+          </Step>
+        </Show>
         <Step title="Copy the recovery files onto the SD card" pending={!plan()}>
           <Show
             when={plan()}
@@ -228,28 +267,27 @@ export function RecoveryForm(props: { library: FirmwareLibrary; model?: string }
           >
             {(card) => (
               <>
-                <button
-                  class="launcher-button recovery-download"
-                  disabled={building() || library.busy() || !card().canBuild}
-                  onClick={() => {
-                    const firmware = chosen();
-                    if (firmware) void download(firmware, 'system');
-                  }}
-                >
-                  {building() && downloadType() === 'system'
-                    ? 'Building…'
-                    : 'Download full system image'}
-                </button>
-                <Show when={!card().canBuild}>
-                  <p class="recovery-error">
-                    Recovery files can't be built for the {card().model} yet. Missing:{' '}
-                    {card().missing.join(', ')}.
-                  </p>
-                </Show>
-                <Show when={buildError()}>
-                  <p class="recovery-error" role="alert">
-                    {buildError()}
-                  </p>
+                <Show when={!direct()}>
+                  <button
+                    class="launcher-button recovery-download"
+                    disabled={building() || library.busy() || !card().canBuild}
+                    onClick={() => void download('system')}
+                  >
+                    {building() && downloadType() === 'system'
+                      ? 'Building…'
+                      : 'Download full system image'}
+                  </button>
+                  <Show when={!card().canBuild}>
+                    <p class="recovery-error">
+                      Recovery files can't be built for the {card().model} yet. Missing:{' '}
+                      {card().missing.join(', ')}.
+                    </p>
+                  </Show>
+                  <Show when={buildError()}>
+                    <p class="recovery-error" role="alert">
+                      {buildError()}
+                    </p>
+                  </Show>
                 </Show>
                 <p>
                   Unzip onto the SD card’s top level:{' '}
@@ -329,10 +367,7 @@ export function RecoveryForm(props: { library: FirmwareLibrary; model?: string }
                   <button
                     class="launcher-button recovery-download recovery-led-download"
                     disabled={building() || library.busy() || !result().greenLedFiles.length}
-                    onClick={() => {
-                      const firmware = chosen();
-                      if (firmware) void download(firmware, 'green-led');
-                    }}
+                    onClick={() => void download('green-led')}
                   >
                     {building() && downloadType() === 'green-led'
                       ? 'Building…'

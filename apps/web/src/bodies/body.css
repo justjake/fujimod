@@ -1,5 +1,6 @@
 .body-page {
   padding-top: 16px;
+  overflow-anchor: none;
 }
 .body-breadcrumb a,
 .body-feature-heading a {
@@ -14,14 +15,30 @@
 .body-overview {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-areas: 'portrait' 'progress';
+  grid-template-areas: 'portrait' 'progress' 'tools';
   gap: 38px 64px;
   margin: 28px 0 40px;
   align-items: start;
 }
 .body-overview:has(.home-download, .body-tests) {
   grid-template-columns: minmax(0, 1fr) minmax(310px, 32%);
-  grid-template-areas: 'portrait download' 'progress download';
+  grid-template-areas: 'portrait download' 'progress download' 'tools tools';
+}
+.body-information {
+  display: contents;
+}
+@media (min-width: 961px) {
+  .body-overview:has(.home-download):not(:has(.stage:not(.idle))) {
+    grid-template-areas: 'information download' 'information tools';
+    grid-template-rows: auto 1fr;
+  }
+  .body-overview:has(.home-download):not(:has(.stage:not(.idle))) .body-information {
+    grid-area: information;
+    display: grid;
+    grid-template-areas: 'portrait' 'progress';
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 38px;
+  }
 }
 .body-overview .home-download,
 .body-tests {
@@ -31,26 +48,106 @@
 .body-overview .home-recipe-list {
   max-height: 128px;
 }
-.body-download-title,
-.body-install > h2 {
+.body-release-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.body-download-title {
   font-size: 22px;
   letter-spacing: -0.02em;
-  margin: 0 0 16px;
+  margin: 0;
 }
-.body-install,
+.body-requires {
+  margin: 6px 0 16px;
+  color: var(--dim);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.body-requires span {
+  display: block;
+}
+.body-page .home-download-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 15px;
+  margin: 0 0 14px;
+}
+.body-page .home-download-button .icon {
+  flex: none;
+}
+.body-page .home-download .firmware-error {
+  color: #ff6961;
+  font-size: 14px;
+}
+.body-page .home-download-disclaimer {
+  margin-top: 14px;
+}
+.body-guide,
+.body-options {
+  border-bottom: 1px solid var(--line);
+}
+.body-page .home-sd-card {
+  padding: 0 0 16px;
+  background: none;
+  border: none;
+}
+.body-page .home-sd-card::after {
+  display: none;
+}
+.body-page .home-sd-card fieldset:first-child {
+  border: 0;
+}
+.body-tools > details > summary,
+.body-guide > summary,
+.body-options > summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  cursor: pointer;
+  font-weight: 500;
+  font-size: 15px;
+  min-height: 46px;
+  list-style: none;
+}
+.body-tools > details > summary::-webkit-details-marker,
+.body-guide > summary::-webkit-details-marker,
+.body-options > summary::-webkit-details-marker {
+  display: none;
+}
+.body-tools > details > summary::after,
+.body-guide > summary::after,
+.body-options > summary::after {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border: solid var(--dim);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
+  margin-right: 4px;
+}
+.body-tools > details[open] > summary::after,
+.body-guide[open] > summary::after,
+.body-options[open] > summary::after {
+  transform: rotate(45deg);
+}
+.body-guide[open] {
+  padding-bottom: 20px;
+}
 .body-tools .recovery {
   width: min(100%, 680px);
-  margin: 0 auto 36px;
+  margin: 0 auto 28px;
   overflow-wrap: anywhere;
 }
-.body-install {
-  grid-column: 1 / -1;
+.body-page .recovery-steps {
+  --indent: 32px;
+  --badge: 22px;
 }
-.body-install > h2 {
-  scroll-margin: 32px;
-}
-.body-install > h2:focus {
-  outline: none;
+.body-page .recovery-steps h2 {
+  font-size: 16px;
 }
 .body-portrait {
   grid-area: portrait;
@@ -124,53 +221,18 @@
   grid-area: progress;
 }
 .body-tools {
+  grid-area: tools;
+  min-width: 0;
   border-bottom: 1px solid var(--line);
-  position: relative;
-  margin: 0 0 42px;
 }
-.body-tools details {
+.body-tools > details {
   scroll-margin: 16px;
   border-top: 1px solid var(--line);
 }
-.body-tools summary {
-  font-weight: 600;
-  font-size: 17px;
-  line-height: 60px;
-  cursor: pointer;
-  list-style: none;
-}
-.body-tools summary::-webkit-details-marker {
-  display: none;
-}
-.body-tools summary::before {
-  display: inline-block;
-  content: '';
-  width: 7px;
-  height: 7px;
-  border: solid var(--dim);
-  border-width: 1.5px 1.5px 0 0;
-  transform: rotate(45deg);
-  margin: 0 14px 2px 2px;
-}
-.body-tools details[open] summary::before {
-  transform: rotate(135deg);
-}
-.body-export {
-  position: absolute;
-  top: 1px;
-  right: 0;
-  line-height: 60px;
-  color: var(--dim);
-  font-size: 14px;
-  text-decoration: none;
-}
-.body-export:hover {
-  color: white;
+.body-tools > details > summary {
+  min-height: 52px;
 }
 .body-progress .section-heading {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
   margin-bottom: 12px;
 }
 .body-progress details {
@@ -246,18 +308,51 @@
 .body-progress li.passed small {
   color: var(--phase);
 }
+.body-emulator:has(.stage.idle):not([hidden]) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-top: 1px solid var(--line);
+  gap: 8px;
+  min-height: 62px;
+}
+.body-emulator:has(.stage.idle) .section-heading {
+  text-transform: none;
+  font-size: 15px;
+  letter-spacing: normal;
+  font-weight: 500;
+  color: inherit;
+  margin: 0;
+}
 .body-page .stage.idle {
   height: auto;
   min-height: 0;
-  margin: 12px 0 40px;
+  margin: 0;
+  border: 0;
+  overflow: visible;
 }
 .body-page .stage.idle .viewer {
   min-height: 0;
   aspect-ratio: auto;
   padding: 0;
+  background: none;
 }
 .body-page .launcher {
-  margin: 30px auto;
+  margin: 8px 0;
+  width: auto;
+  gap: 4px;
+}
+.body-page .launch-fujimod {
+  font-size: 14px;
+  padding: 9px 14px;
+  min-width: 0;
+  background: var(--key);
+  color: #64b4ff;
+  border-radius: 18px;
+  white-space: nowrap;
+}
+.body-page .launch-fujimod:hover:not(:disabled) {
+  background: var(--key2);
 }
 .body-features {
   border-top: 1px solid var(--line);
@@ -348,18 +443,18 @@
   .body-overview,
   .body-overview:has(.home-download, .body-tests) {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: 'portrait' 'progress';
+    grid-template-areas: 'portrait' 'progress' 'tools';
     gap: 28px;
     margin: 24px 0 36px;
   }
   .body-overview:has(.home-download) {
-    grid-template-areas: 'portrait' 'download' 'progress';
+    grid-template-areas: 'portrait' 'download' 'tools' 'progress';
   }
   .body-overview:has(.body-tests) {
-    grid-template-areas: 'portrait' 'progress' 'download';
+    grid-template-areas: 'portrait' 'progress' 'download' 'tools';
   }
   .body-overview .home-download {
-    width: min(100%, 480px);
+    width: 100%;
     margin: auto;
   }
   .body-feature-grid {
@@ -405,19 +500,6 @@
     gap: 8px;
     grid-template-columns: 8px 122px 1fr 48px;
     font-size: 13px;
-  }
-  .body-tools summary {
-    font-size: 15px;
-  }
-  .body-export {
-    font-size: 12px;
-  }
-  .body-page .recovery-steps {
-    --indent: 32px;
-    --badge: 22px;
-  }
-  .body-page .recovery-steps h2 {
-    font-size: 16px;
   }
 }
 .body-tests dl {

@@ -1,6 +1,5 @@
 import versions from '../../../../catalog/firmware-versions.generated.json';
-import type { Firmware } from '../catalog';
-import { fetchFirmware } from './fetch-firmware';
+import { fetchFirmware, type MirroredFirmware } from './fetch-firmware';
 import { createSignal, onSettled } from 'solid-js';
 import { initialize } from 'fujimod';
 import { shownError } from '@fujimod/emulator-ui/ui/shown-error';
@@ -58,7 +57,7 @@ export function createFirmwareLibrary(
     }
   }
   async function get(
-    firmware: Firmware,
+    firmware: MirroredFirmware,
     progress?: (received: number) => void,
   ): Promise<LibraryFirmware> {
     checkModel(firmware);
@@ -147,6 +146,6 @@ export interface FirmwareLibrary {
   error(): string;
   select(sha256: string | undefined): void;
   add(file?: File): Promise<void>;
-  get(firmware: Firmware, progress?: (received: number) => void): Promise<LibraryFirmware>;
+  get(firmware: MirroredFirmware, progress?: (received: number) => void): Promise<LibraryFirmware>;
   remove(sha256: string): Promise<void>;
 }
