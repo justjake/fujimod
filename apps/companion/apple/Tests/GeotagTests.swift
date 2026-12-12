@@ -117,7 +117,9 @@ final class AppCoreTests: XCTestCase {
     let stopping = app.dispatch(.invoke(action: started.view.primary.action))
     guard case .stop = stopping.effects.last else { return XCTFail("Expect stop") }
     let stopped = app.dispatch(.ended(run: run))
-    XCTAssertEqual(stopped.view.primary.action, register.action)
+    XCTAssertEqual(stopped.view.primary.action, "pair")
+    XCTAssertEqual(stopped.view.alternative?.action, register.action)
+    XCTAssertEqual(stopped.view.settings[0].controls[0].action, register.action)
   }
 
   func testReadAuthorizationCanBeCanceledAndRetried() throws {

@@ -443,7 +443,11 @@ impl Model {
                     Section {
                         title: "PC AUTO SAVE",
                         value: Some(("Destination", self.name.clone())),
-                        controls: vec![button(Register, "Register camera", "camera", idle)],
+                        controls: if idle {
+                            vec![button(Register, "Register camera", "camera", true)]
+                        } else {
+                            vec![button(Register, "Register camera", "camera", false), primary.clone()]
+                        },
                     },
                     Section {
                         title: "Requires FujiMod",
@@ -479,9 +483,9 @@ impl Model {
                     title: "Pair X70",
                     code,
                     instruction: if code {
-                        "On the X70, open DRIVE → QR CODE SCANNER and select PAIR. Tap Done after the camera confirms."
+                        "On the X70, open DRIVE → QR CODE SCANNER. Scan this code and select PAIR. Tap Done when the camera confirms."
                     } else {
-                        "Turn on Personal Hotspot and Allow Others to Join. Use your iPhone’s name and Wi-Fi password."
+                        "In Settings → Personal Hotspot, turn on Allow Others to Join. Enter your iPhone’s name and hotspot password."
                     },
                     name: "Hotspot name",
                     password: "Wi-Fi password",

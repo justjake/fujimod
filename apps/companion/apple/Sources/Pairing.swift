@@ -128,32 +128,39 @@ struct PairCamera: View {
           if let symbol = entry.image {
             GeometryReader { proxy in
               let modules = CGFloat(symbol.width)
-              let size = floor(proxy.size.width * scale / modules) * modules / scale
+              // Keep the entire square, including all four white modules, inside the corner arcs.
+              let size = floor(max(0, proxy.size.width - 10) * scale / modules) * modules / scale
               ZStack {
                 Color.white
                 if phase == .active {
                   Image(decorative: symbol, scale: 1).interpolation(.none).resizable()
                     .frame(width: size, height: size)
                 }
-              }.clipShape(.rect(cornerRadius: 22))
+              }.clipShape(.rect(cornerRadius: 14))
             }.aspectRatio(1, contentMode: .fit).privacySensitive()
               .accessibilityElement().accessibilityLabel(form.title).accessibilityIdentifier(
                 "pairQR")
           }
-          Text(entry.name).font(.headline).privacySensitive()
+          Label(entry.name, systemImage: "personalhotspot").font(.headline).privacySensitive()
           Text(form.instruction).foregroundStyle(.secondary)
         } else {
           Text(form.instruction).foregroundStyle(.secondary)
           VStack(spacing: 0) {
-            TextField(form.name, text: $entry.name)
-              .focused($focus, equals: .name).submitLabel(.next)
-              .onSubmit { focus = .password }.padding(.vertical, 17)
-              .accessibilityIdentifier("networkName")
-            Divider()
-            SecureField(form.password, text: $entry.password)
-              .focused($focus, equals: .password).submitLabel(.done)
-              .onSubmit { submit() }.padding(.vertical, 17)
-              .accessibilityIdentifier("networkPassword")
+            HStack(spacing: 14) {
+              Image(systemName: "personalhotspot").frame(width: 24).accessibilityHidden(true)
+              TextField(form.name, text: $entry.name)
+                .focused($focus, equals: .name).submitLabel(.next)
+                .onSubmit { focus = .password }.padding(.vertical, 17)
+                .accessibilityIdentifier("networkName")
+            }
+            Divider().padding(.leading, 38)
+            HStack(spacing: 14) {
+              Image(systemName: "key").frame(width: 24).accessibilityHidden(true)
+              SecureField(form.password, text: $entry.password)
+                .focused($focus, equals: .password).submitLabel(.done)
+                .onSubmit { submit() }.padding(.vertical, 17)
+                .accessibilityIdentifier("networkPassword")
+            }
           }.padding(.horizontal, 18).panel().autocorrectionDisabled()
             #if os(iOS)
               .textInputAutocapitalization(.never)
