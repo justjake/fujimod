@@ -43,6 +43,8 @@ openh264 = "=0.9.9"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 apple-cf = { version = "0.11", default-features = false, features = ["cm", "cv", "iosurface"] }
+# apple-cf's Swift bridge links only with the Swift runtime search paths.
+fujimod-swift-runtime-link.workspace = true
 futures-lite = "2"
 videotoolbox = { version = "0.21", features = ["async"] }
 

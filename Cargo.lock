@@ -2676,6 +2676,7 @@ dependencies = [
  "fujimod-emulator-imaging",
  "fujimod-framebuffer",
  "fujimod-perf",
+ "fujimod-swift-runtime-link",
  "fujimod-workspace-hack",
  "futures-lite",
  "libm",
@@ -3091,6 +3092,7 @@ dependencies = [
  "apple-cf",
  "fujimod-catalog-construction",
  "fujimod-perf",
+ "fujimod-swift-runtime-link",
  "fujimod-workspace-hack",
  "futures-lite",
  "openh264",
@@ -4258,6 +4260,13 @@ version = "0.1.0"
 dependencies = [
  "fujimod-catalog-settings",
  "fujimod-firmware",
+ "fujimod-workspace-hack",
+]
+
+[[package]]
+name = "fujimod-swift-runtime-link"
+version = "0.1.0"
+dependencies = [
  "fujimod-workspace-hack",
 ]
 
