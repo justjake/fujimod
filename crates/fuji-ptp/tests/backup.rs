@@ -439,3 +439,101 @@ fn offline_edit_plan_uses_editor_gates_and_reports_only_net_changes() {
             .is_err()
     );
 }
+
+#[test]
+fn native_look_extracts_semantic_values_using_the_active_white_balance_entry() {
+    use fujimod_fuji_ptp::recipe::{Setting::*, Value::*};
+    let mut data = file().into_bytes();
+    let c7 = 0x11000;
+    data[c7 + 0x1e5..c7 + 0x1e9].copy_from_slice(b"Dawn");
+    data[c7 - 0x74..c7 - 0x72].copy_from_slice(&4350u16.to_le_bytes());
+    data[c7 - 0x0f] = 10;
+    let shifts = c7 - 0x0d;
+    data[shifts + 4 * 6..shifts + 4 * 7].copy_from_slice(&[7, 9, 12, 9]);
+    data[shifts + 4 * 7..shifts + 4 * 8].copy_from_slice(&[12, 9, 6, 9]);
+    for (offset, value) in [
+        (0x64, 15),
+        (0x32, 2),
+        (0x74, 2),
+        (0x76, 4),
+        (0x77, 3),
+        (0x2e, 5),
+        (0x7b, 7),
+        (0x7d, 3),
+        (0x79, 2),
+        (0x81, 1),
+        (0x82, 1),
+    ] {
+        data[c7 + offset] = value;
+    }
+    let original = SettingsFile::parse(data.clone()).unwrap();
+    let look = original.inspect_look("1.31", 7).unwrap();
+    assert!(look.unresolved.is_empty());
+    assert_eq!(look.recipe.name, "Dawn");
+    for (field, expected) in [
+        (FilmSimulation, Choice("Classic Chrome".into())),
+        (ImageQuality, Choice("FINE+RAW".into())),
+        (WhiteBalance, Choice("KELVIN".into())),
+        (Kelvin, Integer(4350)),
+        (WhiteBalanceRed, Integer(2)),
+        (WhiteBalanceBlue, Integer(-3)),
+        (DynamicRange, Integer(200)),
+        (Sharpness, Integer(2)),
+        (Highlight, HalfSteps(3)),
+        (Shadow, HalfSteps(-1)),
+        (Color, Integer(4)),
+        (Clarity, Integer(-1)),
+        (NoiseReduction, Integer(-4)),
+        (Grain, Choice("WEAK LARGE".into())),
+    ] {
+        assert_eq!(look.recipe.settings[&field], expected, "{field:?}");
+    }
+    data[c7 - 0x0f] = 3;
+    data[c7 + 0x64] = 24;
+    let other = SettingsFile::parse(data)
+        .unwrap()
+        .inspect_look("1.31", 7)
+        .unwrap();
+    let fields = other.recipe.settings;
+    assert_eq!(fields[&FilmSimulation], Choice("ACROS+Ye".into()));
+    assert_eq!(fields[&WhiteBalanceRed], Integer(-3));
+    assert_eq!(fields[&WhiteBalanceBlue], Integer(3));
+    for field in [Kelvin, Color, ColorChrome, ColorChromeBlue] {
+        assert!(!fields.contains_key(&field));
+    }
+    assert!(original.inspect_look("1.32", 7).is_err());
+    for slot in [0, 8] {
+        assert!(original.inspect_look("1.31", slot).is_err());
+    }
+}
+
+#[test]
+fn native_look_reports_unresolved_bytes_instead_of_implicit_defaults() {
+    use fujimod_fuji_ptp::recipe::Setting::*;
+    let mut data = file().into_bytes();
+    data[0xf800 - 0xf] = 255;
+    data[0xf800 + 0x64] = 255;
+    data[0xf800 + 0x81] = 1;
+    data[0xf800 + 0x82] = 42;
+    let look = SettingsFile::parse(data)
+        .unwrap()
+        .inspect_look("1.31", 1)
+        .unwrap();
+    assert_eq!(look.unresolved[&FilmSimulation], [255]);
+    assert_eq!(look.unresolved[&WhiteBalance], [255]);
+    assert_eq!(look.unresolved[&Grain], [1, 42]);
+    assert_eq!(look.unresolved[&DynamicRangePriority], [0]);
+    for field in [
+        FilmSimulation,
+        WhiteBalance,
+        WhiteBalanceRed,
+        WhiteBalanceBlue,
+        Kelvin,
+        Grain,
+        Highlight,
+        Shadow,
+        DynamicRange,
+    ] {
+        assert!(!look.recipe.settings.contains_key(&field));
+    }
+}

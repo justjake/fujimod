@@ -1,6 +1,16 @@
 //! Native USB backup files. File bytes remain separate from serializable metadata.
+mod look;
+pub use look::NativeLook;
+
 use crate::settings::{Identity, check};
 use fujimod_ptp::{ObjectInfo, Session, Transport};
+
+fn slot_anchor(slot: u8) -> Result<usize, String> {
+    if !(1..=7).contains(&slot) {
+        return Err("invalid slot".into());
+    }
+    Ok(0xf800 + usize::from(slot - 1) * 0x400)
+}
 
 const MAGIC: &[u8] = b"FUJIFILMX-BACKUP";
 #[derive(Clone, PartialEq, Eq)]
@@ -96,12 +106,12 @@ impl SettingsFile {
             output.bytes[at] = change.raw;
         }
         output.bytes[0x108..0x10a].copy_from_slice(&checksum.to_le_bytes());
-        for slot in 0..7 {
-            let anchor = 0xf800 + slot * 0x400;
+        for slot in 1..=7 {
+            let anchor = slot_anchor(slot)?;
             if output.bytes[anchor + 0x123] == 0
                 && output.bytes[anchor + 0x11d] != 0
                 && changes.iter().any(|change| {
-                    usize::from(change.slot - 1) == slot
+                    change.slot == slot
                         && matches!(
                             change.field,
                             FileField::SubjectDetection | FileField::FaceEyeDetection
@@ -250,10 +260,9 @@ impl FileField {
         }
     }
     fn position(self, slot: u8) -> Result<usize, String> {
-        if !(1..=7).contains(&slot) {
-            return Err("invalid slot".into());
-        }
-        Ok((0xf800isize + isize::from(slot - 1) * 0x400 + self.offset()?) as usize)
+        slot_anchor(slot)?
+            .checked_add_signed(self.offset()?)
+            .ok_or_else(|| "invalid field position".into())
     }
     fn meaning(self, raw: u8) -> Option<String> {
         use FileField::*;
@@ -414,16 +423,10 @@ impl FileEdit {
     }
 }
 fn editable_offset(at: usize) -> bool {
-    const OFFSETS: &[isize] = &[
-        -0x52, -0x4e, -0x4d, -0x4a, -0x48, -0x47, -0x45, -0x44, -0x3e, -0x3a, -0x27, -0x25, -0x24,
-        -0x22, 0x79, 0x7b, 0x7d, 0x7f, 0x80, 0x81, 0x82, 0x83, 0x84, 0x88, 0x9e, 0xa0, 0xa1, 0xa2,
-        0xa3, 0xaa, 0xab, 0xac, 0xad, 0xae, 0xaf, 0xb0, 0xb1, 0xb2, 0xb7, 0x100, 0x101, 0x103,
-        0x104, 0x11d, 0x123, 0x125, 0x126, 0x127, 0x141, 0x143, 0x144,
-    ];
-    (0..7).any(|slot| {
-        OFFSETS
+    (1..=7).any(|slot| {
+        FileField::mapped()
             .iter()
-            .any(|offset| at == (0xf800isize + slot * 0x400 + offset) as usize)
+            .any(|field| field.position(slot) == Ok(at))
     })
 }
 
@@ -663,17 +666,19 @@ impl SettingsFile {
             editable: field.allowed(raw),
         })
     }
+    fn slot_name(&self, anchor: usize) -> Option<String> {
+        let at = anchor + 0x1e5;
+        let bytes = &self.bytes[at..at + 26];
+        let end = bytes.iter().position(|b| *b == 0).unwrap_or(bytes.len());
+        bytes[..end]
+            .iter()
+            .all(|b| (0x20..=0x7e).contains(b))
+            .then(|| String::from_utf8(bytes[..end].to_vec()).unwrap())
+    }
     /// Inspect the mapped fields and bounded 26-byte name of one C1–C7 slot.
     pub fn inspect_slot(&self, firmware: &str, slot: u8) -> Result<SlotReadout, String> {
         self.qualify(firmware)?;
-        FileField::Sharpness.position(slot)?;
-        let at = 0xf800 + usize::from(slot - 1) * 0x400 + 0x1e5;
-        let bytes = &self.bytes[at..at + 26];
-        let end = bytes.iter().position(|b| *b == 0).unwrap_or(bytes.len());
-        let name = bytes[..end]
-            .iter()
-            .all(|b| (0x20..=0x7e).contains(b))
-            .then(|| String::from_utf8(bytes[..end].to_vec()).unwrap());
+        let name = self.slot_name(slot_anchor(slot)?);
         let fields = FileField::mapped()
             .iter()
             .map(|&field| self.inspect_field(firmware, slot, field))
