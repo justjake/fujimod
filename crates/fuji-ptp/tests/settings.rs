@@ -59,6 +59,7 @@ struct Camera {
     property: u16,
     ignore_once: Option<u16>,
     writes: Vec<u16>,
+    grain_writes: Vec<u8>,
     reset_on_film: bool,
     corrupt_after: Option<(u16, u16)>,
     ignore_values: Vec<(u16, Vec<u8>)>,
@@ -93,6 +94,7 @@ impl Camera {
             property: 0,
             ignore_once: None,
             writes: Vec::new(),
+            grain_writes: Vec::new(),
             reset_on_film: false,
             corrupt_after: None,
             ignore_values: Vec::new(),
@@ -124,10 +126,20 @@ impl Transport for Camera {
             } else {
                 if (0xd18d..=0xd1a4).contains(&self.property) {
                     let slot = self.properties[&0xd18c][0];
-                    self.slots
-                        .get_mut(&slot)
-                        .unwrap()
-                        .insert(self.property, c.payload.to_vec());
+                    let bank = self.slots.get_mut(&slot).unwrap();
+                    let mut value = c.payload.to_vec();
+                    if self.property == 0xd195 && self.model != "X100VI" {
+                        self.grain_writes.push(value[0]);
+                        assert!((1..=5).contains(&value[0]));
+                        if value[0] == 1 {
+                            value[0] = if matches!(bank[&0xd195][0], 4 | 5 | 7) {
+                                7
+                            } else {
+                                6
+                            };
+                        }
+                    }
+                    bank.insert(self.property, value);
                     if self.reset_on_film && self.property == 0xd192 {
                         for code in [0xd19d, 0xd19e, 0xd19f] {
                             self.slots.get_mut(&slot).unwrap().insert(code, vec![0, 0]);
@@ -1323,5 +1335,76 @@ fn xe5_slot_addressing_empty_name_and_write_qualification() {
         expected.insert(Setting::FilmSimulation, vec![1, 0]);
         assert_eq!(after.snapshot.values, expected);
         assert_eq!(session.into_inner().slots[&1], untouched);
+    });
+}
+
+#[test]
+fn rollback_reconstructs_remembered_grain_and_checks_each_step() {
+    block_on(async {
+        for (model, firmware) in [("X-T50", "1.32"), ("GFX100S", "2.13"), ("X-M5", "1.30")] {
+            for (saved, seed, change, raw) in [(6, 2, "STRONG LARGE", 5), (7, 5, "WEAK SMALL", 2)] {
+                for reject_seed in [false, true] {
+                    let mut camera = Camera::new();
+                    camera.model = model.into();
+                    camera.firmware = firmware.into();
+                    camera
+                        .slots
+                        .get_mut(&1)
+                        .unwrap()
+                        .insert(0xd195, vec![saved, 0]);
+                    camera.ignore_once = Some(0xd1a0);
+                    if reject_seed {
+                        camera.ignore_values.push((0xd195, vec![seed, 0]));
+                    }
+                    let mut caps = Capabilities::documented(Identity {
+                        model: model.into(),
+                        firmware: firmware.into(),
+                        serial: "synthetic".into(),
+                    })
+                    .unwrap();
+                    caps.qualification = "synthetic".into();
+                    caps.properties
+                        .retain(|key, _| matches!(key, Setting::Sharpness | Setting::Grain));
+                    caps.write_order = vec![Setting::Grain, Setting::Sharpness];
+                    let mut s = Session::open(camera).await.unwrap();
+                    let snapshot = read(&mut s, &caps, Target::Slot(1)).await.unwrap();
+                    let desired = Recipe {
+                        name: String::new(),
+                        settings: BTreeMap::from([
+                            (Setting::Grain, Value::Choice(change.into())),
+                            (Setting::Sharpness, Value::Integer(3)),
+                        ]),
+                    };
+                    let failure = apply(
+                        &mut s,
+                        &caps,
+                        &snapshot,
+                        &desired,
+                        &WritePermit::approve(caps.identity.clone()),
+                    )
+                    .await
+                    .unwrap_err();
+                    assert!(failure.mutation_attempted, "{failure:?}");
+                    assert_eq!(
+                        !failure.rollback_errors.is_empty(),
+                        reject_seed,
+                        "{failure:?}"
+                    );
+                    let camera = s.close().await.unwrap();
+                    if reject_seed {
+                        assert!(
+                            failure
+                                .rollback_errors
+                                .iter()
+                                .any(|msg| msg.contains("remembered grain"))
+                        );
+                        assert_eq!(camera.grain_writes, [raw, 1]);
+                    } else {
+                        assert_eq!(camera.grain_writes, [raw, seed, 1]);
+                        assert_eq!(camera.slots[&1][&0xd195], [saved, 0]);
+                    }
+                }
+            }
+        }
     });
 }
