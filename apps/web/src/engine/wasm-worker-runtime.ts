@@ -94,6 +94,7 @@ export async function loadWasm(
       wasmBinary,
       (path) => new URL(path, new URL(manifest.wasm, new URL('wasm.json', bundle))).href,
       {
+        tcgJit: manifest.jitThreshold === undefined ? undefined : { threshold: manifest.jitThreshold },
         executionPolicy: manifest.executionPolicy,
         dmpCpuRenderer,
       },
