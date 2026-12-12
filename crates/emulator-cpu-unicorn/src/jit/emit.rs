@@ -210,32 +210,22 @@ impl Body {
                 offset,
             } => {
                 self.address(*base, *offset);
-                match op {
-                    HostMemory::Load32 | HostMemory::Load8Unsigned => {
-                        self.mem(
-                            if *op == HostMemory::Load32 {
-                                0x28
-                            } else {
-                                0x2d
-                            },
-                            0,
-                            0,
-                        );
-                        self.put(*data);
-                    }
-                    HostMemory::Store32 | HostMemory::Store16 | HostMemory::Store8 => {
-                        self.reg(*data);
-                        self.mem(
-                            match op {
-                                HostMemory::Store32 => 0x36,
-                                HostMemory::Store16 => 0x3b,
-                                HostMemory::Store8 => 0x3a,
-                                _ => unreachable!(),
-                            },
-                            0,
-                            0,
-                        );
-                    }
+                let (opcode, load) = match op {
+                    HostMemory::Load32 => (0x28, true),
+                    HostMemory::Load8Signed => (0x2c, true),
+                    HostMemory::Load8Unsigned => (0x2d, true),
+                    HostMemory::Load16Signed => (0x2e, true),
+                    HostMemory::Load16Unsigned => (0x2f, true),
+                    HostMemory::Store32 => (0x36, false),
+                    HostMemory::Store8 => (0x3a, false),
+                    HostMemory::Store16 => (0x3b, false),
+                };
+                if !load {
+                    self.reg(*data);
+                }
+                self.mem(opcode, 0, 0);
+                if load {
+                    self.put(*data);
                 }
             }
             Operation::Compare {
