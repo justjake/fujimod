@@ -11,6 +11,9 @@ pub struct FakeCamera {
     /// Property words the camera's profile has.
     pub count: u16,
     pub profile: Profile,
+    pub xt30: bool,
+    pub sent_profiles: Vec<Profile>,
+    pub change_dialect: bool,
     pub raf: Option<Vec<u8>>,
     pub objects: BTreeMap<u32, Vec<u8>>,
     /// File names and capture dates of SD card objects, by handle.
@@ -61,6 +64,9 @@ impl FakeCamera {
             packet,
             count: 29,
             profile: Profile(Vec::new()),
+            xt30: false,
+            sent_profiles: Vec::new(),
+            change_dialect: false,
             raf: None,
             objects: BTreeMap::new(),
             names: BTreeMap::new(),
@@ -118,6 +124,13 @@ impl FakeCamera {
         bytes[2] = 9;
         for (i, c) in "00080001".encode_utf16().enumerate() {
             bytes[3 + 2 * i..5 + 2 * i].copy_from_slice(&c.to_le_bytes());
+        }
+        if self.xt30 {
+            bytes.resize(605, 0);
+            bytes[..3].copy_from_slice(&[24, 0, 8]);
+            for (i, c) in b"FF159502".iter().enumerate() {
+                bytes[3 + 2 * i] = *c;
+            }
         }
         let raf = Profile(bytes);
         let (p, _) = raf.patch(&[
@@ -247,10 +260,19 @@ impl FakeCamera {
                 self.respond(code, id, None);
             }
             0x1016 if params[0] == RAW_CONVERSION_PROFILE => {
-                if self.refuse_profile || data.len() != self.profile.0.len() {
+                let expected = if self.xt30 { 629 } else { self.profile.0.len() };
+                if self.refuse_profile || data.len() != expected {
                     return self.fail(0x201c, id);
                 }
                 let mut sent = Profile(data);
+                self.sent_profiles.push(sent.clone());
+                if self.xt30 {
+                    assert_eq!(sent.0[..3], [29, 0, 9]);
+                    sent.0.truncate(605);
+                }
+                if self.change_dialect {
+                    sent.0[3] = b'Z';
+                }
                 if let Some(f) = self.clamp {
                     let original = self.as_shot().get(f).unwrap();
                     sent = sent.patch(&[(f, original)]).0;
@@ -259,8 +281,11 @@ impl FakeCamera {
                 self.respond(code, id, None);
             }
             0x1016 if params[0] == START_RAW_CONVERSION => {
-                // 0 starts a draft: an X100VI wrote 3888 x 2592 for L 3:2.
-                assert_eq!(data, 1u16.to_le_bytes(), "draft conversion");
+                let (width, height) = match data.as_slice() {
+                    [0, 0] => (3120, 2080),
+                    [1, 0] => (6240, 4160),
+                    _ => return self.fail(0x201c, id),
+                };
                 self.attempts += 1;
                 if self.refuse_conversion == Some(self.attempts) {
                     return self.fail(0x2019, id);
@@ -270,7 +295,7 @@ impl FakeCamera {
                 }
                 self.conversions += 1;
                 let film = self.profile.get(Field::FilmSimulation).unwrap() as u16;
-                let mut jpeg = crate::jpeg::synthetic(6240, 4160, 160, &[(0x1401, film)]);
+                let mut jpeg = crate::jpeg::synthetic(width, height, 160, &[(0x1401, film)]);
                 if self.unreadable_output {
                     jpeg.truncate(40);
                 }

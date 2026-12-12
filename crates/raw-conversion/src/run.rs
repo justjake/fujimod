@@ -2,7 +2,7 @@
 //! result in `manifest.jsonl`, one line per finished job, so an interrupted
 //! run resumes where it stopped.
 mod files;
-use crate::profile::{Field, Profile, Settings};
+use crate::profile::{Field, Profile, ProfilePass, Settings};
 use fujimod_ptp::{self as ptp, DeviceInfo, Session, Transport};
 use serde::{Deserialize, Serialize};
 #[cfg(test)]
@@ -257,6 +257,7 @@ pub async fn execute<T: ptp::StreamingTransport>(
         camera.manufacturer, camera.model, camera.firmware
     ));
 
+    let mut pass = ProfilePass::Initial;
     let mut loaded: Option<(String, Profile, String)> = None; // RAF name, as-shot profile, its file
     let mut hashes = BTreeMap::new();
     for job in file.jobs.iter().filter(|j| !done.contains(&j.id)) {
@@ -269,6 +270,7 @@ pub async fn execute<T: ptp::StreamingTransport>(
             let name = format!("profiles/{}-{}.as-shot.d185", job.raf, &raf_sha256[..12]);
             std::fs::write(options.out.join(&name), &as_shot.0).map_err(|e| e.to_string())?;
             loaded = Some((job.raf.clone(), as_shot, name));
+            pass = ProfilePass::Initial;
         }
         let (_, as_shot, as_shot_file) = loaded.as_ref().unwrap();
         let raf_sha256 = hashes[&job.raf].clone();
@@ -307,6 +309,7 @@ pub async fn execute<T: ptp::StreamingTransport>(
             record(&options.out, entry)?;
             continue;
         }
+        let sent = sent.for_write(pass)?;
         std::fs::write(options.out.join(&sent_file), &sent.0).map_err(|e| e.to_string())?;
         entry.profiles.insert("sent".into(), sent_file);
         match session
@@ -330,11 +333,9 @@ pub async fn execute<T: ptp::StreamingTransport>(
             }
             other => other.map_err(|e| e.to_string())?,
         };
+        pass = ProfilePass::Edit;
         let readback = get_profile(session).await?;
-        readback.validate_layout()?;
-        if readback.count() != as_shot.count() {
-            return Err("conversion profile layout changed".into());
-        }
+        as_shot.validate_readback(&sent, &readback)?;
         if readback != sent {
             let name = format!("profiles/{}.camera.d185", job.id);
             std::fs::write(options.out.join(&name), &readback.0).map_err(|e| e.to_string())?;

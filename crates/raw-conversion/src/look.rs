@@ -11,11 +11,20 @@ use fujimod_fuji_ptp::{
 #[derive(Debug, Clone, Copy)]
 pub enum Source<'a> {
     Photo,
+    /// Explicit metadata interpretation; unknown scaling remains the default.
+    PhotoWithOptions(recipe::ExtractionOptions),
     XRaw(xraw::Format),
-    FujiKit { look: usize },
+    FujiKit {
+        look: usize,
+    },
     Portable,
-    X100viBackup { firmware: &'a str, slot: u8 },
-    Xt5Backup { slot: u8 },
+    X100viBackup {
+        firmware: &'a str,
+        slot: u8,
+    },
+    Xt5Backup {
+        slot: u8,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,7 +77,14 @@ impl Import {
     }
     /// For a platform that has already read the metadata or a JPEG prefix.
     pub fn from_metadata(metadata: &fujimod_photo_metadata::Metadata) -> Self {
-        let extracted = recipe::from_fujifilm_metadata(metadata);
+        Self::from_metadata_with_options(metadata, recipe::ExtractionOptions::default())
+    }
+    /// Resolve metadata ambiguities only using caller-selected policy.
+    pub fn from_metadata_with_options(
+        metadata: &fujimod_photo_metadata::Metadata,
+        options: recipe::ExtractionOptions,
+    ) -> Self {
+        let extracted = recipe::from_fujifilm_metadata_with_options(metadata, options);
         Self {
             known: extracted.recipe,
             unresolved: extracted
@@ -112,9 +128,13 @@ impl Source<'_> {
             SettingsFile::parse(bytes.to_vec())
         };
         let known = match self {
-            Self::Photo => {
+            Self::Photo | Self::PhotoWithOptions(_) => {
                 let metadata = fujimod_photo_metadata::read(bytes).map_err(|e| e.to_string())?;
-                return Ok(Import::from_metadata(&metadata));
+                let options = match self {
+                    Self::PhotoWithOptions(options) => options,
+                    _ => recipe::ExtractionOptions::default(),
+                };
+                return Ok(Import::from_metadata_with_options(&metadata, options));
             }
             Self::XRaw(format) => return Ok(Import::from_profile(&xraw::parse(text()?, format)?)),
             Self::FujiKit { look } => {
@@ -169,7 +189,13 @@ mod tests {
             640,
             480,
             400,
-            &[(0x1401, 0x600), (0x100e, 0x280), (0x1047, 32), (0x104c, 16)],
+            &[
+                (0x1401, 0x600),
+                (0x1003, 0),
+                (0x100e, 0x280),
+                (0x1047, 32),
+                (0x104c, 16),
+            ],
         );
         let look = Source::Photo.read(&photo).unwrap().into_recipe().unwrap();
         assert_eq!(
@@ -181,7 +207,7 @@ mod tests {
             look.settings[&Setting::Grain],
             Value::Choice("WEAK SMALL".into())
         );
-        assert_eq!(look.settings.len(), 3);
+        assert_eq!(look.settings.len(), 4);
         let file = look.to_json().unwrap();
         let reopened = Source::Portable
             .read(file.as_bytes())
@@ -201,6 +227,7 @@ mod tests {
             values: [
                 (Setting::FilmSimulation, Value::Choice("PROVIA".into())),
                 (Setting::NoiseReduction, Value::Integer(1)),
+                (Setting::Color, Value::Integer(0)),
                 (Setting::Grain, Value::Choice("OFF".into())),
             ]
             .into_iter()
@@ -209,7 +236,7 @@ mod tests {
         };
         let report = settings::review(&caps, &before, &reopened);
         assert!(report.can_plan);
-        assert_eq!(report.planned_changes.len(), 3);
+        assert_eq!(report.planned_changes.len(), 4);
         assert!(!report.is_compatible());
         assert_eq!(report.issues, [settings::ReviewIssue::MissingQualification]);
     }

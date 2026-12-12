@@ -217,3 +217,53 @@ fn a_resolved_xt5_slot_develops_and_an_ambiguous_one_stops_before_upload() {
         assert_eq!(camera.profile.get(Field::Highlight), Some(15));
     });
 }
+
+#[test]
+fn short_profile_preview_and_full_render_share_upload_and_require_cleanup() {
+    block_on(async {
+        let mut camera = FakeCamera::new(512);
+        camera.xt30 = true;
+        camera.model = "X-T30".into();
+        camera.firmware = "2.01".into();
+        let mut s = Session::open(UsbTransport::new(camera)).await.unwrap();
+        let mut dev = Development::upload(&mut s, &[5; 128]).await.unwrap();
+        assert_eq!(dev.as_shot().iop_code().as_deref(), Some("FF159502"));
+        let unsupported = Settings {
+            clarity: Some(2),
+            ..look()
+        };
+        assert!(dev.preview(&unsupported).await.is_err());
+        dev.preview(&look()).await.unwrap();
+        assert!(dev.start(&look()).await.is_err());
+        dev.wait(Duration::ZERO).await.unwrap().unwrap();
+        let draft = dev.download().await.unwrap();
+        assert_eq!(crate::jpeg::inspect(&draft).unwrap().width, 3120);
+        assert!(dev.start(&look()).await.is_err());
+        dev.acknowledge_saved().await.unwrap();
+        dev.start(&look()).await.unwrap();
+        dev.wait(Duration::ZERO).await.unwrap().unwrap();
+        let jpeg = dev.download().await.unwrap();
+        assert_eq!(crate::jpeg::inspect(&jpeg).unwrap().width, 6240);
+        dev.acknowledge_saved().await.unwrap();
+        let camera = s.close().await.unwrap().into_inner();
+        assert_eq!((camera.uploads, camera.conversions), (1, 2));
+        assert_eq!(camera.sent_profiles.len(), 2);
+        assert_eq!(
+            camera.sent_profiles[0].0[605..],
+            [0u32, 1, 0, 0, 2, 1].map(u32::to_le_bytes).as_flattened()[..]
+        );
+        assert_eq!(camera.sent_profiles[1].0[605..], [0; 24]);
+    });
+}
+
+#[test]
+fn changed_iop_stops_before_render_even_with_matching_words() {
+    block_on(async {
+        let mut camera = FakeCamera::new(512);
+        camera.change_dialect = true;
+        let mut s = Session::open(UsbTransport::new(camera)).await.unwrap();
+        let mut dev = Development::upload(&mut s, &[5; 128]).await.unwrap();
+        assert!(dev.start(&look()).await.unwrap_err().contains("IOP"));
+        assert_eq!(s.close().await.unwrap().into_inner().conversions, 0);
+    });
+}
