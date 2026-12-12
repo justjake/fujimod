@@ -658,16 +658,23 @@ export class WasmWorkerRuntime {
       this.observeCurrent();
     } else if (files.length || config.camera || Object.keys(config.initialPositions ?? {}).length)
       throw Error('Resolved ABI has no storage or initial positions.');
+    // A first-start sequence belongs only to fresh stock storage. Never
+    // replay it over restored settings, a service chord or a custom SD card.
+    const firstBoot =
+      !saved && !files.length && !config.bootInputs?.length ? manifest.firstBoot : undefined;
     this.send({
       type: 'progress',
       message: 'Booting camera…',
-      assets: [loadingStep('build', 'complete'), bootProgress(0, bootTotal(manifest))],
+      assets: [
+        loadingStep('build', 'complete'),
+        bootProgress(0, firstBoot?.ticks ?? bootTotal(manifest)),
+      ],
     });
     if (scene && 'raf' in scene) {
       showScene(session, scene);
       scene = undefined;
     }
-    await this.coldBoot(config.bootInputs);
+    await this.coldBoot(config.bootInputs, firstBoot);
     if (config.execution?.initialSteps?.length) {
       this.stop();
       for (const step of config.execution.initialSteps) await this.replayStep(step);
@@ -700,7 +707,7 @@ export class WasmWorkerRuntime {
       throw error;
     }
   }
-  private async coldBoot(held: BootInput[] = []) {
+  private async coldBoot(held: BootInput[] = [], firstBoot?: EmulatorManifest['firstBoot']) {
     const s = this.require();
     this.points = [];
     this.failed = false;
@@ -710,7 +717,8 @@ export class WasmWorkerRuntime {
     if (this.scene) showScene(s, this.scene);
     if (this.state?.poweredOn !== false) {
       let lastProgress = -Infinity;
-      const start = Number(s.status().ticks);
+      const origin = s.status().ticks;
+      const start = Number(origin);
       const reportProgress = (ticks: number) => {
         const now = performance.now();
         if (now - lastProgress < 100) return;
@@ -718,7 +726,7 @@ export class WasmWorkerRuntime {
         this.send({
           type: 'progress',
           message: 'Booting camera…',
-          assets: [bootProgress(ticks - start, bootTotal(this.manifest!))],
+          assets: [bootProgress(ticks - start, firstBoot?.ticks ?? bootTotal(this.manifest!))],
         });
       };
       if (this.manifest!.bootTicks)
@@ -740,6 +748,15 @@ export class WasmWorkerRuntime {
         held.some((input) => input.position === undefined)
       )
         s.releaseBootInputs(held);
+      if (firstBoot) {
+        for (const press of firstBoot.presses) {
+          await this.runUntil(origin + BigInt(press.at), reportProgress);
+          s.press(press.id);
+          await this.runUntil(origin + BigInt(press.release), reportProgress);
+          s.release(press.id);
+        }
+        await this.runUntil(origin + BigInt(firstBoot.ticks), reportProgress);
+      }
     }
     this.observeCurrent();
     this.started = performance.now();

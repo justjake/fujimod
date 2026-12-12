@@ -465,6 +465,66 @@ test('application startup uses the catalog run, fixed boot ticks and normal phys
   assert.equal((await f.send({ action: 'save' })).type, 'reply');
 });
 
+test('first-start keys run once after calibration and leave existing camera settings alone', async () => {
+  for (const restore of [false, true]) {
+    const f = setup({
+      saved: restore
+        ? {
+            durable: new Uint8Array([7, 8, 9]).buffer,
+            runtimeKey: 'prior-runtime',
+            positions: {},
+            poweredOn: true,
+            modEnabled: false,
+          }
+        : undefined,
+    });
+    f.manifest.construction = 'application';
+    f.manifest.session = { configurationId: 'xs10-311' };
+    f.manifest.bootTicks = 200;
+    f.manifest.firstBoot = {
+      ticks: 400,
+      presses: [
+        { id: 'display_back_button', at: 200, release: 225 },
+        { id: 'menu_ok_button', at: 300, release: 360 },
+      ],
+    };
+    const timeline: [string, bigint][] = [];
+    for (const action of ['press', 'release'] as const) {
+      const original = f.module.Camera.prototype[action];
+      vi.spyOn(f.module.Camera.prototype, action).mockImplementation(function (
+        this: typeof f.module.Camera.prototype,
+        id: string,
+      ) {
+        timeline.push([action + ' ' + id, f.ticks()]);
+        return original.call(this, id);
+      });
+    }
+    const boot = await f.send({
+      action: 'boot',
+      config: f.config,
+      dat: new ArrayBuffer(1),
+      files: [],
+      seedIdentity: [],
+    });
+    assert.equal(boot.type, 'reply', JSON.stringify(boot));
+    assert.deepEqual(
+      timeline,
+      restore
+        ? []
+        : [
+            ['press display_back_button', 200n],
+            ['release display_back_button', 225n],
+            ['press menu_ok_button', 300n],
+            ['release menu_ok_button', 360n],
+          ],
+    );
+    assert.equal(f.ticks(), restore ? 200n : 400n);
+    const before = timeline.length;
+    assert.equal((await f.send({ action: 'power_cycle', inputs: [] })).type, 'reply');
+    assert.equal(timeline.length, before);
+  }
+});
+
 test('prepared cameras expose controls, card storage, preview and replay through the Camera bindings', async () => {
   const f = setup();
   f.manifest.construction = 'prepared';
