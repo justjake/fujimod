@@ -508,3 +508,6 @@ impl<S: SessionOwner> Backend for BoardBackend<S> {
         })
     }
 }
+
+#[cfg(test)]
+mod tests;
