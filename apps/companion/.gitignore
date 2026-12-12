@@ -1,3 +1,7 @@
 core/target/
+android/.gradle/
+android/.kotlin/
+android/build/
+android/local.properties
 apple/*.xcodeproj/
 apple/build/

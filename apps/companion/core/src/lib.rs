@@ -1,5 +1,7 @@
 //! One Crux application for the process. Each receiver borrows it until its worker exits.
 mod app;
+#[cfg(feature = "jvm")]
+mod jvm;
 mod pairing;
 mod presentation;
 mod recipes;
@@ -210,19 +212,25 @@ pub unsafe extern "C" fn fm_dispatch(
     event: *const c_char,
     history_version: u64,
 ) -> *mut c_char {
-    let Ok(input) = serde_json::from_slice(unsafe { CStr::from_ptr(event) }.to_bytes()) else {
-        return std::ptr::null_mut();
-    };
-    // A progress tick or location fix should never re-encode the whole photo library.
-    let matching = matches!(input, Input::Match { .. });
-    let mut frame = unsafe { &*app }.dispatch(Event::Input(input));
-    if matching || history_version == frame.view.history_version {
-        frame.view.receipts = None;
-    }
-    serde_json::to_vec(&frame)
+    let bytes = unsafe { CStr::from_ptr(event) }.to_bytes();
+    unsafe { &*app }
+        .dispatch_json(bytes, history_version)
         .ok()
         .and_then(|v| CString::new(v).ok())
         .map_or(std::ptr::null_mut(), CString::into_raw)
+}
+
+impl Application {
+    fn dispatch_json(&self, bytes: &[u8], history_version: u64) -> serde_json::Result<Vec<u8>> {
+        let input = serde_json::from_slice(bytes)?;
+        // Do not re-encode the library on each location fix or progress tick.
+        let matching = matches!(input, Input::Match { .. });
+        let mut frame = self.dispatch(Event::Input(input));
+        if matching || history_version == frame.view.history_version {
+            frame.view.receipts = None;
+        }
+        serde_json::to_vec(&frame)
+    }
 }
 
 /// # Safety
