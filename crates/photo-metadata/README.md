@@ -1,6 +1,6 @@
 # Photo metadata
 
-Dependency-free Rust library for EXIF inspection and geotagging. All inputs are
+Rust library for EXIF inspection and geotagging. All inputs are
 byte slices or explicit values; the crate performs no I/O and reads no process
 configuration. Licensed under the workspace's GPL-2.0-only license.
 
@@ -9,8 +9,8 @@ items. It returns raw typed IFD0, Exif, GPS, and Fujifilm MakerNote fields, reta
 unknown enum values. `recipe_integer` reads scalar Fujifilm values by tag number;
 for example film mode is `0x1401` and white balance is `0x1002`. The implementation
 uses the public [ExifTool FujiFilm tag documentation](https://exiftool.org/TagNames/FujiFilm.html)
-and the existing workspace JPEG reader as format references. No external code or
-photographs are embedded. MakerNote field bytes use Fujifilm's little-endian,
+and the existing workspace JPEG reader as format references. No external photographs are embedded. GPX parsing uses the MIT-licensed
+quick-xml crate. MakerNote field bytes use Fujifilm's little-endian,
 MakerNote-relative addressing independently of the containing TIFF byte order.
 
 `write_jpeg_gps`, `write_tiff_gps`, `write_raf_gps`, and `write_heif_gps` return new
@@ -42,3 +42,27 @@ Run `cargo test -p fujimod-photo-metadata` and
 Tests construct small synthetic containers and check metadata readback, byte
 preservation, truncation handling, calendar validation and track matching. They do
 not assert compatibility with every camera or HEIF producer.
+
+
+## Track geotagging
+
+`Track::from_gpx` imports GPX track points and keeps segment boundaries: it never
+interpolates across separate segments. XML size, nesting and point counts are
+bounded. Points require strictly increasing timestamps with an explicit UTC offset. Missing elevation stays missing.
+
+`Track::geotag(bytes, GeotagOptions)` accepts an optional explicit capture time,
+fallback UTC offset, camera clock correction, maximum track interval and existing
+GPS overwrite policy. It returns `Written(bytes)` or a specific `Skipped` reason.
+It reads back the result to validate GPS, EXIF and MakerNotes before returning.
+Matching uses fractional seconds from both the track and EXIF, up to nanosecond precision. Existing GPS is preserved by default.
+
+A runnable CLI caller writes a separate, create-new output file:
+
+```sh
+cargo run -p fujimod-photo-metadata --bin geotag -- track.gpx input.jpg output.jpg -18000 -30
+```
+
+Here the fallback timezone is UTC-5 and the camera was 30 seconds fast. The CLI
+uses a maximum five-minute track interval; `--overwrite-gps` permits replacing
+existing GPS. An embedded EXIF timezone takes precedence over the fallback. The
+input and an existing output file are never overwritten.

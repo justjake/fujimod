@@ -288,6 +288,7 @@ smoltcp = { version = "0.12", default-features = false, features = [
   "socket-udp",
 ] }
 fujimod-fuji-ptp = { path = "crates/fuji-ptp", version = "0.1.0" }
+fujimod-raw-conversion = { path = "crates/raw-conversion", version = "0.1.0", default-features = false }
 fujimod-photo-metadata = { path = "crates/photo-metadata", version = "0.1.0" }
 fujimod-fuji-bluetooth = { path = "crates/fuji-bluetooth", version = "0.1.0" }
 fujimod-ptp = { path = "crates/ptp", version = "0.1.0" }

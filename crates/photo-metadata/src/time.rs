@@ -105,41 +105,82 @@ impl CaptureTime {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TrackPoint {
     pub unix_seconds: i64,
+    pub nanosecond: u32,
     pub location: Location,
 }
+const SECOND: i128 = 1_000_000_000;
+
+impl TrackPoint {
+    fn instant(&self) -> i128 {
+        i128::from(self.unix_seconds) * SECOND + i128::from(self.nanosecond)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Track {
     points: Vec<TrackPoint>,
+    breaks: Vec<usize>,
 }
 impl Track {
     pub fn new(points: Vec<TrackPoint>) -> Result<Self> {
         for p in &points {
             p.location.validate()?;
+            if p.nanosecond >= 1_000_000_000 {
+                return Err(Error::Invalid("track nanoseconds"));
+            }
         }
-        if points
-            .windows(2)
-            .any(|p| p[0].unix_seconds >= p[1].unix_seconds)
-        {
+        if points.windows(2).any(|p| p[0].instant() >= p[1].instant()) {
             return Err(Error::Invalid("track times must strictly increase"));
         }
-        Ok(Self { points })
+        Ok(Self {
+            points,
+            breaks: Vec::new(),
+        })
+    }
+    pub(crate) fn from_segments(segments: Vec<Vec<TrackPoint>>) -> Result<Self> {
+        let mut points = Vec::new();
+        let mut breaks = Vec::new();
+        for segment in segments.into_iter().filter(|s| !s.is_empty()) {
+            if !points.is_empty() {
+                breaks.push(points.len());
+            }
+            points.extend(segment);
+        }
+        let mut track = Self::new(points)?;
+        track.breaks = breaks;
+        Ok(track)
     }
     /// Linear latitude/altitude interpolation with the shortest longitude arc.
     /// No extrapolation; rejects intervals larger than `max_gap_seconds`.
     pub fn interpolate(&self, unix_seconds: i64, max_gap_seconds: u64) -> Option<Location> {
+        self.interpolate_at(unix_seconds, 0, max_gap_seconds)
+    }
+    pub fn interpolate_at(
+        &self,
+        unix_seconds: i64,
+        nanosecond: u32,
+        max_gap_seconds: u64,
+    ) -> Option<Location> {
+        if nanosecond >= 1_000_000_000 {
+            return None;
+        }
+        let instant = i128::from(unix_seconds) * SECOND + i128::from(nanosecond);
         match self
             .points
-            .binary_search_by_key(&unix_seconds, |p| p.unix_seconds)
+            .binary_search_by_key(&instant, TrackPoint::instant)
         {
             Ok(i) => Some(self.points[i].location),
             Err(i) if i > 0 && i < self.points.len() => {
-                let a = self.points[i - 1];
-                let b = self.points[i];
-                let gap = b.unix_seconds.checked_sub(a.unix_seconds)?;
-                if gap as u64 > max_gap_seconds {
+                if self.breaks.binary_search(&i).is_ok() {
                     return None;
                 }
-                let f = unix_seconds.checked_sub(a.unix_seconds)? as f64 / gap as f64;
+                let a = self.points[i - 1];
+                let b = self.points[i];
+                let gap = b.instant() - a.instant();
+                if gap > i128::from(max_gap_seconds) * SECOND {
+                    return None;
+                }
+                let f = (instant - a.instant()) as f64 / gap as f64;
                 let mix = |x: f64, y: f64| x + (y - x) * f;
                 let delta =
                     (b.location.longitude - a.location.longitude + 180.0).rem_euclid(360.0) - 180.0;

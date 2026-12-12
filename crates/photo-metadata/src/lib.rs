@@ -284,6 +284,7 @@ mod tests {
     #[test]
     fn track_antimeridian_and_gap() {
         let p = |time, longitude| TrackPoint {
+            nanosecond: 0,
             unix_seconds: time,
             location: Location {
                 latitude: 0.0,
@@ -352,3 +353,7 @@ pub mod recipe_tags {
     pub const SATURATION: u16 = 0x1003;
     pub const FILM_MODE: u16 = 0x1401;
 }
+
+mod geotag;
+pub use geotag::{GeotagOptions, GeotagOutcome, SkipReason};
+mod gpx;

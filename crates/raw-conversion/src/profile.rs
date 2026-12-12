@@ -136,7 +136,7 @@ pub enum OnOff {
 pub struct Settings {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub film: Option<Film>,
-    /// `L_3_2` is the only size the jobs need.
+    /// Output size and aspect ratio.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub image_size: Option<ImageSize>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -198,6 +198,22 @@ pub struct Settings {
 pub enum ImageSize {
     #[serde(rename = "L_3_2")]
     L3x2,
+    #[serde(rename = "L_16_9")]
+    L16x9,
+    #[serde(rename = "L_1_1")]
+    L1x1,
+    #[serde(rename = "M_3_2")]
+    M3x2,
+    #[serde(rename = "M_16_9")]
+    M16x9,
+    #[serde(rename = "M_1_1")]
+    M1x1,
+    #[serde(rename = "S_3_2")]
+    S3x2,
+    #[serde(rename = "S_16_9")]
+    S16x9,
+    #[serde(rename = "S_1_1")]
+    S1x1,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
@@ -279,6 +295,14 @@ impl Settings {
                 Field::ImageSize,
                 match v {
                     ImageSize::L3x2 => 7,
+                    ImageSize::L16x9 => 8,
+                    ImageSize::L1x1 => 9,
+                    ImageSize::M3x2 => 4,
+                    ImageSize::M16x9 => 5,
+                    ImageSize::M1x1 => 6,
+                    ImageSize::S3x2 => 1,
+                    ImageSize::S16x9 => 2,
+                    ImageSize::S1x1 => 3,
                 },
             ));
         }
@@ -459,7 +483,7 @@ fn tenths_f(v: f64, lo: f64, hi: f64, name: &str) -> Result<u32, String> {
         return Err(format!("{name} {v} is outside {lo}..={hi}"));
     }
     let tenths = (v * 10.0).round();
-    if (v * 10.0 - tenths).abs() > 1e-6 {
+    if (v * 2.0 - (v * 2.0).round()).abs() > 1e-6 {
         return Err(format!("{name} {v} is not a half step"));
     }
     Ok((tenths as i32) as u32)
@@ -575,6 +599,11 @@ mod tests {
         assert_eq!(get(Field::Shadow), 5);
         assert_eq!(get(Field::ColorSpace), 3);
 
+        let tenth = Settings {
+            highlight: Some(0.1),
+            ..Default::default()
+        };
+        assert!(tenth.words().is_err());
         let quarter: Settings =
             serde_json::from_str(r#"{"film":"PROVIA","highlight":0.25}"#).unwrap();
         assert!(quarter.words().is_err());
