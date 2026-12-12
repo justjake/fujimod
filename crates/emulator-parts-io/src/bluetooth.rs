@@ -1,6 +1,8 @@
 //! A single-link virtual LE controller on an H4 UART. The external central
 //! exchanges L2CAP frames. ATT and GATT belong to the two hosts.
 //! See BLUETOOTH.md for the supported HCI commands and limits.
+mod broadcom;
+use broadcom::Broadcom;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 
@@ -11,10 +13,19 @@ const HANDLE: u16 = 1;
 const LE_META: u64 = 1 << 61;
 const DISCONNECTION_COMPLETE: u64 = 1 << 4;
 
+/// Vendor commands are opt-in. The standard model refuses them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Model {
+    Standard,
+    Broadcom,
+}
+
 /// An explicitly assigned public device address in HCI byte order.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
+    pub model: Model,
     pub address: [u8; 6],
 }
 
@@ -41,6 +52,7 @@ struct Frame(#[serde(with = "fujimod_emulator_devices::checkpoint::bytes")] Vec<
 #[serde(deny_unknown_fields)]
 pub struct Controller {
     config: Config,
+    broadcom: Option<Broadcom>,
     #[serde(with = "fujimod_emulator_devices::checkpoint::bytes")]
     packet: Vec<u8>,
     event_mask: u64,
@@ -100,6 +112,7 @@ impl Controller {
             return Err("invalid virtual Bluetooth address".into());
         }
         Ok(Self {
+            broadcom: (config.model == Model::Broadcom).then(Broadcom::default),
             config,
             packet: Vec::new(),
             event_mask: 0x0000_1fff_ffff_ffff,
@@ -120,6 +133,8 @@ impl Controller {
     pub fn valid(&self) -> bool {
         let fragment = &self.fragment.0;
         address_valid(self.config.address)
+            && (self.config.model == Model::Broadcom) == self.broadcom.is_some()
+            && self.broadcom.as_ref().is_none_or(Broadcom::valid)
             && valid_parameters(self.intervals, self.channels)
             && self.data.len() <= 31
             && self.scan_response.len() <= 31
@@ -138,6 +153,7 @@ impl Controller {
     }
     pub fn diagnostic_state(&self) -> serde_json::Value {
         serde_json::json!({
+            "broadcom":self.broadcom.as_ref().map(Broadcom::diagnostic_state),
             "advertising":self.advertising, "connected":self.connected.is_some(),
             "opcode": match self.packet.as_slice() {
                 [1, lo, hi, ..] => Some(format!("{:#06x}",u16::from_le_bytes([*lo,*hi]))),
@@ -190,7 +206,23 @@ impl Controller {
         let [lo, hi] = opcode.to_le_bytes();
         let mut response = vec![4, 0x0e, 4, 1, lo, hi, 0];
         match opcode {
-            0x0c03 if args.is_empty() => *self = Self::new(self.config.clone())?,
+            0x0c03 if args.is_empty() => {
+                // HCI reset leaves the transport baud and controller RAM intact.
+                let mut next = Self::new(self.config.clone())?;
+                next.broadcom = self.broadcom.take();
+                *self = next;
+            }
+            0xfc00..=0xffff if self.broadcom.is_some() => {
+                if self.advertising || self.connected.is_some() {
+                    return Err(
+                        "Bluetooth startup command during active link or advertising".into(),
+                    );
+                }
+                self.broadcom
+                    .as_mut()
+                    .expect("selected above")
+                    .command(opcode, args)?;
+            }
             0x0c01 | 0x2001 if args.len() == 8 => {
                 let mask = u64::from_le_bytes(args.try_into().expect("eight bytes"));
                 if opcode == 0x0c01 {
