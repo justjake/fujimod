@@ -48,6 +48,26 @@ for (const engine of [chromium, webkit]) {
       });
       assert.equal((await page.goto(base))?.status(), 200);
       await page.locator('.sd-camera').first().waitFor();
+      const nav = page.getByRole('navigation', { name: 'Pages' });
+      const more = nav.getByRole('button', { name: 'More' });
+      const secondary = nav.getByRole('link', { name: 'Recovery' });
+      if (mobile) {
+        assert.ok(await more.isVisible());
+        assert.equal(await secondary.isVisible(), false);
+        const tops = await nav
+          .locator('a:visible, button:visible')
+          .evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().top));
+        assert.equal(tops.length, 5);
+        assert.equal(new Set(tops).size, 1);
+        await more.tap();
+        assert.equal(await nav.getByRole('link').count(), 8);
+        assert.ok(await secondary.isVisible());
+        await more.tap();
+        assert.equal(await secondary.isVisible(), false);
+      } else {
+        assert.equal(await more.isVisible(), false);
+        assert.ok(await secondary.isVisible());
+      }
       const sections = await page.locator('main').evaluate((main) => {
         const selectors = [
           '.release-personal-note',
