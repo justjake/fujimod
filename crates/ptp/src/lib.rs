@@ -61,3 +61,33 @@ impl fmt::Display for Error {
 }
 impl std::error::Error for Error {}
 pub type Result<T> = std::result::Result<T, Error>;
+
+pub const GET_STORAGE_IDS: u16 = 0x1004;
+pub const GET_STORAGE_INFO: u16 = 0x1005;
+pub const GET_NUM_OBJECTS: u16 = 0x1006;
+pub const GET_THUMB: u16 = 0x100a;
+pub const SEND_OBJECT_INFO: u16 = 0x100c;
+pub const SEND_OBJECT: u16 = 0x100d;
+pub const INITIATE_CAPTURE: u16 = 0x100e;
+pub const SET_OBJECT_PROTECTION: u16 = 0x1012;
+pub const GET_DEVICE_PROP_DESC: u16 = 0x1014;
+pub const RESET_DEVICE_PROP_VALUE: u16 = 0x1017;
+pub const TERMINATE_OPEN_CAPTURE: u16 = 0x1018;
+pub const INITIATE_OPEN_CAPTURE: u16 = 0x101c;
+pub const GET_OBJECT_PROPS_SUPPORTED: u16 = 0x9801;
+pub const GET_OBJECT_PROP_DESC: u16 = 0x9802;
+pub const GET_OBJECT_PROP_VALUE: u16 = 0x9803;
+pub const SET_OBJECT_PROP_VALUE: u16 = 0x9804;
+pub const DEVICE_BUSY: u16 = 0x2019;
+pub const INVALID_OBJECT_HANDLE: u16 = 0x2009;
+pub const DEVICE_PROP_NOT_SUPPORTED: u16 = 0x200a;
+pub const OPERATION_NOT_SUPPORTED: u16 = 0x2005;
+
+mod event;
+mod managed;
+mod operations;
+mod property;
+pub use dataset::{StorageInfo, checked_string};
+pub use event::{Event, EventSource};
+pub use managed::{ManagedTransport, TransactionHandler};
+pub use property::{DataType, ObjectProperty, Property, PropertyForm, Scalar, Value};
