@@ -1,7 +1,8 @@
 # Bounded whole-object transfers
 
 `StreamingTransport` adds `receive_into` and `send_from` to the existing
-`Transport` contract. Both `UsbTransport` and `StreamTransport` implement it.
+`Transport` contract. It is implemented by `UsbTransport`, `StreamTransport`
+and the [standard PTP/IP command channel](IP.md).
 Existing collected-container sessions and managed transports remain available.
 
 Use `Session::download_to(operation, params, sink)` for an incoming data phase.

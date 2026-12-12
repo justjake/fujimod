@@ -523,3 +523,159 @@ fn explicit_limits_and_invalid_names_refuse_before_writes() {
         assert!(sent_packets(&sent).is_empty());
     });
 }
+
+#[derive(Default)]
+struct Sink {
+    lengths: Vec<usize>,
+    writes: Vec<Vec<u8>>,
+    refuse: bool,
+}
+impl fujimod_ptp::ChunkSink for Sink {
+    fn begin(&mut self, header: Container<usize>) -> fujimod_ptp::Result<()> {
+        assert_eq!(header.kind, ContainerKind::Data);
+        assert_eq!(header.code, fujimod_ptp::GET_OBJECT);
+        self.lengths.push(header.payload);
+        Ok(())
+    }
+    fn write(&mut self, bytes: &[u8]) -> fujimod_ptp::Result<()> {
+        if self.refuse {
+            return Err(fujimod_ptp::Error::Transport("disk full".into()));
+        }
+        self.writes.push(bytes.to_vec());
+        Ok(())
+    }
+}
+
+#[test]
+fn streaming_retains_packet_boundaries_and_accepts_empty_terminal_data() {
+    block_on(async {
+        let incoming = [
+            data_start(7, 83),
+            data(10, 7, &[1; 52]),
+            packet(13, &[]),
+            data(12, 7, &[2; 31]),
+            control(7, 0x2001, 7, &[83]),
+            data_start(8, 0),
+            data(12, 8, &[]),
+            control(7, 0x2001, 8, &[]),
+            control(7, 0x2002, 9, &[]),
+            control(7, 0x2001, 10, &[11]),
+        ]
+        .concat();
+        let (c, _, sent, _) = connected(
+            incoming,
+            vec![],
+            Limits {
+                packet_bytes: 64,
+                ..Limits::default()
+            },
+        )
+        .await;
+        let mut s = Session::attached(c, 7);
+        let mut sink = Sink::default();
+        let response = s.download_to(0x1009, &[3], &mut sink).await.unwrap();
+        assert_eq!(response, [83]);
+        s.download_to(0x1009, &[4], &mut sink).await.unwrap();
+        assert!(matches!(
+            s.download_to(0x1009, &[5], &mut sink).await,
+            Err(fujimod_ptp::Error::Response { code: 0x2002, .. })
+        ));
+        assert_eq!(s.call(0x1004, &[], None).await.unwrap().params, [11]);
+        assert_eq!(sink.lengths, [83, 0]);
+        assert_eq!(sink.writes, [vec![1; 52], vec![2; 31]]);
+        assert!(sent_packets(&sent).contains(&(14, vec![])));
+    })
+}
+
+#[test]
+fn streaming_rejects_bad_lengths_before_payload_and_poisoned_streams_do_not_resume() {
+    block_on(async {
+        for (input, refuse, expected_headers) in [
+            (data_start(1, 101), false, 0),
+            (data_start(1, u64::MAX), false, 0),
+            ([data_start(1, 3), data(12, 1, &[1, 2])].concat(), false, 1),
+            (
+                [data_start(1, 3), data(12, 1, &[1, 2, 3, 4])].concat(),
+                false,
+                1,
+            ),
+            (
+                [data_start(1, 3), data(12, 2, &[1, 2, 3])].concat(),
+                false,
+                1,
+            ),
+            (
+                [data_start(1, 3), data(12, 1, &[1, 2, 3])].concat(),
+                true,
+                1,
+            ),
+        ] {
+            let (c, _, _, _) = connected(
+                input,
+                vec![],
+                Limits {
+                    data_bytes: 100,
+                    ..Limits::default()
+                },
+            )
+            .await;
+            let mut s = Session::attached(c, 1);
+            let mut sink = Sink {
+                refuse,
+                ..Default::default()
+            };
+            assert!(s.download_to(0x1009, &[1], &mut sink).await.is_err());
+            assert_eq!(sink.lengths.len(), expected_headers);
+            assert!(sink.writes.is_empty());
+            assert!(s.call(0x1004, &[], None).await.is_err());
+            assert!(s.into_inner().is_poisoned());
+        }
+    });
+}
+
+#[test]
+fn streaming_upload_consumes_only_declared_bytes_and_rejects_short_input() {
+    block_on(async {
+        for n in [0, 52, 53, 104] {
+            let (c, _, sent, _) = connected(
+                control(7, 0x2001, 1, &[]),
+                vec![],
+                Limits {
+                    packet_bytes: 64,
+                    ..Limits::default()
+                },
+            )
+            .await;
+            let mut s = Session::attached(c, 1);
+            let input = vec![7; n + 1];
+            let mut source = &input[..];
+            s.upload_from(0x100d, &[], n as u32, &mut source)
+                .await
+                .unwrap();
+            assert_eq!(source, &[7]);
+            let packets = sent_packets(&sent);
+            assert_eq!(&packets[2].1[4..], &(n as u64).to_le_bytes());
+            assert_eq!(packets.last().unwrap().0, 12);
+            let payloads = &packets[3..];
+            assert_eq!(payloads.len(), n.div_ceil(52).max(1));
+            let mut length = 0;
+            for (kind, body) in payloads {
+                assert!(matches!(*kind, 10 | 12));
+                assert_eq!(&body[..4], &1u32.to_le_bytes());
+                assert!(body.len() <= 56);
+                assert!(body[4..].iter().all(|v| *v == 7));
+                length += body.len() - 4;
+            }
+            assert_eq!(length, n);
+        }
+        let (c, _, sent, _) = connected(vec![], vec![], Limits::default()).await;
+        let mut s = Session::attached(c, 1);
+        assert!(
+            s.upload_from(0x100d, &[], 4, &mut &[1u8, 2][..])
+                .await
+                .is_err()
+        );
+        assert!(s.into_inner().is_poisoned());
+        assert_eq!(sent_packets(&sent).last().unwrap().0, 9);
+    });
+}

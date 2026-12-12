@@ -16,12 +16,18 @@ connection number and version. InitFail returns an error containing its reason.
 
 The command channel buffers a Command until the next Data send or receive
 reveals the direction. Uploads use operation phase 2; receive/no-data operations
-use phase 1. It translates StartData/Data/EndData into one bounded data container,
-validates transaction IDs and declared length, and translates operation replies
-into Response containers. Outbound data is split to the configured packet size;
-even a zero-length phase sends its terminal packet. `Limits::data_bytes` bounds
-the collected phase, so this adapter is not a constant-memory streaming download
-transport. Unknown-length phases are rejected when they exceed that bound.
+use phase 1. The command channel implements
+[`StreamingTransport`](STREAMING.md). Use `Session::download_to` for large
+objects. StartData supplies the size to the sink before delivery. Each Data
+or EndData packet is checked for transaction and remaining length before
+its payload reaches the sink. A sink failure requires reconnecting.
+`Session::upload_from` reads one packet at a time, using a payload buffer of
+at most 1 MiB. Even a zero-length upload sends its terminal packet.
+
+`Limits::packet_bytes` bounds each incoming packet and `Limits::data_bytes`
+bounds the entire data phase in both directions. Raise the latter explicitly
+for RAW files above 64 MiB. An unknown-length sentinel is rejected. Ordinary
+`Session::call` uses the same validation and collects the payload in memory.
 
 Poll `EventChannel::next_event` independently while command transactions run.
 It decodes events and answers incoming Ping with Pong. The command channel also
