@@ -266,6 +266,34 @@ import XCTest
     add(image)
   }
 
+  func testLandscapeInspectorKeepsSelection() throws {
+    let app = launch()
+    let first = app.buttons.matching(identifier: "importedPhoto").firstMatch
+    try XCTSkipUnless(
+      first.waitForExistence(timeout: 7), "Import a JPEG with the local camera peer.")
+    first.tap()
+    let image = app.descendants(matching: .any)["viewerImage"].firstMatch
+    XCTAssertTrue(image.waitForExistence(timeout: 5))
+    let filename = image.label
+    app.buttons["Info"].tap()
+    let inspector = app.descendants(matching: .any)["photoInspector"].firstMatch
+    XCTAssertTrue(inspector.waitForExistence(timeout: 5))
+    let device = XCUIDevice.shared
+    defer { device.orientation = .portrait }
+    device.orientation = .landscapeLeft
+    let alongside = NSPredicate { _, _ in
+      app.frame.width > app.frame.height && inspector.frame.width > 0 && image.frame.width > 0
+        && image.frame.maxX <= inspector.frame.minX + 1
+    }
+    let ready = XCTNSPredicateExpectation(predicate: alongside, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 8), .completed)
+    XCTAssertEqual(image.label, filename)
+    capture("LandscapeInspector")
+    app.buttons["Info"].tap()
+    XCTAssertTrue(inspector.waitForNonExistence(timeout: 5))
+    XCTAssertEqual(image.label, filename)
+  }
+
   func testBrowseImportedOriginals() throws {
     let app = launch()
     let photos = app.buttons.matching(identifier: "importedPhoto")
