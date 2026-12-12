@@ -1,7 +1,6 @@
 import { For, onSettled, Show } from 'solid-js';
 import { releasePath } from '../patch/releases';
 import { loadLiveReleases, releaseHistory, releaseDate } from '../release-data';
-import { Breadcrumb } from '../ui/Breadcrumb';
 import { SiteFrame } from '../ui/SiteFrame';
 import './releases.css';
 
@@ -10,7 +9,6 @@ export default function Releases() {
   return (
     <SiteFrame>
       <main class="releases-page">
-        <Breadcrumb current="Releases" />
         <h1>Releases</h1>
         <ol>
           <For each={releaseHistory()} fallback={<li>No releases yet.</li>}>
