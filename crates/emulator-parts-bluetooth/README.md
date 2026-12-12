@@ -181,7 +181,7 @@ connect as a simulated phone, exchange ATT MTUs and enumerate characteristics
 through the camera UART. Success requires the Fujifilm identity characteristic.
 The [phone](../emulator-camera/examples/bluetooth/phone.rs) allows two guest
 seconds per request, subject to the overall time and instruction limits. It
-stops on other L2CAP channels. All three checks fail on a missed milestone
+stops on other L2CAP channels. All checks fail on a missed milestone
 or an unmodeled transfer. Test the phone with scripted replies using
 `cargo test -p fujimod-emulator-camera --example bluetooth`.
 
@@ -191,6 +191,24 @@ the controller download, switched baud again and issued LE Rand (`0x2018`).
 Subsequent runs reached Write Voice Setting (`0x0c26`), Write Inquiry Mode
 (`0x0c45`) and Write Page Timeout (`0x0c18`). Advertising, discovery and
 registration with camera firmware still need confirmation.
+
+### Passive advertising check
+
+Use `--expect advertising-cycle` in the boot example to watch a peripheral
+without connecting to it. The first active advertisement is the baseline.
+The check requires a change in advertising data or scan response, followed
+by an exact match of both fields, the address and address type. Disabling
+and re-enabling the same payload or rotating only the address cannot pass.
+
+The runner logs guest milliseconds and transition names without printing
+advertisement contents. It samples at execution slice boundaries, so a
+transition entirely within one slice can go unseen. The check observes
+controller state only. It neither loads a mod nor identifies a sender.
+The [UART tests](../emulator-camera/examples/bluetooth/advertising.rs) use
+scripted HCI commands. Run them with
+`cargo test -p fujimod-emulator-camera --example bluetooth advertising`.
+
+### References and tests
 
 Run `cargo test -p fujimod-emulator-parts-bluetooth` for controller tests and
 `cargo test -p fujimod-emulator-ip-arm -p fujimod-emulator-xp5-board --lib bluetooth` for UART and resolved board tests.
