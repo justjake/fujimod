@@ -1,7 +1,7 @@
 //! In-camera RAF development without a filesystem or a batch manifest.
 //! One exclusive RAW conversion session owns the camera's working image.
 use crate::{
-    output::{Format, PREFIX_LIMIT},
+    output::{Format, Probe},
     profile::{Profile, ProfilePass, Settings},
     run::{self, Camera, RAW_CONVERSION_PROFILE, SEND_OBJECT, START_RAW_CONVERSION},
 };
@@ -196,7 +196,9 @@ impl<'a, T: Transport> Development<'a, T> {
             .object(handle)
             .await
             .map_err(|e| e.to_string())?;
-        let format = Format::identify(&image[..image.len().min(PREFIX_LIMIT)])?;
+        let mut probe = Probe::default();
+        probe.push(&image);
+        let format = probe.format()?;
         self.state = State::Downloaded(handle);
         Ok(Image {
             format,
@@ -249,13 +251,13 @@ impl<'a, T: StreamingTransport> Development<'a, T> {
         let handle = self.available().await?;
         let mut checked = ImageSink {
             sink,
-            prefix: Vec::new(),
+            probe: Probe::default(),
         };
         self.session
             .download_to(ptp::GET_OBJECT, &[handle], &mut checked)
             .await
             .map_err(|e| e.to_string())?;
-        let format = Format::identify(&checked.prefix)?;
+        let format = checked.probe.format()?;
         self.state = State::Downloaded(handle);
         Ok(format)
     }
@@ -264,15 +266,14 @@ impl<'a, T: StreamingTransport> Development<'a, T> {
 // File headers can straddle arbitrary transport chunk boundaries.
 struct ImageSink<'a, S> {
     sink: &'a mut S,
-    prefix: Vec<u8>,
+    probe: Probe,
 }
 impl<S: ChunkSink> ChunkSink for ImageSink<'_, S> {
     fn begin(&mut self, header: ptp::Container<usize>) -> ptp::Result<()> {
         self.sink.begin(header)
     }
     fn write(&mut self, bytes: &[u8]) -> ptp::Result<()> {
-        let n = bytes.len().min(PREFIX_LIMIT - self.prefix.len());
-        self.prefix.extend_from_slice(&bytes[..n]);
+        self.probe.push(bytes);
         self.sink.write(bytes)
     }
 }

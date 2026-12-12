@@ -410,8 +410,8 @@ pub async fn execute<T: ptp::StreamingTransport>(
             crate::jpeg::inspect(&image.header)
         } else {
             image
-                .format
-                .dimensions(&image.header)
+                .probe
+                .dimensions()
                 .map(|(width, height)| crate::jpeg::Summary {
                     width,
                     height,
