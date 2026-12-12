@@ -13,6 +13,9 @@ and the existing workspace JPEG reader as format references. No external photogr
 quick-xml crate. MakerNote field bytes use Fujifilm's little-endian,
 MakerNote-relative addressing independently of the containing TIFF byte order.
 
+[`embedded_thumbnail`](THUMBNAIL.md) borrows a JPEG thumbnail from a JPEG or
+RAF prefix when the EXIF directory and thumbnail fit within the supplied bytes.
+
 `write_jpeg_gps`, `write_tiff_gps`, `write_raf_gps`, and `write_heif_gps` return new
 bytes. They write latitude, longitude, optional altitude and GPS version. TIFF
 appends replacement IFD0/GPS directories while keeping existing payloads and their

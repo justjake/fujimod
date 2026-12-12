@@ -93,6 +93,16 @@ which offers to answer and which camera requests to accept. This workflow
 handles discovery, connection, progress and completion, including the case
 where every offered original has a receipt.
 
+Automatic import is the default. For an interactive offer, pass a
+[selection bridge](crates/fujimod/SELECTION.md) to `Receiver::receive_with_picker`.
+Rust owns paging, thumbnail requests, selection limits, resume and completion.
+The app presents the page and replies once to each prompt.
+
+For a platform photo library, wrap the disk in a
+[publication destination](crates/fujimod/PUBLICATION.md). It passes a file path
+to the app and records the platform's acknowledgment separately from local
+storage. Reconcile unknown outcomes before retrying an import.
+
 If the app owns the sockets, use the individual steps below.
 
 1. Follow [PC AUTO SAVE discovery](crates/fuji-wireless/README.md#pc-auto-save)

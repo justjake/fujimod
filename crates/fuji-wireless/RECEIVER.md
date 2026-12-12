@@ -49,3 +49,32 @@ cleanup grace: cancellation drops the pending connection/introduction rather
 than allowing a new command session to open during that grace. Grace applies
 only after session establishment. Ordinary transfer errors use the import
 protocol's existing abort and remain bounded by the overall operation budget.
+
+## Interactive import
+
+`Receiver::receive_with_picker(destination, approve, canceled, limits, picker, progress)`
+accepts a `selection::Picker`. For an existing connection use
+`import::receive_with_picker(session, camera, destination, limits, picker, progress)`.
+The socket owner supplies transport deadlines and cancellation on this lower-level API.
+Use the [app bridge](../fujimod/SELECTION.md) to dispatch a page across threads.
+
+- The defaults allow one million offered items, 24 per page, at most 1024 selected
+  originals totaling up to 32 GiB, and 120 seconds for each page reply. The worker's
+  overall deadline includes selection time. Zero offers finish without a prompt.
+- Each page loads newest first. `item` receives a borrowed JPEG when an unsaved
+  photo advertises a JPEG thumbnail within the 4 MiB default. Set
+  `max_thumbnail_bytes` to zero to disable GetThumb. Refusal leaves the item
+  available without an image. A broken transport ends the session.
+- `Toggle(handle)` updates the active page. `Next` and `Previous` reload metadata.
+  Saved items, duplicate receipt identities, stale handles, invalid navigation
+  and selections above the configured limits abort the offer.
+- `Download` requires a selection. It checks each identity again before
+  downloading newest first. `Done` discards any selection and finishes with
+  zero downloads. Canceling or timing out attempts a protocol abort.
+
+For either import mode, wrap a destination with
+`import::Previews::new(&mut destination, |camera, photo, jpeg| { … })`
+to receive an optional [embedded EXIF thumbnail](../photo-metadata/THUMBNAIL.md)
+during the original transfer. It inspects up to the first 1 MiB, accumulates
+short parts only when necessary, and issues no extra camera reads. Malformed
+or absent thumbnails and nonzero resumes leave the transfer unchanged.
