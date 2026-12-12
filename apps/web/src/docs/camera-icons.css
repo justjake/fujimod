@@ -1,7 +1,75 @@
+.camera-icons {
+  --icon-scale: 2;
+  --icon-paper: #242424;
+  --icon-invert: 1;
+  --icon-width: 45px;
+  --icon-height: 30px;
+}
+
+.camera-icons:has([name='palette'][value='selected']:checked) {
+  --icon-paper: #f4f4f4;
+  --icon-invert: 0;
+}
+
+.camera-icons:has([name='scale'][value='1']:checked) {
+  --icon-scale: 1;
+}
+
+.camera-icons > p,
+.camera-icon-guidelines {
+  max-width: 70ch;
+}
+
+.camera-icon-toolbar {
+  display: flex;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  background: var(--bg, #000);
+  padding: 12px 0;
+  border-bottom: 1px solid var(--docs-line);
+}
+
+.camera-icon-toolbar div {
+  display: flex;
+  padding: 3px;
+  border-radius: 8px;
+  background: #242424;
+}
+
+.camera-icon-toolbar label {
+  position: relative;
+  padding: 5px 12px;
+  color: var(--dim);
+  font-weight: 600;
+  cursor: pointer;
+  border-radius: 6px;
+}
+
+.camera-icon-toolbar input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.camera-icon-toolbar label:has(:focus-visible) {
+  outline: 2px solid currentColor;
+}
+
+.camera-icon-toolbar label:has(:checked) {
+  color: white;
+  background: #505052;
+}
+
 .camera-icons .camera-icon-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(144px, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px 12px;
   columns: auto;
   margin: 12px 0 28px;
 }
@@ -15,45 +83,48 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: baseline;
-  gap: 8px;
-  padding: 10px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
+  gap: 6px;
   color: inherit;
   text-decoration: none;
-  font-size: 0.875rem;
+  line-height: 1.3;
+  font-size: 13px;
 }
 
 .camera-icon-grid a:hover {
-  border-color: currentColor;
   text-decoration: underline;
 }
 
 .camera-icon-format {
   color: var(--dim);
-  font-size: 0.75rem;
+  font-size: 11px;
 }
 
-.camera-icon-palettes {
+.camera-icon-sample {
   display: grid;
   grid-column: 1 / -1;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  overflow: hidden;
-  border-radius: 4px;
-  background: linear-gradient(to right, #242424 50%, #f4f4f4 50%);
-  padding-block: 12px;
+  height: 100px;
+  border-radius: 6px;
+  background: var(--icon-paper);
   place-items: center;
 }
 
-.camera-icon-palettes img {
-  width: 45px;
-  height: 30px;
+.camera-icon-sample img {
+  width: calc(var(--icon-width) * var(--icon-scale));
+  height: calc(var(--icon-height) * var(--icon-scale));
+  filter: invert(var(--icon-invert));
 }
 
-.camera-icon-palettes img:first-child {
-  filter: invert(1);
+.camera-icon-controls {
+  --icon-width: 24px;
+  --icon-height: 24px;
 }
 
-.camera-icon-guidelines {
-  max-width: 62ch;
+.camera-icon-controls img {
+  filter: invert(calc(1 - var(--icon-invert)));
+}
+
+@media (max-width: 1000px) {
+  .camera-icons .camera-icon-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
