@@ -1,7 +1,9 @@
 //! Wireless tether discovery messages (PCSS), independent of socket ownership.
-use crate::{Error, Result};
+use crate::{Camera, Client, Connection, Error, Result};
+use fujimod_ptp::{ObjectInfo, Session, StreamingTransport};
 use futures_lite::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use std::net::{Ipv4Addr, SocketAddrV4};
+use std::{future::Future, time::Duration};
 pub const INVITE_PORT: u16 = 51560;
 pub const DISCOVERY_PORT: u16 = 51562;
 /// Endpoint used by the SDK discovery flow documented on GFX100RF 1.12.
@@ -166,6 +168,23 @@ pub async fn accept_with_profile<S: AsyncRead + AsyncWrite + Unpin>(
     stream: &mut S,
     profile: DiscoveryProfile,
 ) -> Result<Invitation> {
+    let invite = read_invitation(stream, profile).await?;
+    acknowledge(stream).await?;
+    Ok(invite)
+}
+
+async fn acknowledge(stream: &mut (impl AsyncWrite + Unpin)) -> Result<()> {
+    stream
+        .write_all(b"HTTP/1.1 200 OK\r\n\0")
+        .await
+        .map_err(io)?;
+    stream.flush().await.map_err(io)
+}
+
+async fn read_invitation(
+    stream: &mut (impl AsyncRead + Unpin),
+    profile: DiscoveryProfile,
+) -> Result<Invitation> {
     let mut bytes = Vec::new();
     let mut byte = [0; 1];
     loop {
@@ -186,17 +205,184 @@ pub async fn accept_with_profile<S: AsyncRead + AsyncWrite + Unpin>(
                 DiscoveryProfile::Sdk => text.split_terminator("\r\n").count() >= 6,
             };
             if complete {
-                let invite = Invitation::parse_with_profile(&bytes, profile)?;
-                stream
-                    .write_all(b"HTTP/1.1 200 OK\r\n\0")
-                    .await
-                    .map_err(io)?;
-                stream.flush().await.map_err(io)?;
-                return Ok(invite);
+                return Invitation::parse_with_profile(&bytes, profile);
             }
         }
     }
 }
 fn io(e: std::io::Error) -> Error {
     Error::Ptp(fujimod_ptp::Error::Transport(e.to_string()))
+}
+
+/// An open command session. The PCSS invitation and the PTP introduction
+/// describe the peer separately. Neither name authenticates it.
+pub struct Advertised<S> {
+    pub invitation: Invitation,
+    pub camera: Camera,
+    pub session: Connection<S>,
+}
+
+/// Complete advertised-port PCSS tether discovery on an accepted TCP stream.
+/// Pass the socket's actual peer address. Approve the camera and command port
+/// before acknowledgment. The connector must use the selected interface,
+/// keep Nagle enabled and return a fresh, nonblocking command stream.
+/// A single deadline covers invitation, handoff, introduction and OpenSession.
+/// This does not negotiate the SDK discovery variant or request host priority.
+pub async fn connect_advertised<S, C, F>(
+    mut incoming: S,
+    peer: Ipv4Addr,
+    client_name: &str,
+    approve: impl FnOnce(&Invitation) -> bool,
+    connect: impl FnOnce(SocketAddrV4) -> F,
+    timeout: Duration,
+    canceled: impl Future<Output = ()>,
+) -> Result<Advertised<C>>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+    C: AsyncRead + AsyncWrite + Unpin,
+    F: Future<Output = Result<C>>,
+{
+    let client = Client::camera_remote(client_name, Ipv4Addr::UNSPECIFIED)?;
+    crate::remote_session::bounded(timeout, canceled, async move {
+        let invitation = read_invitation(&mut incoming, DiscoveryProfile::AdvertisedPort).await?;
+        if *invitation.camera.ip() != peer
+            || peer.is_unspecified()
+            || peer.is_multicast()
+            || peer.is_broadcast()
+            || !approve(&invitation)
+        {
+            return Err(Error::Protocol("unapproved tether endpoint".into()));
+        }
+        acknowledge(&mut incoming).await?;
+        incoming.close().await.map_err(io)?;
+        drop(incoming);
+        futures_timer::Delay::new(Duration::from_millis(100)).await;
+        let stream = connect(invitation.camera).await?;
+        let (session, camera) = crate::connect(stream, &client).await?;
+        Ok(Advertised {
+            invitation,
+            camera,
+            session,
+        })
+    })
+    .await
+}
+
+/// A D20E change signals a refresh. Its value is not an object handle or
+/// the number of exposures to read.
+pub const FREE_SDRAM_IMAGES: u16 = 0xd20e;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Update {
+    pub changes: Vec<(u16, u32)>,
+    /// None means no refresh, Some(empty) means the refreshed list is empty.
+    pub handles: Option<Vec<u32>>,
+}
+
+/// Refresh the full list after connecting or after a missed change. This can
+/// include existing files. A listed handle alone never authorizes deletion.
+pub async fn refresh<T: StreamingTransport>(
+    s: &mut Session<T>,
+    max_objects: usize,
+) -> Result<Vec<u32>> {
+    let limit = max_objects.saturating_add(1).saturating_mul(4);
+    let reply = s
+        .download_bounded(fujimod_ptp::GET_OBJECT_HANDLES, &[u32::MAX, 0, 0], limit)
+        .await?;
+    crate::gallery::parse_handles(&reply.data, max_objects)
+}
+
+/// Poll a wireless tether session without acquiring remote shooting priority.
+/// Coalesce multiple D20E changes into one list request. If refreshing fails,
+/// call refresh explicitly because reading the change list consumes it.
+pub async fn poll<T: StreamingTransport>(s: &mut Session<T>, max_objects: usize) -> Result<Update> {
+    // D212 has a 16-bit count and six bytes per entry.
+    let reply = s
+        .download_bounded(
+            fujimod_ptp::GET_DEVICE_PROP_VALUE,
+            &[crate::EVENTS.into()],
+            2 + 6 * usize::from(u16::MAX),
+        )
+        .await?;
+    let changes = crate::state::parse_events(&reply.data)?;
+    if !reply.data.is_empty() && reply.data.len() != 2 + 6 * changes.len() {
+        return Err(Error::Protocol("trailing tether event bytes".into()));
+    }
+    let handles = if changes.iter().any(|&(code, _)| code == FREE_SDRAM_IMAGES) {
+        Some(refresh(s, max_objects).await?)
+    } else {
+        None
+    };
+    Ok(Update { changes, handles })
+}
+
+/// Look up one file. The standard ObjectInfo dataset fits in 2,096 bytes
+/// including four maximum-length PTP strings. Allow room for vendor fields.
+pub async fn inspect<T: StreamingTransport>(s: &mut Session<T>, handle: u32) -> Result<ObjectInfo> {
+    if matches!(handle, 0 | u32::MAX) {
+        return Err(Error::Protocol("expected one tether object".into()));
+    }
+    let reply = s
+        .download_bounded(fujimod_ptp::GET_OBJECT_INFO, &[handle], 4096)
+        .await?;
+    Ok(ObjectInfo::parse(&reply.data)?)
+}
+
+/// Read an explicitly selected object into a fresh temporary destination.
+/// Supply a snapshot from [inspect]. Publish only on success, using a unique
+/// local name even if successive captures share a filename. No progress
+/// properties, saved-list updates or camera deletes are sent.
+pub async fn receive<T: StreamingTransport>(
+    s: &mut Session<T>,
+    handle: u32,
+    expected: &ObjectInfo,
+    mut write: impl AsyncWrite + Unpin,
+) -> Result<()> {
+    if matches!(handle, 0 | u32::MAX)
+        || matches!(expected.size, 0 | u32::MAX)
+        || expected.association_type != 0
+        || expected.format == 0x3001
+    {
+        return Err(Error::Protocol("expected a file of known size".into()));
+    }
+    if inspect(s, handle).await? != *expected {
+        return Err(Error::Protocol(
+            "tether object changed before transfer".into(),
+        ));
+    }
+    let mut offset = 0;
+    while offset < expected.size {
+        let limit = (expected.size - offset).min(crate::PART) as usize;
+        let reply = s
+            .download_bounded(
+                fujimod_ptp::GET_PARTIAL_OBJECT,
+                &[handle, offset, crate::PART],
+                limit,
+            )
+            .await?;
+        let part = reply.data;
+        if part.is_empty()
+            || reply
+                .params
+                .first()
+                .is_some_and(|&actual| actual as usize != part.len())
+        {
+            return Err(Error::Protocol("invalid tether transfer length".into()));
+        }
+        write
+            .write_all(&part)
+            .await
+            .map_err(|e| Error::Destination(e.to_string()))?;
+        offset += part.len() as u32;
+    }
+    write
+        .flush()
+        .await
+        .map_err(|e| Error::Destination(e.to_string()))?;
+    if inspect(s, handle).await? != *expected {
+        return Err(Error::Protocol(
+            "tether object changed during transfer".into(),
+        ));
+    }
+    Ok(())
 }

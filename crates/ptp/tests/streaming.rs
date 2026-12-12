@@ -298,3 +298,70 @@ fn usb_missing_terminating_zlp_fails() {
         assert!(session.call(GET_DEVICE_INFO, &[], None).await.is_err());
     });
 }
+
+#[test]
+fn bounded_download_collects_payload_response_parameters_and_events() {
+    futures_lite::future::block_on(async {
+        for payload in [vec![], vec![7; 19]] {
+            let mut input = encoded(ContainerKind::Event, 0x4002, 99, &42u32.to_le_bytes());
+            input.extend(encoded(
+                ContainerKind::Data,
+                GET_PARTIAL_OBJECT,
+                1,
+                &payload,
+            ));
+            input.extend(encoded(
+                ContainerKind::Response,
+                RESPONSE_OK,
+                1,
+                &(payload.len() as u32).to_le_bytes(),
+            ));
+            let mut s = Session::attached(
+                StreamTransport::new(Fragmented {
+                    input: Cursor::new(input),
+                    output: vec![],
+                }),
+                1,
+            );
+            let reply = s
+                .download_bounded(GET_PARTIAL_OBJECT, &[42, 0, 19], payload.len())
+                .await
+                .unwrap();
+            assert_eq!(reply.data, payload);
+            assert_eq!(reply.params, [payload.len() as u32]);
+            assert_eq!(s.take_event().unwrap().params, [42]);
+            let io = s.into_inner().into_inner();
+            assert_eq!(
+                io.output,
+                encoded(
+                    ContainerKind::Command,
+                    GET_PARTIAL_OBJECT,
+                    1,
+                    &[42u32.to_le_bytes(), 0u32.to_le_bytes(), 19u32.to_le_bytes()].concat()
+                )
+            );
+        }
+    });
+}
+
+#[test]
+fn bounded_download_rejects_oversize_before_payload_and_cannot_resume() {
+    futures_lite::future::block_on(async {
+        let input = encoded(ContainerKind::Data, GET_OBJECT, 1, b"oversized");
+        let mut s = Session::attached(
+            StreamTransport::new(Fragmented {
+                input: Cursor::new(input),
+                output: vec![],
+            }),
+            1,
+        );
+        assert!(s.download_bounded(GET_OBJECT, &[42], 2).await.is_err());
+        assert!(s.download_bounded(GET_OBJECT, &[42], 20).await.is_err());
+        let io = s.into_inner().into_inner();
+        assert_eq!(io.input.position(), 12, "payload must remain unread");
+        assert_eq!(
+            io.output,
+            encoded(ContainerKind::Command, GET_OBJECT, 1, &42u32.to_le_bytes())
+        );
+    });
+}

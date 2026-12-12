@@ -221,6 +221,25 @@ impl crate::ChunkSink for RejectData {
     }
 }
 impl<T: crate::StreamingTransport> Session<T> {
+    /// Collect one bounded incoming data phase, retaining response parameters.
+    /// Rejects an oversized advertised length before allocating payload storage.
+    /// Session transaction checks and cancellation/reconnect rules match download_to.
+    pub async fn download_bounded(
+        &mut self,
+        operation: u16,
+        params: &[u32],
+        max_bytes: usize,
+    ) -> Result<Reply> {
+        let mut sink = BoundedBuffer {
+            data: Vec::new(),
+            maximum: max_bytes,
+        };
+        let params = self.download_to(operation, params, &mut sink).await?;
+        Ok(Reply {
+            params,
+            data: sink.data,
+        })
+    }
     /// Download a whole data phase with bounded memory. The sink validates its
     /// advertised size in `begin` and can cancel by returning an error. Errors
     /// or dropping this future leave the session pending; reconnect before reuse.
@@ -312,5 +331,29 @@ impl<T: crate::StreamingTransport> Session<T> {
                 _ => return Err(Error::Protocol("missing streamed header".into())),
             }
         }
+    }
+}
+
+struct BoundedBuffer {
+    data: Vec<u8>,
+    maximum: usize,
+}
+impl crate::ChunkSink for BoundedBuffer {
+    fn begin(&mut self, header: Container<usize>) -> Result<()> {
+        if header.payload > self.maximum {
+            return Err(Error::Protocol("download byte limit".into()));
+        }
+        self.data
+            .try_reserve_exact(header.payload)
+            .map_err(|_| Error::Protocol("download allocation failed".into()))?;
+        self.maximum = header.payload;
+        Ok(())
+    }
+    fn write(&mut self, bytes: &[u8]) -> Result<()> {
+        if bytes.len() > self.maximum.saturating_sub(self.data.len()) {
+            return Err(Error::Protocol("download byte limit".into()));
+        }
+        self.data.extend_from_slice(bytes);
+        Ok(())
     }
 }
