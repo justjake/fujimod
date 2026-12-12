@@ -28,11 +28,17 @@ let helper = (
 ): number => {
   throw Error('unexpected helper');
 };
+const unexpectedWideImport = (): never => {
+  throw Error('budget guard must run without guest memory or helpers');
+};
 const module = new WebAssembly.Module(readFileSync(filename));
 const instance = new WebAssembly.Instance(module, {
   env: {
     memory,
     table,
+    load64: unexpectedWideImport,
+    store64: unexpectedWideImport,
+    helper64: unexpectedWideImport,
     load: (...args: Parameters<typeof load>) => load(...args),
     store: (...args: Parameters<typeof store>) => store(...args),
     helper: (...args: Parameters<typeof helper>) => helper(...args),
@@ -53,7 +59,26 @@ const random = () => {
   seed ^= seed << 5;
   return seed >>> 0;
 };
-if (name === 'scalar') {
+if (name === 'budget') {
+  reg(14, env);
+  for (let index = 0; index < 4; index++) {
+    const local = (index & 1) !== 0;
+    for (const mode of [0n, 1n, 2n, 3n, 4n, 5n, 0x100000002n]) {
+      for (const pause of [undefined, 0, 1]) {
+        for (const budget of [-1n, 0n, 6n, 7n, 8n, 0x100000005n, -(1n << 63n)]) {
+          view.setUint32(env + 12, pause === undefined ? 0 : scratch, true);
+          view.setUint32(scratch, pause ?? 1, true);
+          view.setBigUint64(env + 16, mode, true);
+          view.setBigInt64(env + 24, budget, true);
+          const left = BigInt.asIntN(64, budget - 7n);
+          const debit = !pause && (mode === 2n || (mode === 5n && local)) && left >= 0n;
+          assert.equal(f[`b${index}`](env, bank, scratch, 0x5000), (debit ? 1n : 2n) << 32n);
+          assert.equal(view.getBigInt64(env + 24, true), debit ? left : budget);
+        }
+      }
+    }
+  }
+} else if (name === 'scalar') {
   const binary = [
     (a: number, b: number) => a + b,
     (a: number, b: number) => a - b,

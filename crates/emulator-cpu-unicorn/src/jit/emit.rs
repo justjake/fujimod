@@ -363,6 +363,30 @@ impl Body {
                 }
                 return Ok(true);
             }
+            Operation::Debit {
+                base,
+                count,
+                local,
+                target: address,
+            } => {
+                let layout = environment
+                    .helper
+                    .as_ref()
+                    .ok_or("missing TCI budget layout")?;
+                if self.forward_block.is_none() {
+                    self.constant(target(address)?);
+                    self.constant(target(&instruction.next)?);
+                }
+                self.budget_miss(*base, *count, *local, layout);
+                if self.forward_block.is_some() {
+                    self.forward_branch(target(address)?, true)?;
+                } else {
+                    self.emit(&[0x1b]);
+                    self.set(DISPATCH);
+                    self.emit(&[0x0c, 1]);
+                }
+                return Ok(true);
+            }
             Operation::BranchIf {
                 lhs,
                 rhs,

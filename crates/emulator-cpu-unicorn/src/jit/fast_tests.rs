@@ -90,7 +90,7 @@ fn direct_memory_preserves_flags_hooks_alignment_and_live_tlb() {
 }
 fn helper_environment() -> Environment {
     Environment {
-        helper: Some(HelperLayout::new(&[1, 0x4100, 128, 0, 132, 4, 8, 0]).unwrap()),
+        helper: Some(HelperLayout::new(&[2, 0x4100, 128, 0, 132, 4, 8, 0, 12, 16, 24]).unwrap()),
         helpers: [
             (1, HelperKind::Other),
             (2, HelperKind::Other),
@@ -175,4 +175,44 @@ fn refuses_malformed_typed_arguments_and_layouts() {
         assert!(HelperLayout::new(raw).is_err());
     }
     assert!(MemoryLayout::new(&[]).is_err());
+}
+
+#[test]
+fn budget_guard_preserves_hook_fallback_and_full_width_accounting() {
+    let mut cases = Vec::new();
+    for backward in [false, true] {
+        for local in [false, true] {
+            let mut ops = vec![
+                Operation::Debit {
+                    base: r(14),
+                    count: 7,
+                    local,
+                    target: 0x5020,
+                },
+                Operation::Exit { value: 1 },
+                Operation::Exit { value: 2 },
+            ];
+            if backward {
+                // The helper block precedes the guard so the general dispatcher
+                // must resolve its taken edge, unlike the forward-only body.
+                ops = vec![
+                    Operation::Branch { target: 0x5020 },
+                    Operation::Exit { value: 2 },
+                    Operation::Debit {
+                        base: r(14),
+                        count: 7,
+                        local,
+                        target: 0x5010,
+                    },
+                    Operation::Exit { value: 1 },
+                ];
+            }
+            cases.push(ops);
+        }
+    }
+    run(
+        "budget",
+        compile_for(Guest::Aarch64, cases, &helper_environment()),
+        &[],
+    );
 }

@@ -1,0 +1,131 @@
+--- a/qemu/tcg/tci/tcg-target.h
++++ b/qemu/tcg/tci/tcg-target.h
+@@ -42,4 +42,5 @@
+
+ #define TCG_TARGET_INTERPRETER 1
++#define TCG_TARGET_HAS_embedder_debit 1
+ #define TCG_TARGET_INSN_UNIT_SIZE 1
+ #define TCG_TARGET_TLB_DISPLACEMENT_BITS 32
+--- a/qemu/include/tcg/tcg-opc.h
++++ b/qemu/include/tcg/tcg-opc.h
+@@ -176,5 +176,5 @@
+ DEF(brcond_i64, 0, 2, 2, TCG_OPF_BB_END | IMPL64)
+ #ifdef TCG_TARGET_HAS_embedder_debit
+-DEF(embedder_debit, 0, 1, 3, TCG_OPF_BB_END | TCG_OPF_SIDE_EFFECTS | IMPL64)
++DEF(embedder_debit, 0, 1, 3, TCG_OPF_BB_END | TCG_OPF_SIDE_EFFECTS)
+ #endif
+ DEF(ext8s_i64, 1, 1, 0, IMPL64 | IMPL(TCG_TARGET_HAS_ext8s_i64))
+--- a/qemu/accel/tcg/translator.c
++++ b/qemu/accel/tcg/translator.c
+@@ -262,4 +262,18 @@
+     tcg_gen_brcondi_i32(tcg_ctx, TCG_COND_NE, stop, 0, body);
+
++    /* A wasm32 host only admits mode 2 for non-Thumb blocks, plus
++     * mode 5 for private A64 blocks. Keep the stop test above and send
++     * pauses, mode mismatches and budget misses to the usual hook. */
++    if (!uc->embedder_tb_thumb && !uc->embedder_guard_diagnostics) {
++        ucp = tcg_const_ptr(tcg_ctx, uc);
++        guard->native_debit = tcg_emit_op(tcg_ctx, INDEX_op_embedder_debit);
++        guard->native_debit->args[0] = tcgv_ptr_arg(tcg_ctx, ucp);
++        guard->native_debit->args[1] = label_arg(helper);
++        helper->refs++;
++        tcg_temp_free_ptr(tcg_ctx, ucp);
++        tcg_gen_br(tcg_ctx, body);
++        goto emit_helper;
++    }
++
+     TCGv_ptr pause_requested;
+     if (fixed_pause) {
+@@ -283,17 +297,4 @@
+         gen_set_label(tcg_ctx, pause_checked);
+     }
+-
+-#ifdef TCG_TARGET_HAS_embedder_debit
+-    if (coarse_a64 && !uc->embedder_tb_thumb && !uc->embedder_guard_diagnostics) {
+-        ucp = tcg_const_ptr(tcg_ctx, uc);
+-        guard->native_debit = tcg_emit_op(tcg_ctx, INDEX_op_embedder_debit);
+-        guard->native_debit->args[0] = tcgv_ptr_arg(tcg_ctx, ucp);
+-        guard->native_debit->args[1] = label_arg(helper);
+-        helper->refs++;
+-        tcg_temp_free_ptr(tcg_ctx, ucp);
+-        tcg_gen_br(tcg_ctx, body);
+-        goto emit_helper;
+-    }
+-#endif
+
+     // Coarse (2) and exact (1) accounting are translated inline; exact
+@@ -831,5 +832,6 @@
+             if (embedder_guard.native_debit) {
+                 embedder_guard.native_debit->args[2] = db->tb->icount;
+-                embedder_guard.native_debit->args[3] = private_block;
++                embedder_guard.native_debit->args[3] =
++                    uc->arch == UC_ARCH_ARM64 && private_block;
+                 return;
+             }
+--- a/qemu/tcg/tci/tcg-target.inc.c
++++ b/qemu/tcg/tci/tcg-target.inc.c
+@@ -59,4 +59,5 @@
+     { INDEX_op_goto_tb, { NULL } },
+     { INDEX_op_br, { NULL } },
++    { INDEX_op_embedder_debit, { R } },
+
+     { INDEX_op_ld8u_i32, { R, R } },
+@@ -588,4 +589,10 @@
+         set_jmp_reset_offset(s, args[0]);
+         break;
++    case INDEX_op_embedder_debit:
++        tcg_out_r(s, args[0]);
++        tcg_out32(s, args[2]);
++        tcg_out8(s, args[3]);
++        tci_out_label(s, arg_label(args[1]));
++        break;
+     case INDEX_op_br:
+         tci_out_label(s, arg_label(args[0]));
+--- a/qemu/tcg/tci.c
++++ b/qemu/tcg/tci.c
+@@ -659,4 +659,25 @@
+             }
+             break;
++        case INDEX_op_embedder_debit: {
++            struct uc_struct *uc = (void *)tci_read_r(regs, &tb_ptr);
++            uint32_t count = tci_read_i32(&tb_ptr);
++            bool local = *tb_ptr++;
++            label = tci_read_label(&tb_ptr);
++            const uint32_t *pause = uc->embedder_acct.pause_requested;
++            if (!(pause && *pause)) {
++                uint64_t mode = uc->embedder_acct.enabled;
++                if (mode == 2 || (local && mode == 5)) {
++                    /* Match TCG's wrapping subtraction and signed test. */
++                    uint64_t left = (uint64_t)uc->embedder_acct.budget - count;
++                    if (left <= INT64_MAX) {
++                        uc->embedder_acct.budget = left;
++                        break;
++                    }
++                }
++            }
++            tci_assert(tb_ptr == old_code_ptr + op_size);
++            tb_ptr = (uint8_t *)label;
++            continue;
++        }
+         case INDEX_op_br:
+             label = tci_read_label(&tb_ptr);
+--- a/qemu/tcg/tci-wasm.inc.c
++++ b/qemu/tcg/tci-wasm.inc.c
+@@ -62,10 +62,13 @@
+ const uint32_t *uc_embedder_tci_wasm_helper_layout(void)
+ {
+-    static uint32_t layout[8];
+-    const uint32_t value[8] = {
+-        1, (uintptr_t)&tci_tb_ptr, offsetof(CPUArchState, uc),
++    static uint32_t layout[11];
++    const uint32_t value[11] = {
++        2, (uintptr_t)&tci_tb_ptr, offsetof(CPUArchState, uc),
+         offsetof(struct uc_struct, tci_return_pending), offsetof(CPUArchState, CF),
+         offsetof(struct uc_struct, embedder_retry_limit), offsetof(struct uc_struct, cpu),
+-        offsetof(ArchCPU, neg.icount_decr) - offsetof(ArchCPU, parent_obj)
++        offsetof(ArchCPU, neg.icount_decr) - offsetof(ArchCPU, parent_obj),
++        offsetof(struct uc_struct, embedder_acct.pause_requested),
++        offsetof(struct uc_struct, embedder_acct.enabled),
++        offsetof(struct uc_struct, embedder_acct.budget)
+     };
+     memcpy(layout, value, sizeof(layout));

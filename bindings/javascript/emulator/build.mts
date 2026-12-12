@@ -669,6 +669,9 @@ export function build(selected: BuildOptions) {
     unicorn_guest_address_patch_sha256: hash(
       readFileSync(join(unicornRoot, 'patches/wasm-guest-address.patch')),
     ),
+    unicorn_block_budget_patch_sha256: hash(
+      readFileSync(join(unicornRoot, 'patches/wasm-block-budget.patch')),
+    ),
     unicorn_tci_sha256: hash(readFileSync(join(vendor, 'qemu/tcg/tci.c'))),
   };
   const cameraMap = join(out, 'camera.map');
