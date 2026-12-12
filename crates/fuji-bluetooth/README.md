@@ -42,8 +42,8 @@ Protocol references are pinned in [THIRD_PARTY.md](THIRD_PARTY.md). The built-in
 flows follow fuji-bridge, furble and FujiKit public implementations. Source
 reports include X100VI secure firmware 1.32 and basic firmware 1.10/1.11; this
 crate has **scripted transport qualification, not physical-camera qualification**.
-Availability varies by firmware. The GPS reserved field remains zero, as in
-furble; it is not interpreted as speed. Settings payloads remain opaque and
+Availability varies by firmware. The default `sync_location` keeps the GPS
+reserved field zero as in furble. Settings payloads remain opaque and
 should be restored only to their originating body and compatible firmware.
 
 Run `cargo test -p fujimod-fuji-bluetooth` and
@@ -234,6 +234,10 @@ The `device` module adds explicit, independently callable operations:
   `SyncRequest::Location` consumes a single camera prompt. Use a zero timeout
   to poll. The app decides whether to respond and checks location permission
   and fix freshness before sending coordinates.
+- `sync_xapp_location(fix, speed_cm_per_sec)` uses the FFSync XApp layout.
+  Supply measured ground speed in centimeters per second, encoded as a
+  nonnegative signed 32-bit value in bytes 12–15 of the UTC fix. Use this
+  only when the profile and speed are known and the user permits sharing both.
 - `enable_xapp_location_sync()` explicitly reads
   `aab609c4-94dd-4d89-bc60-665d5090b828` and writes `01 00` only when its first byte
   is zero. It returns whether a write occurred, rejects empty/excessive replies,
@@ -252,7 +256,7 @@ The `device` module adds explicit, independently callable operations:
 Missing characteristics fail explicitly. Adapter reads must themselves bound
 allocation; these helpers check returned lengths before parsing/copying. BSSID
 and raw power-state `Debug` output is redacted. Operations do not write an XApp
-application-identification version or change GPS reserved/speed bytes.
+application-identification version.
 
 UTC/time-zone layout, location enablement, BSSID and raw power reads follow
 [FFSync's FujifilmGeo.kt](https://github.com/mwgo/FFSync/blob/886c61be52ae4693df9c82f56b93c7fe55cb2f29/app/src/main/java/pl/mwgo/ffsync/FujifilmGeo.kt)

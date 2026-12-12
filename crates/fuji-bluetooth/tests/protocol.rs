@@ -665,3 +665,45 @@ fn sync_prompts_consume_only_requested_queue_without_writes() {
         camera.into_transport().done();
     });
 }
+
+#[test]
+fn only_xapp_location_encodes_ground_speed() {
+    run(async {
+        let fix = LocationFix {
+            latitude_e7: -5_000_000,
+            longitude_e7: 123_000_000,
+            altitude_m: -14,
+            utc: CameraTime {
+                year: 2026,
+                month: 6,
+                day: 9,
+                hour: 10,
+                minute: 55,
+                second: 2,
+            },
+        };
+        let legacy = fix.encode().unwrap();
+        let mut xapp = legacy;
+        xapp[12..16].copy_from_slice(&[0xd2, 0x04, 0, 0]);
+        let mut camera = Camera::new(
+            Script::new(vec![w(LOCATION, &xapp), w(LOCATION, &legacy)]),
+            Options::default(),
+        );
+        assert!(camera.sync_xapp_location(fix, u32::MAX).await.is_err());
+        assert!(
+            camera
+                .sync_xapp_location(
+                    LocationFix {
+                        latitude_e7: i32::MAX,
+                        ..fix
+                    },
+                    1234
+                )
+                .await
+                .is_err()
+        );
+        camera.sync_xapp_location(fix, 1234).await.unwrap();
+        camera.sync_location(fix).await.unwrap();
+        camera.into_transport().done();
+    });
+}

@@ -1,6 +1,6 @@
 //! Optional device reads and XApp-profile synchronization from public FFSync.
 //! See README and THIRD_PARTY for source revisions and qualification.
-use crate::{Camera, CameraTime, Error, FujiBle, GattClient, Uuid};
+use crate::{Camera, CameraTime, Error, FujiBle, GattClient, LOCATION, LocationFix, Uuid};
 use std::{fmt, time::Duration};
 
 pub const UTC_TIMEZONE: Uuid = Uuid::from_u128(0xc52edbce_1fe2_4ecc_9483_907e6592be9e);
@@ -114,6 +114,22 @@ impl<G: GattClient> Camera<G> {
         self.require(&[UTC_TIMEZONE]).await?;
         self.gatt.write(UTC_TIMEZONE, &bytes).await
     }
+    /// Send a fresh UTC fix with measured ground speed in centimeters per second.
+    /// Select this only for the XApp profile with the FFSync speed layout.
+    /// Use `sync_location` to keep bytes 12..16 zero on other profiles.
+    pub async fn sync_xapp_location(
+        &mut self,
+        fix: LocationFix,
+        speed_cm_per_sec: u32,
+    ) -> Result<(), Error> {
+        let speed =
+            i32::try_from(speed_cm_per_sec).map_err(|_| Error::Invalid("location speed"))?;
+        let mut bytes = fix.encode()?;
+        bytes[12..16].copy_from_slice(&speed.to_le_bytes());
+        self.require(&[LOCATION]).await?;
+        self.gatt.write(LOCATION, &bytes).await
+    }
+
     /// Explicitly enable camera location synchronization: read first, write
     /// 01 00 only when byte zero is zero, matching FFSync. No disable encoding
     /// or meaning for other flag bytes is inferred. Returns whether it wrote.
