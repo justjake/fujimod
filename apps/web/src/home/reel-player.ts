@@ -1,124 +1,114 @@
-import { artwork, cut, groups, intro, outro, type Group } from './reel-direction';
-import { featureMedia, reelMedia } from './feature-media';
+import { cut, direction, groups, type Group, type Cut } from './reel-direction';
+import { reelMedia } from './feature-media';
 
 const root = '/artifacts/docs/';
 
-function halationSamples() {
-  const photos = featureMedia()('halation_strength_item')?.photos;
-  const off = photos?.find((photo) => photo.label === 'OFF');
-  const ultra = photos?.find((photo) => photo.label.startsWith('ULTRA ·'));
-  return off && ultra ? [root + off.image, root + ultra.image] : [];
-}
-
-/** One visible reel, one decoder. While the clip plays, the media clock
- * drives the graphics too, so buffering cannot advance past the result. */
+/** Play inline, including on iOS. There is no separate intro clock or delayed
+ * play call. A tap can start the selected video within its user gesture. */
 export function player(
-  canvas: HTMLCanvasElement,
   video: HTMLVideoElement,
+  scene: HTMLElement,
   progress: HTMLElement,
   selection: (group: Group) => void,
   playback: (playing: boolean) => void,
+  caption: (label: string) => void,
 ) {
-  const c = canvas.getContext('2d')!;
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
   let visible = false;
-  let playing = !motion.matches;
-  let frame = 0;
-  let previous = 0;
-  let elapsed = 0;
+  let requested = !motion.matches;
   let group: Group;
-  let graphics: ReturnType<typeof artwork> | undefined;
-  let clip: ReturnType<typeof cut>;
-  let ready = false;
-
-  const clipLength = () => (clip ? (clip.end - clip.start) / clip.rate : 0);
-  const finished = () => elapsed >= intro + clipLength() + outro;
+  let clip: Cut | undefined;
+  let frame = 0;
+  let attempt = 0;
+  let lastTitle = '';
 
   function draw() {
-    const duration = clipLength();
-    const end = intro + duration;
-    progress.style.transform = `scaleX(${elapsed / (end + outro)})`;
-    if (!ready || !graphics) return;
-    const ending = elapsed >= intro + duration / 2;
-    const alpha = Math.min(1, (elapsed - intro) / 0.4, (end - elapsed) / 0.4);
-    const footage = alpha > 0 && video.readyState >= 2;
-    if (alpha > 0 && !footage) return;
-    if (alpha < 1) graphics.draw(c, ending ? Math.max(0, elapsed - end) : elapsed, ending);
-    if (footage) {
-      c.globalAlpha = alpha;
-      c.drawImage(video, 0, 0, 1200, 800);
-      c.globalAlpha = 1;
+    if (!clip) return;
+    const time = Math.max(clip.start, video.currentTime);
+    const shot = direction(group, clip, time);
+    if (shot.title !== lastTitle) {
+      lastTitle = shot.title;
+      caption(lastTitle);
     }
+    scene.style.opacity = String(shot.photo);
+    scene.style.setProperty('--crop', shot.crop + '%');
+    video.style.transformOrigin = shot.origin;
+    video.style.transform = 'scale(' + shot.zoom + ')';
+    progress.style.transform =
+      'scaleX(' + Math.min(1, (time - clip.start) / (clip.end - clip.start)) + ')';
   }
-
-  function tick(now: number) {
-    frame = 0;
-    const delta = previous ? Math.min(0.1, (now - previous) / 1000) : 0;
-    previous = now;
-    if (elapsed < intro) elapsed = Math.min(intro, elapsed + delta);
-    else if (clip && elapsed < intro + clipLength()) {
-      if (!video.seeking) {
-        if (video.currentTime >= clip.end - 0.025 || video.ended) {
-          video.pause();
-          elapsed = intro + clipLength();
-        } else {
-          if (video.paused)
-            void video.play().catch((error) => {
-              if (error.name !== 'AbortError') pause();
-            });
-          elapsed = intro + Math.max(0, (video.currentTime - clip.start) / clip.rate);
-        }
-      }
-    } else elapsed += delta;
-    if (finished()) {
-      if (motion.matches) {
-        pause();
-        return;
-      }
-      select(groups[(groups.indexOf(group) + 1) % groups.length]);
-      return;
-    }
-    draw();
-    frame = requestAnimationFrame(tick);
-  }
-
-  function sync() {
+  function tick() {
     cancelAnimationFrame(frame);
-    previous = 0;
-    if (playing && visible && ready && !document.hidden) frame = requestAnimationFrame(tick);
-    else video.pause();
-    playback(playing);
+    draw();
+    if (!clip || !requested || !visible || document.hidden) return;
+    if (video.ended || video.currentTime >= clip.end - 0.025) {
+      if (motion.matches) pause();
+      else select(groups[(groups.indexOf(group) + 1) % groups.length]);
+    } else if (!video.paused) frame = requestAnimationFrame(tick);
+  }
+  function paused() {
+    if (!video.paused) return;
+    cancelAnimationFrame(frame);
+    playback(false);
   }
   function pause() {
-    playing = false;
-    sync();
+    requested = false;
+    attempt++;
+    video.pause();
+    paused();
   }
-  function select(next: Group) {
+  function start() {
+    if (!clip) return;
+    const current = ++attempt;
+    video.muted = true;
+    video.playbackRate = clip.rate;
+    void video.play().catch(() => {
+      if (attempt === current) pause();
+    });
+  }
+  function playing() {
+    if (video.paused) return;
+    playback(true);
+    tick();
+  }
+  function sync() {
+    if (!requested || !visible || document.hidden) {
+      attempt++;
+      video.pause();
+      paused();
+    } else start();
+  }
+  function locate() {
+    if (!clip) return;
+    video.playbackRate = clip.rate;
+    if (video.currentTime < clip.start) video.currentTime = clip.start;
+    draw();
+  }
+  function select(next: Group, gesture = false) {
     group = next;
     selection(group);
     const media = reelMedia(group);
     clip = media && cut(group, media);
-    elapsed = 0;
+    attempt++;
     video.pause();
-    if (media && clip) {
-      video.src = root + media.video;
-      video.playbackRate = clip.rate;
-      video.currentTime = clip.start;
+    paused();
+    if (!media || !clip) {
+      video.removeAttribute('src');
+      video.load();
+      scene.style.opacity = '1';
+      scene.style.setProperty('--crop', '0%');
+      progress.style.transform = 'scaleX(0)';
+      lastTitle = '';
+      caption('');
+      return;
     }
-    ready = false;
-    const art = artwork(group, halationSamples());
-    graphics = art;
-    void art.ready.then(() => {
-      if (graphics !== art) return;
-      ready = true;
-      draw();
-      sync();
-    });
-    sync();
-  }
-  function skip() {
-    clip = undefined;
-    elapsed = Math.min(elapsed, intro);
+    video.poster = root + media.still;
+    video.src = root + media.video;
+    video.defaultPlaybackRate = clip.rate;
+    video.currentTime = clip.start;
+    draw();
+    if (gesture) start();
+    else sync();
   }
   function fragment() {
     const id = groups.find((name) => location.hash === '#reel-' + name);
@@ -132,35 +122,43 @@ export function player(
     },
     { threshold: 0.25 },
   );
-  observer.observe(canvas);
+  observer.observe(video);
+  video.addEventListener('loadedmetadata', locate);
+  video.addEventListener('playing', playing);
+  video.addEventListener('pause', paused);
+  video.addEventListener('ended', tick);
+  video.addEventListener('error', pause);
   document.addEventListener('visibilitychange', sync);
   window.addEventListener('hashchange', fragment);
-  video.addEventListener('error', skip);
   motion.addEventListener('change', pause);
   fragment();
   return {
     choose(id: Group) {
-      playing = true;
-      select(id);
-      if (canvas.getBoundingClientRect().top < 0)
-        canvas.scrollIntoView({ block: 'start', behavior: motion.matches ? 'instant' : 'smooth' });
+      requested = true;
+      select(id, true);
+      if (scene.getBoundingClientRect().top < 0)
+        scene.scrollIntoView({ block: 'start', behavior: motion.matches ? 'instant' : 'smooth' });
     },
     toggle() {
-      playing = !playing;
-      if (playing && finished()) select(group);
-      else sync();
+      if (!video.paused) {
+        pause();
+        return;
+      }
+      requested = true;
+      if (video.error || (clip && video.currentTime >= clip.end - 0.025)) select(group, true);
+      else start();
     },
     dispose() {
-      graphics = undefined;
-      ready = false;
-      playing = false;
       observer.disconnect();
+      video.removeEventListener('loadedmetadata', locate);
+      video.removeEventListener('playing', playing);
+      video.removeEventListener('pause', paused);
+      video.removeEventListener('ended', tick);
+      video.removeEventListener('error', pause);
       document.removeEventListener('visibilitychange', sync);
       window.removeEventListener('hashchange', fragment);
-      video.removeEventListener('error', skip);
       motion.removeEventListener('change', pause);
-      cancelAnimationFrame(frame);
-      video.pause();
+      pause();
     },
   };
 }

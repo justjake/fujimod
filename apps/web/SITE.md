@@ -16,18 +16,17 @@ In this order:
    prefers reduced motion. Each group has a direct link (`#reel-shooting`,
    `#reel-looks`, `#reel-controls`).
 
-   Each short film pairs an animated illustration with an excerpt from its
-   camera walkthrough. The media manifest's chapter cues locate the excerpts
-   in recordings. Keep cuts inside the relevant chapter and allow time to
-   read the chosen value and see its effect.
+   The inline video drives the edit. Each reel plays an excerpt identified
+   by the recording's chapter cues. A tap starts playback directly. The
+   captions and progress bar sit below the LCD. Use the recorded camera
+   interface for every menu, control and setting.
 
-   - Shooting tools frames a landscape at 65:24, shows the aspect ratio
-     picker and live view, then opens the frame back up.
-   - Image looks and recipes moves along a filmstrip, selects CineStill 800T
-     and HALATION, then wipes between the camera-developed OFF and ULTRA
-     samples when the recording includes them.
-   - Controls and system turns an illustrated EV dial and shows its ISO
-     assignment and the resulting changes in live view.
+   - Shooting tools narrows the original scene to 65:24, then shows the
+     aspect ratio picker and live view.
+   - Image looks and recipes follows the same scene through the selection of
+     CineStill 800T and HALATION to the photograph in playback.
+   - Controls and system shows the EV dial assignment and the ISO changes in
+     live view.
 
 3. Two columns: the release notes on the left, a small SD card on the right
    with a checkbox per camera, a Recipes checkbox with a recipe list, and the

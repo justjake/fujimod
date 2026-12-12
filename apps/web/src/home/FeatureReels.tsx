@@ -2,6 +2,7 @@ import { Show, createSignal, onSettled } from 'solid-js';
 import type { JSX } from '@solidjs/web';
 import { ManualFeatureLink as Link } from '../ui/ManualFeatureLink';
 import { player } from './reel-player';
+import scenePhoto from '../../../../build/assets/scenes/default-scene.jpg?url';
 import type { Group } from './reel-direction';
 
 const titles = {
@@ -13,10 +14,11 @@ const titles = {
 export function FeatureReels(props: { recipeCount: number }) {
   const [active, select] = createSignal<Group>('shooting');
   const [playing, playback] = createSignal(false);
-  let screen!: HTMLCanvasElement, footage!: HTMLVideoElement, progress!: HTMLSpanElement;
+  const [title, caption] = createSignal('Frame a panorama');
+  let screen!: HTMLDivElement, footage!: HTMLVideoElement, progress!: HTMLSpanElement;
   let reels: ReturnType<typeof player>;
   onSettled(() => {
-    reels = player(screen, footage, progress, select, playback);
+    reels = player(footage, screen, progress, select, playback, caption);
     return () => reels.dispose();
   });
   function Reel(item: { id: Group; children: JSX.Element }) {
@@ -52,24 +54,25 @@ export function FeatureReels(props: { recipeCount: number }) {
   return (
     <section class="home-reels" aria-label="Features">
       <div class="reel-player">
-        <video
-          ref={(el) => {
-            footage = el;
-          }}
-          muted
-          playsinline
-          hidden
-          preload="auto"
-        />
-        <canvas
-          width="1200"
-          height="800"
-          ref={(el) => {
-            screen = el;
-          }}
-          role="img"
-          aria-label={titles[active()] + ' walkthrough reel'}
-        />
+        <div class="reel-picture">
+          <video
+            ref={(el) => {
+              footage = el;
+            }}
+            aria-label={titles[active()] + ' walkthrough reel'}
+            muted
+            playsinline
+            preload="metadata"
+          />
+          <div
+            class="reel-scene"
+            ref={(el) => {
+              screen = el;
+            }}
+          >
+            <img src={scenePhoto} alt="" />
+          </div>
+        </div>
         <div class="reel-transport">
           <button
             type="button"
@@ -80,13 +83,14 @@ export function FeatureReels(props: { recipeCount: number }) {
               <path d={playing() ? 'M3 2h4v14H3zm8 0h4v14h-4z' : 'M4 2v14l12-7z'} />
             </svg>
           </button>
-          <div>
+          <div class="reel-timeline">
             <span
               ref={(el) => {
                 progress = el;
               }}
             />
           </div>
+          <strong>{title()}</strong>
           <button type="button" aria-label="Replay reel" onClick={() => reels.choose(active())}>
             <svg
               width="20"

@@ -117,6 +117,7 @@ for (const engine of [chromium, webkit]) {
       const player = page.locator('.reel-player');
       const video = player.locator('video');
       assert.equal(await video.count(), 1);
+      assert.ok(await video.isVisible());
       assert.ok(
         await video.evaluate((v: HTMLVideoElement) => v.playsInline && (v.muted || v.defaultMuted)),
       );
@@ -129,10 +130,18 @@ for (const engine of [chromium, webkit]) {
         await button.click();
         await page.locator(`#reel-${id} [aria-pressed="true"]`).waitFor();
         assert.equal(await video.getAttribute('src'), '/artifacts/docs/' + reel.video);
-        await page.waitForFunction(() => {
+        await page.waitForFunction((group) => {
           const v = document.querySelector<HTMLVideoElement>('.reel-player video');
-          return v && v.readyState >= 2 && !v.paused && v.playbackRate < 1;
-        });
+          const scene = document.querySelector<HTMLElement>('.reel-scene');
+          return (
+            v &&
+            v.readyState >= 2 &&
+            !v.paused &&
+            v.playbackRate < 1 &&
+            scene?.style.opacity === '0' &&
+            (group !== 'looks' || v.currentTime > v.duration * 0.25)
+          );
+        }, id);
         await player.getByRole('button', { name: 'Pause reel' }).click();
         assert.ok(await video.evaluate((v: HTMLVideoElement) => v.paused));
         if (engine === chromium && !mobile)

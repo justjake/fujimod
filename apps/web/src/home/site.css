@@ -31,21 +31,46 @@ footer a {
   gap: clamp(28px, 5vw, 74px);
   align-items: center;
   margin-bottom: 112px;
-  --reel-ink: #ffb64c;
 }
 .reel-player {
   overflow: hidden;
   border-radius: 14px;
-  background: #101011;
+  background: #000;
 }
-.reel-player canvas {
+.reel-picture {
+  position: relative;
+  overflow: hidden;
+  aspect-ratio: 3/2;
+  background: #000;
+}
+.reel-picture video,
+.reel-scene,
+.reel-scene img {
   display: block;
   width: 100%;
-  height: auto;
+  height: 100%;
+  object-fit: cover;
+}
+.reel-scene {
+  position: absolute;
+  inset: 0;
+  background: black;
+  pointer-events: none;
   scroll-margin-top: 16px;
-  background: url('/features/playback/img/110.webp') center / cover;
+}
+.reel-scene img {
+  clip-path: inset(var(--crop, 0%) 0);
+}
+.reel-transport strong {
+  font-size: clamp(12px, 3.4vw, 15px);
+  line-height: 1.25;
+  font-weight: 550;
+  flex: 1;
+  text-align: center;
+  color: #eee;
 }
 .reel-transport {
+  position: relative;
   display: flex;
   align-items: center;
   padding: 0 6px;
@@ -65,17 +90,18 @@ footer a {
   cursor: pointer;
 }
 .home-reels button:focus-visible {
-  outline: 2px solid var(--reel-ink);
+  outline: 2px solid #fff;
   outline-offset: -2px;
 }
-.reel-transport div {
-  background: #414143;
-  height: 3px;
-  flex: 1;
+.reel-timeline {
+  position: absolute;
+  inset: 0 0 auto;
+  background: #383838;
+  height: 2px;
 }
 .reel-transport span {
   display: block;
-  background: var(--reel-ink);
+  background: #fff;
   height: 100%;
   transform-origin: left;
   transform: scaleX(0);
@@ -101,11 +127,19 @@ footer a {
   justify-content: start;
 }
 .home-reel svg {
-  color: #888;
+  color: #999;
 }
-.home-reel button[aria-pressed='true'] svg,
-.home-reels button:hover svg {
-  color: var(--reel-ink);
+.home-reel button[aria-pressed='true'] circle {
+  fill: white;
+  stroke: white;
+}
+.home-reel button[aria-pressed='true'] path {
+  fill: black;
+}
+@media (hover: hover) {
+  .home-reels button:hover svg {
+    color: white;
+  }
 }
 .home-reel p {
   margin: 0 0 4px 34px;
