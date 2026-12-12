@@ -23,10 +23,6 @@ export interface Drawing {
   parts: string[];
 }
 
-export function bodyId(model: string) {
-  return /^XQ[12]$/.test(model) ? 'xq' : model.replace(/[- ]/g, '').toLowerCase();
-}
-
 export const models = bodies.map(([name]) => name);
 
 /** Drawings are authored in millimeters, with the origin at each view's top left.

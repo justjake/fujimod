@@ -9,7 +9,7 @@ import { shownError } from '@fujimod/emulator-ui/ui/shown-error';
 import { recoveryCameras, recoveryPlan } from './identify';
 import type { LibraryFirmware } from '../cameras/store';
 import { FirmwarePicker } from '../cameras/FirmwarePicker';
-import { createFirmwareLibrary } from '../cameras/firmware-library';
+import { createFirmwareLibrary, type FirmwareLibrary } from '../cameras/firmware-library';
 import { firmwareDownloads } from '../cameras/firmware-downloads';
 import type { Catalog, Firmware } from '../catalog';
 import { Steps, Step, FileList } from '../install/Steps';
@@ -17,6 +17,7 @@ import { FormatGuide } from '../install/FormatGuide';
 import { FirmwareDownloads, type DownloadRow } from '../cameras/FirmwareDownloads';
 import '../cameras/launcher.css';
 import { buildSdCardUtility, type SdCardUtilityDownload } from './card';
+import { InstallDialog } from '../install/InstallDialog';
 import { SiteFrame } from '../ui/SiteFrame';
 import './recovery.css';
 import { firmwareDownloadName } from '../firmware-download';
@@ -26,7 +27,39 @@ declare const __FUJIMOD_INITIAL_CATALOG__: Catalog;
 
 export default function Recovery() {
   const library = createFirmwareLibrary();
+  return (
+    <SiteFrame class="recovery">
+      <main>
+        <h1>Recovery</h1>
+        <RecoveryForm library={library} />
+      </main>
+    </SiteFrame>
+  );
+}
+
+export function RecoveryDialog(props: {
+  model: string;
+  library: FirmwareLibrary;
+  close: () => void;
+}) {
+  const [busy, setBusy] = createSignal(false);
+  return (
+    <InstallDialog title="Recovery image" identity={props.model} busy={busy()} close={props.close}>
+      <div class="recovery">
+        <RecoveryForm library={props.library} model={props.model} busy={setBusy} />
+      </div>
+    </InstallDialog>
+  );
+}
+
+function RecoveryForm(props: {
+  library: FirmwareLibrary;
+  model?: string;
+  busy?: (value: boolean) => void;
+}) {
+  const { library, model } = props;
   const store = library.store;
+  const [supportedVersions, setSupportedVersions] = createSignal<string[]>([]);
   const [catalogReady, setCatalogReady] = createSignal(false);
   const [error, setError] = createSignal('');
   const [building, setBuilding] = createSignal(false);
@@ -34,10 +67,12 @@ export default function Recovery() {
   const [downloadType, setDownloadType] = createSignal<SdCardUtilityDownload>('system');
   const [cameras, setCameras] = createSignal<DownloadRow[]>([]);
   const [mirrored, setMirrored] = createSignal<Firmware[]>([]);
-  const [mirrorSelection, setMirrorSelection] = createSignal('');
+  const [selectedMirror, setMirrorSelection] = createSignal('');
+  const mirrorSelection = () => selectedMirror() || (model ? mirrored()[0]?.id : '');
+  const singleMirror = () => !!model && mirrored().length === 1;
   const [fetching, setFetching] = createSignal(false);
 
-  const chosen = library.chosen;
+  const chosen = () => library.chosen();
   createEffect(
     () => library.selected(),
     () => {
@@ -45,7 +80,7 @@ export default function Recovery() {
       setDownloadType('system');
     },
   );
-  // The card's files and boot buttons come from the Wasm catalog, without building the card.
+  // Read files and boot buttons from the Wasm catalog before building the SD card.
   const plan = createMemo(() => {
     const firmware = chosen();
     return catalogReady() && firmware ? recoveryPlan(firmware.firmwareId) : undefined;
@@ -54,13 +89,21 @@ export default function Recovery() {
   onSettled(() => {
     initialize()
       .then(() => {
-        setCameras(recoveryCameras());
+        setCameras(recoveryCameras().filter((camera) => !model || camera.model === model));
+        if (model)
+          setSupportedVersions(
+            reference
+              .firmwareVersions()
+              .filter((f) => f.product === model && recoveryPlan(f.firmware_id).canBuild)
+              .map((f) => f.version),
+          );
         setMirrored(
           __FUJIMOD_INITIAL_CATALOG__.firmwares
             .filter((firmware) => {
+              if (model && firmware.model !== model) return false;
               if (!firmwareDownloads[firmware.id]) return false;
               const recovery = recoveryPlan(firmware.id);
-              return recovery.canBuild || recovery.greenLedFiles.length > 0;
+              return recovery.canBuild || (!model && recovery.greenLedFiles.length > 0);
             })
             .sort(
               (a, b) =>
@@ -90,6 +133,7 @@ export default function Recovery() {
     setBuildError('');
     setDownloadType(kind);
     setBuilding(true);
+    props.busy?.(true);
     try {
       const bytes = new Uint8Array(await store.firmwareBytes(firmware.sha256));
       const files = buildSdCardUtility(firmware.firmwareId, bytes, kind);
@@ -113,34 +157,52 @@ export default function Recovery() {
       setBuildError(shownError(caught));
     } finally {
       setBuilding(false);
+      props.busy?.(false);
     }
   }
 
   return (
-    <SiteFrame class="recovery">
-      <main>
-        <h1>Recovery</h1>
-        <p class="recovery-lead">
-          If your camera is unresponsive after flashing custom firmware, boot it from an SD card and
-          reflash the official firmware.
+    <Show
+      when={!model || (catalogReady() && supportedVersions().length > 0)}
+      fallback={
+        <p class="recovery-dim" role="status">
+          {error() ||
+            (catalogReady()
+              ? 'Recovery images are not available for the ' + model + ' yet.'
+              : 'Checking recovery support…')}
         </p>
+      }
+    >
+      <p class="recovery-lead">
+        If your camera is unresponsive after flashing custom firmware, boot it from an SD card and
+        reflash the official firmware.
+      </p>
 
-        <Steps>
-          <Step title="Format an SD card as FAT32">
-            <FormatGuide />
-          </Step>
+      <Steps>
+        <Step title="Format an SD card as FAT32">
+          <FormatGuide />
+        </Step>
 
-          <Step title="Choose the official Fujifilm firmware">
-            <div class="recovery-firmware">
-              <Show when={mirrored().length}>
-                <div class="recovery-mirror">
+        <Step
+          title={
+            model
+              ? 'Choose official ' + model + ' firmware ' + supportedVersions().join(' or ')
+              : 'Choose the official Fujifilm firmware'
+          }
+        >
+          <div class="recovery-firmware">
+            <Show when={mirrored().length}>
+              <div class="recovery-mirror">
+                <Show when={!singleMirror()}>
                   <select
                     aria-label="Camera firmware"
                     value={mirrorSelection()}
                     disabled={!library.ready() || library.busy() || building()}
                     onChange={(event) => setMirrorSelection(event.currentTarget.value)}
                   >
-                    <option value="">Choose a camera</option>
+                    <Show when={!model}>
+                      <option value="">Choose a camera</option>
+                    </Show>
                     <For each={mirrored()}>
                       {(firmware) => (
                         <option value={firmware.id}>
@@ -149,167 +211,172 @@ export default function Recovery() {
                       )}
                     </For>
                   </select>
-                  <button
-                    type="button"
-                    class="launcher-button"
-                    disabled={
-                      !mirrorSelection() || !library.ready() || library.busy() || building()
-                    }
-                    onClick={() => void importMirroredFirmware()}
-                  >
-                    {fetching() ? 'Downloading firmware…' : 'Download firmware'}
-                  </button>
-                </div>
-              </Show>
-              <FirmwarePicker library={library} inputId="recovery-file" disabled={building()} />
-              <Show when={error()}>
-                <p class="recovery-error" role="alert">
-                  {error()}
-                </p>
-              </Show>
-              <FirmwareDownloads heading="Get from fujifilm.com" rows={cameras()} />
-            </div>
-          </Step>
-
-          <Step title="Copy the recovery files onto the card" pending={!plan()}>
+                </Show>
+                <button
+                  type="button"
+                  class="launcher-button"
+                  disabled={!mirrorSelection() || !library.ready() || library.busy() || building()}
+                  onClick={() => void importMirroredFirmware()}
+                >
+                  {fetching()
+                    ? 'Downloading firmware…'
+                    : singleMirror()
+                      ? 'Download ' + model + ' firmware ' + mirrored()[0].version
+                      : 'Download firmware'}
+                </button>
+              </div>
+            </Show>
+            <FirmwarePicker library={library} inputId="recovery-file" disabled={building()} />
+            <Show when={error()}>
+              <p class="recovery-error" role="alert">
+                {error()}
+              </p>
+            </Show>
             <Show
-              when={plan()}
-              fallback={
-                <p class="recovery-dim">Choose a firmware above to build the recovery files.</p>
-              }
+              when={model ? cameras()[0] : undefined}
+              fallback={<FirmwareDownloads heading="Get from fujifilm.com" rows={cameras()} />}
             >
-              {(card) => (
-                <>
+              {(camera) => <a href={camera().url}>{camera().model} firmware on fujifilm.com ↗</a>}
+            </Show>
+          </div>
+        </Step>
+
+        <Step title="Copy the recovery files onto the SD card" pending={!plan()}>
+          <Show
+            when={plan()}
+            fallback={
+              <p class="recovery-dim">Choose a firmware above to build the recovery files.</p>
+            }
+          >
+            {(card) => (
+              <>
+                <button
+                  class="launcher-button recovery-download"
+                  disabled={building() || library.busy() || !card().canBuild}
+                  onClick={() => {
+                    const firmware = chosen();
+                    if (firmware) void download(firmware, 'system');
+                  }}
+                >
+                  {building() && downloadType() === 'system'
+                    ? 'Building…'
+                    : 'Download full system image'}
+                </button>
+                <Show when={!card().canBuild}>
+                  <p class="recovery-error">
+                    Recovery files can't be built for the {card().model} yet. Missing:{' '}
+                    {card().missing.join(', ')}.
+                  </p>
+                </Show>
+                <Show when={buildError()}>
+                  <p class="recovery-error" role="alert">
+                    {buildError()}
+                  </p>
+                </Show>
+                <p>
+                  Unzip onto the SD card’s top level:{' '}
+                  <FileList
+                    files={downloadType() === 'green-led' ? card().greenLedFiles : card().files}
+                  />
+                  .
+                </p>
+                <p>Insert the SD card into the camera.</p>
+              </>
+            )}
+          </Show>
+        </Step>
+
+        <Step title="Unplug the camera from USB" pending={!plan()}></Step>
+
+        <Step title="Boot from the SD card" pending={!plan()}>
+          <Show
+            when={plan()}
+            fallback={
+              <p class="recovery-dim">
+                Choose a firmware above to see instructions for your camera.
+              </p>
+            }
+          >
+            {(result) => (
+              <>
+                <p>
+                  <BatteryCycleIcon />
+                  Switch the camera OFF, then remove and reinsert the battery.
+                </p>
+                {(() => {
+                  const keys = (modes: ('sd' | 'firmware_update')[]) => (
+                    <Show when={result().sdBootCombination}>
+                      {(controls) => <PowerComboKeys controls={controls()} modes={modes} />}
+                    </Show>
+                  );
+                  return (
+                    <Show
+                      when={downloadType() !== 'green-led' && result().systemStartupLamp}
+                      fallback={
+                        <>
+                          <p>
+                            Hold these only while turning the power switch on. Once the switch is in
+                            the ON position, release them. The{' '}
+                            {downloadType() === 'green-led' ? 'green LED lights' : 'screen lights'}{' '}
+                            while the SD card starts:
+                          </p>
+                          {keys(
+                            downloadType() === 'green-led' ? ['sd'] : ['sd', 'firmware_update'],
+                          )}
+                        </>
+                      }
+                    >
+                      <p>
+                        Hold these only while turning the power switch on. Once the switch is in the
+                        ON position, release them. The green LED lights while the SD card starts:
+                      </p>
+                      {keys(['sd'])}
+                      <p>Then hold this until the screen lights, which can take a few minutes:</p>
+                      {keys(['firmware_update'])}
+                    </Show>
+                  );
+                })()}
+                <Show when={!result().sdBootCombination}>
+                  <p class="recovery-error">
+                    The {result().model}’s SD boot buttons are not in the catalog yet.
+                  </p>
+                </Show>
+                <aside class="recovery-led">
+                  <p>
+                    If the system image won’t boot, use this image to check your SD card boot
+                    instructions. It only turns on the rear green LED. If the light comes on, your
+                    camera is booting from the SD card. <BatteryCycleIcon />
+                    Switch the camera OFF, then remove the battery.
+                  </p>
                   <button
-                    class="launcher-button recovery-download"
-                    disabled={building() || library.busy() || !card().canBuild}
+                    class="launcher-button recovery-download recovery-led-download"
+                    disabled={building() || library.busy() || !result().greenLedFiles.length}
                     onClick={() => {
                       const firmware = chosen();
-                      if (firmware) void download(firmware, 'system');
+                      if (firmware) void download(firmware, 'green-led');
                     }}
                   >
-                    {building() && downloadType() === 'system'
+                    {building() && downloadType() === 'green-led'
                       ? 'Building…'
-                      : 'Download full system image'}
+                      : 'Download green LED image'}
                   </button>
-                  <Show when={!card().canBuild}>
+                  <Show when={!result().greenLedFiles.length}>
                     <p class="recovery-error">
-                      Recovery files can't be built for the {card().model} yet. Missing:{' '}
-                      {card().missing.join(', ')}.
+                      Green LED bindings are not available for the {result().model} yet.
                     </p>
                   </Show>
-                  <Show when={buildError()}>
-                    <p class="recovery-error" role="alert">
-                      {buildError()}
-                    </p>
-                  </Show>
-                  <p>
-                    Unzip onto the card’s top level:{' '}
-                    <FileList
-                      files={downloadType() === 'green-led' ? card().greenLedFiles : card().files}
-                    />
-                    .
-                  </p>
-                  <p>Insert the card into the camera.</p>
-                </>
-              )}
-            </Show>
-          </Step>
-
-          <Step title="Unplug the camera from USB" pending={!plan()}></Step>
-
-          <Step title="Boot from the SD card" pending={!plan()}>
-            <Show
-              when={plan()}
-              fallback={
-                <p class="recovery-dim">
-                  Choose a firmware above to see instructions for your camera.
-                </p>
-              }
-            >
-              {(result) => (
-                <>
-                  <p>
-                    <BatteryCycleIcon />
-                    Switch the camera OFF, then remove and reinsert the battery.
-                  </p>
-                  {(() => {
-                    const keys = (modes: ('sd' | 'firmware_update')[]) => (
-                      <Show when={result().sdBootCombination}>
-                        {(controls) => <PowerComboKeys controls={controls()} modes={modes} />}
-                      </Show>
-                    );
-                    return (
-                      <Show
-                        when={downloadType() !== 'green-led' && result().systemStartupLamp}
-                        fallback={
-                          <>
-                            <p>
-                              Hold these only while turning the power switch on. Once the switch is
-                              in the ON position, release them. The{' '}
-                              {downloadType() === 'green-led'
-                                ? 'green LED lights'
-                                : 'screen lights'}{' '}
-                              while the card starts:
-                            </p>
-                            {keys(
-                              downloadType() === 'green-led' ? ['sd'] : ['sd', 'firmware_update'],
-                            )}
-                          </>
-                        }
-                      >
-                        <p>
-                          Hold these only while turning the power switch on. Once the switch is in
-                          the ON position, release them. The green LED lights while the card starts:
-                        </p>
-                        {keys(['sd'])}
-                        <p>Then hold this until the screen lights, which can take a few minutes:</p>
-                        {keys(['firmware_update'])}
-                      </Show>
-                    );
-                  })()}
-                  <Show when={!result().sdBootCombination}>
-                    <p class="recovery-error">
-                      The {result().model}’s SD boot buttons are not in the catalog yet.
-                    </p>
-                  </Show>
-                  <aside class="recovery-led">
-                    <p>
-                      If the system image won’t boot, use this image to check your SD card boot
-                      instructions. It only turns on the rear green LED. If the light comes on, your
-                      camera is booting from the SD card. <BatteryCycleIcon />
-                      Switch the camera OFF, then remove the battery.
-                    </p>
-                    <button
-                      class="launcher-button recovery-download recovery-led-download"
-                      disabled={building() || library.busy() || !result().greenLedFiles.length}
-                      onClick={() => {
-                        const firmware = chosen();
-                        if (firmware) void download(firmware, 'green-led');
-                      }}
-                    >
-                      {building() && downloadType() === 'green-led'
-                        ? 'Building…'
-                        : 'Download green LED image'}
-                    </button>
-                    <Show when={!result().greenLedFiles.length}>
-                      <p class="recovery-error">
-                        Green LED bindings are not available for the {result().model} yet.
-                      </p>
-                    </Show>
-                  </aside>
-                </>
-              )}
-            </Show>
-          </Step>
-
-          <Show when={downloadType() === 'system'}>
-            <Step title="Flash the firmware as usual" pending={!plan()}>
-              <p>Follow the on-screen firmware update to flash the official .DAT from the card.</p>
-            </Step>
+                </aside>
+              </>
+            )}
           </Show>
-        </Steps>
-      </main>
-    </SiteFrame>
+        </Step>
+
+        <Show when={downloadType() === 'system'}>
+          <Step title="Flash the firmware as usual" pending={!plan()}>
+            <p>Follow the on-screen firmware update to flash the official .DAT from the SD card.</p>
+          </Step>
+        </Show>
+      </Steps>
+    </Show>
   );
 }

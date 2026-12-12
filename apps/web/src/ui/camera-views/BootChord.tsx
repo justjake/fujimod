@@ -1,6 +1,7 @@
+import { bodyId } from './specs';
 import { createMemo, For } from 'solid-js';
 import type { PhysicalControls } from 'fujimod';
-import { bodyId, chordViews, drawings, models } from './library';
+import { chordViews, drawings, models } from './library';
 import { CameraIllustration } from './Illustration';
 
 /** Use the same physical control document as the adjacent key labels. */

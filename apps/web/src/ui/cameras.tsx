@@ -1,6 +1,14 @@
+import { releaseStatus } from '../bodies/availability';
 import { bodyPath, bodyPages } from '../bodies/routes';
 import { For, Show, createEffect, createSignal, onCleanup, onSettled } from 'solid-js';
-import { phases, started, stepPassed, type FirmwareProgress, type Phase } from './camera-progress';
+import {
+  outcomeLabel,
+  phases,
+  started,
+  stepPassed,
+  type FirmwareProgress,
+  type Phase,
+} from './camera-progress';
 import './cameras.css';
 export interface Generation {
   name: string;
@@ -153,9 +161,7 @@ function ProgressBar(props: { progress: FirmwareProgress; nextRelease: boolean; 
                     {(step) => (
                       <li class={{ todo: !stepPassed(step) }}>
                         {step.label}
-                        <Show when={step.result === 'fail' ? 'Failed' : step.detail}>
-                          {(detail) => <span class="step-detail">{detail()}</span>}
-                        </Show>
+                        <span class="step-detail">{outcomeLabel(step)}</span>
                       </li>
                     )}
                   </For>
@@ -195,7 +201,12 @@ function CameraThumbnail(props: { model: string }) {
     </Show>
   );
 }
-function ProgressRow(props: { progress: FirmwareProgress; tips: Tips; nextRelease: boolean }) {
+function ProgressRow(props: {
+  available?: boolean;
+  progress: FirmwareProgress;
+  tips: Tips;
+  nextRelease: boolean;
+}) {
   return (
     <div class={{ 'progress-row': true, 'next-release': props.nextRelease }}>
       <CameraThumbnail model={props.progress.model} />
@@ -204,6 +215,16 @@ function ProgressRow(props: { progress: FirmwareProgress; tips: Tips; nextReleas
           {props.progress.model}
         </a>
         <span class="version">{props.progress.version}</span>
+        <Show when={props.available !== undefined}>
+          <span
+            class="camera-status"
+            data-status={
+              props.available ? 'available' : props.nextRelease ? 'planned' : 'unplanned'
+            }
+          >
+            {releaseStatus(!!props.available, props.nextRelease)}
+          </span>
+        </Show>
       </div>
       <div class="bar">
         <ProgressBar progress={props.progress} nextRelease={props.nextRelease} tips={props.tips} />
@@ -216,6 +237,7 @@ function GenerationGroup(props: {
   progress: Record<string, FirmwareProgress>;
   tips: Tips;
   nextRelease?: ReadonlySet<string>;
+  downloadable?: ReadonlySet<string>;
 }) {
   const rows = () =>
     props.group.models.flatMap((model) => {
@@ -235,7 +257,11 @@ function GenerationGroup(props: {
           <ProgressRow
             progress={progress}
             tips={props.tips}
-            nextRelease={props.nextRelease?.has(progress.firmware_id) ?? false}
+            available={props.downloadable?.has(progress.model)}
+            nextRelease={
+              !props.downloadable?.has(progress.model) &&
+              (props.nextRelease?.has(progress.firmware_id) ?? false)
+            }
           />
         )}
       </For>
@@ -259,6 +285,7 @@ export function CameraTable(props: {
   columns: Generation[][];
   progress: Record<string, FirmwareProgress>;
   nextRelease?: ReadonlySet<string>;
+  downloadable?: ReadonlySet<string>;
   allBodies?: boolean;
 }) {
   const tips = createTips();
@@ -302,6 +329,7 @@ export function CameraTable(props: {
                   group={group}
                   progress={props.progress}
                   tips={tips}
+                  downloadable={props.downloadable}
                   nextRelease={props.nextRelease}
                 />
               )}
@@ -315,6 +343,7 @@ export function CameraTable(props: {
             group={{ name: 'Other cameras', years: '', models: unlisted() }}
             progress={props.progress}
             tips={tips}
+            downloadable={props.downloadable}
             nextRelease={props.nextRelease}
           />
         </div>

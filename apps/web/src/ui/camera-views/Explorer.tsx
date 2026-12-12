@@ -1,7 +1,8 @@
+import { bodyId } from './specs';
 import { createMemo, createSignal, createEffect, For, Show, onSettled } from 'solid-js';
 import type { PhysicalControls } from 'fujimod';
 import { CameraIllustration } from './Illustration';
-import { bodyId, chordViews, drawings, models, type Drawing } from './library';
+import { chordViews, drawings, models, type Drawing } from './library';
 import './explorer.css';
 
 const catalogs = import.meta.glob<PhysicalControls>(
