@@ -1,6 +1,6 @@
 # Settings SDK
 
-`settings` reads live properties and C1–C7 through body/firmware capability maps.
+`settings` reads live properties and custom slots through body/firmware capability maps.
 `recipe` represents choices, integer values and exact half steps independently
 of wire encoding. Partial recipe diffs leave omitted settings unchanged.
 
@@ -153,7 +153,7 @@ attributed to those contributors, not presented as this SDK's hardware tests.
 `Archive::to_json` serializes names and typed values, plus `preserved` wire bytes
 for unmapped values and noncanonical encodings (for example Grain OFF reading
 as 6). This preserves exact read state without making those bytes writable.
-`Archive::from_json` checks the complete C1–C7 set, exact model/firmware/serial
+`Archive::from_json` checks all slots through `caps.slots`, exact model/firmware/serial
 identity, target property layout, numeric widths, PTP string bounds and every
 semantic value. It accepts opaque read values; an unknown active value still
 blocks a restore plan. Deserialization cannot create a write permit or supply
@@ -334,3 +334,24 @@ still requires caller qualification, a matching serial identity, an explicit
 write permit, a recoverable snapshot and exact readback. Synthetic tests verify
 encodings, prerequisites and refusal boundaries. They do not constitute a new
 hardware qualification.
+
+## Custom slots with different bank counts
+
+| Body and firmware               | Slots | Bank access after qualification                     |
+| ------------------------------- | ----- | --------------------------------------------------- |
+| [X-T50 1.31](XT50.md)           | C1–C7 | Read only, including names                          |
+| [X-T50 1.32](XT50.md)           | C1–C7 | Selected properties and names                       |
+| [GFX100S 2.13](BANK_REPORTS.md) | C1–C6 | Limited to reported encodings and applicable fields |
+| [X-M5 1.30](BANK_REPORTS.md)    | C1–C4 | Limited to reported encodings and applicable fields |
+
+These maps read all 23 bank properties and expose no live writes. An empty
+value map preserves raw bytes without guessing their meaning. A readable
+setting outside `write_order` cannot be changed. Archive capture uses the
+reported slot count and keeps unknown bytes even if a restore would fail.
+
+On the three writable profiles above, an ordinary grain OFF request writes 1
+and accepts the camera's remembered size. When recovering a failed edit from
+an OFF snapshot, the SDK reconstructs Small (2 followed by 1) or Large (5
+followed by 1), checks both writes and verifies the saved 6 or 7 again in the
+final snapshot. It reports a recovery error if only the OFF label matches.
+Copying an active look leaves an already inactive destination size alone.

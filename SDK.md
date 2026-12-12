@@ -83,6 +83,9 @@ cargo run -p fujimod-raw-conversion --example recipe_file -- fujikit looks.json 
 ```
 
 The example prints portable JSON on success. Use a fresh file for saved output.
+Photo imports leave the white-balance shift unresolved by default. Use
+`--wb-shift-scale times20` or `--wb-shift-scale direct` before `photo` when
+the [source encoding](crates/raw-conversion/MAKERNOTES.md) is known.
 To send settings to a stock camera, select USB RAW CONV./BACKUP RESTORE,
 read the destination, and [review compatibility](crates/fuji-ptp/REVIEW.md).
 The USB example supports `export-recipe 2 look.json` and
@@ -193,11 +196,11 @@ handle partially completed joins. See the [scripted adapter tests](crates/fujimo
   the framing on the command port. Use [standard PTP/IP](crates/ptp/IP.md)
   only with a peer known to speak it.
 - **USB RAW CONV./BACKUP RESTORE.** Use `settings::Target::Live` for current
-  settings and `Slot(1)` through `Slot(7)` for stored looks. Read a snapshot,
+  settings and `Slot(1)` through `Slot(caps.slots)` for stored looks. Read a snapshot,
   check the planned changes and save recovery data before authorizing writes.
   For [RAW development](crates/raw-conversion/README.md#app-sessions), upload
-  a RAF with `raw_conversion::development::Development`, apply one look at a
-  time and acknowledge each JPEG after saving it. `recipe::from_native_look`
+  a RAF with `raw_conversion::development::Development`. Use `preview` for a
+  draft or `start` for final output. Acknowledge each JPEG after saving it. `recipe::from_native_look`
   in that crate rejects unresolved backup fields.
   A slot archive stores recipes, names and unrecognized values for inspection.
   Use `Archive::slot` to recover the original read bytes. Unknown active
@@ -296,6 +299,9 @@ peers test wire behavior without establishing physical-camera compatibility.
 
 Settings maps include X100VI 1.31/1.32, X-T5 4.00/4.20, X-H2 5.20 and
 narrower profiles for X-T30 II 2.04 and [X-E5 1.12](crates/fuji-ptp/SETTINGS.md#x-e5-112-custom-slots). GFX100RF measurements are read-only.
+The [X-T50](crates/fuji-ptp/XT50.md) has seven slots (1.31 read-only, 1.32
+limited writes). The [GFX100S 2.13 and X-M5 1.30](crates/fuji-ptp/BANK_REPORTS.md)
+have six and four respectively. These three profiles cover stored looks only.
 Native backup editing and USB restore are restricted to the documented
 X100VI 1.31 layout. Other bodies can use generic operations and advertised
 controls without inheriting these write maps. In the BLE client role, movie,
