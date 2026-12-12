@@ -343,7 +343,7 @@ export class WasmWorkerRuntime {
     if (request.action === 'error_report') return this.errorReport();
     const s = this.require();
     if (
-      this.manifest?.usb &&
+      (this.manifest?.usb || this.manifest?.rewind === false) &&
       [
         'checkpoint',
         'restore_checkpoint',
@@ -353,7 +353,11 @@ export class WasmWorkerRuntime {
         'rollback',
       ].includes(request.action)
     )
-      throw Error('A USB-connected execution cannot rewind external host transactions.');
+      throw Error(
+        this.manifest?.usb
+          ? 'A USB-connected execution cannot rewind external host transactions.'
+          : 'Rewind is unavailable for this camera bundle.',
+      );
     switch (request.action) {
       case 'export_snapshot':
         return s.exportSnapshot().snapshot;
@@ -765,7 +769,7 @@ export class WasmWorkerRuntime {
     this.startedTicks = s.status().ticks;
     this.speedSamples = [{ wall: this.started, ticks: this.startedTicks }];
     this.rebase();
-    if (this.manifest!.construction !== 'resolved' && !this.manifest!.usb) this.captureCheckpoint();
+    if (this.recordHistory()) this.captureCheckpoint();
     this.publish(true);
     this.start();
   }
@@ -810,11 +814,7 @@ export class WasmWorkerRuntime {
             if (target > now && this.state?.poweredOn !== false) {
               // A whole presentation quantum avoids tiny history transactions at the pacing edge.
               await this.timings.measureAsync('run', () => this.runUntil(maximum));
-              if (
-                this.manifest!.construction !== 'resolved' &&
-                !this.manifest!.usb &&
-                s.status().ticks >= this.nextCheckpoint
-              )
+              if (this.recordHistory() && s.status().ticks >= this.nextCheckpoint)
                 this.captureCheckpoint();
               if (performance.now() >= this.nextSave) await this.autoSave();
               if (s.status().ticks >= this.nextPresentation) {
@@ -843,6 +843,12 @@ export class WasmWorkerRuntime {
         ),
       ),
     );
+  }
+  private recordHistory() {
+    const manifest = this.manifest!;
+    // The first checkpoint also enables automatic undo snapshots on every
+    // exact-mode input. Some boards only fit the running and cold images.
+    return manifest.construction !== 'resolved' && !manifest.usb && manifest.rewind !== false;
   }
   private captureCheckpoint(): Checkpoint | undefined {
     if (this.poweredOff()) {
@@ -893,11 +899,7 @@ export class WasmWorkerRuntime {
       while (s.status().ticks < end) {
         const next = s.status().ticks + quantum;
         await this.runUntil(next < end ? next : end);
-        if (
-          this.manifest!.construction !== 'resolved' &&
-          !this.manifest!.usb &&
-          s.status().ticks >= this.nextCheckpoint
-        )
+        if (this.recordHistory() && s.status().ticks >= this.nextCheckpoint)
           this.captureCheckpoint();
         if (s.status().ticks >= this.nextPresentation) {
           this.observeCurrent();
