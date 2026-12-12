@@ -73,6 +73,11 @@ pub struct Controller {
     own_address_type: u8,
     #[serde(default)]
     rand_counter: u64,
+    #[serde(
+        default = "empty_local_name",
+        with = "fujimod_emulator_devices::checkpoint::bytes"
+    )]
+    local_name: Vec<u8>,
     intervals: [u16; 2],
     channels: u8,
     advertising: bool,
@@ -81,6 +86,16 @@ pub struct Controller {
     connected: Option<[u8; 6]>,
     fragment: Frame,
     outgoing: VecDeque<Frame>,
+}
+
+fn empty_local_name() -> Vec<u8> {
+    vec![0; 248]
+}
+
+fn local_name_valid(bytes: &[u8]) -> bool {
+    bytes.len() == 248
+        && std::str::from_utf8(&bytes[..bytes.iter().position(|b| *b == 0).unwrap_or(bytes.len())])
+            .is_ok()
 }
 
 fn address_valid(address: [u8; 6]) -> bool {
@@ -134,8 +149,8 @@ fn valid_parameters([low, high]: [u16; 2], channels: u8) -> bool {
 }
 
 impl Controller {
-    /// H4 Command Complete with status and the supported command mask.
-    pub const MAX_RESPONSE_BYTES: usize = 7 + 64;
+    /// H4 Command Complete with status and the 248-octet local name.
+    pub const MAX_RESPONSE_BYTES: usize = 7 + 248;
 
     pub fn new(config: Config) -> Result<Self, String> {
         if !address_valid(config.address) {
@@ -151,6 +166,7 @@ impl Controller {
             random_address: None,
             own_address_type: 0,
             rand_counter: 0,
+            local_name: empty_local_name(),
             intervals: [0x0800; 2],
             channels: 7,
             advertising: false,
@@ -166,7 +182,8 @@ impl Controller {
     }
     pub fn valid(&self) -> bool {
         let fragment = &self.fragment.0;
-        address_valid(self.config.address)
+        local_name_valid(&self.local_name)
+            && address_valid(self.config.address)
             && (self.config.model == Model::Broadcom) == self.broadcom.is_some()
             && self.broadcom.as_ref().is_none_or(Broadcom::valid)
             && self.own_address_type <= 1
@@ -253,6 +270,9 @@ impl Controller {
                 let mut next = Self::new(self.config.clone())?;
                 next.broadcom = self.broadcom.take();
                 next.rand_counter = self.rand_counter;
+                // Core 5.4 Vol 4 Part E §§6.23,7.3.2 defines no Local_Name
+                // reset default. This virtual controller retains the assigned name.
+                next.local_name = std::mem::take(&mut self.local_name);
                 *self = next;
             }
             0xfc00..=0xffff if self.broadcom.is_some() => {
@@ -282,6 +302,7 @@ impl Controller {
                 let mut mask = [0u8; 64];
                 mask[0] = 1 << 5; // Disconnect
                 mask[5] = 0xc0; // Set Event Mask, Reset
+                mask[7] = 0xc3; // Write/Read Local Name, Read/Write Scan Enable
                 mask[14] = 0xe8; // Version, features, buffer size
                 mask[15] = 1 << 1; // BD_ADDR
                 mask[24] = 0x60; // Read and Write LE Host Support
@@ -291,6 +312,21 @@ impl Controller {
                 mask[28] = 1 << 3; // LE Read Supported States
                 response.extend(mask);
             }
+            0x0c13 if args.len() == 248 => {
+                // String octets retain their order, including the nonsignificant tail.
+                if !local_name_valid(args) {
+                    response[6] = 0x12;
+                } else {
+                    self.local_name.copy_from_slice(args);
+                }
+            }
+            0x0c14 if args.is_empty() => response.extend_from_slice(&self.local_name),
+            0x0c19 if args.is_empty() => response.push(0), // Neither inquiry nor page scan.
+            0x0c1a if args.len() == 1 => match args[0] {
+                0 => {}
+                1..=3 => return Err("Classic inquiry/page scanning is not modeled".into()),
+                _ => response[6] = 0x12,
+            },
             0x0c6c if args.is_empty() => response.extend([u8::from(self.le_host), 0]),
             0x0c6d if args.len() == 2 && args[0] <= 1 => self.le_host = args[0] == 1,
             0x1003 if args.is_empty() => response.extend(LMP_FEATURES),
@@ -400,7 +436,9 @@ impl Controller {
             }
             0x0c03 | 0x0c01 | 0x2001 | 0x1009 | 0x2002 | 0x2006 | 0x2008 | 0x2009 | 0x200a
             | 0x0406 | 0x0c6c | 0x0c6d | 0x1004 | 0x1001 | 0x1002 | 0x1003 | 0x1005 | 0x2003
-            | 0x201c | 0x2017 | 0x2018 | 0x2005 => response[6] = 0x12,
+            | 0x201c | 0x2017 | 0x2018 | 0x2005 | 0x0c13 | 0x0c14 | 0x0c19 | 0x0c1a => {
+                response[6] = 0x12
+            }
             _ => return Err(format!("unsupported Bluetooth HCI command {opcode:#06x}")),
         }
         response[2] = (response.len() - 3) as u8;

@@ -246,7 +246,7 @@ fn informational_commands_report_only_the_virtual_le_peripheral() {
     let mut c = controller();
     let before = c.clone();
     let complete = command(&mut c, 0x1002, &[]);
-    assert_eq!(complete.len(), Controller::MAX_RESPONSE_BYTES);
+    assert_eq!(complete.len(), 7 + 64);
     assert_eq!(&complete[..7], &[4, 14, 68, 1, 2, 16, 0]);
     let bits: Vec<_> = (0..512)
         .filter(|bit| complete[7 + bit / 8] & (1 << (bit % 8)) != 0)
@@ -254,8 +254,8 @@ fn informational_commands_report_only_the_virtual_le_peripheral() {
     assert_eq!(
         bits,
         [
-            5, 46, 47, 115, 117, 118, 119, 121, 197, 198, 200, 201, 202, 204, 205, 207, 208, 209,
-            222, 223, 227
+            5, 46, 47, 56, 57, 62, 63, 115, 117, 118, 119, 121, 197, 198, 200, 201, 202, 204, 205,
+            207, 208, 209, 222, 223, 227
         ]
     );
     for (opcode, data) in [
@@ -377,4 +377,53 @@ fn random_counter_exhaustion_and_invalid_checkpoint_state_are_refused() {
     assert!(!c.valid());
     c.random_address = Some([1, 2, 3, 4, 5, 0xc6]);
     assert!(c.valid());
+}
+
+#[test]
+fn local_name_exact_width_reset_checkpoint_and_validation() {
+    let mut c = controller();
+    let initial = command(&mut c, 0x0c14, &[]);
+    assert_eq!(initial.len(), Controller::MAX_RESPONSE_BYTES);
+    assert_eq!(&initial[..7], &[4, 14, 252, 1, 0x14, 0x0c, 0]);
+    assert_eq!(&initial[7..], &[0; 248]);
+    let mut name = [0; 248];
+    name[..5].copy_from_slice(b"TEST\0");
+    name[247] = 255; // Ignored tail remains byte-for-byte intact.
+    assert_eq!(command(&mut c, 0x0c13, &name)[6], 0);
+    assert_eq!(&command(&mut c, 0x0c14, &[])[7..], &name);
+    command(&mut c, 0x0c03, &[]);
+    assert_eq!(&command(&mut c, 0x0c14, &[])[7..], &name);
+    let mut restored: Controller =
+        serde_json::from_value(serde_json::to_value(&c).unwrap()).unwrap();
+    assert!(restored.valid());
+    assert_eq!(&command(&mut restored, 0x0c14, &[])[7..], &name);
+    for invalid in [vec![0; 247], vec![0; 249], vec![255; 248]] {
+        assert_eq!(command(&mut c, 0x0c13, &invalid)[6], 0x12);
+        assert_eq!(&command(&mut c, 0x0c14, &[])[7..], &name);
+    }
+    assert_eq!(command(&mut c, 0x0c14, &[0])[6], 0x12);
+    assert_eq!(command(&mut c, 0x0c13, &[b'x'; 248])[6], 0);
+    assert_eq!(&command(&mut c, 0x0c14, &[])[7..], &[b'x'; 248]);
+    restored.local_name.pop();
+    assert!(!restored.valid());
+}
+
+#[test]
+fn classic_scanning_stays_disabled_and_unsupported_requests_refuse() {
+    let mut c = controller();
+    assert_eq!(
+        command(&mut c, 0x0c19, &[]),
+        [4, 14, 5, 1, 0x19, 0x0c, 0, 0]
+    );
+    assert_eq!(command(&mut c, 0x0c1a, &[0])[6], 0);
+    for opcode in [0x0c19, 0x0c1a] {
+        let args: &[u8] = if opcode == 0x0c19 { &[0] } else { &[] };
+        assert_eq!(command(&mut c, opcode, args)[6], 0x12);
+    }
+    assert_eq!(command(&mut c, 0x0c1a, &[4])[6], 0x12);
+    for mode in 1..=3 {
+        let mut c = controller();
+        assert!(feed(&mut c, &[1, 0x1a, 0x0c, 1, mode]).is_err());
+        assert_eq!(c.packet, [1, 0x1a, 0x0c, 1]);
+    }
 }
