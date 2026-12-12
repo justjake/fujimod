@@ -29,7 +29,8 @@ wire size (`max_file_size`) and expanded size (`max_expanded_size`). Dropping a 
 reconnect before another operation after cancellation. An acknowledged restore
 transfer is not a read-back verification of every applied setting.
 
-Movie, zoom, standby/wake commands and activity/vitals are **profile-driven**:
+When the phone acts as a GATT client, movie, zoom, standby/wake commands
+and activity/vitals require a caller-supplied profile.
 `RemoteProfile`, `ActivityProfile` and `VitalsProfile` accept caller-qualified
 UUIDs/bytes/schema limits. No built-in wire encodings are claimed for these
 operations. An absent command returns `Unsupported` before I/O. The public fffw
@@ -307,3 +308,9 @@ host-side ownership, not a read of the camera's physical buttons or recording
 status. `Debug` output hides raw adapter error strings. Tests cover owned holds,
 exact pulse ordering, validation without I/O, cleanup failure, movie pulses and
 cancellation during the preamble, press, delay and release.
+
+### TG-BT1 accessory mode
+
+The separate [`grip` peripheral API](GRIP.md) provides typed zoom, movie, focus
+and shutter button states with caller-owned GATT server integration and bounded
+hold/release state. It is distinct from the camera-client Bluetooth workflow.

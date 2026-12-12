@@ -117,6 +117,9 @@ confirmation. See [QR sharing](crates/qr/README.md) for the reverse direction.
   for `wireless::remote_session::Shooting`. Supply a connector and deadlines.
   Read events and video independently. Call `stop` even after a startup error
   so a capture opened before the failure can be terminated.
+- **Legacy Wi-Fi location.** For a session already in geotagging mode, use
+  [`wireless::geotag`](crates/fuji-wireless/GEOTAG.md) to encode and send
+  a single fix. PC AUTO SAVE geotags files locally.
 - **USB SD card reader.** Use storage IDs and `fuji::media` for browsing,
   pairing RAW and JPEG files, previews, checked ranges and resumable downloads.
   Confirm protection, rating and deletion support on the active connection.
@@ -125,7 +128,9 @@ confirmation. See [QR sharing](crates/qr/README.md) for the reverse direction.
   object handles. Use `inspect` and `receive` to save one file at a time.
   The camera keeps shooting priority and the receiver leaves files in place.
 - **Host-controlled tether shooting.** Use `fuji::tether::Tether` over USB or a negotiated
-  wireless tether session. Supply frames for timed shooting, exposure brackets
+  wireless tether session. Use `set_focus_position` to check lens movement
+  and [`histogram`](crates/fuji-ptp/HISTOGRAM.md) for live exposure diagnostics.
+  Supply frames for timed shooting, exposure brackets
   or focus stacking. On a streaming transport, `save_streamed` and
   `sequence_streamed` deliver chunks to a `CaptureSink`. A successful `finish`
   means the file is durable. The SDK checks the object again before deleting
@@ -157,6 +162,10 @@ confirmation. See [QR sharing](crates/qr/README.md) for the reverse direction.
   including UTC, accuracy or direction, use `photo_metadata::write_gps_details`.
   Keep `bluetooth::remote::RemoteButtons` alive across operations and release
   any held button after cancellation.
+- **Bluetooth grip.** To act as a TG-BT1 accessory, implement a GATT server
+  and use [`bluetooth::grip`](crates/fuji-bluetooth/GRIP.md) for shutter,
+  focus, movie and two-speed power zoom. The camera connects to the phone.
+  Drive the hold timeout from a platform timer.
 
 Use one owner for each command channel. If an in-flight transaction is
 interrupted, reconnect. An OS camera framework that owns the PTP session can
@@ -215,9 +224,9 @@ Settings maps include X100VI 1.31/1.32, X-T5 4.00/4.20, X-H2 5.20 and a
 narrower X-T30 II 2.04 profile. GFX100RF measurements are read-only.
 Native backup editing and USB restore are restricted to the documented
 X100VI 1.31 layout. Other bodies can use generic operations and advertised
-controls without inheriting these write maps. BLE movie, zoom, standby,
-activity and vitals need caller-supplied profiles. Legacy Wi-Fi GPS injection
-and resized transfer lack qualified sequences. Sources and test boundaries
+controls without inheriting these write maps. In the BLE client role, movie,
+zoom, standby, activity and vitals need caller-supplied profiles. Legacy Wi-Fi
+GPS mode negotiation and resized transfer lack qualified sequences. Sources and test boundaries
 are recorded with each protocol.
 
 ```sh

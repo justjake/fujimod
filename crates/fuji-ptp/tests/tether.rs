@@ -658,3 +658,22 @@ fn streaming_capture_only_releases_after_verified_durable_publication() {
         }
     });
 }
+
+#[test]
+fn read_histogram_while_holding_tether_priority() {
+    block_on(async {
+        let mut data = vec![0; 4096];
+        data[4092..].copy_from_slice(&19u32.to_le_bytes());
+        let mut s = session(vec![
+            get(0xd16e, 5),
+            get(0xd207, 2),
+            read(GET_DEVICE_PROP_VALUE, &[0xd22f], data),
+            get(0xd207, 1),
+        ]);
+        let mut t = Tether::usb(&mut s, timing()).await.unwrap();
+        assert_eq!(t.histogram().await.unwrap().channels()[3][255], 19);
+        t.release().await.unwrap();
+        assert!(t.histogram().await.is_err());
+        assert!(s.into_inner().into_inner().0.is_empty());
+    })
+}

@@ -339,6 +339,11 @@ impl<'a, T: Transport> Tether<'a, T> {
         persist(&info, &data)?;
         self.release_saved(handle, &info).await
     }
+    /// Read a single camera histogram without changing live view or priority.
+    pub async fn histogram(&mut self) -> Result<crate::histogram::Histogram> {
+        self.active()?;
+        crate::histogram::read(self.session).await
+    }
     pub async fn start_live_view(&mut self) -> Result<()> {
         self.active()?;
         if !self.live {

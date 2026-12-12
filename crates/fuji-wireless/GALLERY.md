@@ -49,10 +49,10 @@ source-observed acknowledgment (including its trailing NUL). Validate the
 advertised endpoint against the accepted network peer before opening the PTP
 session. The codec does not imply trust in a LAN advertisement.
 
-All new functionality is qualified by scripted protocol tests, not physical
-camera tests. Sources do not establish a complete legacy D500 location-write
-handshake; no location encoder is claimed here. BLE GPS synchronization lives
-in `fujimod-fuji-bluetooth`.
+Tests use scripted peers. The [legacy location encoder](GEOTAG.md) supports
+one explicit D500 write after the caller has established geotagging mode.
+The complete handshake still needs verification. BLE GPS synchronization
+lives in `fujimod-fuji-bluetooth`.
 
 ## Remote photography
 

@@ -76,6 +76,19 @@ These workflows have scripted Rust tests. Movie and bulb actions are
 model-dependent. In particular the reference X-T5 did not support host bulb.
 A successful action response does not establish that a file was recorded.
 
+### Manual focus and exposure diagnostics
+
+`Tether::focus_position` reads signed D171 in native lens units.
+`set_focus_position` checks the fresh descriptor, writes at most once and
+samples the reported position using the tether's settling delay and poll budget.
+Check `reached()` before advancing a focus stack. A mismatch may indicate
+motion or lens clamping. The SDK leaves the focus mode unchanged and keeps
+the requested and observed values separate.
+
+`Tether::histogram` reads a [four-channel live histogram](HISTOGRAM.md)
+without changing the current live view state. Use numbered channels until
+the color order is established.
+
 ### Typed tether controls and release verification
 
 `controls::ShutterMicros` represents Fujifilm tether exposure time as an exact
