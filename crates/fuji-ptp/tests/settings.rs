@@ -1001,7 +1001,23 @@ fn reviewed_import_patches_only_the_chosen_slot_and_preserves_its_name() {
             .await
             .unwrap();
         let after = archive::capture(&mut s, &caps).await.unwrap();
-        assert_eq!(saved.diff(&after, &caps).unwrap().len(), 1);
+        let diff = after.diff(&saved, &caps).unwrap();
+        assert_eq!(diff.len(), 7);
+        for entry in diff {
+            assert_eq!(entry.old_name, entry.new_name);
+            if entry.slot == 6 {
+                assert_eq!(
+                    entry.settings,
+                    [Change {
+                        setting: Setting::Sharpness,
+                        before: Some(Value::Integer(0)),
+                        after: Value::Integer(2),
+                    }]
+                );
+            } else {
+                assert!(entry.settings.is_empty());
+            }
+        }
         let exported = after
             .slot(&caps, 6)
             .unwrap()
