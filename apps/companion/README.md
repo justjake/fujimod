@@ -2,8 +2,9 @@
 
 The iPhone, iPad and Mac app listens for PC AUTO SAVE on the same Wi-Fi network as
 the camera. The initial targets are X70 1.10 and X100T 1.11. Stock cameras
-start each import from playback. Sending new shots while staying in REC
-requires camera support that is still under development.
+start each import from playback. The simulator also accepts encrypted
+JPEGs directly from a paired test sender. Pairing on a physical device and
+shooting-mode transfers on a camera still need qualification.
 
 See the [product specification and implementation checklist](SPEC.md) for
 the native apps and shared Crux core.
@@ -33,7 +34,7 @@ contains it and the build setting `ENTITLEMENT_FILE=Multicast.entitlements`.
 See [Apple's local network guidance](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy).
 The default build accepts a directed test offer without that entitlement.
 
-## Import
+## PC AUTO SAVE
 
 1. Enable Personal Hotspot on the iPhone. Start registration on Camera. Allow
    local network access. In PC AUTO SAVE SETTING on the camera, select the
@@ -93,7 +94,15 @@ events and permission results pass through Crux. The model in
 [app.rs](core/src/app.rs) owns navigation, registration, receiver lifecycle,
 history, location matching and photo selection. [presentation.rs](core/src/presentation.rs)
 projects native destinations, actions, settings sections and detail state.
-The worker borrows the same application for each PC AUTO SAVE session.
+The worker borrows the same application for each receiving session.
+A paired session listens on TCP 55743 and never falls back to PC AUTO SAVE.
+Each side contributes fresh randomness for an HKDF-SHA256 session key.
+ChaCha20-Poly1305 authenticates the receiver before the sender offers metadata.
+The receiver requests a JPEG only when it has no valid matching receipt.
+
+Crux requests additional execution time during a transfer. The Apple shell
+releases the system task when the transfer ends or time expires. Waiting for
+the next shot holds no task. Geotagging remains an independent opt-in.
 
 [Session.swift](apple/Sources/Session.swift) interprets commands and publishes
 immutable snapshots. The shell links a static library through a JSON/C
@@ -178,6 +187,39 @@ cargo run --locked --example camera -- gallery "$PHONE" "$DESTINATION" "$(date +
 
 Select one thumbnail. Verify that only the corresponding original is sent
 and that Imported shows the new receipt.
+
+### Transfer while shooting on the simulator
+
+Use an isolated, signed Debug simulator build with Photos additions allowed.
+From `core`, set `UDID` and `JPEG` and run
+
+```sh
+app=com.fujimod.companion
+xcrun simctl launch --terminate-running-process "$UDID" "$app" -LiveTestPeer YES -receive YES
+data=$(xcrun simctl get_app_container "$UDID" "$app" data)
+peer="$data/Library/Caches/Peer/RECEIVE.BIN"
+```
+
+When Camera says Ready to receive, send the same photo twice.
+
+```sh
+stamp=$(date +%Y%m%dT%H%M%S)
+mise exec -- cargo run --locked --example live -- 127.0.0.1 "$peer" "$JPEG" "$stamp" DSCF0001.JPG
+mise exec -- cargo run --locked --example live -- 127.0.0.1 "$peer" "$JPEG" "$stamp" DSCF0001.JPG
+```
+
+Expect one original in Photos and zero image bytes on the second offer.
+The test uses its own Keychain entry and bypasses stock registration.
+Only the Debug simulator exports this file. It contains a 32-byte secret
+and four destination address bytes. Keep it inside the test sandbox and
+out of logs, backups and version control. Relaunch without the test argument
+to return to PC AUTO SAVE.
+
+On an iOS 27.2 simulator, five JPEGs arrived with matching bytes and geotags
+after 45 seconds with Settings in front and simulated location updates on.
+With geotagging off, a separate offer waited until the app returned to the
+foreground. Repeat both conditions on hardware before relying on background
+delivery.
 
 ## Locked phone and battery trial
 
