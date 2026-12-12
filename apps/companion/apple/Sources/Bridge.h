@@ -1,5 +1,9 @@
 #include <stdbool.h>
 #include <stdint.h>
+#include <stddef.h>
+// Positive module width including the quiet zone. Negative results are input errors.
+int32_t fm_pairing_qr(const uint8_t *ssid, size_t ssid_len, const uint8_t *password,
+                      size_t password_len, const uint8_t *secret, uint8_t *out, size_t capacity);
 void *fm_app_new(void);
 void fm_app_free(void *app);
 char *fm_dispatch(const void *app, const char *event, uint64_t history_version);

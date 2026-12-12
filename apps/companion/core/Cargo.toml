@@ -11,6 +11,8 @@ publish = false
 crate-type = ["staticlib", "rlib"]
 
 [dependencies]
+base64 = "0.22"
+qrcodegen = "1.8"
 crux_core = "0.17"
 fujimod-fuji-wireless = { path = "../../../crates/fuji-wireless" }
 fujimod-ptp = { path = "../../../crates/ptp" }
