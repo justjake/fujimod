@@ -3671,6 +3671,7 @@ dependencies = [
  "fujimod-ptp",
  "futures-lite",
  "futures-timer",
+ "rustix",
  "serde",
  "serde_json",
  "sha2 0.10.9",

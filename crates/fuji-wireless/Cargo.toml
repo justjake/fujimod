@@ -9,7 +9,6 @@ license.workspace = true
 description = "Fujifilm Wi-Fi connections, camera state and PC AUTO SAVE imports"
 
 [lib]
-test = false
 doctest = false
 
 [dependencies]
@@ -19,7 +18,13 @@ futures-lite.workspace = true
 futures-timer.workspace = true
 serde = { workspace = true, features = ["derive"] }
 
-[dev-dependencies]
+[target.'cfg(any(unix, windows))'.dependencies]
 serde_json.workspace = true
 sha2.workspace = true
 tempfile = "3"
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs"] }
+
+[dev-dependencies]
+serde_json.workspace = true
