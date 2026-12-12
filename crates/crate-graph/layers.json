@@ -161,6 +161,7 @@
       "fujimod-recovery",
       "fujimod-runtime-install",
       "fujimod-catalog-memory-reservations",
+      "fujimod-catalog-sd-boot-v2",
       "fujimod-sync-protocol",
       "fujimod-catalog-format",
       "fujimod-catalog-wiring",
