@@ -1002,22 +1002,18 @@ mod bulk_pipe_tests {
     use std::{
         future::Future,
         pin::pin,
-        sync::Arc,
-        task::{Context, Poll, Wake, Waker},
+        task::{Context, Poll, Waker},
     };
-    struct Noop;
-    impl Wake for Noop {
-        fn wake(self: Arc<Self>) {}
-    }
     #[test]
     fn canceled_raw_read_is_never_resubmitted() {
         let script = Script::new([Exchange::PendingRead { maximum: 512 }]);
         let mut pipe = script.connection(4096).unwrap().into_bulk().unwrap();
         {
             let mut future = pin!(pipe.read(512));
-            let waker = Waker::from(Arc::new(Noop));
             assert!(matches!(
-                future.as_mut().poll(&mut Context::from_waker(&waker)),
+                future
+                    .as_mut()
+                    .poll(&mut Context::from_waker(Waker::noop())),
                 Poll::Pending
             ));
         }
