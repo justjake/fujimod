@@ -76,6 +76,10 @@ impl Sdio {
         self.interrupts & 1 != 0 && self.interrupts & self.pending() != 0
     }
 
+    pub fn dropped(&self) -> u64 {
+        self.station.dropped()
+    }
+
     pub fn poll(&mut self, now_ms: u64) -> Result<(), String> {
         self.station.poll(now_ms)
     }
