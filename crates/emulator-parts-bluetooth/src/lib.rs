@@ -82,6 +82,10 @@ pub struct Controller {
     class_of_device: [u8; 3],
     #[serde(default)]
     voice_setting: u16,
+    #[serde(default = "default_page_timeout")]
+    page_timeout: u16,
+    #[serde(default = "default_accept_timeout")]
+    accept_timeout: u16,
     #[serde(default)]
     inquiry_mode: u8,
     #[serde(
@@ -97,6 +101,15 @@ pub struct Controller {
     connected: Option<[u8; 6]>,
     fragment: Frame,
     outgoing: VecDeque<Frame>,
+}
+
+// Core Vol 4 Part E §§6.6–6.7. Baseband slots of 625 microseconds.
+fn default_page_timeout() -> u16 {
+    0x2000
+}
+
+fn default_accept_timeout() -> u16 {
+    0x1fa0
 }
 
 fn empty_inquiry() -> Vec<u8> {
@@ -185,6 +198,8 @@ impl Controller {
             local_name: empty_local_name(),
             class_of_device: [0; 3],
             voice_setting: 0,
+            page_timeout: default_page_timeout(),
+            accept_timeout: default_accept_timeout(),
             inquiry_mode: 0,
             inquiry_response: empty_inquiry(),
             intervals: [0x0800; 2],
@@ -205,6 +220,8 @@ impl Controller {
         self.inquiry_mode <= 2
             && self.inquiry_response.len() == 241
             && self.inquiry_response[0] <= 1
+            && self.page_timeout != 0
+            && (1..=0xb540).contains(&self.accept_timeout)
             && self.voice_setting < 0x300
             && local_name_valid(&self.local_name)
             && address_valid(self.config.address)
@@ -326,7 +343,7 @@ impl Controller {
                 let mut mask = [0u8; 64];
                 mask[0] = 1 << 5; // Disconnect
                 mask[5] = 0xc0; // Set Event Mask, Reset
-                mask[7] = 0xc3; // Write/Read Local Name, Read/Write Scan Enable
+                mask[7] = 0xff; // Local name, accept and page timeouts, scan enable
                 mask[9] = 0x0f; // Class of device and voice setting
                 mask[12] = 0xc0; // Inquiry mode
                 mask[14] = 0xe8; // Version, features, buffer size
@@ -348,6 +365,12 @@ impl Controller {
                 }
             }
             0x0c14 if args.is_empty() => response.extend_from_slice(&self.local_name),
+            0x0c15 if args.is_empty() => response.extend(self.accept_timeout.to_le_bytes()),
+            0x0c16 if args.len() == 2 && (1..=0xb540).contains(&word(args)) => {
+                self.accept_timeout = word(args)
+            }
+            0x0c17 if args.is_empty() => response.extend(self.page_timeout.to_le_bytes()),
+            0x0c18 if args.len() == 2 && word(args) != 0 => self.page_timeout = word(args),
             0x0c19 if args.is_empty() => response.push(0), // Neither inquiry nor page scan.
             0x0c1a if args.len() == 1 => match args[0] {
                 0 => {}

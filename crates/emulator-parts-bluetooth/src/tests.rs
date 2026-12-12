@@ -254,8 +254,8 @@ fn informational_commands_report_only_the_virtual_le_peripheral() {
     assert_eq!(
         bits,
         [
-            5, 46, 47, 56, 57, 62, 63, 72, 73, 74, 75, 102, 103, 115, 117, 118, 119, 121, 136, 137,
-            197, 198, 200, 201, 202, 204, 205, 207, 208, 209, 222, 223, 227
+            5, 46, 47, 56, 57, 58, 59, 60, 61, 62, 63, 72, 73, 74, 75, 102, 103, 115, 117, 118,
+            119, 121, 136, 137, 197, 198, 200, 201, 202, 204, 205, 207, 208, 209, 222, 223, 227
         ]
     );
     for (opcode, data) in [
@@ -458,4 +458,22 @@ fn inquiry_data_is_independent_of_le_advertising_and_clears_on_reset() {
     command(&mut c, 0x0c03, &[]);
     assert_eq!(&command(&mut c, 0x0c51, &[])[7..], &[0; 241]);
     assert!(c.valid());
+}
+
+#[test]
+fn classic_timeouts_validate_slots_and_restore_defaults_on_reset() {
+    let mut c = controller();
+    for (read, default, max) in [(0x0c15, 0x1fa0u16, 0xb540u16), (0x0c17, 0x2000, 0xffff)] {
+        let write = read + 1;
+        assert_eq!(&command(&mut c, read, &[])[7..], &default.to_le_bytes());
+        assert_eq!(command(&mut c, write, &max.to_le_bytes())[6], 0);
+        assert_eq!(command(&mut c, write, &[0, 0])[6], 0x12);
+        assert_eq!(command(&mut c, write, &[1])[6], 0x12);
+        if let Some(invalid) = max.checked_add(1) {
+            assert_eq!(command(&mut c, write, &invalid.to_le_bytes())[6], 0x12);
+        }
+        assert_eq!(&command(&mut c, read, &[])[7..], &max.to_le_bytes());
+        command(&mut c, 0x0c03, &[]);
+        assert_eq!(&command(&mut c, read, &[])[7..], &default.to_le_bytes());
+    }
 }
