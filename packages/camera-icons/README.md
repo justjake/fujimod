@@ -16,6 +16,11 @@ Perforations, tile edges, sun rays and focus marks have square corners.
 
 Keep the subject at full size. Place the modifier over its lower-right
 corner and clear the ink behind it. Leave the distinctive parts visible.
+Use the same square cutout for the closed eye on both subjects. Its edges
+sit at x = 27 and y = 13.5, leaving two pixels before the lashes and lid.
+Keep the cut straight behind a grid, parallel to a pencil and concentric
+with a split disk. Avoid following individual lashes or tiles.
+
 Every film plate keeps a solid canister, two projecting rims and a gap
 before the film leader. Keep the perforations close enough to read as a
 strip. A tall pencil leaves room for two holes across the top, while a
@@ -33,7 +38,7 @@ and move the camera as one piece when an action needs space.
 
 Each reusable drawing in `motifs/` uses paths in the same coordinate system.
 The `subject` keeps its proportions. For a compound icon, replace the `corner` with the
-modifier's `mark`. Use an `under-<modifier>` contour to follow its outline
+modifier's `mark`. Use an `under-<modifier>` contour to clear the mark
 where the edge of the subject would otherwise show through. Keep the
 outlines disjoint so the even-odd fill preserves the intended silhouette.
 
