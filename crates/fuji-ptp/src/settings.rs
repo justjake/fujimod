@@ -880,6 +880,25 @@ pub struct SavedSlot {
     pub snapshot: Snapshot,
     pub name: String,
 }
+impl SavedSlot {
+    /// Export only active semantic values. Keep inactive remembered values
+    /// and their original bytes in the recovery archive.
+    pub fn portable_recipe(&self, caps: &Capabilities) -> Result<Recipe, String> {
+        if self.snapshot.identity != caps.identity
+            || !matches!(self.snapshot.target, Target::Slot(n) if n > 0 && n <= caps.slots)
+            || self
+                .snapshot
+                .values
+                .keys()
+                .any(|key| !caps.properties.contains_key(key))
+        {
+            return Err("slot does not match the supplied capability map".into());
+        }
+        let mut recipe = active_recipe(self, caps)?;
+        recipe.name.clone_from(&self.name);
+        Ok(recipe)
+    }
+}
 pub async fn read_slot<T: Transport>(
     s: &mut Session<T>,
     caps: &Capabilities,

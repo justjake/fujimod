@@ -345,3 +345,72 @@ pub async fn restore<T: Transport>(
     }
     Ok(differences)
 }
+
+/// A proposed patch to a single archived slot. The intended camera, recovery
+/// values, capability map and exact requested settings stay fixed during review.
+/// A recipe name labels the source and never renames the destination.
+pub struct SlotPatch<'a> {
+    capabilities: &'a Capabilities,
+    saved: SavedSlot,
+    requested: &'a crate::recipe::Recipe,
+    review: settings::Review,
+}
+
+impl Archive {
+    /// Prepare offline from a captured or reopened recovery archive. Incompatible
+    /// requests return a review so the caller can show all fields needing edits.
+    pub fn prepare_recipe<'a>(
+        &self,
+        capabilities: &'a Capabilities,
+        slot: u8,
+        requested: &'a crate::recipe::Recipe,
+    ) -> Result<SlotPatch<'a>, String> {
+        if requested.settings.is_empty() {
+            return Err("recipe contains no requested settings".into());
+        }
+        let saved = self.slot(capabilities, slot)?;
+        let review = settings::review(capabilities, &saved.snapshot, requested);
+        Ok(SlotPatch {
+            capabilities,
+            saved,
+            requested,
+            review,
+        })
+    }
+}
+
+impl SlotPatch<'_> {
+    pub fn review(&self) -> &settings::Review {
+        &self.review
+    }
+    pub fn destination(&self) -> &SavedSlot {
+        &self.saved
+    }
+    pub fn requested(&self) -> &crate::recipe::Recipe {
+        self.requested
+    }
+    /// Persist the recovery archive and obtain approval for this review first.
+    /// The standard writer rechecks identity, mode and live destination values.
+    /// A failed attempt consumes the patch. Review fresh state before retrying.
+    pub async fn apply<T: Transport>(
+        self,
+        session: &mut Session<T>,
+        permit: WritePermit,
+    ) -> Result<(), ApplyFailure> {
+        if !self.review.is_compatible() {
+            return Err(ApplyFailure {
+                mutation_attempted: false,
+                cause: "recipe has unresolved compatibility issues".into(),
+                rollback_errors: Vec::new(),
+            });
+        }
+        settings::apply(
+            session,
+            self.capabilities,
+            &self.saved.snapshot,
+            self.requested,
+            &permit,
+        )
+        .await
+    }
+}
