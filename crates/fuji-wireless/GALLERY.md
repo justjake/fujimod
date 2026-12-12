@@ -422,3 +422,38 @@ including duplicates and unknown codes. Summary fields hold the last occurrence
 from that response or `None` when absent. DF41 reports a count. The current
 [automatic transfer declarations](https://github.com/petabyt/libfuji/blob/59034fb7aa26a7a62f9c20e2f5f9442454753c1f/lib/fujiptp.h#L108-L146)
 do not establish how to identify and acknowledge the next image in the queue.
+
+## Streaming resized JPEGs
+
+`download_resized_to(session, handle, options, open, notify)` delivers an XApp
+resized JPEG to a caller-owned `ResizedSink`, retaining only a bounded partial
+response and constant JPEG parser state. `ResizedOptions` contains the caller's
+D22E rate, maximum output bytes and partial-request size (at most 1 MiB).
+`open` receives ObjectInfo for naming/validation, but its size may describe the
+original. Resized output must use separate storage from original receipts and
+resume files. No resized offset-resume behavior is inferred.
+
+Implement `ResizedSink::write` to append to an unpublished temporary file and
+`finish` to durably publish it. Drop must discard unfinished output. Only bytes
+through the JPEG EOI reach the sink. Embedded thumbnail markers, marker
+lengths, byte stuffing and split markers are handled incrementally. Successful
+transfer-property cleanup precedes `finish`, so cleanup failure cannot publish
+an apparently successful resized download. A sink write failure stops further
+partial requests and still attempts transfer cleanup.
+
+The progress callback receives bytes delivered and the configured byte limit. Return false to cancel before setup,
+between completed PTP transactions, or after the final chunk. Cancellation drops
+unfinished output and resets transfer properties. Transport calls still need
+adapter deadlines. Dropping the entire future cannot run asynchronous cleanup.
+Call `finish_download` on a usable session, or reconnect after a poisoned one.
+
+`download_resized` remains the allocating convenience function over this same
+implementation. `jpeg_end` uses the same parser. Tests cover every chunk size
+through the synthetic JPEG, trailing padding, cancellation, output bounds,
+publication failure prevention and existing buffered fixtures.
+
+XApp setup
+and partial-transfer behavior follow [FujiKit sections 5.5–5.6](https://github.com/maam00/fujikit/blob/becd89398116602c0a6151a02d1cdb528f758c91/docs/FUJIFILM-PROTOCOL.md)
+and [libfuji's download implementation](https://github.com/petabyt/libfuji/blob/59034fb7aa26a7a62f9c20e2f5f9442454753c1f/lib/fuji.c#L911-L945).
+Legacy resizing, legacy GPS negotiation, and an automatic XApp queue receiver
+still need verified wire sequences.
