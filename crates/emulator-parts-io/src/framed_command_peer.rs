@@ -18,6 +18,7 @@
 //! are refused. Reply timing is not modeled: each byte is answered as it
 //! shifts.
 use super::serial::{Endpoint, Frame};
+use fujimod_emulator_devices::checkpoint::Checkpoint;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -87,6 +88,33 @@ impl Peer {
             },
         })
     }
+    fn validate_state(state: &State) -> Result<(), String> {
+        if state.shifted > 3
+            || state.sequence > 7
+            || state.received >> (8 * u32::from(state.shifted)) != 0
+            || !checked(state.own)
+            || state.own & 1 << 27 != 0
+            || RESYNC.contains(&state.own)
+            || match state.half {
+                Half::Frame => state.sending != state.own,
+                Half::Acknowledgment => {
+                    state.sending != acknowledgment(0, state.sequence)
+                        && state.sending != acknowledgment(state.own, state.sequence)
+                }
+            }
+        {
+            return Err("invalid framed command peer checkpoint state".into());
+        }
+        Ok(())
+    }
+    fn decode(&self, saved: &Checkpoint) -> Result<State, String> {
+        let (initial, state): (u32, State) = saved.decode(self.name())?;
+        if initial != self.initial_frame {
+            return Err("framed command peer initial frame differs".into());
+        }
+        Self::validate_state(&state)?;
+        Ok(state)
+    }
     fn refusal(&self, word: u32) -> Option<String> {
         if RESYNC.contains(&word) {
             return Some(format!(
@@ -147,6 +175,16 @@ impl Endpoint for Peer {
         }
         reply as u16
     }
+    fn checkpoint(&self) -> Result<Checkpoint, String> {
+        Checkpoint::encode(self.name(), &(self.initial_frame, &self.state))
+    }
+    fn validate_checkpoint(&self, saved: &Checkpoint) -> Result<(), String> {
+        self.decode(saved).map(drop)
+    }
+    fn restore_checkpoint(&mut self, saved: &Checkpoint) -> Result<(), String> {
+        self.state = self.decode(saved)?;
+        Ok(())
+    }
     fn save(&self) -> Value {
         json!({"initial_frame": self.initial_frame, "state": self.state})
     }
@@ -155,14 +193,7 @@ impl Endpoint for Peer {
             return Err("framed command peer initial frame differs".into());
         }
         let state: State = serde_json::from_value(v["state"].clone()).map_err(|e| e.to_string())?;
-        if state.shifted > 3
-            || state.sequence > 7
-            || state.received >> (8 * u32::from(state.shifted)) != 0
-            || !checked(state.own)
-            || state.own & 1 << 27 != 0
-        {
-            return Err("invalid framed command peer checkpoint state".into());
-        }
+        Self::validate_state(&state)?;
         self.state = state;
         Ok(())
     }
@@ -266,6 +297,46 @@ mod tests {
             word: 0,
         };
         assert!(Peer::new(IDLE).unwrap().validate(frame).is_err());
+    }
+
+    #[test]
+    fn binary_checkpoint_resumes_both_halves_after_every_byte() {
+        let mut part = Peer::new(IDLE).unwrap();
+        for value in [0, acknowledgment(IDLE, 0), IDLE, acknowledgment(IDLE, 1)] {
+            for byte in value.to_be_bytes() {
+                let wire = Frame {
+                    bits: 8,
+                    mode: 3,
+                    word: byte.into(),
+                };
+                let saved = part.checkpoint().unwrap();
+                assert!(Peer::new(0).unwrap().validate_checkpoint(&saved).is_err());
+                let mut copy = Peer::new(IDLE).unwrap();
+                copy.restore_checkpoint(&saved).unwrap();
+                copy.validate(wire).unwrap();
+                assert_eq!(copy.transfer(wire, 0), part.transfer(wire, 0));
+                assert_eq!(copy.checkpoint().unwrap(), part.checkpoint().unwrap());
+            }
+        }
+    }
+
+    #[test]
+    fn invalid_transmission_does_not_replace_live_state() {
+        let mut part = Peer::new(IDLE).unwrap();
+        let before = part.checkpoint().unwrap();
+        let bad = Checkpoint::encode(
+            part.name(),
+            &(
+                IDLE,
+                State {
+                    own: IDLE,
+                    ..State::default()
+                },
+            ),
+        )
+        .unwrap();
+        assert!(part.restore_checkpoint(&bad).is_err());
+        assert_eq!(part.checkpoint().unwrap(), before);
     }
 
     #[test]
