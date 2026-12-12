@@ -365,3 +365,188 @@ fn bounded_download_rejects_oversize_before_payload_and_cannot_resume() {
         );
     });
 }
+
+fn sentinel(op: u16, tx: u32, payload: &[u8]) -> Vec<u8> {
+    let mut b = encoded(ContainerKind::Data, op, tx, payload);
+    b[..4].copy_from_slice(&u32::MAX.to_le_bytes());
+    b
+}
+
+#[test]
+fn buffered_usb_never_appends_a_response_to_truncated_data() {
+    futures_lite::future::block_on(async {
+        for actual in [20, 512] {
+            let mut early = encoded(ContainerKind::Data, GET_OBJECT, 1, &vec![0; actual - 12]);
+            early[..4].copy_from_slice(&((actual + 12) as u32).to_le_bytes());
+            let response = encoded(ContainerKind::Response, RESPONSE_OK, 1, &[]);
+            let mut usb = UsbTransport::new(Pipe {
+                reads: [early, response.clone()].into(),
+                writes: vec![],
+                packet: 512,
+            });
+            assert!(usb.receive().await.is_err());
+            assert_eq!(usb.into_inner().reads, [response]);
+        }
+    });
+}
+
+struct Count {
+    expected: u64,
+    got: u64,
+}
+impl ChunkSink for Count {
+    fn begin(&mut self, _: Container<usize>) -> Result<()> {
+        panic!("expected unknown-length data phase")
+    }
+    fn begin_unknown(&mut self, h: Container<()>) -> Result<u64> {
+        assert_eq!(
+            (h.kind, h.code, h.transaction),
+            (ContainerKind::Data, GET_OBJECT, 1)
+        );
+        Ok(self.expected)
+    }
+    fn write(&mut self, b: &[u8]) -> Result<()> {
+        assert!(b.len() <= 1 << 20);
+        self.got += b.len() as u64;
+        Ok(())
+    }
+}
+
+#[test]
+fn unknown_usb_length_requires_correct_operation_transaction_and_exact_independent_size() {
+    futures_lite::future::block_on(async {
+        for (operation, reply_code, tx, expected) in [
+            (GET_OBJECT, GET_OBJECT, 1, 3),
+            (GET_OBJECT, GET_OBJECT, 1, 2),
+            (GET_OBJECT, GET_OBJECT, 1, 4),
+            (GET_OBJECT, GET_OBJECT, 2, 3),
+            (GET_OBJECT, GET_DEVICE_INFO, 1, 3),
+            (GET_DEVICE_INFO, 0, 1, 3),
+        ] {
+            let pipe = Pipe {
+                reads: [
+                    sentinel(reply_code, tx, b"abc"),
+                    encoded(ContainerKind::Response, RESPONSE_OK, 1, &[]),
+                ]
+                .into(),
+                writes: vec![],
+                packet: 512,
+            };
+            let mut s = Session::attached(UsbTransport::new(pipe), 1);
+            let mut sink = Count { expected, got: 0 };
+            let success =
+                operation == GET_OBJECT && reply_code == GET_OBJECT && tx == 1 && expected == 3;
+            assert_eq!(
+                s.download_to(operation, &[17], &mut sink).await.is_ok(),
+                success
+            );
+            assert_eq!(sink.got, if success { 3 } else { 0 });
+            if !success {
+                assert!(s.device_info().await.is_err());
+            }
+            let raw = s.into_inner().into_inner();
+            assert_eq!(raw.writes.len(), 1);
+            assert_eq!(raw.reads.len(), usize::from(!success));
+        }
+        for buffered in [true, false] {
+            let pipe = Pipe {
+                reads: [sentinel(GET_OBJECT, 1, b"abc")].into(),
+                writes: vec![],
+                packet: 512,
+            };
+            let mut s = Session::attached(UsbTransport::new(pipe), 1);
+            if buffered {
+                assert!(s.object(1).await.is_err());
+            } else {
+                assert!(s.download_bounded(GET_OBJECT, &[1], 100).await.is_err());
+            }
+        }
+    });
+}
+
+// No large fixture or accumulated payload. Each synthetic transfer owns at
+// most one MiB and the sink only counts bytes.
+struct Generated {
+    remaining: u64,
+    first: bool,
+    zlp: bool,
+    reads: usize,
+}
+impl UsbPipe for Generated {
+    fn packet_size(&self) -> usize {
+        64
+    }
+    fn input_packet_size(&self) -> usize {
+        512
+    }
+    fn max_buffered_payload(&self) -> usize {
+        8
+    }
+    async fn write(&mut self, _: &[u8]) -> std::result::Result<(), String> {
+        Ok(())
+    }
+    async fn read(&mut self, requested: usize) -> std::result::Result<Vec<u8>, String> {
+        self.reads += 1;
+        assert!(requested.is_multiple_of(512));
+        if self.first {
+            self.first = false;
+            let mut first = sentinel(GET_OBJECT, 1, &[]);
+            first.resize(requested, 0);
+            self.remaining -= requested as u64 - 12;
+            return Ok(first);
+        }
+        if self.remaining != 0 {
+            let n = self.remaining.min(requested as u64);
+            self.remaining -= n;
+            return Ok(vec![0; n as usize]);
+        }
+        if self.zlp {
+            assert_eq!(requested, 512);
+            self.zlp = false;
+            return Ok(vec![]);
+        }
+        Ok(encoded(ContainerKind::Response, RESPONSE_OK, 1, &[]))
+    }
+}
+
+#[test]
+fn streamed_usb_crosses_four_gib_and_handles_both_terminators() {
+    futures_lite::future::block_on(async {
+        for (expected, zlp) in [((1_u64 << 32) + 500, true), ((1_u64 << 32) + 501, false)] {
+            let pipe = Generated {
+                remaining: expected,
+                first: true,
+                zlp,
+                reads: 0,
+            };
+            let mut session = Session::attached(UsbTransport::new(pipe), 1);
+            let mut sink = Count { expected, got: 0 };
+            session
+                .download_to(GET_OBJECT, &[1], &mut sink)
+                .await
+                .unwrap();
+            assert_eq!(sink.got, expected);
+            let pipe = session.into_inner().into_inner();
+            assert_eq!(pipe.reads, 4098 + usize::from(zlp));
+            assert_eq!(pipe.remaining, 0);
+            assert!(!pipe.zlp);
+        }
+    });
+}
+
+#[test]
+fn buffered_usb_rejects_large_advertisement_before_body_reads() {
+    futures_lite::future::block_on(async {
+        let mut first = encoded(ContainerKind::Data, GET_OBJECT, 1, &[]);
+        first[..4].copy_from_slice(&((64_u32 << 20) + 13).to_le_bytes());
+        first.resize(1 << 20, 0);
+        let mut usb = UsbTransport::new(Pipe {
+            reads: [first, vec![1]].into(),
+            writes: vec![],
+            packet: 512,
+        });
+        let error = usb.receive().await.unwrap_err();
+        assert!(error.to_string().contains("buffered payload limit"));
+        assert_eq!(usb.into_inner().reads.len(), 1);
+    });
+}
