@@ -24,7 +24,6 @@ import './sd-card.css';
 
 export function SdBootV2Download(props: {
   initialModel?: string;
-  featuresHref?: string;
   release?: LoadedRelease;
   catalog: readonly Firmware[];
 }) {
@@ -34,6 +33,7 @@ export function SdBootV2Download(props: {
   );
   const [chosenIds, setChosenIds] = createSignal<ReadonlySet<string>>(new Set());
   const [excluded, setExcludedPaths] = createSignal<ReadonlySet<string>>(new Set());
+  const [customizing, setCustomizing] = createSignal(false);
   const [installing, setInstalling] = createSignal(false);
   const [releases, setReleases] = createSignal<ReadonlyMap<string, SdBootV2Release | Error>>(
     new Map(),
@@ -222,7 +222,7 @@ export function SdBootV2Download(props: {
       >
         <Icon name="download" />
         {busy() ? progress() || 'Preparing…' : 'Download SD card files'}
-        <Show when={!busy() && !pending() && !problem()}>
+        <Show when={!props.initialModel && !busy() && !pending() && !problem()}>
           <span class="mod-download-size">{formatBytes(plannedBytes(plan().files))}</span>
         </Show>
       </button>
@@ -288,39 +288,30 @@ export function SdBootV2Download(props: {
           </>
         }
       >
-        <div class="body-release-heading">
-          <h2 class="body-download-title">Fujimod {props.release?.release}</h2>
-          <Show when={props.featuresHref}>
-            {(href) => (
-              <a class="body-feature-jump" href={href()}>
-                Features ↓
-              </a>
-            )}
-          </Show>
-        </div>
-        <p class="body-requires">
+        <div class="release-selection">
           <For each={chosen()}>
             {(camera) => (
-              <span>
-                Requires {camera.model} firmware {camera.version}
-              </span>
+              <p>
+                {camera.model} <span>Firmware {camera.version}</span>
+              </p>
             )}
           </For>
-        </p>
+        </div>
+        <Show when={cameras().length > 1 || recipes().length}>
+          <button
+            type="button"
+            class="release-options"
+            aria-controls="sd-options"
+            aria-expanded={customizing() ? 'true' : 'false'}
+            onClick={() => setCustomizing(!customizing())}
+          >
+            Customize SD card
+          </button>
+          <div id="sd-options" hidden={!customizing()} class="home-sd-card">
+            {choices()}
+          </div>
+        </Show>
         {downloadButton()}
-        <details class="body-options">
-          <summary>Customize SD card</summary>
-          <div class="home-sd-card">{choices()}</div>
-        </details>
-        <details
-          class="body-guide"
-          onToggle={(e) => {
-            if (e.currentTarget.open) setInstalling(true);
-          }}
-        >
-          <summary>Installation guide</summary>
-          <Show when={installing()}>{steps()}</Show>
-        </details>
       </Show>
       <div class="home-download-disclaimer">
         <p>
@@ -332,6 +323,7 @@ export function SdBootV2Download(props: {
           void your warranty. We are not responsible for any damages to your camera.
         </p>
       </div>
+      <Show when={props.initialModel}>{steps()}</Show>
     </section>
   );
 }

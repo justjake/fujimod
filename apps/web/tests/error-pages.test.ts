@@ -35,6 +35,14 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+test('latest release pages pass through to the website with the selected camera', async () => {
+  for (const path of ['/releases/latest', '/releases/latest/']) {
+    const response = await serve(path + '?camera=x-e2', true);
+    expect(await response.text()).toBe('page ' + path);
+    expect(new URL(pages.mock.calls.at(-1)![0].url).search).toBe('?camera=x-e2');
+  }
+});
+
 test('a browser opening a missing release address gets the Page not found page', async () => {
   const response = await serve('/releases/no/such/path', true);
   expect(response.status).toBe(404);

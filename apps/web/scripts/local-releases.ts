@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import type { Plugin, Connect } from 'vite';
 import { validateIndex, type SdCardFile } from '../src/patch/catalog.ts';
-import { releaseRoute } from '../src/patch/releases.ts';
+import { isLatestReleasePage, releaseRoute } from '../src/patch/releases.ts';
 import { sdBootV2Firmware, storeName, validateOtaRelease } from '../src/ota/release.ts';
 
 interface LocalReleaseOptions {
@@ -16,7 +16,8 @@ interface LocalReleaseOptions {
 export function localReleaseMiddleware(options: LocalReleaseOptions): Connect.NextHandleFunction {
   return async (request, response, next) => {
     const path = new URL(request.url || '/', 'http://localhost').pathname;
-    if (path === '/releases/' || !path.startsWith('/releases/')) return next();
+    if (isLatestReleasePage(path) || path === '/releases/' || !path.startsWith('/releases/'))
+      return next();
     response.setHeader('Cache-Control', 'no-store');
     if (request.method !== 'GET' && request.method !== 'HEAD') {
       response.statusCode = 405;

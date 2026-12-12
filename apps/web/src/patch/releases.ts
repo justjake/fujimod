@@ -22,6 +22,10 @@ export function validateReleaseInfo(value: unknown): ReleaseInfo {
     throw Error('The current release metadata is invalid.');
   return info;
 }
+export function isLatestReleasePage(path: string) {
+  return path === '/releases/latest/' || path === '/releases/latest';
+}
+
 export type ReleaseRoute =
   | { kind: 'current' }
   | { kind: 'list' }

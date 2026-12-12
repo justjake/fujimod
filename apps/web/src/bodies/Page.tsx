@@ -6,7 +6,6 @@ import releaseBodies from '../../devices/release-bodies.generated.json';
 import { CameraSession } from '../home/CameraSession';
 import { downloadableModels, releaseStatus } from './availability';
 import type { FirmwareLibrary } from '../cameras/firmware-library';
-import { SdBootV2Download } from '../home/sd-boot-v2/SdBootV2Download';
 import { FeatureIcon } from '../home/FeatureIcon';
 import { catalog } from '../home/catalog';
 import { manualRoot } from '../docs/manual-routes';
@@ -15,7 +14,7 @@ import { phases, stepPassed, outcomeLabel, type FirmwareProgress } from '../ui/c
 import { illustration } from '../ui/cameras';
 import '../ui/feature-hover-card.css';
 import { bodyFeatures, features } from './features';
-import type { Body } from './routes';
+import { latestReleasePath, type Body } from './routes';
 import './body.css';
 
 const RecoveryForm = lazy(async () => ({
@@ -28,7 +27,7 @@ const Explorer = lazy(async () => ({
 function Portrait(props: {
   body: Body;
   progress?: FirmwareProgress;
-  available: boolean;
+  requiredVersion?: string;
   ready: boolean;
   explore: () => void;
 }) {
@@ -57,12 +56,16 @@ function Portrait(props: {
             <dd>{generation?.name}</dd>
           </div>
         </Show>
-        <Show when={firmware || props.progress}>
+        <Show when={firmware || props.progress || props.requiredVersion}>
           <div>
-            <dt>Stock firmware</dt>
+            <dt>{props.requiredVersion ? 'Required firmware' : 'Stock firmware'}</dt>
             <dd>
-              <Show when={firmware} fallback={props.progress?.version}>
-                {(f) => <a href={f().download_url}>{props.progress?.version ?? f().version} ↗</a>}
+              <Show when={firmware} fallback={props.requiredVersion ?? props.progress?.version}>
+                {(f) => (
+                  <a href={f().download_url}>
+                    {props.requiredVersion ?? props.progress?.version ?? f().version} ↗
+                  </a>
+                )}
               </Show>
             </dd>
           </div>
@@ -77,10 +80,10 @@ function Portrait(props: {
           <dt>Status</dt>
           <dd
             class="body-release"
-            data-status={props.available ? 'available' : planned ? 'planned' : 'unplanned'}
+            data-status={props.requiredVersion ? 'available' : planned ? 'planned' : 'unplanned'}
           >
             <Show when={props.ready}>
-              {releaseStatus(props.available, !!planned, props.progress)}
+              {releaseStatus(!!props.requiredVersion, !!planned, props.progress)}
             </Show>
           </dd>
         </div>
@@ -314,15 +317,22 @@ export default function BodyPage(props: { body: Body }) {
           available() ? state.release?.firmwares.find((f) => f.model === model) : undefined;
         return (
           <div class="body-page" data-body={model}>
-            <nav aria-label="Breadcrumb" class="body-breadcrumb">
-              <a href="/">Fujimod</a>
-              <span aria-hidden="true">›</span>
-              <a class="all-cameras" href="/#camera-table">
-                Cameras
-              </a>
-              <span aria-hidden="true">›</span>
-              <span aria-current="page">{model}</span>
-            </nav>
+            <div class="body-navigation">
+              <nav aria-label="Breadcrumb" class="body-breadcrumb">
+                <a href="/">Fujimod</a>
+                <span aria-hidden="true">›</span>
+                <a class="all-cameras" href="/#camera-table">
+                  Cameras
+                </a>
+                <span aria-hidden="true">›</span>
+                <span aria-current="page">{model}</span>
+              </nav>
+              <Show when={available()}>
+                <a class="body-feature-jump" href={props.body.path + '#features'}>
+                  Features ↓
+                </a>
+              </Show>
+            </div>
             <div class="body-overview">
               <div class="body-information">
                 <Portrait
@@ -330,28 +340,28 @@ export default function BodyPage(props: { body: Body }) {
                   body={props.body}
                   progress={progress}
                   ready={state.catalogReady}
-                  available={!!available()}
+                  requiredVersion={release()?.version}
                 />
-                <Progress progress={progress} />
+                <Show when={available()}>
+                  <a class="body-release-link" href={latestReleasePath(model)}>
+                    <span>Fujimod {state.release?.release}</span>
+                    <span>Download &amp; install ›</span>
+                  </a>
+                </Show>
               </div>
-              <Show when={available()}>
-                <SdBootV2Download
-                  initialModel={model}
-                  featuresHref={props.body.path + '#features'}
-                  release={state.release}
-                  catalog={state.catalog.firmwares}
-                />
-              </Show>
-              <Show
-                when={
-                  progress &&
-                  state.catalogReady &&
-                  !available() &&
-                  !state.cameras.some((c) => c.emu && c.firmware.model === model)
-                }
-              >
-                <EmulatorResults progress={progress} />
-              </Show>
+              <div class="body-results">
+                <Progress progress={progress} />
+                <Show
+                  when={
+                    progress &&
+                    state.catalogReady &&
+                    !available() &&
+                    !state.cameras.some((c) => c.emu && c.firmware.model === model)
+                  }
+                >
+                  <EmulatorResults progress={progress} />
+                </Show>
+              </div>
               <div class="body-tools">
                 {emulator}
                 <CameraTools
