@@ -265,6 +265,7 @@ pub async fn execute<T: ptp::StreamingTransport>(
             let raf_sha256 = files::upload(session, path, &mut log).await?;
             hashes.insert(job.raf.clone(), raf_sha256.clone());
             let as_shot = get_profile(session).await?;
+            as_shot.validate_layout()?;
             let name = format!("profiles/{}-{}.as-shot.d185", job.raf, &raf_sha256[..12]);
             std::fs::write(options.out.join(&name), &as_shot.0).map_err(|e| e.to_string())?;
             loaded = Some((job.raf.clone(), as_shot, name));
@@ -330,6 +331,10 @@ pub async fn execute<T: ptp::StreamingTransport>(
             other => other.map_err(|e| e.to_string())?,
         };
         let readback = get_profile(session).await?;
+        readback.validate_layout()?;
+        if readback.count() != as_shot.count() {
+            return Err("conversion profile layout changed".into());
+        }
         if readback != sent {
             let name = format!("profiles/{}.camera.d185", job.id);
             std::fs::write(options.out.join(&name), &readback.0).map_err(|e| e.to_string())?;
@@ -562,6 +567,9 @@ async fn convert<T: ptp::StreamingTransport>(
         futures_timer::Delay::new(poll).await;
     };
     let jpeg = files::save(session, handle, path).await?;
+    if !jpeg.header.starts_with(&[0xff, 0xd8]) {
+        return Err("unexpected output, leaving camera object in place".into());
+    }
     if result_handle(session, &before).await? != Some(handle) {
         return Err("conversion output changed after saving".into());
     }
