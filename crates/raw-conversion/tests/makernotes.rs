@@ -197,3 +197,36 @@ fn dynamic_range_uses_context_and_fixed_priority() {
     }
     assert!(!out.unmapped.contains(&0x1444));
 }
+
+#[test]
+fn x100_legacy_nr_sentinel_and_white_priority_modes() {
+    let mut m = metadata();
+    scalar(&mut m, 0x100b, 0x100);
+    scalar(&mut m, 0x100e, 0);
+    scalar(&mut m, 0x1401, 0x400);
+    for (code, name) in [
+        (0, "AUTO"),
+        (1, "AUTO WHITE PRIORITY"),
+        (2, "AUTO AMBIENCE PRIORITY"),
+    ] {
+        scalar(&mut m, 0x1002, code);
+        let out = from_fujifilm_metadata(&m);
+        assert!(out.unmapped.is_empty());
+        assert_eq!(
+            out.recipe.settings[&Setting::NoiseReduction],
+            Value::Integer(0)
+        );
+        assert_eq!(out.recipe.settings[&Setting::WhiteBalance], choice(name));
+        assert_eq!(
+            out.recipe.settings[&Setting::FilmSimulation],
+            choice("Velvia")
+        );
+    }
+    m.recipe.remove(&0x100e);
+    assert!(
+        !from_fujifilm_metadata(&m)
+            .recipe
+            .settings
+            .contains_key(&Setting::NoiseReduction)
+    );
+}
