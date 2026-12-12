@@ -2,102 +2,94 @@ import MapKit
 import Photos
 import SwiftUI
 
-struct PhotosGrid: View {
-  @ObservedObject var session: Session
-  @State private var imported = false
-  private let columns = Array(repeating: GridItem(.flexible(), spacing: 2), count: 3)
-
+struct Thumbnail: View {
+  let url: URL
+  var fit = false
+  @State private var image: PlatformImage?
   var body: some View {
-    NavigationStack {
-      VStack(spacing: 12) {
-        Picker("Source", selection: $imported) {
-          Text("On Camera").tag(false)
-          Text("Imported").tag(true)
-        }.pickerStyle(.segmented).padding(.horizontal)
-        if imported {
-          history
-        } else if let gallery = session.status.gallery {
-          cameraGrid(gallery)
-        } else if session.status.phase == .importing {
-          VStack(spacing: 14) {
-            ProgressView(value: session.status.fraction).frame(maxWidth: 250)
-            Text("Saving \(session.status.saved) of \(session.status.total)").font(.headline)
-          }.frame(maxHeight: .infinity)
-        } else {
-          waiting
-        }
-      }.navigationTitle("Photos")
-        .onChange(of: session.status.phase) { previous, current in
-          if current == .complete && session.status.saved > 0 && previous == .importing {
-            imported = true
+    Color(white: fit ? 0 : 0.08).overlay {
+      if let image {
+        Image(platform: image).resizable().aspectRatio(contentMode: fit ? .fit : .fill)
+      } else {
+        Image(systemName: "photo").foregroundStyle(.tertiary)
+      }
+    }.clipped().contentShape(Rectangle())
+      .task(id: url) {
+        let url = url
+        let result = await Task.detached(priority: .userInitiated) {
+          PlatformImage(contentsOfFile: url.path)
+        }.value
+        if !Task.isCancelled { image = result }
+      }
+  }
+}
+
+struct PhotosGrid: View {
+  @EnvironmentObject private var session: Session
+  private var view: AppView { session.view }
+  private var columns: [GridItem] { [GridItem(.adaptive(minimum: 107, maximum: 178), spacing: 2)] }
+  var body: some View {
+    VStack(spacing: 0) {
+      Picker(
+        "Source",
+        selection: Binding(
+          get: { view.imported ? "imported" : "onCamera" }, set: { session.invoke($0) })
+      ) {
+        ForEach(view.sources) { control in Text(control.title).tag(control.id) }
+      }.pickerStyle(.segmented).frame(maxWidth: 420).padding(.horizontal, 18).padding(.vertical, 12)
+      if view.imported {
+        history
+      } else if let gallery = view.receiver.gallery {
+        cameraGrid(gallery)
+      } else if let progress = view.progress {
+        Spacer()
+        ProgressView(value: progress).frame(maxWidth: 250)
+        Text(view.status).font(.headline).padding()
+        Spacer()
+      } else {
+        ContentUnavailableView {
+          Label(view.waiting, systemImage: "camera")
+        } description: {
+          if let message = view.issue ?? view.hint { Text(message) }
+        } actions: {
+          if let action = view.offer {
+            CommandButton(action).labelStyle(.titleOnly).buttonStyle(.borderedProminent).tint(.blue)
           }
         }
-        #if DEBUG
-          .onAppear { if UserDefaults.standard.bool(forKey: "ShowImported") { imported = true } }
-        #endif
-    }
+      }
+    }.background(.black).navigationTitle("Photos")
   }
+
   @ViewBuilder private var history: some View {
-    if session.history.isEmpty {
+    if view.history.isEmpty {
       ContentUnavailableView("No imports", systemImage: "photo.stack")
     } else {
       ScrollView {
         LazyVGrid(columns: columns, spacing: 2) {
-          ForEach(session.history) { receipt in
-            NavigationLink {
-              PhotoDetail(receipt: receipt)
+          ForEach(view.history) { receipt in
+            Button {
+              session.invoke("open", id: receipt.id)
             } label: {
-              Thumbnail(receipt: receipt)
+              Thumbnail(url: Library.thumbnail(receipt.id)).aspectRatio(1, contentMode: .fit)
                 .overlay(alignment: .bottomTrailing) {
                   if receipt.tagged {
-                    Image(systemName: "location.fill").font(.caption).shadow(radius: 3).padding(7)
+                    Image(systemName: "location.fill").font(.caption.bold()).shadow(radius: 3)
+                      .padding(8)
                   }
                 }
-                .accessibilityLabel(receipt.item.photo.filename)
-            }
+            }.buttonStyle(.plain).accessibilityLabel(receipt.item.photo.filename)
           }
         }
       }
     }
   }
-  private var waiting: some View {
-    let ready = session.status.phase == .listening || session.status.phase == .complete
-    let choosing = session.status.choose
-    return ContentUnavailableView {
-      Label(
-        session.camera == nil
-          ? "No camera registered" : choosing ? "Waiting for camera" : session.camera!,
-        systemImage: choosing ? "wifi" : "camera")
-    } description: {
-      if let issue = session.issue {
-        Text(issue)
-      } else if session.camera == nil {
-        Text("Register a PC AUTO SAVE destination in Camera.")
-      } else if choosing {
-        Text("On the camera, select PC AUTO SAVE → \(session.name).")
-      } else if ready {
-        Text("Choose which photos to save from the next PC AUTO SAVE session.")
-      } else if session.busy {
-        ProgressView()
-      }
-    } actions: {
-      if ready {
-        Button(choosing ? "Cancel" : "Choose photos") {
-          session.galleryAction(.init(action: "choose", enabled: !choosing))
-        }.buttonStyle(.borderedProminent).tint(.blue)
-      } else if !session.busy && session.camera != nil {
-        Button("Start receiving") { session.listen(register: false) }.buttonStyle(
-          .borderedProminent
-        ).tint(.blue)
-      }
-    }
-  }
+
   private func cameraGrid(_ gallery: Status.Gallery) -> some View {
     VStack(spacing: 10) {
       HStack {
-        Text(session.status.camera).font(.subheadline).foregroundStyle(.secondary)
+        Text(view.receiver.camera).font(.subheadline).foregroundStyle(.secondary)
         Spacer()
-        Button("Done") { session.galleryAction(.init(action: "done")) }
+        if let done = view.galleryControls.first { CommandButton(done).labelStyle(.titleOnly) }
       }.padding(.horizontal)
       if gallery.loading { ProgressView().controlSize(.small) }
       ScrollView {
@@ -105,198 +97,147 @@ struct PhotosGrid: View {
           ForEach(gallery.items) { item in
             let chosen = gallery.selected[String(item.handle)] != nil
             Button {
-              session.galleryAction(.init(action: "toggle", handle: item.handle))
+              session.invoke("toggle", handle: item.handle)
             } label: {
-              CameraCell(item: item, selected: chosen)
-            }.disabled(item.saved || gallery.loading)
+              Thumbnail(
+                url: item.saved
+                  ? Library.thumbnail(item.id)
+                  : Library.folder.appending(path: item.id + ".preview")
+              )
+              .aspectRatio(1, contentMode: .fit)
+              .overlay(alignment: .bottomLeading) {
+                if !item.preview && !item.saved {
+                  Text(item.photo.filename).font(.caption2).lineLimit(1).padding(6)
+                }
+              }.overlay(alignment: .topTrailing) {
+                Image(
+                  systemName: item.saved
+                    ? "checkmark.icloud.fill" : chosen ? "checkmark.circle.fill" : "circle"
+                )
+                .font(.title3).symbolRenderingMode(.palette)
+                .foregroundStyle(.white, chosen ? Color.blue : Color.black.opacity(0.55)).shadow(
+                  radius: 2
+                ).padding(7)
+              }
+            }.buttonStyle(.plain).disabled(item.saved || gallery.loading)
               .accessibilityLabel(item.photo.filename)
               .accessibilityValue(item.saved ? "Imported" : chosen ? "Selected" : "Not selected")
           }
-        }
-      }.id(gallery.page)
-      if gallery.pages > 1 {
-        HStack {
-          Button("Previous", systemImage: "chevron.left") {
-            session.galleryAction(.init(action: "previous"))
-          }.disabled(gallery.page == 0 || gallery.loading)
-          Spacer()
-          Text("\(gallery.page+1) / \(gallery.pages)").monospacedDigit()
-          Spacer()
-          Button("Next", systemImage: "chevron.right") {
-            session.galleryAction(.init(action: "next"))
-          }.disabled(gallery.page + 1 == gallery.pages || gallery.loading)
-        }.labelStyle(.iconOnly).padding(.horizontal, 24)
+        }.id(gallery.page)
       }
-      Button {
-        session.galleryAction(.init(action: "download"))
-      } label: {
-        Label(
-          gallery.selected.isEmpty ? "Import" : "Import \(gallery.selected.count)",
-          systemImage: "square.and.arrow.down"
-        )
-        .font(.headline).frame(maxWidth: .infinity)
-      }.buttonStyle(.borderedProminent).controlSize(.large).tint(.blue)
-        .disabled(gallery.selected.isEmpty || gallery.loading).padding(.horizontal)
+      if !view.page.isEmpty {
+        HStack {
+          ForEach(view.galleryControls.dropFirst().dropLast()) { control in
+            CommandButton(control).labelStyle(.iconOnly)
+            if control.action == "previous" {
+              Spacer()
+              Text(view.page).monospacedDigit()
+              Spacer()
+            }
+          }
+        }.padding(.horizontal, 24)
+      }
+      if let download = view.galleryControls.last {
+        CommandButton(download).buttonStyle(.borderedProminent).controlSize(.large).tint(.blue)
+      }
     }.padding(.bottom, 8)
   }
 }
 
-private struct CameraCell: View {
-  let item: Status.Gallery.Item
-  let selected: Bool
-  @State private var image: UIImage?
-  var body: some View {
-    Color(white: 0.11).aspectRatio(1, contentMode: .fit)
-      .overlay {
-        if let image {
-          Image(uiImage: image).resizable().scaledToFill()
-        } else {
-          Image(systemName: "photo").foregroundStyle(.secondary)
-        }
-      }.clipped().overlay(alignment: .bottomLeading) {
-        Text(item.photo.filename).lineLimit(1).font(.caption2.monospacedDigit())
-          .padding(5).frame(maxWidth: .infinity, alignment: .leading)
-          .background(.black.opacity(0.65))
-      }.overlay(alignment: .topTrailing) {
-        Image(
-          systemName: item.saved
-            ? "checkmark.icloud.fill" : selected ? "checkmark.circle.fill" : "circle"
-        )
-        .font(.title3).symbolRenderingMode(.palette)
-        .foregroundStyle(.white, selected ? Color.blue : Color.black.opacity(0.65)).shadow(
-          radius: 2
-        ).padding(7)
-      }.contentShape(Rectangle())
-      .task(id: item.id) {
-        let path =
-          item.saved
-          ? Library.thumbnail(item.id) : Library.folder.appending(path: item.id + ".preview")
-        if item.saved || item.preview { image = UIImage(contentsOfFile: path.path) }
-      }
-  }
-}
-
 struct PhotoDetail: View {
+  @EnvironmentObject private var session: Session
   let receipt: Receipt
-  @State private var image: UIImage?
-  @State private var asset: PHAsset?
-  @State private var issue: String?
-  @State private var loading = false
-  @State private var editing = false
+  let detail: Detail
+  @ObservedObject var assets: PhotoAdapter
   @State private var position: MapCameraPosition = .automatic
-  @State private var center: CLLocationCoordinate2D?
-  @State private var request: PHImageRequestID?
+  @State private var zoom = 1.0
+  @GestureState private var magnification = 1.0
+
   var body: some View {
-    ScrollView {
-      if let image { Image(uiImage: image).resizable().scaledToFit() }
-      VStack(spacing: 15) {
-        if let asset {
-          Button(
-            asset.location == nil ? "Add location" : "Adjust location",
-            systemImage: "mappin.and.ellipse"
-          ) {
-            center = asset.location?.coordinate
-            if let center {
-              position = .region(
-                MKCoordinateRegion(
-                  center: center, latitudinalMeters: 1500, longitudinalMeters: 1500))
+    VStack(spacing: 0) {
+      Group {
+        if let image = assets.image {
+          Image(platform: image).resizable().scaledToFit()
+        } else {
+          Thumbnail(url: Library.thumbnail(receipt.id), fit: true)
+        }
+      }.scaleEffect(max(1, zoom * magnification)).frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipped().contentShape(Rectangle())
+        .gesture(
+          MagnifyGesture().updating($magnification) { value, state, _ in state = value.magnification
+          }
+          .onEnded { zoom = min(5, max(1, zoom * $0.magnification)) }
+        )
+        .onTapGesture(count: 2) { withAnimation(.snappy) { zoom = zoom > 1 ? 1 : 2 } }
+      if detail.loading { ProgressView().padding() }
+      if let issue = detail.issue { Text(issue).font(.footnote).foregroundStyle(.orange).padding() }
+      if detail.info {
+        Grid(alignment: .leading, horizontalSpacing: 24, verticalSpacing: 8) {
+          GridRow {
+            Text("Camera").foregroundStyle(.secondary)
+            Text(receipt.item.camera)
+          }
+          if let date = receipt.item.photo.time {
+            GridRow {
+              Text("Captured").foregroundStyle(.secondary)
+              Text(date.formatted())
             }
-            editing = true
-          }.disabled(!asset.canPerform(.properties))
-        } else if receipt.assetID != nil {
-          if loading {
-            ProgressView()
-          } else {
-            Button("View in full size", systemImage: "arrow.up.left.and.arrow.down.right") {
-              Task { await access() }
-            }.disabled(receipt.item.photo.filename.lowercased().hasSuffix(".mov"))
+          }
+          GridRow {
+            Text("Saved").foregroundStyle(.secondary)
+            Text(receipt.saved.formatted())
+          }
+          GridRow {
+            Text("Size").foregroundStyle(.secondary)
+            Text(Int64(receipt.item.photo.size), format: .byteCount(style: .file))
+          }
+          GridRow {
+            Text("Geotag at import").foregroundStyle(.secondary)
+            Text(receipt.tagged ? "Added" : "None")
+          }
+        }.font(.subheadline).padding(18).panel().padding()
+      }
+      HStack(spacing: 24) {
+        if assets.image == nil, let full = detail.fullSize { CommandButton(full) }
+        if let edit = detail.edit { CommandButton(edit) }
+      }.padding(.vertical, 12)
+    }.background(.black).navigationTitle(receipt.item.photo.filename)
+      #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .tabBar)
+      #endif
+      .toolbar {
+        Button("Info", systemImage: detail.info ? "info.circle.fill" : "info.circle") {
+          session.invoke("info")
+        }
+      }
+      .sheet(
+        isPresented: Binding(
+          get: { detail.editing }, set: { if !$0 { session.invoke(detail.cancel.action) } })
+      ) {
+        NavigationStack {
+          Map(position: $position).onMapCameraChange {
+            session.send(
+              .init(
+                event: "center", latitude: $0.region.center.latitude,
+                longitude: $0.region.center.longitude))
+          }.overlay {
+            Image(systemName: "plus.circle.fill").font(.title).foregroundStyle(.blue, .white)
+              .allowsHitTesting(false)
+          }.navigationTitle("Photo location")
+            .toolbar {
+              ToolbarItem(placement: .cancellationAction) { CommandButton(detail.cancel) }
+              ToolbarItem(placement: .confirmationAction) { CommandButton(detail.save) }
+              if let remove = detail.remove { ToolbarItem { CommandButton(remove) } }
+            }
+        }
+        .frame(minWidth: 300, minHeight: 320)
+        .onAppear {
+          if let location = assets.asset?.location {
+            position = .region(
+              .init(center: location.coordinate, latitudinalMeters: 1500, longitudinalMeters: 1500))
           }
         }
-        if let issue { Text(issue).foregroundStyle(.orange).font(.footnote) }
-        LabeledContent("Camera", value: receipt.item.camera)
-        if let date = receipt.item.photo.time {
-          LabeledContent("Captured", value: date.formatted())
-        }
-        LabeledContent("Saved", value: receipt.saved.formatted())
-        LabeledContent("Geotag at import", value: receipt.tagged ? "Added" : "None")
-        LabeledContent(
-          "Size",
-          value: ByteCountFormatter.string(
-            fromByteCount: Int64(receipt.item.photo.size), countStyle: .file))
-      }.padding()
-    }.navigationTitle(receipt.item.photo.filename).navigationBarTitleDisplayMode(.inline)
-      .onAppear {
-        if image == nil { image = UIImage(contentsOfFile: Library.thumbnail(receipt.id).path) }
       }
-      .onDisappear { if let request { PHImageManager.default().cancelImageRequest(request) } }
-      .sheet(isPresented: $editing) {
-        NavigationStack {
-          Map(position: $position).onMapCameraChange { center = $0.region.center }
-            .overlay {
-              Image(systemName: "plus.circle.fill").font(.title).foregroundStyle(.blue, .white)
-                .allowsHitTesting(false)
-            }
-            .navigationTitle("Photo location").navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-              ToolbarItem(placement: .cancellationAction) { Button("Cancel") { editing = false } }
-              ToolbarItem(placement: .confirmationAction) {
-                Button("Save") {
-                  if let center {
-                    saveLocation(CLLocation(latitude: center.latitude, longitude: center.longitude))
-                  }
-                }.disabled(center == nil)
-              }
-              if asset?.location != nil {
-                ToolbarItem(placement: .bottomBar) {
-                  Button("Remove location", role: .destructive) { saveLocation(nil) }
-                }
-              }
-            }
-        }
-      }
-  }
-  @MainActor private func access() async {
-    guard let id = receipt.assetID else { return }
-    loading = true
-    issue = nil
-    let permission = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
-    guard permission == .authorized || permission == .limited,
-      let found = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject
-    else {
-      loading = false
-      issue = "This photo is missing or unavailable to FujiMod in Photos."
-      return
-    }
-    let options = PHImageRequestOptions()
-    options.deliveryMode = .highQualityFormat
-    options.isNetworkAccessAllowed = true
-    request = PHImageManager.default().requestImage(
-      for: found, targetSize: PHImageManagerMaximumSize,
-      contentMode: .aspectFit, options: options
-    ) { result, info in
-      DispatchQueue.main.async {
-        loading = false
-        if let result {
-          image = result
-          asset = found
-        } else {
-          issue = "Couldn’t load the photo."
-        }
-      }
-    }
-  }
-  private func saveLocation(_ location: CLLocation?) {
-    guard let asset else { return }
-    editing = false
-    Task {
-      do {
-        try await PHPhotoLibrary.shared().performChanges {
-          PHAssetChangeRequest(for: asset).location = location
-        }
-        self.asset =
-          PHAsset.fetchAssets(withLocalIdentifiers: [asset.localIdentifier], options: nil)
-          .firstObject
-      } catch { issue = error.localizedDescription }
-    }
   }
 }

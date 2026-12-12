@@ -18,6 +18,7 @@
 <key>NSPhotoLibraryUsageDescription</key><string>View imported photos at full size and adjust their locations in Photos.</string>
 <key>NSPhotoLibraryAddUsageDescription</key><string>Save photographs received from your Fujifilm camera to Photos.</string>
 <key>NSLocalNetworkUsageDescription</key><string>Find your camera and receive photographs over Wi-Fi.</string>
+<key>NSLocationUsageDescription</key><string>Match your location to the capture times of imported photos.</string>
 <key>NSLocationWhenInUseUsageDescription</key><string>Match the places you shoot to the capture times of imported photos, even with your screen locked. Stop geotagging to end recording.</string>
 <key>NSLocationDefaultAccuracyReduced</key><true/>
 <key>UIBackgroundModes</key><array><string>location</string></array>

@@ -14,18 +14,21 @@ final class GeotagTests: XCTestCase {
   }
 
   func testClosestUsableSampleAtCapture() {
-    let track = Track()
-    track.append(fix(0))
-    track.append(fix(120))
-    track.append(fix(128, accuracy: -1))
-    track.append(fix(134, accuracy: 5500))
+    let track = AppCore()
+    _ = track.dispatch(.init(event: "invoke", action: "geotag"))
+    _ = track.dispatch(.init(event: "locationPermission", granted: true))
+    func append(_ sample: Fix) { _ = track.dispatch(.init(event: "location", fix: sample)) }
+    append(fix(0))
+    append(fix(120))
+    append(fix(128, accuracy: -1))
+    append(fix(134, accuracy: 5500))
     XCTAssertEqual(
       track.closest(to: start.addingTimeInterval(130))?.timestamp, start.addingTimeInterval(120))
     XCTAssertEqual(track.closest(to: start.addingTimeInterval(30))?.timestamp, start)
     XCTAssertNotNil(track.closest(to: start.addingTimeInterval(420)))
     XCTAssertNil(track.closest(to: start.addingTimeInterval(421)))
     XCTAssertNil(track.closest(to: start.addingTimeInterval(-301)))
-    track.erase()
+    _ = track.dispatch(.init(event: "invoke", action: "geotag"))
     XCTAssertNil(track.closest(to: start))
   }
   func testCameraClock() {

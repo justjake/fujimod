@@ -252,7 +252,8 @@ fn main() -> Result<()> {
 mod tests {
     use super::*;
     use fujimod_companion::{
-        fm_gallery_action, fm_receive, fm_receiver_free, fm_receiver_new, fm_receiver_stop,
+        fm_app_free, fm_app_new, fm_gallery_action, fm_receive, fm_receiver_free, fm_receiver_new,
+        fm_receiver_stop,
     };
     use serde_json::{Value, json};
     use std::{
@@ -328,6 +329,7 @@ mod tests {
         let path = env::temp_dir().join(format!("companion-peer-{}", std::process::id()));
         let folder = path.clone();
         let receiver = thread::spawn(move || {
+            let app = fm_app_new();
             let token = fm_receiver_new();
             let mut sink = Sink {
                 folder,
@@ -340,6 +342,7 @@ mod tests {
                 let options = CString::new(json.to_string()).unwrap();
                 unsafe {
                     fm_receive(
+                        app,
                         token,
                         options.as_ptr(),
                         std::ptr::from_mut(&mut sink).cast(),
@@ -347,7 +350,10 @@ mod tests {
                     )
                 }
             }
-            unsafe { fm_receiver_free(token) }
+            unsafe {
+                fm_receiver_free(token);
+                fm_app_free(app);
+            }
         });
         let ip = Ipv4Addr::LOCALHOST;
         assert_eq!(receive(), "registering");

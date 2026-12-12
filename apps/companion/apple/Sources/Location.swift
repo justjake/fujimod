@@ -22,99 +22,47 @@ struct Fix: Codable {
   }
 }
 
-// Only in memory for this outing. Never assign the import location to an old photograph.
-final class Track: @unchecked Sendable {
-  private let lock = NSLock()
-  private var samples = [Fix]()
-
-  func append(_ fix: Fix) {
-    guard fix.accuracy >= 0, fix.accuracy <= 5000 else { return }
-    lock.withLock {
-      if let last = samples.last, fix.time.timeIntervalSince(last.time) < 5 { return }
-      samples.append(fix)
-      if samples.count > 18000 { samples.removeFirst(1000) }
-    }
-  }
-  func closest(to date: Date) -> CLLocation? {
-    lock.withLock {
-      guard
-        let match = samples.min(by: {
-          abs($0.time.timeIntervalSince(date)) < abs($1.time.timeIntervalSince(date))
-        }),
-        abs(match.time.timeIntervalSince(date)) <= 300
-      else { return nil }
-      return match.location
-    }
-  }
-  func erase() { lock.withLock { samples.removeAll() } }
-}
-
-final class Geotags: NSObject, CLLocationManagerDelegate, ObservableObject {
+final class LocationAdapter: NSObject, CLLocationManagerDelegate {
   private let manager = CLLocationManager()
-  let track = Track()
-  @Published private(set) var wanted = false
-  @Published private(set) var active = false
-  @Published private(set) var issue: String?
-  @Published private(set) var lastUpdate: Date?
-  var record: (String) -> Void = { _ in }
-
+  var send: ((Input) -> Void)?
   override init() {
     super.init()
     manager.delegate = self
     manager.desiredAccuracy = kCLLocationAccuracyHundredMeters
     manager.distanceFilter = kCLDistanceFilterNone
-    manager.pausesLocationUpdatesAutomatically = false
+    #if os(iOS)
+      manager.pausesLocationUpdatesAutomatically = false
+    #endif
   }
-
-  func set(_ on: Bool) {
-    wanted = on
-    issue = nil
-    if !on {
-      manager.stopUpdatingLocation()
-      manager.allowsBackgroundLocationUpdates = false
-      active = false
-      lastUpdate = nil
-      track.erase()
-      record("Geotagging stopped")
-    } else if manager.authorizationStatus == .notDetermined {
-      manager.requestWhenInUseAuthorization()
+  func request() {
+    if manager.authorizationStatus == .notDetermined {
+      #if os(macOS)
+        manager.requestAlwaysAuthorization()
+      #else
+        manager.requestWhenInUseAuthorization()
+      #endif
     } else {
-      update()
+      locationManagerDidChangeAuthorization(manager)
     }
   }
-  func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
-    if wanted { update() }
+  func track(_ enabled: Bool) {
+    #if os(iOS)
+      manager.allowsBackgroundLocationUpdates = enabled
+      manager.showsBackgroundLocationIndicator = enabled
+    #endif
+    if enabled { manager.startUpdatingLocation() } else { manager.stopUpdatingLocation() }
   }
-  private func update() {
+  func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
     switch manager.authorizationStatus {
-    case .authorizedAlways, .authorizedWhenInUse:
-      guard !active else { return }
-      manager.allowsBackgroundLocationUpdates = true
-      manager.showsBackgroundLocationIndicator = true
-      manager.startUpdatingLocation()
-      active = true
-      record(
-        manager.accuracyAuthorization == .reducedAccuracy
-          ? "Approximate location started" : "Location started")
-    case .denied, .restricted:
-      set(false)
-      issue = "Location access is off in Settings."
-    default: break
+    case .notDetermined: return
+    case .denied, .restricted: send?(.init(event: "locationPermission", granted: false))
+    default: send?(.init(event: "locationPermission", granted: true))
     }
   }
   func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-    guard active else { return }
-    for location in locations
-    where location.horizontalAccuracy >= 0 && location.horizontalAccuracy <= 5000 {
-      track.append(Fix(location))
-      if lastUpdate == nil || location.timestamp.timeIntervalSince(lastUpdate!) >= 60 {
-        lastUpdate = location.timestamp
-        record("Location update")
-      }
-      issue = nil
-    }
+    for sample in locations { send?(.init(event: "location", fix: Fix(sample))) }
   }
   func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
-    if active { issue = error.localizedDescription }
+    send?(.init(event: "locationError", message: error.localizedDescription))
   }
 }
