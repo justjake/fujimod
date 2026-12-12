@@ -172,3 +172,153 @@ impl<T: Transport> Session<T> {
         Ok(())
     }
 }
+
+fn single_handle(handle: u32) -> Result<()> {
+    if handle == 0 || handle == u32::MAX {
+        return Err(Error::Protocol(
+            "expected one explicit object handle".into(),
+        ));
+    }
+    Ok(())
+}
+fn advertised(info: &DeviceInfo, operation: u16) -> Result<()> {
+    if !info.operations.contains(&operation) {
+        return Err(Error::Protocol(format!(
+            "operation {operation:#06x} not advertised"
+        )));
+    }
+    Ok(())
+}
+fn destination(handle: u32, storage: u32, parent: u32) -> Result<()> {
+    single_handle(handle)?;
+    if storage == 0
+        || storage == u32::MAX
+        || storage & 0xffff == 0
+        || parent == u32::MAX
+        || parent == handle
+    {
+        return Err(Error::Protocol(
+            "expected explicit logical storage and destination parent (0 for root)".into(),
+        ));
+    }
+    Ok(())
+}
+fn response_only(reply: &Reply, count: usize) -> Result<()> {
+    if !reply.data.is_empty() || reply.params.len() != count {
+        return Err(Error::Protocol(
+            "unexpected management response shape".into(),
+        ));
+    }
+    Ok(())
+}
+impl<T: Transport> Session<T> {
+    /// Count objects. Storage MAX means all stores, format 0 means all formats,
+    /// parent 0 means all objects and MAX means only root objects (read filters).
+    pub async fn num_objects(&mut self, storage: u32, format: u16, parent: u32) -> Result<u32> {
+        if storage == 0 || (storage != u32::MAX && storage & 0xffff == 0) {
+            return Err(Error::Protocol("invalid logical storage filter".into()));
+        }
+        let reply = self
+            .call(GET_NUM_OBJECTS, &[storage, format.into(), parent], None)
+            .await?;
+        response_only(&reply, 1)?;
+        Ok(reply.params[0])
+    }
+    /// Copy one object; returns the responder's newly allocated handle.
+    /// Pass DeviceInfo obtained from this device in its current connection mode.
+    pub async fn copy_object(
+        &mut self,
+        info: &DeviceInfo,
+        handle: u32,
+        storage: u32,
+        parent: u32,
+    ) -> Result<u32> {
+        destination(handle, storage, parent)?;
+        advertised(info, COPY_OBJECT)?;
+        let reply = self
+            .call(COPY_OBJECT, &[handle, storage, parent], None)
+            .await?;
+        response_only(&reply, 1)?;
+        single_handle(reply.params[0])?;
+        if reply.params[0] == handle {
+            return Err(Error::Protocol("copy returned source handle".into()));
+        }
+        Ok(reply.params[0])
+    }
+    /// Move one object to an explicit logical storage and parent (0 for root).
+    pub async fn move_object(
+        &mut self,
+        info: &DeviceInfo,
+        handle: u32,
+        storage: u32,
+        parent: u32,
+    ) -> Result<()> {
+        destination(handle, storage, parent)?;
+        advertised(info, MOVE_OBJECT)?;
+        let reply = self
+            .call(MOVE_OBJECT, &[handle, storage, parent], None)
+            .await?;
+        response_only(&reply, 0)
+    }
+    /// Reset one advertised writable property to its device default. This does
+    /// not emulate a reset by writing the descriptor's possibly stale default.
+    pub async fn reset_property(&mut self, info: &DeviceInfo, property: &Property) -> Result<()> {
+        if property.code == 0
+            || property.code == u16::MAX
+            || !property.writable
+            || !info.properties.contains(&property.code)
+        {
+            return Err(Error::Protocol(
+                "expected one advertised writable property".into(),
+            ));
+        }
+        advertised(info, RESET_DEVICE_PROP_VALUE)?;
+        let reply = self
+            .call(RESET_DEVICE_PROP_VALUE, &[property.code.into()], None)
+            .await?;
+        response_only(&reply, 0)
+    }
+    /// MTP object-reference extension: ordered explicit handles, not object bytes.
+    pub async fn object_references(&mut self, handle: u32) -> Result<Vec<u32>> {
+        single_handle(handle)?;
+        let reply = self.call(GET_OBJECT_REFERENCES, &[handle], None).await?;
+        if !reply.params.is_empty() {
+            return Err(Error::Protocol(
+                "unexpected reference response parameters".into(),
+            ));
+        }
+        let mut reader = Reader::new(&reply.data);
+        let references = reader.u32_array()?;
+        if reader.remaining() != 0 {
+            return Err(Error::Protocol("trailing reference data".into()));
+        }
+        for &reference in &references {
+            single_handle(reference)?;
+        }
+        Ok(references)
+    }
+    /// Replace one object's complete reference list. An empty list explicitly
+    /// clears references; it does not delete any referenced object. Order retained.
+    pub async fn set_object_references(
+        &mut self,
+        info: &DeviceInfo,
+        handle: u32,
+        references: &[u32],
+    ) -> Result<()> {
+        single_handle(handle)?;
+        advertised(info, SET_OBJECT_REFERENCES)?;
+        for &reference in references {
+            single_handle(reference)?;
+        }
+        let count = u32::try_from(references.len())
+            .map_err(|_| Error::Protocol("too many references".into()))?;
+        let mut data = count.to_le_bytes().to_vec();
+        for reference in references {
+            data.extend(reference.to_le_bytes());
+        }
+        let reply = self
+            .call(SET_OBJECT_REFERENCES, &[handle], Some(&data))
+            .await?;
+        response_only(&reply, 0)
+    }
+}

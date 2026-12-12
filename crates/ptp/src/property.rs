@@ -59,6 +59,58 @@ impl DataType {
             }
         })
     }
+    /// Strict value decoding with caller-supplied allocation limits. Unlike the
+    /// legacy string reader, rejects invalid UTF-16 and malformed terminators.
+    pub fn read_bounded(self, r: &mut Reader<'_>, limits: ValueLimits) -> Result<Value> {
+        match self {
+            Self::Array(scalar) => {
+                let count = usize::try_from(r.u32()?)
+                    .map_err(|_| Error::Protocol("array count overflow".into()))?;
+                if count > limits.max_array_elements {
+                    return Err(Error::Protocol("array element limit".into()));
+                }
+                let length = count
+                    .checked_mul(scalar.width())
+                    .ok_or_else(|| Error::Protocol("array length overflow".into()))?;
+                if length > limits.max_value_bytes {
+                    return Err(Error::Protocol("value byte limit".into()));
+                }
+                Ok(Value::Array(scalar, r.take(length)?.to_vec()))
+            }
+            Self::String => {
+                let count = usize::from(r.u8()?);
+                if count > limits.max_string_units || count * 2 > limits.max_value_bytes {
+                    return Err(Error::Protocol("string limit".into()));
+                }
+                if count == 0 {
+                    return Ok(Value::String(String::new()));
+                }
+                let units: Vec<_> = r
+                    .take(count * 2)?
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .copied()
+                    .map(u16::from_le_bytes)
+                    .collect();
+                if units.last() != Some(&0) || units[..count - 1].contains(&0) {
+                    return Err(Error::Protocol("invalid PTP string terminator".into()));
+                }
+                Ok(Value::String(
+                    String::from_utf16(&units[..count - 1])
+                        .map_err(|_| Error::Protocol("invalid PTP UTF-16".into()))?,
+                ))
+            }
+            _ => {
+                let before = r.offset;
+                let value = self.read(r)?;
+                if r.offset - before > limits.max_value_bytes {
+                    return Err(Error::Protocol("value byte limit".into()));
+                }
+                Ok(value)
+            }
+        }
+    }
     pub fn decode(self, data: &[u8]) -> Result<Value> {
         let mut r = Reader::new(data);
         let value = self.read(&mut r)?;
@@ -271,4 +323,13 @@ impl ObjectProperty {
             form: PropertyForm::read(&mut r, data_type)?,
         })
     }
+}
+
+/// Bounds for one typed value. String units include the trailing NUL; value
+/// bytes count packed contents, excluding array/string length prefixes.
+#[derive(Debug, Clone, Copy)]
+pub struct ValueLimits {
+    pub max_value_bytes: usize,
+    pub max_array_elements: usize,
+    pub max_string_units: usize,
 }

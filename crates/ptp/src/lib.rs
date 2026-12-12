@@ -73,11 +73,15 @@ pub const SET_OBJECT_PROTECTION: u16 = 0x1012;
 pub const GET_DEVICE_PROP_DESC: u16 = 0x1014;
 pub const RESET_DEVICE_PROP_VALUE: u16 = 0x1017;
 pub const TERMINATE_OPEN_CAPTURE: u16 = 0x1018;
+pub const MOVE_OBJECT: u16 = 0x1019;
+pub const COPY_OBJECT: u16 = 0x101a;
 pub const INITIATE_OPEN_CAPTURE: u16 = 0x101c;
 pub const GET_OBJECT_PROPS_SUPPORTED: u16 = 0x9801;
 pub const GET_OBJECT_PROP_DESC: u16 = 0x9802;
 pub const GET_OBJECT_PROP_VALUE: u16 = 0x9803;
 pub const SET_OBJECT_PROP_VALUE: u16 = 0x9804;
+pub const GET_OBJECT_REFERENCES: u16 = 0x9810;
+pub const SET_OBJECT_REFERENCES: u16 = 0x9811;
 pub const DEVICE_BUSY: u16 = 0x2019;
 pub const INVALID_OBJECT_HANDLE: u16 = 0x2009;
 pub const DEVICE_PROP_NOT_SUPPORTED: u16 = 0x200a;
@@ -88,11 +92,13 @@ mod managed;
 mod operations;
 mod property;
 pub use dataset::{StorageInfo, checked_string};
-pub use event::{Event, EventSource};
+pub use event::{Event, EventKind, EventSource, UsbEventReader, UsbInterruptPipe};
 pub use managed::{ManagedTransport, TransactionHandler};
-pub use property::{DataType, ObjectProperty, Property, PropertyForm, Scalar, Value};
+pub use property::{DataType, ObjectProperty, Property, PropertyForm, Scalar, Value, ValueLimits};
 
 mod streaming;
 pub use streaming::{ChunkSink, StreamingTransport};
 
 pub mod ip;
+
+pub mod object_list;
