@@ -31,7 +31,7 @@ fujimod-emulator-ip-arm.workspace = true
 fujimod-emulator-graphics.workspace = true
 ciborium.workspace = true
 fujimod-emulator = { workspace = true }
-fujimod-emulator-boot.workspace = true
+fujimod-emulator-boot = { workspace = true, features = ["application-startup"] }
 fujimod-emulator-cpu.workspace = true
 fujimod-emulator-cpu-unicorn.workspace = true
 fujimod-emulator-devices.workspace = true

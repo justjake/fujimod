@@ -1,4 +1,4 @@
-//! Shared EXR II construction from the checked runtime/device plans. Python
+//! Shared camera construction from the checked runtime/device plans. Python
 //! transition adapters refuse before CPU construction on every target.
 use super::session::{Firmware, Session, decode};
 use fujimod_catalog_configuration::RunEngine;
@@ -180,13 +180,21 @@ struct BrowserFields {
 }
 
 /// A prepared run and its browser fields, `{schema, prepared, browser}`.
-/// `prepared` is `fujimod_emulator_boot::Prepared::to_json` output.
+/// `prepared` is EXR II's `Prepared::to_json` or a catalog application request.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct PreparedConfig {
     schema: u32,
     prepared: serde_json::Value,
     browser: BrowserFields,
+}
+
+/// A DAT-only application start. Example for the X-T2:
+/// `{"schema":1,"prepared":{"application":{"configurationId":"xt2-441"}},"browser":{}}`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ApplicationDocument {
+    application: fujimod_emulator_boot::application::CatalogStartup,
 }
 
 /// Preserve the prepared document's numeric representation while forwarding run inputs.
@@ -315,50 +323,85 @@ impl Session {
         if config.schema != 1 {
             return Err("prepared camera document schema mismatch".into());
         }
-        let quantum = config.prepared["quantum"]
-            .as_u64()
-            .and_then(|q| usize::try_from(q).ok())
-            .filter(|q| *q > 0)
-            .ok_or("prepared run has no positive quantum")?;
-        let firmware_id = config.prepared["firmware_id"]
-            .as_str()
-            .ok_or("prepared run has no firmware identity")?
-            .to_owned();
-        let firmware_sha256 =
-            config.prepared["resolved"]["reference"]["firmware"]["update"]["sha256"]
-                .as_str()
-                .ok_or("prepared run has no firmware update identity")?
-                .to_owned();
-        let plan = Plan::parse(
-            &serde_json::to_vec(&config.prepared["devices"]).map_err(|e| e.to_string())?,
-        )?;
-        let (scanout, nands) = device_roles(&plan)?;
-        fujimod_emulator_exr2_board::register_board_builder();
         fujimod_emulator_models::register();
-        let prepared = fujimod_emulator_boot::Prepared::from_json(&config.prepared)?;
-        let mut core = fujimod_emulator_boot::open_prepared(
-            prepared,
-            fujimod_emulator_boot::InputBytes {
-                update,
-                boot_rom: Some(boot_rom),
-                nand,
-                settings,
-                clock_seconds_2000: request.clock_seconds2000,
-                preferred_languages: request.preferred_languages,
-                camera,
-            },
-        )?;
-        core.board.set_execution_policy(policy)?;
         let browser = config.browser;
-        let storage = fujimod_emulator_session::durable::Spec {
-            cards: browser
-                .card
-                .as_ref()
-                .map(|c| vec![c.node.clone()])
-                .unwrap_or_default(),
-            nands,
-            flash: vec![],
-        };
+        let (mut core, quantum, firmware_id, firmware_sha256, scanout, storage) =
+            if config.prepared.get("application").is_some() {
+                let document: ApplicationDocument =
+                    serde_json::from_value(config.prepared).map_err(|e| e.to_string())?;
+                if !boot_rom.is_empty()
+                    || nand.is_some()
+                    || settings.is_some()
+                    || !camera.is_empty()
+                    || request.clock_seconds2000.is_some()
+                    || !request.preferred_languages.is_empty()
+                {
+                    return Err("application startup accepts only the firmware update".into());
+                }
+                let opened = document.application.open(update)?;
+                (
+                    opened.camera.session,
+                    opened.camera.quantum,
+                    opened.firmware_id,
+                    opened.update_sha256,
+                    None,
+                    opened.storage,
+                )
+            } else {
+                if boot_rom.is_empty() {
+                    return Err("prepared session requires a boot ROM".into());
+                }
+                let quantum = config.prepared["quantum"]
+                    .as_u64()
+                    .and_then(|q| usize::try_from(q).ok())
+                    .filter(|q| *q > 0)
+                    .ok_or("prepared run has no positive quantum")?;
+                let firmware_id = config.prepared["firmware_id"]
+                    .as_str()
+                    .ok_or("prepared run has no firmware identity")?
+                    .to_owned();
+                let firmware_sha256 =
+                    config.prepared["resolved"]["reference"]["firmware"]["update"]["sha256"]
+                        .as_str()
+                        .ok_or("prepared run has no firmware update identity")?
+                        .to_owned();
+                let plan = Plan::parse(
+                    &serde_json::to_vec(&config.prepared["devices"]).map_err(|e| e.to_string())?,
+                )?;
+                let (scanout, nands) = device_roles(&plan)?;
+                fujimod_emulator_exr2_board::register_board_builder();
+                let prepared = fujimod_emulator_boot::Prepared::from_json(&config.prepared)?;
+                let core = fujimod_emulator_boot::open_prepared(
+                    prepared,
+                    fujimod_emulator_boot::InputBytes {
+                        update,
+                        boot_rom: Some(boot_rom),
+                        nand,
+                        settings,
+                        clock_seconds_2000: request.clock_seconds2000,
+                        preferred_languages: request.preferred_languages,
+                        camera,
+                    },
+                )?;
+                let storage = fujimod_emulator_session::durable::Spec {
+                    cards: browser
+                        .card
+                        .as_ref()
+                        .map(|c| vec![c.node.clone()])
+                        .unwrap_or_default(),
+                    nands,
+                    flash: vec![],
+                };
+                (
+                    core,
+                    quantum,
+                    firmware_id,
+                    firmware_sha256,
+                    scanout,
+                    storage,
+                )
+            };
+        core.board.set_execution_policy(policy)?;
         let identity = camera_identity(&firmware_id, &firmware_sha256, &storage)?;
         let mut session = Self::start_camera(
             core,
@@ -573,5 +616,79 @@ impl Session {
         }
         session.boot_holds(&a.boot_inputs)?;
         Ok(session)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fujimod_emulator_cpu::ExecutionPolicy;
+    use serde_json::json;
+
+    fn application_request(
+        prepared: serde_json::Value,
+        update: Vec<u8>,
+        boot_rom: Vec<u8>,
+    ) -> Result<Session, String> {
+        let body = json!({"schema":1,"prepared":prepared,"browser":{}});
+        let request = json!({"document":body.to_string()});
+        Session::create_prepared(
+            &serde_json::to_vec(&request).unwrap(),
+            update,
+            boot_rom,
+            None,
+            None,
+            &[],
+            ExecutionPolicy::Exact,
+        )
+    }
+    #[test]
+    fn application_starts_reach_the_bundled_firmware_identity_check_without_a_rom() {
+        for id in [
+            "xt2-441", "xt20-211", "xt3-511", "xt4-212", "xt30-201", "xs10-311", "xe4-201",
+        ] {
+            let result = application_request(
+                json!({"application":{"configurationId":id}}),
+                vec![1],
+                vec![],
+            );
+            assert_eq!(
+                result.err().as_deref(),
+                Some("application update differs from the catalog identity"),
+                "{id}"
+            );
+        }
+    }
+    #[test]
+    fn application_constructor_rejects_other_boards_extra_inputs_and_file_overrides() {
+        let result = application_request(
+            json!({"application":{"configurationId":"x70-110-rec"}}),
+            vec![],
+            vec![],
+        );
+        assert_eq!(
+            result.err().as_deref(),
+            Some("x70-110-rec has no catalog application startup")
+        );
+        let result = application_request(
+            json!({"application":{"configurationId":"xt2-441"}}),
+            vec![],
+            vec![1],
+        );
+        assert_eq!(
+            result.err().as_deref(),
+            Some("application startup accepts only the firmware update")
+        );
+        let result = application_request(
+            json!({"application":{"configurationId":"xt3-511","plan":"local.json"}}),
+            vec![],
+            vec![],
+        );
+        assert!(result.err().unwrap().contains("unknown field"));
+        let result = application_request(json!({}), vec![], vec![]);
+        assert_eq!(
+            result.err().as_deref(),
+            Some("prepared session requires a boot ROM")
+        );
     }
 }

@@ -2,13 +2,13 @@
 //!
 //! Preparation runs before execution. Host readiness checks only observe RAM;
 //! first-start acceptance drives the ordinary ADC input on the guest timeline.
-#[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
+#[cfg(feature = "application-startup")]
 pub mod application;
 pub mod firmware_file;
 mod first_start;
 pub mod host;
 mod journal_settings;
-#[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
+#[cfg(feature = "application-startup")]
 pub mod media;
 #[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
 pub mod mod_loader;
@@ -22,7 +22,7 @@ mod png_writer;
 use fujimod_emulator_board_graph as graph;
 mod exr2;
 mod exr2_rom_handoff;
-#[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
+#[cfg(feature = "application-startup")]
 mod rec_observation;
 mod x70;
 #[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
@@ -920,7 +920,7 @@ pub enum StartupInputs {
     },
     #[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
     Xp5(xp5::Startup),
-    #[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
+    #[cfg(feature = "application-startup")]
     Application(application::Startup),
 }
 
@@ -1330,7 +1330,7 @@ pub fn open(resolved: ResolvedConfiguration, inputs: StartupInputs) -> Result<Ca
         (Some(RunInputs::Xp5(_)), StartupInputs::Xp5(inputs)) => {
             xp5::open_startup(&resolved, inputs)
         }
-        #[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
+        #[cfg(feature = "application-startup")]
         (Some(RunInputs::Xp4(_)) | None, StartupInputs::Application(inputs))
             if matches!(resolved.reference.soc.id.as_str(), "xp4" | "xpp") =>
         {
@@ -1344,6 +1344,7 @@ pub fn open(resolved: ResolvedConfiguration, inputs: StartupInputs) -> Result<Ca
                 read_limit,
                 ticks_per_second,
                 quantum,
+                #[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
                 xp5: None,
             })
         }
@@ -1752,12 +1753,10 @@ impl ColdBoot for RestartBuilder {
     }
 }
 
-fn catalog_power_cycle(
+fn catalog_media(
     session: &Session,
-    supply: PowerSupplyBinding,
     declared: &[DurableMedium],
-    builder: Box<dyn ColdBoot>,
-) -> Result<PowerCycle, String> {
+) -> Result<(durable::Spec, Vec<(u64, usize)>), String> {
     let mut spec = durable::Spec::default();
     let mut ram = Vec::new();
     for medium in declared {
@@ -1775,6 +1774,16 @@ fn catalog_power_cycle(
             }
         }
     }
+    Ok((spec, ram))
+}
+
+fn catalog_power_cycle(
+    session: &Session,
+    supply: PowerSupplyBinding,
+    declared: &[DurableMedium],
+    builder: Box<dyn ColdBoot>,
+) -> Result<PowerCycle, String> {
+    let (spec, ram) = catalog_media(session, declared)?;
     let mut cycle = PowerCycle::new(
         session.resources.power_supply(&supply.resource)?,
         spec,

@@ -1,7 +1,7 @@
 //! Application-profile startup plans with caller-selected firmware and media.
 use crate::host::Memory;
 use crate::{graph::ProcessorStart, xpp};
-use fujimod_catalog_configuration::{RunEngine, RunInputs};
+use fujimod_catalog_configuration::{RunConfiguration, RunEngine, RunInputs};
 use fujimod_catalog_controls::facts::ConfigurationLocation;
 use fujimod_catalog_resolution::ResolvedConfiguration;
 use fujimod_catalog_wiring::DialCounter;
@@ -22,7 +22,77 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// A portable application entry. Resolve the complete board and startup records
+/// from the bundled catalog, never from a host-supplied file or device graph.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CatalogStartup {
+    pub configuration_id: String,
+    #[serde(default)]
+    pub overlays: Vec<String>,
+}
+
+pub struct CatalogCamera {
+    pub camera: crate::Camera,
+    pub firmware_id: String,
+    pub update_sha256: String,
+    pub storage: fujimod_emulator_session::durable::Spec,
+}
+
+impl CatalogStartup {
+    pub fn open(self, update: Vec<u8>) -> Result<CatalogCamera, String> {
+        // Match the native library's resolution for bodies that declare an
+        // application startup but need no separate emulator run configuration.
+        let id = &self.configuration_id;
+        let resolved = if RunConfiguration::bundled_ids().any(|name| name == id) {
+            ResolvedConfiguration::with_overlays(id, &self.overlays)?
+        } else if self.overlays.is_empty() {
+            ResolvedConfiguration::from_records(id)?
+        } else {
+            return Err(format!("{id} has no run configuration for overlays"));
+        };
+        if crate::startup_path(&resolved)? != crate::StartupPath::Application
+            || resolved.reference.application_startup.is_none()
+        {
+            return Err(format!(
+                "{} has no catalog application startup",
+                self.configuration_id
+            ));
+        }
+        let firmware = &resolved.reference.firmware;
+        let firmware_id = firmware.id.clone();
+        let update_sha256 = firmware
+            .update
+            .as_ref()
+            .ok_or("firmware has no update identity")?
+            .sha256
+            .clone();
+        let selection = resolved.reference.clone();
+        let mut camera = crate::open(
+            resolved,
+            crate::StartupInputs::Application(Startup {
+                update: crate::FirmwareFile::Bytes(update),
+                ..Default::default()
+            }),
+        )?;
+        // The application has not loaded its ADC calibration yet.
+        fujimod_emulator_controls::connect_provisional(
+            &mut camera.session,
+            &selection,
+            camera.ticks_per_second,
+        )?;
+        let (storage, _) = crate::catalog_media(&camera.session, &selection.body.durable_media)?;
+        Ok(CatalogCamera {
+            camera,
+            firmware_id,
+            update_sha256,
+            storage,
+        })
+    }
+}
+
 /// A checked emulation plan and explicit update file.
+#[derive(Default)]
 pub struct Startup {
     pub update: crate::FirmwareFile,
     /// A caller's startup plan in place of the firmware's catalog application
@@ -233,6 +303,7 @@ impl crate::host::Memory for Board {
     }
 }
 
+#[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
 impl crate::mod_loader::Machine for Board {
     fn arm32_core_count(&self) -> usize {
         match self {
@@ -1504,6 +1575,7 @@ mod shared_board_tests {
                 .collect();
             eprintln!("FUJIMOD shared XP4 dump {address:#x}: {}", words.join(" "));
         }
+        #[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
         if let Some(directory) = std::env::var_os("FUJIMOD_XP4_FRAMES") {
             for frame in board.display_frames() {
                 let png =

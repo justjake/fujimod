@@ -1,5 +1,6 @@
 export type * from './camera.generated.ts';
 export {
+  createApplicationCamera,
   createCamera,
   instantiateEmulatorModule,
   isGuestExecutionError,
