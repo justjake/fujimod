@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 45 30">
+  <path id="subject" fill-rule="evenodd" d="M5 8 Q5 6 7 6 H10 V3 H16 V6 H19 Q21 6 21 8 H31 V14 H21 V24 Q21 26 19 26 H7 Q5 26 5 24 Z
+    M8 9 H18 V23 H8 Z
+    M23 10 H26 V12 H23 Z M28 10 H30 V12 H28 Z"/>
+  <path id="shoulder" fill-rule="evenodd" d="M31 8 H36 Q38 8 38 10 V14 H31 Z M33 10 H36 V12 H33 Z"/>
+  <path id="corner" fill-rule="evenodd" d="M21 14 H38 V17 Q38 19 36 19 H34 Q32 19 32 21 V24 H21 Z M23 20 H26 V22 H23 Z M28 20 H30 V22 H28 Z"/>
+</svg>

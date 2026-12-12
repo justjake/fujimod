@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 45 30">
+  <path id="subject" fill-rule="evenodd" d="M5 25 L18 5 L25 15 L29 10 L31 13 Q25 17 27 25 Z M11 22 H18 V11 Z"/>
+  <path id="corner" fill-rule="evenodd" d="M27 25 Q25 17 31 13 L39 25 Z M30 17 V22 H34 Z"/>
+</svg>

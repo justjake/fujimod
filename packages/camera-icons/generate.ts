@@ -1,43 +1,38 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 
-const plate =
-  'M 3 0 H 41 C 42.66 0 44 1.34 44 3 V 27 C 44 28.66 42.66 30 41 30 H 3 C 1.34 30 0 28.66 0 27 V 3 C 0 1.34 1.34 0 3 0 Z';
+const plate = 'M3 0 H41 Q44 0 44 3 V27 Q44 30 41 30 H3 Q0 30 0 27 V3 Q0 0 3 0 Z';
 
-function motif(name: string, x = 0, y = 0, scale = 1): string {
+// All layers are drawn in LCD coordinates. The corner closes the unmodified
+// silhouette. A modifier replaces that contour, leaving its own clear space.
+function layer(name: string, id: 'subject' | 'shoulder' | 'corner' | 'mark'): string {
   const source = readFileSync(new URL(`motifs/${name}.svg`, import.meta.url), 'utf8');
-  const path = source.match(/<path\b[^>]*\bd="([^"]+)"/)?.[1];
-  if (!path) throw Error(`Missing path in ${name}`);
-  return path
-    .trim()
-    .split(/\s+(?=[A-Z](?:\s|$))/)
-    .map((part) => {
-      const [command, ...values] = part.split(/\s+/);
-      const counts = { M: 2, L: 2, H: 1, V: 1, Q: 4, C: 6, Z: 0 };
-      if (values.length !== counts[command as keyof typeof counts]) {
-        throw Error(`Use one absolute command per segment in ${name}: ${part}`);
-      }
-      return [
-        command,
-        ...values.map((value, index) => {
-          const coordinate = Number(value);
-          if (!Number.isFinite(coordinate)) throw Error(`Invalid coordinate in ${name}: ${value}`);
-          const offset = command === 'V' || index % 2 === 1 ? y : x;
-          return Math.round((coordinate * scale + offset) * 1000) / 1000;
-        }),
-      ].join(' ');
-    })
-    .join(' ');
+  const path = source.match(new RegExp(`<path id="${id}"[^>]* d="([^"]+)"`))?.[1];
+  if (!path) throw Error(`Missing ${id} in ${name}`);
+  return path.trim().replace(/\s+/g, ' ');
 }
 
-const hiddenBadge = motif('hidden', 23, 6, 0.45);
+function compose(subject: string, modifier?: string) {
+  const shoulder =
+    ['film', 'camera'].includes(subject) && modifier !== 'pencil' && modifier !== 'wrench';
+  return [
+    layer(subject, 'subject'),
+    ...(shoulder ? [layer(subject, 'shoulder')] : []),
+    modifier ? layer(modifier, 'mark') : layer(subject, 'corner'),
+  ];
+}
+
 const designs = {
-  'film-simulation': [motif('film_roll', 7, 0, 1.25)],
-  fujimod: [motif('camera', 4, 3), motif('wrench', 27, 10, 0.48)],
-  hidden: [motif('hidden')],
-  'hide-films': [motif('film_roll', 4, 4, 0.88), hiddenBadge],
-  'hide-features': [motif('camera', 4, 4, 0.86), hiddenBadge],
-  'film-editor': [motif('film_roll', 3, 3), motif('pencil', 26, 8, 0.56)],
-  'dev-tools': [motif('wrench', 9, 2)],
+  shadows: compose('shadows'),
+  'shadow-hue': compose('shadows', 'hue'),
+  highlights: compose('highlights'),
+  'highlight-hue': compose('highlights', 'hue'),
+  'film-simulation': compose('film'),
+  'hide-films': compose('film', 'hidden'),
+  'film-editor': compose('film', 'pencil'),
+  'film-icons': compose('film', 'tiles'),
+  camera: compose('camera'),
+  'hide-features': compose('camera', 'hidden'),
+  fujimod: compose('camera', 'wrench'),
 };
 
 for (const [name, parts] of Object.entries(designs)) {

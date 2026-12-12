@@ -1,24 +1,41 @@
 # Camera icons
 
-The SVGs in `svg/` are the menu artwork. They use a 45×30 LCD grid and a
-40×30 overlay cell. The rounded plate covers 44×30 LCD pixels. Motifs are
-knocked out of the plate with even-odd fill, so both selected and unselected
-menus can use a single palette color.
+The [SDK gallery](https://fujimod.com/docs/sdk/icons/) shows each finished
+SVG at camera size and enlarged, in both menu palettes.
 
-Use recognizable photographic shapes, broad silhouettes, and cutouts about
-two pixels wide. Keep lettering for established camera abbreviations. Check
-finished art at 1× in both menu palettes.
+## Menu plates
 
-- The film canister means **film simulation**. Use it by itself for Film
-  Simulation, or pair it with the pencil for Film Editor.
-- The closed eye means **hidden**. Keep the noun on the left and place the
-  eye on the right. Hide Films and Hide Features share that exact eye.
-- The camera is the subject for camera features. The wrench denotes tools.
+Draw in LCD pixels. A 40 × 30 overlay cell occupies a 45 × 30 grid. The
+rounded plate fills 44 × 30 pixels, with one pixel of spacing on the right.
+Cut the subject out of the plate with an even-odd fill. Keep strokes and
+gaps about two pixels wide. Use lettering only for familiar abbreviations.
 
-Reusable motifs live in `motifs/`. For compositions, author one even-odd
-path per motif using the absolute SVG commands M, L, H, V, Q, C and Z.
-The generator places the same contours into each plate. Draw standalone
-plates as a single even-odd path in `svg/`.
+Keep the subject at full size. Place the modifier over its lower-right
+corner and clear the ink behind it. Leave the distinctive parts visible.
+For example, every film plate keeps the spindle, hollow canister and
+perforations. A tall pencil covers more of the leader than a closed eye.
 
-Run `node packages/camera-icons/generate.ts` after changing a motif or
-placement. Use `--check` to compare the SVGs with a fresh generation.
+| Subject | Modifier | Result |
+| --- | --- | --- |
+| Film canister | Closed eye | Hide Films |
+| Camera | Closed eye | Hide Features |
+| Film canister | Pencil | Film Editor |
+| Film canister | Four tiles | Film Icons |
+| Camera | Wrench | FujiMod |
+| Mountains or sun | Split disk | Shadow Hue or Highlight Hue |
+
+Each reusable drawing in `motifs/` uses paths in the same coordinate system.
+The `subject` stays fixed. The optional `shoulder` extends the top edge.
+Replace the `corner` with a modifier's `mark` in compound icons. Keep the
+outlines disjoint so the even-odd fill preserves the intended silhouette.
+
+Declare combinations in `generate.ts`. Run `node packages/camera-icons/generate.ts`
+from the project root after editing motifs. Use `--check` to verify the
+finished SVGs. Draw independent plates as one even-odd path in `svg/`.
+
+## Controls
+
+Draw controls on a 24 × 24 grid in `controls/`. Use white fills or strokes
+on transparent backgrounds. Adjust the silhouette for the smaller size.
+The film roll keeps two perforations along the top edge instead of three.
+Keep filenames stable because they identify the controls.
