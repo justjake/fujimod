@@ -638,3 +638,51 @@ fn watched_entries_keep_the_registers_of_the_first_entries() {
     assert_eq!(samples[1].registers[0], 9, "four ADDs per iteration");
     assert!(cpu.take_guest_entry_samples().unwrap().is_empty());
 }
+
+unsafe fn ignore_instruction(_: u64, _: u32, _: *mut std::ffi::c_void) {}
+
+#[test]
+fn a32_thumb_pair_with_an_arm_exclusive_encoding_runs_as_thumb() {
+    // ARM: add r0, pc, #1; bx r0. Thumb at 8: cmp r1, #6; ite ls; rsbls.w r1, r1, #4;
+    // movhi r1, #0; movs r2, #7. The word at 0xa (`ite ls` and the first half of
+    // `rsbls.w`, 0xf1c1bf94) also encodes an ARM STREXB. With exclusive exits and an
+    // instruction hook the engine must not retire it as that ARM instruction.
+    let halfwords: [u16; 6] = [0x2906, 0xbf94, 0xf1c1, 0x0104, 0x2100, 0x2207];
+    let raw = crate::test_support::library()
+        .open(Model::CortexA7, 1 << 20)
+        .unwrap();
+    let cpu = Core::new(raw, Memory::default()).unwrap();
+    cpu.map_zeroed(0, 0x1000, 7).unwrap();
+    cpu.write_register(arm::CPSR, &0xd3u64.to_le_bytes())
+        .unwrap();
+    cpu.set_armv7a_owner_exclusives(true).unwrap();
+    unsafe {
+        cpu.install_hook(Hook::Instruction {
+            range: HookRange::All,
+            callback: ignore_instruction,
+            data: std::ptr::null_mut(),
+        })
+        .unwrap();
+    }
+    let mut bytes: Vec<u8> = [0xe28f0001u32, 0xe12fff10]
+        .iter()
+        .flat_map(|w| w.to_le_bytes())
+        .collect();
+    bytes.extend(halfwords.iter().flat_map(|h| h.to_le_bytes()));
+    cpu.write_memory(0, &bytes).unwrap();
+    cpu.write_register(arm::CORE[1], &2u64.to_le_bytes())
+        .unwrap();
+    let exit = run(&cpu, 0, 7);
+    assert!(
+        !matches!(exit, Exit::BeforeInstruction(_)),
+        "a Thumb pair exited as an ARM framework instruction"
+    );
+    assert_ne!(
+        value(&cpu, arm::CPSR) & 0x20,
+        0,
+        "the core left Thumb state"
+    );
+    assert_eq!(value(&cpu, Register::Pc) & !1, 0x14);
+    assert_eq!(value(&cpu, arm::CORE[1]), 2);
+    assert_eq!(value(&cpu, arm::CORE[2]), 7);
+}
