@@ -5,7 +5,6 @@ import generations from '../../devices/generations.generated.json';
 import releaseBodies from '../../devices/release-bodies.generated.json';
 import { CameraSession } from '../home/CameraSession';
 import { downloadableModels, releaseStatus } from './availability';
-import { bodyId } from '../ui/camera-views/specs';
 import type { FirmwareLibrary } from '../cameras/firmware-library';
 import { SdBootV2Download } from '../home/sd-boot-v2/SdBootV2Download';
 import { FeatureIcon } from '../home/FeatureIcon';
@@ -22,12 +21,6 @@ import './body.css';
 const RecoveryForm = lazy(async () => ({
   default: (await import('../recovery/Page')).RecoveryForm,
 }));
-const controlFiles = import.meta.glob<string>('../../../../catalog/bodies/*/controls.json', {
-  eager: true,
-  query: '?url&no-inline',
-  import: 'default',
-});
-
 const Explorer = lazy(async () => ({
   default: (await import('../ui/camera-views/Explorer')).Explorer,
 }));
@@ -51,7 +44,7 @@ function Portrait(props: {
           type="button"
           class="body-art"
           aria-label={'Explore ' + model + ' controls'}
-          aria-controls="controls"
+          aria-controls="body-controls"
           onClick={props.explore}
         >
           <img src={illustration(model)} alt="" width="348" height="252" />
@@ -102,15 +95,14 @@ function CameraTools(props: {
   controlsRef: (el: HTMLDetailsElement) => void;
 }) {
   const { model } = props;
-  const controls = controlFiles['../../../../catalog/bodies/' + bodyId(model) + '/controls.json'];
   const firmware = firmwareVersions.releases.some((r) => r.product === model);
   // Only load the drawings and recovery runtime on demand. Keep selections when folded.
   const [explored, setExplored] = createSignal(false);
   const [recovering, setRecovering] = createSignal(false);
   return (
-    <div class="body-tools">
+    <>
       <details
-        id="controls"
+        id="body-controls"
         ref={props.controlsRef}
         onToggle={(e) => {
           if (e.currentTarget.open) setExplored(true);
@@ -123,15 +115,6 @@ function CameraTools(props: {
           </Loading>
         </Show>
       </details>
-      <Show when={controls}>
-        <a
-          class="body-export"
-          href={controls}
-          download={model.replaceAll(' ', '-') + '-controls.json'}
-        >
-          Export controls
-        </a>
-      </Show>
       <Show when={firmware}>
         <details
           id="recovery"
@@ -149,24 +132,15 @@ function CameraTools(props: {
           </Show>
         </details>
       </Show>
-    </div>
+    </>
   );
 }
 
-function Progress(props: { progress?: FirmwareProgress; featuresHref?: string }) {
+function Progress(props: { progress?: FirmwareProgress }) {
   const groups = props.progress ? phases(props.progress) : [];
   return (
     <section class="body-progress">
-      <h2 class="section-heading">
-        Development progress
-        <Show when={props.featuresHref}>
-          {(href) => (
-            <a class="body-feature-jump" href={href()}>
-              Features ↓
-            </a>
-          )}
-        </Show>
-      </h2>
+      <h2 class="section-heading">Development progress</h2>
       <Show when={groups.length} fallback={<p>No progress recorded yet.</p>}>
         <For each={groups}>
           {(group) => (
@@ -350,24 +324,24 @@ export default function BodyPage(props: { body: Body }) {
               <span aria-current="page">{model}</span>
             </nav>
             <div class="body-overview">
-              <Portrait
-                explore={explore}
-                body={props.body}
-                progress={progress}
-                ready={state.catalogReady}
-                available={!!available()}
-              />
+              <div class="body-information">
+                <Portrait
+                  explore={explore}
+                  body={props.body}
+                  progress={progress}
+                  ready={state.catalogReady}
+                  available={!!available()}
+                />
+                <Progress progress={progress} />
+              </div>
               <Show when={available()}>
                 <SdBootV2Download
                   initialModel={model}
+                  featuresHref={props.body.path + '#features'}
                   release={state.release}
                   catalog={state.catalog.firmwares}
                 />
               </Show>
-              <Progress
-                progress={progress}
-                featuresHref={available() ? props.body.path + '#features' : undefined}
-              />
               <Show
                 when={
                   progress &&
@@ -378,15 +352,17 @@ export default function BodyPage(props: { body: Body }) {
               >
                 <EmulatorResults progress={progress} />
               </Show>
+              <div class="body-tools">
+                {emulator}
+                <CameraTools
+                  model={model}
+                  library={library}
+                  controlsRef={(el) => {
+                    controls = el;
+                  }}
+                />
+              </div>
             </div>
-            <CameraTools
-              model={model}
-              library={library}
-              controlsRef={(el) => {
-                controls = el;
-              }}
-            />
-            {emulator}
             <FeatureList mods={release()?.mods ?? []} progress={progress} />
           </div>
         );

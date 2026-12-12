@@ -93,11 +93,22 @@
   background: rgb(118 118 128 / 35%);
 }
 
-.body-tools .recovery .recovery-mirror {
-  gap: 12px;
+.recovery-action {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0 0 24px;
 }
-.body-tools .recovery .recovery-mirror select {
-  max-width: 100%;
+.recovery-action span {
+  font-size: 13px;
+  color: var(--dim);
+}
+.body-tools .recovery-lead {
+  margin-bottom: 16px;
+}
+.body-tools .recovery .recovery-download {
+  margin: 0;
 }
 .body-tools .recovery .launcher-button {
   cursor: pointer;

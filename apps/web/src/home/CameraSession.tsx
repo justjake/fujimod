@@ -77,7 +77,10 @@ export function CameraSession(props: {
         <main>
           {props.children(
             state,
-            <div hidden={!!props.model && !target() && !state.activeCamera}>
+            <div
+              class={{ 'body-emulator': !!props.model }}
+              hidden={!!props.model && !target() && !state.activeCamera}
+            >
               <div class="emulator-heading">
                 <h2 class="section-heading" id="software">
                   Emulator

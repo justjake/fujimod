@@ -127,22 +127,24 @@ export function InstallSteps(props: {
             </p>
           </Step>
         </Show>
-        <Step title={installable() ? 'Download the files' : 'Download the SD card files'}>
-          <p class="install-disclaimer">
-            <strong>
-              <em>No custom firmware is completely safe</em>. FujiMod is tested in our emulator and
-              spot-checked on real camera hardware before each release, and we believe SD card dual
-              boot is very low risk. We still do not guarantee this software for any purpose
-              expressed or implied.
-            </strong>
-          </p>
-          <p>
-            <a href="/recovery/">Recovery tools</a> are available in the very unlikely event this
-            bricks your camera.
-          </p>
-          {props.download}
-        </Step>
-        <Step title="Copy them to a FAT32 SD card">
+        <Show when={props.download}>
+          <Step title={installable() ? 'Download the files' : 'Download the SD card files'}>
+            <p class="install-disclaimer">
+              <strong>
+                <em>No custom firmware is completely safe</em>. FujiMod is tested in our emulator
+                and spot-checked on real camera hardware before each release, and we believe SD card
+                dual boot is very low risk. We still do not guarantee this software for any purpose
+                expressed or implied.
+              </strong>
+            </p>
+            <p>
+              <a href="/recovery/">Recovery tools</a> are available in the very unlikely event this
+              bricks your camera.
+            </p>
+            {props.download}
+          </Step>
+        </Show>
+        <Step title="Copy the files to a FAT32 SD card">
           <p>
             Unzip onto the SD card’s top level: <FileList files={props.files} />.
           </p>

@@ -3,9 +3,11 @@ import { sha256 } from '../patch/patcher';
 import { firmwareDownloads } from './firmware-downloads';
 import { sharingUrl } from '../sharing-server';
 
+export type MirroredFirmware = Pick<Firmware, 'id' | 'model' | 'version' | 'sha256' | 'bytes'>;
+
 /** Read the mirror once and validate before importing into browser storage. */
 export async function fetchFirmware(
-  firmware: Firmware,
+  firmware: MirroredFirmware,
   progress?: (received: number) => void,
 ): Promise<{ fileName: string; bytes: ArrayBuffer }> {
   const source = firmwareDownloads[firmware.id];
