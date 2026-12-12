@@ -1,6 +1,8 @@
 //! EXIF and geotagging without image decoding or filesystem access.
 mod containers;
+mod thumbnail;
 pub use containers::heif_primary_dimensions;
+pub use thumbnail::embedded_thumbnail;
 mod gps;
 mod gps_details;
 pub use gps_details::{
