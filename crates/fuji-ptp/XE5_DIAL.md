@@ -46,7 +46,8 @@ an edit with zero net byte delta. The plan's changes remain the authoritative
 diff. Debug output excludes file bytes and body identity.
 
 Use the offline example to review edits. Add `--output edited.dat` to save
-a new local file. The USB restore path for X-E5 accepts original downloads only.
+a new local file. For a qualified USB upload, use
+[`RestoreRequest::Xe5Dial`](RESTORE.md) with the exact recovery download.
 
 ```sh
 cargo run -p fujimod-fuji-ptp --example settings_file -- xe5-look camera.dat 1

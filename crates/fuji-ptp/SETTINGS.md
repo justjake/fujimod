@@ -41,6 +41,10 @@ GetObject, checks format and declared size, and parses the backup header.
 Bytes stay binary, separate from recipe JSON. Save `backup.file().bytes()` in
 private storage because the file can include pairing and network settings.
 
+For a reviewed replacement and a byte-level report after reconnect, use the
+[three-session restore workflow](RESTORE.md). The underlying original-file
+operations are also available directly.
+
 1. Save the original file and serialize `Backup::receipt()` into trusted app
    storage. The SHA-256 receipt covers the full file and the PTP model, firmware
    and serial. Protect the receipt separately from imported files. Someone who
@@ -385,7 +389,8 @@ Copying an active look leaves an already inactive destination size alone.
 or an X-T3 file of exactly 33,404 bytes after the normal `SettingsFile` header
 and payload bounds checks. The published samples have no recorded firmware
 version. See [reviewed offline edits](LEGACY_BACKUP.md) to create a local copy.
-The USB restore path accepts original downloads for these two bodies.
+For USB, use the original receipt or pass the exact edit plan to
+[`Backup::plan_restore`](RESTORE.md) on the current download.
 
 `slot(1..=7)` returns field bytes, absolute offsets and known meanings. Use
 `Display` for a human-readable report. The layouts use different field offsets
