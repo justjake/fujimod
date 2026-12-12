@@ -20,6 +20,9 @@ import { cargoArtifacts, readLinkedCrates } from '../scripts/linked-crates.ts';
 
 export const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export const defaultOutput = resolve(root, '../../target/emulator');
+const unicornRoot = resolve(root, '../../crates/emulator-cpu-unicorn');
+const unicornTargets = 'arm;aarch64';
+const unicornProject = join(unicornRoot, 'wasm-guests.cmake');
 const unicornLicenses = [
   'COPYING',
   'COPYING.LGPL2',
@@ -271,7 +274,6 @@ export function buildPlan(selected: BuildOptions, source: NodeJS.ProcessEnv): Bu
   const cFlags = [
     '-fwasm-exceptions',
     '-sSUPPORT_LONGJMP=wasm',
-    '-DCONFIG_TCI_WASM_TIER',
     '-pthread',
     ...(selected.cSimd128 ? ['-msimd128'] : []),
   ];
@@ -300,7 +302,8 @@ export function buildPlan(selected: BuildOptions, source: NodeJS.ProcessEnv): Bu
     '-G',
     'Ninja',
     '-DCMAKE_BUILD_TYPE=Release',
-    '-DUNICORN_ARCH=arm',
+    `-DUNICORN_ARCH=${unicornTargets}`,
+    `-DCMAKE_PROJECT_unicorn_INCLUDE=${unicornProject}`,
     '-DUNICORN_TCG_INTERPRETER=ON',
     '-DUNICORN_BUILD_TESTS=OFF',
     '-DUNICORN_INSTALL=OFF',
@@ -425,7 +428,8 @@ export function unicornCacheMatches(cachePath: string, plan: BuildPlan): boolean
       emsdk,
       'upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake',
     ),
-    UNICORN_ARCH: 'arm',
+    UNICORN_ARCH: unicornTargets,
+    CMAKE_PROJECT_unicorn_INCLUDE: unicornProject,
     UNICORN_BUILD_TESTS: 'OFF',
     UNICORN_INSTALL: 'OFF',
     UNICORN_LEGACY_STATIC_ARCHIVE: 'OFF',
@@ -503,7 +507,6 @@ export function build(selected: BuildOptions) {
   const plan = buildPlan(selected, process.env);
   const out = resolve(selected.out);
   mkdirSync(out, { recursive: true });
-  const unicornRoot = join(root, '../../crates/emulator-cpu-unicorn');
   run(
     [
       'cmake',
