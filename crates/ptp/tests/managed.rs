@@ -140,3 +140,26 @@ fn only_a_complete_camera_error_allows_reuse() {
         ));
     });
 }
+
+#[test]
+fn distinguish_new_and_reused_sessions_independently_of_transaction_numbers() {
+    block_on(async {
+        let mut reused = response(0, None);
+        reused.response[6..8].copy_from_slice(&SESSION_ALREADY_OPEN.to_le_bytes());
+        let session = Session::open(attach([reused]).into_inner()).await.unwrap();
+        assert!(!session.is_unused());
+
+        let mut fresh = Session::open_at(attach([response(6, None)]).into_inner(), 6)
+            .await
+            .unwrap();
+        assert!(fresh.is_unused());
+        assert_eq!(fresh.next_transaction(), 7);
+        assert!(fresh.call(GET_DEVICE_INFO, &[], None).await.is_err());
+        assert!(!fresh.is_unused());
+
+        let mut attached = attach([response(7, None)]);
+        assert!(attached.is_unused());
+        attached.call(GET_DEVICE_INFO, &[], None).await.unwrap();
+        assert!(!attached.is_unused());
+    });
+}
