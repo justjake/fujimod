@@ -22,3 +22,4 @@ chacha20poly1305 = "0.10"
 getrandom = "0.4"
 hkdf = "0.12"
 fujimod-photo-metadata = { path = "../../../crates/photo-metadata" }
+libc = "0.2"

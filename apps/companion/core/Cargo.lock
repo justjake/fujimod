@@ -382,6 +382,7 @@ dependencies = [
  "futures-lite",
  "getrandom 0.4.3",
  "hkdf",
+ "libc",
  "serde",
  "serde_json",
  "sha2",

@@ -28,6 +28,8 @@ pub(super) struct Options {
     guid: [u8; 16],
     #[serde(rename = "liveKey")]
     live_key: Option<[u8; 32]>,
+    #[serde(default, rename = "liveOnly")]
+    live_only: bool,
 }
 
 fn header(stream: &mut impl Read, last: &[u8]) -> Result<Vec<u8>> {
@@ -106,6 +108,20 @@ fn handshake(offer: &Discover, opts: &Options, shell: &Shell) -> Result<String> 
 }
 
 pub(super) fn run(opts: Options, shell: &Shell, actions: &Actions) -> Result<()> {
+    let live = live::Listener::bind(&opts)?;
+    if opts.live_only {
+        let listener = live.ok_or("Missing transfer pairing")?;
+        shell.event(Event::Listen(false));
+        while !shell.stopped() {
+            if let Err(error) = listener.wait_and_accept(shell)
+                && !shell.stopped()
+            {
+                shell.event(Event::Failed(error.to_string()));
+                shell.event(Event::Listen(false));
+            }
+        }
+        return Ok(());
+    }
     let registering = opts.camera.is_none();
     let purpose = if registering {
         Purpose::Register
@@ -122,7 +138,6 @@ pub(super) fn run(opts: Options, shell: &Shell, actions: &Actions) -> Result<()>
         return Err("Invalid destination name".into());
     }
     let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, purpose.port()))?;
-    let live = live::Listener::bind(&opts)?;
     socket.set_read_timeout(Some(if live.is_some() {
         Duration::from_millis(250)
     } else {
