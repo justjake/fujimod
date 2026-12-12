@@ -149,14 +149,20 @@ taking a photo.
 ## Inspect settings offline
 
 The [settings file example](crates/fuji-ptp/examples/settings_file.rs)
-works with a local X100VI 1.31 backup. It never connects to the camera.
+runs offline. For an X100VI 1.31 backup, use the firmware version as shown.
 Use `slot` for a human-readable listing or `look` for a partial recipe in JSON.
 Unresolved values go to standard error. The diff covers mapped editable fields.
+The read-only X-T5 commands use the [published sample layout](crates/fuji-ptp/SETTINGS.md#x-t5-native-backup-inspection-read-only).
+The firmware version of that sample is unknown. The checksum command returns a
+failure status on a mismatch. The X-T5 diff compares mapped settings only.
 
 ```sh
 cargo run -p fujimod-fuji-ptp --example settings_file -- slot 1.31 camera.dat 1
 cargo run -p fujimod-fuji-ptp --example settings_file -- look 1.31 camera.dat 1
 cargo run -p fujimod-fuji-ptp --example settings_file -- diff 1.31 before.dat after.dat
+cargo run -p fujimod-fuji-ptp --example settings_file -- xt5-slot xt5.dat 7
+cargo run -p fujimod-fuji-ptp --example settings_file -- xt5-checksum xt5.dat
+cargo run -p fujimod-fuji-ptp --example settings_file -- xt5-diff xt5.dat changed.dat
 ```
 
 ## Coverage and verification

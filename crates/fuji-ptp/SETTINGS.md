@@ -219,3 +219,37 @@ examines. Keep the full backup to preserve all other fields. The mapping uses
 and [additional X100VI observations in section 2](https://github.com/maam00/fujikit/blob/becd89398116602c0a6151a02d1cdb528f758c91/docs/SETTINGS-FILE-MAP.md).
 Review partial results before planning against another camera's capabilities.
 Decoding a look does not enable native backup writes to those offsets.
+
+## X-T5 native backup inspection (read-only)
+
+`backup::xt5::Inspector::new(&file)` recognizes only the public X-T5 sample
+geometry: `FUJIFILMX-BACKUP` version `0100`, model `X-T5`, the declared payload
+bounds, first slot anchor `0x7C00`, seven `0x400`-stride slots, and a truncated
+C7 containing its complete 26-byte name and four-byte tag. The supported file
+length interval is `0x95ED..0x9800` (exclusive upper bound); the source describes
+trimmed padding, not one qualified exact length. Every slot name must terminate
+within its span and contain printable ASCII. Other geometries are rejected
+rather than locating slots heuristically from the end of an arbitrary file.
+
+`slot(1..=7)` reports bounded names and mapped image, exposure,
+autofocus, white balance and Auto ISO fields. Values describe stored settings,
+including inactive modes. Kelvin is labeled only in color temperature mode. Its `Display` output includes raw bytes and meanings;
+unrecognized encodings remain `Unknown`. Auto ISO minimum shutter labels cover
+only the measured positions, leaving intermediate indices unknown. Maximum ISO
+inspection is bounded to indices 0–6 (12800–200). `diff` compares mapped field
+values only, requires identical body/layout headers, and excludes names,
+unmapped bytes and checksum changes.
+
+`checksum()` reports the stored low u16 at `0xE8`, the computed value and whether
+they match. The published sample rule sums payload bytes from `0xA8`, excludes
+all four bytes `0xE8..0xEC` and lens bytes `0x7B1E..0x7B29`, and adds `0xF936`
+modulo 65536. A match is agreement with that rule, not authenticity or independent
+validation of another camera/firmware's checksum behavior.
+
+These facts come from the MIT-licensed helios
+[format notes](https://github.com/KyleOndy/dotfiles/blob/c3455dda025d9c834d5a357bdb9e8923743a05c6/nix/pkgs/helios/FUJI_BLOB_FORMAT.md)
+and [reader](https://github.com/KyleOndy/dotfiles/blob/c3455dda025d9c834d5a357bdb9e8923743a05c6/nix/pkgs/helios/fuji_backup.py).
+The source records X-T5 observations but no exact firmware version. Consequently
+this inspector has no edit, checksum-repair or restore API, and does not expand
+the existing X100VI-only native write qualification. Tests use synthetic bytes;
+they verify implementation behavior, not physical-camera compatibility.
