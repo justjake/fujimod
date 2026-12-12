@@ -139,6 +139,12 @@ backend. Save the returned `Registered.saved` using the application's storage.
   bound the workflow. An ended scan returns `NotFound`; exhausted budgets return
   `Exhausted`. Ordinary transport failures are not classified as temporary.
 
+For a new pairing, call `connect_registered`, save `registered.saved()`, then
+call `registered.launch_wifi`. This preserves pairing if the app cancels
+during launch. Retrieve the exact BLE name from `registered.client_name()`.
+The [combined SDK](../../SDK.md#from-bluetooth-to-a-camera-network) can
+manage the Wi-Fi session and cleanup.
+
 `workflow::prepare_wifi_handoff` performs that connection flow, immediately calls
 `wake_wifi`, waits for AP readiness and reads fresh credentials. It returns a
 `WifiHandoff` containing the registered BLE link, SSID and authentication details. The caller
