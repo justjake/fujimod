@@ -6,11 +6,11 @@ use super::{
         self, WifiCredentials, WifiFunction,
         workflow::{BlePlatform, SavedCamera, WifiHandoff},
     },
-    ptp::StreamTransport,
     wireless::{
         self, Connection, Error, Result,
-        gallery::{self, NegotiatedGallery, Profile},
-        remote_session::{Connector, Entry, Shooting, Streams, bounded},
+        client::{Access, CameraSession, CloseError, Purpose, Remote},
+        gallery::NegotiatedGallery,
+        remote_session::{Connector, Entry, bounded},
     },
 };
 use futures_lite::io::AsyncWrite;
@@ -31,12 +31,6 @@ pub trait Network: Connector {
     async fn leave(&mut self) -> Result<()>;
 }
 
-#[derive(Clone, Copy, Debug)]
-pub struct Access {
-    pub polls: usize,
-    pub interval: Duration,
-}
-
 /// Each cleanup step has its own deadline so one stalled device cannot
 /// prevent teardown of the other transports.
 #[derive(Debug)]
@@ -46,21 +40,6 @@ pub enum CleanupError {
     Network(Error),
     Disconnect(bluetooth::Error),
     DisconnectTimeout,
-}
-
-/// Borrow commands and streams together for independent scheduling.
-pub struct Remote<'a, S> {
-    pub shooting: &'a mut Shooting<StreamTransport<S>>,
-    pub streams: &'a mut Streams<S>,
-}
-
-enum Mode<S> {
-    Fresh,
-    Starting,
-    Connected,
-    Gallery(NegotiatedGallery),
-    Remote(Streams<S>),
-    Closed,
 }
 
 /// One launch attempt. After a failed or dropped setup future call `close`.
@@ -75,9 +54,8 @@ pub struct Link<G, N: Network> {
     client_name: String,
     leave_required: bool,
     camera: Option<wireless::Camera>,
-    command: Option<Connection<N::Stream>>,
-    shooting: Option<Shooting<StreamTransport<N::Stream>>>,
-    mode: Mode<N::Stream>,
+    attempted: bool,
+    session: Option<CameraSession<N::Stream>>,
 }
 
 impl<G: bluetooth::GattClient, N: Network> Link<G, N>
@@ -96,9 +74,8 @@ where
             client_name,
             leave_required: false,
             camera: None,
-            command: None,
-            shooting: None,
-            mode: Mode::Fresh,
+            attempted: false,
+            session: None,
         }
     }
 
@@ -118,10 +95,10 @@ where
         timeout: Duration,
         canceled: impl Future<Output = ()>,
     ) -> Result<()> {
-        if !matches!(self.mode, Mode::Fresh) {
+        if self.attempted {
             return Err(Error::Protocol("Wi-Fi handoff has already started".into()));
         }
-        self.mode = Mode::Starting;
+        self.attempted = true;
         bounded(timeout, canceled, async {
             // Refuse names that would be truncated before changing networks.
             let mut client =
@@ -131,9 +108,13 @@ where
             client = wireless::Client::camera_remote(&client.name, address)?;
             let stream = self.network.connect(wireless::PTP_PORT).await?;
             let (session, camera) = wireless::connect_camera_remote(stream, &client).await?;
-            self.command = Some(session);
+            let purpose = match self.function {
+                WifiFunction::ImportImage => Purpose::Receive,
+                WifiFunction::InCameraViewing => Purpose::Browse,
+                WifiFunction::RemoteShooting => Purpose::Remote,
+            };
+            self.session = Some(CameraSession::new(session, purpose));
             self.camera = Some(camera);
-            self.mode = Mode::Connected;
             Ok(())
         })
         .await
@@ -142,11 +123,7 @@ where
     /// For camera-offered transfers use the returned command channel with
     /// `gallery::receive_selected`. Do not consume its initial events in advance.
     pub fn import(&mut self) -> Option<&mut Connection<N::Stream>> {
-        if self.function == WifiFunction::ImportImage && matches!(self.mode, Mode::Connected) {
-            self.command.as_mut()
-        } else {
-            None
-        }
+        self.session.as_mut()?.import()
     }
 
     pub async fn open_gallery(
@@ -156,36 +133,17 @@ where
         timeout: Duration,
         canceled: impl Future<Output = ()>,
     ) -> Result<()> {
-        if self.function != WifiFunction::InCameraViewing
-            || !matches!(self.mode, Mode::Connected)
-            || access.polls == 0
-            || max_objects == 0
-        {
-            return Err(Error::Protocol(
-                "gallery needs viewing mode and nonzero limits".into(),
-            ));
-        }
-        self.mode = Mode::Starting;
-        let session = self.command.as_mut().expect("connected session");
-        let gallery = bounded(
-            timeout,
-            canceled,
-            gallery::open_detected(session, max_objects, access.polls, access.interval),
-        )
-        .await?;
-        self.mode = Mode::Gallery(gallery);
-        Ok(())
+        self.session
+            .as_mut()
+            .ok_or_else(|| Error::Protocol("camera is not connected".into()))?
+            .open_gallery(access, max_objects, timeout, canceled)
+            .await
     }
 
     pub fn gallery(&mut self) -> Option<(&mut Connection<N::Stream>, &mut NegotiatedGallery)> {
-        match &mut self.mode {
-            Mode::Gallery(view) => Some((self.command.as_mut()?, view)),
-            _ => None,
-        }
+        self.session.as_mut()?.gallery()
     }
 
-    /// A direct launch negotiates camera access. Legacy gallery transitions
-    /// require an already-open remote-capable gallery on this same link.
     pub async fn start_remote(
         &mut self,
         entry: Entry,
@@ -194,59 +152,22 @@ where
         timeout: Duration,
         canceled: impl Future<Output = ()>,
     ) -> Result<()> {
-        let direct = match (&self.mode, self.function, entry) {
-            (Mode::Connected, WifiFunction::RemoteShooting, Entry::LegacyDirect | Entry::XApp) => {
-                true
-            }
-            (Mode::Gallery(view), WifiFunction::InCameraViewing, Entry::LegacyGallery)
-                if view.negotiation.profile() == Profile::LegacyRemote =>
-            {
-                false
-            }
-            _ => {
-                return Err(Error::Protocol(
-                    "remote entry does not match Wi-Fi launch".into(),
-                ));
-            }
-        };
-        if max_frame == 0 || (direct && access.polls == 0) {
-            return Err(Error::Protocol("remote requires nonzero limits".into()));
-        }
-        self.mode = Mode::Starting;
-        bounded(timeout, canceled, async {
-            if direct {
-                let session = self.command.as_mut().expect("connected session");
-                let n = gallery::negotiate(session, access.polls, access.interval).await?;
-                if matches!(n.camera_state, 1 | 3)
-                    || !matches!(
-                        (entry, n.profile()),
-                        (Entry::LegacyDirect, Profile::LegacyRemote) | (Entry::XApp, Profile::XApp)
-                    )
-                {
-                    return Err(Error::Protocol(
-                        "camera did not grant requested remote profile".into(),
-                    ));
-                }
-            }
-            let session = self.command.take().expect("connected session");
-            let owner = self.shooting.insert(Shooting::new(session, entry));
-            let streams = owner
-                .start(&mut self.network, max_frame, timeout, pending())
-                .await?;
-            self.mode = Mode::Remote(streams);
-            Ok(())
-        })
-        .await
+        self.session
+            .as_mut()
+            .ok_or_else(|| Error::Protocol("camera is not connected".into()))?
+            .start_remote(
+                &mut self.network,
+                entry,
+                access,
+                max_frame,
+                timeout,
+                canceled,
+            )
+            .await
     }
 
     pub fn remote(&mut self) -> Option<Remote<'_, N::Stream>> {
-        match &mut self.mode {
-            Mode::Remote(streams) => Some(Remote {
-                shooting: self.shooting.as_mut()?,
-                streams,
-            }),
-            _ => None,
-        }
+        self.session.as_mut()?.remote()
     }
 
     /// Shut down active capture, PTP, network association and BLE in order.
@@ -257,25 +178,17 @@ where
         platform: &mut P,
         per_step: Duration,
     ) -> std::result::Result<(), Vec<CleanupError>> {
+        self.attempted = true;
         let mut errors = Vec::new();
-        if let Some(owner) = &mut self.shooting
-            && let Err(e) = owner.stop(per_step, pending()).await
+        if let Some(session) = &mut self.session
+            && let Err(failed) = session.close(per_step).await
         {
-            errors.push(CleanupError::Capture(e));
+            errors.extend(failed.into_iter().map(|e| match e {
+                CloseError::Capture(e) => CleanupError::Capture(e),
+                CloseError::Command(e) => CleanupError::Command(e),
+            }));
         }
-        self.mode = Mode::Closed;
-        if let Some(owner) = self.shooting.take() {
-            self.command = Some(owner.into_session());
-        }
-        if let Some(session) = self.command.take()
-            && let Err(e) = bounded(per_step, pending(), async {
-                session.close().await?;
-                Ok(())
-            })
-            .await
-        {
-            errors.push(CleanupError::Command(e));
-        }
+        self.session = None;
         if self.leave_required {
             match bounded(per_step, pending(), self.network.leave()).await {
                 Ok(()) => self.leave_required = false,
