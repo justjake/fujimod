@@ -458,8 +458,23 @@ async fn call<T: Transport>(
 }
 
 /// Sends a RAF the way libfuji's `fuji_send_raf` does: vendor ObjectInfo, then the bytes.
-async fn upload<T: Transport>(session: &mut Session<T>, raf: &[u8]) -> Result<(), String> {
+pub(crate) async fn upload<T: Transport>(
+    session: &mut Session<T>,
+    raf: &[u8],
+) -> Result<(), String> {
     let size = u32::try_from(raf.len()).map_err(|_| "RAF over 4 GiB")?;
+    announce_raf(session, size).await?;
+    call(session, SEND_OBJECT, &[], Some(raf)).await?;
+    Ok(())
+}
+
+pub(crate) async fn announce_raf<T: Transport>(
+    session: &mut Session<T>,
+    size: u32,
+) -> Result<(), String> {
+    if size == 0 || size.checked_add(12).is_none() {
+        return Err("RAF does not fit a nonempty PTP container".into());
+    }
     let mut info = Vec::new();
     info.extend_from_slice(&0u32.to_le_bytes()); // StorageID
     info.extend_from_slice(&RAF_FORMAT.to_le_bytes());
@@ -474,11 +489,10 @@ async fn upload<T: Transport>(session: &mut Session<T>, raf: &[u8]) -> Result<()
         ptp::write_string(&mut info, ""); // CaptureDate, ModificationDate, Keywords
     }
     call(session, SEND_OBJECT_INFO, &[0, 0, 0], Some(&info)).await?;
-    call(session, SEND_OBJECT, &[], Some(raf)).await?;
     Ok(())
 }
 
-async fn get_profile<T: Transport>(session: &mut Session<T>) -> Result<Profile, String> {
+pub(crate) async fn get_profile<T: Transport>(session: &mut Session<T>) -> Result<Profile, String> {
     Ok(Profile(
         call(
             session,
@@ -491,13 +505,31 @@ async fn get_profile<T: Transport>(session: &mut Session<T>) -> Result<Profile, 
     ))
 }
 
-async fn handles<T: Transport>(session: &mut Session<T>) -> Result<Vec<u32>, String> {
-    let data = call(session, ptp::GET_OBJECT_HANDLES, &[0xffff_ffff, 0, 0], None)
-        .await?
-        .data;
-    ptp::Reader::new(&data)
-        .u32_array()
-        .map_err(|e| e.to_string())
+pub(crate) async fn handles<T: Transport>(
+    session: &mut Session<T>,
+) -> Result<BTreeSet<u32>, String> {
+    let list = session
+        .handles(u32::MAX, 0, 0)
+        .await
+        .map_err(|e| e.to_string())?;
+    let unique: BTreeSet<_> = list.iter().copied().collect();
+    if unique.len() != list.len() || unique.contains(&0) || unique.contains(&u32::MAX) {
+        return Err("invalid conversion object handles".into());
+    }
+    Ok(unique)
+}
+
+/// A RAW conversion creates one object. Never claim an ambiguous result or
+/// issue DeleteObject for a wildcard, an earlier object, or another transfer.
+pub(crate) async fn result_handle<T: Transport>(
+    session: &mut Session<T>,
+    before: &BTreeSet<u32>,
+) -> Result<Option<u32>, String> {
+    let now = handles(session).await?;
+    if !before.is_subset(&now) || now.len() - before.len() > 1 {
+        return Err("conversion object set changed unexpectedly".into());
+    }
+    Ok(now.difference(before).next().copied())
 }
 
 /// Starts the conversion, waits for a new object, downloads and deletes it.
@@ -507,7 +539,7 @@ async fn convert<T: Transport>(
     session: &mut Session<T>,
     timeout: Duration,
 ) -> Result<Result<Vec<u8>, String>, String> {
-    let before: BTreeSet<u32> = handles(session).await?.into_iter().collect();
+    let before = handles(session).await?;
     let start = session
         .call(
             ptp::SET_DEVICE_PROP_VALUE,
@@ -526,11 +558,7 @@ async fn convert<T: Transport>(
     let poll = Duration::from_millis(500);
     let deadline = std::time::Instant::now() + timeout;
     let handle = loop {
-        if let Some(h) = handles(session)
-            .await?
-            .into_iter()
-            .find(|h| !before.contains(h))
-        {
+        if let Some(h) = result_handle(session, &before).await? {
             break h;
         }
         if std::time::Instant::now() >= deadline {
@@ -553,15 +581,8 @@ async fn discard_late<T: Transport>(
     let poll = Duration::from_millis(500);
     let deadline = std::time::Instant::now() + timeout;
     loop {
-        let late: Vec<u32> = handles(session)
-            .await?
-            .into_iter()
-            .filter(|h| !before.contains(h))
-            .collect();
-        if !late.is_empty() {
-            for h in late {
-                call(session, ptp::DELETE_OBJECT, &[h, 0], None).await?;
-            }
+        if let Some(h) = result_handle(session, before).await? {
+            call(session, ptp::DELETE_OBJECT, &[h, 0], None).await?;
             return Ok(format!(
                 "no converted image after {timeout:?}; the late image was deleted"
             ));
