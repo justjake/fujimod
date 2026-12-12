@@ -15,6 +15,9 @@ members = [
   "crates/runtime-install",
   "crates/usb-proxy",
   "crates/webrtc",
+  "crates/fuji-ptp",
+  "crates/photo-metadata",
+  "crates/fuji-bluetooth",
   "crates/ptp",
   "crates/fuji-wireless",
   "crates/raw-conversion",
@@ -284,6 +287,9 @@ smoltcp = { version = "0.12", default-features = false, features = [
   "proto-dns",
   "socket-udp",
 ] }
+fujimod-fuji-ptp = { path = "crates/fuji-ptp", version = "0.1.0" }
+fujimod-photo-metadata = { path = "crates/photo-metadata", version = "0.1.0" }
+fujimod-fuji-bluetooth = { path = "crates/fuji-bluetooth", version = "0.1.0" }
 fujimod-ptp = { path = "crates/ptp", version = "0.1.0" }
 fujimod-fuji-wireless = { path = "crates/fuji-wireless", version = "0.1.0" }
 fujimod-usb = { path = "crates/usb", version = "0.1.0" }

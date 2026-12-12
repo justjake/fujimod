@@ -1,0 +1,159 @@
+use crate::{Error, Location, Result};
+/// EXIF local wall time. UTC is only computed with an explicit offset.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CaptureTime {
+    pub local_unix_seconds: i64,
+    pub nanosecond: u32,
+    pub utc_offset_seconds: Option<i32>,
+}
+impl CaptureTime {
+    pub fn parse(date: &str, offset: Option<&str>, subsecond: Option<&str>) -> Result<Self> {
+        let b = date.as_bytes();
+        if b.len() != 19
+            || b[4] != b':'
+            || b[7] != b':'
+            || b[10] != b' '
+            || b[13] != b':'
+            || b[16] != b':'
+        {
+            return Err(Error::Invalid("EXIF date"));
+        }
+        let parse = |s: &[u8]| -> Result<i64> {
+            if !s.iter().all(u8::is_ascii_digit) {
+                return Err(Error::Invalid("date digit"));
+            }
+            Ok(s.iter().fold(0, |n, c| n * 10 + i64::from(c - b'0')))
+        };
+        let y = parse(&b[..4])?;
+        let m = parse(&b[5..7])?;
+        let d = parse(&b[8..10])?;
+        let h = parse(&b[11..13])?;
+        let min = parse(&b[14..16])?;
+        let s = parse(&b[17..])?;
+        let leap = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
+        let days = match m {
+            1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+            4 | 6 | 9 | 11 => 30,
+            2 => {
+                if leap {
+                    29
+                } else {
+                    28
+                }
+            }
+            _ => 0,
+        };
+        if y == 0 || d < 1 || d > days || h > 23 || min > 59 || s > 59 {
+            return Err(Error::Invalid("date range"));
+        }
+        let adjusted = y - i64::from(m <= 2);
+        let era = adjusted.div_euclid(400);
+        let yoe = adjusted - era * 400;
+        let mp = m + if m > 2 { -3 } else { 9 };
+        let day =
+            era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + (153 * mp + 2) / 5 + d - 1 - 719468;
+        let utc_offset_seconds = offset
+            .map(|s| {
+                let b = s.as_bytes();
+                if b.len() != 6 || !matches!(b[0], b'+' | b'-') || b[3] != b':' {
+                    return Err(Error::Invalid("UTC offset"));
+                }
+                let h = parse(&b[1..3])?;
+                let m = parse(&b[4..6])?;
+                if h > 23 || m > 59 {
+                    return Err(Error::Invalid("UTC offset range"));
+                }
+                Ok(((h * 3600 + m * 60) * if b[0] == b'-' { -1 } else { 1 }) as i32)
+            })
+            .transpose()?;
+        let nanosecond = match subsecond {
+            None => 0,
+            Some(s) => {
+                if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
+                    return Err(Error::Invalid("subsecond"));
+                }
+                let n = s.len().min(9);
+                parse(&s.as_bytes()[..n])? as u32 * 10u32.pow(9 - n as u32)
+            }
+        };
+        Ok(Self {
+            local_unix_seconds: day * 86400 + h * 3600 + min * 60 + s,
+            nanosecond,
+            utc_offset_seconds,
+        })
+    }
+    /// `clock_correction_seconds` is added to camera time. A camera running
+    /// 30 seconds fast requires -30. An embedded offset takes precedence.
+    pub fn utc_seconds(
+        self,
+        fallback_offset_seconds: Option<i32>,
+        clock_correction_seconds: i64,
+    ) -> Result<i64> {
+        let offset = self
+            .utc_offset_seconds
+            .or(fallback_offset_seconds)
+            .ok_or(Error::Invalid("missing UTC offset"))?;
+        if !(-86399..=86399).contains(&offset) {
+            return Err(Error::Invalid("UTC offset range"));
+        }
+        self.local_unix_seconds
+            .checked_sub(i64::from(offset))
+            .and_then(|v| v.checked_add(clock_correction_seconds))
+            .ok_or(Error::TooLarge)
+    }
+}
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TrackPoint {
+    pub unix_seconds: i64,
+    pub location: Location,
+}
+#[derive(Debug, Clone)]
+pub struct Track {
+    points: Vec<TrackPoint>,
+}
+impl Track {
+    pub fn new(points: Vec<TrackPoint>) -> Result<Self> {
+        for p in &points {
+            p.location.validate()?;
+        }
+        if points
+            .windows(2)
+            .any(|p| p[0].unix_seconds >= p[1].unix_seconds)
+        {
+            return Err(Error::Invalid("track times must strictly increase"));
+        }
+        Ok(Self { points })
+    }
+    /// Linear latitude/altitude interpolation with the shortest longitude arc.
+    /// No extrapolation; rejects intervals larger than `max_gap_seconds`.
+    pub fn interpolate(&self, unix_seconds: i64, max_gap_seconds: u64) -> Option<Location> {
+        match self
+            .points
+            .binary_search_by_key(&unix_seconds, |p| p.unix_seconds)
+        {
+            Ok(i) => Some(self.points[i].location),
+            Err(i) if i > 0 && i < self.points.len() => {
+                let a = self.points[i - 1];
+                let b = self.points[i];
+                let gap = b.unix_seconds.checked_sub(a.unix_seconds)?;
+                if gap as u64 > max_gap_seconds {
+                    return None;
+                }
+                let f = unix_seconds.checked_sub(a.unix_seconds)? as f64 / gap as f64;
+                let mix = |x: f64, y: f64| x + (y - x) * f;
+                let delta =
+                    (b.location.longitude - a.location.longitude + 180.0).rem_euclid(360.0) - 180.0;
+                Some(Location {
+                    latitude: mix(a.location.latitude, b.location.latitude),
+                    longitude: (a.location.longitude + delta * f + 180.0).rem_euclid(360.0) - 180.0,
+                    altitude_meters: a
+                        .location
+                        .altitude_meters
+                        .zip(b.location.altitude_meters)
+                        .map(|(a, b)| mix(a, b)),
+                })
+            }
+            _ => None,
+        }
+    }
+}
