@@ -21,9 +21,10 @@ let focus: Vec<_> = controls::advertised(&info)
 let observed = controls::inspect(&mut session, &info, &focus).await?;
 ```
 
-`Control::ALL` lists the whole catalog. `Control::from_code` resolves individual
-codes from a descriptor or a PTP `DevicePropChanged` event. Keep the raw code
-when the result is `None`. Re-read the descriptor to see what changed.
+`Control::ALL` lists the whole catalog. Use `Control::resolve(&info, code)`
+for a descriptor or a PTP `DevicePropChanged` event from a known body.
+`Control::from_code` omits model-dependent codes. Keep the raw code when
+the result is `None`. Re-read the descriptor to see what changed.
 A control missing from the advertised list is unknown.
 Some bodies expose a value even when the descriptor request fails. A refused descriptor leaves support unknown.
 Read the returned property for its type, current value, writable flag and range
@@ -45,6 +46,19 @@ codes stop the walk. Avoid logging descriptor values, which can contain
 camera-specific information. Recheck capabilities when priority or mode changes.
 After acquiring host priority, call `Tether::inspect` for selected controls or
 `Tether::visit_descriptors` for a new inventory on that session.
+
+[Polling selected controls](MONITOR.md) works without camera events. Use
+`Tether::poll_controls` while holding host priority. [Battery observations](BATTERY.md)
+are available via `Tether::batteries`. The field count of the D36B string
+varies by body, so the SDK preserves the values without assigning battery slots.
+
+On GFX100RF 1.12, [the measured SDK setter](https://github.com/Junsudo/fuji-ptp-notes/blob/4cb8503f48e9739dda8f1589d1b79a33b1cc9f2c/TETHER.md#6-exposure-focus-and-the-af-grid)
+identifies D028 as the depth-of-field scale. The [tether descriptor](https://github.com/Junsudo/fuji-ptp-notes/blob/4cb8503f48e9739dda8f1589d1b79a33b1cc9f2c/data/gfx100rf_tether_propdesc.tsv)
+confirms a writable UINT16 with choices 1 (pixel basis) and 2 (film format
+basis). The generic command dial label conflicts with this measurement.
+`Tether::set_depth_of_field_scale` and `controls::change` require the measured
+model, firmware, advertised operations, tether mode and both enum choices.
+The SDK leaves D028 unnamed for other combinations.
 
 For live view, `focus::FocusGrid` maps a point on the displayed image to an AF
 cell and clips the selected region to the visible crop. Supply the sensor origin,
@@ -103,6 +117,11 @@ samples the reported position using the tether's settling delay and poll budget.
 Check `reached()` before advancing a focus stack. A mismatch may indicate
 motion or lens clamping. The SDK leaves the focus mode unchanged and keeps
 the requested and observed values separate.
+
+For [star focus](STAR_FOCUS.md), decode each settled preview to linear
+luminance and call `star_focus::measure` on an isolated star. Supply the
+reported position with each measurement to `Sweep::observe` to keep the
+sharpest valid sample. The analysis itself never moves the lens.
 
 For focus stacks, select manual focus first so half-press does not refocus.
 Use `(Control::FocusPosition, Value::I16(target))` in each frame's changes.
