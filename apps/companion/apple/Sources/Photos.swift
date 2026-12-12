@@ -72,13 +72,16 @@ struct PhotosGrid: View {
   }
   var body: some View {
     VStack(spacing: 0) {
-      Picker(
-        view.sourceLabel,
-        selection: Binding(
-          get: { view.source }, set: { session.invoke($0) })
-      ) {
-        ForEach(view.sources) { control in Text(control.title).tag(control.id) }
-      }.pickerStyle(.segmented).frame(maxWidth: 420).padding(.horizontal, 18).padding(.vertical, 12)
+      if view.sources.count > 1 {
+        Picker(
+          view.sourceLabel,
+          selection: Binding(
+            get: { view.source }, set: { session.invoke($0) })
+        ) {
+          ForEach(view.sources) { control in Text(control.title).tag(control.id) }
+        }.pickerStyle(.segmented).frame(maxWidth: 420).padding(.horizontal, 18).padding(
+          .vertical, 12)
+      }
       if view.source == "imported" {
         history
       } else if let gallery = view.receiver.gallery, let controls = view.galleryControls {

@@ -35,6 +35,8 @@ private struct Options: Encodable {
   let name: String
   let camera: String?
   let guid: [UInt8]
+  let liveOnly: Bool
+  let liveKey: [UInt8]?
 }
 
 private final class Worker: @unchecked Sendable {
@@ -130,6 +132,8 @@ private final class Worker: @unchecked Sendable {
   private var worker: Worker?
   private let defaults = UserDefaults.standard
   private let guid: UUID
+  private var pairing: TransferPairing?
+
   private var pending: [Input] = []
   private var dispatching = false
 
@@ -158,10 +162,22 @@ private final class Worker: @unchecked Sendable {
     #if os(iOS)
       UIDevice.current.isBatteryMonitoringEnabled = true
     #endif
+    #if DEBUG && targetEnvironment(simulator)
+      if defaults.bool(forKey: "LiveTestPeer") {
+        let pair = TransferPairing(account: "test-" + guid.uuidString)
+        do {
+          try pair.prepareTestPeer(in: URL.cachesDirectory.appending(path: "Peer"))
+          pairing = pair
+        } catch {
+          send(.failure(message: error.localizedDescription))
+          return
+        }
+      }
+    #endif
     send(
       .launch(
         name: "FUJI-" + guid.uuidString.prefix(6),
-        hotspot: hotspot, camera: defaults.string(forKey: "camera"),
+        hotspot: hotspot, live: pairing != nil, camera: defaults.string(forKey: "camera"),
         resume: defaults.bool(forKey: "receive")))
     #if DEBUG
       let index = defaults.integer(forKey: "ShowTab")
@@ -218,8 +234,10 @@ private final class Worker: @unchecked Sendable {
         #endif
       }
     case .preferences(let camera, let resume):
-      defaults.set(camera, forKey: "camera")
-      defaults.set(resume, forKey: "receive")
+      if pairing == nil {
+        defaults.set(camera, forKey: "camera")
+        defaults.set(resume, forKey: "receive")
+      }
     case .authorizePhotos(let run):
       Task {
         let result = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
@@ -228,11 +246,22 @@ private final class Worker: @unchecked Sendable {
             run: run,
             granted: result == .authorized || result == .limited))
       }
-    case .receive(let run, let camera):
-      if camera == nil { requestLocalNetworkAccess() }
+    case .receive(let run, let live, let camera):
+      if camera == nil || live { requestLocalNetworkAccess() }
+      var key: [UInt8]?
+      if live {
+        do {
+          guard let pairing else { throw CocoaError(.fileNoSuchFile) }
+          key = try pairing.key()
+        } catch {
+          send(.failure(message: error.localizedDescription))
+          send(.ended(run: run))
+          return
+        }
+      }
       let options = Options(
         name: view.destination, camera: camera,
-        guid: withUnsafeBytes(of: guid.uuid) { Array($0) })
+        guid: withUnsafeBytes(of: guid.uuid) { Array($0) }, liveOnly: live, liveKey: key)
       let receiver = Worker(core: core) { [weak self] event in
         DispatchQueue.main.async { self?.send(event) }
       }
