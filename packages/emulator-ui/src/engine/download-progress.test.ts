@@ -1,6 +1,6 @@
 import { test } from 'vite-plus/test';
 import assert from 'node:assert/strict';
-import { DownloadProgress } from './download-progress';
+import { DownloadProgress, expectedAssets, type AssetProgress } from './download-progress';
 
 test('reports actual streamed bytes, percentage and estimated remaining time without buffering', async () => {
   let time = 0;
@@ -38,6 +38,24 @@ test('reports actual streamed bytes, percentage and estimated remaining time wit
   feed.close();
   assert.equal((await reader.read()).done, true);
   assert.deepEqual(updates.at(-1), ['Initializing camera runtime…', undefined]);
+});
+
+test('both Wasm filenames match the single camera emulator placeholder', async () => {
+  const expected = expectedAssets(false).filter((asset) => asset.label === 'Camera emulator');
+  assert.equal(expected.length, 1);
+  for (const name of ['camera.wasm', 'camera.wasm.gz']) {
+    const url = 'https://test.invalid/runtime/xt5-431/' + name;
+    let latest: AssetProgress[] = [];
+    const tracker = new DownloadProgress((_message, _percent, assets) => {
+      latest = assets ?? [];
+    });
+    const response = tracker.response(url, new Response('abc'));
+    assert.equal(latest[0].label, expected[0].label);
+    await response.arrayBuffer();
+    assert.equal(latest[0].label, expected[0].label);
+    assert.equal(latest[0].status, 'complete');
+    assert.equal(latest[0].loaded, 3);
+  }
 });
 
 test('unknown and compressed wire lengths do not fabricate percentages or ETAs', async () => {
@@ -105,7 +123,7 @@ test('parallel downloads keep one asset selected and move to the next at complet
 });
 
 test('stream failures propagate to the runtime consumer', async () => {
-  let assets: import('./download-progress').AssetProgress[] = [];
+  let assets: AssetProgress[] = [];
   const tracker = new DownloadProgress((_message, _percent, value) => {
     assets = value ?? [];
   });
@@ -124,7 +142,7 @@ test('stream failures propagate to the runtime consumer', async () => {
 });
 
 test('reports waiting assets before headers and retains parallel assets after they finish', async () => {
-  let latest: import('./download-progress').AssetProgress[] = [];
+  let latest: AssetProgress[] = [];
   let respond!: (response: Response) => void;
   const tracker = new DownloadProgress((_message, _percent, assets) => {
     latest = assets ?? [];
