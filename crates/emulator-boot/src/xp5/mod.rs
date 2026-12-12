@@ -7,17 +7,23 @@
 mod card_image;
 mod display_output;
 pub mod firmware;
+#[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
 pub(crate) mod handover;
+#[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
 mod handover_cache;
 mod loader_card;
 mod manifest;
 mod open;
+#[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
 mod phase;
 mod profile;
 mod rom_start;
+#[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
 mod run;
 
+#[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
 pub use handover_cache::HandoverCache;
+#[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
 pub use run::{DUMP_LIMIT, Run, RunHost, UsbClient, UsbReply, UsbRequest, run_boot};
 
 use fujimod_catalog::reference::PowerSupplyBinding;
@@ -179,7 +185,8 @@ pub(super) fn open_startup(
         &firmware_id,
         update_bytes,
         true,
-        execution_policy == fujimod_emulator_cpu::ExecutionPolicy::Interactive,
+        cfg!(not(target_arch = "wasm32"))
+            && execution_policy == fujimod_emulator_cpu::ExecutionPolicy::Interactive,
     )?);
     if let Some(directory) = &run_directory {
         std::fs::create_dir_all(directory).map_err(|error| error.to_string())?;

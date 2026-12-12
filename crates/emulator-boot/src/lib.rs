@@ -12,12 +12,11 @@ mod journal_settings;
 pub mod media;
 #[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
 pub mod mod_loader;
-#[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
+#[cfg(feature = "xp5-loader")]
 pub mod output;
 #[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
 pub mod patch;
-#[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
-#[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
+#[cfg(feature = "xp5-loader")]
 mod png_writer;
 use fujimod_emulator_board_graph as graph;
 mod exr2;
@@ -25,7 +24,7 @@ mod exr2_rom_handoff;
 #[cfg(feature = "application-startup")]
 mod rec_observation;
 mod x70;
-#[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
+#[cfg(feature = "xp5-loader")]
 pub mod xp5;
 #[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
 pub mod xp5_rec;
@@ -76,7 +75,7 @@ pub fn prefer_dynarmic(resolved: &mut ResolvedConfiguration) -> Result<(), Strin
 
 /// The CPU backend selected by the run configuration and host capabilities.
 pub fn cpu_backend(resolved: &ResolvedConfiguration) -> RunCpuBackend {
-    #[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
+    #[cfg(feature = "xp5-loader")]
     if resolved.reference.soc.id == "xp5" {
         return fujimod_emulator_xp5_board::boot::companion_backend(
             resolved
@@ -918,7 +917,7 @@ pub enum StartupInputs {
         options: Options,
         mode: Mode,
     },
-    #[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
+    #[cfg(feature = "xp5-loader")]
     Xp5(xp5::Startup),
     #[cfg(feature = "application-startup")]
     Application(application::Startup),
@@ -933,14 +932,14 @@ pub struct Camera {
     pub ticks_per_second: u64,
     /// Instructions per scheduler turn.
     pub quantum: usize,
-    #[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
+    #[cfg(feature = "xp5-loader")]
     xp5: Option<xp5::RunFacts>,
 }
 
 impl Camera {
     /// Take the handle that publishes the inputs of each board a power cycle
     /// rebuilds, when this camera power cycles.
-    #[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
+    #[cfg(feature = "xp5-loader")]
     pub fn take_xp5_latest_inputs(
         &mut self,
     ) -> Option<fujimod_emulator_xp5_board::power_cycle::LatestInputs> {
@@ -949,7 +948,7 @@ impl Camera {
             .and_then(|facts| facts.latest_inputs.take())
     }
     /// Take the XP5 physical input handle when transferring a camera to a binding.
-    #[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
+    #[cfg(feature = "xp5-loader")]
     pub fn take_xp5_inputs(
         &mut self,
     ) -> Result<fujimod_emulator_xp5_board::session::Inputs, String> {
@@ -1322,11 +1321,11 @@ pub fn open(resolved: ResolvedConfiguration, inputs: StartupInputs) -> Result<Ca
                 read_limit,
                 ticks_per_second: exr2_ticks.ok_or("EXR II run declares no board timer rate")?,
                 quantum,
-                #[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
+                #[cfg(feature = "xp5-loader")]
                 xp5: None,
             })
         }
-        #[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
+        #[cfg(feature = "xp5-loader")]
         (Some(RunInputs::Xp5(_)), StartupInputs::Xp5(inputs)) => {
             xp5::open_startup(&resolved, inputs)
         }
@@ -1344,7 +1343,7 @@ pub fn open(resolved: ResolvedConfiguration, inputs: StartupInputs) -> Result<Ca
                 read_limit,
                 ticks_per_second,
                 quantum,
-                #[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
+                #[cfg(feature = "xp5-loader")]
                 xp5: None,
             })
         }

@@ -1426,11 +1426,13 @@ pub(crate) fn open_from(
         });
     }
     let storage = resources.storage.clone();
-    let read_limit = execution.ram.iter().try_fold(0usize, |bytes, region| {
-        bytes
-            .checked_add(region.size)
-            .ok_or("XP5 RAM extent overflows")
-    })?;
+    // This is the maximum size of one host transfer. Combined guest
+    // regions may exceed the host address space on a paged wasm32 board.
+    let read_limit = execution
+        .ram
+        .iter()
+        .fold(0usize, |bytes, region| bytes.saturating_add(region.size))
+        .min(isize::MAX as usize);
     let gpio_node = windows
         .iter()
         .find(|window| window.kind == "gpio")
