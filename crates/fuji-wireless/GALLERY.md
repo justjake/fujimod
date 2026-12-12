@@ -388,3 +388,32 @@ The catalog uses the
 existing listing, metadata, thumbnail, inspection and SD card operations documented
 and sourced above. Synthetic tests cover caching, date ordering, explicit previews,
 selection, revision invalidation, fallback, cancellation and byte/page limits.
+
+## Typed date and rating filters
+
+`FilterDate::new(year, month, day)` validates a Gregorian calendar date.
+`DateRange::new(start, Some(end))` encodes `YYYYMMDD-YYYYMMDD`.
+Use `DateRange::new(start, None)` for the documented open upper endpoint
+`YYYYMMDD-********`. Reversed ranges, impossible dates and wildcard lower
+endpoints are rejected. These camera dates carry no time zone. Endpoint
+inclusivity is unverified. Use `DateRange::from_value` to decode the current
+PTP string from a descriptor.
+
+`StarRatings::new([2, 3, 4, 5])` encodes the 16-bit mask `0x003c`.
+Bits 0–5 correspond to ratings 0–5. The decoder rejects unknown bits and
+other scalar types. Repeated ratings are harmless. The camera's interpretation
+of an empty set is unknown.
+
+Use `apply_typed_filter(session, gallery, TypedFilter::DateRange(range), max_objects)`
+or pass `TypedFilter::StarRatings(ratings)`. The active SD card slot's
+descriptor must allow the operation. A successful write invalidates the old
+handle list and requests the filtered handles. Tests cover descriptor refusals
+before writes and handle refreshes after writes. The date forms and rating
+mask follow [libfuji's property definitions](https://github.com/petabyt/libfuji/blob/59034fb7aa26a7a62f9c20e2f5f9442454753c1f/lib/fujiptp.h#L78-L87).
+The `GetImageImportDates` response remains opaque.
+
+`SelectionStatus::changes` retains every D212 property update in wire order,
+including duplicates and unknown codes. Summary fields hold the last occurrence
+from that response or `None` when absent. DF41 reports a count. The current
+[automatic transfer declarations](https://github.com/petabyt/libfuji/blob/59034fb7aa26a7a62f9c20e2f5f9442454753c1f/lib/fujiptp.h#L108-L146)
+do not establish how to identify and acknowledge the next image in the queue.

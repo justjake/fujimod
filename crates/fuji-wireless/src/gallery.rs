@@ -3,6 +3,8 @@
 mod batch;
 mod catalog;
 pub use catalog::{Catalog, CatalogEntry, CatalogLimits, CatalogOrder, CatalogPage};
+mod filters;
+pub use filters::{DateRange, FilterDate, StarRatings, TypedFilter, apply_typed_filter};
 mod inspect;
 mod metadata;
 pub use batch::{BatchItem, BatchLimits, BatchProgress, BatchSelection, download_batch};
@@ -523,10 +525,14 @@ pub async fn begin_selection<T: Transport>(s: &mut Session<T>, mode: SelectionMo
     Ok(())
 }
 /// Read the camera's next selection/remaining-count update. The caller schedules
-/// polling and transfers the offered handles through the ordinary download path.
+/// polling. Counts/mode flags do not establish an offered handle or acknowledge
+/// an automatic transfer; only the separately documented legacy receiver does.
 pub async fn selection_status<T: Transport>(s: &mut Session<T>) -> Result<SelectionStatus> {
-    let mut status = SelectionStatus::default();
-    for (code, value) in events(s).await? {
+    let mut status = SelectionStatus {
+        changes: events(s).await?,
+        ..SelectionStatus::default()
+    };
+    for &(code, value) in &status.changes {
         match code {
             OBJECT_COUNT => status.object_count = Some(value),
             SELECTED_IMAGES => status.selection_mode = Some(value),
@@ -539,6 +545,9 @@ pub async fn selection_status<T: Transport>(s: &mut Session<T>) -> Result<Select
 }
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SelectionStatus {
+    /// Every D212 entry, including unknown codes and duplicates, in camera order.
+    /// Summary fields below contain the last occurrence in this response only.
+    pub changes: Vec<(u16, u32)>,
     pub object_count: Option<u32>,
     pub selection_mode: Option<u32>,
     pub automatic_remaining: Option<u32>,
