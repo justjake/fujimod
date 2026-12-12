@@ -24,6 +24,21 @@ targets:
         OTHER_LDFLAGS: "$(inherited) -lfujimod_companion"
         CODE_SIGN_ENTITLEMENTS: $(ENTITLEMENT_FILE)
     preBuildScripts:
+      - name: Render camera illustrations
+        inputFiles:
+          - "$(SRCROOT)/../../web/src/ui/camera-illustrations/X70.generated.svg"
+          - "$(SRCROOT)/../../web/src/ui/camera-illustrations/X100T.generated.svg"
+        outputFiles:
+          - "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/X70.png"
+          - "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/X100T.png"
+        script: |
+          set -eu
+          export PATH="$HOME/.local/bin:/opt/homebrew/bin:$PATH"
+          render_camera() {
+            mise exec resvg@0.51.0 -- resvg --export-area-drawing --zoom 1.25 "$1" "$2"
+          }
+          render_camera "$SCRIPT_INPUT_FILE_0" "$SCRIPT_OUTPUT_FILE_0"
+          render_camera "$SCRIPT_INPUT_FILE_1" "$SCRIPT_OUTPUT_FILE_1"
       - name: Build Crux core
         script: /bin/sh "$SRCROOT/build-core.sh"
         basedOnDependencyAnalysis: false
