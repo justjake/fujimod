@@ -69,7 +69,11 @@ fn sync_directory(path: &Path) -> Result<()> {
 fn atomic_json(path: &Path, value: &impl Serialize) -> Result<()> {
     let parent = path.parent().ok_or_else(|| err("state parent missing"))?;
     let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(err)?;
-    serde_json::to_writer(&mut temp, value).map_err(err)?;
+    let bytes = serde_json::to_vec(value).map_err(err)?;
+    if bytes.len() as u64 > MAX_RECORD {
+        return Err(err("import record too large"));
+    }
+    temp.write_all(&bytes).map_err(err)?;
     temp.as_file().sync_all().map_err(err)?;
     temp.persist(path).map_err(err)?;
     sync_directory(parent)
@@ -103,15 +107,15 @@ fn open_private(path: &Path) -> Result<File> {
     Ok(file)
 }
 
+const MAX_RECORD: u64 = 64 * 1024;
 fn read_record<T: serde::de::DeserializeOwned>(path: &Path) -> Result<Option<T>> {
-    const LIMIT: u64 = 64 * 1024;
     match fs::symlink_metadata(path) {
-        Ok(m) if m.is_file() && m.len() <= LIMIT => {}
+        Ok(m) if m.is_file() && m.len() <= MAX_RECORD => {}
         Ok(_) => return Err(err("invalid import record")),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(err(e)),
     }
-    serde_json::from_reader(File::open(path).map_err(err)?.take(LIMIT + 1))
+    serde_json::from_reader(File::open(path).map_err(err)?.take(MAX_RECORD + 1))
         .map(Some)
         .map_err(err)
 }
@@ -174,7 +178,27 @@ pub struct Disk<'a> {
 impl<'a> Disk<'a> {
     /// Open or create a private destination. Reject an already active store.
     pub fn open(root: impl Into<PathBuf>) -> Result<Self> {
-        Self::new(root.into(), None, GeotagOptions::default())
+        let root = root.into();
+        fs::create_dir_all(&root).map_err(err)?;
+        let staging = root.join(".fujimod-import");
+        fs::create_dir_all(&staging).map_err(err)?;
+        if !fs::symlink_metadata(&staging).map_err(err)?.is_dir() {
+            return Err(err("invalid import staging directory"));
+        }
+        let lock = open_private(&staging.join("writer.lock"))?;
+        #[cfg(unix)]
+        rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive)
+            .map_err(err)?;
+        Ok(Self {
+            _lock: lock,
+            max_tag_bytes: 0,
+            published: None,
+            root,
+            staging,
+            active: None,
+            track: None,
+            options: GeotagOptions::default(),
+        })
     }
     /// Limit eligible input file size. Rewriting also needs memory for the output.
     pub fn with_geotagging(mut self, track: Track, options: GeotagOptions, max_bytes: u32) -> Self {
@@ -210,28 +234,6 @@ impl<'a> Disk<'a> {
         self.find(&id)
             .map(|r| r.map(|receipt| self.publication(receipt)))
     }
-    fn new(root: PathBuf, track: Option<Track>, options: GeotagOptions) -> Result<Self> {
-        fs::create_dir_all(&root).map_err(err)?;
-        let staging = root.join(".fujimod-import");
-        fs::create_dir_all(&staging).map_err(err)?;
-        if !fs::symlink_metadata(&staging).map_err(err)?.is_dir() {
-            return Err(err("invalid import staging directory"));
-        }
-        let lock = open_private(&staging.join("writer.lock"))?;
-        #[cfg(unix)]
-        rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive)
-            .map_err(err)?;
-        Ok(Self {
-            _lock: lock,
-            max_tag_bytes: 256 * 1024 * 1024,
-            published: None,
-            root,
-            staging,
-            active: None,
-            track,
-            options,
-        })
-    }
     fn find(&self, id: &Identity) -> Result<Option<Receipt>> {
         let k = key(id)?;
         let Some(receipt): Option<Receipt> =
@@ -240,7 +242,11 @@ impl<'a> Disk<'a> {
             return Ok(None);
         };
         let expected = format!("{k}-{}", safe_name(&id.photo.filename));
-        if receipt.identity != *id || receipt.output != expected {
+        if receipt.identity != *id
+            || receipt.output != expected
+            || receipt.sha256.len() != 64
+            || !receipt.sha256.bytes().all(|b| b.is_ascii_hexdigit())
+        {
             return Err(err("receipt identity mismatch"));
         }
         let metadata = match fs::symlink_metadata(self.root.join(&receipt.output)) {
@@ -345,6 +351,9 @@ impl Destination for Disk<'_> {
         {
             return Err(err("incomplete or changed original"));
         }
+        if active.file.metadata().map_err(err)?.len() != u64::from(photo.size) {
+            return Err(err("staged file size changed"));
+        }
         let mut temp = tempfile::NamedTempFile::new_in(&self.root).map_err(err)?;
         active.file.seek(SeekFrom::Start(0)).map_err(err)?;
         let supported = photo
@@ -363,7 +372,13 @@ impl Destination for Disk<'_> {
             && photo.size <= self.max_tag_bytes
         {
             let mut bytes = Vec::new();
-            active.file.read_to_end(&mut bytes).map_err(err)?;
+            (&mut active.file)
+                .take(u64::from(photo.size))
+                .read_to_end(&mut bytes)
+                .map_err(err)?;
+            if bytes.len() as u64 != u64::from(photo.size) {
+                return Err(err("short staged photo"));
+            }
             match track.geotag(&bytes, self.options) {
                 Ok(GeotagOutcome::Written(out)) => {
                     tagging = Tagging::Written;
@@ -387,7 +402,14 @@ impl Destination for Disk<'_> {
             } else {
                 Tagging::AboveLimit
             };
-            std::io::copy(&mut active.file, &mut temp).map_err(err)?;
+            let copied = std::io::copy(
+                &mut (&mut active.file).take(u64::from(photo.size)),
+                &mut temp,
+            )
+            .map_err(err)?;
+            if copied != u64::from(photo.size) {
+                return Err(err("short staged photo"));
+            }
         }
         temp.as_file().sync_all().map_err(err)?;
         let size = temp.as_file().metadata().map_err(err)?.len();
