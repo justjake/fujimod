@@ -30,6 +30,54 @@ pub struct BatchLimits {
     /// Separate cleanup budget after an item deadline expires.
     pub cleanup_timeout: Duration,
 }
+impl BatchLimits {
+    /// Check bounds before allocating a selection or inspecting originals.
+    pub fn validate_count(&self, count: usize) -> Result<()> {
+        if self.max_items == 0
+            || self.max_object_bytes == 0
+            || self.max_total_bytes == 0
+            || self.item_timeout.is_zero()
+            || self.cleanup_timeout.is_zero()
+            || count > self.max_items
+            || count > u32::MAX as usize
+        {
+            return Err(Error::Protocol("invalid batch limits".into()));
+        }
+        Ok(())
+    }
+
+    /// Enforce limits and reject ambiguous receipt keys before the first save.
+    pub fn validate_originals(&self, items: &[BatchItem]) -> Result<u64> {
+        self.validate_count(items.len())?;
+        let mut handles = BTreeSet::new();
+        let mut photos = BTreeSet::new();
+        let mut bytes = 0u64;
+        for item in items {
+            let info = &item.expected;
+            if matches!(item.handle, 0 | u32::MAX)
+                || !handles.insert(item.handle)
+                || matches!(info.size, 0 | u32::MAX)
+                || info.size > self.max_object_bytes
+                || info.filename.is_empty()
+                || info.format == 0x3001
+            {
+                return Err(Error::Protocol("invalid or oversized batch item".into()));
+            }
+            if !photos.insert((&info.filename, &info.capture_date, info.size)) {
+                return Err(Error::Protocol(
+                    "multiple originals share a save receipt".into(),
+                ));
+            }
+            bytes = bytes
+                .checked_add(u64::from(info.size))
+                .ok_or_else(|| Error::Protocol("batch byte overflow".into()))?;
+            if bytes > self.max_total_bytes {
+                return Err(Error::Protocol("batch exceeds byte limit".into()));
+            }
+        }
+        Ok(bytes)
+    }
+}
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct BatchProgress {
     pub total: u32,
@@ -65,42 +113,16 @@ pub async fn download_batch<T: Transport>(
         items,
         camera,
     } = selection;
-    if limits.max_items == 0
-        || limits.max_object_bytes == 0
-        || limits.max_total_bytes == 0
-        || limits.item_timeout.is_zero()
-        || limits.cleanup_timeout.is_zero()
-        || items.len() > limits.max_items
-        || items.len() > u32::MAX as usize
-    {
-        return Err(Error::Protocol("invalid gallery batch limits".into()));
-    }
+    let total_bytes = limits.validate_originals(items)?;
     let available: BTreeSet<_> = gallery.handles.iter().copied().collect();
-    let mut selected = BTreeSet::new();
+    if items.iter().any(|item| !available.contains(&item.handle)) {
+        return Err(Error::Protocol("item outside gallery".into()));
+    }
     let mut status = BatchProgress {
         total: items.len() as u32,
+        total_bytes,
         ..Default::default()
     };
-    for item in items {
-        if item.handle == 0
-            || item.handle == u32::MAX
-            || !available.contains(&item.handle)
-            || !selected.insert(item.handle)
-            || matches!(item.expected.size, 0 | u32::MAX)
-            || item.expected.size > limits.max_object_bytes
-        {
-            return Err(Error::Protocol(
-                "invalid or oversized gallery batch item".into(),
-            ));
-        }
-        status.total_bytes = status
-            .total_bytes
-            .checked_add(u64::from(item.expected.size))
-            .ok_or_else(|| Error::Protocol("gallery batch byte overflow".into()))?;
-    }
-    if status.total_bytes > limits.max_total_bytes {
-        return Err(Error::Protocol("gallery batch exceeds byte limit".into()));
-    }
     for item in items {
         status.current = Progress {
             size: item.expected.size,
