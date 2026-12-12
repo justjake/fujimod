@@ -210,20 +210,23 @@ impl Transport for Wire {
     }
 }
 fn wire() -> Wire {
+    wire_for("X100VI", "1.31", "synthetic", file().into_bytes())
+}
+fn wire_for(model: &str, version: &str, serial: &str, file: Vec<u8>) -> Wire {
     let mut info = vec![0; 8];
     ptp::write_string(&mut info, "");
     info.extend([0; 2]);
     for _ in 0..5 {
         info.extend([0; 4]);
     }
-    for v in ["FUJIFILM", "X100VI", "1.31", "synthetic"] {
+    for v in ["FUJIFILM", model, version, serial] {
         ptp::write_string(&mut info, v);
     }
     Wire {
         replies: VecDeque::new(),
         transaction: 0,
         info,
-        file: file().into_bytes(),
+        file,
         uploads: Vec::new(),
     }
 }
@@ -242,6 +245,8 @@ fn native_backup_restore_uses_exact_object_info_and_byte_scoped_permit() {
         let mut s = Session::open(wire()).await.unwrap();
         let backup = download(&mut s, &caps).await.unwrap();
         let permit = RestorePermit::approve(&backup);
+        assert!(restore(&mut s, &caps, &backup, &permit).await.is_err());
+        let mut s = Session::open(s.close().await.unwrap()).await.unwrap();
         restore(&mut s, &caps, &backup, &permit).await.unwrap();
         let edits = [FileEdit {
             slot: 1,
@@ -537,3 +542,6 @@ fn native_look_reports_unresolved_bytes_instead_of_implicit_defaults() {
         assert!(!look.recipe.settings.contains_key(&field));
     }
 }
+
+#[path = "backup/original.rs"]
+mod original;

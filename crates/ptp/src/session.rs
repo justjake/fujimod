@@ -14,6 +14,7 @@ pub struct Session<T> {
     transaction: u32,
     events: std::collections::VecDeque<crate::Event>,
     pending: bool,
+    unused: bool,
 }
 
 impl<T: Transport> Session<T> {
@@ -31,10 +32,14 @@ impl<T: Transport> Session<T> {
             transaction: first,
             events: Default::default(),
             pending: false,
+            unused: false,
         };
         match session.call(OPEN_SESSION, &[1], None).await {
-            Ok(_)
-            | Err(Error::Response {
+            Ok(_) => {
+                session.unused = true;
+                Ok(session)
+            }
+            Err(Error::Response {
                 code: SESSION_ALREADY_OPEN,
                 ..
             }) => Ok(session),
@@ -49,7 +54,15 @@ impl<T: Transport> Session<T> {
             transaction: next_transaction,
             events: Default::default(),
             pending: false,
+            unused: true,
         }
+    }
+    /// True before the first command following a successful OpenSession, or
+    /// immediately after attachment. False for SessionAlreadyOpen and after
+    /// any command attempt, including failed or interrupted transfers. On an
+    /// attached session the platform is responsible for prior command history.
+    pub fn is_unused(&self) -> bool {
+        self.unused
     }
     pub fn into_inner(self) -> T {
         self.transport
@@ -75,6 +88,7 @@ impl<T: Transport> Session<T> {
         if params.len() > 5 {
             return Err(Error::Protocol("more than five command parameters".into()));
         }
+        self.unused = false;
         self.pending = true;
         let transaction = self.transaction;
         self.transaction = self.transaction.wrapping_add(1);

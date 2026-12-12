@@ -1,6 +1,8 @@
 //! Native USB backup files. File bytes remain separate from serializable metadata.
 mod look;
+mod original;
 pub use look::NativeLook;
+pub use original::Receipt;
 
 pub mod legacy;
 pub mod xt5;
@@ -569,10 +571,9 @@ pub async fn restore<T: Transport>(
     if size > caps.maximum_bytes {
         return Err("backup exceeds transfer limit".into());
     }
-    backup.file.qualify(&caps.identity.firmware)?;
-    if caps.identity.serial.trim().is_empty() || backup.file.body_identity().iter().all(|&b| b == 0)
-    {
-        return Err("restore requires camera serial identity".into());
+    backup.check_restore_source()?;
+    if !s.is_unused() {
+        return Err("restore requires a new, unused PTP session".into());
     }
     check(s, &caps.identity, 6).await?;
     let mut info = vec![0u8; 1076];
