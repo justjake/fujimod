@@ -1,5 +1,7 @@
 #[path = "tether/autofocus.rs"]
 mod autofocus;
+#[path = "tether/depth_of_field.rs"]
+mod depth_of_field;
 #[path = "tether/manual_focus.rs"]
 mod manual_focus;
 #[path = "tether/recording.rs"]
