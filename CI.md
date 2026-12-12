@@ -105,9 +105,22 @@ library holding X70 1.10 and X100T 1.11.
   downloaded. The public-update tests verify both updates and build their
   EXR II SD-boot inputs. Tests that start an EXR II camera need an owner-supplied
   ROM and skip with the CI library.
-- The Rust test build job restores the library from a cache keyed on the
-  catalog records of CI's firmwares, fetches on a miss and saves it. Each test
-  shard restores it and sets `FUJIMOD_FIRMWARE_LIBRARY`.
+
+Each Rust test shard restores the shared firmware cache directly. A missing
+cache result can mean GitHub throttled the request, even when the restore
+step succeeded. Shards retry twice with staggered delays, then fail if the
+library is unavailable. They can reuse an older catalog's library when the
+update hashes still match. Neither PR nor main CI contacts the firmware mirror.
+
+### Recover a missing firmware cache
+
+If GitHub is throttling restores, rerun the failed jobs after it recovers.
+If the cache was evicted, run [Populate firmware cache](.github/workflows/firmware-cache.yml)
+on `main` from Actions, then rerun the failed jobs. This manual workflow checks
+GitHub's cache inventory before fetching the two updates, verifies them and
+checks that the saved entry is visible. An inventory error stops the workflow
+before any download. For a corrupt entry, inspect the failed checksum and
+remove the affected cache entry before repopulating it.
 
 ## Planned structure
 
