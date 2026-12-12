@@ -124,23 +124,26 @@
           "stage": "service-facts",
           "result": "pass",
           "passed": 1,
-          "total": 1
+          "total": 1,
+          "milestone": true
         },
         {
           "id": "bulk-source",
           "label": "Bulk read source located",
           "stage": "bulk-source",
           "result": "stale",
-          "passed": 0,
-          "total": 0
+          "passed": 1,
+          "total": 1,
+          "milestone": true
         },
         {
           "id": "flash-reader",
           "label": "Flash reader located",
           "stage": "flash-reader",
           "result": "stale",
-          "passed": 0,
-          "total": 0
+          "passed": 1,
+          "total": 1,
+          "milestone": true
         },
         {
           "id": "state-regions",
@@ -156,7 +159,8 @@
           "stage": "restart-facts",
           "result": "stale",
           "passed": 0,
-          "total": 0
+          "total": 0,
+          "milestone": true
         },
         {
           "id": "card-files",
@@ -302,8 +306,9 @@
           "label": "Record movie",
           "stage": "stock",
           "result": "stale",
-          "passed": 0,
-          "total": 1
+          "passed": 1,
+          "total": 1,
+          "milestone": true
         },
         {
           "id": "stock/control-input",
@@ -318,9 +323,11 @@
           "id": "stock/control-layout",
           "label": "Control layout",
           "stage": "stock",
-          "result": "not-run",
-          "passed": 0,
-          "total": 1
+          "result": "partial",
+          "passed": 25,
+          "total": 26,
+          "detail": "25 of 26",
+          "milestone": true
         },
         {
           "id": "menu",
@@ -336,16 +343,18 @@
           "label": "Focus",
           "stage": "stock",
           "result": "stale",
-          "passed": 0,
-          "total": 1
+          "passed": 1,
+          "total": 1,
+          "milestone": true
         },
         {
           "id": "stock/lens",
           "label": "Lens",
           "stage": "stock",
           "result": "stale",
-          "passed": 0,
-          "total": 1
+          "passed": 1,
+          "total": 1,
+          "milestone": true
         },
         {
           "id": "stock/film-simulations",
@@ -353,7 +362,8 @@
           "stage": "stock",
           "result": "not-run",
           "passed": 0,
-          "total": 1
+          "total": 1,
+          "milestone": true
         },
         {
           "id": "stock/playback-picture",
@@ -369,24 +379,27 @@
           "label": "Playback movie",
           "stage": "stock",
           "result": "stale",
-          "passed": 0,
-          "total": 1
+          "passed": 1,
+          "total": 1,
+          "milestone": true
         },
         {
           "id": "stock/develop-raw",
           "label": "Develop RAW",
           "stage": "stock",
           "result": "stale",
-          "passed": 0,
-          "total": 1
+          "passed": 1,
+          "total": 1,
+          "milestone": true
         },
         {
           "id": "stock/ibis",
           "label": "IBIS",
           "stage": "stock",
           "result": "stale",
-          "passed": 0,
-          "total": 1
+          "passed": 1,
+          "total": 1,
+          "milestone": true
         },
         {
           "id": "stock/sd",
@@ -402,8 +415,9 @@
           "label": "Card slots",
           "stage": "stock",
           "result": "stale",
-          "passed": 0,
-          "total": 1
+          "passed": 1,
+          "total": 1,
+          "milestone": true
         },
         {
           "id": "sd-boot-v1-stock-boots-in-emulator",
@@ -507,7 +521,8 @@
           "stage": "camera-identity",
           "result": "pass",
           "passed": 1,
-          "total": 1
+          "total": 1,
+          "milestone": true
         },
         {
           "id": "camera-read-gate",
@@ -614,7 +629,8 @@
           "stage": "camera-mods",
           "result": "not-run",
           "passed": 0,
-          "total": 0
+          "total": 0,
+          "milestone": true
         }
       ]
     },
@@ -2211,7 +2227,9 @@
       "total": 2
     },
     "control-layout": {
-      "result": "not-run"
+      "result": "partial",
+      "passed": 25,
+      "total": 26
     }
   },
   "mods": {
