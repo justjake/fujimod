@@ -44,3 +44,47 @@ final class GeotagTests: XCTestCase {
     }
   }
 }
+
+final class AppCoreTests: XCTestCase {
+  func testMenusAndAuthorizationAcrossBridge() {
+    let app = AppCore()
+    let first = app.dispatch(
+      .init(event: "launch", name: "FUJI-TEST", hotspot: true, resume: false)
+    ).view
+    XCTAssertEqual(first.destinations.map(\.id), ["camera", "photos", "settings", "recipes"])
+    let register = first.settings[0].controls[0]
+    XCTAssertTrue(register.enabled)
+    let started = app.dispatch(.init(event: "invoke", action: register.action))
+    XCTAssertEqual(started.effects.first?.effect, .receive)
+    XCTAssertFalse(started.view.settings[0].controls[0].enabled)
+    XCTAssertEqual(started.view.tab, "camera")
+    let stopping = app.dispatch(.init(event: "invoke", action: started.view.primary.action))
+    XCTAssertEqual(stopping.effects.last?.effect, .stop)
+    let stopped = app.dispatch(.init(event: "ended", run: started.effects.first?.run))
+    XCTAssertEqual(stopped.view.primary.action, register.action)
+  }
+
+  func testReceiptAndDetailDispatch() throws {
+    let core = AppCore()
+    let photo = Capture(filename: "DSCF0001.JPG", capture_date: "20261212T100052", size: 300)
+    let history = ["a", "b"].enumerated().map { index, id in
+      Receipt(
+        item: Delivery(id: id, camera: "X70", photo: photo),
+        saved: Date(timeIntervalSinceReferenceDate: Double(100 - index)), tagged: false, assetID: id
+      )
+    }
+    let loaded = core.dispatch(.init(event: "history", items: history))
+    XCTAssertEqual(loaded.view.history.first?.id, "a")
+    _ = core.dispatch(.init(event: "photoAccess", granted: true))
+    let opened = core.dispatch(.init(event: "invoke", action: "open", id: "a"))
+    XCTAssertEqual(opened.effects.first?.effect, .fetch)
+    let next = try XCTUnwrap(opened.view.detail?.next)
+    let second = core.dispatch(.init(event: "invoke", action: next.action))
+    XCTAssertEqual(second.effects.first?.id, "b")
+    XCTAssertEqual(second.view.detail?.position, "2 of 2")
+    let loadedAsset = core.dispatch(
+      .init(event: "asset", id: "b", available: true, editable: true, located: false))
+    XCTAssertNil(loadedAsset.view.detail?.fullSize)
+    XCTAssertEqual(loadedAsset.view.detail?.edit?.action, "editLocation")
+  }
+}

@@ -150,26 +150,12 @@ struct PhotoDetail: View {
   let detail: Detail
   @ObservedObject var assets: PhotoAdapter
   @State private var position: MapCameraPosition = .automatic
-  @State private var zoom = 1.0
-  @GestureState private var magnification = 1.0
-
   var body: some View {
     VStack(spacing: 0) {
-      Group {
-        if let image = assets.image {
-          Image(platform: image).resizable().scaledToFit()
-        } else {
-          Thumbnail(url: Library.thumbnail(receipt.id), fit: true)
+      ViewerImage(receipt: receipt, detail: detail, assets: assets).id(receipt.id)
+        .overlay(alignment: .bottomTrailing) {
+          if detail.loading { ProgressView().padding(16) }
         }
-      }.scaleEffect(max(1, zoom * magnification)).frame(maxWidth: .infinity, maxHeight: .infinity)
-        .clipped().contentShape(Rectangle())
-        .gesture(
-          MagnifyGesture().updating($magnification) { value, state, _ in state = value.magnification
-          }
-          .onEnded { zoom = min(5, max(1, zoom * $0.magnification)) }
-        )
-        .onTapGesture(count: 2) { withAnimation(.snappy) { zoom = zoom > 1 ? 1 : 2 } }
-      if detail.loading { ProgressView().padding() }
       if let issue = detail.issue { Text(issue).font(.footnote).foregroundStyle(.orange).padding() }
       if detail.info {
         Grid(alignment: .leading, horizontalSpacing: 24, verticalSpacing: 8) {
@@ -197,16 +183,24 @@ struct PhotoDetail: View {
           }
         }.font(.subheadline).padding(18).panel().padding()
       }
-      HStack(spacing: 24) {
-        if assets.image == nil, let full = detail.fullSize { CommandButton(full) }
-        if let edit = detail.edit { CommandButton(edit) }
-      }.padding(.vertical, 12)
+      Filmstrip(detail: detail)
+      HStack(spacing: 16) {
+        CommandButton(detail.previous).labelStyle(.iconOnly).frame(width: 44, height: 44)
+          .keyboardShortcut(.leftArrow, modifiers: [])
+        Spacer(minLength: 0)
+        Text(detail.position).monospacedDigit().font(.subheadline).foregroundStyle(.secondary)
+        Spacer(minLength: 0)
+        CommandButton(detail.next).labelStyle(.iconOnly).frame(width: 44, height: 44)
+          .keyboardShortcut(.rightArrow, modifiers: [])
+      }.buttonStyle(.plain).padding(.horizontal, 12).frame(maxWidth: 600)
     }.background(.black).navigationTitle(receipt.item.photo.filename)
       #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
       #endif
       .toolbar {
+        if let full = detail.fullSize { CommandButton(full).labelStyle(.iconOnly) }
+        if let edit = detail.edit { CommandButton(edit).labelStyle(.iconOnly) }
         Button("Info", systemImage: detail.info ? "info.circle.fill" : "info.circle") {
           session.invoke("info")
         }
@@ -239,5 +233,115 @@ struct PhotoDetail: View {
           }
         }
       }
+  }
+}
+
+private struct Filmstrip: View {
+  @EnvironmentObject private var session: Session
+  let detail: Detail
+  var body: some View {
+    ScrollViewReader { proxy in
+      ScrollView(.horizontal) {
+        LazyHStack(spacing: 3) {
+          ForEach(session.view.history) { item in
+            let selected = item.id == detail.id
+            Button {
+              session.invoke("open", id: item.id)
+            } label: {
+              Thumbnail(url: Library.thumbnail(item.id))
+                .frame(width: selected ? 58 : 42, height: 46)
+                .clipShape(.rect(cornerRadius: 5))
+                .overlay {
+                  if selected {
+                    RoundedRectangle(cornerRadius: 5).strokeBorder(.white, lineWidth: 2)
+                  }
+                }.opacity(selected ? 1 : 0.72)
+            }.buttonStyle(.plain).id(item.id)
+              .accessibilityLabel(item.item.photo.filename)
+              .accessibilityAddTraits(selected ? .isSelected : [])
+          }
+        }.padding(.horizontal, 12)
+      }.scrollIndicators(.hidden).frame(height: 56)
+        .onChange(of: detail.id, initial: true) { _, id in
+          proxy.scrollTo(id, anchor: .center)
+        }
+    }
+  }
+}
+
+private struct ViewerImage: View {
+  @EnvironmentObject private var session: Session
+  let receipt: Receipt
+  let detail: Detail
+  @ObservedObject var assets: PhotoAdapter
+  @State private var zoom: CGFloat = 1
+  @State private var offset = CGSize.zero
+  @GestureState private var drag = CGSize.zero
+  @GestureState private var scale: CGFloat = 1
+  @State private var preview: PlatformImage?
+
+  var body: some View {
+    GeometryReader { proxy in
+      let size = proxy.size
+      let image = assets.image ?? preview
+      let bounds = image?.size ?? size
+      let factor = min(size.width / max(1, bounds.width), size.height / max(1, bounds.height))
+      let fitted = CGSize(width: bounds.width * factor, height: bounds.height * factor)
+      let magnification = min(6, max(1, zoom * scale))
+      ZStack {
+        Color.black
+        if let image {
+          Image(platform: image).resizable().scaledToFit()
+            .scaleEffect(magnification)
+            .offset(clamp(translation: drag, scale: magnification, photo: fitted, canvas: size))
+            .accessibilityLabel(receipt.item.photo.filename)
+        }
+      }.frame(width: size.width, height: size.height).clipped().contentShape(Rectangle())
+        .onTapGesture(count: 2) { point in
+          withAnimation(.snappy) {
+            if zoom > 1 {
+              zoom = 1
+              offset = .zero
+            } else {
+              zoom = 2
+              let translation = CGSize(
+                width: (size.width / 2 - point.x) * 2, height: (size.height / 2 - point.y) * 2)
+              offset = clamp(translation: translation, scale: 2, photo: fitted, canvas: size)
+            }
+          }
+        }
+        .gesture(
+          MagnifyGesture().updating($scale) { value, state, _ in state = value.magnification }
+            .onEnded { value in
+              zoom = min(6, max(1, zoom * value.magnification))
+              offset = clamp(translation: .zero, scale: zoom, photo: fitted, canvas: size)
+            }
+        )
+        .simultaneousGesture(
+          DragGesture().updating($drag) { value, state, _ in state = value.translation }
+            .onEnded { value in
+              if zoom > 1 {
+                offset = clamp(
+                  translation: value.translation, scale: zoom, photo: fitted, canvas: size)
+              } else if abs(value.translation.width) > abs(value.translation.height),
+                abs(value.predictedEndTranslation.width) > size.width / 4
+              {
+                let control = value.translation.width < 0 ? detail.next : detail.previous
+                if control.enabled { session.invoke(control.action) }
+              }
+            })
+    }.task(id: receipt.id) {
+      let url = Library.thumbnail(receipt.id)
+      preview = await Task.detached(priority: .userInitiated) {
+        PlatformImage(contentsOfFile: url.path)
+      }.value
+    }
+  }
+  private func clamp(translation: CGSize, scale: CGFloat, photo: CGSize, canvas: CGSize) -> CGSize {
+    let x = max(0, (photo.width * scale - canvas.width) / 2)
+    let y = max(0, (photo.height * scale - canvas.height) / 2)
+    return CGSize(
+      width: min(x, max(-x, offset.width + translation.width)),
+      height: min(y, max(-y, offset.height + translation.height)))
   }
 }
