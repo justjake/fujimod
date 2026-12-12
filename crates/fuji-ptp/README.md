@@ -9,7 +9,7 @@ describes recipe and native backup operations.
 
 Read `Session::device_info` and pass the controls of interest to
 `controls::inspect`. A control missing from the advertised list is unknown.
-A descriptor refusal specifically reporting unsupported marks it unsupported.
+Some bodies expose a value even when the descriptor request fails. A refused descriptor leaves support unknown.
 Read the returned property for its type, current value, writable flag and range
 or possible values. `controls::change` refreshes that descriptor and checks
 the actual value after a write. Physical dials can constrain exposure controls.

@@ -92,3 +92,24 @@ and [Junsudo's GFX100RF measurements](https://github.com/Junsudo/fuji-ptp-notes/
 consulted; no implementation or prose was copied. FujiSync is the MIT-licensed
 application linked by the ILFforever documentation; its reported app results are
 attributed to those contributors, not presented as this SDK's hardware tests.
+
+## Portable all-slot archives
+
+`archive::capture` reads every custom slot into a versioned semantic archive.
+`Archive::to_json` serializes names and typed values; it does not embed binary
+camera data or executable operations. `Archive::from_json` checks the complete
+C1–C7 set, exact model/firmware/serial identity, target property layout and wire
+widths, qualified names and every semantic value. Unknown or opaque encodings
+fail closed. Deserialization cannot create a write permit or supply operation
+addresses: recorded addresses are compared with the caller's trusted capability
+map and never used to issue commands.
+
+`desired.diff(&recovery, &caps)` is the offline dry run. Persist the recovery
+archive and review that diff before calling `archive::restore` with a separate
+`WritePermit`. Restore authorizes before any PTP, rechecks all slots against the
+recovery snapshot, then uses verified `copy_slot` operations. A failure attempts
+reverse-order rollback of attempted slots and reports each recovery error. A
+stale slot detected before its copy is not overwritten. Archive restoration has
+the same active-look semantics as copy: inactive remembered controls remain at
+the destination. The archive is specific to the original physical camera;
+transferring a recipe between bodies is a separate semantic conversion.

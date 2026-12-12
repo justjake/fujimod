@@ -63,7 +63,6 @@ pub enum Control {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Support {
     Unknown,
-    Unsupported,
     Readable,
     Writable,
     Verified,

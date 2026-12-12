@@ -374,3 +374,136 @@ fn grain_off_alias_decodes_without_writing_readback_code() {
         assert_eq!(plan(&caps, &snapshot, &desired).unwrap()[0].1, [1, 0]);
     }
 }
+
+#[test]
+fn all_slot_archives_roundtrip_plan_restore_and_reject_forged_layouts() {
+    use fujimod_fuji_ptp::archive::{self, Archive};
+    block_on(async {
+        let caps = narrow_caps();
+        let mut s = Session::open(Camera::new()).await.unwrap();
+        let recovery = archive::capture(&mut s, &caps).await.unwrap();
+        let text = recovery.to_json().unwrap();
+        let parsed = Archive::from_json(&text, &caps).unwrap();
+        assert_eq!(parsed.diff(&recovery, &caps).unwrap().len(), 7);
+        let mut edited: serde_json::Value = serde_json::from_str(&text).unwrap();
+        edited["slots"]["1"]["name"] = serde_json::json!("NEW");
+        edited["slots"]["1"]["values"]["Sharpness"] = serde_json::json!({"Integer":2});
+        let desired = Archive::from_json(&edited.to_string(), &caps).unwrap();
+        let differences = desired.diff(&recovery, &caps).unwrap();
+        assert_eq!(differences[0].settings.len(), 1);
+        archive::restore(
+            &mut s,
+            &caps,
+            &desired,
+            &recovery,
+            &WritePermit::approve(caps.identity.clone()),
+        )
+        .await
+        .unwrap();
+        let after = read_slot(&mut s, &caps, 1).await.unwrap();
+        assert_eq!(after.name, "NEW");
+        assert_eq!(after.snapshot.values[&Setting::Sharpness], [20, 0]);
+        let mut invalid = edited.clone();
+        invalid["layout"]["Sharpness"]["code"] = serde_json::json!(0xd208);
+        assert!(Archive::from_json(&invalid.to_string(), &caps).is_err());
+        let mut invalid = edited.clone();
+        invalid["identity"]["serial"] = serde_json::json!("another");
+        assert!(Archive::from_json(&invalid.to_string(), &caps).is_err());
+        let mut invalid = edited.clone();
+        let slot = invalid["slots"]
+            .as_object_mut()
+            .unwrap()
+            .remove("1")
+            .unwrap();
+        invalid["slots"]["0"] = slot;
+        assert!(Archive::from_json(&invalid.to_string(), &caps).is_err());
+        let mut invalid = edited.clone();
+        invalid["slots"]["1"]["values"]["Sharpness"] = serde_json::json!({"Integer":999});
+        assert!(Archive::from_json(&invalid.to_string(), &caps).is_err());
+        let mut invalid = edited;
+        invalid["slots"]["1"]["opaque"] = serde_json::json!(true);
+        assert!(Archive::from_json(&invalid.to_string(), &caps).is_err());
+    });
+}
+
+#[test]
+fn archive_rolls_back_prior_slots_when_later_name_write_fails() {
+    use fujimod_fuji_ptp::archive::{self, Archive};
+    block_on(async {
+        let caps = narrow_caps();
+        let mut s = Session::open(Camera::new()).await.unwrap();
+        let recovery = archive::capture(&mut s, &caps).await.unwrap();
+        let mut edited: serde_json::Value =
+            serde_json::from_str(&recovery.to_json().unwrap()).unwrap();
+        edited["slots"]["1"]["values"]["Sharpness"] = serde_json::json!({"Integer":2});
+        edited["slots"]["2"]["name"] = serde_json::json!("NEW");
+        let desired = Archive::from_json(&edited.to_string(), &caps).unwrap();
+        let mut camera = s.close().await.unwrap();
+        camera.ignore_once = Some(0xd18d);
+        // C1's unchanged name is skipped by transfer; the injected failure hits C2.
+        let mut s = Session::open(camera).await.unwrap();
+        let error = archive::restore(
+            &mut s,
+            &caps,
+            &desired,
+            &recovery,
+            &WritePermit::approve(caps.identity.clone()),
+        )
+        .await
+        .unwrap_err();
+        assert!(error.rollback_errors.is_empty());
+        let after = archive::capture(&mut s, &caps).await.unwrap();
+        assert_eq!(after.to_json().unwrap(), recovery.to_json().unwrap());
+    });
+}
+
+#[test]
+fn archive_stale_recovery_and_read_only_policy_refuse_before_recipe_writes() {
+    use fujimod_fuji_ptp::archive;
+    block_on(async {
+        let caps = narrow_caps();
+        let mut s = Session::open(Camera::new()).await.unwrap();
+        let recovery = archive::capture(&mut s, &caps).await.unwrap();
+        let mut camera = s.close().await.unwrap();
+        camera
+            .slots
+            .get_mut(&7)
+            .unwrap()
+            .insert(0xd1a0, vec![10, 0]);
+        camera.writes.clear();
+        let mut s = Session::open(camera).await.unwrap();
+        assert!(
+            archive::restore(
+                &mut s,
+                &caps,
+                &recovery,
+                &recovery,
+                &WritePermit::approve(caps.identity.clone())
+            )
+            .await
+            .unwrap_err()
+            .cause
+            .contains("changed")
+        );
+        let camera = s.close().await.unwrap();
+        assert!(camera.writes.iter().all(|code| *code == 0xd18c));
+        assert_eq!(camera.slots[&7][&0xd1a0], [10, 0]);
+        let mut camera = camera;
+        camera.writes.clear();
+        let mut s = Session::open(camera).await.unwrap();
+        let mut caps = caps;
+        caps.qualification.clear();
+        assert!(
+            archive::restore(
+                &mut s,
+                &caps,
+                &recovery,
+                &recovery,
+                &WritePermit::approve(caps.identity.clone())
+            )
+            .await
+            .is_err()
+        );
+        assert!(s.close().await.unwrap().writes.is_empty());
+    });
+}
