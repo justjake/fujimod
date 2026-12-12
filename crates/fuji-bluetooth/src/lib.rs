@@ -204,6 +204,16 @@ impl<G: GattClient> Camera<G> {
         registration: Registration,
         name: &str,
     ) -> Result<(), Error> {
+        // The client name follows the token or secure status acknowledgment.
+        // Check both writes before sending either on short-MTU connections.
+        if self.gatt.maximum_write_len() < (name.len() + 1).max(4) {
+            return Err(Error::Limit);
+        }
+        let first = match registration {
+            Registration::Basic(_) => FujiBle::BASIC_TOKEN,
+            Registration::Secure => FujiBle::SECURE_STATUS,
+        };
+        self.require(&[first, FujiBle::IDENTITY]).await?;
         match registration {
             Registration::Basic(token) => self.gatt.write(FujiBle::BASIC_TOKEN, &token).await?,
             Registration::Secure => {

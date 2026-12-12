@@ -821,3 +821,29 @@ fn present_password_never_downgrades_to_open() {
         );
     });
 }
+
+#[test]
+fn registration_checks_identity_and_payload_length_before_first_write() {
+    run(async {
+        let mut short = Script::new(vec![]);
+        short.max = 20;
+        let mut camera = Camera::new(short, Options::default());
+        assert_eq!(
+            camera
+                .register(Registration::Basic([1; 4]), "12345678901234567890")
+                .await,
+            Err(Error::Limit)
+        );
+        camera.into_transport().done();
+
+        let mut camera = Camera::new(
+            Script::new(vec![Op::Secure, Op::Has(FujiBle::IDENTITY, Ok(false))]),
+            Options::default(),
+        );
+        assert_eq!(
+            camera.register(Registration::Secure, "PC").await,
+            Err(Error::Missing(FujiBle::IDENTITY))
+        );
+        camera.into_transport().done();
+    });
+}
