@@ -35,7 +35,7 @@ const Explorer = lazy(async () => ({
 function Portrait(props: {
   body: Body;
   progress?: FirmwareProgress;
-  release?: string;
+  available: boolean;
   ready: boolean;
   explore: () => void;
 }) {
@@ -46,17 +46,7 @@ function Portrait(props: {
   return (
     <div class="body-portrait">
       <div class="body-identity">
-        <div>
-          <h1 class={{ 'long-model': model.length > 6 }}>{model}</h1>
-          <Show when={props.ready}>
-            <p
-              class="body-release"
-              data-status={props.release ? 'available' : planned ? 'planned' : 'unplanned'}
-            >
-              {releaseStatus(!!props.release, !!planned)}
-            </p>
-          </Show>
-        </div>
+        <h1 class={{ 'long-model': model.length > 6 }}>{model}</h1>
         <button
           type="button"
           class="body-art"
@@ -88,6 +78,17 @@ function Portrait(props: {
           <dt>Dimensions</dt>
           <dd>
             {width} × {height} × {depth} mm
+          </dd>
+        </div>
+        <div>
+          <dt>Status</dt>
+          <dd
+            class="body-release"
+            data-status={props.available ? 'available' : planned ? 'planned' : 'unplanned'}
+          >
+            <Show when={props.ready}>
+              {releaseStatus(props.available, !!planned, props.progress)}
+            </Show>
           </dd>
         </div>
       </dl>
@@ -354,7 +355,7 @@ export default function BodyPage(props: { body: Body }) {
                 body={props.body}
                 progress={progress}
                 ready={state.catalogReady}
-                release={release() && state.release?.release}
+                available={!!available()}
               />
               <Show when={available()}>
                 <SdBootV2Download

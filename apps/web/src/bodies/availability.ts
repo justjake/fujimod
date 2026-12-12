@@ -1,3 +1,4 @@
+import { started, type FirmwareProgress } from '../ui/camera-progress';
 import type { HomeState } from '../home/state';
 import { releaseCameras } from '../home/sd-boot-v2/plan';
 
@@ -14,6 +15,8 @@ export function downloadableModels(state: HomeState) {
   );
 }
 
-export function releaseStatus(available: boolean, planned: boolean) {
-  return available ? 'Download available' : planned ? 'Release planned' : 'No release planned';
+export function releaseStatus(available: boolean, planned: boolean, progress?: FirmwareProgress) {
+  if (available) return 'Download available';
+  if (planned) return 'Release planned';
+  return progress && started(progress) ? 'Work in progress' : 'Not started';
 }

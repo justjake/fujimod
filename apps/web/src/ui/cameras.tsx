@@ -222,7 +222,7 @@ function ProgressRow(props: {
               props.available ? 'available' : props.nextRelease ? 'planned' : 'unplanned'
             }
           >
-            {releaseStatus(!!props.available, props.nextRelease)}
+            {releaseStatus(!!props.available, props.nextRelease, props.progress)}
           </span>
         </Show>
       </div>
