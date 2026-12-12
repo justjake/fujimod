@@ -51,6 +51,8 @@ use fujimod_ptp::{self as ptp, Container, ContainerKind, Session, Transport};
 use futures_lite::future::block_on;
 use std::collections::VecDeque;
 struct Camera {
+    model: String,
+    firmware: String,
     slots: BTreeMap<u8, BTreeMap<u16, Vec<u8>>>,
     properties: BTreeMap<u16, Vec<u8>>,
     replies: VecDeque<Container<Vec<u8>>>,
@@ -76,6 +78,8 @@ impl Camera {
             })
             .collect();
         Self {
+            model: "X100VI".into(),
+            firmware: "1.31".into(),
             slots,
             properties: BTreeMap::from([
                 (0xd16e, vec![6, 0]),
@@ -172,7 +176,12 @@ impl Transport for Camera {
                 for _ in 0..5 {
                     data.extend([0; 4]);
                 }
-                for value in ["FUJIFILM", "X100VI", "1.31", "synthetic"] {
+                for value in [
+                    "FUJIFILM",
+                    self.model.as_str(),
+                    self.firmware.as_str(),
+                    "synthetic",
+                ] {
                     ptp::write_string(&mut data, value);
                 }
                 Some(data)
@@ -822,5 +831,147 @@ fn opaque_unrelated_and_inactive_values_do_not_block_known_recovery() {
                 before.values
             );
         }
+    });
+}
+
+#[test]
+fn capability_keys_are_observations_and_do_not_authorize_writes() {
+    block_on(async {
+        let mut camera = Camera::new();
+        camera.model = "X-H2".into();
+        camera.firmware = "5.20".into();
+        let mut key = Vec::new();
+        ptp::write_string(&mut key, "X-H2_0200");
+        camera.properties.insert(0xd186, key.clone());
+        camera.properties.insert(0xd187, key);
+        let caps = Capabilities::documented(Identity {
+            model: camera.model.clone(),
+            firmware: camera.firmware.clone(),
+            serial: "synthetic".into(),
+        })
+        .unwrap();
+        let mut session = Session::open(camera).await.unwrap();
+        let keys = discover_capability_keys(&mut session, &caps).await.unwrap();
+        assert_eq!(keys.primary, "X-H2_0200");
+        assert_eq!(keys.primary, keys.secondary);
+        assert!(caps.qualification.is_empty());
+        assert!(session.into_inner().writes.is_empty());
+        let mut session = Session::open(Camera::new()).await.unwrap();
+        assert!(
+            discover_capability_keys(&mut session, &self::caps())
+                .await
+                .is_err()
+        );
+        assert!(session.into_inner().writes.is_empty());
+    });
+}
+
+#[test]
+fn archives_preserve_long_names_and_inactive_sentinels_without_widening_writes() {
+    use fujimod_fuji_ptp::archive::{self, Archive};
+    block_on(async {
+        let mut camera = film_camera();
+        camera.model = "X-H2".into();
+        camera.firmware = "5.20".into();
+        let mut caps = film_caps();
+        caps.identity.model = camera.model.clone();
+        caps.identity.firmware = camera.firmware.clone();
+        caps.properties.insert(
+            Setting::DynamicRange,
+            self::caps().properties[&Setting::DynamicRange].clone(),
+        );
+        caps.properties.insert(
+            Setting::Grain,
+            self::caps().properties[&Setting::Grain].clone(),
+        );
+        caps.write_order
+            .extend([Setting::DynamicRange, Setting::Grain]);
+        let long_name = "ABCDEFGHIJKLMNOPQRSTUVWXY";
+        for slot in camera.slots.values_mut() {
+            let mut name = Vec::new();
+            ptp::write_string(&mut name, long_name);
+            slot.insert(0xd18d, name);
+            slot.insert(0xd190, vec![255, 255]);
+            slot.insert(0xd191, vec![1, 0]);
+            slot.insert(0xd195, vec![6, 0]); // OFF alias, retain exact bytes.
+        }
+        let mut session = Session::open(camera).await.unwrap();
+        let original = archive::capture(&mut session, &caps).await.unwrap();
+        let text = original.to_json().unwrap();
+        let parsed = Archive::from_json(&text, &caps).unwrap();
+        assert_eq!(text, parsed.to_json().unwrap());
+        let document: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let inspected = parsed.slot(&caps, 1).unwrap();
+        assert_eq!(inspected.name, long_name);
+        assert_eq!(inspected.snapshot.values[&Setting::Grain], [6, 0]);
+        assert_eq!(inspected.snapshot.values[&Setting::DynamicRange], [255, 255]);
+        assert!(parsed.slot(&caps, 0).is_err());
+        let duplicated = text.replacen(r#""Grain":"#, r#""Grain": null, "Grain":"#, 1);
+        assert!(Archive::from_json(&duplicated, &caps).is_err());
+        let mut missing = document.clone();
+        missing["slots"]["1"]["values"]
+            .as_object_mut()
+            .unwrap()
+            .remove("Grain");
+        assert!(Archive::from_json(&missing.to_string(), &caps).is_err());
+        assert_eq!(document["slots"]["1"]["name"], long_name);
+        assert_eq!(
+            document["slots"]["1"]["preserved"]["DynamicRange"],
+            serde_json::json!([255, 255])
+        );
+        assert_eq!(
+            document["slots"]["1"]["preserved"]["Grain"],
+            serde_json::json!([6, 0])
+        );
+        assert!(
+            parsed
+                .diff(&original, &caps)
+                .unwrap()
+                .iter()
+                .all(|d| d.settings.is_empty())
+        );
+        let mut edited = document.clone();
+        edited["slots"]["1"]["values"]["Sharpness"] = serde_json::json!({"Integer": 2});
+        let desired = Archive::from_json(&edited.to_string(), &caps).unwrap();
+        archive::restore(
+            &mut session,
+            &caps,
+            &desired,
+            &original,
+            &WritePermit::approve(caps.identity.clone()),
+        )
+        .await
+        .unwrap();
+        let saved = read_slot(&mut session, &caps, 1).await.unwrap();
+        assert_eq!(saved.name, long_name);
+        assert_eq!(saved.snapshot.values[&Setting::DynamicRange], [255, 255]);
+        assert_eq!(saved.snapshot.values[&Setting::Grain], [6, 0]);
+        let error = rename_slot(
+            &mut session,
+            &caps,
+            &saved,
+            "NEW",
+            &WritePermit::approve(caps.identity.clone()),
+        )
+        .await
+        .unwrap_err();
+        assert!(!error.mutation_attempted);
+        assert!(error.cause.contains("recovery names"));
+        edited["slots"]["1"]["name"] = serde_json::json!("NEW");
+        assert!(
+            Archive::from_json(&edited.to_string(), &caps)
+                .unwrap()
+                .diff(&original, &caps)
+                .is_err()
+        );
+        // Unknown active values remain capturable but cannot become writes.
+        let mut opaque = document;
+        opaque["slots"]["1"]["values"]
+            .as_object_mut()
+            .unwrap()
+            .remove("Sharpness");
+        opaque["slots"]["1"]["preserved"]["Sharpness"] = serde_json::json!([255, 127]);
+        let opaque = Archive::from_json(&opaque.to_string(), &caps).unwrap();
+        assert!(opaque.diff(&original, &caps).is_err());
     });
 }
