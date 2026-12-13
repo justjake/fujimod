@@ -231,6 +231,41 @@ fn decode<T: serde::de::DeserializeOwned>(
     serde_json::from_value(value.clone()).map_err(|error| format!("{what}: {error}"))
 }
 
+/// A storage profile can already name the pointer to the live configuration.
+/// Only use it when the profiles agree. The defaults image is not live RAM.
+fn calibration_location(
+    selection: &ResolvedSelection,
+) -> Result<Option<ConfigurationLocation>, String> {
+    use fujimod_catalog::firmware::FirmwareView;
+    let firmware = &selection.firmware;
+    if let Some(location) = firmware
+        .generated_facts
+        .as_ref()
+        .and_then(|facts| facts.cfgdata_location.as_ref())
+    {
+        return decode(location, "configuration location").map(Some);
+    }
+    let Some(layouts) = &firmware.layouts else {
+        return Ok(None);
+    };
+    let mut pointer = None;
+    for id in layouts
+        .profiles
+        .values()
+        .filter_map(|p| p.storage_layout_id.as_ref())
+    {
+        let Some(FirmwareView::StorageLayout(storage)) = layouts.views.get(id) else {
+            return Err(format!("no storage layout for {id}"));
+        };
+        let address = storage.cfgdata.pointer_address;
+        if address == 0 || pointer.is_some_and(|previous| previous != address) {
+            return Ok(None);
+        }
+        pointer = Some(address);
+    }
+    Ok(pointer.map(|address| ConfigurationLocation::Pointer { address }))
+}
+
 /// Resolve every physical control of the selected body for the selected firmware.
 pub fn locate(selection: &ResolvedSelection) -> Result<Located, String> {
     let physical: PhysicalControls = decode(
@@ -247,13 +282,7 @@ pub fn locate(selection: &ResolvedSelection) -> Result<Located, String> {
             .ok_or("selected firmware has no control IDs")?,
         "firmware control IDs",
     )?;
-    let calibration = selection
-        .firmware
-        .generated_facts
-        .as_ref()
-        .and_then(|facts| facts.cfgdata_location.as_ref())
-        .map(|location| decode::<ConfigurationLocation>(location, "configuration location"))
-        .transpose()?;
+    let calibration = calibration_location(selection)?;
     let resolver = Resolver {
         selection,
         ids: &ids,
@@ -1819,6 +1848,19 @@ mod tests {
             );
             assert_eq!(stick.input[key].len(), 1, "{key}");
         }
+    }
+
+    #[test]
+    fn calibration_uses_the_live_pointer_of_the_selected_storage_layout() {
+        use fujimod_catalog_controls::facts::ConfigurationLocation;
+        let selection = ReferenceCatalog::bundled()
+            .unwrap()
+            .resolve_firmware("xm1-150")
+            .unwrap();
+        assert_eq!(
+            super::locate(&selection).unwrap().calibration,
+            Some(ConfigurationLocation::Pointer { address: 0x96ca50 })
+        );
     }
 
     #[test]
