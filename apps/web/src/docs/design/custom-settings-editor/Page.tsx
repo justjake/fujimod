@@ -3,6 +3,7 @@ import { createSignal } from 'solid-js';
 import { DesignFrame } from '../../../design/looks';
 import { States } from '../../../design/screen';
 import { SiteFrame } from '../../../ui/SiteFrame';
+import './workspace.css';
 import { CustomSettingsApp } from './app';
 import {
   SPLIT,
@@ -136,6 +137,20 @@ function DesignBrief() {
   return (
     <article class="mx-auto mt-[28px] max-w-[720px] space-y-[20px] text-[15px] leading-[1.6] text-white/80">
       <section class="space-y-[8px]">
+        <h2 class="text-[18px] font-semibold tracking-tight text-white">
+          One picture, several recipes
+        </h2>
+        <p>
+          Each layer contributes one recipe or stays off. When several recipes set COLOR, the last
+          layer wins. The colored edges show which recipes contributed. Hold a setting to change who
+          controls it.
+        </p>
+        <p>
+          Use Solo to edit a recipe in isolation. Show stack brings the other layers back. Save
+          combined as new makes a separate Library recipe from the whole stack.
+        </p>
+      </section>
+      <section class="space-y-[8px]">
         <h2 class="text-[18px] font-semibold tracking-tight text-white">Why one unified editor</h2>
         <p>
           Photographers do not think of custom settings, custom film simulations, and in-camera RAW
@@ -222,7 +237,7 @@ export default function CustomSettingsEditorPage() {
   return (
     <SiteFrame class="design-page">
       <DesignFrame title="Custom settings editor">
-        <CustomSettingsApp />
+        <CustomSettingsApp layered />
         <DesignBrief />
         <States
           title="Review states"

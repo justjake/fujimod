@@ -27,7 +27,6 @@ const Manual = lazy(() => import('./docs/Manual'));
 const DocsOverview = lazy(() => import('./docs/Overview'));
 const DesignIndex = lazy(() => import('./docs/design/Index'));
 const CustomSettingsEditor = lazy(() => import('./docs/design/custom-settings-editor/Page'));
-const LayerStudy = lazy(() => import('./docs/design/custom-settings-layers/Page'));
 const CompanionDesign = lazy(() => import('./docs/design/app/Page'));
 const KitGallery = lazy(() => import('./docs/design/kit/Page'));
 const CustomSettingsEditorFeature = lazy(() => import('./features/custom-settings-editor/Page'));
@@ -67,12 +66,6 @@ export default function App() {
   }
   if (path === cameraIconsRoot || path + '/' === cameraIconsRoot) {
     return <Guarded page={() => <CameraIcons />} />;
-  }
-  if (
-    path === '/docs/design/custom-settings-layers/' ||
-    path === '/docs/design/custom-settings-layers'
-  ) {
-    return <Guarded page={() => <LayerStudy />} />;
   }
   if (path === '/docs/design/app/' || path === '/docs/design/app') {
     return <Guarded page={() => <CompanionDesign />} />;

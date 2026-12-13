@@ -1,52 +1,28 @@
+import type { LayerMark } from '../../../features/playback/editor/unified-editor';
+import {
+  cloneFilm,
+  initialFilmCatalog,
+  type RecipeItem,
+  type UnifiedState,
+} from '../../../features/playback/editor/model';
+import {
+  fields,
+  ids,
+  toIndex,
+  fromIndex,
+  type LayerRecipe as Recipe,
+  type LayerHost,
+} from './layer-settings';
 /** One independent simulation per mounted design page. */
-export function mountLayers(root: ShadowRoot) {
+export function mountLayers(root: ShadowRoot, host?: LayerHost) {
   const main = document.createElement('main');
   const sheet = document.createElement('dialog');
   root.append(main, sheet);
   const colors = ['#bb96ff', '#64e2c3', '#ffc071', '#ff90b6', '#87bcff', '#d3e97a'];
-  const labels = [
-    'FILM SIMULATION',
-    'WHITE BALANCE',
-    'HIGHLIGHT TONE',
-    'SHADOW TONE',
-    'COLOR',
-    'SHARPNESS',
-    'NOISE REDUCTION',
-    'DYNAMIC RANGE',
-    'GRAIN EFFECT',
-    'COLOR CHROME',
-    'CLARITY',
-    'ISO',
-    'IMAGE QUALITY',
-    'IMAGE SIZE',
-    'FOCUS MODE',
-    'SELF-TIMER',
-  ];
-  const range = ['−2', '−1', '0', '+1', '+2', '+3', '+4'];
-  const options = [
-    ['Classic Chrome', 'Provia', 'Velvia', 'Astia', 'Acros'],
-    ['Auto', 'Daylight', 'Shade', '4800 K', '5600 K'],
-    range,
-    range,
-    range,
-    range,
-    range,
-    ['100%', '200%', '400%'],
-    ['Off', 'Weak', 'Strong'],
-    ['Off', 'Weak', 'Strong'],
-    range,
-    ['Auto', '200', '400', '800'],
-    ['Fine', 'Normal', 'RAW'],
-    ['L 3:2', 'M 3:2', 'S 3:2'],
-    ['AF-S', 'AF-C', 'MF'],
-    ['Off', '2 sec', '10 sec'],
-  ];
-  type Recipe = {
-    draft: Map<number, number>;
-    name: string;
-    values: number[];
-    included: Set<number>;
-  };
+  const films = [...(host?.read().films ?? initialFilmCatalog())];
+  const schema = fields(films);
+  const labels = schema.map((s) => s.label);
+  const options = schema.map((s) => s.values);
   type Layer = {
     id: number;
     name?: string;
@@ -55,7 +31,7 @@ export function mountLayers(root: ShadowRoot) {
     active: number;
     tile: boolean;
   };
-  const defaults: number[] = options.map((o) => (o === range ? 2 : 0));
+  const defaults = schema.map((s) => s.initial);
   const manual = [...defaults];
   function recipe(name: string, changes: Record<number, number>): Recipe {
     const values = [...defaults];
@@ -63,12 +39,28 @@ export function mountLayers(root: ShadowRoot) {
     return { draft: new Map(), name, values, included: new Set(Object.keys(changes).map(Number)) };
   }
   const base = ['Chrome', 'Provia', 'Velvia', 'Soft light', 'Mono', 'Cinema', 'Portrait'].map(
-    (name, i) => recipe(name, { 0: i % 5, 1: 0, 2: 1, 3: 3, 4: i ? 3 : 1, 5: 2, 6: 0, 7: 1 }),
+    (name, i) =>
+      recipe(name, {
+        0: [3, 0, 1, 2, 6, 7, 4][i],
+        1: 0,
+        2: 1,
+        3: 3,
+        4: i ? 3 : 1,
+        5: 2,
+        6: 4,
+        7: 2,
+      }),
   );
   const light = [
-    recipe('Golden hour', { 1: 4, 2: 0, 4: 3 }),
-    recipe('Overcast', { 1: 2, 3: 1 }),
-    recipe('Neon', { 1: 3, 4: 6 }),
+    recipe('Golden hour', {
+      1: 3,
+      2: 0,
+      4: 3,
+      [ids.indexOf('shiftR')]: 11,
+      [ids.indexOf('shiftB')]: 6,
+    }),
+    recipe('Overcast', { 1: 4, 3: 1 }),
+    recipe('Neon', { 1: 8, 4: 4 }),
   ];
   const finish = [
     recipe('Punch', { 3: 4, 4: 4 }),
@@ -105,7 +97,14 @@ export function mountLayers(root: ShadowRoot) {
   const style = (l: number) => 'style="--c:' + color(l) + '"';
   const code = (l: number, s = layers[l].active) => (s < 0 ? 'OFF' : 'C' + (10 * l + s + 1));
   const active = (l: number) => layers[l].slots[layers[l].active];
-  const owners = (i: number) => layers.map((_, l) => l).filter((l) => active(l)?.included.has(i));
+  let soloId: number | undefined;
+  const solo = () => layers.findIndex((a) => a.id === soloId && a.active >= 0);
+  const stack = (i: number) => layers.map((_, l) => l).filter((l) => active(l)?.included.has(i));
+  const owners = (i: number) =>
+    stack(i).filter((l) => soloId === undefined || layers[l].id === soloId);
+  const target = () => (solo() >= 0 ? solo() : layers.findIndex((a) => a.active >= 0));
+  const selected = () => (target() < 0 ? undefined : active(target()));
+
   let autoSave = false;
   const current = (i: number, l = owners(i).at(-1)) =>
     l === undefined ? manual[i] : (active(l).draft.get(i) ?? active(l).values[i]);
@@ -116,6 +115,12 @@ export function mountLayers(root: ShadowRoot) {
   const dot = (i: number, l = owners(i).at(-1)) =>
     l !== undefined && active(l).draft.has(i) ? marker : '';
   function save(r: Recipe, i: number, j: number) {
+    if (r.protected) return;
+    if (i === 0) {
+      r.film = r.draft.get(0) === j ? r.filmDraft : r.values[0] === j ? r.film : undefined;
+      r.filmDraft = undefined;
+    }
+
     r.values[i] = j;
     r.draft.delete(i);
     r.included.add(i);
@@ -179,7 +184,17 @@ export function mountLayers(root: ShadowRoot) {
       l +
       '">' +
       (active(l)?.name ?? 'Select') +
-      '</button></div>'
+      '</button>' +
+      (active(l)
+        ? '<button class="solo" data-solo="' +
+          l +
+          '" aria-pressed="' +
+          (solo() === l) +
+          '">' +
+          (solo() === l ? 'Show stack' : 'Solo ' + code(l)) +
+          '</button>'
+        : '') +
+      '</div>'
     );
   }
   function row(i: number) {
@@ -290,7 +305,28 @@ export function mountLayers(root: ShadowRoot) {
       configure();
     });
   }
+  function toggleAutoSave() {
+    if (!autoSave && library.some((r) => r.draft.size)) {
+      show(
+        'Save pending edits?',
+        '<button class="primary" data-accept>Save all and enable Auto Save</button>',
+      );
+      sheet.querySelector('[data-close]')!.textContent = 'Cancel';
+      bind(sheet, 'accept', () => {
+        library.forEach(commitDraft);
+        autoSave = true;
+        sheet.close();
+        render();
+      });
+    } else {
+      autoSave = !autoSave;
+      render();
+    }
+  }
   function render() {
+    if (solo() < 0) soloId = undefined;
+    publish();
+
     if (tab === 3 && picker !== null) {
       controlPicker(picker);
       return;
@@ -298,10 +334,10 @@ export function mountLayers(root: ShadowRoot) {
     main.innerHTML =
       '<header>' +
       icon +
-      '<h1>Custom settings</h1><button class="dim" data-reset>Reset</button><button data-order>' +
+      '<h1>Layers</h1><button class="dim" data-reset>Reset</button><button data-order>' +
       (tab === 3 && editingControls ? 'Done' : 'Edit') +
       '</button></header><nav>' +
-      ['Settings', 'Q menu', 'Library', 'Controls']
+      ['Layers', 'Q menu', 'Library', 'Controls']
         .map(
           (t, i) =>
             '<button class="' +
@@ -318,6 +354,7 @@ export function mountLayers(root: ShadowRoot) {
         ? '<section>' +
           layers.map((_, l) => tile(l)).join('') +
           '</section>' +
+          '<div class="line actions"><button data-combined>Save combined as new</button><button data-membership>Setting control</button></div>' +
           title(
             'Image quality',
             '<button class="auto" data-auto aria-pressed="' +
@@ -326,13 +363,12 @@ export function mountLayers(root: ShadowRoot) {
               (autoSave ? 'On' : 'Off') +
               '</button>',
           ) +
-          labels
-            .slice(0, 11)
-            .map((_, i) => row(i))
+          [...labels.slice(0, 11), ...labels.slice(16)]
+            .map((_, i) => row(i < 11 ? i : i + 5))
             .join('') +
           title('Shooting') +
           labels
-            .slice(11)
+            .slice(11, 16)
             .map((_, i) => row(i + 11))
             .join('')
         : tab === 1
@@ -358,31 +394,20 @@ export function mountLayers(root: ShadowRoot) {
                     '<span class="dim">›</span></button>',
                 )
                 .join(''));
+    bind(main, 'combined', () => saveCopy(true));
+    bind(main, 'membership', () => action('control'));
+    bind(main, 'solo', (l) => {
+      soloId = solo() === l ? undefined : layers[l].id;
+      render();
+    });
     bind(main, 'tab', (t) => {
       editingControls = false;
       removing = -1;
       tab = t;
       render();
-      window.scrollTo(0, 0);
+      if (root.host.scrollTop) root.host.scrollTop = 0;
     });
-    bind(main, 'auto', () => {
-      if (!autoSave && library.some((r) => r.draft.size)) {
-        show(
-          'Save pending edits?',
-          '<button class="primary" data-accept>Save all and enable Auto Save</button>',
-        );
-        sheet.querySelector('[data-close]')!.textContent = 'Cancel';
-        bind(sheet, 'accept', () => {
-          library.forEach((r) => r.draft.forEach((v, i) => save(r, i, v)));
-          autoSave = true;
-          sheet.close();
-          render();
-        });
-      } else {
-        autoSave = !autoSave;
-        render();
-      }
-    });
+    bind(main, 'auto', toggleAutoSave);
     bind(main, 'order', () => {
       if (tab !== 3) return startOrder();
       editingControls = !editingControls;
@@ -451,24 +476,34 @@ export function mountLayers(root: ShadowRoot) {
     const a = layers[l];
     show(
       layerName(l),
-      [...a.slots, undefined]
-        .map(
-          (r, j) =>
-            '<button class="entry" data-slot="' +
-            (r ? j : -1) +
-            '" ' +
-            style(l) +
-            '>' +
-            badge(l, r ? j : -1) +
-            slotDot(l, r ? j : -1) +
-            '<span class="grow">' +
-            (r?.name ?? 'Off') +
-            '</span>' +
-            (a.active === (r ? j : -1) ? '✓' : '') +
-            '</button>',
-        )
-        .join(''),
+      (active(l)
+        ? '<button class="flat" data-isolate>' +
+          (solo() === l ? 'Show stack' : 'Solo ' + code(l)) +
+          '</button>'
+        : '') +
+        [...a.slots, undefined]
+          .map(
+            (r, j) =>
+              '<button class="entry" data-slot="' +
+              (r ? j : -1) +
+              '" ' +
+              style(l) +
+              '>' +
+              badge(l, r ? j : -1) +
+              slotDot(l, r ? j : -1) +
+              '<span class="grow">' +
+              (r?.name ?? 'Off') +
+              '</span>' +
+              (a.active === (r ? j : -1) ? '✓' : '') +
+              '</button>',
+          )
+          .join(''),
     );
+    bind(sheet, 'isolate', () => {
+      soloId = solo() === l ? undefined : a.id;
+      render();
+      sheet.close();
+    });
     bind(sheet, 'slot', (j) => {
       a.active = j;
       render();
@@ -483,7 +518,13 @@ export function mountLayers(root: ShadowRoot) {
         const r = active(l);
         if (!r) return '';
         const included = r.included.has(i);
-        const action = !included ? 'ADD TO ' : autoSave ? 'INCLUDED IN ' : 'SAVE TO ';
+        const action = r.protected
+          ? 'PROTECTED '
+          : !included
+            ? 'ADD TO '
+            : autoSave
+              ? 'INCLUDED IN '
+              : 'SAVE TO ';
         const before = included && !autoSave && current(i, l) !== v ? value(i, l) + ' → ' : '';
         return (
           '<div class="entry save" ' +
@@ -498,7 +539,7 @@ export function mountLayers(root: ShadowRoot) {
           '</button><button class="grow line" data-save="' +
           l +
           '" ' +
-          (included && autoSave ? 'disabled' : '') +
+          (r.protected || (included && autoSave) ? 'disabled' : '') +
           '><span class="grow">' +
           action +
           badge(l) +
@@ -521,25 +562,34 @@ export function mountLayers(root: ShadowRoot) {
         : '';
     show(labels[i] + '  ' + value(i), entries + revert || '<p>All layers off</p>');
     bind(sheet, 'save', (l) => {
+      const source =
+        winner === undefined ? manualFilm : (active(winner).filmDraft ?? active(winner).film);
       save(active(l), i, v);
+      if (i === 0 && !active(l).protected && source) active(l).film = cloneFilm(source);
       render();
       sheet.close();
     });
     bind(sheet, 'revert', () => {
-      if (winner !== undefined) active(winner).draft.delete(i);
+      if (winner !== undefined) {
+        active(winner).draft.delete(i);
+        if (i === 0) active(winner).filmDraft = undefined;
+      }
       render();
       sheet.close();
     });
     bind(sheet, 'include', (l) => {
       const r = active(l);
-      if (r.included.delete(i)) r.draft.delete(i);
-      else save(r, i, v);
+      if (r.protected) return;
+      if (r.included.delete(i)) {
+        r.draft.delete(i);
+        if (i === 0) r.filmDraft = undefined;
+      } else save(r, i, v);
       render();
       include(i);
     });
   }
   function pick(i: number, r?: Recipe) {
-    const l = owners(i).at(-1);
+    const l = solo() >= 0 ? solo() : owners(i).at(-1);
     const selected = r ? r.values[i] : current(i);
     show(
       labels[i],
@@ -566,18 +616,26 @@ export function mountLayers(root: ShadowRoot) {
     bind(sheet, 'stack', () => include(i));
     bind(sheet, 'option', (j) => {
       if (r) save(r, i, j);
-      else if (l === undefined) manual[i] = j;
-      else if (autoSave || active(l).values[i] === j) save(active(l), i, j);
-      else active(l).draft.set(i, j);
+      else if (l === undefined) {
+        manual[i] = j;
+        if (i === 0) manualFilm = undefined;
+      } else write(active(l), i, j);
       render();
       if (r) edit(r);
       else sheet.close();
     });
   }
   function detail(r: Recipe) {
+    const slots = layers.flatMap((a, l) => a.slots.flatMap((s, j) => (s === r ? [{ l, j }] : [])));
     show(
       r.name,
-      '<button class="primary" data-add>ADD TO FAVORITES</button><button class="flat" data-edit>Edit settings</button>' +
+      slots
+        .map(
+          ({ l, j }, k) =>
+            '<button class="flat" data-apply="' + k + '">Apply ' + badge(l, j) + '</button>',
+        )
+        .join('') +
+        '<button class="primary" data-add>ADD TO FAVORITES</button><button class="flat" data-edit>Edit settings</button>' +
         title('Included settings', String(r.included.size)) +
         labels
           .map((name, i) =>
@@ -593,6 +651,14 @@ export function mountLayers(root: ShadowRoot) {
           )
           .join(''),
     );
+    bind(sheet, 'apply', (k) => {
+      const { l, j } = slots[k];
+      layers[l].active = j;
+      soloId = undefined;
+      tab = 0;
+      render();
+      sheet.close();
+    });
     bind(sheet, 'add', () => favorites(r));
     bind(sheet, 'edit', () => edit(r));
     bind(sheet, 'value', (i) => pick(i, r));
@@ -618,8 +684,12 @@ export function mountLayers(root: ShadowRoot) {
       () => detail(r),
     );
     bind(sheet, 'check', (i) => {
+      if (r.protected) return;
       if (!r.included.delete(i)) r.included.add(i);
-      else r.draft.delete(i);
+      else {
+        r.draft.delete(i);
+        if (i === 0) r.filmDraft = undefined;
+      }
       render();
       edit(r);
     });
@@ -764,7 +834,7 @@ export function mountLayers(root: ShadowRoot) {
       const l = Math.floor(n / 10),
         j = n % 10,
         old = layers[l].slots[j];
-      if (!r || old === r) {
+      if (!r || old === r || old.protected) {
         detail(old);
         return;
       }
@@ -1253,7 +1323,7 @@ export function mountLayers(root: ShadowRoot) {
       returnY = scrollY;
       removing = -1;
       picker = n;
-      window.scrollTo(0, 0);
+      if (root.host.scrollTop) root.host.scrollTop = 0;
       render();
     }
     bind(main, 'addcontrol', () => open(-1));
@@ -1355,14 +1425,14 @@ export function mountLayers(root: ShadowRoot) {
       if (adding && n >= 0) {
         picker = -1;
         render();
-        window.scrollTo(0, 0);
+        if (root.host.scrollTop) root.host.scrollTop = 0;
       } else exitPicker();
     });
     bind(main, 'exit', exitPicker);
     bind(main, 'key', (k) => {
       picker = k;
       render();
-      window.scrollTo(0, 0);
+      if (root.host.scrollTop) root.host.scrollTop = 0;
     });
     bind(main, 'link', (k) => {
       layers.forEach((a) => delete a.links[n]);
@@ -1373,7 +1443,281 @@ export function mountLayers(root: ShadowRoot) {
         ?.scrollIntoView({ block: 'nearest' });
     });
   }
-  if (location.hash === '#edited' && !fresh) finish[0].draft.set(4, 5);
+  function write(r: Recipe, i: number, j: number) {
+    if (r.protected) return;
+    r.included.add(i);
+    if (autoSave || j === r.values[i]) save(r, i, j);
+    else r.draft.set(i, j);
+  }
+
+  function mark(l: number): LayerMark {
+    return {
+      id: layers[l].id,
+      name: layers[l].name?.trim() || 'LAYER ' + (l + 1),
+      code: code(l),
+      color: color(l),
+      dirty: !!active(l)?.draft.size,
+    };
+  }
+
+  let pending: UnifiedState | undefined;
+  function publish() {
+    if (!host) return;
+    const s = pending ?? host.read();
+    pending = undefined;
+    const recipe = { ...s.recipe },
+      savedRecipe = { ...s.savedRecipe };
+    const rows: Record<string, LayerMark[]> = {};
+    ids.forEach((id, i) => {
+      rows[id] = owners(i).map(mark);
+      if (!(id in recipe)) return;
+      const l = owners(i).at(-1);
+      recipe[id] = fromIndex(id, current(i));
+      savedRecipe[id] = fromIndex(id, l === undefined ? manual[i] : active(l).values[i]);
+    });
+    const filmLayer = owners(0).at(-1);
+    const owner = filmLayer === undefined ? undefined : active(filmLayer);
+    const entry = films[current(0)];
+    const r = selected();
+    const name = (r?.name ?? 'Combined')
+      .replaceAll('&quot;', '"')
+      .replaceAll('&lt;', '<')
+      .replaceAll('&gt;', '>')
+      .replaceAll('&amp;', '&');
+    const film =
+      owner?.filmDraft ?? owner?.film ?? (owner ? entry.film : (manualFilm ?? entry.film));
+    const next = {
+      ...s,
+      recipe,
+      savedRecipe,
+      recipeAutoUpdate: autoSave,
+      recipeName: name,
+      recipeAuthor: r?.author ?? '',
+      recipeProtected: !!r?.protected,
+      slot: r ? code(target()) : '',
+      filmId: entry.id,
+      film: cloneFilm(film),
+      savedFilmId: films[owner?.values[0] ?? manual[0]].id,
+    };
+    host.publish(next, {
+      active: layers.map((_, i) => mark(i)),
+      rows,
+      solo: solo() < 0 ? '' : code(solo()),
+      choose,
+      manage: startOrder,
+      action,
+      inspect(id) {
+        const i = ids.indexOf(id);
+        if (i >= 0) include(i);
+      },
+    });
+  }
+  let manualFilm: UnifiedState['film'] | undefined;
+  function update(prev: UnifiedState, next: UnifiedState) {
+    // RAW conversion uses its own working copy. Reapply the live stack on return.
+    if (next.mode !== 'live') return false;
+    if (prev.mode !== next.mode) {
+      pending = next;
+      render();
+      return true;
+    }
+    const r = selected();
+    let changed = false;
+    if (next.recipeAutoUpdate !== prev.recipeAutoUpdate) {
+      pending = { ...next, recipeAutoUpdate: autoSave };
+      render();
+      toggleAutoSave();
+      return true;
+    }
+    if (r) {
+      if (next.recipeName !== prev.recipeName && !r.protected) {
+        r.name = escapeName(next.recipeName);
+        changed = true;
+      }
+      if (next.recipeAuthor !== prev.recipeAuthor) {
+        r.author = next.recipeAuthor;
+        changed = true;
+      }
+      if (next.recipeProtected !== prev.recipeProtected) {
+        r.protected = next.recipeProtected;
+        changed = true;
+      }
+    }
+    for (const [i, id] of ids.entries()) {
+      if (next.recipe[id] === prev.recipe[id]) continue;
+      const l = solo() >= 0 ? solo() : owners(i).at(-1);
+      const j = toIndex(id, next.recipe[id]);
+      if (l === undefined) manual[i] = j;
+      else write(active(l), i, j);
+      changed = true;
+    }
+    if (next.filmId !== prev.filmId || next.film !== prev.film || next.films !== prev.films) {
+      const index = next.films.findIndex((f) => f.id === next.filmId);
+      if (index >= 0) {
+        films.splice(0, films.length, ...next.films);
+        options[0] = films.map((f) => escapeName(f.short));
+        const l = solo() >= 0 ? solo() : owners(0).at(-1);
+        if (l === undefined) {
+          manual[0] = index;
+          manualFilm = cloneFilm(next.film);
+        } else {
+          const owner = active(l);
+          if (!owner.protected) {
+            owner.included.add(0);
+            const saved = owner.film ?? films[owner.values[0]].film;
+            if (autoSave) {
+              save(owner, 0, index);
+              owner.film = cloneFilm(next.film);
+            } else if (
+              index === owner.values[0] &&
+              JSON.stringify(next.film) === JSON.stringify(saved)
+            ) {
+              owner.draft.delete(0);
+              owner.filmDraft = undefined;
+            } else {
+              owner.draft.set(0, index);
+              owner.filmDraft = cloneFilm(next.film);
+            }
+          }
+        }
+        changed = true;
+      }
+    }
+    if (changed) {
+      pending = next;
+      render();
+    }
+    return changed;
+  }
+  function saveCopy(combined: boolean) {
+    const source = selected();
+    const name = combined ? 'Combined' : (source?.name ?? 'Custom') + ' copy';
+    show(
+      combined ? 'Save combined as new' : 'Save as new',
+      '<form class="slotform"><input aria-label="Recipe name" maxlength="32" value="' +
+        name +
+        '"><button class="primary">Save to Library</button></form>',
+    );
+    sheet.querySelector('form')!.onsubmit = (e) => {
+      e.preventDefault();
+      const r = recipe(escapeName(sheet.querySelector('input')!.value.trim()) || name, {});
+      ids.forEach((_, i) => {
+        const l = stack(i).at(-1);
+        if (combined || source?.included.has(i)) {
+          r.included.add(i);
+          r.values[i] = combined ? current(i, l) : (source!.draft.get(i) ?? source!.values[i]);
+        }
+      });
+      const l = stack(0).at(-1);
+      const owner = combined ? (l === undefined ? undefined : active(l)) : source;
+      if (r.included.has(0))
+        r.film = cloneFilm(
+          owner?.filmDraft ??
+            owner?.film ??
+            (!owner ? manualFilm : undefined) ??
+            films[r.values[0]].film,
+        );
+      library.unshift(r);
+      render();
+      detail(r);
+    };
+  }
+  function commitDraft(r: Recipe) {
+    if (r.protected) return;
+    r.draft.forEach((v, i) => {
+      r.values[i] = v;
+    });
+    if (r.filmDraft) r.film = r.filmDraft;
+    r.draft.clear();
+    r.filmDraft = undefined;
+  }
+  function action(item: RecipeItem) {
+    const r = selected();
+    switch (item) {
+      case 'move':
+        startOrder();
+        break;
+      case 'open':
+        favorites();
+        break;
+      case 'saveas':
+        saveCopy(solo() < 0 && layers.filter((a) => a.active >= 0).length > 1);
+        break;
+      case 'control':
+        if (solo() >= 0 && r) edit(r);
+        else {
+          show(
+            'Setting control',
+            layers
+              .map((_, l) =>
+                active(l)
+                  ? '<button class="entry" data-owner="' +
+                    l +
+                    '">' +
+                    badge(l) +
+                    active(l).name +
+                    '</button>'
+                  : '',
+              )
+              .join('') || '<p>All layers off</p>',
+          );
+          bind(sheet, 'owner', (l) => edit(active(l)));
+        }
+        break;
+      case 'save':
+      case 'reset': {
+        const targets =
+          solo() >= 0 && r ? [r] : layers.flatMap((_, l) => (active(l) ? [active(l)] : []));
+        const dirty = targets.filter((r) => r.draft.size && (item === 'reset' || !r.protected));
+        function apply(r: Recipe) {
+          if (item === 'save') commitDraft(r);
+          else {
+            r.draft.clear();
+            r.filmDraft = undefined;
+          }
+        }
+        if (dirty.length > 1) {
+          const verb = item === 'save' ? 'Save' : 'Reset';
+          show(
+            verb + ' changes',
+            dirty
+              .map(
+                (r, i) =>
+                  '<button class="entry" data-draft="' +
+                  i +
+                  '">' +
+                  badge(layers.findIndex((_, l) => active(l) === r)) +
+                  r.name +
+                  '</button>',
+              )
+              .join('') +
+              '<button class="primary" data-all>' +
+              verb +
+              ' all</button>',
+          );
+          bind(sheet, 'draft', (i) => {
+            apply(dirty[i]);
+            sheet.close();
+            render();
+          });
+          bind(sheet, 'all', () => {
+            dirty.forEach(apply);
+            sheet.close();
+            render();
+          });
+        } else {
+          dirty.forEach(apply);
+          render();
+        }
+        break;
+      }
+      default:
+        return false;
+    }
+    return true;
+  }
+  if (location.hash === '#edited' && !fresh) finish[0].draft.set(4, 3);
   render();
   if (location.hash === '#edit') startOrder();
+  return { update, action };
 }

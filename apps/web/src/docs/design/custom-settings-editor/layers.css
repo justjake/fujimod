@@ -827,3 +827,36 @@ dialog .floating {
   z-index: 2;
   margin: 10px 0;
 }
+:host {
+  background: transparent;
+  max-width: 540px;
+  margin: 12px auto;
+}
+main {
+  min-height: 0;
+  margin: 0 auto;
+  border-radius: 16px;
+}
+.tile .solo {
+  border-radius: 0;
+  border-top: 1px solid #ffffff24;
+  color: var(--c);
+  font-size: 12px;
+}
+.solo[aria-pressed='true'] {
+  background: var(--c);
+  color: #18191e;
+}
+.actions {
+  margin-top: 10px;
+  gap: 6px;
+}
+.actions button {
+  background: #292a30;
+  flex: 1;
+  font-size: 13px;
+}
+.row strong {
+  max-width: 43%;
+  text-align: right;
+}
