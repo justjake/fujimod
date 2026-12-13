@@ -257,6 +257,78 @@ mod tests {
         assert!(set_power_registers(&mut bare, &[(0x1f, 1)]).is_err());
     }
 
+    /// The 32-bit words a loader-start profile preloads from words and values (update-file
+    /// pages are left out), by address, and the profile's hand-off block (x21).
+    fn handoff_preload(firmware: &str) -> (u64, BTreeMap<u64, u8>) {
+        let resolved = ResolvedConfiguration::bundled(firmware).unwrap();
+        let block = handoff_block(&resolved).unwrap();
+        let profile = &resolved
+            .reference
+            .firmware
+            .layouts
+            .as_ref()
+            .unwrap()
+            .profiles[firmware];
+        let mut bytes = BTreeMap::new();
+        for preload in profile.preload.as_deref().unwrap_or_default() {
+            let (words, width) = match (&preload.words, preload.value) {
+                (Some(words), _) => (words.clone(), preload.word_size.unwrap()),
+                (None, Some(value)) => (vec![value], preload.size.unwrap()),
+                (None, None) => continue,
+            };
+            for (index, word) in words.iter().enumerate() {
+                let address = preload.address + index as u64 * width;
+                for (offset, byte) in word.to_le_bytes()[..width as usize].iter().enumerate() {
+                    bytes.insert(address + offset as u64, *byte);
+                }
+            }
+        }
+        (block, bytes)
+    }
+
+    /// The X-M5 1.30 loader start enters the OS at its EL1 hand-off (0x991ec) with x21 =
+    /// 0x1e9f0; the loader copies the 0x728-byte block at x21 to 0xeeeb0 (0x9c308), and the
+    /// application adopts 0xef498 = 0xeeeb0 + 0x5e8 as its serial-NAND driver context (0x14936c0)
+    /// without initializing it. In a setup start (xm5-130-setup-start, Unicorn) the reset image
+    /// in DRAM writes that context into the block (0xa6c8, 1.4 ms guest) and the startup cause at
+    /// +0x150 (0x29bc, 3.7 ms); these are its values. Without the controller base at +0x5e8 the
+    /// loader start data-aborts at 0x149aab0 and parks at 0x994c0; without the bytes at
+    /// +0x6c4..+0x6d0 it halts at 0x149623c; without +0x150 it takes the shutdown path to
+    /// 0x15ed114. With them it reaches the first-start language screen at 0.48 s guest.
+    #[test]
+    fn xm5_loader_handoff_carries_the_serial_nand_driver_context() {
+        let (block, bytes) = handoff_preload("xm5-130");
+        assert_eq!(block, 0x1e9f0);
+        let word = |offset: u64| {
+            u32::from_le_bytes(std::array::from_fn(|index| {
+                bytes
+                    .get(&(block + offset + index as u64))
+                    .copied()
+                    .unwrap_or(0)
+            }))
+        };
+        assert_eq!(word(0x150), 2);
+        assert_eq!(
+            [
+                word(0x5dc),
+                word(0x5e0),
+                word(0x5e4),
+                word(0x5e8),
+                word(0x5ec)
+            ],
+            [0xffff_ffff, 0xefdc21, 0xffff_ffff, 0xff90_a000, 0]
+        );
+        assert_eq!(
+            [word(0x5fc), word(0x600), word(0x604), word(0x608)],
+            [0xe4, 0xe4, 0xe4, 0x100]
+        );
+        assert_eq!(
+            [word(0x6c4), word(0x6c8), word(0x6cc), word(0x6d0)],
+            [0x0101_0101, 0x0101_0101, 0x0101_0101, 0xefdc21]
+        );
+        assert_eq!([word(0x710), word(0x718)], [1, 0xff]);
+    }
+
     /// The catalog layout of X-T5 4.31 seeds a set-up profile: header byte 4
     /// carries the clock, language and performance bits, the main record lands in
     /// journal block 0x3c0 (NOR 0x7800000) with an English language byte, and the
