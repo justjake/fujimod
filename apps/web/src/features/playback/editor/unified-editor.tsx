@@ -721,11 +721,19 @@ function ToolHeading(props: {
 
 /* ---- A setting row: its icon, then its strip, slider or dial ---------------------- */
 
-export type LayerMark = { id: number; name: string; code: string; color: string; dirty: boolean };
+export type LayerMark = {
+  recipe?: string;
+  id: number;
+  name: string;
+  code: string;
+  color: string;
+  dirty: boolean;
+};
 export type EditorLayers = {
   panel: boolean;
   comparison?: { film: Film; recipe: UnifiedState['recipe']; label: string };
   quick: () => void;
+  step: (l: number, by: number) => void;
   confirm: () => void;
   active: LayerMark[];
   rows: Record<string, LayerMark[]>;
@@ -1183,6 +1191,18 @@ export function UnifiedEditor(props: {
   );
 
   const toggleSection = (sec: TopSection) => {
+    if (sec === 'recipe' && props.layers) {
+      update(
+        s().collapsed.recipe
+          ? enterSection(s(), 'recipe')
+          : {
+              ...s(),
+              collapsed: { ...s().collapsed, recipe: true },
+              focus: { kind: 'header', section: 'recipe' },
+            },
+      );
+      return;
+    }
     update({
       ...s(),
       collapsed: { ...s().collapsed, [sec]: !s().collapsed[sec] },
@@ -1333,7 +1353,7 @@ export function UnifiedEditor(props: {
       case 'setting':
         return focusedSetting()?.name;
       case 'recipe':
-        return 'CUSTOM SETTINGS';
+        return s().layerRows?.find((r) => r.item === f.item)?.label ?? 'CUSTOM SETTINGS';
       case 'film-tiles':
       case 'film-action':
         return 'FILM SIMULATION';
@@ -1376,6 +1396,11 @@ export function UnifiedEditor(props: {
         return settingValueName(setting, shown().recipe);
       }
       case 'recipe':
+        if (typeof f.item === 'number') {
+          const m = props.layers?.active[f.item];
+          return m ? [m.code, m.recipe].join(' ') : undefined;
+        }
+        if (s().layerRows) return undefined;
         if (isCustomSlot(f.item)) return customOf(f.item)?.name;
         return s().frame ? undefined : s().recipeName;
       case 'film-tiles':
@@ -1403,7 +1428,10 @@ export function UnifiedEditor(props: {
   };
   const hudEdited = () => {
     const f = s().focus;
-    if (f.kind === 'recipe') return !s().frame && dirtyRecipe();
+    if (f.kind === 'recipe')
+      return typeof f.item === 'number'
+        ? props.layers?.active[f.item]?.dirty
+        : !s().frame && dirtyRecipe();
     return (f.kind === 'film-tiles' || f.kind === 'film-action') && dirtyFilm();
   };
 
@@ -1438,6 +1466,10 @@ export function UnifiedEditor(props: {
       case 'film-tiles':
         return s().collapsed.film ? 'FILM TOOLS' : 'CLOSE TOOLS';
       case 'recipe':
+        if (typeof f.item === 'number') return 'SLOTS';
+        if (f.item === 'stack') return 'SHOW STACK';
+        if (f.item === 'combined') return 'SAVE AS NEW';
+        if (f.item === 'quick') return 'OPEN';
         if (isCustomSlot(f.item)) return customOf(f.item) ? 'APPLY' : undefined;
         if (f.item === 'saveto' || f.item === 'copyframe') return 'LIST';
         if (f.item === 'copylast') return 'COPY';
@@ -1780,12 +1812,17 @@ export function UnifiedEditor(props: {
       );
     return null;
   };
+  const focusedLayer = () => {
+    const f = s().focus;
+    return f.kind === 'recipe' && typeof f.item === 'number' ? f.item : undefined;
+  };
   const isRecipeFocused = (item: RecipeItem) => {
     const f = s().focus;
     return f.kind === 'recipe' && f.item === item;
   };
   /* A tap on a file row does what OK does there. */
   const runRecipe = (item: RecipeItem) => {
+    if (props.layers) update({ ...s(), focus: { kind: 'recipe', item }, scrollTo: undefined });
     if (!props.layers?.action(item))
       update(press({ ...s(), focus: { kind: 'recipe', item } }, 'ok'));
   };
@@ -2659,121 +2696,160 @@ export function UnifiedEditor(props: {
                   )}
                 </Show>
                 <Show when={!custom()}>
-                  <Show when={props.layers}>
-                    {(stack) => (
+                  <Show when={s().layerRows}>
+                    {(rows) => (
                       <MenuGrid>
-                        <For each={stack().active} keyed={(m) => m.id}>
-                          {(m, i) => (
-                            <MenuTile
-                              focused={false}
-                              anchor={'layer-' + i()}
-                              label={m().name}
-                              value={
-                                <span style={{ color: m().color }}>
-                                  {m().code}
-                                  {m().dirty ? ' •' : ''}
-                                </span>
-                              }
-                              run={() => stack().choose(i())}
-                            />
-                          )}
+                        <For each={rows()} keyed={(r) => r.item}>
+                          {(entry) => {
+                            const item = () => entry().item;
+                            const mark = () =>
+                              typeof item() === 'number'
+                                ? props.layers?.active[Number(item())]
+                                : undefined;
+                            const focused = () => isRecipeFocused(item());
+                            return (
+                              <div
+                                data-focused={focused() ? '' : undefined}
+                                data-anchor={'layer-' + item()}
+                                class="layer-line col-span-2"
+                                style={CELL(focused())}
+                              >
+                                <Show
+                                  when={mark()}
+                                  fallback={
+                                    <button class="layer-action" onClick={() => runRecipe(item())}>
+                                      <span>{entry().label}</span>
+                                      {item() === 'auto' ? (
+                                        AUTO_UPDATE[s().recipeAutoUpdate ? 1 : 0]
+                                      ) : (
+                                        <Chevron dir="right" size={12} />
+                                      )}
+                                    </button>
+                                  }
+                                >
+                                  {(m) => (
+                                    <>
+                                      <span class="layer-edge" style={{ background: m().color }} />
+                                      <button
+                                        aria-label="Previous slot"
+                                        class="layer-arrow"
+                                        onClick={() => props.layers?.step(Number(item()), -1)}
+                                      >
+                                        <Chevron dir="left" size={14} />
+                                      </button>
+                                      <button class="layer-name" onClick={() => runRecipe(item())}>
+                                        <span style={{ color: m().color }}>{m().name}</span>
+                                        <strong>
+                                          {m().code} {m().recipe}
+                                          {m().dirty ? ' •' : ''}
+                                        </strong>
+                                      </button>
+                                      <button
+                                        aria-label="Next slot"
+                                        class="layer-arrow"
+                                        onClick={() => props.layers?.step(Number(item()), 1)}
+                                      >
+                                        <Chevron dir="right" size={14} />
+                                      </button>
+                                    </>
+                                  )}
+                                </Show>
+                              </div>
+                            );
+                          }}
                         </For>
-                        <MenuTile
-                          focused={false}
-                          anchor="manage-layers"
-                          value="MANAGE LAYERS"
-                          run={() => stack().manage()}
-                        />
                       </MenuGrid>
                     )}
                   </Show>
-                  <MenuGrid>
-                    <MenuTile
-                      wide
-                      label="NAME"
-                      typed
-                      value={
-                        <>
-                          <SlotBadge slot={s().slot} />
-                          {s().recipeName}
-                        </>
-                      }
-                      edited={dirtyRecipe()}
-                      idle={s().recipeProtected}
-                      focused={isRecipeFocused('name')}
-                      opens={!s().recipeProtected}
-                      run={() => runRecipe('name')}
-                    />
-                    <MenuTile
-                      label="AUTHOR"
-                      typed
-                      value={s().recipeAuthor || '—'}
-                      focused={isRecipeFocused('author')}
-                      opens
-                      run={() => runRecipe('author')}
-                    />
-                    <MenuTile
-                      label="AUTO UPDATE"
-                      value={AUTO_UPDATE[s().recipeAutoUpdate ? 1 : 0]}
-                      focused={isRecipeFocused('auto')}
-                      anchor="recipe-auto"
-                      opens
-                      run={() => runRecipe('auto')}
-                    />
-                    <MenuTile
-                      label="MOVE TO"
-                      value={s().slot || 'LIBRARY'}
-                      focused={isRecipeFocused('move')}
-                      anchor="recipe-move"
-                      opens
-                      run={() => runRecipe('move')}
-                    />
-                    <MenuTile
-                      label="PROTECT"
-                      value={PROTECT[s().recipeProtected ? 1 : 0]}
-                      focused={isRecipeFocused('protect')}
-                      anchor="recipe-protect"
-                      opens
-                      run={() => runRecipe('protect')}
-                    />
-                    <MenuTile
-                      wide
-                      value="SETTING CONTROL"
-                      focused={isRecipeFocused('control')}
-                      opens
-                      run={() => runRecipe('control')}
-                    />
-                    <MenuTile
-                      value="SAVE"
-                      idle={!dirtyRecipe() || s().recipeProtected}
-                      focused={isRecipeFocused('save')}
-                      run={() => runRecipe('save')}
-                    />
-                    <MenuTile
-                      value="SAVE AS NEW"
-                      focused={isRecipeFocused('saveas')}
-                      run={() => runRecipe('saveas')}
-                    />
-                    <MenuTile
-                      value="RESET"
-                      idle={!dirtyRecipe()}
-                      focused={isRecipeFocused('reset')}
-                      run={() => runRecipe('reset')}
-                    />
-                    <MenuTile
-                      value="OPEN"
-                      focused={isRecipeFocused('open')}
-                      anchor="open-recipe"
-                      opens
-                      run={() => runRecipe('open')}
-                    />
-                    <MenuTile
-                      wide
-                      value="SHOW QR CODE"
-                      focused={isRecipeFocused('share')}
-                      run={() => runRecipe('share')}
-                    />
-                  </MenuGrid>
+                  <Show when={!s().layerRows}>
+                    <MenuGrid>
+                      <MenuTile
+                        wide
+                        label="NAME"
+                        typed
+                        value={
+                          <>
+                            <SlotBadge slot={s().slot} />
+                            {s().recipeName}
+                          </>
+                        }
+                        edited={dirtyRecipe()}
+                        idle={s().recipeProtected}
+                        focused={isRecipeFocused('name')}
+                        opens={!s().recipeProtected}
+                        run={() => runRecipe('name')}
+                      />
+                      <MenuTile
+                        label="AUTHOR"
+                        typed
+                        value={s().recipeAuthor || '—'}
+                        focused={isRecipeFocused('author')}
+                        opens
+                        run={() => runRecipe('author')}
+                      />
+                      <MenuTile
+                        label="AUTO UPDATE"
+                        value={AUTO_UPDATE[s().recipeAutoUpdate ? 1 : 0]}
+                        focused={isRecipeFocused('auto')}
+                        anchor="recipe-auto"
+                        opens
+                        run={() => runRecipe('auto')}
+                      />
+                      <MenuTile
+                        label="MOVE TO"
+                        value={s().slot || 'LIBRARY'}
+                        focused={isRecipeFocused('move')}
+                        anchor="recipe-move"
+                        opens
+                        run={() => runRecipe('move')}
+                      />
+                      <MenuTile
+                        label="PROTECT"
+                        value={PROTECT[s().recipeProtected ? 1 : 0]}
+                        focused={isRecipeFocused('protect')}
+                        anchor="recipe-protect"
+                        opens
+                        run={() => runRecipe('protect')}
+                      />
+                      <MenuTile
+                        wide
+                        value="SETTING CONTROL"
+                        focused={isRecipeFocused('control')}
+                        opens
+                        run={() => runRecipe('control')}
+                      />
+                      <MenuTile
+                        value="SAVE"
+                        idle={!dirtyRecipe() || s().recipeProtected}
+                        focused={isRecipeFocused('save')}
+                        run={() => runRecipe('save')}
+                      />
+                      <MenuTile
+                        value="SAVE AS NEW"
+                        focused={isRecipeFocused('saveas')}
+                        run={() => runRecipe('saveas')}
+                      />
+                      <MenuTile
+                        value="RESET"
+                        idle={!dirtyRecipe()}
+                        focused={isRecipeFocused('reset')}
+                        run={() => runRecipe('reset')}
+                      />
+                      <MenuTile
+                        value="OPEN"
+                        focused={isRecipeFocused('open')}
+                        anchor="open-recipe"
+                        opens
+                        run={() => runRecipe('open')}
+                      />
+                      <MenuTile
+                        wide
+                        value="SHOW QR CODE"
+                        focused={isRecipeFocused('share')}
+                        run={() => runRecipe('share')}
+                      />
+                    </MenuGrid>
+                  </Show>
                 </Show>
               </Reveal>
             </section>
@@ -3440,7 +3516,14 @@ export function UnifiedEditor(props: {
             class="absolute right-[10px] flex flex-col items-end gap-[6px]"
             style={{ bottom: `${screen().h - previewView().y - previewView().h + 10}px` }}
           >
-            <Show when={props.layers && !s().compare}>
+            <Show when={props.layers && !s().compare && focusedLayer() !== undefined}>
+              <KeyHint
+                glyph="◀ ▶"
+                label="CHANGE SLOT"
+                tap={() => props.layers?.step(focusedLayer()!, 1)}
+              />
+            </Show>
+            <Show when={props.layers && !s().compare && s().focus.kind !== 'recipe'}>
               <div class="flex gap-[6px]">
                 <KeyHint glyph="Q" label="MENU" tap={() => props.layers?.quick()} />
                 <KeyHint
@@ -3461,6 +3544,20 @@ export function UnifiedEditor(props: {
             </Show>
             <Show when={!s().fullCurve}>
               <div class="flex gap-[6px]">
+                <Show
+                  when={
+                    props.layers &&
+                    focusedSetting() &&
+                    focusedSetting()?.id !== 'wb' &&
+                    !s().compare
+                  }
+                >
+                  <KeyHint
+                    glyph="Fn"
+                    label="LAYERS"
+                    tap={() => props.layers?.inspect(focusedSetting()!.id)}
+                  />
+                </Show>
                 <Show when={focusedSetting()?.id === 'wb' && !s().compare}>
                   <KeyHint
                     glyph="Fn"

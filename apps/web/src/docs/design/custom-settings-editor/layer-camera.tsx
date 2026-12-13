@@ -8,6 +8,7 @@ import { SWATCHES, DEFAULT_ACCENTS } from '../../../design/themes';
 import { Fit, CameraKeys, PROTOTYPE_KEYS, type CameraKey } from '../../../design/screen';
 import {
   createInitialState,
+  enterSection,
   press,
   typing,
   type UnifiedState,
@@ -19,7 +20,12 @@ import { createLayers } from './layers';
 import { ids, type LayerRecipe } from './layer-settings';
 import './layers.css';
 
-type Row = Action & { turn?: (by: number) => void; place?: { l: number; j?: number } };
+type Row = Action & {
+  candidate?: { layer: number; slot: number };
+  section?: string;
+  turn?: (by: number) => void;
+  place?: { l: number; j?: number };
+};
 type Page = {
   preview?: LayerRecipe;
   title: string;
@@ -29,7 +35,7 @@ type Page = {
   done?: () => void;
   quick?: boolean;
 };
-type Input = CameraKey | 'layers' | 'tiles' | 'fn1';
+type Input = CameraKey | 'layers' | 'compare' | 'fn1';
 const row = (label: string, run: () => void, detail?: string, extra?: Partial<Row>): Row => ({
   term: 'action',
   id: '',
@@ -44,9 +50,12 @@ export function LayerCamera(props: { example?: LayerExample }) {
   const initial = createInitialState();
   let stack = createLayers(initial);
   const [without, setWithout] = createSignal(false);
-  const [state, setState] = createSignal(stack.project(initial));
-  const [pages, setPages] = createSignal<Page[]>([]);
-  const page = () => pages().at(-1);
+  const [state, setState] = createSignal(enterSection(stack.project(initial), 'recipe'));
+  const [page, setPage] = createSignal<Page>();
+  // A single key can dismiss more than one level. Keep its return position
+  // together with the menu so a new focus never measures the outgoing list.
+  const history: { page: Page; focus: number; scroll: number }[] = [];
+  let tapped: number | undefined;
   const [focus, setFocus] = createSignal(0);
   const [scroll, setScroll] = createSignal(0);
   const [naming, setNaming] = createSignal<UnifiedState>();
@@ -54,35 +63,70 @@ export function LayerCamera(props: { example?: LayerExample }) {
   let layerName = false;
   let root!: HTMLDivElement;
   const refresh = () => setState((s) => stack.project(s));
+  function items(p: Page) {
+    return p.rows().map((r, i) => ({ ...r, id: String(i) }));
+  }
   const rows = createMemo(() => {
     state();
-    return (page()?.rows() ?? []).map((r, i) => ({ ...r, id: String(i) }));
+    const p = page();
+    return p ? items(p) : [];
   });
-  const menu = (): Menu => ({ title: page()?.title ?? '', sections: [{ items: rows() }] });
-  const room = () => (page()?.full ? 'full' : 'column');
-  function point(i: number) {
-    const n = Math.max(0, Math.min(i, rows().length - 1));
-    setFocus(n);
-    setScroll(followFocus(menu(), String(n), scroll(), room()));
+  function layout(p: Page, list: Row[]): Menu {
+    const sections: Menu['sections'] = [];
+    for (const r of list) {
+      if (!sections.length || r.section) sections.push({ title: r.section, items: [] });
+      sections.at(-1)!.items.push(r);
+    }
+    return { title: p.title, sections };
   }
-  const history: { focus: number; scroll: number }[] = [];
-  function push(p: Page) {
-    history.push({ focus: focus(), scroll: scroll() });
-    setPages((a) => [...a, p]);
-    setFocus(0);
-    setScroll(0);
+  const menu = () => layout(page()!, rows());
+  const room = () => (page()?.full ? 'full' : 'column');
+  function point(i: number, p = page(), offset = scroll()) {
+    if (!p) return;
+    const list = items(p);
+    const direction = i < focus() ? -1 : 1;
+    let n = Math.max(0, Math.min(i, list.length - 1));
+    while (list[n]?.disabled) n += direction;
+    if (!list[n]) {
+      n -= direction;
+      while (list[n]?.disabled) n -= direction;
+    }
+    if (!list[n]) return;
+    setFocus(n);
+    if (p.quick) {
+      requestAnimationFrame(() => {
+        const tiles = root?.querySelector<HTMLElement>('.layer-tiles');
+        const tile = tiles?.children[n] as HTMLElement | undefined;
+        if (!tiles || !tile) return;
+        const top = tile.offsetTop - tiles.offsetTop;
+        tiles.scrollTop = Math.min(
+          top,
+          Math.max(tiles.scrollTop, top + tile.offsetHeight - tiles.clientHeight),
+        );
+      });
+    } else setScroll(followFocus(layout(p, list), String(n), offset, p.full ? 'full' : 'column'));
+  }
+  function push(p: Page, start = 0) {
+    const current = history.at(-1);
+    if (current) {
+      current.focus = tapped ?? focus();
+      current.scroll = scroll();
+    }
+    history.push({ page: p, focus: start, scroll: 0 });
+    setPage(p);
+    point(start, p, 0);
   }
   function pop(cancel = false) {
-    if (cancel) page()?.cancel?.();
-    const prev = history.pop();
-    setPages((a) => a.slice(0, -1));
+    const old = history.pop();
+    if (cancel) old?.page.cancel?.();
+    const prev = history.at(-1);
+    setPage(prev?.page);
     refresh();
-    setScroll(prev?.scroll ?? 0);
-    point(prev?.focus ?? 0);
+    if (prev) point(prev.focus, prev.page, prev.scroll);
   }
   function close() {
     history.length = 0;
-    setPages([]);
+    setPage(undefined);
     refresh();
   }
   function rename(name: string, save: (v: string) => void, layer = false) {
@@ -105,96 +149,117 @@ export function LayerCamera(props: { example?: LayerExample }) {
   const slot = (l: number, j = stack.layers[l].active) =>
     stack.code(l, j) + ' ' + (stack.layers[l].slots[j]?.name ?? '');
   function overview() {
-    push({
-      title: 'CUSTOM SETTINGS',
-      rows: () => [
-        ...stack.layers.map((a, l) =>
-          row(stack.name(l), () => choose(l), slot(l) + (stack.active(l)?.draft.size ? ' •' : ''), {
-            icon: tint(l),
-            turn: (by) => stack.step(l, by),
-          }),
-        ),
-        ...(stack.solo()
-          ? [
-              row('SHOW STACK', () => {
-                stack.select(stack.target());
-                close();
-              }),
-            ]
-          : []),
-        row('EDIT LAYERS', edit),
-        row('LIBRARY', () => library()),
-        row('Q MENU', quick),
-        row('CONTROLS', () => controls()),
-        row('SAVE COMBINED AS NEW', () => copy()),
-      ],
+    close();
+    setState((s) => ({
+      ...enterSection(s, 'recipe'),
+      scrollTo: 'recipe',
+      compare: null,
+      filmOnly: false,
+    }));
+  }
+  function step(l: number, by: number) {
+    stack.step(l, by);
+    setState((s) =>
+      stack.project({ ...s, focus: { kind: 'recipe', item: l }, scrollTo: undefined }),
+    );
+  }
+  function fileAction(l: number, item: 'name' | 'author' | 'protect' | 'share') {
+    stack.select(l);
+    close();
+    setState((s) => {
+      const next = press({ ...s, focus: { kind: 'recipe', item } }, 'ok');
+      return { ...next, focus: s.focus };
     });
   }
   function choose(l: number) {
     const a = stack.layers[l];
-    push({
-      title: stack.name(l),
-      rows: () => {
-        const r = stack.active(l);
-        return [
-          ...(r
-            ? [
-                row('EDIT ' + stack.code(l), () => editImage(l, false), r.name),
-                row(stack.solo() && stack.target() === l ? 'SHOW STACK' : 'SOLO', () =>
-                  editImage(l, !(stack.solo() && stack.target() === l)),
-                ),
-                row('COMPARE WITHOUT ' + stack.code(l), () => {
-                  editImage(l, false);
-                  setWithout(true);
-                  setState((s) => ({ ...s, compare: { b: 'opened', split: 0.5 } }));
-                }),
-                row('INCLUDED SETTINGS', () => membership(r), String(r.included.size)),
-                ...(r.draft.size
-                  ? [
-                      row('SAVE TO ' + stack.code(l), () => {
-                        stack.commit(r);
-                        refresh();
-                      }),
-                      row('RESET ' + stack.code(l), () => {
-                        stack.reset(r);
-                        refresh();
-                      }),
-                    ]
-                  : []),
-              ]
-            : []),
-          ...[-1, ...a.slots.keys()].map((j) =>
+    push(
+      {
+        title: stack.name(l),
+        rows: () => {
+          const r = stack.active(l);
+          return [
+            ...[-1, ...a.slots.keys()].map((j) =>
+              row(
+                slot(l, j).trim(),
+                () => {
+                  stack.activate(l, j);
+                  pop();
+                },
+                undefined,
+                { checked: a.active === j, icon: tint(l), candidate: { layer: l, slot: j } },
+              ),
+            ),
+
+            ...(r
+              ? [
+                  row('EDIT IMAGE', () => editImage(l, false), undefined, {
+                    section: stack.code(l) + ' · ' + r.name,
+                  }),
+                  row(stack.solo() && stack.target() === l ? 'SHOW STACK' : 'SOLO', () =>
+                    editImage(l, !(stack.solo() && stack.target() === l)),
+                  ),
+                  row('COMPARE WITHOUT ' + stack.code(l), () => {
+                    editImage(l, false);
+                    setWithout(true);
+                    setState((s) => ({ ...s, compare: { b: 'opened', split: 0.5 } }));
+                  }),
+                  row('INCLUDED SETTINGS', () => membership(r), String(r.included.size)),
+                  row('RECIPE OPTIONS', () =>
+                    push({
+                      title: slot(l),
+                      rows: () => [
+                        row('RENAME', () => fileAction(l, 'name'), r.name, {
+                          disabled: r.protected,
+                        }),
+                        row('AUTHOR', () => fileAction(l, 'author'), r.author, {
+                          disabled: r.protected,
+                        }),
+                        row('PROTECT', () => fileAction(l, 'protect'), r.protected ? 'ON' : 'OFF'),
+                        row('SAVE AS NEW', () => copy(r)),
+                        row('SHOW QR CODE', () => fileAction(l, 'share')),
+                      ],
+                    }),
+                  ),
+
+                  ...(r.draft.size
+                    ? [
+                        row('SAVE TO ' + stack.code(l), () => {
+                          stack.commit(r);
+                          refresh();
+                        }),
+                        row('RESET ' + stack.code(l), () => {
+                          stack.reset(r);
+                          refresh();
+                        }),
+                      ]
+                    : []),
+                ]
+              : []),
             row(
-              stack.code(l, j),
+              'Q TILE',
               () => {
-                stack.activate(l, j);
-                close();
+                a.tile = !a.tile;
+                refresh();
               },
-              a.slots[j]?.name,
-              { checked: a.active === j, icon: tint(l) },
+              a.tile ? 'ON' : 'OFF',
+              { section: 'LAYER' },
             ),
-          ),
-          row(
-            'Q TILE',
-            () => {
-              a.tile = !a.tile;
-              refresh();
-            },
-            a.tile ? 'ON' : 'OFF',
-          ),
-          row('RENAME LAYER', () =>
-            rename(
-              stack.name(l),
-              (v) => {
-                a.name = v;
-                pop();
-              },
-              true,
+            row('RENAME LAYER', () =>
+              rename(
+                stack.name(l),
+                (v) => {
+                  a.name = v;
+                  pop();
+                },
+                true,
+              ),
             ),
-          ),
-        ];
+          ];
+        },
       },
-    });
+      a.active + 1,
+    );
   }
   function editImage(l: number, solo: boolean) {
     stack.select(l, solo);
@@ -409,6 +474,9 @@ export function LayerCamera(props: { example?: LayerExample }) {
                 ),
                 ...(l
                   ? [
+                      row('MOVE LAYER', () => moveTo(l), undefined, {
+                        disabled: stack.layers.length < 3,
+                      }),
                       row(
                         'REMOVE LAYER',
                         () => {
@@ -422,12 +490,12 @@ export function LayerCamera(props: { example?: LayerExample }) {
                   : []),
               ],
             }),
-          recipe ? '' : l ? 'EDIT' : 'BASE',
+          recipe ? '' : l ? 'LAYER ' + (l + 1) : 'LAYER 1',
           { icon: l && !recipe ? grip : tint(l), place: { l }, disabled: !!recipe },
         ),
       );
       for (let j = 0; j <= a.slots.length; j++) {
-        if (a.slots.length < 10)
+        if (a.slots.length < 10 && (recipe || j === a.slots.length))
           rows.push(
             row('+ CREATE ' + stack.code(l, j), () => add(l, j), stack.name(l), {
               place: { l, j },
@@ -448,7 +516,20 @@ export function LayerCamera(props: { example?: LayerExample }) {
               push({
                 title: stack.code(l, j),
                 rows: () => [
+                  row('MOVE ' + stack.code(l, j), () => moveTo(l, j)),
                   row('EDIT SETTINGS', () => membership(r)),
+                  ...(a.slots.length < 10
+                    ? [
+                        row('INSERT ABOVE', () => {
+                          pop();
+                          add(l, j);
+                        }),
+                        row('INSERT BELOW', () => {
+                          pop();
+                          add(l, j + 1);
+                        }),
+                      ]
+                    : []),
                   row('REPLACE', () =>
                     library((next) => {
                       a.slots[j] = next;
@@ -478,12 +559,62 @@ export function LayerCamera(props: { example?: LayerExample }) {
       return rows;
     });
   }
+  function moveTo(l: number, j?: number) {
+    const title = j === undefined ? stack.name(l) : slot(l, j);
+    const destinations = stack.layers.flatMap((a, to) => {
+      if (j === undefined)
+        return to === 0
+          ? []
+          : [
+              row(
+                stack.name(to),
+                () => {
+                  stack.moveLayer(l, to);
+                  finish(to);
+                },
+                'LAYER ' + (to + 1),
+                { checked: l === to, icon: tint(to) },
+              ),
+            ];
+      const size = a.slots.length;
+      const count = size + Number(l !== to && size < 10);
+      return Array.from({ length: count }, (_, at) =>
+        row(
+          stack.code(to, at),
+          () => {
+            stack.moveSlot(l, j, to, at);
+            finish(to, at);
+          },
+          at === size ? 'END' : (to !== l && size === 10 ? 'SWAP · ' : '') + a.slots[at].name,
+          {
+            section: at === 0 ? stack.name(to) : undefined,
+            checked: to === l && at === j,
+            icon: tint(to),
+          },
+        ),
+      );
+    });
+    function finish(l: number, j?: number) {
+      pop();
+      pop();
+      const parent = history.at(-1);
+      if (parent)
+        point(
+          parent.page.rows().findIndex((r) => r.place?.l === l && r.place.j === j),
+          parent.page,
+        );
+    }
+    push(
+      { title: 'MOVE ' + title, full: true, rows: () => destinations },
+      destinations.findIndex((r) => r.checked),
+    );
+  }
   function edit() {
     const rollback = stack.checkpoint();
     push({
       title: 'EDIT LAYERS',
       full: true,
-      rows: () => arrangement(),
+      rows: () => [...arrangement(), row('DONE', () => pop())],
       cancel: rollback,
       done: () => pop(),
     });
@@ -593,8 +724,8 @@ export function LayerCamera(props: { example?: LayerExample }) {
     push({
       title: 'Q MENU',
       quick: true,
-      rows: () =>
-        stack.layers.flatMap((a, l) =>
+      rows: () => [
+        ...stack.layers.flatMap((a, l) =>
           a.tile
             ? [
                 row(stack.name(l), () => choose(l), slot(l), {
@@ -604,11 +735,26 @@ export function LayerCamera(props: { example?: LayerExample }) {
               ]
             : [],
         ),
+        row('MANAGE LAYERS', overview),
+      ],
     });
   }
   function action(item: RecipeItem) {
-    const r = stack.active(stack.target());
+    if (typeof item === 'number') {
+      choose(item);
+      return true;
+    }
     switch (item) {
+      case 'quick':
+        quick();
+        break;
+      case 'combined':
+        copy();
+        break;
+      case 'stack':
+        stack.select(stack.target());
+        overview();
+        break;
       case 'control':
         controls();
         break;
@@ -617,17 +763,6 @@ export function LayerCamera(props: { example?: LayerExample }) {
         break;
       case 'open':
         library();
-        break;
-      case 'saveas':
-        copy(r);
-        break;
-      case 'save':
-        if (r) stack.commit(r);
-        refresh();
-        break;
-      case 'reset':
-        if (r) stack.reset(r);
-        refresh();
         break;
       default:
         return false;
@@ -644,6 +779,7 @@ export function LayerCamera(props: { example?: LayerExample }) {
       rows: stack.compose().rows,
       solo: stack.solo() ? stack.code(l) : '',
       choose,
+      step,
       manage: overview,
       quick,
       inspect,
@@ -666,7 +802,12 @@ export function LayerCamera(props: { example?: LayerExample }) {
     const r = rows()[i];
     if (!r || r.disabled) return;
     setFocus(i);
-    r.run();
+    tapped = i;
+    try {
+      r.run();
+    } finally {
+      tapped = undefined;
+    }
   }
   function turn(i: number, by: number) {
     const r = rows()[i];
@@ -680,37 +821,68 @@ export function LayerCamera(props: { example?: LayerExample }) {
       p = page(),
       k = naming();
     if (k) {
-      if (key !== 'layers' && key !== 'tiles' && key !== 'fn1') type(press(k, key));
+      if (key !== 'layers' && key !== 'compare' && key !== 'fn1') type(press(k, key));
       return;
     }
     if (p) {
-      if (key === 'back' || key === 'q') pop(true);
+      const selected = rows()[focus()];
+      if (key === 'back' || key === 'q' || (key === 'left' && !selected?.turn)) pop(true);
       else if (key === 'fn' && p.done) p.done();
-      else if (key === 'ok') tap(focus());
-      else if (key === 'up' || key === 'down') point(focus() + (key === 'up' ? -1 : 1));
+      else if (key === 'ok' || (key === 'right' && !selected?.turn)) tap(focus());
+      else if (
+        key === 'up' ||
+        key === 'down' ||
+        (!selected?.turn && (key === 'dial-' || key === 'dial+'))
+      )
+        point(focus() + (key === 'up' || key === 'dial-' ? -1 : 1));
       else if (key === 'left' || key === 'right' || key === 'dial-' || key === 'dial+')
         turn(focus(), key === 'left' || key === 'dial-' ? -1 : 1);
       return;
     }
-    if (key === 'layers' || key === 'tiles' || key === 'fn1') {
+    const free =
+      !s.picker &&
+      !s.keyboard &&
+      !s.qr &&
+      !s.ask &&
+      !s.wbShift.open &&
+      !s.switchModal &&
+      !s.reflectModal &&
+      !s.numbers &&
+      !s.pad &&
+      !s.cropAdjust &&
+      !s.control;
+    if (free && key === 'q' && !s.compare) {
+      quick();
+      return;
+    }
+    if (free && s.focus.kind === 'recipe' && typeof s.focus.item !== 'number' && key === 'right') {
+      send('ok');
+      return;
+    }
+    if (free && key === 'fn' && s.focus.kind === 'setting' && s.focus.id !== 'wb') {
+      inspect(s.focus.id);
+      return;
+    }
+    if (
+      free &&
+      s.focus.kind === 'recipe' &&
+      typeof s.focus.item === 'number' &&
+      ['left', 'right', 'dial-', 'dial+'].includes(key)
+    ) {
+      step(s.focus.item, key === 'left' || key === 'dial-' ? -1 : 1);
+      return;
+    }
+    if (key === 'layers' || key === 'compare' || key === 'fn1') {
+      if (!free) return;
       if (key === 'layers') overview();
-      else if (key === 'tiles') quick();
+      else if (key === 'compare') update(press(s, 'q'));
       else {
         stack.use(0);
         refresh();
       }
       return;
     }
-    if (
-      key === 'ok' &&
-      s.focus.kind === 'recipe' &&
-      !s.picker &&
-      !s.keyboard &&
-      !s.qr &&
-      !s.ask &&
-      action(s.focus.item)
-    )
-      return;
+    if (key === 'ok' && s.focus.kind === 'recipe' && free && action(s.focus.item)) return;
     update(press(s, key));
   }
   function showExample(hash: string) {
@@ -739,7 +911,13 @@ export function LayerCamera(props: { example?: LayerExample }) {
       showExample(props.example ? '#' + props.example : location.hash);
     }),
   );
+  const candidate = () => rows()[focus()]?.candidate;
   const picture = createMemo(() => {
+    const proposed = candidate();
+    if (proposed) {
+      const { recipe, film, filmId } = stack.compose('live', proposed);
+      return { ...state(), recipe, film, filmId, filmOnly: false, compare: null };
+    }
     const r = page()?.preview;
     return r ? stack.preview(state(), r) : state();
   });
@@ -756,6 +934,16 @@ export function LayerCamera(props: { example?: LayerExample }) {
         }}
         layers={view()}
       />
+      <Show when={candidate()}>
+        {(c) => (
+          <Show when={stack.layers[c().layer].active !== c().slot}>
+            <div class="layer-audition">
+              <Badge>PREVIEW</Badge>
+              {slot(c().layer, c().slot)}
+            </div>
+          </Show>
+        )}
+      </Show>
       <Show when={page()?.preview}>
         {(r) => (
           <div class="layer-audition">
@@ -809,7 +997,17 @@ export function LayerCamera(props: { example?: LayerExample }) {
             <div class="layer-tiles">
               <For each={rows()}>
                 {(r, i) => {
-                  const l = r.place!.l;
+                  if (!r.place)
+                    return (
+                      <button
+                        class="k-row"
+                        data-focus={focus() === i() ? '' : undefined}
+                        onClick={overview}
+                      >
+                        {r.label}
+                      </button>
+                    );
+                  const l = r.place.l;
                   return (
                     <div class="k-row layer-tile" data-focus={focus() === i() ? '' : undefined}>
                       <button onClick={() => turn(i(), -1)}>‹</button>
@@ -825,16 +1023,16 @@ export function LayerCamera(props: { example?: LayerExample }) {
                   );
                 }}
               </For>
-              <button class="k-row" onClick={overview}>
-                MANAGE LAYERS
-              </button>
             </div>
             <LegendBar
               legend={[
-                { cap: 'ok', label: 'SELECT' },
+                { cap: 'left-right', label: 'SLOT' },
+                { cap: 'ok', label: 'OPEN' },
                 { cap: 'back', label: 'BACK' },
               ]}
-              send={(k) => send(k === 'ok' ? 'ok' : 'back')}
+              send={(k) => {
+                if (k === 'left' || k === 'right' || k === 'ok' || k === 'back') send(k);
+              }}
             />
           </Show>
         </div>
@@ -853,7 +1051,7 @@ export function LayerCamera(props: { example?: LayerExample }) {
         keys={[
           ...PROTOTYPE_KEYS,
           { key: 'layers', label: 'LAYERS' },
-          { key: 'tiles', label: 'Q MENU' },
+          { key: 'compare', label: 'A|B' },
           { key: 'fn1', label: 'Fn1' },
         ]}
       />

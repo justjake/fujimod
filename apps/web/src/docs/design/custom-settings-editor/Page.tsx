@@ -138,10 +138,12 @@ function DesignBrief() {
           controls it.
         </p>
         <p>
-          Open Layers and turn the dial to audition another slot against the same picture. Compare
-          without a layer to see its contribution on the split preview. Solo lets you adjust a lower
-          layer even when another recipe overrides it. Show stack restores the combined preview.
-          Save combined as new makes a separate Library recipe from the whole stack.
+          In Custom Settings, move up or down to select a layer. Left and Right switch slots. Press
+          OK to browse the full list against the picture. OK applies the highlighted slot and Back
+          keeps the original. Compare without a layer to see its contribution on the split preview.
+          Solo lets you adjust a lower layer even when another recipe overrides it. Show stack
+          restores the combined preview. Save combined as new makes a separate Library recipe from
+          the whole stack.
         </p>
       </section>
       <section class="space-y-[8px]">

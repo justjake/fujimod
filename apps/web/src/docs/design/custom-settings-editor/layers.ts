@@ -203,35 +203,43 @@ export function createLayers(initial: UnifiedState, fresh = false) {
       isolated = before.isolated;
     };
   }
-  const owners = (i: number, all = false) =>
+  const owners = (i: number, all = false, read = active) =>
     layers.flatMap((a, l) =>
-      (all || !isolated || l === target()) && active(l)?.included.has(i) ? [l] : [],
+      (all || !isolated || l === target()) && read(l)?.included.has(i) ? [l] : [],
     );
   const current = (i: number, l = owners(i).at(-1)) =>
     l === undefined ? manual[i] : (active(l).draft.get(i) ?? active(l).values[i]);
   const value = (i: number, l = owners(i).at(-1)) => options[i][current(i, l)];
-  function mark(l: number) {
+  function mark(l: number, j = layers[l].active) {
+    const r = layers[l].slots[j];
     return {
       id: layers[l].id,
       name: name(l),
-      code: code(l),
+      recipe: r?.name,
+      code: code(l, j),
       color: color(l),
-      dirty: !!active(l)?.draft.size,
+      dirty: !!r?.draft.size,
     };
   }
-  function compose(mode: 'live' | 'all' | 'without' | 'saved' = 'live') {
+  function compose(
+    mode: 'live' | 'all' | 'without' | 'saved' = 'live',
+    candidate?: { layer: number; slot: number },
+  ) {
+    // Browsing a slot changes only the preview. Higher layers still win.
+    const index = (l: number) => (candidate?.layer === l ? candidate.slot : layers[l].active);
+    const read = (l: number) => layers[l].slots[index(l)];
     const saved = mode === 'saved';
     const recipe = { ...NEUTRAL_RECIPE };
     let filmId = films[manual[0]].id,
       film = manualFilm ?? films[manual[0]].film;
     const rows: Record<string, ReturnType<typeof mark>[]> = {};
     const values = ids.map((id, i) => {
-      const list = owners(i, mode === 'all' || mode === 'without').filter(
+      const list = owners(i, mode === 'all' || mode === 'without', read).filter(
         (l) => mode !== 'without' || l !== target(),
       );
-      rows[id] = list.map((l) => ({ ...mark(l), dirty: active(l).draft.has(i) }));
+      rows[id] = list.map((l) => ({ ...mark(l, index(l)), dirty: read(l).draft.has(i) }));
       const last = list.at(-1),
-        r = last === undefined ? undefined : active(last);
+        r = last === undefined ? undefined : read(last);
       const v = r ? (saved ? r.values[i] : (r.draft.get(i) ?? r.values[i])) : manual[i];
       if (i === 0 && r) {
         filmId = films[v].id;
@@ -262,6 +270,16 @@ export function createLayers(initial: UnifiedState, fresh = false) {
       r = active(target());
     return {
       ...s,
+      layerRows: [
+        ...(isolated ? [{ item: 'stack' as const, label: 'SHOW STACK' }] : []),
+        ...layers.map((_, item) => ({ item, label: name(item) })),
+        { item: 'move', label: 'EDIT LAYERS' },
+        { item: 'open', label: 'LIBRARY' },
+        { item: 'control', label: 'CONTROLS' },
+        { item: 'quick', label: 'Q MENU' },
+        { item: 'auto', label: 'AUTO UPDATE' },
+        { item: 'combined', label: 'SAVE COMBINED AS NEW' },
+      ],
       recipe: live.recipe,
       savedRecipe: saved.recipe,
       slot: r ? code(target()) : '',
