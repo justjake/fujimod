@@ -162,13 +162,13 @@ observations, 20 start before their first instruction and 15 report planning
 gaps. These counts measure planning coverage. They do not establish working
 controls on 47 cameras.
 
-| Check | Evidence |
-| --- | --- |
-| X70 1.10 and X-M1 1.50 | Stock MCP stdio sessions reached REC on both tested backends. MENU/OK opened the menu. Half closed it. Scanner checks passed for half, full and release, including after restoring a held checkpoint. |
+| Check                    | Evidence                                                                                                                                                                                                                                                 |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| X70 1.10 and X-M1 1.50   | Stock MCP stdio sessions reached REC on both tested backends. MENU/OK opened the menu. Half closed it. Scanner checks passed for half, full and release, including after restoring a held checkpoint.                                                    |
 | X-E2 4.11 and X-E2S 1.11 | Stock MCP sessions on Unicorn and Dynarmic switched OFF, stopped both CPUs, woke to REC and restored a named checkpoint. MENU/OK and half-press worked after wake and after restore. The scanner acknowledged Fn1 and both positions of the flash lever. |
-| X-M1 calibration | The storage layout supplied the live pointer. Supported controls rose from 4 to 13 in the same stock startup configuration. |
-| X70 inputs | A persistent aperture change and both directions of the command control produced scanner evidence. The encoder and touchscreen reported device delivery. Out-of-bounds touch and drag before press were refused. |
-| X-E2S 1.11 and X-T5 4.31 | Loader and board panel tests used the firmware library. The X-T5 check exercised power-on holds, checkpoint restore and a one-instruction budget. Full XP5 REC and cache parity remain open. |
+| X-M1 calibration         | The storage layout supplied the live pointer. Supported controls rose from 4 to 13 in the same stock startup configuration.                                                                                                                              |
+| X70 inputs               | A persistent aperture change and both directions of the command control produced scanner evidence. The encoder and touchscreen reported device delivery. Out-of-bounds touch and drag before press were refused.                                         |
+| X-E2S 1.11 and X-T5 4.31 | Loader and board panel tests used the firmware library. The X-T5 check exercised power-on holds, checkpoint restore and a one-instruction budget. Full XP5 REC and cache parity remain open.                                                             |
 
 The rollout is complete when every host can drive every action on its
 installed panel, reports its evidence accurately, and no new body needs a
