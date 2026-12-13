@@ -3,4 +3,7 @@
     <foreground>
         <inset android:drawable="@drawable/camera" android:inset="22%" />
     </foreground>
+    <monochrome>
+        <inset android:drawable="@drawable/camera" android:inset="22%" />
+    </monochrome>
 </adaptive-icon>
