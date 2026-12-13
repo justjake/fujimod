@@ -50,12 +50,12 @@ Open **Camera** for an incoming X70 JPEG. Pause and resume it here or in
 during a transfer to inspect another camera without stopping the first. Return
 to Evergreen and reset the scenario to replay the initial offer.
 
-| Studio camera | Simulated connection | Location |
-| --- | --- | --- |
-| X70 | FujiMod on the phone hotspot | Sent to camera |
-| X100T | PC AUTO SAVE on the home network | Applied on import |
-| X100VI | Bluetooth and Wi-Fi on the camera hotspot | Off |
-| X-T5 | Offline, with cached thumbnails | Off |
+| Studio camera | Simulated connection                      | Location          |
+| ------------- | ----------------------------------------- | ----------------- |
+| X70           | FujiMod on the phone hotspot              | Sent to camera    |
+| X100T         | PC AUTO SAVE on the home network          | Applied on import |
+| X100VI        | Bluetooth and Wi-Fi on the camera hotspot | Off               |
+| X-T5          | Offline, with cached thumbnails           | Off               |
 
 Review groups a dozen photographs by date per camera. Tap a photo to rate,
 flag, reject or protect it. **Select** keeps a selection across filters.
@@ -73,11 +73,11 @@ These illustrate the sample settings and do not simulate image processing.
 Run each suite from the repository root after the [Apple](#build) or
 [Android](#android-library) setup.
 
-| Command | Coverage |
-| --- | --- |
-| `mise run companion-test` | Rust formatting, Clippy, core tests, PC AUTO SAVE loopback and both binding generators |
-| `mise run companion-test-apple` | Regenerate bindings, run XCTest and XCUITest on an iPhone simulator, then build the Mac app. Set `UDID` to choose a simulator. |
-| `mise run companion-test-android` | Host JNI tests, release AAR and Compose tests on a running arm64 or x86_64 emulator |
+| Command                           | Coverage                                                                                                                       |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `mise run companion-test`         | Rust formatting, Clippy, core tests, PC AUTO SAVE loopback and both binding generators                                         |
+| `mise run companion-test-apple`   | Regenerate bindings, run XCTest and XCUITest on an iPhone simulator, then build the Mac app. Set `UDID` to choose a simulator. |
+| `mise run companion-test-android` | Host JNI tests, release AAR and Compose tests on a running arm64 or x86_64 emulator                                            |
 
 The [CI planner](../../scripts/ci/companion.ts) compares the tested merge to
 its base. It uses Cargo metadata from both revisions to find local dependencies,
@@ -231,26 +231,26 @@ See [how the bridge works](BRIDGE.md) and the [implementation order](#implementa
 
 ### Starting point
 
-| Component | What works today |
-| --- | --- |
-| [Crux application](core/src/lib.rs) | One app for the lifetime of the process, with a Rust model, update function and shared actions |
-| [SwiftUI shell](apple/Sources/Companion.swift) | Camera, Record, Review and Settings. Record is a placeholder for live view |
-| [Receiver](core/src/connection.rs) | Permission handling, import lifecycle, saved receipts and recovery |
-| [Offline library](core/src/recipes.rs) | Search, editing, protection, remixing and export. Camera slot assignments are still unavailable. |
-| [Kotlin binding](android/src/main/kotlin/com/fujimod/companion/CompanionCore.kt) | Generated views, JNI and the Compose Studio shell. Physical device services remain open. |
-| SwiftUI prototype | Separate design study with simulated behavior |
+| Component                                                                        | What works today                                                                                 |
+| -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| [Crux application](core/src/lib.rs)                                              | One app for the lifetime of the process, with a Rust model, update function and shared actions   |
+| [SwiftUI shell](apple/Sources/Companion.swift)                                   | Camera, Record, Review and Settings. Record is a placeholder for live view                       |
+| [Receiver](core/src/connection.rs)                                               | Permission handling, import lifecycle, saved receipts and recovery                               |
+| [Offline library](core/src/recipes.rs)                                           | Search, editing, protection, remixing and export. Camera slot assignments are still unavailable. |
+| [Kotlin binding](android/src/main/kotlin/com/fujimod/companion/CompanionCore.kt) | Generated views, JNI and the Compose Studio shell. Physical device services remain open.         |
+| SwiftUI prototype                                                                | Separate design study with simulated behavior                                                    |
 
 The [interactive design study](https://fujimod.com/docs/design/app/)
 shows the target experience using linked SwiftUI captures and sample data.
 Use it to review the interactions. The [four destinations](SPEC.md#four-destinations)
 below describe the intended scope of the new tabs.
 
-| Tab | Responsibilities |
-| --- | --- |
-| Camera | Pair and switch cameras, inspect connections and battery, set transfer and location behavior |
-| Record | Open live view directly, change drive mode, adjust exposure and shoot |
-| Review | Browse one camera, rate, flag, protect, select and import photos, inspect metadata and import history |
-| Settings | Manage camera settings, C1–C7, the unified Library, custom films, Packs, sync, backup and restore |
+| Tab      | Responsibilities                                                                                      |
+| -------- | ----------------------------------------------------------------------------------------------------- |
+| Camera   | Pair and switch cameras, inspect connections and battery, set transfer and location behavior          |
+| Record   | Open live view directly, change drive mode, adjust exposure and shoot                                 |
+| Review   | Browse one camera, rate, flag, protect, select and import photos, inspect metadata and import history |
+| Settings | Manage camera settings, C1–C7, the unified Library, custom films, Packs, sync, backup and restore     |
 
 ### 1. Establish the architecture
 
@@ -284,13 +284,13 @@ transfer code and avoids one giant update function.
 interaction looks and feels.** An effect is a request to do work outside
 the model. The result comes back as another event.
 
-| Owner | Examples |
-| --- | --- |
-| Crux | Tabs and order, routes, selected camera, active transfers, menu order, labels, action IDs and targets, availability and reasons |
-| Crux feature models | Edit permissions, drafts, compatibility warnings, conflict detection and resolution, confirmations, progress, cancellation and recovery |
-| Shared Rust services | Camera protocols, file formats, codecs and durable storage. Crux decides when to request work. |
-| Native adapters | Photos or MediaStore, clipboard, scanning, permissions, secure storage, location and system sharing |
-| SwiftUI and Compose | Button styling, typography, icons, popover or dropdown, animation, gestures, scrolling, focus, text composition and accessibility APIs |
+| Owner                | Examples                                                                                                                                |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| Crux                 | Tabs and order, routes, selected camera, active transfers, menu order, labels, action IDs and targets, availability and reasons         |
+| Crux feature models  | Edit permissions, drafts, compatibility warnings, conflict detection and resolution, confirmations, progress, cancellation and recovery |
+| Shared Rust services | Camera protocols, file formats, codecs and durable storage. Crux decides when to request work.                                          |
+| Native adapters      | Photos or MediaStore, clipboard, scanning, permissions, secure storage, location and system sharing                                     |
+| SwiftUI and Compose  | Button styling, typography, icons, popover or dropdown, animation, gestures, scrolling, focus, text composition and accessibility APIs  |
 
 ```text
 Tap, keyboard command, camera event or OS result
@@ -453,14 +453,14 @@ the matching prototype logic.
 
 ### 6. Preserve flexibility in the underlying data model
 
-| Keep independent | Why |
-| --- | --- |
-| Selected camera and connected cameras | Each window chooses a camera. Three cameras can transfer while the user edits a fourth. Closing a detail leaves transfers running. |
-| Identity and name | Give settings and custom films stable IDs. Names, filenames and favorites can change. Unrelated items with identical names must stay distinct. |
-| Library entries, slots and Current | C1–C7 are assignments. A setting can occupy zero or more slots. Replacing C3 preserves its old entry. Applying a setting leaves assignments alone. |
-| Phone and camera copies | Build one Library row from separate versions and their last confirmed common version. Detect edits on either side without losing a copy. |
-| Editor draft and compatibility | Default to the selected body and its FujiMod capabilities. Changing targets recomputes warnings and preserves unsupported values. |
-| Operation identity and lifetime | Track the operation, camera and item. A stale reply cannot complete a newer request or change another camera's state. |
+| Keep independent                      | Why                                                                                                                                                |
+| ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Selected camera and connected cameras | Each window chooses a camera. Three cameras can transfer while the user edits a fourth. Closing a detail leaves transfers running.                 |
+| Identity and name                     | Give settings and custom films stable IDs. Names, filenames and favorites can change. Unrelated items with identical names must stay distinct.     |
+| Library entries, slots and Current    | C1–C7 are assignments. A setting can occupy zero or more slots. Replacing C3 preserves its old entry. Applying a setting leaves assignments alone. |
+| Phone and camera copies               | Build one Library row from separate versions and their last confirmed common version. Detect edits on either side without losing a copy.           |
+| Editor draft and compatibility        | Default to the selected body and its FujiMod capabilities. Changing targets recomputes warnings and preserves unsupported values.                  |
+| Operation identity and lifetime       | Track the operation, camera and item. A stale reply cannot complete a newer request or change another camera's state.                              |
 
 ### 7. Make cross-platform parity enforceable
 

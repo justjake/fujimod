@@ -4,14 +4,14 @@ packages:
     path: build/CompanionTypes
 options:
   deploymentTarget:
-    iOS: "18.0"
-    macOS: "15.0"
+    iOS: '18.0'
+    macOS: '15.0'
 settings:
   base:
-    SWIFT_VERSION: "5.0"
+    SWIFT_VERSION: '5.0'
     ENABLE_USER_SCRIPT_SANDBOXING: NO
     ARCHS: arm64
-    DEVELOPMENT_TEAM: ""
+    DEVELOPMENT_TEAM: ''
 targetTemplates:
   CompanionApp:
     type: application
@@ -24,17 +24,17 @@ targetTemplates:
         PRODUCT_NAME: FujiMod
         INFOPLIST_FILE: Info.plist
         SWIFT_OBJC_BRIDGING_HEADER: Sources/Bridge.h
-        LIBRARY_SEARCH_PATHS: "$(inherited) $(SRCROOT)/build/$(PLATFORM_NAME)"
-        OTHER_LDFLAGS: "$(inherited) -lfujimod_companion"
+        LIBRARY_SEARCH_PATHS: '$(inherited) $(SRCROOT)/build/$(PLATFORM_NAME)'
+        OTHER_LDFLAGS: '$(inherited) -lfujimod_companion'
         CODE_SIGN_ENTITLEMENTS: $(ENTITLEMENT_FILE)
     preBuildScripts:
       - name: Render camera illustrations
         inputFiles:
-          - "$(SRCROOT)/../../web/src/ui/camera-illustrations/X70.generated.svg"
-          - "$(SRCROOT)/../../web/src/ui/camera-illustrations/X100T.generated.svg"
+          - '$(SRCROOT)/../../web/src/ui/camera-illustrations/X70.generated.svg'
+          - '$(SRCROOT)/../../web/src/ui/camera-illustrations/X100T.generated.svg'
         outputFiles:
-          - "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/X70.png"
-          - "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/X100T.png"
+          - '$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/X70.png'
+          - '$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/X100T.png'
         script: |
           set -eu
           export PATH="$HOME/.local/bin:/opt/homebrew/bin:$PATH"
@@ -68,7 +68,7 @@ targets:
     platform: iOS
     settings:
       base:
-        TARGETED_DEVICE_FAMILY: "1,2"
+        TARGETED_DEVICE_FAMILY: '1,2'
   CompanionMac:
     templates: [CompanionApp]
     platform: macOS
@@ -98,8 +98,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.fujimod.companion.tests
         GENERATE_INFOPLIST_FILE: YES
-        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/FujiMod.app/FujiMod"
-        BUNDLE_LOADER: "$(TEST_HOST)"
+        TEST_HOST: '$(BUILT_PRODUCTS_DIR)/FujiMod.app/FujiMod'
+        BUNDLE_LOADER: '$(TEST_HOST)'
 schemes:
   Companion:
     build:
