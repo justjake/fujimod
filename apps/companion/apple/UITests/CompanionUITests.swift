@@ -1,6 +1,13 @@
 import XCTest
 
 @MainActor final class CompanionUITests: XCTestCase {
+  private func capture(_ name: String) {
+    let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    attachment.name = "Companion-" + name
+    attachment.lifetime = .keepAlways
+    add(attachment)
+  }
+
   func testStudioApplyAndClear() {
     let app = XCUIApplication()
     app.launchArguments = ["-Studio", "success"]
@@ -10,6 +17,7 @@ import XCTest
     apply.tap()
     let clear = app.buttons["Unselect"].firstMatch
     XCTAssertTrue(clear.waitForExistence(timeout: 5))
+    capture("Applied")
     clear.tap()
     XCTAssertTrue(apply.waitForExistence(timeout: 5))
   }
@@ -23,6 +31,7 @@ import XCTest
     apply.tap()
     let refresh = app.buttons["Refresh Camera"].firstMatch
     XCTAssertTrue(refresh.waitForExistence(timeout: 5))
+    capture("Timeout")
     refresh.tap()
     XCTAssertTrue(apply.waitForExistence(timeout: 5))
   }
@@ -38,9 +47,11 @@ import XCTest
     app.buttons["Library"].firstMatch.tap()
     let add = app.buttons["New Custom Setting"].firstMatch
     XCTAssertTrue(add.waitForExistence(timeout: 4))
+    capture("Library")
     add.tap()
     let name = app.textFields["name"].firstMatch
     XCTAssertTrue(name.waitForExistence(timeout: 5))
+    capture("Editor")
     name.tap()
     name.typeText("Rain")
     app.buttons["Done"].firstMatch.tap()
