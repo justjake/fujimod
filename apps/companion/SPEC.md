@@ -2,13 +2,15 @@
 
 **The target experience** — Pair an X70 once, put the phone in your pocket
 and keep shooting. New photos appear in the system photo library. When you
-want to change the look of the next shot, open Recipes and see exactly
+want to change the look of the next shot, open Settings and see exactly
 what's in C1–C7. Take those favorites to another camera without rebuilding
 the set by hand.
 
 This is the product and implementation plan. The [runbook](README.md) covers
 what works today. The [Crux architecture](#crux-application-architecture)
-defines how all four platforms share behavior. Start with [the implementation checklist](#implementation-checklist).
+defines how all four platforms share behavior. Follow the
+[prototype migration plan](README.md#moving-the-prototype-into-crux) and
+track progress in the [implementation checklist](#implementation-checklist).
 The first targets are X70 1.10 and X100T 1.11.
 
 ## Where we are
@@ -23,17 +25,21 @@ The first targets are X70 1.10 and X100T 1.11.
 
 ## Four destinations
 
-| Destination | What belongs here | First actions |
-| --- | --- | --- |
-| **Camera** | Selected body, connection, battery, transfer progress and most recent import | Add or switch camera, start or stop receiving, toggle geotagging, open remote shooting |
-| **Photos** | Photos still on the camera and the record of imports | Browse, select originals, import, open an imported photo, inspect or correct its location |
-| **Settings** | The selected camera's shooting, setup and FujiMod settings | Read the current value and change it where supported |
-| **Recipes** | C1–C7, saved recipes and custom film simulations | Inspect a slot, assign a favorite, find a look, compare or copy |
+The [target tabs](README.md#starting-point) are Camera, Record, Review and
+Settings. Choosing a camera changes the target for that window. Other
+connected cameras can continue transferring.
 
-Use **Camera Settings** as the Settings screen title. Keep app preferences
-and paired devices accessible from Camera. Show FujiMod-only actions disabled
-on stock bodies with their requirement and a route to installation. Distinguish
-a missing feature from a disconnected camera or a denied permission.
+- **Camera** manages pairing, connection status, battery, transfer policy,
+  location and app preferences. List all paired cameras in the camera picker.
+- **Record** opens live view with drive modes, video and exposure controls.
+- **Review** opens the selected camera's gallery. Import History is a
+  separate view of batches across cameras.
+- **Settings** shows C1–C7 directly, with Library, Packs, camera settings,
+  FujiMod configuration, backup and restore.
+
+On stock bodies, disable FujiMod-only actions and offer a route to
+installation. Distinguish a missing feature from a disconnected camera
+or a denied permission.
 
 Use the existing monochrome [camera illustrations](../web/src/ui/camera-illustrations).
 On iPhone, use an OLED-black dark canvas, system typography, native navigation,
@@ -48,23 +54,23 @@ actions on the screen where the decision is made.
 | Mac | Native SwiftUI sidebar, resizable detail, menu commands and shortcuts | Choose Photos or a folder, support shared networks and USB, share a session across windows |
 | Android | Kotlin and Compose, bottom navigation on phones, rail and detail pane on larger screens | MediaStore, permissions, USB access, lifecycle and background transfer policy |
 
-## Recipes
+## Custom settings
 
 ### One library for the selected camera and this device
 
-With a paired camera, open directly to **Favorites**. Show seven rows in camera order,
+With a paired camera, show **Favorites** in Settings. Show seven rows in camera order,
 each with its C number, name and copy status. Empty slots offer **Assign**.
 Keep all seven in the main scroll, with no disclosure, carousel or extra tap.
 Tapping an occupied row opens that recipe. Keep the currently applied look
 distinct from the saved assignments. Until the first successful read, show
-unknown slots as unavailable. Without a paired camera, open the local library.
+unknown slots as unavailable. Keep the local Library available without a camera.
 
-Below Favorites, show the remaining recipes once. A recipe assigned to two
-slots appears in both positions and has one underlying record. Search includes
-slot numbers, names and authors. Filters include **My Recipes** and **Custom
-Film Simulations**. My Recipes identifies the user's creations and remixes,
-independent of where a file is stored. Changing camera keeps the local library
-and changes the assignments and copy status.
+**Library** includes every setting once, including favorites. A setting
+assigned to two slots appears twice in Favorites and once in Library.
+Search includes slot numbers, names and authors. Filters include **Mine**
+and **Film**. Mine identifies the user's creations and remixes, independent
+of where a file is stored. Changing cameras preserves the local library
+and updates slot assignments and copy status.
 
 A slot references a recipe. A recipe can reference a custom film simulation.
 Represent these relationships explicitly. Assigning, replacing or reordering
@@ -113,7 +119,7 @@ copy changed during review, refresh the comparison. Offer **Keep Both** to save 
 - A sourced original such as a Fuji X Weekly recipe is protected by default.
   Offer **Remix**. Preserve the original, its author, source and attribution.
   Save a new writable item with its parent reference and remix credit under
-  My Recipes. Sync and restore must honor the same protection.
+  **Mine**. Sync and restore must honor the same protection.
 - Keep **Share QR** and **Share JSON** directly available. Each opens the
   system share UI with the corresponding image or file. Display the QR
   permanently at the bottom of a shareable recipe, spanning the content width
@@ -143,7 +149,7 @@ Guide manual hotspot setup when the OS requires it. Never put credentials
 in logs, shareable recipe codes or history. Pairing needs a separate scanner
 protocol. A stock registration alone cannot authorize FujiMod writes.
 
-**Remote shooting** keeps live view, shutter, focus, exposure compensation,
+**Record** keeps live view, shutter, focus, exposure compensation,
 shutter speed, aperture, ISO and white balance directly accessible where the
 body permits. Reflect physical dial changes and read-only values. Keep previews
 and original transfers off the UI thread. Coordinate exclusive camera modes.
@@ -161,11 +167,12 @@ companion UI native. Embedding the camera editor is outside this milestone.
 
 ## Photos and location
 
-**On Camera** browses originals available for transfer. For stock PC AUTO
-SAVE, **Choose photos** applies to the next offer. Selection survives paging.
-Unselected photos remain eligible. **Imported** shows receipts and previews,
-links to the saved originals and exposes location corrections. If the original
-is inaccessible, distinguish missing permission from a missing asset.
+**Review** browses originals on one camera. For stock PC AUTO SAVE,
+**Choose photos** applies to the next offer. Selection survives paging.
+Unselected photos remain eligible. **Import History** groups receipts by
+batch, camera and transfer method. Open a batch to inspect previews,
+saved originals and location corrections. If the original is inaccessible,
+distinguish missing permission from a missing asset.
 
 Commit the original to the chosen destination before recording success.
 Preserve the stock receipt key of camera name, file name, capture date and
@@ -197,14 +204,14 @@ inside Rust. Swift and Kotlin send typed shell inputs and consume one
 snapshot and its effects together.
 
 Follow the [Crux Elm architecture](https://docs.rs/crux_core/0.17.0/crux_core/).
-The root composes Camera, Photos, Settings and Recipes modules. Each can
-have its own model, events, update and view functions. They participate in
-one event loop and share the same camera identity, capabilities and history.
+The planned root coordinates Camera, Record, Review and Settings. Each
+feature owns its model, events, update and view functions. They share one
+event loop, camera registry, capabilities and history.
 
 1. The shell forwards an interaction or OS observation as a typed event.
 2. Rust `update` validates it against the current model, changes state and
    issues commands. Only this path decides what happens next.
-3. Rust `view` projects an immutable `AppViewModel` for the shell. Rendering
+3. Rust `view` projects an immutable `AppView` for the shell. Rendering
    the same model again must never start a transfer or request permission.
 4. An adapter performs each requested effect and reports the outcome to
    Crux. Serialize updates from all windows and workers. Keep blocking I/O
@@ -227,7 +234,7 @@ format arguments so adding a menu label requires one definition. A shell
 may adapt layout to its window, never reconstruct a menu by inspecting
 firmware, permissions or connection phase.
 
-**Example** — The Camera screen exposes one primary action. Crux chooses
+**Current example.** The Camera screen exposes one primary action. Crux chooses
 Register Camera, Start Receiving or Stop and supplies its label, icon role,
 availability and event. SwiftUI and Compose render the supplied action.
 While stopping, Crux disables it and rejects a stale tap. The same action
@@ -294,9 +301,10 @@ platforms given the same capabilities. Layout may differ.
   render it and dispatch its action with no handwritten platform changes.
 - Register successfully and authorize photo access. Start exactly one
   receiver. Stop while authorization is pending, then grant it. Stay stopped.
-- Finish an import with saved photos and select Imported. A zero-photo
-  completion leaves the current selection unchanged. A failed publication
-  must never produce a saved receipt.
+- Keep the current build's test for selecting Imported after a successful
+  import. In Review, verify that a background import updates the history
+  and saved indicators without navigating away. A zero-photo completion
+  preserves selection. A failed publication must never produce a saved receipt.
 - Tap **Save to iPhone** on a camera-only C2. Show pending, then **On both**
   after durable save. Failure offers retry. Switch cameras before completion
   and verify the second camera's C2 stays unchanged.
@@ -317,7 +325,7 @@ platforms given the same capabilities. Layout may differ.
       code generation, [CI checks and maintenance](BRIDGE.md#verification).
 - [x] Record the decision, rejected options and incremental migration in a
       [short architecture note](BRIDGE.md). Keep the existing receiver working throughout.
-- [x] Introduce the app-lifetime core and single-window navigation. Render all four
+- [x] Introduce the app-lifetime core and single-window navigation. Render the original four
       destinations, Camera actions and Settings sections from Rust.
 - [x] Move permission sequencing, receiver policy, photo source selection
       and geotag decisions into shared Rust.
@@ -326,12 +334,17 @@ platforms given the same capabilities. Layout may differ.
       on iOS with add-only and read access, a second shot and a repeat offer.
 - [ ] Pass the [shared acceptance tests](#acceptance-tests) for each
       migrated flow. Keep the new-menu-item test as a permanent check.
+- [ ] Add the [Design Studio](README.md#design-studio) and exercise the
+      [first workflow](README.md#first-workflow-and-acceptance-criteria)
+      using scripted camera results.
+- [ ] Migrate to the target tabs and shared camera registry. Render the
+      same destinations in SwiftUI and Compose.
 
-### 2. Build Recipes on the shared model
+### 2. Build custom settings on the shared model
 
 - [ ] Define fixture inventories using valid recipe files, linked custom
       films, protected originals, remixes, empty slots and conflicting edits.
-      Keep simulated cameras confined to tests and previews.
+      Use simulated cameras only in tests, previews and the Design Studio.
 - [ ] Test the merged list and C2 interaction in Rust. Cover disconnect,
       same-name unrelated files, changed film, stale writes and camera switch.
 - [x] Replace the iPhone placeholder with a local library, import, Edit and
