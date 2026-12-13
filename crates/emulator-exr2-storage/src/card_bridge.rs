@@ -79,9 +79,9 @@ pub enum TaskRegister {
 /// The host side of a DMA transfer: the host's descriptor engine.
 pub trait Dma {
     /// Move `bytes` from the bridge into guest memory.
-    fn to_memory(&mut self, cx: &mut Cx<'_>, bytes: &[u8]) -> Result<(), String>;
+    fn write_memory(&mut self, cx: &mut Cx<'_>, bytes: &[u8]) -> Result<(), String>;
     /// Move `length` bytes from guest memory to the bridge.
-    fn from_memory(&mut self, cx: &mut Cx<'_>, length: usize) -> Result<Vec<u8>, String>;
+    fn read_memory(&mut self, cx: &mut Cx<'_>, length: usize) -> Result<Vec<u8>, String>;
 }
 
 /// A register's current value and the one before it (the LBA48 high bytes).
@@ -508,9 +508,9 @@ impl CardBridge {
                 if transfer.operation == Operation::ReadDma {
                     let mut bytes = vec![0; length];
                     card.read_bytes(offset, &mut bytes)?;
-                    dma.to_memory(cx, &bytes)?;
+                    dma.write_memory(cx, &bytes)?;
                 } else {
-                    let bytes = dma.from_memory(cx, length)?;
+                    let bytes = dma.read_memory(cx, length)?;
                     card.reserve_write(transfer.lba as u32, transfer.remaining)?;
                     card.write_bytes(offset, &bytes)?;
                 }

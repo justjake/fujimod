@@ -400,7 +400,7 @@ impl Engine<'_> {
     }
 }
 impl card_bridge::Dma for Engine<'_> {
-    fn to_memory(&mut self, cx: &mut Cx<'_>, bytes: &[u8]) -> Result<(), String> {
+    fn write_memory(&mut self, cx: &mut Cx<'_>, bytes: &[u8]) -> Result<(), String> {
         let mut used = 0;
         for (address, size) in self.extents(cx, bytes.len(), false)? {
             cx.ram_write(address, &bytes[used..used + size])?;
@@ -410,7 +410,7 @@ impl card_bridge::Dma for Engine<'_> {
         Ok(())
     }
 
-    fn from_memory(&mut self, cx: &mut Cx<'_>, length: usize) -> Result<Vec<u8>, String> {
+    fn read_memory(&mut self, cx: &mut Cx<'_>, length: usize) -> Result<Vec<u8>, String> {
         let mut bytes = vec![0; length];
         let mut used = 0;
         for (address, size) in self.extents(cx, length, true)? {
