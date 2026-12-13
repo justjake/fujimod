@@ -10,9 +10,10 @@ use std::{
 /// Bounds backing storage even when the image describes a large sparse volume.
 const MAX_NONZERO_SECTORS: usize = 1 << 21;
 const SCAN_CHUNK: usize = 4 << 20;
-/// Total bytes of caller files on the in-memory volume. An X-Processor 5 update file is about
-/// 105 MiB, and the stock updater reads it from this volume.
-const MAX_FILE_BYTES: u64 = 256 << 20;
+/// Total bytes of caller files on the in-memory volume. Complete XP5 startup cards include both
+/// boot images (nearly 1 GiB when sections sit around 0x3d600000) and an official update (~105 MiB),
+/// matching `fujimod_emulator_storage::fat::MAX_PRELOAD_BYTES`.
+const MAX_FILE_BYTES: u64 = 1280 << 20;
 
 /// Load an image into an independent sparse medium. The source is opened read-only.
 pub fn read_image(path: &Path) -> Result<Card, String> {
@@ -293,8 +294,8 @@ mod tests {
         );
         let error = read_files_within(&files, (5 << 20) - 1).unwrap_err();
         assert_eq!(error, "SD card files exceed 4 MiB total");
-        // An X-Processor 5 update file (about 105 MiB) fits the shipped bound.
-        const _: () = assert!(MAX_FILE_BYTES >= 128 << 20);
+        // Complete XP5 startup cards (~1090 MiB with ffboot.bin + update) fit the shipped bound.
+        const _: () = assert!(MAX_FILE_BYTES >= 1280 << 20);
         std::fs::remove_dir_all(&directory).unwrap();
     }
 

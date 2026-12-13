@@ -1388,7 +1388,7 @@ fn extension_ids(
                 (Key::Quick, "quick_menu_button", "Q (quick menu) button"),
                 (
                     Key::FrontPush,
-                    "front_command_dial.push",
+                    "front_command_dial.press",
                     "Front command dial press",
                 ),
             ],
@@ -1452,12 +1452,12 @@ fn extension_ids(
                 ),
                 (
                     Key::RearPush,
-                    "rear_command_dial.push",
+                    "rear_command_dial.press",
                     "Rear command dial press",
                 ),
                 (
                     Key::FrontPush,
-                    "front_command_dial.push",
+                    "front_command_dial.press",
                     "Front command dial press",
                 ),
                 (
@@ -1570,12 +1570,12 @@ fn extension_ids(
                 ),
                 (
                     Key::RearPush,
-                    "rear_command_dial.push",
+                    "rear_command_dial.press",
                     "Rear command dial press",
                 ),
                 (
                     Key::FrontPush,
-                    "front_command_dial.push",
+                    "front_command_dial.press",
                     "Front command dial press",
                 ),
                 (
