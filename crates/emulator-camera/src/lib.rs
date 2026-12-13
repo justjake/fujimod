@@ -16,6 +16,7 @@
 mod cache;
 pub mod description;
 mod flash;
+pub mod input;
 mod library;
 mod open;
 mod state;
@@ -32,7 +33,8 @@ pub use library::{
 pub use open::{
     BootCache, BootHolds, Card, CardContents, CardFile, Cards, FirmwareInput, Flash, KeptMedia,
     LoaderImage, OpenError, Opened, Plan, PowerOn, Request, RomRead, Start, directory_files, open,
-    open_unbooted, plan, remote_facts, remote_options, rom_read, settings_camera,
+    open_unbooted, plan, remote_facts, remote_options, rom_read, run_to_rec, settings_camera,
+    status,
 };
 pub use state::{AUTOSTART, BOOT_CACHE, DEFAULT_STATE, SD_CARDS, STATE_ENV, StateDir};
 

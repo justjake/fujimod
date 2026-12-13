@@ -14,7 +14,7 @@ use crate::{
     FirmwareChoice, Library, LibraryError, Stage, StateDir, flash,
     library::{FirmwareFiles, processor_name},
 };
-use fujimod_catalog::reference::StorageSlotId;
+use fujimod_catalog::{rec_readiness::RecReadiness, reference::StorageSlotId};
 use fujimod_catalog_configuration::{RunCpuBackend, RunEngine, RunInputs};
 use fujimod_catalog_controls::{BootCombination, BootMode, PhysicalControls};
 use fujimod_catalog_remote::{Facts, Selection};
@@ -760,17 +760,7 @@ pub fn plan(library: &Library, request: &Request) -> Result<Plan, OpenError> {
             "an internal-flash image is modeled for EXR II only, not {processor}"
         )));
     }
-    let observed = match path {
-        StartupPath::Exr2 => resolved
-            .reference
-            .firmware
-            .generated_facts
-            .as_ref()
-            .is_some_and(|facts| facts.observation.is_some()),
-        StartupPath::Xp5 => resolved.reference.rec_readiness.is_some(),
-        StartupPath::Application => false,
-    };
-    let rec_unobserved = (!observed).then(|| {
+    let rec_unobserved = observation(&resolved, path).is_none().then(|| {
         format!(
             "firmware {firmware} declares no REC readiness facts, so the open cannot observe \
              REC; the camera is built and returned before its first instruction"
@@ -920,21 +910,108 @@ fn boot_holds(
     }
 }
 
+/// Select the same REC evidence for plans, cold boots, checkpoints and live runs.
+enum Observation<'a> {
+    Exr2,
+    Xp5(&'a RecReadiness),
+}
+
+fn observation(resolved: &ResolvedConfiguration, path: StartupPath) -> Option<Observation<'_>> {
+    match path {
+        StartupPath::Exr2 => resolved
+            .reference
+            .firmware
+            .generated_facts
+            .as_ref()?
+            .observation
+            .as_ref()
+            .map(|_| Observation::Exr2),
+        StartupPath::Xp5 => resolved
+            .reference
+            .rec_readiness
+            .as_ref()
+            .map(Observation::Xp5),
+        StartupPath::Application => None,
+    }
+}
+
+fn observer(resolved: &ResolvedConfiguration) -> Result<Observation<'_>, String> {
+    observation(resolved, boot::startup_path(resolved)?).ok_or_else(|| {
+        format!(
+            "firmware {} declares no REC readiness facts",
+            resolved.reference.firmware.id
+        )
+    })
+}
+
+/// Observe the active firmware's REC state without advancing the guest.
+pub fn status(
+    session: &Session,
+    resolved: &ResolvedConfiguration,
+) -> Result<boot::RecReport, String> {
+    match observer(resolved)? {
+        Observation::Exr2 => boot::status(session),
+        Observation::Xp5(readiness) => boot::xp5_rec::status(session, readiness),
+    }
+}
+
+/// Run an already open camera toward REC without automatically advancing setup.
+/// The report names the stopping condition, including an exhausted budget.
+pub fn run_to_rec(
+    session: &mut Session,
+    resolved: &ResolvedConfiguration,
+    quantum: usize,
+    ticks_per_second: u64,
+    instruction_limit: u64,
+) -> Result<boot::RecReport, String> {
+    observer(resolved)?.run(session, quantum, ticks_per_second, Some(instruction_limit))
+}
+
+impl Observation<'_> {
+    fn run(
+        self,
+        session: &mut Session,
+        quantum: usize,
+        ticks_per_second: u64,
+        live_limit: Option<u64>,
+    ) -> Result<boot::RecReport, String> {
+        match self {
+            Self::Xp5(readiness) => boot::xp5_rec::to_rec(
+                session,
+                readiness,
+                quantum,
+                ticks_per_second,
+                live_limit.unwrap_or(XP5_INSTRUCTION_LIMIT),
+            ),
+            Self::Exr2 => match live_limit {
+                None => boot::to_rec(session, INSTRUCTION_LIMIT),
+                Some(limit) => boot::to_rec_with_actions(
+                    session,
+                    limit,
+                    None,
+                    false,
+                    |_| Ok(None),
+                    |_, _| Ok(()),
+                ),
+            },
+        }
+    }
+}
+
 /// Run a constructed camera to REC, holding and releasing its controls around it.
 fn boot_camera(opened: &mut Opened) -> Result<(), OpenError> {
     opened.apply_holds()?;
     let card_before = card_revision(&opened.camera.session, &opened.start);
-    let report = match &opened.resolved.reference.rec_readiness {
-        Some(readiness) => boot::xp5_rec::to_rec(
-            &mut opened.camera.session,
-            readiness,
-            opened.camera.quantum,
-            opened.camera.ticks_per_second,
-            XP5_INSTRUCTION_LIMIT,
-        ),
-        None => boot::to_rec(&mut opened.camera.session, INSTRUCTION_LIMIT),
-    }
-    .map_err(|error| OpenError::at(Stage::BootRom, error))?;
+    let report = observer(&opened.resolved)
+        .and_then(|observer| {
+            observer.run(
+                &mut opened.camera.session,
+                opened.camera.quantum,
+                opened.camera.ticks_per_second,
+                None,
+            )
+        })
+        .map_err(|error| OpenError::at(Stage::BootRom, error))?;
     if report.status == "rec" && !report.pending && report.scanout_instance.is_some() {
         opened.release_holds()?;
         opened.stage = Stage::Rec;
