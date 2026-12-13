@@ -603,6 +603,23 @@ cargo run --locked --example camera -- gallery "$PHONE" "$DESTINATION" "$(date +
 Select one thumbnail. Verify that only the corresponding original is sent
 and that Imported shows the new receipt.
 
+### Trace a shooting-mode delivery
+
+For a Debug trial, add `-TraceDelivery YES` to the app launch arguments.
+Start receiving, disconnect the debugger and leave the receiver running.
+After unlock, inspect `Library/Application Support/Camera/delivery.trace`
+in the app data container. Keep the container private. Only the trace is
+designed for sharing. Remove the launch arguments for normal use.
+
+Each receiver start appends a header and resets the connection number and
+elapsed microseconds. FirstChunk and LastChunk mark the first and last
+authenticated image records. Published means the Photos callback returned
+success. Recorded means a committed receipt is available. Replied means
+the socket accepted the reply. Check the camera separately for receipt.
+A duplicate goes straight from Authenticated to Duplicate and Replied.
+The file stops growing at 256 KiB. A missing trace can also mean the file
+was inaccessible. Neither condition stops imports.
+
 ### Transfer while shooting on the simulator
 
 Use an isolated, signed Debug simulator build with Photos additions allowed.

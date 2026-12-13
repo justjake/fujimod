@@ -147,6 +147,17 @@ impl Destination for Inbox<'_> {
         Ok(())
     }
     async fn complete(&mut self, camera: &str, photo: &Photo) -> Result<()> {
+        self.finish(camera, photo, || {})
+    }
+}
+
+impl Inbox<'_> {
+    pub(super) fn finish(
+        &mut self,
+        camera: &str,
+        photo: &Photo,
+        published: impl FnOnce(),
+    ) -> Result<()> {
         if self.offset != photo.size {
             return Err(fail("Incomplete photo"));
         }
@@ -197,6 +208,7 @@ impl Destination for Inbox<'_> {
             }
             return Err(fail("Could not save to Photos"));
         }
+        published();
         if let Err(error) = fs::rename(&publication.pending, saved_path) {
             restore_locked(self.shell.core, self.folder, None, |_| false);
             return Err(fail(error));
