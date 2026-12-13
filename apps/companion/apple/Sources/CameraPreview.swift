@@ -32,9 +32,9 @@ private struct Incoming: View {
         }
       }.frame(minHeight: 40)
       ProgressView(value: camera.progress ?? 0)
+        .animation(.linear(duration: 0.4), value: camera.progress)
         .opacity(camera.progress == nil ? 0 : 1)
         .accessibilityHidden(camera.progress == nil)
-        .animation(.linear(duration: 0.4), value: camera.progress)
     }
   }
 }

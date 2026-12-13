@@ -292,7 +292,11 @@ impl Album {
         let busy = !self.queue.is_empty();
         let status = if let Some(id) = self.queue.first() {
             let title = if self.paused { "Paused" } else { "Receiving" };
-            format!("{title} DSCF{id:04}.JPG · {} of {}", done + 1, self.total)
+            if self.total == 1 {
+                format!("{title} DSCF{id:04}.JPG")
+            } else {
+                format!("{title} DSCF{id:04}.JPG · {} of {}", done + 1, self.total)
+            }
         } else if done > 0 {
             format!(
                 "{done} {} saved",
