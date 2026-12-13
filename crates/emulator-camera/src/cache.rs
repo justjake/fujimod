@@ -151,7 +151,7 @@ pub(crate) fn restore(
     if restored.is_err() {
         return Ok(None);
     }
-    let report = match boot::status(opened.session()) {
+    let report = match crate::status(opened.session(), &opened.resolved) {
         Ok(report) => report,
         Err(_) => return Ok(None),
     };

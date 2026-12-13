@@ -1,6 +1,6 @@
 //! A board-installed panel is already complete before the first instruction.
 use crate::support;
-use fujimod_emulator_camera::{FirmwareChoice, Request, Start, open};
+use fujimod_emulator_camera::{FirmwareChoice, Request, Start, open, run_to_rec, status};
 
 #[test]
 fn releasing_boot_holds_keeps_the_board_panel_and_other_contacts() {
@@ -43,4 +43,19 @@ fn releasing_boot_holds_keeps_the_board_panel_and_other_contacts() {
         positions
     );
     assert!(opened.session().contact_driver_spec().unwrap() == &driver);
+
+    let initial = status(opened.session(), &opened.resolved).expect("passive XP5 observation");
+    assert_eq!(initial.status, "running");
+    assert_eq!(initial.instructions, 0);
+    assert!(initial.scanout_instance.is_none());
+    let report = run_to_rec(
+        &mut opened.camera.session,
+        &opened.resolved,
+        opened.camera.quantum,
+        opened.camera.ticks_per_second,
+        1,
+    )
+    .expect("bounded XP5 run");
+    assert_eq!(report.status, "instruction-limit");
+    assert!(report.scanout_instance.is_none());
 }
