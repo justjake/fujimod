@@ -18,7 +18,7 @@ class BridgeTest {
             core.resolve(request.id, Outcome.CONFIRMED.bincodeSerialize())
             assertNull(core.view.current)
             core.update(Event.SelectCamera("X70"))
-            assertEquals("Unselect", core.view.apply?.title)
+            assertEquals("Current on X70", core.view.apply?.title)
         }
     }
 

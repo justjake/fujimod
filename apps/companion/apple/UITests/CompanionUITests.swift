@@ -15,7 +15,7 @@ import XCTest
     let apply = app.buttons["Set as Current"].firstMatch
     XCTAssertTrue(apply.waitForExistence(timeout: 10))
     apply.tap()
-    let clear = app.buttons["Unselect"].firstMatch
+    let clear = app.buttons["Current on X70"].firstMatch
     XCTAssertTrue(clear.waitForExistence(timeout: 5))
     capture("Applied")
     clear.tap()

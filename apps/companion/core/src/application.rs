@@ -184,6 +184,7 @@ pub struct Model {
 }
 #[derive(Serialize, Facet)]
 pub struct SettingAction {
+    current: bool,
     title: String,
     enabled: bool,
     event: Event,
@@ -233,6 +234,7 @@ impl Model {
         let clear = body.current == Some(id);
         if body.uncertain {
             return Some(SettingAction {
+                current: false,
                 title: if body.pending {
                     "Refreshing…"
                 } else {
@@ -245,14 +247,13 @@ impl Model {
             });
         }
         Some(SettingAction {
-            title: if body.pending {
-                "Applying…"
-            } else if clear {
-                "Unselect"
-            } else {
-                "Set as Current"
-            }
-            .into(),
+            current: clear,
+            title: match (clear, body.pending) {
+                (true, true) => "Clearing…".into(),
+                (true, false) => format!("Current on {}", body.name),
+                (false, true) => "Applying…".into(),
+                (false, false) => "Set as Current".into(),
+            },
             enabled: !body.pending,
             symbol: if clear {
                 "checkmark.circle.fill"
@@ -589,7 +590,9 @@ mod tests {
         let core = studio();
         let initial = core.view();
         assert_eq!(initial.favorites.len(), 7);
-        let apply = initial.apply.unwrap().event;
+        let action = initial.apply.unwrap();
+        assert!(!action.current);
+        let apply = action.event;
         let mut request = core
             .process_event(apply.clone())
             .into_iter()
@@ -613,6 +616,9 @@ mod tests {
         assert_eq!(core.view().current, None);
         let _ = core.process_event(Event::SelectCamera("X70".into()));
         assert_eq!(core.view().current, Some(1));
+        let current = core.view().apply.unwrap();
+        assert!(current.current);
+        assert_eq!(current.title, "Current on X70");
         assert!(
             !core
                 .process_event(apply)
