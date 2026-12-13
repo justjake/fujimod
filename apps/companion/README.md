@@ -262,6 +262,19 @@ the scenario. Switch cameras while a write is pending to test isolation.
 xcrun simctl launch --terminate-running-process "$UDID" com.fujimod.companion -Studio success
 ```
 
+The UI tests keep screenshots of the Library, editor, confirmed write and
+timeout in the Xcode test report. To refresh them from `apple`, choose a
+new result path each run.
+
+```sh
+run=$(mktemp -d)
+xcodebuild -scheme Companion -destination "platform=iOS Simulator,id=$UDID" \
+  -only-testing:CompanionUITests -parallel-testing-enabled NO \
+  -resultBundlePath "$run/Studio.xcresult" CODE_SIGN_IDENTITY=- test
+xcrun xcresulttool export attachments --path "$run/Studio.xcresult" \
+  --output-path "$run/captures"
+```
+
 The full scenario picker below is the design target. Add each scenario as
 its feature becomes available.
 
