@@ -72,6 +72,13 @@ capture. Neither a delay nor a completed queue proves a photograph was taken.
    reached REC, is still starting, or lacks a REC observation. Do not pass an
    unexecuted board off as ready. A missing screenshot or status layout
    should not make a successful input disappear.
+7. **Treat supply controls independently of scanning.** Opening the switch
+   changes the physical input immediately. Firmware can still run while it
+   holds the supply. Report `powered_off` when the board loses power, drop
+   the last frame and refuse button delivery while off. Closing the switch
+   must bypass pending contacts. Rebuild the board with retained storage and
+   physical positions, discarding any missed pulses. Rebind older named
+   checkpoints through the portable format after board replacement.
 
 ## MCP contract
 
@@ -110,7 +117,9 @@ result before releasing.
 ### Boot and observation
 
 - [x] Preserve a board-installed panel at REC. Rebuild only provisional wiring.
-- [ ] Test cold and cached starts, snapshots and power cycles for panel parity.
+- [x] Test shutdown, stalled CPU counts, restart with queued input and
+      restoring a pre-shutdown checkpoint on both X-E bodies.
+- [ ] Compare cold and cached starts for panel parity across runtimes.
 - [x] Use available UI readiness without requiring menu, text or screen data.
 - [ ] Check status, screen capture and run-until-REC on each startup path.
 - [ ] Keep genuine boot, wiring, calibration and CPU failures separately visible.
@@ -127,7 +136,7 @@ result before releasing.
 
 ### Regression matrix
 
-- [ ] Repeat a complete menu cycle from a restored idle checkpoint.
+- [x] Repeat a complete menu cycle from a restored idle checkpoint.
 - [x] Open X70 and X-M1 to REC. Check that MENU/OK opens the menu, half
       closes it, a restored checkpoint keeps half held, full advances the
       hold and release returns to idle.
@@ -156,6 +165,7 @@ controls on 47 cameras.
 | Check | Evidence |
 | --- | --- |
 | X70 1.10 and X-M1 1.50 | Stock MCP stdio sessions reached REC on both tested backends. MENU/OK opened the menu. Half closed it. Scanner checks passed for half, full and release, including after restoring a held checkpoint. |
+| X-E2 4.11 and X-E2S 1.11 | Stock MCP sessions on Unicorn and Dynarmic switched OFF, stopped both CPUs, woke to REC and restored a named checkpoint. MENU/OK and half-press worked after wake and after restore. The scanner acknowledged Fn1 and both positions of the flash lever. |
 | X-M1 calibration | The storage layout supplied the live pointer. Supported controls rose from 4 to 13 in the same stock startup configuration. |
 | X70 inputs | A persistent aperture change and both directions of the command control produced scanner evidence. The encoder and touchscreen reported device delivery. Out-of-bounds touch and drag before press were refused. |
 | X-E2S 1.11 and X-T5 4.31 | Loader and board panel tests used the firmware library. The X-T5 check exercised power-on holds, checkpoint restore and a one-instruction budget. Full XP5 REC and cache parity remain open. |
