@@ -84,6 +84,8 @@ struct Host {
     controller: Options,
     irq: Option<u32>,
     detect_gpio: Option<DetectGpio>,
+    #[serde(default)]
+    initial_power_control: Option<u8>,
 }
 pub(super) fn register(
     graph: &mut DeviceGraph,
@@ -131,6 +133,11 @@ pub(super) fn register(
     };
     let device = if supply {
         device.with_supply(pins.clone())?
+    } else {
+        device
+    };
+    let device = if let Some(power) = host.initial_power_control {
+        device.with_initial_power_control(power)
     } else {
         device
     };

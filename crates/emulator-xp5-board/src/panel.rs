@@ -1405,6 +1405,16 @@ mod tests {
         assert!(stick.signals().unwrap().contains(&analog(2, 850)));
         let bt = switches.transition("bluetooth_button", "pressed").unwrap();
         assert!(bt.signals().unwrap().contains(&analog(8, 2584)));
+        assert!(
+            switches
+                .transition("front_command_dial.press", "pressed")
+                .is_ok()
+        );
+        assert!(
+            switches
+                .transition("rear_command_dial.press", "pressed")
+                .is_ok()
+        );
         let grip = switches
             .transition("control_lever.toward_grip", "pressed")
             .unwrap();

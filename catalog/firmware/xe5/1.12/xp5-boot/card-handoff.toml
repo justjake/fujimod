@@ -1,0 +1,16 @@
+# Firmware entry after the mask ROM loads the SD card startup stage.
+pc = 0xff800000
+sp = 0xff830d00
+slot = 0xff9b0000
+stage_max_bytes = 0x3c000
+# The boot ROM parks cores 1 to 3 and branches them to physical 0 when they take SGI 0.
+secondary_wake_entry = 0x0
+
+[power_controller_registers]
+"0" = 0x8202
+"10" = 0x0002
+
+# GPIO pad model for starts that run the stock setup (as on X-T5 and X-H2).
+[[window_options]]
+base = 0xff907000
+set = { pad_model = "data-latch" }

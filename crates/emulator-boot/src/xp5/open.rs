@@ -663,6 +663,20 @@ fn rom_boot_state(state: &BootState, rom: &RomStart) -> Result<BootState, String
     let Some(slot_base) = slot_base else {
         return Ok(state);
     };
+    if matches!(rom.entry, Entry::CardHandoff(_)) {
+        // The mask ROM already enabled SD bus power on `slot_base` while loading the
+        // stage file; the X-E5 loader resets only CMD+DAT and relies on that bus power.
+        if let Some(window) = state
+            .device
+            .iter_mut()
+            .find(|window| window.base == slot_base && window.kind == "sdhci")
+        {
+            window
+                .options
+                .entry("initial_power_control")
+                .or_insert_with(|| toml::Value::Integer(0x0f));
+        }
+    }
     let slot = state
         .sd
         .iter_mut()
@@ -1943,5 +1957,83 @@ label = "NO NAME"
         let (assets, _) = card_media(Some(&rom), &[]);
         assert_eq!(assets, rom.assets());
         std::fs::remove_dir_all(&directory).ok();
+    }
+
+    #[test]
+    fn card_handoff_powers_slot_initial_power_control() {
+        let state: BootState = toml::from_str(
+            r#"
+firmware = "xe5-112"
+ram = []
+[[device]]
+base = 0xff907000
+size = 0x1000
+kind = "gpio"
+[[device]]
+base = 0xffa00000
+size = 0x20000
+kind = "clock-banks"
+[[device]]
+base = 0xff9b0000
+size = 0x1e0
+kind = "sdhci"
+[device.options.controller]
+base = 0xff9b0000
+protocol = "sdhc"
+transfer_ticks = 1000
+clock_ticks = 1000
+rca = 1
+ram_bytes = 0x80000000
+[[device]]
+base = 0xff900000
+size = 0x1000
+kind = "spi-controller"
+[[device.options.endpoints]]
+[device.options.endpoints.part]
+kind = "power-controller"
+[[sd]]
+base = 0xff9b0000
+present = false
+protected = false
+files = []
+[sd.format]
+sectors = 0x3b9e000
+max_dirty_sectors = 65536
+partition_start = 8192
+sectors_per_cluster = 64
+label = "NO NAME"
+"#,
+        )
+        .unwrap();
+        let handoff = rom_start::Handoff::for_firmware("xe5-112")
+            .unwrap()
+            .unwrap();
+        let rom = RomStart::from_card_handoff(handoff, vec![]).unwrap();
+        let card_state = rom_boot_state(&state, &rom).unwrap();
+
+        let sdhci = card_state
+            .device
+            .iter()
+            .find(|window| window.base == 0xff9b_0000 && window.kind == "sdhci")
+            .unwrap();
+        assert_eq!(
+            sdhci
+                .options
+                .get("initial_power_control")
+                .and_then(toml::Value::as_integer),
+            Some(0x0f)
+        );
+
+        let setup_handoff = rom_start::SetupHandoff::for_firmware("xe5-112")
+            .unwrap()
+            .unwrap();
+        let setup_rom = RomStart::from_setup_handoff(setup_handoff).unwrap();
+        let setup_state = rom_boot_state(&state, &setup_rom).unwrap();
+        let setup_sdhci = setup_state
+            .device
+            .iter()
+            .find(|window| window.base == 0xff9b_0000 && window.kind == "sdhci")
+            .unwrap();
+        assert!(!setup_sdhci.options.contains_key("initial_power_control"));
     }
 }

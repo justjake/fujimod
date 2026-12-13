@@ -13,9 +13,9 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Bound of one card file read. 96 MiB admits an X-T5 uncompressed 14-bit RAF
 /// (82,569,728 bytes, 7872x5196 sensor data plus the embedded JPEG).
 pub const MAX_BYTES: usize = 96 * 1024 * 1024;
-/// Complete startup cards include both boot images and an official update.
-/// Host file reads retain their separate per-request bound.
-pub const MAX_PRELOAD_BYTES: usize = 512 * 1024 * 1024;
+/// Complete startup cards include both boot images (up to ~1 GiB on XP5 bodies with high
+/// section addresses) and an official update. Host file reads retain their separate per-request bound.
+pub const MAX_PRELOAD_BYTES: usize = 1280 * 1024 * 1024;
 pub const MAX_ENTRIES: usize = 4096;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
