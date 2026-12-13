@@ -50,14 +50,14 @@ A redraw must never initiate a write.
 
 ## Places to contribute
 
-| Area | First change | Evidence to include |
-| --- | --- | --- |
-| Custom settings | Add the Protected filter above | Search and filter tests on the original and remix |
-| Camera | Model reconnecting after a dropped network | Switch cameras while a transfer is running |
-| Review | Apply a star rating to a multi-photo selection | Select across dates and preserve the selection through a filter change |
-| Record | Render drive controls alongside a simulated live view | Reach still and video controls directly on a small screen |
-| Android | Add a MediaStore publication adapter | Verify an interrupted save and a repeated offer |
-| Apple | Test photo delivery during background transitions | Report device, OS, lock state and saved asset count |
+| Area            | First change                                          | Evidence to include                                                    |
+| --------------- | ----------------------------------------------------- | ---------------------------------------------------------------------- |
+| Custom settings | Add the Protected filter above                        | Search and filter tests on the original and remix                      |
+| Camera          | Model reconnecting after a dropped network            | Switch cameras while a transfer is running                             |
+| Review          | Apply a star rating to a multi-photo selection        | Select across dates and preserve the selection through a filter change |
+| Record          | Render drive controls alongside a simulated live view | Reach still and video controls directly on a small screen              |
+| Android         | Add a MediaStore publication adapter                  | Verify an interrupted save and a repeated offer                        |
+| Apple           | Test photo delivery during background transitions     | Report device, OS, lock state and saved asset count                    |
 
 Keep protocol work in the shared Rust services. Keep system permissions,
 photo publication and sharing in the native adapters. Use a separate

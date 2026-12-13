@@ -15,13 +15,13 @@ The first targets are X70 1.10 and X100T 1.11.
 
 ## Where we are
 
-| Area | In the app today | Next proof |
-| --- | --- | --- |
-| Apple | Shared SwiftUI on iPhone, iPad and Mac, four destinations, offline recipe library and editor | Read assignments from a connected camera and compare copies |
-| Android | [Compose Design Studio and arm64 library](README.md#android-library) | Add native camera and MediaStore adapters |
-| Shared core | Crux 0.17 owns the [app model](#crux-application-architecture), screen state, receiver policy and platform commands. | Exercise editing and photo selection through both native bindings |
-| Transfers | Stock PC AUTO SAVE registration, automatic or selective import, X70 QR pairing and encrypted delivery, local receipts, optional location matching | Verify both bodies, including zero new photos. Prove uninterrupted shooting separately. |
-| FujiMod | Recipe QR, camera control and transfer building blocks exist in the [SDK](../../SDK.md) | Establish which operations each body and connection can actually perform |
+| Area        | In the app today                                                                                                                                  | Next proof                                                                              |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| Apple       | Shared SwiftUI on iPhone, iPad and Mac, four destinations, offline recipe library and editor                                                      | Read assignments from a connected camera and compare copies                             |
+| Android     | [Compose Design Studio and arm64 library](README.md#android-library)                                                                              | Add native camera and MediaStore adapters                                               |
+| Shared core | Crux 0.17 owns the [app model](#crux-application-architecture), screen state, receiver policy and platform commands.                              | Exercise editing and photo selection through both native bindings                       |
+| Transfers   | Stock PC AUTO SAVE registration, automatic or selective import, X70 QR pairing and encrypted delivery, local receipts, optional location matching | Verify both bodies, including zero new photos. Prove uninterrupted shooting separately. |
+| FujiMod     | Recipe QR, camera control and transfer building blocks exist in the [SDK](../../SDK.md)                                                           | Establish which operations each body and connection can actually perform                |
 
 ## Four destinations
 
@@ -47,12 +47,12 @@ lists and standard Liquid Glass controls where available. Keep controls in
 stable positions. Use sheets for system tasks such as sharing. Keep common
 actions on the screen where the decision is made.
 
-| Platform | Native presentation | Platform work |
-| --- | --- | --- |
-| iPhone | SwiftUI tabs and navigation stacks | PhotoKit, local network, location, camera access for scanning, session lifetime |
-| iPad | Same SwiftUI features, sidebar and list/detail when space permits | Preserve selection and drafts on resize, keyboard and pointer input |
-| Mac | Native SwiftUI sidebar, resizable detail, menu commands and shortcuts | Choose Photos or a folder, support shared networks and USB, share a session across windows |
-| Android | Kotlin and Compose, bottom navigation on phones, rail and detail pane on larger screens | MediaStore, permissions, USB access, lifecycle and background transfer policy |
+| Platform | Native presentation                                                                     | Platform work                                                                              |
+| -------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| iPhone   | SwiftUI tabs and navigation stacks                                                      | PhotoKit, local network, location, camera access for scanning, session lifetime            |
+| iPad     | Same SwiftUI features, sidebar and list/detail when space permits                       | Preserve selection and drafts on resize, keyboard and pointer input                        |
+| Mac      | Native SwiftUI sidebar, resizable detail, menu commands and shortcuts                   | Choose Photos or a folder, support shared networks and USB, share a session across windows |
+| Android  | Kotlin and Compose, bottom navigation on phones, rail and detail pane on larger screens | MediaStore, permissions, USB access, lifecycle and background transfer policy              |
 
 ## Custom settings
 
@@ -83,14 +83,14 @@ Provide accessible move actions alongside drag to reorder.
 Example with an iPhone and an X70. Use actual device names in context.
 One row describes the pair of copies. Its detail offers the next useful action.
 
-| Example | Row status | Action and result |
-| --- | --- | --- |
-| C1 · Street | On both | Open the recipe. A successful copy has already removed the transfer action. |
-| C2 · Night | X70 only | **Save to iPhone** → On both after durable save |
-| C3 · Summer | Different | **Compare** → review differences before choosing a direction |
-| C4 · Empty | — | **Assign** → choose a compatible recipe and review any missing film |
-| Soft Color | iPhone only | **Copy to X70** → Copying → On both after confirmation. Slot assignment is separate. |
-| C7 · Chrome | Last seen on X70 yesterday | Inspect the cached version offline. Refresh before a write. |
+| Example     | Row status                 | Action and result                                                                    |
+| ----------- | -------------------------- | ------------------------------------------------------------------------------------ |
+| C1 · Street | On both                    | Open the recipe. A successful copy has already removed the transfer action.          |
+| C2 · Night  | X70 only                   | **Save to iPhone** → On both after durable save                                      |
+| C3 · Summer | Different                  | **Compare** → review differences before choosing a direction                         |
+| C4 · Empty  | —                          | **Assign** → choose a compatible recipe and review any missing film                  |
+| Soft Color  | iPhone only                | **Copy to X70** → Copying → On both after confirmation. Slot assignment is separate. |
+| C7 · Chrome | Last seen on X70 yesterday | Inspect the cached version offline. Refresh before a write.                          |
 
 **Proposed sync policy** — On connection, read the camera inventory and
 keep a local recovery snapshot. Keep snapshots separate from intentionally
@@ -137,13 +137,13 @@ copy changed during review, refresh the comparison. Offer **Keep Both** to save 
 network. The app can then initiate a connection back to the camera. Network
 ownership, who opens a socket and who initiates an import are separate choices.
 
-| Path | User experience | Contract |
-| --- | --- | --- |
-| Stock PC AUTO SAVE | Register a destination once. Start each batch from camera playback. | Camera announces itself, app connects back over PTP. Registration checks names and addresses. |
-| FujiMod pairing on iPhone | Pair Camera → enter hotspot credentials → Show QR Code → PAIR on camera → Done on phone | A private code provisions one reusable device key. Forget Camera revokes it locally. A future one-use exchange should limit the impact of copied codes. |
-| USB, proposed | Connect by cable for supported direct operations or choose to pair for wireless use | Verify device identity and approve provisioning. Unplug and reconnect wirelessly without a second pairing. |
-| FujiMod live transfer | Start receiving once and continue shooting in REC | A paired sender offers each JPEG over authenticated TCP. The receiver checks its receipt before requesting the body. Measure capture latency, battery use and recovery on hardware. |
-| Direct Wi-Fi gallery or remote | Explicitly enter a compatible camera-hosted session | Explain any network change before switching. Restore the previous session when finished. |
+| Path                           | User experience                                                                         | Contract                                                                                                                                                                            |
+| ------------------------------ | --------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Stock PC AUTO SAVE             | Register a destination once. Start each batch from camera playback.                     | Camera announces itself, app connects back over PTP. Registration checks names and addresses.                                                                                       |
+| FujiMod pairing on iPhone      | Pair Camera → enter hotspot credentials → Show QR Code → PAIR on camera → Done on phone | A private code provisions one reusable device key. Forget Camera revokes it locally. A future one-use exchange should limit the impact of copied codes.                             |
+| USB, proposed                  | Connect by cable for supported direct operations or choose to pair for wireless use     | Verify device identity and approve provisioning. Unplug and reconnect wirelessly without a second pairing.                                                                          |
+| FujiMod live transfer          | Start receiving once and continue shooting in REC                                       | A paired sender offers each JPEG over authenticated TCP. The receiver checks its receipt before requesting the body. Measure capture latency, battery use and recovery on hardware. |
+| Direct Wi-Fi gallery or remote | Explicitly enter a compatible camera-hosted session                                     | Explain any network change before switching. Restore the previous session when finished.                                                                                            |
 
 Guide manual hotspot setup when the OS requires it. Never put credentials
 in logs, shareable recipe codes or history. Pairing needs a separate scanner
@@ -219,13 +219,13 @@ event loop, camera registry, capabilities and history.
 
 ### What the shell receives
 
-| Shared view data | Native rendering |
-| --- | --- |
-| Ordered destinations, IDs, labels, icon roles, active destination and route path per window | Tabs, sidebar or rail. Present a detail in a stack or adjacent pane. |
-| Typed screens and ordered sections, rows, menus and toolbar actions | Native list, picker, toggle, button, grid, live view or comparison columns |
+| Shared view data                                                                                        | Native rendering                                                               |
+| ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| Ordered destinations, IDs, labels, icon roles, active destination and route path per window             | Tabs, sidebar or rail. Present a detail in a stack or adjacent pane.           |
+| Typed screens and ordered sections, rows, menus and toolbar actions                                     | Native list, picker, toggle, button, grid, live view or comparison columns     |
 | Values, choices, constraints, selected state, labels, accessibility semantics, enabled state and reason | Platform typography, icons, focus, scrolling, animation and accessibility APIs |
-| Action with a stable ID, target and typed input, plus any pending confirmation | Forward a tap, change, keyboard command, Back or dismissal to Crux |
-| Loading, progress, empty, failure and recovery states | Native progress and error presentation |
+| Action with a stable ID, target and typed input, plus any pending confirmation                          | Forward a tap, change, keyboard command, Back or dismissal to Crux             |
+| Loading, progress, empty, failure and recovery states                                                   | Native progress and error presentation                                         |
 
 Define reusable control types and feature-specific views in Rust. A live
 view can have a dedicated native renderer. The shutter action and its

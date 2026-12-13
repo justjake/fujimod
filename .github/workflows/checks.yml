@@ -260,6 +260,7 @@ jobs:
       - *companion-tools
       - name: Start Android 15 and test
         run: |
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
           sudo setfacl -m "u:$(whoami):rw" /dev/kvm
           image='system-images;android-35;google_apis;x86_64'
           sdkmanager "platforms;android-37" "build-tools;37.0.0" "ndk;29.0.14206865" "emulator" "$image"
