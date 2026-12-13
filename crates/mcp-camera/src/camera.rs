@@ -711,6 +711,56 @@ mod tests {
     }
 
     #[test]
+    fn staged_shutter_closes_a_menu_and_survives_restore() {
+        use PressAction::{Hold, Press, Release};
+        let library = Library::from_env().unwrap();
+        for (id, body, version) in [("xm1-150", "xm1", "1.50"), ("x70-110", "x70", "1.10")] {
+            if !library.firmwares().iter().any(|row| row.id == id) {
+                eprintln!("skipped: no {id} in the library");
+                continue;
+            }
+            let (mut camera, (opened, _)) = Camera::open(request(json!({
+                "body":body, "firmware":version, "boot":"stock",
+                "execution_policy":"interactive", "boot_cache":false
+            })))
+            .unwrap();
+            assert_eq!(opened["opened"]["stage"], "REC", "{id}");
+            let shutter = "shutter_button";
+            let state = |camera: &Camera| camera.observe(false).unwrap().0;
+            for stage in [None, Some("invalid")] {
+                assert!(camera.press(shutter, Hold, stage, 0).is_err());
+            }
+            assert_eq!(state(&camera)["virtual_ticks"], opened["virtual_ticks"]);
+            let menu = camera.press("menu_ok_button", Press, None, 500).unwrap();
+            assert_eq!(menu["release"], "scanner");
+            assert_ne!(state(&camera)["menu_active"], 0, "{id}");
+            let half = camera.press(shutter, Hold, Some("half"), 250).unwrap();
+            assert_eq!(half["confirmation"], "scanner");
+            let held = state(&camera);
+            assert_eq!(held["positions"][shutter], "half");
+            assert_eq!(held["input_queue"]["requested"][shutter], "half");
+            assert_eq!(held["menu_active"], 0, "{id}");
+            assert_eq!(
+                camera.press(shutter, Hold, Some("half"), 0).unwrap()["confirmed"],
+                false
+            );
+            assert!(camera.press(shutter, Press, Some("full"), 0).is_err());
+            assert_eq!(state(&camera)["virtual_ticks"], held["virtual_ticks"]);
+            camera.checkpoint("half", None).unwrap();
+            camera.press(shutter, Release, None, 0).unwrap();
+            assert_eq!(state(&camera)["positions"][shutter], "released");
+            camera.restore(Some("half"), None).unwrap();
+            assert_eq!(state(&camera)["positions"][shutter], "half");
+            camera.press(shutter, Hold, Some("full"), 0).unwrap();
+            assert_eq!(state(&camera)["positions"][shutter], "full");
+            let up = camera.press(shutter, Release, None, 0).unwrap();
+            assert_eq!(up["confirmation"], "scanner");
+            assert_eq!(state(&camera)["positions"][shutter], "released");
+            eprintln!("verified staged shutter on {id}");
+        }
+    }
+
+    #[test]
     fn the_x70_aperture_ring_confirms_the_position_it_moves_to() {
         if !x70_is_openable() {
             eprintln!("skipped: the library holds no openable x70-110");

@@ -157,6 +157,53 @@ fn continue_session(session: &mut Session) {
 }
 
 #[test]
+fn a_timed_press_and_release_each_wait_for_the_declared_guest_ticks() {
+    let mut session = session();
+    let mut spec = session.contact_driver.take().unwrap().spec;
+    for pose in &mut spec.actuators[0].states {
+        pose.ready.clear();
+        pose.expected.clear();
+        pose.hold_ticks = 5;
+    }
+    session.configure_contact_driver(spec).unwrap();
+    let start = session.board.now();
+    session.contact_input("menu", None, false).unwrap();
+    session.contact_input("menu", None, true).unwrap();
+    for (elapsed, expected, completed) in [(4, 21, 0), (5, 1023, 1), (9, 1023, 1), (10, 1023, 2)] {
+        session
+            .run_window(10000, 7, None, Some(start + elapsed))
+            .unwrap();
+        assert_eq!(session.adc_samples("adc").unwrap()[8], expected);
+        assert_eq!(
+            session.contact_driver.as_ref().unwrap().state().completed,
+            completed
+        );
+    }
+}
+
+#[test]
+fn a_full_contact_queue_still_accepts_the_held_buttons_release() {
+    let mut session = session();
+    for _ in 0..31 {
+        session.contact_input("menu", None, false).unwrap();
+        session.contact_input("menu", None, true).unwrap();
+    }
+    session.contact_input("menu", None, false).unwrap();
+    session.contact_input("menu", None, true).unwrap();
+    let error = session.contact_input("menu", None, false).unwrap_err();
+    assert!(error.contains("queue is full"));
+    assert!(
+        session
+            .contact_driver
+            .as_ref()
+            .unwrap()
+            .state()
+            .requested
+            .is_empty()
+    );
+}
+
+#[test]
 fn watched_contact_queue_ends_a_window_after_its_change() {
     let mut session = session();
     let total = |session: &Session| -> u64 { session.board.instruction_counts().iter().sum() };
