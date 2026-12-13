@@ -222,6 +222,10 @@ impl Camera {
 
     /// Keep the newest LCD image the camera published.
     fn collect_frames(&mut self) -> Vec<fujimod_emulator_devices::graphics::scanout::Frame> {
+        if self.session.powered_off() {
+            self.latest = None;
+            return Vec::new();
+        }
         let frames = self.session.board.display_frames();
         let frames = if frames.is_empty() {
             boot::lcd_frames(&mut self.session).unwrap_or_default()
@@ -301,7 +305,12 @@ impl Camera {
             summary["positions"] = json!(state.positions);
             summary["input_queue"] = json!(state.input_queue);
         }
-        let png = if screen {
+        let powered_off = self.session.powered_off();
+        summary["powered_off"] = json!(powered_off);
+        if powered_off {
+            summary["status"] = json!("powered-off");
+        }
+        let png = if screen && !powered_off {
             match boot::screenshot(&self.session).or_else(|error| self.latest_png().ok_or(error)) {
                 Ok(png) => Some(png),
                 Err(error) => {
@@ -380,6 +389,9 @@ impl Camera {
     }
 
     pub fn run_to_rec(&mut self, instruction_limit: u64) -> Result<(), String> {
+        if self.session.powered_off() {
+            return Err("camera is powered off, set the power switch to ON first".into());
+        }
         let report = fujimod_emulator_camera::run_to_rec(
             &mut self.session,
             &self.resolved,
@@ -532,7 +544,7 @@ impl Camera {
                     .checkpoints
                     .get(name)
                     .ok_or_else(|| format!("no checkpoint named {name}"))?;
-                self.session.restore(snapshot)
+                self.session.restore_across_boots(snapshot)
             }
             (None, Some(file)) => {
                 boot::load_snapshot(&mut self.session, std::path::Path::new(file))
