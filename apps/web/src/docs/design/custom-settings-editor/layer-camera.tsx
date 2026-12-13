@@ -19,6 +19,7 @@ import { UnifiedEditor, type EditorLayers } from '../../../features/playback/edi
 import { createLayers } from './layers';
 import { ids, type LayerRecipe } from './layer-settings';
 import './layers.css';
+import { Organizer, type ListMode, type Place } from './organizer';
 
 type Row = Action & {
   candidate?: { layer: number; slot: number };
@@ -28,14 +29,15 @@ type Row = Action & {
 };
 type Page = {
   preview?: LayerRecipe;
+  screen?: 'shooting' | 'playback';
   title: string;
   rows: () => Row[];
   full?: boolean;
   cancel?: () => void;
-  done?: () => void;
+
   quick?: boolean;
 };
-type Input = CameraKey | 'layers' | 'compare' | 'fn1';
+type Input = CameraKey | 'menu' | 'layers' | 'compare' | 'fn1';
 const row = (label: string, run: () => void, detail?: string, extra?: Partial<Row>): Row => ({
   term: 'action',
   id: '',
@@ -45,10 +47,34 @@ const row = (label: string, run: () => void, detail?: string, extra?: Partial<Ro
   ...extra,
 });
 
-export type LayerExample = 'quick' | 'edited' | 'layers' | 'compare' | 'controls' | 'edit';
+export type LayerExample =
+  | 'shooting'
+  | 'favorites'
+  | 'raw'
+  | 'recipe'
+  | 'quick'
+  | 'edited'
+  | 'layers'
+  | 'compare'
+  | 'controls'
+  | 'edit';
 export function LayerCamera(props: { example?: LayerExample }) {
   const initial = createInitialState();
-  let stack = createLayers(initial);
+  let camera = createLayers(initial);
+  let stack = camera;
+  // Entering a different editor starts a fresh viewport. In particular the
+  // outgoing recipe section must not animate above the incoming setting.
+  const [session, setSession] = createSignal(1);
+  const newView = () => setSession((n) => n + 1);
+  const [context, setContext] = createSignal<EditorLayers['context']>('live');
+  const [list, setList] = createSignal<{ mode: ListMode; assign?: LayerRecipe; start?: Place }>();
+  let listKey: (k: CameraKey) => void;
+  let undo: (() => void) | undefined;
+  let returnList = false;
+  let liveState = camera.project(initial);
+  let origin: Place | undefined;
+  const asShot = createInitialState({ mode: 'raw', crop: 1, slot: '', recipeName: 'AS SHOT' });
+
   const [without, setWithout] = createSignal(false);
   const [state, setState] = createSignal(enterSection(stack.project(initial), 'recipe'));
   const [page, setPage] = createSignal<Page>();
@@ -172,6 +198,32 @@ export function LayerCamera(props: { example?: LayerExample }) {
     });
   }
   function choose(l: number) {
+    if (context() === 'recipe') {
+      overview();
+      return;
+    }
+    if (context() === 'raw') {
+      const a = stack.layers[l];
+      push(
+        {
+          title: stack.name(l),
+          rows: () =>
+            [-1, ...a.slots.keys()].map((j) =>
+              row(
+                slot(l, j),
+                () => {
+                  stack.activate(l, j);
+                  pop();
+                },
+                undefined,
+                { checked: a.active === j, icon: tint(l), candidate: { layer: l, slot: j } },
+              ),
+            ),
+        },
+        a.active + 1,
+      );
+      return;
+    }
     const a = stack.layers[l];
     push(
       {
@@ -262,6 +314,7 @@ export function LayerCamera(props: { example?: LayerExample }) {
     );
   }
   function editImage(l: number, solo: boolean) {
+    newView();
     stack.select(l, solo);
     setWithout(false);
     close();
@@ -288,6 +341,10 @@ export function LayerCamera(props: { example?: LayerExample }) {
     }));
   }
   function inspect(id: string) {
+    if (context() === 'raw') {
+      overview();
+      return;
+    }
     const i = ids.indexOf(id);
     if (i < 0) return;
     push({
@@ -384,240 +441,244 @@ export function LayerCamera(props: { example?: LayerExample }) {
   function copy(r?: LayerRecipe) {
     rename(r ? r.name + ' 2' : 'Combined', (name) => {
       const created = stack.copy(name, r);
-      detail(created);
+      openRecipe(created);
     });
   }
-  function detail(r: LayerRecipe) {
-    push({
-      title: r.name,
-      preview: r,
-      rows: () => [
-        row('ADD TO FAVORITES', () => places(r)),
-        row('EDIT SETTINGS', () => membership(r), String(r.included.size)),
-        ...(r.draft.size
-          ? [
-              row('SAVE CHANGES', () => {
-                stack.commit(r);
-                refresh();
-              }),
-              row('RESET CHANGES', () => {
-                stack.reset(r);
-                refresh();
-              }),
-            ]
-          : []),
-        row(
-          'RENAME',
-          () =>
-            rename(r.name, (v) => {
-              r.name = v;
-              pop();
-            }),
-          undefined,
-          { disabled: r.protected },
-        ),
-        row('SAVE AS NEW', () => copy(r)),
-      ],
-    });
-  }
-  function library(pick?: (r: LayerRecipe) => void) {
+  function library(pick: (r: LayerRecipe) => void) {
     push({
       title: 'LIBRARY',
+      full: true,
       rows: () => [
-        ...(pick
-          ? [row('NEW RECIPE', () => rename('', (name) => pick(stack.recipe(name, {}))))]
-          : []),
-        ...stack.library.map((r) =>
-          row(r.name, () => (pick ? pick(r) : detail(r)), r.included.size + ' SETTINGS'),
+        row('NEW RECIPE', () => rename('', (name) => pick(camera.recipe(name, {})))),
+        ...camera.library.map((r) => row(r.name, () => pick(r), r.included.size + ' SETTINGS')),
+      ],
+    });
+  }
+  function showList(mode: ListMode, assign?: LayerRecipe, start?: Place) {
+    if (mode === 'edit') undo = camera.checkpoint();
+    setList({ mode, assign, start });
+  }
+  function places(r: LayerRecipe) {
+    showList('assign', r);
+  }
+  function edit() {
+    returnList = false;
+    showList('edit');
+  }
+  function dismissList(cancel: boolean) {
+    if (list()?.mode === 'edit') {
+      if (cancel) undo?.();
+      undo = undefined;
+      if (returnList) {
+        showList('browse');
+        refresh();
+        return;
+      }
+    }
+    const wasBrowse = list()?.mode === 'browse';
+    setList(undefined);
+    refresh();
+    if (wasBrowse) shooting();
+  }
+  function toggleList(start?: Place) {
+    if (list()?.mode === 'edit') dismissList(false);
+    else {
+      returnList = true;
+      showList('edit', undefined, start);
+    }
+  }
+  function openRow({ l, j }: Place) {
+    const a = camera.layers[l],
+      mode = list()?.mode;
+    if (j === undefined) {
+      push({
+        title: camera.name(l),
+        rows: () => [
+          row('RENAME LAYER', () =>
+            rename(
+              camera.name(l),
+              (name) => {
+                a.name = name;
+                pop();
+              },
+              true,
+            ),
+          ),
+          row(
+            'Q TILE',
+            () => {
+              a.tile = !a.tile;
+              refresh();
+            },
+            a.tile ? 'ON' : 'OFF',
+          ),
+          ...(l
+            ? [
+                row(
+                  'REMOVE LAYER',
+                  () => {
+                    camera.removeLayer(l);
+                    pop();
+                  },
+                  undefined,
+                  { follows: 'destroys' },
+                ),
+              ]
+            : []),
+        ],
+      });
+      return;
+    }
+    const r = a.slots[j];
+    if (mode === 'browse') {
+      openRecipe(r, { l, j });
+      return;
+    }
+    const assigned = list()?.assign;
+    if (assigned) {
+      a.slots[j] = assigned;
+      dismissList(false);
+      return;
+    }
+    push({
+      title: camera.code(l, j) + ' ' + r.name,
+      rows: () => [
+        row('REPLACE', () =>
+          library((next) => {
+            if (!camera.library.includes(next)) camera.library.push(next);
+            a.slots[j] = next;
+            pop();
+            pop();
+          }),
+        ),
+        row(
+          'REMOVE FROM LAYER',
+          () => {
+            camera.remove(l, j);
+            pop();
+          },
+          undefined,
+          { follows: 'destroys' },
         ),
       ],
     });
   }
-  function places(r: LayerRecipe) {
-    push({ title: 'ADD TO FAVORITES', full: true, rows: () => arrangement(r) });
-  }
-  function arrangement(recipe?: LayerRecipe) {
-    function add(l: number, j: number, newLayer = false) {
-      const save = (r: LayerRecipe) => {
-        stack.insert(l, j, r, newLayer);
-        if (recipe) {
-          stack.activate(l, j);
-          close();
-        } else pop();
-      };
-      if (recipe) save(recipe);
-      else library(save);
+  function append(l: number, newLayer: boolean) {
+    const assign = list()?.assign;
+    function add(r: LayerRecipe) {
+      camera.insert(l, newLayer ? 0 : camera.layers[l].slots.length, r, newLayer);
+      if (assign) dismissList(false);
+      else pop();
     }
-    return stack.layers.flatMap((a, l) => {
-      const rows: Row[] = [];
-      const grip = () => (
-        <span class="layer-grip" style={{ color: stack.color(l) }}>
-          ☰
-        </span>
-      );
-      rows.push(
-        row(
-          stack.name(l),
-          () =>
-            push({
-              title: stack.name(l),
-              rows: () => [
-                row('RENAME LAYER', () =>
-                  rename(
-                    stack.name(l),
-                    (v) => {
-                      a.name = v;
-                      pop();
-                    },
-                    true,
-                  ),
-                ),
-                ...(l
-                  ? [
-                      row('MOVE LAYER', () => moveTo(l), undefined, {
-                        disabled: stack.layers.length < 3,
-                      }),
-                      row(
-                        'REMOVE LAYER',
-                        () => {
-                          stack.removeLayer(l);
-                          pop();
-                        },
-                        undefined,
-                        { follows: 'destroys' },
-                      ),
-                    ]
-                  : []),
-              ],
-            }),
-          recipe ? '' : l ? 'LAYER ' + (l + 1) : 'LAYER 1',
-          { icon: l && !recipe ? grip : tint(l), place: { l }, disabled: !!recipe },
-        ),
-      );
-      for (let j = 0; j <= a.slots.length; j++) {
-        if (a.slots.length < 10 && (recipe || j === a.slots.length))
-          rows.push(
-            row('+ CREATE ' + stack.code(l, j), () => add(l, j), stack.name(l), {
-              place: { l, j },
-            }),
-          );
-        const r = a.slots[j];
-        if (!r) continue;
-        rows.push(
-          row(
-            slot(l, j),
-            () => {
-              if (recipe) {
-                a.slots[j] = recipe;
-                stack.activate(l, j);
-                close();
-                return;
-              }
-              push({
-                title: stack.code(l, j),
-                rows: () => [
-                  row('MOVE ' + stack.code(l, j), () => moveTo(l, j)),
-                  row('EDIT SETTINGS', () => membership(r)),
-                  ...(a.slots.length < 10
-                    ? [
-                        row('INSERT ABOVE', () => {
-                          pop();
-                          add(l, j);
-                        }),
-                        row('INSERT BELOW', () => {
-                          pop();
-                          add(l, j + 1);
-                        }),
-                      ]
-                    : []),
-                  row('REPLACE', () =>
-                    library((next) => {
-                      a.slots[j] = next;
-                      if (!stack.library.includes(next)) stack.library.push(next);
-                      pop();
-                      pop();
-                    }),
-                  ),
-                  row(
-                    'REMOVE ' + stack.code(l, j),
-                    () => {
-                      stack.remove(l, j);
-                      pop();
-                    },
-                    r.name,
-                    { follows: 'destroys' },
-                  ),
-                ],
-              });
-            },
-            recipe ? 'REPLACE' : a.active === j ? 'ACTIVE' : '',
-            { icon: recipe ? tint(l) : grip, place: { l, j } },
-          ),
-        );
-      }
-      rows.push(row('+ CREATE LAYER', () => add(l + 1, 0, true), 'C' + (10 * (l + 1) + 1)));
-      return rows;
-    });
+    if (assign) add(assign);
+    else library(add);
   }
-  function moveTo(l: number, j?: number) {
-    const title = j === undefined ? stack.name(l) : slot(l, j);
-    const destinations = stack.layers.flatMap((a, to) => {
-      if (j === undefined)
-        return to === 0
-          ? []
-          : [
-              row(
-                stack.name(to),
-                () => {
-                  stack.moveLayer(l, to);
-                  finish(to);
-                },
-                'LAYER ' + (to + 1),
-                { checked: l === to, icon: tint(to) },
-              ),
-            ];
-      const size = a.slots.length;
-      const count = size + Number(l !== to && size < 10);
-      return Array.from({ length: count }, (_, at) =>
-        row(
-          stack.code(to, at),
-          () => {
-            stack.moveSlot(l, j, to, at);
-            finish(to, at);
-          },
-          at === size ? 'END' : (to !== l && size === 10 ? 'SWAP · ' : '') + a.slots[at].name,
-          {
-            section: at === 0 ? stack.name(to) : undefined,
-            checked: to === l && at === j,
-            icon: tint(to),
-          },
-        ),
-      );
-    });
-    function finish(l: number, j?: number) {
-      pop();
-      pop();
-      const parent = history.at(-1);
-      if (parent)
-        point(
-          parent.page.rows().findIndex((r) => r.place?.l === l && r.place.j === j),
-          parent.page,
-        );
-    }
-    push(
-      { title: 'MOVE ' + title, full: true, rows: () => destinations },
-      destinations.findIndex((r) => r.checked),
-    );
+  function live() {
+    newView();
+    if (stack === camera) liveState = state();
+    stack = camera;
+    setContext('live');
+    setList(undefined);
+    close();
+    setState(camera.project({ ...liveState, mode: 'live', compare: null, filmOnly: false }));
   }
-  function edit() {
-    const rollback = stack.checkpoint();
+  function shooting() {
+    live();
     push({
-      title: 'EDIT LAYERS',
+      title: 'SHOOTING MENU',
+      screen: 'shooting',
       full: true,
-      rows: () => [...arrangement(), row('DONE', () => pop())],
-      cancel: rollback,
-      done: () => pop(),
+      rows: () => [
+        ...['color', 'wb', 'highlight', 'shadow', 'sharp'].map((id) => {
+          const i = ids.indexOf(id);
+          return row(
+            camera.labels[i],
+            () => {
+              close();
+              newView();
+              setState((s) => ({
+                ...s,
+                focus: { kind: 'setting', id },
+                collapsed: {
+                  ...s.collapsed,
+                  recipe: true,
+                  color: false,
+                  light: false,
+                  detail: false,
+                },
+                scrollTo:
+                  id === 'sharp'
+                    ? 'detail'
+                    : id === 'highlight' || id === 'shadow'
+                      ? 'light'
+                      : 'color',
+              }));
+            },
+            camera.value(i),
+          );
+        }),
+        row(
+          'EDIT/SAVE CUSTOM SETTING',
+          () => {
+            pop();
+            showList('browse');
+          },
+          undefined,
+          { follows: 'opens' },
+        ),
+        row('SELECT CUSTOM SETTING', () => overview(), undefined, { follows: 'opens' }),
+      ],
     });
+  }
+  function openRecipe(r: LayerRecipe, from?: Place) {
+    if (stack === camera) liveState = state();
+    origin = from;
+    setList(undefined);
+    close();
+    newView();
+    stack = createLayers(initial, true, {
+      kind: 'recipe',
+      recipe: r,
+      code: from ? camera.code(from.l, from.j) : 'LIBRARY',
+    });
+    setContext('recipe');
+    setState(enterSection(stack.project(initial), 'recipe'));
+  }
+  function raw() {
+    if (stack === camera) liveState = state();
+    setList(undefined);
+    close();
+    newView();
+    stack = createLayers(asShot, true, {
+      kind: 'raw',
+      layers: camera.layers,
+      library: camera.library,
+    });
+    setContext('raw');
+    setState(enterSection(stack.project(asShot), 'recipe'));
+  }
+  function playback() {
+    if (context() !== 'live') {
+      live();
+      return;
+    }
+    push({ title: 'PLAYBACK', screen: 'playback', rows: () => [row('EDIT', raw, 'DSCF0412.RAF')] });
+  }
+  function browseLibrary() {
+    push({
+      title: 'LIBRARY',
+      full: true,
+      rows: () =>
+        camera.library.map((r) => row(r.name, () => openRecipe(r), r.included.size + ' SETTINGS')),
+    });
+  }
+  function leaveEditor() {
+    const here = context();
+    live();
+    if (here === 'recipe') {
+      showList('browse', undefined, origin);
+      if (!origin) browseLibrary();
+    } else if (here === 'live') shooting();
   }
   function binding(n: number) {
     push({
@@ -744,6 +805,37 @@ export function LayerCamera(props: { example?: LayerExample }) {
       choose(item);
       return true;
     }
+    if (context() === 'recipe') {
+      const r = stack.active(0);
+      if (item === 'move') places(r);
+      else if (item === 'control') membership(r);
+      else if (item === 'save') {
+        stack.commit(r);
+        refresh();
+      } else if (item === 'reset') {
+        stack.reset(r);
+        refresh();
+      } else if (item === 'saveas')
+        rename(r.name + ' 2', (name) => openRecipe(camera.copy(name, r)));
+      else return false;
+      return true;
+    }
+    if (context() === 'raw') {
+      if (item === 'reset') raw();
+      else if (item === 'open')
+        push({
+          title: 'LIBRARY PRESETS',
+          rows: () =>
+            stack.library.map((r) =>
+              row(r.name, () => {
+                stack.applyPreset(r);
+                pop();
+              }),
+            ),
+        });
+      else return false;
+      return true;
+    }
     switch (item) {
       case 'quick':
         quick();
@@ -752,6 +844,7 @@ export function LayerCamera(props: { example?: LayerExample }) {
         copy();
         break;
       case 'stack':
+        if (!stack.solo()) stack.layers.forEach((a) => (a.active = -1));
         stack.select(stack.target());
         overview();
         break;
@@ -762,7 +855,7 @@ export function LayerCamera(props: { example?: LayerExample }) {
         edit();
         break;
       case 'open':
-        library();
+        browseLibrary();
         break;
       default:
         return false;
@@ -774,7 +867,9 @@ export function LayerCamera(props: { example?: LayerExample }) {
       l = stack.target();
     const comparison = stack.compose(stack.solo() ? 'all' : without() ? 'without' : 'saved');
     return {
-      panel: !!page(),
+      context: context(),
+      playback,
+      panel: !!page() || !!list(),
       active: stack.layers.map((_, i) => stack.mark(i)),
       rows: stack.compose().rows,
       solo: stack.solo() ? stack.code(l) : '',
@@ -786,12 +881,14 @@ export function LayerCamera(props: { example?: LayerExample }) {
       action,
       confirm: () => send('ok'),
       comparison:
-        s.compare && stack.active(l)
-          ? {
-              ...comparison,
-              label: stack.solo() ? 'STACK' : without() ? 'NO ' + stack.code(l) : 'SAVED',
-            }
-          : undefined,
+        s.compare && context() === 'raw'
+          ? { film: asShot.film, recipe: asShot.recipe, label: 'AS SHOT' }
+          : s.compare && stack.active(l)
+            ? {
+                ...comparison,
+                label: stack.solo() ? 'STACK' : without() ? 'NO ' + stack.code(l) : 'SAVED',
+              }
+            : undefined,
     };
   });
   function update(next: UnifiedState) {
@@ -821,13 +918,32 @@ export function LayerCamera(props: { example?: LayerExample }) {
       p = page(),
       k = naming();
     if (k) {
-      if (key !== 'layers' && key !== 'compare' && key !== 'fn1') type(press(k, key));
+      if (key !== 'menu' && key !== 'layers' && key !== 'compare' && key !== 'fn1')
+        type(press(k, key));
+      return;
+    }
+    if (key === 'menu') {
+      if (!p && !list()) shooting();
+      else if (p) pop(true);
+      else dismissList(true);
+      return;
+    }
+    if (list() && !p) {
+      if (key !== 'layers' && key !== 'compare' && key !== 'fn1') listKey(key);
+      return;
+    }
+    if (key === 'layers' && p?.screen === 'shooting') {
+      overview();
+      return;
+    }
+    if (key === 'play' && p?.screen === 'shooting') {
+      pop();
+      playback();
       return;
     }
     if (p) {
       const selected = rows()[focus()];
       if (key === 'back' || key === 'q' || (key === 'left' && !selected?.turn)) pop(true);
-      else if (key === 'fn' && p.done) p.done();
       else if (key === 'ok' || (key === 'right' && !selected?.turn)) tap(focus());
       else if (
         key === 'up' ||
@@ -851,6 +967,24 @@ export function LayerCamera(props: { example?: LayerExample }) {
       !s.pad &&
       !s.cropAdjust &&
       !s.control;
+    if (free && key === 'play') {
+      playback();
+      return;
+    }
+    if (free && key === 'fn1' && context() !== 'live') return;
+    if (
+      free &&
+      key === 'back' &&
+      !s.compare &&
+      (s.focus.kind === 'rail' || (context() === 'recipe' && s.focus.kind === 'recipe'))
+    ) {
+      leaveEditor();
+      return;
+    }
+    if (free && key === 'q' && !s.compare && context() !== 'live') {
+      overview();
+      return;
+    }
     if (free && key === 'q' && !s.compare) {
       quick();
       return;
@@ -886,7 +1020,25 @@ export function LayerCamera(props: { example?: LayerExample }) {
     update(press(s, key));
   }
   function showExample(hash: string) {
-    if (hash === '#compare') {
+    if (!hash) {
+      shooting();
+      return;
+    }
+    if (hash === '#shooting') shooting();
+    else if (hash === '#seam') showList('edit', undefined, { l: 0, j: 6 });
+    else if (hash === '#favorites') showList('browse');
+    else if (hash === '#recipe') openRecipe(camera.library[0]);
+    else if (hash === '#raw') raw();
+    else if (hash === '#playback') playback();
+    else if (hash === '#color') {
+      newView();
+      setState((s) => ({
+        ...s,
+        focus: { kind: 'setting', id: 'color' },
+        collapsed: { ...s.collapsed, recipe: true, color: false },
+        scrollTo: 'color',
+      }));
+    } else if (hash === '#compare') {
       editImage(stack.layers.length - 1, false);
       setWithout(true);
       setState((s) => ({ ...s, compare: { b: 'opened', split: 0.5 } }));
@@ -905,7 +1057,7 @@ export function LayerCamera(props: { example?: LayerExample }) {
   onSettled(() =>
     untrack(() => {
       if (!props.example && new URLSearchParams(location.search).has('base')) {
-        stack = createLayers(initial, true);
+        camera = stack = createLayers(initial, true);
         refresh();
       }
       showExample(props.example ? '#' + props.example : location.hash);
@@ -913,6 +1065,7 @@ export function LayerCamera(props: { example?: LayerExample }) {
   );
   const candidate = () => rows()[focus()]?.candidate;
   const picture = createMemo(() => {
+    if (page()?.screen === 'playback') return asShot;
     const proposed = candidate();
     if (proposed) {
       const { recipe, film, filmId } = stack.compose('live', proposed);
@@ -927,13 +1080,17 @@ export function LayerCamera(props: { example?: LayerExample }) {
       glass={designLook()}
       accent={SWATCHES[DEFAULT_ACCENTS.rec]}
     >
-      <UnifiedEditor
-        s={picture()}
-        set={(next) => {
-          if (!page()) update(next);
-        }}
-        layers={view()}
-      />
+      <Show when={session()} keyed>
+        {(_session) => (
+          <UnifiedEditor
+            s={picture()}
+            set={(next) => {
+              if (!page() && !list()) update(next);
+            }}
+            layers={view()}
+          />
+        )}
+      </Show>
       <Show when={candidate()}>
         {(c) => (
           <Show when={stack.layers[c().layer].active !== c().slot}>
@@ -951,27 +1108,25 @@ export function LayerCamera(props: { example?: LayerExample }) {
           </div>
         )}
       </Show>
+      <Show when={list()} keyed>
+        {(config) => (
+          <Organizer
+            stack={camera}
+            revision={state()}
+            mode={config.mode}
+            start={config.start}
+            connect={(send) => (listKey = send)}
+            close={dismissList}
+            toggle={toggleList}
+            library={browseLibrary}
+            open={openRow}
+            add={append}
+            changed={refresh}
+          />
+        )}
+      </Show>
       <Show when={page()}>
-        <div
-          class={page()?.full ? 'layer-panel layer-full' : 'layer-panel'}
-          ref={(el) =>
-            installGrip(el, rows, scroll, setScroll, point, (from, to) => {
-              if (from.j === undefined) stack.moveLayer(from.l, to.l);
-              else
-                stack.moveSlot(
-                  from.l,
-                  from.j,
-                  to.l,
-                  Math.min(
-                    to.j ?? 0,
-                    stack.layers[to.l].slots.length -
-                      Number(from.l === to.l || stack.layers[to.l].slots.length === 10),
-                  ),
-                );
-              refresh();
-            })
-          }
-        >
+        <div class={page()?.full ? 'layer-panel layer-full' : 'layer-panel'}>
           <Show
             when={page()?.quick}
             fallback={
@@ -984,8 +1139,8 @@ export function LayerCamera(props: { example?: LayerExample }) {
                 tap={(id) => tap(+id)}
                 legend={[
                   { cap: 'ok', label: 'SELECT' },
-                  ...(page()?.done ? [{ cap: 'fn' as const, label: 'DONE' }] : []),
-                  { cap: 'back', label: page()?.done ? 'CANCEL' : 'BACK' },
+
+                  { cap: 'back', label: 'BACK' },
                 ]}
                 send={(k) => {
                   if (k === 'ok' || k === 'back' || k === 'fn') send(k);
@@ -1050,73 +1205,12 @@ export function LayerCamera(props: { example?: LayerExample }) {
         send={send}
         keys={[
           ...PROTOTYPE_KEYS,
+          { key: 'menu', label: 'MENU' },
           { key: 'layers', label: 'LAYERS' },
           { key: 'compare', label: 'A|B' },
           { key: 'fn1', label: 'Fn1' },
         ]}
       />
     </div>
-  );
-}
-
-// Capture only a grip. Ordinary drags still belong to the kit's menu scroller.
-function installGrip(
-  el: HTMLElement,
-  rows: () => Row[],
-  scroll: () => number,
-  setScroll: (n: number) => void,
-  point: (n: number) => void,
-  move: (from: NonNullable<Row['place']>, to: NonNullable<Row['place']>) => void,
-) {
-  el.addEventListener(
-    'pointerdown',
-    (e) => {
-      const grip = (e.target as Element).closest('.layer-grip');
-      if (!grip) return;
-      const source = grip.closest<HTMLElement>('[data-i]')!;
-      const from = rows()[Number(source.dataset.i)].place!;
-      e.stopPropagation();
-      el.setPointerCapture(e.pointerId);
-      source.dataset.dragging = '';
-      const box = el.querySelector('.k-rows')!.getBoundingClientRect();
-      let x = e.clientX,
-        y = e.clientY,
-        destination: HTMLElement | null = null;
-      function track() {
-        const edge = box.height / 9;
-        const dy = y < box.top + edge ? -1 : y > box.bottom - edge ? 1 : 0;
-        if (dy) setScroll(Math.max(0, Math.min(rows().length * 57 - 390, scroll() + dy * 8)));
-        const target =
-          document
-            .elementFromPoint(x, Math.max(box.top + 2, Math.min(box.bottom - 2, y)))
-            ?.closest<HTMLElement>('[data-i]') ?? null;
-        if (destination) delete destination.dataset.drop;
-        destination =
-          target && el.contains(target) && rows()[Number(target.dataset.i)]?.place ? target : null;
-        if (destination) destination.dataset.drop = '';
-      }
-      const timer = window.setInterval(() => {
-        if (!el.isConnected) clearInterval(timer);
-        else track();
-      }, 24);
-      el.onpointermove = (event) => {
-        x = event.clientX;
-        y = event.clientY;
-        track();
-      };
-      el.onpointerup = el.onpointercancel = (event) => {
-        clearInterval(timer);
-        el.onpointermove = el.onpointerup = el.onpointercancel = null;
-        delete source.dataset.dragging;
-        if (!destination) return;
-        delete destination.dataset.drop;
-        if (event.type === 'pointerup' && source !== destination) {
-          const index = Number(destination.dataset.i);
-          move(from, rows()[index].place!);
-          point(index);
-        }
-      };
-    },
-    true,
   );
 }
