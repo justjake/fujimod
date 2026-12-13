@@ -18,7 +18,7 @@ The first targets are X70 1.10 and X100T 1.11.
 | Area | In the app today | Next proof |
 | --- | --- | --- |
 | Apple | Shared SwiftUI on iPhone, iPad and Mac, four destinations, offline recipe library and editor | Read assignments from a connected camera and compare copies |
-| Android | [Kotlin binding and arm64 library](README.md#android-library) | Render and interact with the same library in Compose |
+| Android | [Compose Design Studio and arm64 library](README.md#android-library) | Add native camera and MediaStore adapters |
 | Shared core | Crux 0.17 owns the [app model](#crux-application-architecture), screen state, receiver policy and platform commands. | Exercise editing and photo selection through both native bindings |
 | Transfers | Stock PC AUTO SAVE registration, automatic or selective import, X70 QR pairing and encrypted delivery, local receipts, optional location matching | Verify both bodies, including zero new photos. Prove uninterrupted shooting separately. |
 | FujiMod | Recipe QR, camera control and transfer building blocks exist in the [SDK](../../SDK.md) | Establish which operations each body and connection can actually perform |
@@ -322,8 +322,9 @@ platforms given the same capabilities. Layout may differ.
 - [x] Use the [standard Crux Bridge and generated bindings](BRIDGE.md)
       for Set as Current. Test camera switching and history size.
 - [x] Introduce Camera, Record, Review and Settings in SwiftUI.
-- [ ] Connect the camera registry to physical cameras and render the same
-      destinations in Compose. Expand the studio to all planned scenarios.
+- [x] Render the four destinations and exercise the custom settings workflow
+      in Compose, including timeout recovery and camera switching.
+- [ ] Connect the camera registry to physical cameras. Expand the studio to all planned scenarios.
 
 ### 2. Build custom settings on the shared model
 

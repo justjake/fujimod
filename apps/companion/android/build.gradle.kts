@@ -6,6 +6,7 @@ buildscript {
 
 plugins {
     id("com.android.library") version "9.2.1"
+    id("org.jetbrains.kotlin.plugin.compose") version "2.4.21" apply false
 
 }
 
@@ -31,9 +32,10 @@ val hostCore = tasks.register<Exec>("hostCore") {
     commandLine(nativeArgs + listOf("--features", "studio"))
 }
 
-val deviceCore = tasks.register<Exec>("deviceCore") {
+fun deviceCore(studio: Boolean) = tasks.register<Exec>(if (studio) "studioCore" else "deviceCore") {
     workingDir("../core")
-    commandLine(nativeArgs + listOf("--target", rustTarget, "--release"))
+    commandLine(nativeArgs + listOf("--target", rustTarget) +
+        if (studio) listOf("--features", "studio") else listOf("--release"))
     doFirst {
         val sdk = checkNotNull(System.getenv("ANDROID_HOME")) { "Set ANDROID_HOME" }
         val bin = file("$sdk/ndk/$ndkRelease/toolchains/llvm/prebuilt").listFiles()
@@ -52,10 +54,14 @@ abstract class PackageCore : DefaultTask() {
     }
 }
 
+val studioCore = deviceCore(true)
+val releaseCore = deviceCore(false)
 androidComponents.onVariants { variant ->
+    val studio = variant.buildType == "debug"
+    val profile = if (studio) "debug" else "release"
     val native = tasks.register<PackageCore>("packageCore_" + variant.name) {
-        dependsOn(deviceCore)
-        library.set(output.map { it.file("$rustTarget/release/libfujimod_companion.so") })
+        dependsOn(if (studio) studioCore else releaseCore)
+        library.set(output.map { it.file("$rustTarget/$profile/libfujimod_companion.so") })
     }
     variant.sources.jniLibs?.addGeneratedSourceDirectory(native, PackageCore::directory)
 }

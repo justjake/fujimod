@@ -21,3 +21,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "companion-core"
+include(":app")
