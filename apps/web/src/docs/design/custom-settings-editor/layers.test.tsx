@@ -1,113 +1,106 @@
-import { expect, test, vi } from 'vite-plus/test';
-import { mountLayers } from './layers';
+import { expect, test } from 'vite-plus/test';
+import { createInitialState, NEUTRAL_RECIPE } from '../../../features/playback/editor/model';
+import { develop } from '../../../features/playback/editor/picture';
+import { createLayers } from './layers';
 
-test('inserting slots and layers preserves active recipes and their dial assignments', () => {
-  const host = document.createElement('div');
-  document.body.append(host);
-  const root = host.attachShadow({ mode: 'open' });
-  const click = (selector: string) => root.querySelector<HTMLButtonElement>(selector)!.click();
-  const create = (selector: string) => {
-    click(selector);
-    root.querySelector<HTMLSelectElement>('select')!.value = '0';
-    click('.slotform .primary');
-  };
-  const original = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView');
-  const scroll = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
-  Element.prototype.scrollIntoView = vi.fn();
-  try {
-    mountLayers(root);
-    const dialog = root.querySelector('dialog')!;
-    dialog.showModal = () => {
-      dialog.open = true;
-    };
-    dialog.close = () => {
-      dialog.open = false;
-    };
-    click('[data-order]');
-    create('[data-insert="11"]');
-    expect(root.querySelector('#slots-1 .entry:nth-child(2)')?.textContent).toContain('Soft fade');
-    create('[data-newlayer="1"]');
-    expect(root.querySelector('#slots-1 .code')?.textContent).toBe('C11');
-    click('[data-close]');
-    expect(root.querySelector('[data-swipe="2"]')?.textContent).toContain('Golden hour');
-    click('[data-tab="3"]');
-    expect(root.querySelector('[data-map="2"]')?.textContent).toContain('C23');
-  } finally {
-    scroll.mockRestore();
-    if (original) Object.defineProperty(Element.prototype, 'scrollIntoView', original);
-    else Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
-    host.remove();
+test('a color edit belongs to the winner and comparison removes only that layer', () => {
+  const initial = createInitialState(),
+    stack = createLayers(initial);
+  const s = stack.project(initial);
+  expect(stack.compose().rows.color.map((m) => m.code)).toEqual(['C1', 'C11', 'C21']);
+  stack.update(s, { ...s, recipe: { ...s.recipe, color: 2 } });
+  expect(stack.active(2).draft.get(4)).toBe(2);
+  stack.select(2);
+  expect(stack.compose('without').recipe.color).toBe(3);
+  expect(stack.compose('saved').recipe.color).toBe(4);
+  expect(stack.compose().recipe.color).toBe(2);
+  stack.include(stack.active(2), 4, true);
+  expect(stack.active(2).draft.size).toBe(0);
+  stack.include(stack.active(2), 4, false);
+  expect(stack.compose().recipe.color).toBe(3);
+});
+test('solo edits the lower recipe while flattening keeps all winners', () => {
+  const initial = createInitialState(),
+    stack = createLayers(initial);
+  stack.select(0, true);
+  const s = stack.project(initial);
+  const next = stack.update(s, {
+    ...s,
+    recipeAutoUpdate: true,
+    recipe: { ...s.recipe, color: 2 },
+    film: { ...s.film },
+  });
+  expect(next.recipe.color).toBe(2);
+  expect(stack.active(0).draft.size).toBe(0);
+  expect(stack.copy('All').values[4]).toBe(4);
+  stack.select(0);
+  expect(stack.compose().recipe.color).toBe(4);
+  stack.active(2).protected = true;
+  stack.change(stack.active(2), 4, 0);
+  expect(stack.compose().recipe.color).toBe(4);
+});
+test('assignments follow moved slots, even with duplicate recipes, and cancel restores groups', () => {
+  const stack = createLayers(createInitialState()),
+    undo = stack.checkpoint();
+  const golden = stack.active(1);
+  stack.insert(1, 0, golden);
+  stack.moveSlot(1, 1, 2, 2);
+  stack.moveLayer(2, 1);
+  stack.use(1);
+  expect(stack.active(1)).toBe(golden);
+  expect(stack.code(1)).toBe('C13');
+  stack.remove(1, 2);
+  expect(stack.assigned(1)).toBe(-1);
+  undo();
+  expect(stack.code(1)).toBe('C11');
+  expect(stack.assigned(1)).toBe(1);
+  expect(stack.active(1)).toBe(stack.library.find((r) => r.name === 'Golden hour'));
+});
+test('a new layer starts at C11 and can be switched off independently', () => {
+  const stack = createLayers(createInitialState(), true);
+  stack.insert(1, 0, stack.library[0], true);
+  expect(stack.code(1)).toBe('C11');
+  stack.step(1, 1);
+  expect(stack.code(1)).toBe('OFF');
+  expect(stack.code(0)).toBe('C1');
+});
+test('range, priority and detail affect the picture and film-only bypasses them', () => {
+  const pixels = Uint8ClampedArray.from({ length: 7 * 7 * 4 }, (_, i) =>
+    i % 4 === 3 ? 255 : 60 + ((i * 53) % 190),
+  );
+  const src = { w: 7, h: 7, pixels, histogram: [] };
+  const { film } = createInitialState();
+  function render(changes: Record<string, number>, only = false) {
+    const out = { data: new Uint8ClampedArray(pixels.length) } as ImageData;
+    develop(film, { ...NEUTRAL_RECIPE, ...changes }, only, src, out);
+    return out.data;
+  }
+  const changes: Record<string, number>[] = [
+    { dr: 3 },
+    { priority: 2 },
+    { sharp: 4 },
+    { clarity: 9 },
+    { nr: 2 },
+    { nr: 8 },
+  ];
+  for (const setting of changes) {
+    expect(render(setting)).not.toEqual(render({}));
+    expect(render(setting, true)).toEqual(render({}, true));
   }
 });
 
-import { createInitialState, cloneFilm } from '../../../features/playback/editor/model';
-import type { EditorLayers } from '../../../features/playback/editor/unified-editor';
-
-function editor() {
-  const host = document.createElement('div');
-  const root = host.attachShadow({ mode: 'open' });
-  let state = createInitialState();
-  let layers!: EditorLayers;
-  const controller = mountLayers(root, {
-    read: () => state,
-    publish: (next, view) => {
-      state = next;
-      layers = view;
-    },
-  });
-  return {
-    root,
-    get state() {
-      return state;
-    },
-    get layers() {
-      return layers;
-    },
-    change: (id: string, value: number) =>
-      controller.update(state, { ...state, recipe: { ...state.recipe, [id]: value } }),
-    update: controller.update,
-    click: (selector: string) => root.querySelector<HTMLButtonElement>(selector)!.click(),
-  };
-}
-
-test('a dial changes the editor and a camera edit belongs to the winning slot', () => {
-  const e = editor();
-  expect(e.layers.rows.color.map((m) => m.code)).toEqual(['C1', 'C11', 'C21']);
-  e.change('color', 0);
-  expect(e.layers.active.filter((m) => m.dirty).map((m) => m.code)).toEqual(['C21']);
-  e.click('[data-tab="3"]');
-  e.click('[data-use="4"]');
-  expect(e.state.recipe.color).toBe(3);
-  e.click('[data-use="5"]');
-  expect(e.state.recipe.color).toBe(0);
-  e.layers.action('save');
-  expect(e.state.savedRecipe.color).toBe(0);
-  expect(e.layers.active[2].dirty).toBe(false);
-});
-
-test('solo can edit an overridden setting and reset it without changing other slots', () => {
-  const e = editor();
-  e.click('[data-solo="1"]');
-  expect(e.state.slot).toBe('C11');
-  e.change('color', 0);
-  e.click('[data-solo="1"]');
-  expect(e.state.recipe.color).toBe(4);
-  e.click('[data-solo="1"]');
-  expect(e.state.recipe.color).toBe(0);
-  e.layers.action('reset');
-  expect(e.state.recipe.color).toBe(3);
-});
-
-test('inline film edits stay with a recipe across slot changes', () => {
-  const e = editor();
-  const original = e.state.film.knots[0];
-  const film = cloneFilm(e.state.film);
-  film.knots[0] += 0.02;
-  e.update(e.state, { ...e.state, film });
-  e.layers.action('save');
-  e.click('[data-next="0"]');
-  expect(e.state.filmId).toBe('provia');
-  e.click('[data-prev="0"]');
-  expect(e.state.filmId).toBe('classic-chrome');
-  expect(e.state.film.knots[0]).toBeCloseTo(original + 0.02);
+test('a Library preview and a saved film edit leave unrelated slots intact', () => {
+  const initial = createInitialState(),
+    stack = createLayers(initial);
+  const s = stack.project(initial);
+  const preview = stack.preview(s, stack.library[0]);
+  expect(preview.recipe.color).toBe(1);
+  expect(stack.compose().recipe.color).toBe(4);
+  const film = { ...s.film, base: 1 };
+  stack.update(s, { ...s, film });
+  stack.saveSetting(stack.active(0), 0);
+  expect(stack.compose('saved').film).toEqual(film);
+  stack.removeLayer(1);
+  expect(stack.assigned(1)).toBe(-1);
+  expect(stack.code(1)).toBe('C11');
 });

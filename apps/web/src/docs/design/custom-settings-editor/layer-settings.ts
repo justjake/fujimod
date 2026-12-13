@@ -18,12 +18,6 @@ export type LayerRecipe = {
   filmDraft?: Film;
 };
 
-import type { EditorLayers } from '../../../features/playback/editor/unified-editor';
-export type LayerHost = {
-  read: () => UnifiedState;
-  publish: (state: UnifiedState, view: EditorLayers) => void;
-};
-
 // Reuse the editor's actual choice order, including nonnumeric noise reduction levels.
 const keys = [
   'film',

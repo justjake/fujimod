@@ -723,6 +723,10 @@ function ToolHeading(props: {
 
 export type LayerMark = { id: number; name: string; code: string; color: string; dirty: boolean };
 export type EditorLayers = {
+  panel: boolean;
+  comparison?: { film: Film; recipe: UnifiedState['recipe']; label: string };
+  quick: () => void;
+  confirm: () => void;
   active: LayerMark[];
   rows: Record<string, LayerMark[]>;
   solo: string;
@@ -1279,6 +1283,7 @@ export function UnifiedEditor(props: {
     const c = s().compare;
     if (!c) return undefined;
     if (c.b === 'opened') {
+      if (props.layers?.comparison) return { ...props.layers.comparison, split: c.split };
       if (s().versioned && s().versions?.[0]) {
         const asShot = s().versions![0];
         return { film: asShot.film, recipe: asShot.recipe, split: c.split };
@@ -1391,6 +1396,10 @@ export function UnifiedEditor(props: {
       default:
         return undefined;
     }
+  };
+  const contributors = () => {
+    const f = s().focus;
+    return props.layers?.rows[f.kind === 'setting' ? f.id : isInFilmArea(f) ? 'film' : ''] ?? [];
   };
   const hudEdited = () => {
     const f = s().focus;
@@ -2123,7 +2132,7 @@ export function UnifiedEditor(props: {
               c().b === 'opened'
                 ? s().versioned
                   ? versionLabel(0)
-                  : 'SAVED'
+                  : (props.layers?.comparison?.label ?? 'SAVED')
                 : BASES[c().b as number].name;
             return (
               <>
@@ -2153,7 +2162,16 @@ export function UnifiedEditor(props: {
                     top: `${topHudY()}px`,
                   }}
                 >
-                  <KeyHint glyph="A" label={s().frame ? '' : s().slot || s().recipeName} />
+                  <KeyHint
+                    glyph="A"
+                    label={
+                      props.layers
+                        ? props.layers.solo || 'STACK'
+                        : s().frame
+                          ? ''
+                          : s().slot || s().recipeName
+                    }
+                  />
                 </div>
                 <div
                   class="absolute right-[10px]"
@@ -3340,6 +3358,7 @@ export function UnifiedEditor(props: {
         <Show
           when={
             !props.panelHidden &&
+            !props.layers?.panel &&
             !s().cropAdjust &&
             !s().compare &&
             !s().wbShift.open &&
@@ -3365,6 +3384,27 @@ export function UnifiedEditor(props: {
             <span class={`font-medium tracking-[0.07em] whitespace-nowrap ${NOTE}`}>
               {hudTitle()}
             </span>
+            <Show when={contributors().length && !props.layers?.panel}>
+              <div class="flex gap-[7px] text-[16px] font-semibold">
+                <For each={contributors()} keyed={(m) => m.id}>
+                  {(m, i) => (
+                    <button
+                      style={{
+                        color: m().color,
+                        opacity: i() === contributors().length - 1 ? 1 : 0.72,
+                      }}
+                      onClick={() =>
+                        props.layers?.choose(props.layers.active.findIndex((a) => a.id === m().id))
+                      }
+                    >
+                      {m().code}
+                      {i() === contributors().length - 1 ? ' ' + m().name : ' ›'}
+                      {m().dirty ? ' •' : ''}
+                    </button>
+                  )}
+                </For>
+              </div>
+            </Show>
             <Show when={hudValue()}>
               {(v) => (
                 <span
@@ -3392,16 +3432,31 @@ export function UnifiedEditor(props: {
             !s().switchModal &&
             !s().reflectModal &&
             !s().qr &&
-            !s().control
+            !s().control &&
+            !props.layers?.panel
           }
         >
           <div
             class="absolute right-[10px] flex flex-col items-end gap-[6px]"
             style={{ bottom: `${screen().h - previewView().y - previewView().h + 10}px` }}
           >
+            <Show when={props.layers && !s().compare}>
+              <div class="flex gap-[6px]">
+                <KeyHint glyph="Q" label="MENU" tap={() => props.layers?.quick()} />
+                <KeyHint
+                  glyph="≡"
+                  label={props.layers?.solo ? 'SOLO ' + props.layers.solo : 'STACK'}
+                  tap={() => props.layers?.manage()}
+                />
+              </div>
+            </Show>
             <Show when={okLabel()}>
               {(label) => (
-                <KeyHint glyph="OK" label={label()} tap={() => update(press(s(), 'ok'))} />
+                <KeyHint
+                  glyph="OK"
+                  label={label()}
+                  tap={() => (props.layers ? props.layers.confirm() : update(press(s(), 'ok')))}
+                />
               )}
             </Show>
             <Show when={!s().fullCurve}>
@@ -3428,7 +3483,7 @@ export function UnifiedEditor(props: {
                   />
                 </Show>
                 <KeyHint
-                  glyph="Q"
+                  glyph={props.layers ? '⇆' : 'Q'}
                   label="A|B"
                   accent={Boolean(s().compare)}
                   tap={() => update(press(s(), 'q'))}
