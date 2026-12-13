@@ -258,22 +258,20 @@ jobs:
       - *companion-checkout
       - *companion-merge
       - *companion-tools
-      - name: Start Android 15 and test
+      - name: Prepare Companion tools and enable KVM
         run: |
-          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
-          sudo setfacl -m "u:$(whoami):rw" /dev/kvm
-          image='system-images;android-35;google_apis;x86_64'
-          sdkmanager "platforms;android-37.0" "build-tools;37.0.0" "ndk;29.0.14206865" "emulator" "$image"
-          avdmanager create avd -n studio -k "$image" -d pixel_7 <<<no
-          "$ANDROID_HOME/emulator/emulator" -avd studio -no-window -no-audio -no-boot-anim \
-            -no-snapshot -gpu swiftshader_indirect -accel on &
-          trap 'adb emu kill || true' EXIT
-          timeout 300 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 2; done'
-          for animation in window_animation_scale transition_animation_scale animator_duration_scale; do
-            adb shell settings put global "$animation" 0
-          done
           mise -C apps/companion install --locked resvg java gradle
-          mise run companion-test-android
+          sudo setfacl -m "u:$(whoami):rw" /dev/kvm
+      - name: Test on Android 15
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: '37.0'
+          system-image-api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_7
+          ndk: 29.0.14206865
+          script: mise run companion-test-android
 
   rust-tests:
     name: Rust tests ${{ matrix.shard }}/3
