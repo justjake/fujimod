@@ -42,6 +42,20 @@ size = 0x1a0000
 base = 0xfb400000
 size = 0x1a0000
 
+# Upper DDR PHY APB register ranges above the 16 KiB host page of each mailbox (0xfb1a0000 and
+# 0xfb5a0000), as on the X-E5 1.12. At the first S1 the application's DDR routine (0x14cd0f4 ->
+# 0x14c2034 / 0x14c2114) reads back every PHY register of its APB table at 0x1a79378, offsets up to
+# +0x321270; a loader start without these regions faulted at 0xfb640032 (APB 0x120019). Each region
+# runs to the end of its PHY's 4 MiB register file, the same extent the shared XP5 ROM start
+# declares, so a ROM or setup start finds its regions already backed instead of partly overlapping.
+[[ram]]
+base = 0xfb1a4000
+size = 0x25c000
+
+[[ram]]
+base = 0xfb5a4000
+size = 0x25c000
+
 # Boot SRAM, 256 KiB. The SoC profile maps it only for ROM/SD starts, but the application keeps its
 # AE and contrast AF statistics banks here (0xff800000 and 0xff8075a0, 0x75a0 bytes each). The
 # statistics model writes its frames into this RAM (the statistics block lies in declared RAM, so it
