@@ -154,7 +154,9 @@ test('the camera pad follows the drawn sidebar, remembers the selected slot and 
     expect(focused()).toContain('LIBRARY');
     pressKeys('▼', 'OK', 'BACK');
     expect(focused()).toContain('CONTROLS');
-    pressKeys('Q', '▼', '▼', '▼', 'OK');
+    pressKeys('Q', '▼', '▼', '▼');
+    expect(host.querySelectorAll('.shooting-rows > div')).toHaveLength(16);
+    pressKeys('LAYERS');
     expect(focused()).toContain('C2 Chrome');
   } finally {
     dispose();
@@ -267,4 +269,63 @@ test('shooting, individual recipes and playback enter the same editor with disti
     dispose();
     host.remove();
   }
+});
+
+test('shooting and Q show live ownership, pending edits, saves, solo and OFF on the camera pad', async () => {
+  const host = document.createElement('div');
+  document.body.append(host);
+  const dispose = render(() => <LayerCamera />, host);
+  const keys = (...sequence: string[]) => {
+    for (const key of sequence) {
+      host.querySelector<HTMLButtonElement>('button[aria-label="' + key + '"]')!.click();
+      flush();
+    }
+  };
+  const color = () => host.querySelector<HTMLElement>('.shooting-line[data-setting=color]')!;
+  const dots = () => host.querySelectorAll('.shooting-panel .k-edited').length;
+  try {
+    await new Promise<void>((done) => queueMicrotask(done));
+    expect(
+      Array.from(host.querySelectorAll('.active-layer'), (e) => e.getAttribute('data-slot')),
+    ).toEqual(['C1', 'C11', 'C21']);
+    expect(color().querySelectorAll('.owner-edges i')).toHaveLength(3);
+    expect(color().dataset.winner).toBe('C21');
+    keys('◀');
+    expect(dots()).toBe(2);
+    expect(color().querySelector('[data-winning]')?.textContent).toBe('C21');
+    keys('Fn');
+    expect(host.querySelector('.layer-panel')?.textContent).toContain('SAVE TO C11');
+    keys('OK');
+    expect(dots()).toBe(0);
+    keys('◀', 'Fn', '▼', 'OK');
+    expect(dots()).toBe(0);
+    expect(color().textContent).toContain('+1');
+    keys('▲', '◀');
+    expect(color().dataset.winner).toBe('C11');
+    keys('▶', '▲', 'Fn');
+    expect(color().querySelectorAll('.contributor')).toHaveLength(1);
+    expect(color().dataset.winner).toBe('C11');
+    keys('Fn', 'Q');
+    expect(color().dataset.winner).toBe('C21');
+    keys('Fn', 'OK', 'BACK');
+    expect(host.querySelectorAll('.active-layer')).toHaveLength(2);
+    expect(color().querySelectorAll('.contributor')).toHaveLength(3);
+    keys('BACK');
+    expect(host.querySelectorAll('.active-layer')).toHaveLength(3);
+  } finally {
+    dispose();
+    host.remove();
+  }
+});
+test('saving to a lower layer copies the visible value without clearing the winning draft', () => {
+  const camera = createLayers(createInitialState());
+  camera.setValue(4, 2);
+  camera.saveSetting(camera.active(0), 4);
+  expect(camera.active(0).values[4]).toBe(2);
+  expect(camera.active(2).draft.get(4)).toBe(2);
+  camera.setAuto(true);
+  expect(camera.active(2).draft.size).toBe(0);
+  camera.setValue(4, 1);
+  expect(camera.active(2).values[4]).toBe(1);
+  expect(camera.contributors(4).some((m) => m.dirty)).toBe(false);
 });

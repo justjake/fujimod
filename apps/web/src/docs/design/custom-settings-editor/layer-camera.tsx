@@ -1,13 +1,14 @@
-import { For, Show, createMemo, createSignal, onSettled, untrack } from 'solid-js';
+import { Show, createMemo, createSignal, onSettled, untrack } from 'solid-js';
 import { MenuView, followFocus } from '../../../design/kit/menu';
-import { TitleBar, LegendBar, Badge, EditedDot } from '../../../design/kit/pieces';
-import type { Action, Menu } from '../../../design/kit/terms';
+import { Badge } from '../../../design/kit/pieces';
+import type { Menu } from '../../../design/kit/terms';
 import { ThemedScreen } from '../../../design/kit/theme';
 import { designLook } from '../../../design/looks';
 import { SWATCHES, DEFAULT_ACCENTS } from '../../../design/themes';
 import { Fit, CameraKeys, PROTOTYPE_KEYS, type CameraKey } from '../../../design/screen';
 import {
   createInitialState,
+  RECIPE_SETTINGS,
   enterSection,
   press,
   typing,
@@ -18,14 +19,14 @@ import { Keyboard } from '../../../features/playback/editor/overlays';
 import { UnifiedEditor, type EditorLayers } from '../../../features/playback/editor/unified-editor';
 import { createLayers } from './layers';
 import { ids, type LayerRecipe } from './layer-settings';
+import { ShootingPanel, type PanelRow, type PanelKind } from './shooting-panel';
 import './layers.css';
 import { Organizer, type ListMode, type Place } from './organizer';
 
-type Row = Action & {
+type Row = PanelRow & {
   candidate?: { layer: number; slot: number };
   section?: string;
   turn?: (by: number) => void;
-  place?: { l: number; j?: number };
 };
 type Page = {
   preview?: LayerRecipe;
@@ -35,7 +36,9 @@ type Page = {
   full?: boolean;
   cancel?: () => void;
 
-  quick?: boolean;
+  panel?: PanelKind;
+  configure?: () => void;
+  editing?: () => boolean;
 };
 type Input = CameraKey | 'menu' | 'layers' | 'compare' | 'fn1';
 const row = (label: string, run: () => void, detail?: string, extra?: Partial<Row>): Row => ({
@@ -49,6 +52,8 @@ const row = (label: string, run: () => void, detail?: string, extra?: Partial<Ro
 
 export type LayerExample =
   | 'shooting'
+  | 'pending'
+  | 'library'
   | 'favorites'
   | 'raw'
   | 'recipe'
@@ -119,18 +124,8 @@ export function LayerCamera(props: { example?: LayerExample }) {
     }
     if (!list[n]) return;
     setFocus(n);
-    if (p.quick) {
-      requestAnimationFrame(() => {
-        const tiles = root?.querySelector<HTMLElement>('.layer-tiles');
-        const tile = tiles?.children[n] as HTMLElement | undefined;
-        if (!tiles || !tile) return;
-        const top = tile.offsetTop - tiles.offsetTop;
-        tiles.scrollTop = Math.min(
-          top,
-          Math.max(tiles.scrollTop, top + tile.offsetHeight - tiles.clientHeight),
-        );
-      });
-    } else setScroll(followFocus(layout(p, list), String(n), offset, p.full ? 'full' : 'column'));
+    if (!p.panel)
+      setScroll(followFocus(layout(p, list), String(n), offset, p.full ? 'full' : 'column'));
   }
   function push(p: Page, start = 0) {
     const current = history.at(-1);
@@ -347,43 +342,89 @@ export function LayerCamera(props: { example?: LayerExample }) {
     }
     const i = ids.indexOf(id);
     if (i < 0) return;
+    const winner = stack.owners(i).at(-1);
+    const current = stack.value(i);
+    const saved = winner === undefined ? undefined : stack.active(winner);
     push({
-      title: stack.labels[i] + '  ' + stack.value(i),
-      rows: () =>
-        stack.layers.flatMap((_, l) => {
+      title: stack.labels[i] + '  ' + current,
+      full: true,
+      rows: () => {
+        // Keep all destinations together so the photographer can compare values
+        // before committing an edit. Secondary actions follow in the same order.
+        const actions: Row[] = [],
+          remove: Row[] = [],
+          solo: Row[] = [];
+        for (let l = stack.layers.length - 1; l >= 0; l--) {
           const r = stack.active(l);
-          if (!r) return [];
+          if (!r) continue;
           const included = r.included.has(i),
             code = stack.code(l);
-          const extra = { icon: tint(l), disabled: r.protected };
-          return [
-            ...(included && !state().recipeAutoUpdate
-              ? [
-                  row(
-                    'SAVE TO ' + code,
-                    () => {
-                      stack.saveSetting(r, i);
-                      pop();
-                    },
-                    stack.value(i, l),
-                    extra,
-                  ),
-                ]
-              : []),
+          const value = included ? stack.value(i, l) : current;
+          const auto = included && state().recipeAutoUpdate;
+          const verb = r.protected
+            ? 'PROTECTED'
+            : auto
+              ? 'INCLUDED IN'
+              : included
+                ? 'SAVE TO'
+                : 'INCLUDE IN';
+          const label = [
+            verb + ' ' + code + (r.draft.has(i) ? ' •' : ''),
+            l === winner ? 'WINS' : '',
+            r.name,
+          ]
+            .filter(Boolean)
+            .join(' · ');
+          actions.push(
             row(
-              (included ? 'REMOVE FROM ' : 'INCLUDE IN ') + code,
+              label,
               () => {
-                stack.include(r, i, !included);
+                if (included) stack.saveSetting(r, i);
+                else stack.include(r, i, true);
                 pop();
               },
-              included ? stack.value(i, l) : undefined,
-              extra,
+              auto || r.protected || value === current ? value : value + ' → ' + current,
+              { icon: tint(l), disabled: r.protected || auto },
             ),
-            ...(included
-              ? [row('SOLO ' + code, () => editImage(l, true), r.name, { icon: tint(l) })]
-              : []),
-          ];
-        }),
+          );
+          if (!included) continue;
+          remove.push(
+            row(
+              'REMOVE FROM ' + code,
+              () => {
+                stack.include(r, i, false);
+                pop();
+              },
+              r.name,
+              { icon: tint(l), disabled: r.protected },
+            ),
+          );
+          if (context() === 'live') {
+            const only = stack.solo() && stack.target() === l;
+            solo.push(
+              row(only ? 'SHOW STACK' : 'SOLO ' + code, () => editImage(l, !only), r.name, {
+                icon: tint(l),
+              }),
+            );
+          }
+        }
+        if (remove.length) remove[0].section = 'SETTING CONTROL';
+        if (solo.length) solo[0].section = 'PREVIEW';
+        actions.push(...remove, ...solo);
+        if (saved?.draft.has(i))
+          actions.unshift(
+            row(
+              'REVERT ' + stack.labels[i],
+              () => {
+                stack.revert(i);
+                pop();
+              },
+              stack.options[i][saved.values[i]],
+            ),
+          );
+        if (!actions.length) actions.push(row('ALL LAYERS OFF', overview, 'SELECT CUSTOM SETTING'));
+        return actions;
+      },
     });
   }
   function membership(r: LayerRecipe) {
@@ -582,53 +623,195 @@ export function LayerCamera(props: { example?: LayerExample }) {
     close();
     setState(camera.project({ ...liveState, mode: 'live', compare: null, filmOnly: false }));
   }
-  function shooting() {
-    live();
+  function confirmAuto() {
+    const on = !state().recipeAutoUpdate;
+    function apply() {
+      stack.setAuto(on);
+      refresh();
+    }
+    const scope = context() === 'recipe' ? [stack.active(0)] : camera.library;
+    if (on && scope.some((r) => r.draft.size && !r.protected)) {
+      push({
+        title: 'SAVE PENDING EDITS?',
+        full: true,
+        rows: () => [
+          row('CANCEL', () => pop()),
+          row('SAVE ALL AND ENABLE AUTO UPDATE', () => {
+            apply();
+            pop();
+          }),
+        ],
+      });
+    } else apply();
+  }
+  function drafts(save: boolean) {
+    const dirty = camera.library.filter((r) => r.draft.size && (!save || !r.protected));
+    const verb = save ? 'SAVE' : 'RESET';
+    const apply = save ? camera.commit : camera.reset;
     push({
-      title: 'SHOOTING MENU',
-      screen: 'shooting',
+      title: verb + ' CHANGES',
       full: true,
       rows: () => [
-        ...['color', 'wb', 'highlight', 'shadow', 'sharp'].map((id) => {
-          const i = ids.indexOf(id);
-          return row(
-            camera.labels[i],
+        ...dirty.map((r) =>
+          row(
+            verb + ' · ' + r.name,
             () => {
-              close();
-              newView();
-              setState((s) => ({
-                ...s,
-                focus: { kind: 'setting', id },
-                collapsed: {
-                  ...s.collapsed,
-                  recipe: true,
-                  color: false,
-                  light: false,
-                  detail: false,
-                },
-                scrollTo:
-                  id === 'sharp'
-                    ? 'detail'
-                    : id === 'highlight' || id === 'shadow'
-                      ? 'light'
-                      : 'color',
-              }));
+              apply(r);
+              pop();
             },
-            camera.value(i),
-          );
-        }),
-        row(
-          'EDIT/SAVE CUSTOM SETTING',
-          () => {
-            pop();
-            showList('browse');
-          },
-          undefined,
-          { follows: 'opens' },
+            camera
+              .assignments(r)
+              .map((a) => a.code)
+              .join(' '),
+          ),
         ),
-        row('SELECT CUSTOM SETTING', () => overview(), undefined, { follows: 'opens' }),
+        dirty.length
+          ? row(verb + ' ALL', () => {
+              dirty.forEach(apply);
+              pop();
+            })
+          : row('NO PENDING CHANGES', () => pop()),
       ],
     });
+  }
+  function layerRow(l: number): Row {
+    const m = camera.mark(l);
+    return row(m.name, () => choose(l), slot(l), {
+      solo: camera.solo() && l === camera.target(),
+      muted: camera.solo() && l !== camera.target(),
+      layer: { ...m, name: camera.solo() && l === camera.target() ? 'SOLO · ' + m.name : m.name },
+      turn: (by) => camera.step(l, by),
+      hold: () => {
+        if (camera.active(l)) {
+          camera.select(l, !(camera.solo() && camera.target() === l));
+          refresh();
+        } else choose(l);
+      },
+    });
+  }
+  function settingRow(id: string, short?: string): Row {
+    const i = ids.indexOf(id),
+      setting = RECIPE_SETTINGS.find((s) => s.id === id);
+    const n = camera.options[i].length;
+    const open = () => {
+      if (!setting && id !== 'film') {
+        push(
+          {
+            title: camera.labels[i],
+            rows: () =>
+              camera.options[i].map((v, j) =>
+                row(
+                  v,
+                  () => {
+                    camera.setValue(i, j);
+                    pop();
+                  },
+                  undefined,
+                  { checked: camera.current(i) === j },
+                ),
+              ),
+          },
+          camera.current(i),
+        );
+        return;
+      }
+      close();
+      newView();
+      setState((s) => ({
+        ...s,
+        filmOnly: false,
+        compare: null,
+        inside: false,
+        focus: setting ? { kind: 'setting', id } : { kind: 'film-tiles' },
+        collapsed: {
+          ...s.collapsed,
+          recipe: true,
+          film: true,
+          color: false,
+          light: false,
+          detail: false,
+          effects: false,
+        },
+        scrollTo: setting?.group ?? 'film',
+      }));
+    };
+    return row(short ?? camera.labels[i], open, camera.value(i), {
+      owners: camera.contributors(i),
+      setting: id,
+      hold: () => inspect(id),
+      turn: (by) => camera.setValue(i, (camera.current(i) + by + n) % n),
+    });
+  }
+  function shooting() {
+    live();
+    const lead = ['color', 'wb', 'highlight', 'shadow', 'sharp'];
+    const rest = ids.filter((id) => !lead.includes(id));
+    push(
+      {
+        title: 'SHOOTING MENU',
+        screen: 'shooting',
+        panel: 'shooting',
+        full: true,
+        configure: confirmAuto,
+        rows: () => [
+          ...camera.layers.map((_, l) => layerRow(l)),
+          ...lead.map((id) => settingRow(id)),
+          row(
+            'EDIT/SAVE CUSTOM SETTING',
+            () => {
+              pop();
+              showList('browse');
+            },
+            undefined,
+            { follows: 'opens' },
+          ),
+          row('SELECT CUSTOM SETTING', overview, undefined, { follows: 'opens' }),
+          row(
+            'EDIT LAYERS',
+            () => {
+              close();
+              edit();
+            },
+            undefined,
+            { follows: 'opens' },
+          ),
+          row('LIBRARY', browseLibrary, undefined, { follows: 'opens' }),
+          row('CONTROLS', () => controls(), undefined, { follows: 'opens' }),
+          row('AUTO UPDATE', confirmAuto, state().recipeAutoUpdate ? 'ON' : 'OFF'),
+          row('SAVE CHANGES', () => drafts(true), undefined, { section: 'CUSTOM SETTINGS' }),
+          row('RESET CHANGES', () => drafts(false)),
+          row('SAVE COMBINED AS NEW', () => copy()),
+          row('SETTING CONTROL', () => {
+            if (!camera.layers.some((_, l) => camera.active(l))) return overview();
+            push({
+              title: 'SETTING CONTROL',
+              rows: () =>
+                camera.layers.flatMap((_, l) =>
+                  camera.active(l)
+                    ? [
+                        row(slot(l), () => membership(camera.active(l)), undefined, {
+                          icon: tint(l),
+                        }),
+                      ]
+                    : [],
+                ),
+            });
+          }),
+          ...rest.map((id) => ({
+            ...settingRow(id),
+            section:
+              id === 'film'
+                ? 'IMAGE QUALITY'
+                : id === 'iso'
+                  ? 'SHOOTING'
+                  : id === 'fxblue'
+                    ? 'EFFECTS'
+                    : undefined,
+          })),
+        ],
+      },
+      camera.layers.length,
+    );
   }
   function openRecipe(r: LayerRecipe, from?: Place) {
     if (stack === camera) liveState = state();
@@ -639,6 +822,7 @@ export function LayerCamera(props: { example?: LayerExample }) {
     stack = createLayers(initial, true, {
       kind: 'recipe',
       recipe: r,
+      slots: () => camera.assignments(r).map((a) => a.code),
       code: from ? camera.code(from.l, from.j) : 'LIBRARY',
     });
     setContext('recipe');
@@ -668,8 +852,49 @@ export function LayerCamera(props: { example?: LayerExample }) {
     push({
       title: 'LIBRARY',
       full: true,
+      panel: 'library',
+      configure: () => {
+        close();
+        showList('browse');
+      },
       rows: () =>
-        camera.library.map((r) => row(r.name, () => openRecipe(r), r.included.size + ' SETTINGS')),
+        camera.library.map((r) => {
+          const assigned = camera.assignments(r);
+          return row(
+            r.name + (r.draft.size ? ' •' : ''),
+            () => openRecipe(r),
+            r.included.size + ' SETTINGS',
+            { owners: assigned, hold: () => applyFavorite(r) },
+          );
+        }),
+    });
+  }
+  function applyFavorite(r: LayerRecipe) {
+    const assigned = camera.assignments(r);
+    if (!assigned.length) {
+      close();
+      places(r);
+      return;
+    }
+    push({
+      title: r.name,
+      full: true,
+      rows: () =>
+        assigned.map((a) =>
+          row(
+            'APPLY ' + a.code,
+            () => {
+              camera.activate(a.l, a.j);
+              camera.select(a.l);
+              shooting();
+            },
+            a.name,
+            {
+              icon: () => <span class="layer-swatch" style={{ background: a.color }} />,
+              checked: a.active,
+            },
+          ),
+        ),
     });
   }
   function leaveEditor() {
@@ -713,91 +938,179 @@ export function LayerCamera(props: { example?: LayerExample }) {
   }
   function controls(editing = false) {
     let rollback = stack.checkpoint();
-    const keys = stack.banks.flatMap((b) => b.keys);
-    function list(): Row[] {
-      return [
-        row(editing ? 'DONE' : 'EDIT', () => {
-          if (!editing) rollback = stack.checkpoint();
-          editing = !editing;
-          refresh();
-        }),
-        row('+ BIND CONTROL', () => {
-          push({
-            title: 'PICK CONTROL',
-            rows: () =>
-              keys.map((n) =>
-                row(
-                  stack.controlName(n),
-                  () => {
-                    pop();
-                    binding(n);
-                  },
-                  stack.assigned(n) < 0 ? '' : 'BOUND',
-                ),
-              ),
-          });
-        }),
-        ...keys.flatMap((n) => {
-          const l = stack.assigned(n);
-          if (l < 0) return [];
-          const j = stack.layers[l].links[n];
-          const summary = stack.name(l) + ' · ' + (j === -2 ? 'CYCLE' : stack.code(l, j));
-          return [
-            row(
-              stack.controlName(n),
-              () => {
-                if (editing) binding(n);
-                else {
-                  stack.use(n);
-                  refresh();
-                }
-              },
-              summary,
-              { icon: tint(l) },
-            ),
-            ...(editing
-              ? [
-                  row(
-                    '− REMOVE ' + stack.controlName(n),
-                    () => {
-                      stack.bind(n);
-                      refresh();
-                    },
-                    undefined,
-                    { follows: 'destroys' as const },
-                  ),
-                ]
-              : []),
-          ];
-        }),
-      ];
+    function configure() {
+      if (!editing) rollback = stack.checkpoint();
+      editing = !editing;
+      refresh();
     }
-    push({
-      title: 'CONTROLS',
-      rows: list,
-      full: true,
-      cancel: () => {
-        if (editing) rollback();
+    function bind() {
+      push({
+        title: 'PICK CONTROL',
+        full: true,
+        rows: () =>
+          camera.banks.flatMap((bank) =>
+            bank.keys.map((n, i) =>
+              row(
+                camera.controlName(n),
+                () => {
+                  pop();
+                  binding(n);
+                },
+                camera.assigned(n) < 0 ? '' : 'BOUND',
+                { section: i === 0 ? bank.name : undefined },
+              ),
+            ),
+          ),
+      });
+    }
+    push(
+      {
+        title: 'CONTROLS',
+        panel: 'controls',
+        full: true,
+        editing: () => {
+          state();
+          return editing;
+        },
+        configure,
+        cancel: () => {
+          if (editing) rollback();
+        },
+        rows: () => [
+          ...camera.layers.map((_, l) => layerRow(l)),
+          row('+ BIND CONTROL', bind),
+          ...camera.banks.flatMap((bank) =>
+            bank.keys
+              .filter((n) => camera.assigned(n) >= 0)
+              .map((n, i) => {
+                const l = camera.assigned(n),
+                  a = camera.layers[l],
+                  j = a.links[n];
+                const move = (to: number) => {
+                  if (!bank.keys.includes(to) || n === to) return;
+                  const dest = bank.keys.indexOf(to);
+                  bank.keys.splice(bank.keys.indexOf(n), 1);
+                  bank.keys.splice(dest, 0, n);
+                  const pageNow = page();
+                  if (pageNow)
+                    point(
+                      items(pageNow).findIndex((r) => r.binding === n),
+                      pageNow,
+                    );
+                  refresh();
+                };
+                return row(
+                  camera.controlName(n),
+                  () => {
+                    if (editing) binding(n);
+                    else {
+                      camera.use(n);
+                      refresh();
+                    }
+                  },
+                  camera.name(l) + ' · ' + (j === -2 ? 'CYCLE' : j < 0 ? 'OFF' : a.slots[j].name),
+                  {
+                    binding: n,
+                    owners: [
+                      {
+                        ...camera.mark(l, j === -2 ? a.active : j),
+                        active: j === -2 || j === a.active,
+                      },
+                    ],
+                    checked: j === a.active,
+                    section: i === 0 ? bank.name : undefined,
+                    hold: editing ? undefined : () => binding(n),
+                    turn: editing
+                      ? (by) => {
+                          const bound = bank.keys.filter((k) => camera.assigned(k) >= 0);
+                          const to = bound[i + by];
+                          if (to !== undefined) move(to);
+                        }
+                      : undefined,
+                    mapping: editing ? undefined : () => binding(n),
+                    moveBinding: editing ? move : undefined,
+                    remove: editing
+                      ? () =>
+                          push({
+                            title: 'REMOVE ' + camera.controlName(n) + '?',
+                            rows: () => [
+                              row('CANCEL', () => pop()),
+                              row(
+                                'REMOVE',
+                                () => {
+                                  camera.bind(n);
+                                  pop();
+                                },
+                                undefined,
+                                { follows: 'destroys' },
+                              ),
+                            ],
+                          })
+                      : undefined,
+                  },
+                );
+              }),
+          ),
+          ...['color', 'wb', 'shadow'].map((id, i) => ({
+            ...settingRow(id),
+            section: i === 0 ? 'IMAGE QUALITY' : undefined,
+          })),
+        ],
       },
+      camera.layers.length,
+    );
+  }
+  function configureTiles() {
+    push({
+      title: 'Q TILES',
+      full: true,
+      rows: () =>
+        camera.layers.map((a, l) =>
+          row(
+            camera.name(l),
+            () => {
+              a.tile = !a.tile;
+              refresh();
+            },
+            slot(l),
+            { checked: a.tile, icon: tint(l) },
+          ),
+        ),
     });
   }
   function quick() {
+    const short = [
+      'FILM',
+      'WB',
+      'H TONE',
+      'S TONE',
+      'COLOR',
+      'SHARP',
+      'NR',
+      'DR',
+      'GRAIN',
+      'CHROME',
+      'CLARITY',
+      'ISO',
+      'QUALITY',
+      'SIZE',
+      'FOCUS',
+      'TIMER',
+    ];
     push({
       title: 'Q MENU',
-      quick: true,
-      rows: () => [
-        ...stack.layers.flatMap((a, l) =>
-          a.tile
-            ? [
-                row(stack.name(l), () => choose(l), slot(l), {
-                  turn: (by) => stack.step(l, by),
-                  place: { l },
-                }),
-              ]
-            : [],
-        ),
-        row('MANAGE LAYERS', overview),
-      ],
+      panel: 'quick',
+      full: true,
+      configure: configureTiles,
+      rows: () => {
+        const tiles = camera.layers.flatMap((a, l) => (a.tile ? [layerRow(l)] : []));
+        return [
+          ...tiles,
+          ...short
+            .slice(0, Math.max(0, 16 - tiles.length))
+            .map((label, i) => settingRow(ids[i], label)),
+        ];
+      },
     });
   }
   function action(item: RecipeItem) {
@@ -807,7 +1120,9 @@ export function LayerCamera(props: { example?: LayerExample }) {
     }
     if (context() === 'recipe') {
       const r = stack.active(0);
-      if (item === 'move') places(r);
+      if (item === 'auto') confirmAuto();
+      else if (item === 'open') applyFavorite(r);
+      else if (item === 'move') places(r);
       else if (item === 'control') membership(r);
       else if (item === 'save') {
         stack.commit(r);
@@ -837,6 +1152,15 @@ export function LayerCamera(props: { example?: LayerExample }) {
       return true;
     }
     switch (item) {
+      case 'save':
+        drafts(true);
+        break;
+      case 'reset':
+        drafts(false);
+        break;
+      case 'auto':
+        confirmAuto();
+        break;
       case 'quick':
         quick();
         break;
@@ -932,7 +1256,7 @@ export function LayerCamera(props: { example?: LayerExample }) {
       if (key !== 'layers' && key !== 'compare' && key !== 'fn1') listKey(key);
       return;
     }
-    if (key === 'layers' && p?.screen === 'shooting') {
+    if (key === 'layers' && (p?.screen === 'shooting' || p?.panel === 'quick')) {
       overview();
       return;
     }
@@ -943,6 +1267,31 @@ export function LayerCamera(props: { example?: LayerExample }) {
     }
     if (p) {
       const selected = rows()[focus()];
+      if (p.panel) {
+        if (key === 'q' && p.screen === 'shooting') {
+          quick();
+          return;
+        }
+        if (key === 'fn1') {
+          camera.use(0);
+          refresh();
+          return;
+        }
+        if (key === 'fn') {
+          if (selected?.remove) selected.remove();
+          else if (p.panel === 'quick' || !selected?.hold) p.configure?.();
+          else selected.hold();
+          return;
+        }
+        if (p.panel === 'quick' && ['up', 'down', 'left', 'right'].includes(key)) {
+          point(focus() + (key === 'up' ? -4 : key === 'down' ? 4 : key === 'left' ? -1 : 1));
+          return;
+        }
+        if (selected?.layer && (key === 'up' || key === 'down')) {
+          point(focus() + (key === 'down' ? 1 : -1));
+          return;
+        }
+      }
       if (key === 'back' || key === 'q' || (key === 'left' && !selected?.turn)) pop(true);
       else if (key === 'ok' || (key === 'right' && !selected?.turn)) tap(focus());
       else if (
@@ -1045,7 +1394,12 @@ export function LayerCamera(props: { example?: LayerExample }) {
     } else if (hash === '#layers') overview();
     else if (hash === '#edit') edit();
     else if (hash === '#quick') quick();
-    else if (hash === '#controls' || hash === '#controls-edit') controls(hash === '#controls-edit');
+    else if (hash === '#library') browseLibrary();
+    else if (hash === '#pending') {
+      camera.setValue(4, 2);
+      shooting();
+    } else if (hash === '#controls' || hash === '#controls-edit')
+      controls(hash === '#controls-edit');
     else if (hash === '#edited') {
       const l = stack.layers.length - 1;
       stack.change(stack.active(l), 4, 2);
@@ -1128,7 +1482,7 @@ export function LayerCamera(props: { example?: LayerExample }) {
       <Show when={page()}>
         <div class={page()?.full ? 'layer-panel layer-full' : 'layer-panel'}>
           <Show
-            when={page()?.quick}
+            when={page()?.panel}
             fallback={
               <MenuView
                 room={room()}
@@ -1148,47 +1502,20 @@ export function LayerCamera(props: { example?: LayerExample }) {
               />
             }
           >
-            <TitleBar title="Q MENU" />
-            <div class="layer-tiles">
-              <For each={rows()}>
-                {(r, i) => {
-                  if (!r.place)
-                    return (
-                      <button
-                        class="k-row"
-                        data-focus={focus() === i() ? '' : undefined}
-                        onClick={overview}
-                      >
-                        {r.label}
-                      </button>
-                    );
-                  const l = r.place.l;
-                  return (
-                    <div class="k-row layer-tile" data-focus={focus() === i() ? '' : undefined}>
-                      <button onClick={() => turn(i(), -1)}>‹</button>
-                      <button onClick={() => tap(i())}>
-                        <Badge style={{ color: stack.color(l) }}>{r.label}</Badge>
-                        <strong>
-                          {r.detail}
-                          {stack.active(l)?.draft.size ? <EditedDot /> : null}
-                        </strong>
-                      </button>
-                      <button onClick={() => turn(i(), 1)}>›</button>
-                    </div>
-                  );
-                }}
-              </For>
-            </div>
-            <LegendBar
-              legend={[
-                { cap: 'left-right', label: 'SLOT' },
-                { cap: 'ok', label: 'OPEN' },
-                { cap: 'back', label: 'BACK' },
-              ]}
-              send={(k) => {
-                if (k === 'left' || k === 'right' || k === 'ok' || k === 'back') send(k);
-              }}
-            />
+            {(kind) => (
+              <ShootingPanel
+                kind={kind()}
+                title={page()!.title}
+                rows={rows()}
+                focus={focus()}
+                auto={state().recipeAutoUpdate}
+                editing={page()?.editing?.() ?? false}
+                send={send}
+                tap={tap}
+                turn={turn}
+                configure={() => page()?.configure?.()}
+              />
+            )}
           </Show>
         </div>
       </Show>

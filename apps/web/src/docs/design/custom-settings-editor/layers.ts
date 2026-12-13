@@ -15,7 +15,7 @@ type Layer = {
   tile: boolean;
 };
 type Source =
-  | { kind: 'recipe'; recipe: Recipe; code: string }
+  | { kind: 'recipe'; recipe: Recipe; code: string; slots?: () => string[] }
   | { kind: 'raw'; layers: Layer[]; library: Recipe[] };
 export function createLayers(initial: UnifiedState, fresh = false, source?: Source) {
   const colors = ['#bb96ff', '#64e2c3', '#ffc071', '#ff90b6', '#87bcff', '#d3e97a'];
@@ -216,12 +216,13 @@ export function createLayers(initial: UnifiedState, fresh = false, source?: Sour
     if (l > 0 && to > 0 && to < layers.length) layers.splice(to, 0, layers.splice(l, 1)[0]);
   }
   function checkpoint() {
-    const before = structuredClone({ layers, library, focusId, isolated });
+    const before = structuredClone({ layers, library, focusId, isolated, banks });
     return () => {
       layers.splice(0, layers.length, ...before.layers);
       library.splice(0, library.length, ...before.library);
       focusId = before.focusId;
       isolated = before.isolated;
+      banks.splice(0, banks.length, ...before.banks);
     };
   }
   const owners = (i: number, all = false, read = active) =>
@@ -231,6 +232,36 @@ export function createLayers(initial: UnifiedState, fresh = false, source?: Sour
   const current = (i: number, l = owners(i).at(-1)) =>
     l === undefined ? manual[i] : (active(l).draft.get(i) ?? active(l).values[i]);
   const value = (i: number, l = owners(i).at(-1)) => options[i][current(i, l)];
+  function assignments(r: Recipe) {
+    return layers.flatMap((a, l) =>
+      a.slots.flatMap((recipe, j) =>
+        recipe === r ? [{ l, j, ...mark(l, j), active: a.active === j }] : [],
+      ),
+    );
+  }
+  function contributors(i: number) {
+    return owners(i).map((l) => ({ ...mark(l), dirty: active(l).draft.has(i) }));
+  }
+  function setValue(i: number, v: number) {
+    const l = owners(i).at(-1);
+    if (l === undefined) {
+      manual[i] = v;
+      if (i === 0) manualFilm = undefined;
+    } else change(active(l), i, v);
+  }
+  function revert(i: number) {
+    const l = owners(i).at(-1);
+    if (l === undefined) return;
+    const r = active(l);
+    r.draft.delete(i);
+    if (i === 0) r.filmDraft = undefined;
+  }
+  function setAuto(on: boolean) {
+    if (on)
+      for (const r of source?.kind === 'recipe' ? [source.recipe] : library)
+        if (!r.protected) commit(r);
+    auto = on;
+  }
   function mark(l: number, j = layers[l].active) {
     const r = layers[l].slots[j];
     return {
@@ -312,6 +343,9 @@ export function createLayers(initial: UnifiedState, fresh = false, source?: Sour
                   source.code + '  ' + source.recipe.name + (source.recipe.draft.size ? ' •' : ''),
               },
               { item: 'move', label: 'ADD TO FAVORITES' },
+              ...(source.slots?.().length
+                ? [{ item: 'open' as const, label: 'APPLY ' + source.slots().join(' · ') }]
+                : []),
               { item: 'control', label: 'INCLUDED SETTINGS' },
               { item: 'save', label: 'SAVE CHANGES' },
               { item: 'reset', label: 'RESET CHANGES' },
@@ -338,6 +372,8 @@ export function createLayers(initial: UnifiedState, fresh = false, source?: Sour
                 { item: 'control', label: 'CONTROLS' },
                 { item: 'quick', label: 'Q MENU' },
                 { item: 'auto', label: 'AUTO UPDATE' },
+                { item: 'save', label: 'SAVE CHANGES' },
+                { item: 'reset', label: 'RESET CHANGES' },
                 { item: 'combined', label: 'SAVE COMBINED AS NEW' },
                 ...(!isolated && layers.some((a) => a.active >= 0)
                   ? [{ item: 'stack' as const, label: 'TURN ALL LAYERS OFF' }]
@@ -357,12 +393,7 @@ export function createLayers(initial: UnifiedState, fresh = false, source?: Sour
   }
   function saveSetting(r: Recipe, i: number) {
     if (r.protected) return;
-    const draft = r.draft.get(i);
-    if (draft === undefined) {
-      include(r, i, true);
-      return;
-    }
-    save(r, i, draft);
+    include(r, i, true);
   }
   function commit(r: Recipe) {
     if (r.protected) return;
@@ -414,7 +445,7 @@ export function createLayers(initial: UnifiedState, fresh = false, source?: Sour
       }
       r.protected = s.recipeProtected;
     }
-    auto = s.recipeAutoUpdate;
+    if (auto !== s.recipeAutoUpdate) setAuto(s.recipeAutoUpdate);
     let changed = false;
     function apply(i: number, v: number, film?: Film) {
       const l = isolated ? target() : owners(i).at(-1);
@@ -469,6 +500,11 @@ export function createLayers(initial: UnifiedState, fresh = false, source?: Sour
     code,
     color,
     mark,
+    assignments,
+    contributors,
+    setValue,
+    revert,
+    setAuto,
     owners,
     current,
     value,
