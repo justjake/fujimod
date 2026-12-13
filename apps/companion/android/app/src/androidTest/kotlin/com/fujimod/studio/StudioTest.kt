@@ -37,15 +37,15 @@ class StudioTest {
 
     @Test fun transferAndGallery() {
         tap("Camera")
-        tap("Pause")
-        awaitText("Resume")
+        compose.onNodeWithContentDescription("Pause import").performClick()
+        awaitText("Import paused")
         tap("Review")
         tap("DSCF0428")
         tap("Protect")
         compose.onNodeWithContentDescription("4 stars").performClick()
         compose.onNodeWithText("Unprotect").assertIsDisplayed()
         compose.onNodeWithContentDescription("Back").performClick()
-        tap("Resume")
+        compose.onNodeWithContentDescription("Resume import").performClick()
         compose.waitUntil(12000) {
             compose.onAllNodesWithText("Import Unsaved (5)").fetchSemanticsNodes().isNotEmpty()
         }
@@ -53,7 +53,7 @@ class StudioTest {
         tap("DSCF0426")
         tap("Import 1")
         tap("Camera")
-        awaitText("Pause")
+        awaitText("Importing photo")
         compose.waitUntil(12000) {
             compose.onAllNodesWithText("1 photo saved").fetchSemanticsNodes().isNotEmpty()
         }

@@ -11,32 +11,65 @@ private struct CameraToolbar: ToolbarContent {
   }
 }
 
-private struct Incoming: View {
-  @EnvironmentObject var session: Session
+private struct ImportProgressRow: View {
+  @EnvironmentObject private var session: Session
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   let camera: CameraPreview
+  let transfer: ImportProgress
+
   var body: some View {
-    VStack(spacing: 10) {
-      HStack {
-        Circle().fill(camera.connected ? Color.green : Color.secondary).frame(width: 8, height: 8)
-        Text(camera.status).font(.subheadline.weight(.medium)).monospacedDigit()
-        Spacer()
-        if let action = camera.transferAction {
-          Button(action) { session.send(.photo(camera: camera.name, input: .pause)) }
-            .buttonStyle(.borderless).accessibilityIdentifier("transfer")
-        }
-        if let battery = camera.battery {
-          Label(
-            "\(battery)%", systemImage: battery > 70 ? "battery.75percent" : "battery.50percent"
-          )
-          .font(.subheadline).monospacedDigit()
-        }
-      }.frame(minHeight: 40)
-      ProgressView(value: camera.progress ?? 0)
-        .animation(.linear(duration: 0.4), value: camera.progress)
-        .opacity(camera.progress == nil ? 0 : 1)
-        .accessibilityHidden(camera.progress == nil)
+    HStack(spacing: 12) {
+      SettingPhoto(id: transfer.photo).frame(width: 40, height: 36)
+        .clipShape(.rect(cornerRadius: 8))
+      VStack(alignment: .leading, spacing: 1) {
+        Text(camera.status).font(.subheadline.weight(.semibold))
+        Text(transfer.subtitle).font(.footnote).foregroundStyle(.primary.opacity(0.82))
+      }.monospacedDigit().fixedSize(horizontal: false, vertical: true)
+      Spacer(minLength: 0)
+      Button {
+        session.send(.photo(camera: camera.name, input: .pause))
+      } label: {
+        ZStack {
+          Circle().stroke(.secondary.opacity(0.25), lineWidth: 3)
+          Circle().trim(from: 0, to: transfer.fraction)
+            .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+            .rotationEffect(.degrees(-90))
+            .animation(reduceMotion ? nil : .linear(duration: 0.35), value: transfer.fraction)
+          Image(systemName: transfer.paused ? "play.fill" : "pause.fill")
+            .font(.system(size: 13, weight: .bold))
+        }.frame(width: 34, height: 34).frame(width: 44, height: 44).contentShape(Circle())
+      }.buttonStyle(.plain).accessibilityLabel(transfer.action)
+        .accessibilityIdentifier("transfer")
     }
   }
+}
+
+extension View {
+  @ViewBuilder func reviewAccessory(_ session: Session) -> some View {
+    #if os(iOS) && compiler(>=6.2)
+      if #available(iOS 26.1, *), useTabAccessory {
+        let camera = session.view.preview
+        self.tabViewBottomAccessory(
+          isEnabled: session.view.tab == .review && camera?.detail == nil && camera?.transfer != nil
+        ) {
+          if let camera, let transfer = camera.transfer {
+            ImportProgressRow(camera: camera, transfer: transfer).padding(.horizontal, 12)
+          }
+        }
+      } else {
+        self
+      }
+    #else
+      self
+    #endif
+  }
+}
+
+private var useTabAccessory: Bool {
+  #if os(iOS) && compiler(>=6.2)
+    if #available(iOS 26.1, *) { return UIDevice.current.userInterfaceIdiom == .phone }
+  #endif
+  return false
 }
 
 struct Dashboard: View {
@@ -45,7 +78,18 @@ struct Dashboard: View {
     GeometryReader { area in
       ScrollView {
         VStack(spacing: 22) {
-          Incoming(camera: camera)
+          Group {
+            if let transfer = camera.transfer {
+              ImportProgressRow(camera: camera, transfer: transfer)
+            } else {
+              HStack {
+                Circle().fill(camera.connected ? Color.green : Color.secondary).frame(
+                  width: 8, height: 8)
+                Text(camera.status).font(.subheadline.weight(.medium))
+                Spacer()
+              }
+            }
+          }.frame(minHeight: 48)
           Spacer(minLength: 0)
           if let url = Bundle.main.url(forResource: camera.name, withExtension: "png"),
             let source = CGImageSourceCreateWithURL(url as CFURL, nil),
@@ -66,7 +110,18 @@ struct Dashboard: View {
           }.padding(.horizontal, 16).background(Color(white: 0.105), in: .rect(cornerRadius: 24))
         }.padding(20).frame(maxWidth: 600, minHeight: area.size.height).frame(maxWidth: .infinity)
       }
-    }.background(.black).toolbar { CameraToolbar() }
+    }.background(.black).toolbar {
+      CameraToolbar()
+      if let battery = camera.battery {
+        ToolbarItem(placement: .primaryAction) {
+          Label(
+            "\(battery)%", systemImage: battery > 70 ? "battery.75percent" : "battery.50percent"
+          )
+          .labelStyle(.titleAndIcon).font(.subheadline).monospacedDigit()
+          .accessibilityLabel("Camera battery \(battery)%")
+        }
+      }
+    }
   }
 
   private func info(_ name: String, _ symbol: String, _ value: String) -> some View {
@@ -85,12 +140,58 @@ struct Gallery: View {
     session.send(.photo(camera: camera.name, input: input))
   }
 
-  @ViewBuilder private var actions: some View {
-    if camera.selecting {
-      Button("Select All") { send(.selectVisible) }.frame(minHeight: 44)
-    }
+  private var download: some View {
     Button(camera.importTitle, systemImage: "square.and.arrow.down") { send(.download) }
-      .disabled(!camera.canImport).frame(minHeight: 44)
+      .labelStyle(.titleAndIcon).disabled(!camera.canImport)
+  }
+
+  @ViewBuilder private var controls: some View {
+    if let transfer = camera.transfer {
+      let row = ImportProgressRow(camera: camera, transfer: transfer)
+        .padding(.horizontal, 16).padding(.vertical, 6).frame(maxWidth: 560)
+      if #available(iOS 26, macOS 26, *) {
+        row.glassEffect(.regular, in: .rect(cornerRadius: 28))
+      } else {
+        row.background(.regularMaterial, in: .rect(cornerRadius: 24))
+      }
+    } else if camera.selecting {
+      ViewThatFits(in: .horizontal) {
+        HStack(spacing: 12) {
+          selectAll.fixedSize()
+          Spacer(minLength: 0)
+          importSelection.fixedSize()
+        }
+        VStack(spacing: 8) {
+          selectAll
+          importSelection
+        }
+      }.controlSize(.large).frame(maxWidth: 560)
+    } else {
+      Group {
+        if #available(iOS 26, macOS 26, *) {
+          download.buttonStyle(.glass)
+        } else {
+          download.buttonStyle(.bordered)
+        }
+      }.controlSize(.large)
+    }
+  }
+
+  @ViewBuilder private var selectAll: some View {
+    let button = Button("Select All") { send(.selectVisible) }
+    if #available(iOS 26, macOS 26, *) {
+      button.buttonStyle(.glass)
+    } else {
+      button.buttonStyle(.bordered)
+    }
+  }
+
+  @ViewBuilder private var importSelection: some View {
+    if #available(iOS 26, macOS 26, *) {
+      download.buttonStyle(.glassProminent)
+    } else {
+      download.buttonStyle(.borderedProminent)
+    }
   }
 
   var body: some View {
@@ -138,21 +239,20 @@ struct Gallery: View {
           }
         }
       }
+      .overlay(alignment: .bottom) {
+        // Keep white labels legible when a bright photo scrolls under the glass.
+        LinearGradient(
+          colors: [.clear, .black.opacity(0.58), .black.opacity(0.75)],
+          startPoint: .top, endPoint: .bottom
+        )
+        .frame(height: area.safeAreaInsets.bottom + 80)
+        .ignoresSafeArea(edges: .bottom).allowsHitTesting(false)
+      }
     }
-    .safeAreaInset(edge: .bottom) {
-      Group {
-        if camera.progress != nil {
-          Incoming(camera: camera).padding(.horizontal, 18).padding(.vertical, 8)
-        } else {
-          ViewThatFits(in: .horizontal) {
-            HStack(spacing: 18) { actions }.fixedSize(horizontal: true, vertical: false)
-            VStack(spacing: 2) { actions }
-          }.font(.headline).padding(.horizontal, 16).frame(maxWidth: .infinity, minHeight: 50)
-        }
-      }.frame(maxWidth: 550)
-        .background(.black.opacity(0.62), in: .rect(cornerRadius: 26))
-        .background(.ultraThinMaterial, in: .rect(cornerRadius: 26))
-        .padding(.horizontal, 12).padding(.vertical, 6)
+    .safeAreaInset(edge: .bottom, spacing: 0) {
+      if camera.transfer == nil || !useTabAccessory {
+        controls.padding(.horizontal, 20).padding(.vertical, 8)
+      }
     }
     .background(.black).navigationTitle("Review")
     .toolbar {

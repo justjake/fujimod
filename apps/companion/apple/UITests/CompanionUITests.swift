@@ -82,14 +82,15 @@ import XCTest
     app.buttons["Camera"].firstMatch.tap()
     let transfer = app.buttons["transfer"].firstMatch
     XCTAssertTrue(transfer.waitForExistence(timeout: 5))
+    XCTAssertEqual(transfer.label, "Pause import")
     transfer.tap()
-    XCTAssertTrue(
-      app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Paused'")).firstMatch
-        .waitForExistence(timeout: 4))
+    XCTAssertTrue(app.staticTexts["Import paused"].waitForExistence(timeout: 4))
+    XCTAssertEqual(transfer.label, "Resume import")
     capture("Incoming")
     app.buttons["Review"].firstMatch.tap()
     let first = app.buttons["DSCF0428"].firstMatch
     XCTAssertTrue(first.waitForExistence(timeout: 6))
+    XCTAssertTrue(transfer.waitForExistence(timeout: 5))
     capture("Gallery")
     first.tap()
     XCTAssertTrue(app.buttons["Protect"].firstMatch.waitForExistence(timeout: 5))
@@ -101,6 +102,7 @@ import XCTest
     XCTAssertTrue(first.waitForExistence(timeout: 4))
     transfer.tap()
     XCTAssertTrue(app.buttons["Import Unsaved (5)"].firstMatch.waitForExistence(timeout: 12))
+    capture("Unsaved")
     app.buttons["selectPhotos"].firstMatch.tap()
     app.buttons["DSCF0426"].firstMatch.tap()
     XCTAssertTrue(app.buttons["Import 1"].firstMatch.waitForExistence(timeout: 4))
