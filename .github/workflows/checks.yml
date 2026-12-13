@@ -263,7 +263,7 @@ jobs:
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
           sudo setfacl -m "u:$(whoami):rw" /dev/kvm
           image='system-images;android-35;google_apis;x86_64'
-          sdkmanager "platforms;android-37" "build-tools;37.0.0" "ndk;29.0.14206865" "emulator" "$image"
+          sdkmanager "platforms;android-37.0" "build-tools;37.0.0" "ndk;29.0.14206865" "emulator" "$image"
           avdmanager create avd -n studio -k "$image" -d pixel_7 <<<no
           "$ANDROID_HOME/emulator/emulator" -avd studio -no-window -no-audio -no-boot-anim \
             -no-snapshot -gpu swiftshader_indirect -accel on &
