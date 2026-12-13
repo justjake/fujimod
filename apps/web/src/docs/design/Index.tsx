@@ -1,7 +1,12 @@
 import { SiteFrame } from '../../ui/SiteFrame';
 
-/** Prototypes of camera screens, drawn with the design library in src/design. */
+/** Interactive design studies. */
 const PROTOTYPES = [
+  {
+    path: '/docs/design/app/',
+    name: 'Companion app',
+    summary: 'Try the iPhone prototype for remote shooting, photo review and custom settings.',
+  },
   {
     path: '/docs/design/kit/',
     name: 'Design kit',
