@@ -517,15 +517,7 @@ fn prepared(resolved: ResolvedConfiguration) -> Result<Prepared, String> {
         rec_mode: observation.rec_mode,
         setup_mode: observation.setup_mode,
         scanout: "scanout".into(),
-        readiness: Readiness {
-            category_one: readiness.category_one,
-            category_two: readiness.category_two,
-            // 0 names no located input-pending word, as the remote memory reader reads it.
-            input_pending: (readiness.input_pending != 0).then_some(readiness.input_pending),
-            override_address: readiness.override_address,
-            excluded_mask: u64::from(readiness.excluded_mask),
-            operation_alert_timer: Some(readiness.operation_alert_timer),
-        },
+        readiness: readiness.into(),
     };
     let first_start = first_start(&resolved, inputs)?;
     let flash_offset = usize::try_from(installation.flash_offset)
@@ -2150,14 +2142,59 @@ fn word(session: &Session, address: u64) -> Result<u32, String> {
     session.board.read_physical(address, &mut bytes)?;
     Ok(u32::from_le_bytes(bytes))
 }
-fn observe(session: &Session, spec: &Prepared, presses: usize) -> Result<RecReport, String> {
-    let o = &spec.observation;
+impl From<&fujimod_catalog_remote::ReadinessAddresses> for Readiness {
+    fn from(readiness: &fujimod_catalog_remote::ReadinessAddresses) -> Self {
+        Self {
+            category_one: readiness.category_one,
+            category_two: readiness.category_two,
+            // 0 names no located input-pending word, as the remote memory reader reads it.
+            input_pending: (readiness.input_pending != 0).then_some(readiness.input_pending),
+            override_address: readiness.override_address,
+            excluded_mask: u64::from(readiness.excluded_mask),
+            operation_alert_timer: (readiness.operation_alert_timer != 0)
+                .then_some(readiness.operation_alert_timer),
+        }
+    }
+}
+
+/// The application may still be handling the previous input even after the
+/// scanner has released it. Only hosts sending paced commands need this gate.
+pub struct InputReadiness {
+    pending_mode: u64,
+    readiness: Readiness,
+}
+
+impl InputReadiness {
+    pub fn for_camera(resolved: &ResolvedConfiguration) -> Result<Option<Self>, String> {
+        let Some(value) = resolved
+            .reference
+            .firmware
+            .generated_facts
+            .as_ref()
+            .and_then(|facts| facts.observation.as_ref())
+        else {
+            return Ok(None);
+        };
+        let observation: fujimod_catalog_remote::FirmwareObservation =
+            serde_json::from_value(value.clone())
+                .map_err(|error| format!("firmware observation facts: {error}"))?;
+        Ok(Some(Self {
+            pending_mode: observation.pending_mode,
+            readiness: (&observation.readiness).into(),
+        }))
+    }
+
+    pub fn pending(&self, session: &Session) -> Result<bool, String> {
+        Ok(word(session, self.pending_mode)? != 0 || pending(session, &self.readiness)?)
+    }
+}
+
+fn pending(session: &Session, r: &Readiness) -> Result<bool, String> {
     let wide = |address| -> Result<u64, String> {
         let mut bytes = [0; 8];
         session.board.read_physical(address, &mut bytes)?;
         Ok(u64::from_le_bytes(bytes))
     };
-    let r = &o.readiness;
     let one = wide(r.category_one)?;
     let two = wide(r.category_two)?;
     let pending = one & (1 << 9) != 0
@@ -2173,6 +2210,12 @@ fn observe(session: &Session, spec: &Prepared, presses: usize) -> Result<RecRepo
             .transpose()?
             .unwrap_or(0)
             != 0;
+    Ok(pending)
+}
+
+fn observe(session: &Session, spec: &Prepared, presses: usize) -> Result<RecReport, String> {
+    let o = &spec.observation;
+    let pending = pending(session, &o.readiness)?;
     let scanout_instance = if session.powered_off() {
         None
     } else {
