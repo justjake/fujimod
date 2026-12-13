@@ -202,7 +202,7 @@ fn run_import(body: &str, version: &str, firmware: &str, already_saved: bool) {
     // Retain the last screen on failure alongside the test SD card contents.
     let press = |camera: &mut Camera, control: &str, settle_ms: u64| {
         camera
-            .press(control, settle_ms)
+            .press(control, crate::PressAction::Press, None, settle_ms)
             .unwrap_or_else(|error| panic!("{control}: {error}"));
         if let Some(png) = camera.latest_png() {
             std::fs::write(directory.join("screen.png"), png).unwrap();
