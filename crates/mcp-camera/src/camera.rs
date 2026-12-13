@@ -330,7 +330,19 @@ impl Camera {
     pub fn controls(&mut self) -> Result<Value, String> {
         self.connect()?;
         let state = self.session.control_state()?;
-        serde_json::to_value(&state.inputs).map_err(|error| error.to_string())
+        let spec = self.session.contact_driver_spec()?;
+        let rows = state
+            .inputs
+            .iter()
+            .map(|input| {
+                let mut row = json!(input);
+                if let Some(id) = spec.turn_id(&input.id) {
+                    row["turn_control"] = json!(id);
+                }
+                row
+            })
+            .collect();
+        Ok(Value::Array(rows))
     }
 
     fn progress(&self) -> (Vec<u64>, u64) {
@@ -725,6 +737,14 @@ mod tests {
             })))
             .unwrap();
             assert_eq!(opened["opened"]["stage"], "REC", "{id}");
+            let controls = camera.controls().unwrap();
+            let dial = controls
+                .as_array()
+                .unwrap()
+                .iter()
+                .find_map(|row| row["turn_control"].as_str())
+                .expect("turnable dial");
+            assert!(camera.turn(dial, 101, 0).is_err());
             let shutter = "shutter_button";
             let state = |camera: &Camera| camera.observe(false).unwrap().0;
             for stage in [None, Some("invalid")] {
