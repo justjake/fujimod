@@ -76,4 +76,17 @@ fn a_loader_start_installs_the_catalog_panel_and_moves_the_lens_ring() {
         .set_position("aperture_ring", "A")
         .unwrap();
     assert_eq!(ring(&opened), 0);
+
+    // Force a failure while rebuilding against live calibration. The loader
+    // panel and driver must remain available for inspection and retry.
+    opened.session_mut().definition["devices"]["nodes"] = serde_json::Value::Null;
+    let error = opened.release_holds().unwrap_err();
+    assert_eq!(error.stage, Stage::Rec);
+    assert!(opened.holds_applied());
+    assert!(opened.session().contact_driver_spec().is_ok());
+    opened
+        .session_mut()
+        .set_position("aperture_ring", "1.4")
+        .unwrap();
+    assert_eq!(ring(&opened), 1);
 }
