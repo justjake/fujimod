@@ -1,3 +1,4 @@
+import CompanionTypes
 import Foundation
 import ImageIO
 import Photos
@@ -9,13 +10,7 @@ import UniformTypeIdentifiers
   import UIKit
 #endif
 
-struct Capture: Codable {
-  let filename: String
-  let capture_date: String
-  let size: UInt32
-  var time: Date? {
-    Self.date(capture_date)
-  }
+enum Capture {
   static func date(_ value: String) -> Date? {
     let stamp = String(value.prefix(15))
     guard stamp.utf8.count == 15 else { return nil }
@@ -30,20 +25,6 @@ struct Capture: Codable {
   }
 }
 
-struct Delivery: Codable, Identifiable {
-  let id: String
-  let camera: String
-  let photo: Capture
-}
-
-struct Receipt: Codable, Identifiable {
-  let item: Delivery
-  let saved: Date
-  let tagged: Bool
-  var assetID: String?
-  var id: String { item.id }
-}
-
 enum Library {
   #if os(macOS)
     static let folder = URL.applicationSupportDirectory.appending(
@@ -53,9 +34,10 @@ enum Library {
   #endif
   static func thumbnail(_ key: String) -> URL { folder.appending(path: key + ".jpg") }
   // The receiver holds the transfer until this platform write returns.
-  static func save(_ item: Delivery, core: AppCore, publication: UnsafeMutableRawPointer) throws {
+  static func save(_ item: CaptureFile, core: AppCore, publication: UnsafeMutableRawPointer) throws
+  {
     let incoming = folder.appending(path: "incoming.part")
-    let name = item.photo.filename
+    let name = item.filename
     let ext = (name as NSString).pathExtension
     guard let type = UTType(filenameExtension: ext),
       type.conforms(to: .image) || type.conforms(to: .movie)
@@ -67,7 +49,7 @@ enum Library {
     }
     try FileManager.default.moveItem(at: incoming, to: path)
     defer { try? FileManager.default.removeItem(at: path) }
-    let time = item.photo.time
+    let time = Capture.date(item.captureDate)
     let fix = time.flatMap(core.closest)
     let properties: [CFString: Any] = [
       kCGImageSourceCreateThumbnailFromImageAlways: true,

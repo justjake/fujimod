@@ -3,7 +3,7 @@ fn load(content: Option<String>) -> Library {
     let mut l = Library::default();
     let mut ops = vec![];
     l.load(&mut ops);
-    assert!(matches!(ops[..], [Operation::LoadRecipes {}]));
+    assert!(matches!(ops[..], [Operation::LoadRecipes]));
     l.update(
         Loaded {
             content,
@@ -49,8 +49,8 @@ fn original_remix_round_trips_without_losing_credits_or_overrides() {
     let original = json!({"v":1,"name":"Dawn","author":"A","source_url":"https://example.org/dawn","source_attribution":"A","film_simulation":"Classic Chrome","overrides":{"exr2":{"highlight":1}}});
     let mut l = load(None);
     l.commit(import(&original));
-    assert_eq!(l.view(false).detail.unwrap().edit, Some("Remix"));
-    l.send(Edit {});
+    assert_eq!(l.view().detail.unwrap().edit.as_deref(), Some("Remix"));
+    l.send(Edit);
     l.change("source_url", "invalid");
     l.change("author", "invalid");
     l.change("remixed_by", "B");
@@ -64,15 +64,13 @@ fn original_remix_round_trips_without_losing_credits_or_overrides() {
             .is_none()
     );
     l.change("highlight", "0.5");
-    let mut restored = load(Some(l.commit(Save {})));
+    let mut restored = load(Some(l.commit(Save)));
     assert_eq!(restored.items[0].document, original);
-    restored.send(Filter {
-        id: "My Recipes".into(),
-    });
-    assert_eq!(restored.view(false).rows.len(), 1);
+    restored.send(Filter { id: "Mine".into() });
+    assert_eq!(restored.view().rows.len(), 1);
     restored.send(Open { id: 2 });
-    let detail = restored.view(false).detail.unwrap();
-    assert_eq!(detail.edit, Some("Edit"));
+    let detail = restored.view().detail.unwrap();
+    assert_eq!(detail.edit.as_deref(), Some("Edit"));
     let export = detail.export.unwrap();
     let link = Document::parse(export.link.as_ref().unwrap()).unwrap();
     let copy: Value = serde_json::from_str(link.json()).unwrap();
@@ -93,31 +91,29 @@ fn import_preserves_distinct_same_name_files_and_large_json() {
     let large = json!({"name":"Dawn","film_simulation":"DAWN.JSN","extra":"x".repeat(2049)});
     let film = json!({"name":"Dawn","base":"classic-chrome"});
     l.commit(import(&film));
-    assert!(l.view(false).detail.unwrap().export.unwrap().link.is_none());
-    l.send(Close {});
+    assert!(l.view().detail.unwrap().export.unwrap().link.is_none());
+    l.send(Close);
     l.commit(import(&large));
-    let export = l.view(false).detail.unwrap().export.unwrap();
+    let export = l.view().detail.unwrap().export.unwrap();
     assert!(export.link.is_none());
     assert_eq!(
         serde_json::from_str::<Value>(&export.content).unwrap(),
         large
     );
-    l.send(Close {});
+    l.send(Close);
     l.send(import(&large));
     assert_eq!(l.items.len(), 2);
     assert_ne!(l.items[0].filename, l.items[1].filename);
-    l.send(Filter {
-        id: "Custom Film Simulations".into(),
-    });
-    assert_eq!(l.view(false).rows.len(), 1);
+    l.send(Filter { id: "Film".into() });
+    assert_eq!(l.view().rows.len(), 1);
 }
 #[test]
 fn failed_save_keeps_draft_and_stale_acknowledgment_cannot_commit() {
     let mut l = load(None);
-    l.send(New {});
-    l.send(Save {});
+    l.send(New);
+    l.send(Save);
     l.change("name", "Night");
-    l.update(Save {}, &mut vec![]);
+    l.update(Save, &mut vec![]);
     l.send(Saved {
         request: 0,
         error: None,
@@ -128,14 +124,14 @@ fn failed_save_keeps_draft_and_stale_acknowledgment_cannot_commit() {
         error: Some("Disk full".into()),
     });
     assert!(l.items.is_empty());
-    assert!(l.view(false).detail.unwrap().editing);
-    l.commit(Save {});
-    l.send(Edit {});
+    assert!(l.view().detail.unwrap().editing);
+    l.commit(Save);
+    l.send(Edit);
     l.change("name", "Day");
-    l.send(Cancel {});
+    l.send(Cancel);
     assert_eq!(l.items[0].title(), "Night");
     let mut bad = load(Some("truncated".into()));
-    bad.send(New {});
-    assert!(!bad.view(false).ready);
-    assert!(bad.view(false).detail.is_none());
+    bad.send(New);
+    assert!(!bad.view().ready);
+    assert!(bad.view().detail.is_none());
 }

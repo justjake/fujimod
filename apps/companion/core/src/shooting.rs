@@ -120,8 +120,8 @@ pub fn read(prefix: &[u8]) -> (Option<String>, Option<Box<Shooting>>) {
 
 #[derive(Serialize)]
 pub struct Reading {
-    title: &'static str,
-    value: String,
+    pub title: &'static str,
+    pub value: String,
 }
 fn decimal(value: f64) -> String {
     format!("{value:.3}")

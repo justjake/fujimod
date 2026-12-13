@@ -3,7 +3,7 @@ use super::{Entry, text};
 use serde::Serialize;
 use serde_json::{Value, json};
 
-#[derive(Serialize)]
+#[derive(Serialize, facet::Facet)]
 pub(super) struct Field {
     pub key: String,
     label: String,
@@ -12,7 +12,7 @@ pub(super) struct Field {
     choices: Vec<Choice>,
     editable: bool,
 }
-#[derive(Serialize)]
+#[derive(Serialize, facet::Facet)]
 struct Choice {
     value: String,
     title: String,

@@ -200,18 +200,18 @@ and off. Never rely on location permission for uninterrupted execution.
 **Decision** — One long-lived Crux application owns all product state,
 screens, menu definitions and behavior. This applies to the existing Apple
 app and every new shell. The [current binding](BRIDGE.md) keeps SDK events
-inside Rust. Swift and Kotlin send typed shell inputs and consume one
-snapshot and its effects together.
+inside Rust. Swift and Kotlin send generated typed events, handle requests
+and read a new Screen on Render.
 
 Follow the [Crux Elm architecture](https://docs.rs/crux_core/0.17.0/crux_core/).
-The planned root coordinates Camera, Record, Review and Settings. Each
+The root coordinates Camera, Record, Review and Settings. Each
 feature owns its model, events, update and view functions. They share one
 event loop, camera registry, capabilities and history.
 
 1. The shell forwards an interaction or OS observation as a typed event.
 2. Rust `update` validates it against the current model, changes state and
    issues commands. Only this path decides what happens next.
-3. Rust `view` projects an immutable `AppView` for the shell. Rendering
+3. Rust `view` projects an immutable `Screen` for the shell. Rendering
    the same model again must never start a transfer or request permission.
 4. An adapter performs each requested effect and reports the outcome to
    Crux. Serialize updates from all windows and workers. Keep blocking I/O
@@ -264,31 +264,15 @@ can also appear in a Mac menu without a second implementation.
 
 ### Original import path and migration
 
-The following trace describes the original receiver-only implementation,
-before migration. File links point to the current implementations.
-
-1. [Session.swift](apple/Sources/Session.swift) loads preferences, decides
-   whether to resume, requests Photos access and starts a worker on a utility
-   queue. Stop sets a Rust cancellation flag and clears the resume preference.
-2. [fm_receive](core/src/lib.rs) creates a Crux core for that call.
-   [The receiver](core/src/receiver.rs) handles discovery, PTP and retry.
-   Crux renders progress through a synchronous JSON callback. Swift dispatches
-   status changes to the main queue.
-3. [Staging](core/src/stage.rs) checks the file size, flushes the file and
-   sends a delivery through the same callback. [Library.swift](apple/Sources/Library.swift)
-   uses [Location.swift](apple/Sources/Location.swift) to match the fix,
-   writes a pending receipt, commits to PhotoKit and renames the receipt.
-   The worker waits for this callback. Rust checks the saved receipt before
-   acknowledging delivery.
-4. Swift updates history. [Photos.swift](apple/Sources/Photos.swift) selects
-   Imported after an import completes with saved photos. When the worker
-   exits its Crux core disappears. Swift decides whether to listen again.
-
-The root model now outlives the worker. [Companion.swift](apple/Sources/Companion.swift)
-renders the shared destinations and menus. Crux controls registration,
-permission sequencing, location matching and Photos selection. The Apple
-adapter reports the PhotoKit result synchronously. Rust commits the
-receipt, restores history and selects the current image.
+1. [Session.swift](apple/Sources/Session.swift) forwards preferences to Crux.
+   A matching Photos grant lets Rust request a receiver.
+2. [The receiver](core/src/receiver.rs) runs independently and publishes
+   progress through the transfer store. The main actor updates Crux.
+3. [Staging](core/src/stage.rs) checks the size and flushes the file.
+   [Library.swift](apple/Sources/Library.swift) commits the original to
+   PhotoKit with an optional location. Rust commits the matching receipt.
+4. A background import updates the archive without changing the current tab.
+   Stopping the worker leaves the same Crux app and settings drafts alive.
 
 ### Acceptance tests
 
@@ -301,8 +285,7 @@ platforms given the same capabilities. Layout may differ.
   render it and dispatch its action with no handwritten platform changes.
 - Register successfully and authorize photo access. Start exactly one
   receiver. Stop while authorization is pending, then grant it. Stay stopped.
-- Keep the current build's test for selecting Imported after a successful
-  import. In Review, verify that a background import updates the history
+- In Review, verify that a background import updates the history
   and saved indicators without navigating away. A zero-photo completion
   preserves selection. A failed publication must never produce a saved receipt.
 - Tap **Save to iPhone** on a camera-only C2. Show pending, then **On both**
@@ -334,14 +317,13 @@ platforms given the same capabilities. Layout may differ.
       on iOS with add-only and read access, a second shot and a repeat offer.
 - [ ] Pass the [shared acceptance tests](#acceptance-tests) for each
       migrated flow. Keep the new-menu-item test as a permanent check.
-- [ ] Add the [Design Studio](README.md#4-build-a-permanent-design-studio) and exercise the
-      [first workflow](README.md#5-migrate-one-complete-workflow-at-a-time)
-      using scripted camera results.
-- [ ] [Try the standard Crux Bridge and generated Swift and Kotlin types](BRIDGE.md#proposed-experiment-for-the-redesign)
-      on Set as Current. Compare event ordering and large-library updates
-      before extending the handwritten bindings.
-- [ ] Migrate to the target tabs and shared camera registry. Render the
-      same destinations in SwiftUI and Compose.
+- [x] Run the first [Design Studio](README.md#4-build-a-permanent-design-studio)
+      workflow with simulated camera results in the new Crux application.
+- [x] Use the [standard Crux Bridge and generated bindings](BRIDGE.md)
+      for Set as Current. Test camera switching and history size.
+- [x] Introduce Camera, Record, Review and Settings in SwiftUI.
+- [ ] Connect the camera registry to physical cameras and render the same
+      destinations in Compose. Expand the studio to all planned scenarios.
 
 ### 2. Build custom settings on the shared model
 

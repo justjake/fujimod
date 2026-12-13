@@ -1,53 +1,5 @@
+import CompanionTypes
 import Foundation
-
-enum RecipeEvent: Codable, Sendable {
-  case loaded(content: String?, error: String?)
-  case imported(filename: String, content: String)
-  case failure(message: String)
-  case search(text: String)
-  case filter(id: String)
-  case open(id: UInt64)
-  case new, edit, cancel, close, save
-  case change(key: String, value: String)
-  case saved(request: UInt64, error: String?)
-}
-
-struct RecipeBrowser: Decodable {
-  let slots: [String]
-  let favorites, unavailable: String
-  let showWelcome: Bool
-  let library, create, `import`, empty, query, search, filter: String
-  let filters: [String]
-  let ready, busy: Bool
-  let error: String?
-  let rows: [Row]
-  let detail: Detail?
-
-  struct Row: Decodable, Identifiable {
-    let id: UInt64
-    let title, subtitle, credit: String
-    let protected, film: Bool
-  }
-  struct Detail: Decodable {
-    let title, credit, description, cancel, done: String
-    let edit: String?
-    let canSave, editing: Bool
-    let fields: [Field]
-    let export: Export?
-  }
-  struct Field: Decodable {
-    let key, label, value, display: String
-    let editable: Bool
-    let choices: [Choice]
-    struct Choice: Decodable {
-      let title, value: String
-    }
-  }
-  struct Export: Decodable {
-    let filename, content, qr, json: String
-    let link: String?
-  }
-}
 
 // The file is opaque to the shell. Only a completed atomic write acknowledges a save.
 actor RecipeFiles {
@@ -55,14 +7,14 @@ actor RecipeFiles {
   init(folder: URL = Library.folder) {
     file = folder.appending(path: "recipes.json")
   }
-  func load() -> RecipeEvent {
+  func load() -> LibraryEvent {
     do {
       return .loaded(content: try String(contentsOf: file, encoding: .utf8), error: nil)
     } catch CocoaError.fileReadNoSuchFile { return .loaded(content: nil, error: nil) } catch {
       return .loaded(content: nil, error: error.localizedDescription)
     }
   }
-  func save(_ request: UInt64, content: String) -> RecipeEvent {
+  func save(_ request: UInt64, content: String) -> LibraryEvent {
     do {
       try FileManager.default.createDirectory(
         at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -70,7 +22,7 @@ actor RecipeFiles {
       return .saved(request: request, error: nil)
     } catch { return .saved(request: request, error: error.localizedDescription) }
   }
-  func read(_ url: URL) -> RecipeEvent {
+  func read(_ url: URL) -> LibraryEvent {
     let scoped = url.startAccessingSecurityScopedResource()
     defer { if scoped { url.stopAccessingSecurityScopedResource() } }
     do {

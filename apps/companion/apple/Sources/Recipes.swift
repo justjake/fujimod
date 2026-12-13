@@ -1,3 +1,4 @@
+import CompanionTypes
 import CoreImage.CIFilterBuiltins
 import SwiftUI
 import UniformTypeIdentifiers
@@ -29,89 +30,72 @@ private struct RecipeActions<Content: View>: View {
 struct Recipes: View {
   @EnvironmentObject private var session: Session
   @State private var picking = false
-  let browser: RecipeBrowser
+  let browser: Browser
 
   private var actions: some View {
     Group {
-      Button(browser.import, systemImage: "square.and.arrow.down") { picking = true }
+      Button("Import", systemImage: "square.and.arrow.down") { picking = true }
         .keyboardShortcut("i", modifiers: .command)
-      Button(browser.create, systemImage: "plus") { session.recipe(.new) }
+      Button("New Custom Setting", systemImage: "plus") { session.recipe(.new) }
         .keyboardShortcut("n", modifiers: .command)
     }.disabled(!browser.ready || browser.busy)
   }
 
   var body: some View {
     Group {
-      if browser.showWelcome {
-        ContentUnavailableView {
-          Label(browser.error ?? browser.empty, systemImage: "camera.filters")
-        } actions: {
-          if browser.ready {
-            RecipeActions { actions }.padding(.top, 12)
-          }
-        }
-      } else {
-        List {
-          if let error = browser.error { Text(error).foregroundStyle(.red) }
-          if !browser.slots.isEmpty {
-            Section(browser.favorites) {
-              ForEach(browser.slots, id: \.self) { slot in
-                LabeledContent(slot, value: browser.unavailable).monospacedDigit()
-              }
-            }
-          }
-          Section {
-            ForEach(browser.rows) { row in
-              Button {
-                session.recipe(.open(id: row.id))
-              } label: {
-                HStack(spacing: 14) {
-                  Image(systemName: row.film ? "film" : "camera.filters")
-                    .font(.title2).foregroundStyle(.secondary).frame(width: 30)
-                  VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 6) {
-                      Text(row.title).font(.headline)
-                      if row.protected {
-                        Image(systemName: "lock.fill").font(.caption).foregroundStyle(.secondary)
-                      }
-                    }
-                    Text(row.subtitle).foregroundStyle(.secondary).font(.subheadline)
-                    if !row.credit.isEmpty {
-                      Text(row.credit).font(.caption).foregroundStyle(.secondary)
+      List {
+        if let error = browser.error { Text(error).foregroundStyle(.orange) }
+        Section {
+          ForEach(browser.rows, id: \.id) { row in
+            Button {
+              session.recipe(.open(id: row.id))
+            } label: {
+              HStack(spacing: 14) {
+                Image(systemName: row.film ? "film" : "camera.filters")
+                  .font(.title2).foregroundStyle(.secondary).frame(width: 30)
+                VStack(alignment: .leading, spacing: 4) {
+                  HStack(spacing: 6) {
+                    Text(row.title).font(.headline)
+                    if row.protected {
+                      Image(systemName: "lock.fill").font(.caption).foregroundStyle(.secondary)
                     }
                   }
-                  Spacer()
-                  Image(systemName: "chevron.forward").font(.caption.bold()).foregroundStyle(
-                    .tertiary)
-                }.padding(.vertical, 5).contentShape(Rectangle())
-              }.buttonStyle(.plain)
-            }
-            if browser.rows.isEmpty { Text(browser.empty).foregroundStyle(.secondary) }
-          } header: {
-            HStack {
-              Text(browser.library)
-              Spacer()
-              Menu {
-                Picker(
-                  browser.library,
-                  selection: Binding(
-                    get: { browser.filter }, set: { session.recipe(.filter(id: $0)) })
-                ) {
-                  ForEach(browser.filters, id: \.self) { Text($0).tag($0) }
+                  Text(row.subtitle).foregroundStyle(.secondary).font(.subheadline)
+                  if !row.credit.isEmpty {
+                    Text(row.credit).font(.caption).foregroundStyle(.secondary)
+                  }
                 }
-              } label: {
-                Label(browser.filter, systemImage: "line.3.horizontal.decrease.circle")
-              }.textCase(nil)
-            }
+                Spacer()
+                Image(systemName: "chevron.forward").font(.caption.bold()).foregroundStyle(
+                  .tertiary)
+              }.padding(.vertical, 5).contentShape(Rectangle())
+            }.buttonStyle(.plain)
+          }
+          if browser.rows.isEmpty { Text("No custom settings").foregroundStyle(.secondary) }
+        } header: {
+          HStack {
+            Text("Library")
+            Spacer()
+            Menu {
+              Picker(
+                "Library",
+                selection: Binding(
+                  get: { browser.filter }, set: { session.recipe(.filter(id: $0)) })
+              ) {
+                ForEach(browser.filters, id: \.self) { Text($0).tag($0) }
+              }
+            } label: {
+              Label(browser.filter, systemImage: "line.3.horizontal.decrease.circle")
+            }.textCase(nil)
           }
         }
-        .scrollContentBackground(.hidden)
-        .searchable(
-          text: Binding(get: { browser.query }, set: { session.recipe(.search(text: $0)) }),
-          prompt: browser.search
-        )
-        .toolbar { actions }
       }
+      .scrollContentBackground(.hidden)
+      .searchable(
+        text: Binding(get: { browser.query }, set: { session.recipe(.search(text: $0)) }),
+        prompt: "Search settings, films and authors"
+      )
+      .toolbar { actions }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .background(.black)
@@ -124,26 +108,45 @@ struct Recipes: View {
       case .failure(let error): session.recipe(.failure(message: error.localizedDescription))
       }
     }
-    .navigationDestination(
-      isPresented: Binding(
-        get: { browser.detail != nil }, set: { if !$0 { session.recipe(.close) } })
-    ) {
-      RecipePage()
-    }
+    .navigationTitle("Library")
   }
 }
 
-private struct RecipePage: View {
+struct SettingDetail: View {
   @EnvironmentObject private var session: Session
   var body: some View {
-    if let browser = session.view.recipes, let detail = browser.detail {
+    let browser = session.view.settings
+    if let detail = browser.detail {
       ScrollView {
         VStack(alignment: .leading, spacing: 18) {
+          if let action = session.view.apply {
+            VStack(alignment: .leading, spacing: 14) {
+              CameraPicker()
+              if session.view.needsRefresh {
+                Button("Refresh Camera", systemImage: "arrow.clockwise") {
+                  session.send(.refreshCamera)
+                }.buttonStyle(.borderedProminent)
+              } else {
+                Button {
+                  session.send(.apply(action.target))
+                } label: {
+                  HStack {
+                    if !action.enabled { ProgressView().controlSize(.small) }
+                    Label(
+                      action.title,
+                      systemImage: session.view.current == nil ? "camera" : "checkmark.circle.fill")
+                  }.font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6)
+                }.disabled(!action.enabled).buttonStyle(.borderedProminent)
+                  .buttonBorderShape(.capsule).tint(.white).foregroundStyle(.black)
+              }
+              if let issue = session.view.issue { Text(issue).foregroundStyle(.orange) }
+            }
+          }
           if !detail.credit.isEmpty {
-            Text(detail.credit).font(.headline).foregroundStyle(.secondary)
+            Text(detail.credit).font(.subheadline).foregroundStyle(.secondary)
           }
           if !detail.description.isEmpty { Text(detail.description) }
-          if let error = browser.error { Text(error).foregroundStyle(.red) }
+          if let error = browser.error { Text(error).foregroundStyle(.orange) }
           VStack(spacing: 0) {
             ForEach(detail.fields, id: \.key) { field in
               if field.key != detail.fields.first?.key { Divider() }
@@ -163,12 +166,31 @@ private struct RecipePage: View {
       .navigationTitle(detail.title)
       .navigationBarBackButtonHidden(detail.editing)
       .toolbar {
+        #if DEBUG
+          if session.studio && !detail.editing {
+            ToolbarItem(placement: .automatic) {
+              Menu {
+                Button("Reset Scenario", systemImage: "arrow.counterclockwise") {
+                  session.resetStudio()
+                }.disabled(!session.view.canReset)
+                Picker("Camera reply", selection: $session.outcome) {
+                  Text("Success").tag(Outcome.confirmed)
+                  Text("Reject").tag(Outcome.rejected)
+                  Text("Timeout").tag(Outcome.timedOut)
+                  Text("Disconnect").tag(Outcome.disconnected)
+                }
+              } label: {
+                Label("Design Studio", systemImage: "hammer")
+              }
+            }
+          }
+        #endif
         if detail.editing {
           ToolbarItem(placement: .cancellationAction) {
-            Button(detail.cancel) { session.recipe(.cancel) }.disabled(browser.busy)
+            Button("Cancel") { session.recipe(.cancel) }.disabled(browser.busy)
           }
           ToolbarItem(placement: .confirmationAction) {
-            Button(detail.done) { session.recipe(.save) }.disabled(!detail.canSave)
+            Button("Done") { session.recipe(.save) }.disabled(!detail.canSave)
           }
         } else if let edit = detail.edit {
           ToolbarItem(placement: .primaryAction) {
@@ -179,7 +201,7 @@ private struct RecipePage: View {
     }
   }
 
-  @ViewBuilder private func setting(_ field: RecipeBrowser.Field) -> some View {
+  @ViewBuilder private func setting(_ field: CompanionTypes.Field) -> some View {
     let value = Binding(
       get: { field.value }, set: { session.recipe(.change(key: field.key, value: $0)) })
     if field.editable && field.choices.isEmpty {
@@ -211,7 +233,7 @@ private struct RecipeFile: Transferable {
 
 private struct RecipeShare: View {
   @Environment(\.displayScale) private var scale
-  let export: RecipeBrowser.Export
+  let export: Export
   @State private var symbol: CGImage?
 
   var body: some View {
@@ -220,19 +242,19 @@ private struct RecipeShare: View {
         if let symbol {
           let image = Image(decorative: symbol, scale: 1)
           ShareLink(item: image, preview: SharePreview(export.filename, image: image)) {
-            Label(export.qr, systemImage: "qrcode").frame(maxWidth: .infinity)
+            Label("Share QR", systemImage: "qrcode").frame(maxWidth: .infinity)
           }
         } else if export.link != nil {
           Button {
           } label: {
-            Label(export.qr, systemImage: "qrcode").frame(maxWidth: .infinity)
+            Label("Share QR", systemImage: "qrcode").frame(maxWidth: .infinity)
           }.disabled(true)
         }
         ShareLink(
           item: RecipeFile(content: export.content, filename: export.filename),
           preview: SharePreview(export.filename)
         ) {
-          Label(export.json, systemImage: "square.and.arrow.up").frame(maxWidth: .infinity)
+          Label("Share JSON", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity)
         }
       }
       if export.link != nil {
@@ -247,7 +269,7 @@ private struct RecipeShare: View {
             }
           }.clipShape(.rect(cornerRadius: 20))
         }.aspectRatio(1, contentMode: .fit)
-          .accessibilityElement().accessibilityLabel(export.qr).accessibilityIdentifier("recipeQR")
+          .accessibilityElement().accessibilityLabel("Share QR").accessibilityIdentifier("recipeQR")
       }
     }.task(id: export.link) { symbol = export.link.flatMap(Self.generate) }
   }

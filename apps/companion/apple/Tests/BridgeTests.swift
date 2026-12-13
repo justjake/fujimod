@@ -1,0 +1,104 @@
+import CompanionTypes
+import XCTest
+
+@testable import FujiMod
+
+@MainActor final class BridgeTests: XCTestCase {
+  private func write(_ app: AppCore) throws -> Request {
+    let action = try XCTUnwrap(app.view().apply)
+    let requests = try app.update(.apply(action.target))
+    let write = try XCTUnwrap(requests.first { if case .write = $0.effect { true } else { false } })
+    XCTAssertFalse(try XCTUnwrap(app.view().apply).enabled)
+    XCTAssertFalse(
+      try app.update(.apply(action.target)).contains {
+        if case .write = $0.effect { true } else { false }
+      })
+    return write
+  }
+
+  func testCameraSwitchDuringWrite() throws {
+    let app = AppCore(studio: true)
+    XCTAssertEqual(try app.view().destinations.map(\.tab), [.camera, .record, .review, .settings])
+    XCTAssertEqual(try app.view().settings.detail?.title, "Evergreen")
+    XCTAssertNil(try app.view().current)
+    let request = try write(app)
+    _ = try app.update(.selectCamera("X100T"))
+    _ = try app.resolve(request.id, Outcome.confirmed.bincodeSerialize())
+    XCTAssertNil(try app.view().current)
+    _ = try app.update(.selectCamera("X70"))
+    XCTAssertEqual(try app.view().apply?.title, "Unselect")
+    let clear = try write(app)
+    _ = try app.resolve(clear.id, Outcome.confirmed.bincodeSerialize())
+    XCTAssertNil(try app.view().current)
+  }
+
+  func testFaultsAndReadback() throws {
+    for result in [Outcome.rejected, .timedOut, .disconnected] {
+      let app = AppCore(studio: true)
+      let request = try write(app)
+      _ = try app.resolve(request.id, result.bincodeSerialize())
+      XCTAssertNotNil(try app.view().issue)
+      XCTAssertNil(try app.view().current)
+      if result != .rejected {
+        XCTAssertTrue(try app.view().needsRefresh)
+        let read = try XCTUnwrap(
+          app.update(.refreshCamera).first {
+            if case .read = $0.effect { true } else { false }
+          })
+        _ = try app.resolve(read.id, Current(setting: 1).bincodeSerialize())
+        XCTAssertEqual(try app.view().current, 1)
+        XCTAssertFalse(try app.view().needsRefresh)
+      }
+    }
+  }
+
+  func testStopBeforePermission() throws {
+    let app = AppCore()
+    _ = try app.update(.connection(.launch(Launch(camera: "X100T 📷", paired: nil, resume: false))))
+    let prompt = try XCTUnwrap(
+      app.update(.connection(.start)).first {
+        if case .authorize = $0.effect { true } else { false }
+      })
+    _ = try app.update(.connection(.stop))
+    let late = try app.resolve(prompt.id, Grant(allowed: true).bincodeSerialize())
+    XCTAssertFalse(late.contains { if case .device(.receive) = $0.effect { true } else { false } })
+    XCTAssertEqual(try app.view().connection.primary, "Start Receiving")
+  }
+
+  func testImportedOriginalRemixesThroughTheFileAdapter() async throws {
+    let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let files = RecipeFiles(folder: folder)
+    let document =
+      #"{"name":"Night","film_simulation":"Classic Chrome","source_url":"https://example.org/night","author":"Studio"}"#
+    let source = folder.appending(path: "NIGHT.JSN")
+    try Data(document.utf8).write(to: source)
+    func open() async throws -> AppCore {
+      let app = AppCore()
+      _ = try app.update(.connection(.launch(Launch(camera: nil, paired: nil, resume: false))))
+      _ = try app.update(.library(await files.load()))
+      return app
+    }
+    let app = try await open()
+    func persist(_ event: LibraryEvent) async throws {
+      for request in try app.update(.library(event)) {
+        if case .file(.saveRecipes(let id, let content)) = request.effect {
+          _ = try app.update(.library(await files.save(id, content: content)))
+          return
+        }
+      }
+      XCTFail("Expected a file write")
+    }
+    try await persist(files.read(source))
+    XCTAssertEqual(try app.view().settings.detail?.edit, "Remix")
+    _ = try app.update(.library(.edit))
+    _ = try app.update(.library(.change(key: "name", value: "Dusk")))
+    try await persist(.save)
+    let restored = try await open()
+    XCTAssertEqual(try restored.view().settings.rows.map(\.title), ["Dusk", "Night"])
+    _ = try restored.update(.library(.filter(id: "Mine")))
+    XCTAssertEqual(try restored.view().settings.rows.map(\.title), ["Dusk"])
+    XCTAssertEqual(try String(contentsOf: source, encoding: .utf8), document)
+  }
+}

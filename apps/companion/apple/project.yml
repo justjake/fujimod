@@ -1,4 +1,7 @@
 name: Companion
+packages:
+  CompanionTypes:
+    path: build/CompanionTypes
 options:
   deploymentTarget:
     iOS: "18.0"
@@ -13,6 +16,8 @@ targetTemplates:
   CompanionApp:
     type: application
     sources: [Sources]
+    dependencies:
+      - package: CompanionTypes
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.fujimod.companion
@@ -71,10 +76,9 @@ targets:
     platform: iOS
     sources:
       - Tests
-      - path: ../contracts/receiver.json
-        buildPhase: resources
     dependencies:
       - target: Companion
+      - package: CompanionTypes
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.fujimod.companion.tests

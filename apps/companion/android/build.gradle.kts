@@ -6,8 +6,16 @@ buildscript {
 
 plugins {
     id("com.android.library") version "9.2.1"
-    kotlin("plugin.serialization") version "2.4.21"
+
 }
+
+val generateBindings = tasks.register<Exec>("generateBindings") {
+    workingDir("../core")
+    commandLine("mise", "exec", "--", "cargo", "run", "--locked", "--features", "facet_typegen", "--bin", "generate", "--", "kotlin")
+    inputs.files(fileTree("../core/src"), file("../core/Cargo.lock"), file("../core/Cargo.toml"))
+    outputs.dir(layout.buildDirectory.dir("generated/crux"))
+}
+tasks.named("preBuild") { dependsOn(generateBindings) }
 
 val ndkRelease = "29.0.14206865"
 val rustTarget = "aarch64-linux-android"
@@ -20,7 +28,7 @@ val nativeArgs = listOf(
 // Cargo checks its own dependency graph, including path dependencies outside this module.
 val hostCore = tasks.register<Exec>("hostCore") {
     workingDir("../core")
-    commandLine(nativeArgs)
+    commandLine(nativeArgs + listOf("--features", "studio"))
 }
 
 val deviceCore = tasks.register<Exec>("deviceCore") {
@@ -60,7 +68,7 @@ extensions.configure<com.android.build.api.dsl.LibraryExtension> {
         minSdk = 26
         consumerProguardFiles("consumer-rules.pro")
     }
-    sourceSets["test"].resources.directories.add(file("../contracts").path)
+    sourceSets["main"].kotlin.directories.add(layout.buildDirectory.dir("generated/crux").get().asFile.path)
 }
 
 tasks.withType<Test>().configureEach {
@@ -71,6 +79,6 @@ tasks.withType<Test>().configureEach {
 }
 
 dependencies {
-    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
+
     testImplementation("junit:junit:4.13.2")
 }

@@ -9,6 +9,10 @@ esac
 export PATH="$HOME/.local/bin:/opt/homebrew/bin:$PATH"
 export CARGO_TARGET_DIR="$PWD/target"
 unset SDKROOT
-mise exec -- cargo build --locked --release --target "$target"
+set -- --locked --release --target "$target"
+if [ "$CONFIGURATION" = Debug ]; then
+    set -- "$@" --features studio
+fi
+mise exec -- cargo build "$@"
 mkdir -p "$SRCROOT/build/$PLATFORM_NAME"
 cp "$CARGO_TARGET_DIR/$target/release/libfujimod_companion.a" "$SRCROOT/build/$PLATFORM_NAME/"

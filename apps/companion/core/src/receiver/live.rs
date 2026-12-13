@@ -220,20 +220,20 @@ async fn receive(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Application, Publication, stage};
-    use std::{
-        ffi::{c_char, c_void},
-        fs,
-        sync::atomic::AtomicBool,
-        thread,
-    };
+    use crate::{Publication, Transfers, stage};
+    use std::{ffi::c_void, fs, sync::atomic::AtomicBool, thread};
 
     struct Sink {
         allow: bool,
         photos: Vec<Vec<u8>>,
         folder: std::path::PathBuf,
     }
-    extern "C" fn publish(context: *mut c_void, _: *const c_char, out: *mut Publication) -> bool {
+    extern "C" fn publish(
+        context: *mut c_void,
+        _: *const u8,
+        _: usize,
+        out: *mut Publication,
+    ) -> bool {
         if out.is_null() {
             return true;
         }
@@ -248,11 +248,14 @@ mod tests {
 
     #[test]
     fn live_only_requires_an_explicit_pairing() {
-        let mut opts: Options = serde_json::from_value(serde_json::json!({
-            "folder":".","name":"FUJI","camera":"X70","guid":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
-            "liveOnly":true
-        }))
-        .unwrap();
+        let mut opts = Options {
+            folder: ".".into(),
+            name: "FUJI".into(),
+            camera: Some("X70".into()),
+            guid: [0; 16],
+            live_key: None,
+            live_only: true,
+        };
         assert!(opts.live_only);
         assert!(Listener::bind(&opts).unwrap().is_none());
         opts.live_key = Some([0; 32]);
@@ -283,7 +286,7 @@ mod tests {
             let shell = Shell {
                 context: std::ptr::from_mut(&mut sink).cast(),
                 callback: publish,
-                core: &Application::default(),
+                core: &Transfers::default(),
                 canceled: &AtomicBool::new(false),
             };
             thread::scope(|scope| {

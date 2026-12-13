@@ -1,3 +1,4 @@
+import CompanionTypes
 import Photos
 import SwiftUI
 
@@ -9,40 +10,50 @@ import SwiftUI
   extension Image { init(platform: PlatformImage) { self.init(uiImage: platform) } }
 #endif
 
-extension ReadAccess {
-  init(_ status: PHAuthorizationStatus) {
-    switch status {
-    case .authorized: self = .full
-    case .limited: self = .limited
-    case .notDetermined: self = .undetermined
-    default: self = .denied
-    }
-  }
-}
-
 @MainActor final class PhotoAdapter: ObservableObject {
   @Published private(set) var image: PlatformImage?
   private(set) var asset: PHAsset?
   private var request: PHImageRequestID?
   private var generation = 0
-  var send: ((Input) -> Void)?
+  private var pending: ((AssetResult) -> Void)?
+
+  func perform(_ task: AssetTask, completion: @escaping (AssetResult) -> Void) {
+    switch task {
+    case .reset:
+      reset()
+      completion(AssetResult(editable: false, located: false, error: nil))
+    case .fetch(let id):
+      reset()
+      pending = completion
+      let token = generation
+      Task {
+        _ = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+        guard generation == token else { return }
+        fetch(id: id)
+      }
+    case .write(let id, let point):
+      pending = completion
+      setLocation(id: id, point: point)
+    }
+  }
 
   func reset() {
     generation += 1
+    report(error: "Canceled")
     if let request { PHImageManager.default().cancelImageRequest(request) }
     request = nil
     asset = nil
     image = nil
   }
 
-  func fetch(_ operation: UInt64, id: String) {
+  private func fetch(id: String) {
     let access = PHPhotoLibrary.authorizationStatus(for: .readWrite)
     guard access == .authorized || access == .limited else {
-      return report(operation, failure: .denied)
+      return report(error: "Allow access to Photos in Settings.")
     }
     guard let found = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject
     else {
-      return report(operation, failure: .missing)
+      return report(error: "Original unavailable")
     }
     let options = PHImageRequestOptions()
     options.deliveryMode = .highQualityFormat
@@ -57,17 +68,17 @@ extension ReadAccess {
         self.request = nil
         self.asset = result == nil ? nil : found
         self.image = result
-        self.report(operation, failure: result == nil ? .unavailable : nil)
+        self.report(error: result == nil ? "Original unavailable" : nil)
       }
     }
   }
 
-  func setLocation(_ operation: UInt64, id: String, point: [Double]?) {
+  private func setLocation(id: String, point: Coordinates?) {
     guard let asset, asset.localIdentifier == id else {
-      return report(operation, failure: .missing)
+      return report(error: "Original unavailable")
     }
     let token = generation
-    let location = point.map { CLLocation(latitude: $0[0], longitude: $0[1]) }
+    let location = point.map { CLLocation(latitude: $0.latitude, longitude: $0.longitude) }
     Task {
       do {
         try await PHPhotoLibrary.shared().performChanges {
@@ -75,18 +86,19 @@ extension ReadAccess {
         }
         guard generation == token else { return }
         self.asset = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject
-        report(operation, failure: self.asset == nil ? .missing : nil)
+        report(error: self.asset == nil ? "Original unavailable" : nil)
       } catch {
-        if generation == token { report(operation, error: error.localizedDescription) }
+        if generation == token { report(error: error.localizedDescription) }
       }
     }
   }
 
-  private func report(_ operation: UInt64, failure: AssetFailure? = nil, error: String? = nil) {
-    send?(
-      .asset(
-        request: operation, available: image != nil,
+  private func report(error: String? = nil) {
+    let reply = pending
+    pending = nil
+    reply?(
+      AssetResult(
         editable: asset?.canPerform(.properties) == true,
-        located: asset?.location != nil, failure: failure, error: error))
+        located: asset?.location != nil, error: error))
   }
 }

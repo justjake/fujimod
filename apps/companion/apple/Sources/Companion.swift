@@ -1,394 +1,187 @@
+import CompanionTypes
 import SwiftUI
 
-@main
-struct Companion: App {
+@main struct Companion: App {
   @StateObject private var session = Session()
-  @Environment(\.scenePhase) private var scene
-
   var body: some Scene {
-    #if os(macOS)
-      Window("FujiMod", id: "companion") {
-        content.frame(minWidth: 720, minHeight: 560)
-      }
-      .defaultSize(width: 1060, height: 760)
-    #else
-      WindowGroup { content }
-    #endif
-  }
-  private var content: some View {
-    Root(session: session).preferredColorScheme(.dark)
-      .onAppear { session.start() }
-      .onChange(of: scene) { _, phase in
-        if phase == .active { session.reportPhotoAccess() }
-        session.record(
-          phase == .active ? "Foreground" : phase == .background ? "Background" : "Inactive")
-      }
-  }
-}
-
-func symbol(_ role: String) -> String {
-  switch role {
-  case "qr": "qrcode"
-  case "info": "info.circle"
-  case "infoFilled": "info.circle.fill"
-  case "activity": "waveform.path.ecg"
-  case "add": "plus"
-  case "camera": "camera.fill"
-  case "photos": "photo.stack.fill"
-  case "settings": "gearshape.fill"
-  case "recipes": "camera.filters"
-  case "transfer": "arrow.down.circle"
-  case "location": "location"
-  case "tracking": "location.fill"
-  case "adjust": "slider.horizontal.3"
-  case "external": "arrow.up.right"
-  case "previous": "chevron.left"
-  case "next": "chevron.right"
-  case "download": "square.and.arrow.down"
-  case "select": "checkmark.circle"
-  case "dismiss": "xmark"
-  case "save": "checkmark"
-  case "remove": "trash"
-  case "expand": "arrow.up.left.and.arrow.down.right"
-  case "play": "play.fill"
-  case "stop": "stop.fill"
-  default: "circle"
-  }
-}
-
-struct CommandButton: View {
-  @EnvironmentObject var session: Session
-  let control: Control
-  let id: String?
-  init(_ control: Control, id: String? = nil) {
-    self.control = control
-    self.id = id
-  }
-  var body: some View {
-    Button(control.title, systemImage: symbol(control.icon)) {
-      session.invoke(control.action, id: id)
+    WindowGroup {
+      Root().environmentObject(session).preferredColorScheme(.dark)
+        .task { session.start() }
+        #if os(macOS)
+          .frame(minWidth: 460, minHeight: 570)
+        #endif
     }
-    .disabled(!control.enabled).opacity(control.enabled ? 1 : 0.42)
   }
 }
 
 struct Root: View {
-  @Namespace private var zoom
-  @ObservedObject var session: Session
-  private var view: AppView { session.view }
-  private var selection: Binding<Screen> {
-    Binding(get: { view.tab }, set: { session.send(.navigate(tab: $0)) })
-  }
-
+  @EnvironmentObject var session: Session
   var body: some View {
-    layout.environmentObject(session)
-  }
-  @ViewBuilder private var layout: some View {
-    #if os(macOS)
-      NavigationSplitView {
-        List(selection: selection) {
-          ForEach(view.destinations) { d in
-            Label(d.title, systemImage: symbol(d.icon)).tag(d.id)
-          }
-        }.navigationSplitViewColumnWidth(min: 168, ideal: 190)
-      } detail: {
-        if let screen = view.destinations.first(where: { $0.id == view.tab }) {
-          destination(screen).id(view.tab)
-        }
+    TabView(selection: Binding(get: { session.view.tab }, set: { session.send(.navigate($0)) })) {
+      ForEach(session.view.destinations, id: \.tab) { destination in
+        content(destination).tabItem {
+          Label(destination.title, systemImage: destination.symbol)
+        }.tag(destination.tab)
       }
-    #else
-      TabView(selection: selection) {
-        ForEach(view.destinations) { d in
-          Tab(d.title, systemImage: symbol(d.icon), value: d.id) {
-            destination(d)
-          }
-        }
-      }.tabViewStyle(.sidebarAdaptable).tint(.white)
-    #endif
+    }.tint(.yellow)
   }
 
-  private func destination(_ screen: Destination) -> some View {
-    NavigationStack {
-      Group {
-        switch screen.id {
-        case .camera: Camera(zoom: zoom)
-        case .photos: PhotosGrid(zoom: zoom)
-        case .settings: CameraSettings()
-        case .recipes: if let browser = view.recipes { Recipes(browser: browser) }
-        }
-      }.navigationTitle(screen.heading)
-        .navigationDestination(
-          isPresented: Binding(
-            get: { screen.id == .camera && view.setup != nil },
-            set: { if !$0, let setup = view.setup { session.invoke(setup.cancel.action) } }
-          )
-        ) {
-          if let setup = view.setup {
-            PairCamera(entry: session.entry, form: setup)
-          }
-        }
-        .navigationDestination(
-          isPresented: Binding(
-            get: { view.tab == screen.id && view.detail != nil },
-            set: {
-              if !$0, view.tab == screen.id, let detail = view.detail {
-                session.invoke(detail.close)
-              }
-            })
-        ) {
-          if let detail = view.detail,
-            let receipt = view.history.first(where: { $0.id == detail.id })
-          {
-            PhotoDetail(receipt: receipt, detail: detail, assets: session.assets)
-              #if os(iOS)
-                .navigationTransition(
-                  .zoom(sourceID: screen.id.rawValue + "-" + detail.id, in: zoom))
-              #endif
-          }
-        }
+  @ViewBuilder private func content(_ destination: Destination) -> some View {
+    switch destination.tab {
+    case .camera: NavigationStack { CameraHome().navigationTitle(destination.title) }
+    case .record:
+      NavigationStack {
+        ContentUnavailableView(
+          "Live View", systemImage: "camera.viewfinder",
+          description: Text("Remote shooting isn’t available for this connection.")
+        )
+        .navigationTitle(destination.title)
+      }
+    case .review: NavigationStack { Review().navigationTitle(destination.title) }
+    case .settings: CameraSettings()
     }
   }
 }
 
-private struct Camera: View {
-  let zoom: Namespace.ID
+struct CameraPicker: View {
   @EnvironmentObject private var session: Session
-  private var view: AppView { session.view }
-  @Environment(\.dynamicTypeSize) private var typeSize
-
   var body: some View {
-    GeometryReader { proxy in
-      let width = proxy.size.width
-      let wide = width >= 800 && !typeSize.isAccessibilitySize
-      ScrollView {
-        Group {
-          if wide, view.camera != nil {
-            HStack(alignment: .top, spacing: 42) {
-              controls(compact: false).frame(width: min(350, width * 0.36))
-              latestImport.frame(maxWidth: .infinity)
-            }.frame(maxWidth: 1320)
-          } else {
-            VStack(spacing: 24) {
-              controls(compact: view.camera != nil)
-              latestImport
-            }.frame(maxWidth: 600)
-          }
-        }
-        .padding(.horizontal, wide ? 32 : 20)
-        .padding(.top, wide ? 24 : 10).padding(.bottom, 24)
-        .frame(maxWidth: .infinity)
-      }
-    }.background(.black)
-      .toolbar {
-        CommandButton(view.activityButton)
-      }.navigationDestination(
-        isPresented: Binding(
-          get: { view.activity }, set: { if !$0 { session.invoke(view.dismiss) } })
-      ) {
-        List(view.log.indices, id: \.self) { index in
-          Text(view.log[index]).font(.footnote.monospaced()).textSelection(.enabled)
-        }.navigationTitle(view.activityButton.title)
-          .toolbar { ShareLink(item: view.log.joined(separator: "\n")) }
-      }
-  }
-
-  @ViewBuilder private var illustration: some View {
-    if let model = view.illustration,
-      let url = Bundle.main.url(forResource: model, withExtension: "png"),
-      let art = PlatformImage(contentsOfFile: url.path)
-    {
-      Image(platform: art).resizable().scaledToFit().accessibilityHidden(true)
-    }
-  }
-
-  @ViewBuilder private var latestImport: some View {
-    if let latest = view.recent.first,
-      let receipt = view.history.first(where: { $0.id == latest })
-    {
-      imports(receipt)
-    } else if view.camera != nil {
-      ContentUnavailableView(view.noImports, systemImage: "photo.stack")
-        .frame(maxWidth: .infinity).aspectRatio(1.5, contentMode: .fit)
-    }
-  }
-
-  private func receiverRow<Trailing: View>(@ViewBuilder trailing: () -> Trailing) -> some View {
-    HStack(spacing: 14) {
-      Image(systemName: "wifi").font(.title3).frame(width: 26).accessibilityHidden(true)
-      VStack(alignment: .leading, spacing: 4) {
-        Text(view.status).font(.headline).monospacedDigit()
-        Text(view.connection).font(.caption).foregroundStyle(.secondary)
-      }.accessibilityElement(children: .combine).accessibilityIdentifier("receiverStatus")
-      Spacer(minLength: 0)
-      trailing()
-    }.padding(.vertical, 9).frame(minHeight: 66).contentShape(Rectangle())
-  }
-
-  @ViewBuilder private var receiverButton: some View {
-    let action = CommandButton(view.primary).labelStyle(.iconOnly)
-      .accessibilityIdentifier("receiverAction")
-    #if compiler(>=6.2)
-      if #available(iOS 26, macOS 26, *) {
-        action.buttonStyle(.glass).buttonBorderShape(.circle).controlSize(.large)
-      } else {
-        action.buttonStyle(.bordered).buttonBorderShape(.circle).controlSize(.large)
-      }
-    #else
-      action.buttonStyle(.bordered).buttonBorderShape(.circle).controlSize(.large)
-    #endif
-  }
-
-  private func controls(compact: Bool) -> some View {
-    VStack(spacing: compact ? 18 : 24) {
-      if compact, let name = view.camera, !typeSize.isAccessibilitySize {
-        HStack(spacing: 17) {
-          if view.illustration != nil { illustration.frame(width: 90, height: 56) }
-          Text(name).font(.title3.weight(.semibold))
-          Spacer(minLength: 0)
-        }.frame(minHeight: 56)
-      } else if view.camera != nil {
-        VStack(spacing: 12) {
-          if view.illustration != nil { illustration.frame(maxWidth: 300, maxHeight: 200) }
-          if let camera = view.camera {
-            Text(camera).font(.title2.weight(.semibold)).multilineTextAlignment(.center)
-          }
-        }.padding(.vertical, 12).frame(maxWidth: .infinity)
-      }
-      VStack(alignment: .leading, spacing: 10) {
-        VStack(alignment: .leading, spacing: 0) {
-          if view.primaryRow {
-            Button {
-              session.invoke(view.primary.action)
-            } label: {
-              receiverRow {
-                Image(systemName: symbol(view.primary.icon))
-                  .font(.title3.weight(.medium)).frame(width: 48, height: 48)
-                  .background(.white.opacity(0.1), in: Circle())
-              }
-            }.buttonStyle(.plain).disabled(!view.primary.enabled)
-              .accessibilityLabel(view.primary.title).accessibilityIdentifier("receiverAction")
-          } else {
-            receiverRow { receiverButton }
-          }
-          Divider().padding(.leading, 40).overlay(alignment: .leading) {
-            if let progress = view.progress {
-              ProgressView(value: progress).padding(.leading, 40)
-            }
-          }
-          Toggle(
-            isOn: Binding(
-              get: { view.geotag.checked == true },
-              set: { _ in session.invoke(view.geotag.action) })
-          ) {
-            HStack(spacing: 14) {
-              Image(systemName: symbol(view.geotag.icon)).frame(width: 26)
-              Text(view.geotag.title)
-              Spacer()
-            }
-          }.toggleStyle(.switch).tint(.green).disabled(!view.geotag.enabled).padding(.vertical, 13)
-        }.padding(.horizontal, 18).panel()
-        ForEach(view.recovery) { item in
-          VStack(alignment: .leading, spacing: 10) {
-            Label(item.title, systemImage: "exclamationmark.triangle")
-              .font(.headline).foregroundStyle(.orange)
-            Text(item.message).font(.subheadline).foregroundStyle(.secondary)
-            ViewThatFits(in: .horizontal) {
-              HStack { recoveryActions(item) }.fixedSize()
-              VStack(alignment: .leading) { recoveryActions(item) }
-            }.buttonStyle(.bordered).labelStyle(.titleOnly)
-          }.frame(maxWidth: .infinity, alignment: .leading).padding(18).panel()
-        }
-        if let alternate = view.alternative {
-          CommandButton(alternate).frame(maxWidth: .infinity).padding(.vertical, 12)
-        }
-        if let issue = view.issue {
-          Text(issue).font(.footnote).foregroundStyle(.orange).padding(.horizontal, 12)
-        } else if let hint = view.hint {
-          Text(hint).font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 12)
-        }
-      }
-    }
-  }
-
-  @ViewBuilder private func recoveryActions(_ item: AppView.Recovery) -> some View {
-    if let check = item.check { CommandButton(check, id: item.id) }
-    CommandButton(item.retry, id: item.id)
-  }
-
-  private func imports(_ latest: Receipt) -> some View {
-    VStack(alignment: .leading, spacing: 10) {
-      HStack(alignment: .firstTextBaseline) {
-        Text(view.lastImport).font(.title3.bold())
-        Spacer()
-        Button {
-          session.invoke(view.showImports.action)
-        } label: {
-          HStack(spacing: 5) {
-            Text(view.showImports.title)
-            Image(systemName: symbol(view.showImports.icon)).font(.caption.weight(.semibold))
-          }.font(.subheadline).foregroundStyle(.secondary)
-        }.buttonStyle(.plain).disabled(!view.showImports.enabled)
-      }
-      Button {
-        session.invoke(view.open, id: latest.id)
-      } label: {
-        VStack(spacing: 10) {
-          Thumbnail(url: Library.thumbnail(latest.id), pixels: 1200, fit: true)
-            .aspectRatio(1.5, contentMode: .fit)
-            .clipShape(.rect(cornerRadius: 12))
-            #if os(iOS)
-              .matchedTransitionSource(id: "camera-" + latest.id, in: zoom)
-            #endif
-          HStack(spacing: 6) {
-            Text(latest.item.photo.filename).fontWeight(.medium)
-            if latest.tagged { Image(systemName: "location.fill") }
-            Spacer()
-            Text(latest.saved, format: .dateTime.month().day().hour().minute()).monospacedDigit()
-          }.font(.footnote).foregroundStyle(.secondary)
-        }.contentShape(Rectangle())
-      }.buttonStyle(.plain).accessibilityIdentifier("latestImport")
-      if view.recent.count > 1 {
-        LazyVGrid(
-          columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: 5), spacing: 5
+    if let selected = session.view.selected {
+      Menu {
+        Picker(
+          "Camera", selection: Binding(get: { selected }, set: { session.send(.selectCamera($0)) })
         ) {
-          ForEach(view.recent.dropFirst(), id: \.self) { id in
-            if let item = view.history.first(where: { $0.id == id }) {
-              Button {
-                session.invoke(view.open, id: id)
-              } label: {
-                Thumbnail(url: Library.thumbnail(id), pixels: 300)
-                  .aspectRatio(1.18, contentMode: .fit)
-                  .clipShape(.rect(cornerRadius: 6))
-                  #if os(iOS)
-                    .matchedTransitionSource(id: "camera-" + id, in: zoom)
-                  #endif
-              }.buttonStyle(.plain).accessibilityLabel(item.item.photo.filename)
-            }
+          ForEach(session.view.cameras, id: \.self) { Text($0).tag($0) }
+        }
+      } label: {
+        HStack(spacing: 6) {
+          Text(selected).fontWeight(.semibold)
+          Image(systemName: "chevron.down").font(.caption.bold())
+        }
+      }.foregroundStyle(.primary).accessibilityLabel("Camera, " + selected)
+    }
+  }
+}
+
+private struct CameraHome: View {
+  @EnvironmentObject var session: Session
+  var body: some View {
+    let v = session.view.connection
+    List {
+      #if DEBUG
+        if session.studio {
+          Section { CameraPicker() }
+        } else {
+          controls(v)
+        }
+      #else
+        controls(v)
+      #endif
+    }
+    .scrollContentBackground(.hidden).background(.black)
+    .navigationDestination(
+      isPresented: Binding(get: { v.pairing }, set: { if !$0 { session.connect(.cancelPairing) } })
+    ) {
+      PairCamera(entry: session.entry)
+    }
+  }
+
+  @ViewBuilder private func controls(_ v: ConnectionScreen) -> some View {
+    Section {
+      VStack(alignment: .leading, spacing: 8) {
+        if let image = v.illustration {
+          Image(image).resizable().scaledToFit().frame(maxHeight: 160)
+        }
+        Text(v.displayName).font(.title2.bold())
+        Text(v.status).foregroundStyle(.secondary)
+        if v.progress > 0 && v.progress < 1 { ProgressView(value: v.progress) }
+      }.padding(.vertical, 8)
+      if let issue = v.issue { Text(issue).foregroundStyle(.orange) }
+    }
+    Section(v.paired ? "FujiMod · Wi-Fi" : "PC AUTO SAVE") {
+      Button(v.primary) { session.connect(v.action) }.disabled(!v.enabled)
+      if v.canChoose {
+        Toggle(
+          "Choose photos",
+          isOn: Binding(get: { v.choose }, set: { session.connect(.browse(.choose(enabled: $0))) }))
+      }
+      ForEach(v.setup, id: \.title) { item in
+        Button(role: item.destructive ? .destructive : nil) {
+          session.connect(item.event)
+        } label: {
+          if case .pair = item.event {
+            Label(item.title, systemImage: "qrcode")
+          } else {
+            Text(item.title)
           }
-        }.padding(.top, 2)
+        }.disabled(!v.canSetup)
+      }
+    }
+    Section {
+      Toggle(
+        "Geotag on Import",
+        isOn: Binding(get: { v.tracking }, set: { _ in session.connect(.geotag) }))
+    }
+    if !v.recovery.isEmpty {
+      Section("Interrupted Imports") {
+        Button("Check Photos") { session.connect(.check) }
+        ForEach(v.recovery, id: \.token) { row in
+          Button("Allow Reimport of " + row.filename) { session.connect(.retry(row.token)) }
+        }
       }
     }
   }
 }
 
-extension View {
-  func panel() -> some View {
-    background(Color(white: 0.105), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+private struct PairCamera: View {
+  @EnvironmentObject var session: Session
+  @ObservedObject var entry: PairingEntry
+  var body: some View {
+    Form {
+      if let image = entry.image {
+        Image(decorative: image, scale: 1).interpolation(.none).resizable().scaledToFit()
+        Button("Save Pairing") { session.connect(.savePairing) }
+      } else {
+        TextField("Hotspot name", text: $entry.name)
+        SecureField("Password", text: $entry.password)
+        Button("Show QR Code") { session.connect(.showCode) }
+      }
+      if let issue = session.view.connection.issue { Text(issue).foregroundStyle(.orange) }
+    }.formStyle(.grouped).navigationTitle("Pair Camera")
   }
 }
 
 private struct CameraSettings: View {
-  @EnvironmentObject private var session: Session
+  @EnvironmentObject var session: Session
+  private var path: [SettingsRoute] { session.view.settingsPath }
   var body: some View {
-    List {
-      ForEach(session.view.settings) { group in
-        Section(group.title) {
-          if let value = group.value {
-            LabeledContent(value[0], value: value[1])
+    NavigationStack(
+      path: Binding(
+        get: { path },
+        set: { next in
+          for _ in next.count..<max(next.count, path.count) { session.send(.back) }
+        })
+    ) {
+      List {
+        CameraPicker()
+        Section("Custom Settings") {
+          Button {
+            session.send(.openLibrary)
+          } label: {
+            Label("Library", systemImage: "books.vertical")
           }
-          ForEach(group.controls) { control in CommandButton(control) }
+          ForEach(session.view.favorites, id: \.slot) { favorite in
+            LabeledContent(favorite.slot, value: favorite.value).foregroundStyle(.secondary)
+          }
         }
-      }
-    }.scrollContentBackground(.hidden).background(.black)
+      }.scrollContentBackground(.hidden).background(.black)
+        .navigationTitle("Settings")
+        .navigationDestination(for: SettingsRoute.self) { page in
+          switch page {
+          case .library: Recipes(browser: session.view.settings)
+          case .detail: SettingDetail()
+          }
+        }
+    }
   }
 }
