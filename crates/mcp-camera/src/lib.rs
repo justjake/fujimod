@@ -331,7 +331,7 @@ pub struct SetParams {
     pub control: String,
     /// Position id from camera_controls, such as A or 1/500.
     pub position: String,
-    /// Guest milliseconds to run after delivery. Defaults to 500.
+    /// Guest milliseconds after delivery. Defaults to 2500 for power-off and 500 otherwise.
     pub settle_ms: Option<u64>,
     /// Return the screen afterwards. Defaults to true.
     pub screen: Option<bool>,
@@ -618,7 +618,7 @@ a stage to let go. Returns input delivery evidence, state and the optional scree
 
     #[tool(
         description = "Move a dial, switch, ring or lever to a named position. Returns delivery \
-evidence under `set`, state and the optional screen. Use camera_turn for rotary detents."
+evidence under `set`, state and the optional screen. Check powered_off after switching OFF. After ON, use camera_run with until_rec where available. Use camera_turn for rotary detents."
     )]
     async fn camera_set(
         &self,
@@ -632,7 +632,7 @@ evidence under `set`, state and the optional screen. Use camera_turn for rotary 
             screen,
         } = params;
         self.input(&camera, "set", screen, move |camera| {
-            camera.set(&control, &position, settle_ms.unwrap_or(500))
+            camera.set(&control, &position, settle_ms)
         })
         .await
     }

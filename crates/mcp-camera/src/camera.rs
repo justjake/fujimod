@@ -446,8 +446,19 @@ impl Camera {
         self.settled(control, settle_ms, receipt)
     }
 
-    pub fn set(&mut self, control: &str, position: &str, settle_ms: u64) -> Result<Value, String> {
-        let delivery = self.input(settle_ms)?.position(control, position)?;
+    pub fn set(
+        &mut self,
+        control: &str,
+        position: &str,
+        settle_ms: Option<u64>,
+    ) -> Result<Value, String> {
+        let delivery = self
+            .input(settle_ms.unwrap_or(0))?
+            .position(control, position)?;
+        // The switch opens before firmware finishes shutting down and
+        // releases the supply hold. Explicit timing always wins.
+        let shutdown = self.session.is_power_switch(control) && self.session.power_switch_is_open();
+        let settle_ms = settle_ms.unwrap_or(if shutdown { 2500 } else { 500 });
         self.settled(control, settle_ms, json!(delivery))
     }
 
@@ -735,6 +746,56 @@ mod tests {
     }
 
     #[test]
+    fn power_switch_stops_execution_and_restarts_with_named_checkpoints() {
+        let library = Library::from_env().unwrap();
+        for (id, body, version) in [("xe2-411", "xe2", "4.11"), ("xe2s-111", "xe2s", "1.11")] {
+            if !library.firmwares().iter().any(|row| row.id == id) {
+                eprintln!("skipped: no {id} in the library");
+                continue;
+            }
+            let (mut camera, _) = Camera::open(request(json!({
+                "body":body, "firmware":version, "boot":"stock",
+                "execution_policy":"interactive", "boot_cache":false
+            })))
+            .unwrap();
+            let before = camera.checkpoint("before", None).unwrap();
+            camera.set("power_switch", "OFF", None).unwrap();
+            let (off, screen) = camera.observe(true).unwrap();
+            assert_eq!(off["powered_off"], true, "{id}");
+            assert_eq!(off["status"], "powered-off");
+            assert!(screen.is_none());
+            camera.run_for(1.).unwrap();
+            assert_eq!(
+                camera.observe(false).unwrap().0["instructions_per_core"],
+                off["instructions_per_core"]
+            );
+            assert!(camera.run_to_rec(400_000_000).is_err());
+            camera.set("power_switch", "ON", Some(0)).unwrap();
+            camera.run_to_rec(400_000_000).unwrap();
+            camera.restore(Some("before"), None).unwrap();
+            assert_eq!(
+                camera.observe(false).unwrap().0["instructions_per_core"],
+                before["instructions_per_core"]
+            );
+            assert_eq!(
+                camera
+                    .press("fn1_button", PressAction::Press, None, 500)
+                    .unwrap()["confirmed"],
+                true
+            );
+            camera
+                .press("shutter_button", PressAction::Press, Some("half"), 500)
+                .unwrap();
+            for position in ["raised", "lowered"] {
+                assert_eq!(
+                    camera.set("flash_pop_up_button", position, None).unwrap()["confirmed"],
+                    true
+                );
+            }
+        }
+    }
+
+    #[test]
     fn staged_shutter_closes_a_menu_and_survives_restore() {
         use PressAction::{Hold, Press, Release};
         let library = Library::from_env().unwrap();
@@ -800,7 +861,7 @@ mod tests {
         }
         let (mut camera, _) = Camera::open(x70("stock")).unwrap();
         let started = std::time::Instant::now();
-        let moved = camera.set("aperture_ring", "5.6", 100).unwrap();
+        let moved = camera.set("aperture_ring", "5.6", Some(100)).unwrap();
         assert_eq!(moved["control"], "aperture_ring");
         assert_eq!(moved["position"], "5.6");
         assert_eq!(moved["confirmed"], true);
@@ -814,18 +875,18 @@ mod tests {
         assert_eq!(boot::status(&camera.session).unwrap().status, "rec");
         // The same ring returns to A, and the button and unknown positions
         // are refused.
-        let back = camera.set("aperture_ring", "A", 100).unwrap();
+        let back = camera.set("aperture_ring", "A", Some(100)).unwrap();
         assert_eq!(back["from"], "5.6");
         assert!(
             camera
-                .set("menu_ok_button", "pressed", 0)
+                .set("menu_ok_button", "pressed", Some(0))
                 .err()
                 .unwrap()
                 .contains("button")
         );
         assert!(
             camera
-                .set("aperture_ring", "f/5.6", 0)
+                .set("aperture_ring", "f/5.6", Some(0))
                 .err()
                 .unwrap()
                 .contains("positions")
