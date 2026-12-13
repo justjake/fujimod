@@ -15,6 +15,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 mod fields;
+#[cfg(any(test, feature = "studio"))]
+mod studio;
 use fields::{Field, fields};
 
 #[derive(Serialize, Deserialize, Debug, Clone, Facet)]
@@ -143,6 +145,7 @@ pub struct Library {
     loaded: bool,
     loading: bool,
     items: Vec<Entry>,
+    previews: std::collections::BTreeMap<u64, u32>,
     query: String,
     filter: String,
     selected: Option<u64>,
@@ -160,16 +163,11 @@ impl Library {
             ops.push(Operation::LoadRecipes);
         }
     }
-    #[cfg(any(test, feature = "studio"))]
-    pub fn studio() -> Self {
-        let mut library = Self {
-            loaded: true,
-            ..Self::default()
-        };
-        let item=library.create("GREEN.JSN",json!({"name":"Evergreen","film_simulation":"Classic Chrome","highlight":-1,"shadow":1,"color":-1,"grain":"Weak","author":"FujiMod"}));
-        library.items.push(item);
-        library.open(1);
-        library
+    pub fn summary(&self, id: u64) -> Option<(&str, Option<u32>)> {
+        self.items
+            .iter()
+            .find(|item| item.id == id)
+            .map(|item| (item.title(), self.previews.get(&id).copied()))
     }
     pub fn applicable(&self) -> Option<u64> {
         self.selected()
@@ -372,6 +370,9 @@ struct Export {
 }
 #[derive(Serialize, Facet)]
 struct Row {
+    photo: Option<u32>,
+    on_camera: bool,
+    current: bool,
     id: u64,
     title: String,
     subtitle: String,
@@ -381,6 +382,7 @@ struct Row {
 }
 #[derive(Serialize, Facet)]
 struct Detail {
+    photo: Option<u32>,
     title: String,
     credit: String,
     description: String,
@@ -393,6 +395,7 @@ struct Detail {
 }
 #[derive(Serialize, Facet)]
 pub struct Browser {
+    total: u64,
     query: String,
     filters: Vec<String>,
     filter: String,
@@ -403,9 +406,16 @@ pub struct Browser {
     detail: Option<Detail>,
 }
 impl Library {
-    pub fn view(&self) -> Browser {
+    #[cfg(test)]
+    fn view(&self) -> Browser {
+        self.browser(&[], None)
+    }
+    pub fn browser(&self, camera_items: &[u64], current: Option<u64>) -> Browser {
         let query = self.query.trim().to_lowercase();
-        let filters = ["All", "Mine", "Film"];
+        let mut filters = vec!["All", "Mine", "Film"];
+        if !camera_items.is_empty() {
+            filters.insert(2, "On Camera");
+        }
         let filter = if self.filter.is_empty() {
             filters[0]
         } else {
@@ -415,9 +425,11 @@ impl Library {
             .items
             .iter()
             .filter(|item| {
-                let matches = if filter == filters[1] {
+                let matches = if filter == "Mine" {
                     !item.original() && !item.film()
-                } else if filter == filters[2] {
+                } else if filter == "On Camera" {
+                    camera_items.contains(&item.id)
+                } else if filter == "Film" {
                     item.film()
                 } else {
                     true
@@ -429,6 +441,9 @@ impl Library {
                             .any(|s| s.to_lowercase().contains(&query)))
             })
             .map(|item| Row {
+                photo: self.previews.get(&item.id).copied(),
+                on_camera: camera_items.contains(&item.id),
+                current: current == Some(item.id),
                 id: item.id,
                 title: item.title().to_string(),
                 credit: item.credit(),
@@ -448,6 +463,7 @@ impl Library {
             .as_ref()
             .or_else(|| self.selected())
             .map(|item| Detail {
+                photo: self.previews.get(&item.id).copied(),
                 title: if self.selected.is_none() {
                     "New Custom Setting".into()
                 } else if editing {
@@ -466,8 +482,9 @@ impl Library {
                 export: if editing { None } else { self.export.clone() },
             });
         Browser {
+            total: self.items.len() as u64,
             query: self.query.clone(),
-            filters: filters.map(str::to_owned).to_vec(),
+            filters: filters.iter().map(|s| (*s).to_owned()).collect(),
             filter: filter.to_string(),
             busy: self.loading || self.pending.is_some(),
             ready: self.loaded,

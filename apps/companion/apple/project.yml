@@ -44,6 +44,17 @@ targetTemplates:
           }
           render_camera "$SCRIPT_INPUT_FILE_0" "$SCRIPT_OUTPUT_FILE_0"
           render_camera "$SCRIPT_INPUT_FILE_1" "$SCRIPT_OUTPUT_FILE_1"
+      - name: Include playback photos in Design Studio
+        basedOnDependencyAnalysis: false
+        script: |
+          set -eu
+          if [ "$CONFIGURATION" = Debug ]; then
+            folder="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/Studio"
+            mkdir -p "$folder"
+            for id in 15 16 29 49 74 84 85 110 121 164 166 177; do
+              cp "$SRCROOT/../../web/public/features/playback/img/$id.webp" "$folder/"
+            done
+          fi
       - name: Build Crux core
         script: /bin/sh "$SRCROOT/build-core.sh"
         basedOnDependencyAnalysis: false

@@ -27,6 +27,46 @@ private struct RecipeActions<Content: View>: View {
   }
 }
 
+struct SettingPhoto: View {
+  let id: UInt32
+  private static let cache = NSCache<NSNumber, CGImage>()
+  private var image: CGImage? {
+    let key = NSNumber(value: id)
+    if let cached = Self.cache.object(forKey: key) { return cached }
+    guard
+      let url = Bundle.main.url(
+        forResource: String(id), withExtension: "webp", subdirectory: "Studio"),
+      let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+      let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
+    else { return nil }
+    Self.cache.setObject(image, forKey: key, cost: image.bytesPerRow * image.height)
+    return image
+  }
+
+  var body: some View {
+    Color.clear.overlay {
+      if let image { Image(decorative: image, scale: 1).resizable().scaledToFill() }
+    }.clipped().accessibilityHidden(true)
+  }
+}
+
+struct SettingThumbnail: View {
+  let photo: UInt32?
+  var film = false
+  var size: CGFloat = 52
+  var body: some View {
+    Group {
+      if let photo {
+        SettingPhoto(id: photo)
+      } else {
+        Color.white.opacity(0.08).overlay {
+          Image(systemName: film ? "film" : "camera.filters").foregroundStyle(.secondary)
+        }
+      }
+    }.frame(width: size, height: size).clipShape(.rect(cornerRadius: size * 0.2))
+  }
+}
+
 struct Recipes: View {
   @EnvironmentObject private var session: Session
   @State private var picking = false
@@ -43,53 +83,68 @@ struct Recipes: View {
 
   var body: some View {
     Group {
-      List {
-        if let error = browser.error { Text(error).foregroundStyle(.orange) }
-        Section {
-          ForEach(browser.rows, id: \.id) { row in
-            Button {
-              session.recipe(.open(id: row.id))
-            } label: {
-              HStack(spacing: 14) {
-                Image(systemName: row.film ? "film" : "camera.filters")
-                  .font(.title2).foregroundStyle(.secondary).frame(width: 30)
-                VStack(alignment: .leading, spacing: 4) {
-                  HStack(spacing: 6) {
-                    Text(row.title).font(.headline)
-                    if row.protected {
-                      Image(systemName: "lock.fill").font(.caption).foregroundStyle(.secondary)
-                    }
-                  }
-                  Text(row.subtitle).foregroundStyle(.secondary).font(.subheadline)
-                  if !row.credit.isEmpty {
-                    Text(row.credit).font(.caption).foregroundStyle(.secondary)
-                  }
-                }
-                Spacer()
-                Image(systemName: "chevron.forward").font(.caption.bold()).foregroundStyle(
-                  .tertiary)
-              }.padding(.vertical, 5).contentShape(Rectangle())
-            }.buttonStyle(.plain)
-          }
-          if browser.rows.isEmpty { Text("No custom settings").foregroundStyle(.secondary) }
-        } header: {
-          HStack {
-            Spacer()
-            Menu {
-              Picker(
-                "Library",
-                selection: Binding(
-                  get: { browser.filter }, set: { session.recipe(.filter(id: $0)) })
-              ) {
-                ForEach(browser.filters, id: \.self) { Text($0).tag($0) }
+      ScrollView {
+        VStack(alignment: .leading, spacing: 0) {
+          ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+              ForEach(browser.filters, id: \.self) { filter in
+                let selected = browser.filter == filter
+                Button {
+                  session.recipe(.filter(id: filter))
+                } label: {
+                  Text(filter).font(.subheadline.weight(.medium))
+                    .foregroundStyle(selected ? .black : .white)
+                    .padding(.horizontal, 14).padding(.vertical, 9)
+                    .background(selected ? Color.white : Color(white: 0.14), in: Capsule())
+                    .frame(minHeight: 44)
+                }.buttonStyle(.plain)
+                  .accessibilityAddTraits(selected ? .isSelected : [])
               }
-            } label: {
-              Label(browser.filter, systemImage: "line.3.horizontal.decrease.circle")
-            }.textCase(nil)
+            }
           }
-        }
+          HStack {
+            Text("\(browser.rows.count) settings").foregroundStyle(.secondary)
+            Spacer()
+            CameraPicker()
+          }.font(.subheadline).padding(.vertical, 12)
+          if let error = browser.error { Text(error).foregroundStyle(.orange) }
+          LazyVStack(spacing: 0) {
+            ForEach(browser.rows, id: \.id) { row in
+              Button {
+                session.recipe(.open(id: row.id))
+              } label: {
+                HStack(spacing: 12) {
+                  SettingThumbnail(photo: row.photo, film: row.film)
+                  VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 5) {
+                      Text(row.title).font(.body.weight(.medium))
+                      if row.protected {
+                        Image(systemName: "lock.fill").font(.caption2).foregroundStyle(.secondary)
+                          .accessibilityLabel("Protected")
+                      }
+                    }
+                    Text(row.subtitle).foregroundStyle(.secondary).font(.subheadline)
+                  }
+                  Spacer(minLength: 2)
+                  if row.current {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.yellow)
+                      .accessibilityLabel("Current")
+                  }
+                  Image(systemName: "iphone").accessibilityLabel("On this device")
+                    .foregroundStyle(.secondary)
+                  Image(systemName: "camera").opacity(row.onCamera ? 1 : 0)
+                    .accessibilityLabel("On camera").accessibilityHidden(!row.onCamera)
+                }
+                .padding(.vertical, 10).contentShape(Rectangle())
+              }.buttonStyle(.plain).accessibilityIdentifier("setting-\(row.id)")
+              Divider().padding(.leading, 64)
+            }
+            if browser.rows.isEmpty {
+              ContentUnavailableView("No custom settings", systemImage: "camera.filters")
+            }
+          }
+        }.frame(maxWidth: 680).padding(.horizontal, 20).frame(maxWidth: .infinity)
       }
-      .scrollContentBackground(.hidden)
       .searchable(
         text: Binding(get: { browser.query }, set: { session.recipe(.search(text: $0)) }),
         prompt: "Search settings, films and authors"
@@ -118,9 +173,17 @@ struct SettingDetail: View {
     if let detail = browser.detail {
       ScrollView {
         VStack(alignment: .leading, spacing: 18) {
+          if let photo = detail.photo {
+            SettingPhoto(id: photo).aspectRatio(2.1, contentMode: .fit)
+              .clipShape(.rect(cornerRadius: 20))
+          }
           if let action = session.view.apply {
             VStack(alignment: .leading, spacing: 14) {
-              CameraPicker()
+              HStack {
+                CameraPicker()
+                Spacer()
+                Text(detail.credit).font(.subheadline).foregroundStyle(.secondary)
+              }
               Button {
                 session.send(action.event)
               } label: {
@@ -134,7 +197,8 @@ struct SettingDetail: View {
           }
           if let issue = session.view.issue {
             Text(issue).font(.subheadline).foregroundStyle(.orange)
-          } else if !detail.credit.isEmpty {
+          }
+          if session.view.apply == nil && !detail.credit.isEmpty {
             Text(detail.credit).font(.subheadline).foregroundStyle(.secondary)
           }
           if !detail.description.isEmpty { Text(detail.description) }
@@ -207,6 +271,12 @@ struct SettingDetail: View {
         Picker(field.label, selection: value) {
           ForEach(field.choices, id: \.value) { Text($0.title).tag($0.value) }
         }.pickerStyle(.menu).labelsHidden().accessibilityIdentifier(field.key)
+      }
+    } else if field.key == "source_url", let url = URL(string: field.value),
+      ["https", "http"].contains(url.scheme?.lowercased() ?? ""), let host = url.host
+    {
+      LabeledContent(field.label) {
+        Link(destination: url) { Label(host, systemImage: "arrow.up.right") }
       }
     } else {
       LabeledContent(field.label, value: field.display).monospacedDigit()

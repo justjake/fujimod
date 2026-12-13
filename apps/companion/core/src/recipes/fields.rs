@@ -188,10 +188,21 @@ pub(super) fn fields(item: &Entry, items: &[Entry], editing: bool) -> Vec<Field>
             letter.make_ascii_uppercase();
         }
         let value = value_string(v);
+        let display = match k.as_str() {
+            "source_url" => {
+                label = "Source".into();
+                value.clone()
+            }
+            "based_on" => items
+                .iter()
+                .find(|entry| entry.filename.eq_ignore_ascii_case(&value))
+                .map_or_else(|| value.clone(), |source| source.title().to_owned()),
+            _ => value.clone(),
+        };
         fields.push(Field {
             key: k.clone(),
             label,
-            display: value.clone(),
+            display,
             value,
             choices: vec![],
             editable: false,

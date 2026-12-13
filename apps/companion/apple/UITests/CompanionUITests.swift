@@ -36,6 +36,39 @@ import XCTest
     XCTAssertTrue(apply.waitForExistence(timeout: 5))
   }
 
+  func testStudioLibraryAndFavorites() {
+    let app = XCUIApplication()
+    app.launchArguments = ["-Studio", "success"]
+    app.launch()
+    XCTAssertTrue(app.buttons["Set as Current"].firstMatch.waitForExistence(timeout: 10))
+    capture("Evergreen")
+    let back = app.navigationBars.buttons.element(boundBy: 0)
+    back.tap()
+    let filter = app.buttons["On Camera"].firstMatch
+    XCTAssertTrue(filter.waitForExistence(timeout: 5))
+    capture("Collection")
+    filter.tap()
+    XCTAssertTrue(app.staticTexts["9 settings"].firstMatch.waitForExistence(timeout: 5))
+    XCTAssertFalse(app.buttons["setting-1"].firstMatch.exists)
+    back.tap()
+    let favorite = app.buttons["C1"].firstMatch
+    XCTAssertTrue(favorite.waitForExistence(timeout: 5))
+    capture("Favorites")
+    favorite.tap()
+    let remix = app.buttons["Remix"].firstMatch
+    XCTAssertTrue(remix.waitForExistence(timeout: 5))
+    capture("Protected")
+    remix.tap()
+    XCTAssertTrue(app.textFields["remixed_by"].firstMatch.waitForExistence(timeout: 5))
+    app.buttons["Cancel"].firstMatch.tap()
+    XCTAssertTrue(remix.waitForExistence(timeout: 5))
+    back.tap()
+    XCTAssertTrue(favorite.waitForExistence(timeout: 5))
+    app.buttons["C3"].firstMatch.tap()
+    XCTAssertTrue(app.buttons["Edit"].firstMatch.waitForExistence(timeout: 5))
+    capture("Remix")
+  }
+
   func testOfflineLibrary() {
     let app = XCUIApplication()
     app.launchArguments = [
