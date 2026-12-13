@@ -6,11 +6,11 @@ import XCTest
 @MainActor final class BridgeTests: XCTestCase {
   private func write(_ app: AppCore) throws -> Request {
     let action = try XCTUnwrap(app.view().apply)
-    let requests = try app.update(.apply(action.target))
+    let requests = try app.update(action.event)
     let write = try XCTUnwrap(requests.first { if case .write = $0.effect { true } else { false } })
     XCTAssertFalse(try XCTUnwrap(app.view().apply).enabled)
     XCTAssertFalse(
-      try app.update(.apply(action.target)).contains {
+      try app.update(action.event).contains {
         if case .write = $0.effect { true } else { false }
       })
     return write
@@ -42,7 +42,7 @@ import XCTest
       if result != .rejected {
         XCTAssertTrue(try app.view().needsRefresh)
         let read = try XCTUnwrap(
-          app.update(.refreshCamera).first {
+          app.update(try XCTUnwrap(app.view().apply).event).first {
             if case .read = $0.effect { true } else { false }
           })
         _ = try app.resolve(read.id, Current(setting: 1).bincodeSerialize())
