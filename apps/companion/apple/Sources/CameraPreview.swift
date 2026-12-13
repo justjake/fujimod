@@ -194,7 +194,7 @@ private struct FrameTile: View {
             if shot.rejected { Image(systemName: "xmark.circle.fill") }
             if selecting {
               Image(systemName: shot.selected ? "checkmark.circle.fill" : "circle")
-                .font(.title3).foregroundStyle(shot.selected ? .yellow : .white)
+                .font(.title3).foregroundStyle(shot.selected ? Color.accentColor : .white)
             }
           }
           Spacer()
@@ -222,10 +222,11 @@ private struct ShotView: View {
               send(.rate(UInt8(star)))
             } label: {
               Image(systemName: star <= Int(shot.rating) ? "star.fill" : "star")
+                .foregroundStyle(star <= Int(shot.rating) ? Color.yellow : .secondary)
                 .font(.title2).frame(width: 44, height: 44)
             }.accessibilityLabel("\(star) stars")
           }
-        }.buttonStyle(.plain).foregroundStyle(.yellow)
+        }.buttonStyle(.plain)
         HStack(spacing: 24) {
           action(shot.flagged, "Flag", "flag", .flag)
           action(shot.rejected, "Reject", "xmark.circle", .reject)
@@ -244,7 +245,7 @@ private struct ShotView: View {
       VStack(spacing: 7) {
         Image(systemName: active ? icon + ".fill" : icon).font(.title2)
         Text(title).font(.caption)
-      }.frame(minWidth: 66, minHeight: 56).foregroundStyle(active ? .yellow : .white)
+      }.frame(minWidth: 66, minHeight: 56).foregroundStyle(active ? Color.accentColor : .white)
     }.buttonStyle(.plain).accessibilityLabel(title).accessibilityAddTraits(
       active ? .isSelected : [])
   }
