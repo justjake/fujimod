@@ -1376,13 +1376,6 @@
                     "mux": 0
                   }
                 ],
-                "reset": {
-                  "pin": {
-                    "pin": 12,
-                    "port": 2
-                  },
-                  "mux": 0
-                },
                 "ready": {
                   "pin": {
                     "pin": 7,

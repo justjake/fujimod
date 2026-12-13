@@ -1421,6 +1421,30 @@ fn xe2_declares_the_xe2s_x_mount_lens() {
 }
 
 #[test]
+fn xe2_bodies_leave_the_lens_frame_sync_line_out_of_lens_power() {
+    // Port 2 pin 12 is the lens frame-sync strobe: a timer callback drives it low and high again
+    // on consecutive writes, and the body talks to the lens about 150 us later without waiting
+    // for ready. A pulse that short cannot be a lens reset, so the supplies alone start the lens.
+    for firmware in ["xe2-411", "xe2s-111"] {
+        let run = prepare(firmware, &[]).unwrap();
+        let pins = &model(&run, "lens")["pins"];
+        assert!(
+            pins.get("reset").is_none_or(|reset| reset.is_null()),
+            "{firmware}"
+        );
+        let sync = serde_json::json!({"port": 2, "pin": 12});
+        assert!(
+            pins.as_object()
+                .unwrap()
+                .values()
+                .flat_map(|v| v.as_array().cloned().unwrap_or_else(|| vec![v.clone()]))
+                .all(|pad| pad["pin"] != sync),
+            "{firmware}"
+        );
+    }
+}
+
+#[test]
 fn exr2_construction_declares_the_xe2s_still_chain() {
     let prepared = prepare("xe2s-111", &[]).unwrap();
     let readback = &model(&prepared, "peripheral_13_image_input")["memory_outputs"];
