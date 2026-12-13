@@ -11,7 +11,7 @@
 //! ATA command, PIO transfer, DMA descriptor or interrupt is fabricated.
 //!
 //! A body whose card slot sits behind a bridge on the link declares the
-//! bridge ([`card_bridge`](super::card_bridge)). The host then forwards its
+//! bridge ([`card_bridge`](crate::card_bridge)). The host then forwards its
 //! task file (`+0x204`..`+0x21c`), 16-bit data port (`+0x200`), alternate
 //! status (`+0x238` reads) and link reset (`+0x248` low nibble 1, then 0) to
 //! the bridge, moves DMA sectors through its descriptor table (`+0x80`, eight
@@ -25,12 +25,12 @@
 //! Every other offset in the window refuses through `Cx::unmodeled`, and a
 //! configuration this model does not declare refuses construction.
 
-use super::card_bridge::{self, CardBridge, TaskRegister};
-use crate::checkpoint::Checkpoint;
-use crate::parts::card_contacts::Contacts;
-use crate::parts::sd_card::Card;
-use crate::parts::sd_card::faults::{DataFault, DataFaultEvent};
-use crate::{Cx, Device, bus::InterruptLine};
+use crate::card_bridge::{self, CardBridge, TaskRegister};
+use fujimod_emulator_devices::checkpoint::Checkpoint;
+use fujimod_emulator_devices::parts::card_contacts::Contacts;
+use fujimod_emulator_devices::parts::sd_card::Card;
+use fujimod_emulator_devices::parts::sd_card::faults::{DataFault, DataFaultEvent};
+use fujimod_emulator_devices::{Cx, Device, bus::InterruptLine};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -594,16 +594,18 @@ impl Device for SataHost {
             .and_then(|a| a.bridge.next_deadline())
     }
 
-    fn card_slot(&self) -> Option<&(dyn crate::capability::CardSlot + 'static)> {
+    fn card_slot(&self) -> Option<&(dyn fujimod_emulator_devices::capability::CardSlot + 'static)> {
         self.attached
             .as_ref()
-            .map(|a| a as &(dyn crate::capability::CardSlot + 'static))
+            .map(|a| a as &(dyn fujimod_emulator_devices::capability::CardSlot + 'static))
     }
 
-    fn card_slot_mut(&mut self) -> Option<&mut (dyn crate::capability::CardSlot + 'static)> {
+    fn card_slot_mut(
+        &mut self,
+    ) -> Option<&mut (dyn fujimod_emulator_devices::capability::CardSlot + 'static)> {
         self.attached
             .as_mut()
-            .map(|a| a as &mut (dyn crate::capability::CardSlot + 'static))
+            .map(|a| a as &mut (dyn fujimod_emulator_devices::capability::CardSlot + 'static))
     }
 
     fn save(&self) -> Value {
@@ -646,7 +648,7 @@ fn card_bridge_hash(bytes: &[u8]) -> String {
         .collect()
 }
 
-impl crate::capability::CardSlot for Attached {
+impl fujimod_emulator_devices::capability::CardSlot for Attached {
     fn card(&self) -> &Card {
         &self.card
     }
@@ -703,7 +705,7 @@ impl crate::capability::CardSlot for Attached {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_host::{TestHost, read, write};
+    use fujimod_emulator_devices::test_host::{TestHost, read, write};
 
     fn host() -> (SataHost, TestHost) {
         (
@@ -792,8 +794,8 @@ mod tests {
 
     mod bridge {
         use super::super::*;
-        use crate::parts::sd_card;
-        use crate::test_host::ram::{Effect, Ram};
+        use fujimod_emulator_devices::parts::sd_card;
+        use fujimod_emulator_devices::test_host::ram::{Effect, Ram};
         use sha2::{Digest, Sha256};
 
         const LINE: u32 = 114;
