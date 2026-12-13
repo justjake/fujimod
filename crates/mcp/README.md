@@ -31,10 +31,10 @@ install a software Vulkan driver (Mesa's lavapipe).
 description: a catalog `body`, optionally its `firmware`, and a boot. The
 firmware update, boot ROM and reference camera sections come from its source
 record under
-`FUJIMOD_FIRMWARE_LIBRARY`, or the current directory when it is unset. It
-restores the library's saved boot for the same
-inputs when it holds one, boots to REC otherwise, or restores a checkpoint
-file written by a camera built from the same inputs. `boot_cache: false` boots
+`FUJIMOD_FIRMWARE_LIBRARY`, or the current directory when it is unset. Check `opened.stage` and
+`opened.rec_unobserved` in the reply. A camera without REC observations
+may start before its first instruction. A matching boot cache or an explicit
+checkpoint file can restore a previously running session. `boot_cache: false` boots
 from scratch and saves nothing. On ARM64 and x86-64 macOS and Linux, exact
 EXR II, XP4, and X-Processor Pro boots use Dynarmic by default. The open report
 includes the selected CPU backend. Named checkpoints reopen with their saved
@@ -89,9 +89,11 @@ defaults to `exact`.
 | `camera_open`, `camera_list`, `camera_close`                                                   | Open, list and close cameras                                                                                                                               |
 | `camera_checkpoint`, `camera_restore`                                                          | Save and return to named checkpoints, optionally files                                                                                                     |
 | `camera_run`                                                                                   | Advance guest seconds, or until REC                                                                                                                        |
-| `camera_controls`                                                                              | Control ids, kinds and positions                                                                                                                           |
-| `camera_press`, `camera_turn`                                                                  | Press a control or turn a rotary control, each edge confirmed by the firmware's key scanner, then settle                                                   |
-| `camera_set`                                                                                   | Move a dial, switch, ring or lever to a named position through the contact driver, confirmed by the firmware's own observation of the control, then settle |
+| `camera_controls`                                                                              | List ids, stages, positions, turn_control ids and unavailable controls                                                                                     |
+| `camera_press`                                                                                 | Press and release, hold a button or shutter stage, or release a held control                                                                               |
+| `camera_turn`                                                                                  | Turn by signed detents using turn_control                                                                                                                  |
+| `camera_touch`                                                                                 | Press, drag or release at logical screen coordinates                                                                                                       |
+| `camera_set`                                                                                   | Move a dial, switch, ring or lever to a named position                                                                                                     |
 | `camera_set_picture`                                                                           | Change the picture, its brightness (`ev`) or its focus from the next frame on (the camera description's `picture` forms), then settle                      |
 | `camera_screen`, `camera_state`                                                                | Screen and state without advancing time                                                                                                                    |
 | `camera_read_memory`                                                                           | Physical memory as a hex dump or file                                                                                                                      |
@@ -104,10 +106,21 @@ Every camera runs on its own thread; calls to different cameras proceed in
 parallel. Open cameras with `execution_policy` `exact` when their runs will
 be compared, so a restored checkpoint replays the same way.
 
-The server tries to connect controls when opening the camera. If the firmware
-has yet to load its configuration, it tries again when the controls are used: `fujimod-emulator-controls` builds the camera's control
-wiring and input confirmation from the catalog and installs them. A camera
-opened from a checkpoint file adopts the ones saved with it.
+Use `camera_controls` to find the exact control ids for the open session.
+For a shutter with a `half` stage, call `camera_press` with
+`{"camera":"camera-1","control":"shutter_button","action":"hold","stage":"half"}`.
+Read `camera_state` or advance guest time with `camera_run`. To let go, call
+`camera_press` with
+`{"camera":"camera-1","control":"shutter_button","action":"release"}`.
+A default `press` includes release. Holds, releases and touch phases default
+to zero extra settling time. Presses, turns and positions default to 500 ms.
+
+The [input contract](../emulator-session/INPUTS.md) distinguishes delivery
+from the camera's response. Read `input.confirmation` (or `set.confirmation`)
+for `scanner`, `timed`, `device` or null for an unchanged pose. A pulse
+also reports its release evidence. Check `positions` and `input_queue` for
+the current state, including after a checkpoint restore. Use a separate
+observation for a menu change, focus result or capture.
 
 To find the code that handles a key: checkpoint, profile an idle run of the
 same length as the press, restore, profile the press, and diff the two.
