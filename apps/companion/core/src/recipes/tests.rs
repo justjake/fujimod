@@ -49,8 +49,10 @@ fn original_remix_round_trips_without_losing_credits_or_overrides() {
     let original = json!({"v":1,"name":"Dawn","author":"A","source_url":"https://example.org/dawn","source_attribution":"A","film_simulation":"Classic Chrome","overrides":{"exr2":{"highlight":1}}});
     let mut l = load(None);
     l.commit(import(&original));
-    assert_eq!(l.view().detail.unwrap().edit.as_deref(), Some("Remix"));
+    assert_eq!(l.view().detail.unwrap().remix.as_deref(), Some("Remix"));
     l.send(Edit);
+    assert!(!l.editing());
+    l.send(Remix);
     l.change("source_url", "invalid");
     l.change("author", "invalid");
     l.change("remixed_by", "B");
@@ -157,8 +159,9 @@ fn studio_collection_filters_and_remixes_keep_the_source_intact() {
     assert!(on_camera.rows.iter().all(|row| row.on_camera));
     library.send(Open { id: 5 });
     let protected = library.view().detail.unwrap();
-    assert_eq!(protected.edit.as_deref(), Some("Remix"));
-    library.send(Edit);
+    assert!(protected.edit.is_none());
+    assert_eq!(protected.remix.as_deref(), Some("Remix"));
+    library.send(Remix);
     library.change("name", "Golden Hour");
     library.change("remixed_by", "Me");
     library.commit(Save);
@@ -177,4 +180,38 @@ fn studio_collection_filters_and_remixes_keep_the_source_intact() {
         library.view().detail.unwrap().export.unwrap().content,
         protected.export.unwrap().content
     );
+}
+
+#[test]
+fn writable_settings_and_remixes_can_branch_without_overwriting_the_parent() {
+    let mut library = load(None);
+    let original =
+        json!({"name":"雪".repeat(21),"author":"A","film_simulation":"Provia","custom":42});
+    library.commit(import(&original));
+    for parent in 1..=2 {
+        let detail = library.view().detail.unwrap();
+        assert_eq!(detail.edit.as_deref(), Some("Edit"));
+        assert_eq!(detail.remix.as_deref(), Some("Remix"));
+        library.send(Remix);
+        assert!(library.view().detail.unwrap().can_save);
+        library.send(Cancel);
+        assert_eq!(library.applicable(), Some(parent));
+        library.send(Remix);
+        let draft = &library.draft.as_ref().unwrap().document;
+        assert!(draft.get("remixed_by").is_none());
+        library.change("remixed_by", if parent == 1 { "B" } else { "C" });
+        library = load(Some(library.commit(Save)));
+        library.send(Open { id: parent + 1 });
+    }
+    let [first, second, third] = library.items.as_slice() else {
+        panic!()
+    };
+    assert_eq!(first.document, original);
+    assert_eq!(second.document["based_on"], first.filename);
+    assert_eq!(second.document["remixed_by"], "B");
+    assert_eq!(third.document["based_on"], second.filename);
+    assert_eq!(third.document["author"], "A");
+    assert_eq!(third.document["custom"], 42);
+    assert_eq!(third.document["remixed_by"], "C");
+    assert_ne!(third.filename, second.filename);
 }

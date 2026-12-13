@@ -67,6 +67,7 @@ class StudioTest {
         compose.onNodeWithText("Evergreen").assertDoesNotExist()
         compose.onNodeWithContentDescription("Back").performClick()
         tap("C1")
+        compose.onNodeWithText("Edit").assertDoesNotExist()
         tap("Remix")
         compose.onNodeWithText("Remixed by").assertExists()
         compose.onNodeWithContentDescription("Cancel").performClick()
@@ -74,5 +75,9 @@ class StudioTest {
         tap("C3")
         compose.onNodeWithText("Late Summer").assertIsDisplayed()
         compose.onNodeWithText("Edit").assertIsDisplayed()
+        tap("Remix")
+        compose.onNodeWithText("Remixed by").assertExists()
+        compose.onNodeWithContentDescription("Cancel").performClick()
+        compose.onNodeWithText("Late Summer").assertIsDisplayed()
     }
 }

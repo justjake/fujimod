@@ -129,8 +129,13 @@ private fun Companion(studio: Studio) {
                 } else if (!editing && shot == null) ReplyMenu(studio)
                 when {
                     editing -> TextButton({ library(LibraryEvent.Save) }, enabled = detail.canSave) { Text("Done") }
-                    detail != null -> detail.edit?.let { action ->
-                        TextButton({ library(LibraryEvent.Edit) }) { Text(action) }
+                    detail != null -> {
+                        detail.remix?.let { action ->
+                            TextButton({ library(LibraryEvent.Remix) }) { Text(action) }
+                        }
+                        detail.edit?.let { action ->
+                            TextButton({ library(LibraryEvent.Edit) }) { Text(action) }
+                        }
                     }
                     back -> IconButton({ library(LibraryEvent.New) }) {
                         Icon(Icons.Default.Add, "New custom setting")

@@ -237,7 +237,7 @@ struct SettingDetail: View {
               }
             }
             #if compiler(>=6.2)
-              if #available(iOS 26, macOS 26, *), detail.edit != nil {
+              if #available(iOS 26, macOS 26, *), detail.remix != nil {
                 ToolbarSpacer(.fixed, placement: .primaryAction)
               }
             #endif
@@ -250,9 +250,14 @@ struct SettingDetail: View {
           ToolbarItem(placement: .confirmationAction) {
             Button("Done") { session.recipe(.save) }.disabled(!detail.canSave)
           }
-        } else if let edit = detail.edit {
-          ToolbarItem(placement: .primaryAction) {
-            Button(edit) { session.recipe(.edit) }.keyboardShortcut("e", modifiers: .command)
+        } else {
+          ToolbarItemGroup(placement: .primaryAction) {
+            if let remix = detail.remix {
+              Button(remix) { session.recipe(.remix) }
+            }
+            if let edit = detail.edit {
+              Button(edit) { session.recipe(.edit) }.keyboardShortcut("e", modifiers: .command)
+            }
           }
         }
       }

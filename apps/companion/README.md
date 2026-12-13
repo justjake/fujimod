@@ -174,8 +174,9 @@ JSN file. The library searches names, films and authors. Custom film documents
 with a base film are available for reference and JSON sharing. Imported settings
 outside the editor, including processor overrides, stay in the file.
 
-Edit changes the local copy. Remix saves a separate file for protected recipes
-and credited originals, retaining the original author and source. Mine
+Edit updates a writable setting in place. Remix creates a new editable copy of
+any custom setting, including an existing remix. It records the parent file and
+retains the original author and source. Protected settings only offer Remix. Mine
 includes remixes. Share QR uses the [FujiMod recipe format](../../crates/qr/README.md)
 when the document fits. Share JSON remains available for larger documents.
 
