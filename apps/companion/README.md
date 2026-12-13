@@ -59,10 +59,30 @@ The Debug app uses existing [playback photographs](../web/public/features/playba
 from Unsplash via Lorem Picsum. See the [playback credits](../web/src/features/playback/PlaybackDemo.tsx).
 These illustrate the sample settings and do not simulate image processing.
 
-Run `mise run companion-test` from the root for the shared checks used in
-PR CI. This checks Rust formatting, Clippy, core tests, the PC AUTO SAVE
-loopback with exclusive use of its ports, and generation of both native
-bindings. See [platform checks](BRIDGE.md#verification) for the native suites.
+### Continuous integration
+
+Run each suite from the repository root after the [Apple](#build) or
+[Android](#android-library) setup.
+
+| Command | Coverage |
+| --- | --- |
+| `mise run companion-test` | Rust formatting, Clippy, core tests, PC AUTO SAVE loopback and both binding generators |
+| `mise run companion-test-apple` | Regenerate bindings, run XCTest and XCUITest on an iPhone simulator, then build the Mac app. Set `UDID` to choose a simulator. |
+| `mise run companion-test-android` | Host JNI tests, release AAR and Compose tests on a running arm64 or x86_64 emulator |
+
+The [CI planner](../../scripts/ci/companion.ts) compares the tested merge to
+its base. It uses Cargo metadata from both revisions to find local dependencies,
+including transitive and removed crates. A change to the core, one of those
+crates or shared build configuration runs all three suites. Shell changes
+select that platform. Shared illustrations and playback photos select both
+platforms. Documentation and unrelated changes skip the companion suites.
+
+Run `mise exec -- node scripts/ci/companion.ts origin/main` to inspect the
+selection for committed changes on a branch rebased on main. Missing base
+or dependency information runs all suites. The required check fails if a
+selected job fails, is canceled or is skipped. UI tests exercise behavior
+without comparing screenshots. See [platform checks](BRIDGE.md#verification)
+for details.
 
 ## Build
 

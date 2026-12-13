@@ -19,7 +19,9 @@ val generateBindings = tasks.register<Exec>("generateBindings") {
 tasks.named("preBuild") { dependsOn(generateBindings) }
 
 val ndkRelease = "29.0.14206865"
-val rustTarget = "aarch64-linux-android"
+// Linux CI uses an x86_64 emulator. Keep the release library on arm64.
+val emulatorX64 = providers.gradleProperty("emulatorX64").isPresent
+fun rustArch(studio: Boolean) = if (studio && emulatorX64) "x86_64" else "aarch64"
 val output = layout.buildDirectory.dir("rust")
 val nativeArgs = listOf(
     "mise", "exec", "--", "cargo", "rustc", "--locked", "--lib",
@@ -34,23 +36,25 @@ val hostCore = tasks.register<Exec>("hostCore") {
 
 fun deviceCore(studio: Boolean) = tasks.register<Exec>(if (studio) "studioCore" else "deviceCore") {
     workingDir("../core")
-    commandLine(nativeArgs + listOf("--target", rustTarget) +
+    val arch = rustArch(studio)
+    commandLine(nativeArgs + listOf("--target", "$arch-linux-android") +
         if (studio) listOf("--features", "studio") else listOf("--release"))
     doFirst {
         val sdk = checkNotNull(System.getenv("ANDROID_HOME")) { "Set ANDROID_HOME" }
         val bin = file("$sdk/ndk/$ndkRelease/toolchains/llvm/prebuilt").listFiles()
             ?.single { it.isDirectory }?.resolve("bin") ?: error("Install NDK $ndkRelease")
-        environment("CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER", bin.resolve("aarch64-linux-android26-clang"))
+        environment("CARGO_TARGET_${arch.uppercase()}_LINUX_ANDROID_LINKER", bin.resolve("$arch-linux-android26-clang"))
     }
 }
 
 abstract class PackageCore : DefaultTask() {
     @get:InputFile abstract val library: RegularFileProperty
+    @get:Input abstract val abi: Property<String>
     @get:OutputDirectory abstract val directory: DirectoryProperty
 
     @TaskAction fun copyLibrary() {
         val source = library.get().asFile
-        source.copyTo(directory.file("arm64-v8a/" + source.name).get().asFile, overwrite = true)
+        source.copyTo(directory.file(abi.get() + "/" + source.name).get().asFile, overwrite = true)
     }
 }
 
@@ -61,7 +65,10 @@ androidComponents.onVariants { variant ->
     val profile = if (studio) "debug" else "release"
     val native = tasks.register<PackageCore>("packageCore_" + variant.name) {
         dependsOn(if (studio) studioCore else releaseCore)
-        library.set(output.map { it.file("$rustTarget/$profile/libfujimod_companion.so") })
+        val arch = rustArch(studio)
+        abi.set(if (arch == "aarch64") "arm64-v8a" else arch)
+        directory.set(layout.buildDirectory.dir("jni/${variant.name}/$arch"))
+        library.set(output.map { it.file("$arch-linux-android/$profile/libfujimod_companion.so") })
     }
     variant.sources.jniLibs?.addGeneratedSourceDirectory(native, PackageCore::directory)
 }
