@@ -9,7 +9,7 @@ class BridgeTest {
         CompanionCore(studio = true).use { core ->
             assertEquals(Tab.entries, core.view.destinations.map { it.tab })
             assertEquals("Evergreen", core.view.settings.detail?.title)
-            val apply = Event.Apply(requireNotNull(core.view.apply).target)
+            val apply = requireNotNull(core.view.apply).event
             val request = core.update(apply).single()
             assertTrue(request.effect is Effect.Write)
             assertFalse(requireNotNull(core.view.apply).enabled)
@@ -25,13 +25,13 @@ class BridgeTest {
     @Test fun unconfirmedWriteNeedsReadback() {
         for (outcome in listOf(Outcome.REJECTED, Outcome.TIMEDOUT, Outcome.DISCONNECTED)) {
             CompanionCore(studio = true).use { core ->
-                val request = core.update(Event.Apply(requireNotNull(core.view.apply).target)).single()
+                val request = core.update(requireNotNull(core.view.apply).event).single()
                 core.resolve(request.id, outcome.bincodeSerialize())
                 assertNotNull(core.view.issue)
                 assertNull(core.view.current)
                 if (outcome != Outcome.REJECTED) {
                     assertTrue(core.view.needsRefresh)
-                    val read = core.update(Event.RefreshCamera).single()
+                    val read = core.update(requireNotNull(core.view.apply).event).single()
                     assertTrue(read.effect is Effect.Read)
                     core.resolve(read.id, Current(1UL).bincodeSerialize())
                     assertEquals(1UL, core.view.current)

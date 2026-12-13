@@ -40,7 +40,7 @@ pub enum Outcome {
     Disconnected,
 }
 
-#[derive(Serialize, Deserialize, Facet, Debug, Clone)]
+#[derive(Serialize, Deserialize, Facet, Debug, Clone, PartialEq)]
 pub struct WriteSetting {
     pub camera: String,
     pub setting: Option<u64>,
@@ -75,7 +75,7 @@ pub enum Event {
     HistoryPage(u32),
     Apply(WriteSetting),
     ResetStudio,
-    RefreshCamera,
+    RefreshCamera(String),
     #[serde(skip)]
     AssetResult {
         sequence: u64,
@@ -168,7 +168,8 @@ pub struct Model {
 pub struct SettingAction {
     title: String,
     enabled: bool,
-    target: WriteSetting,
+    event: Event,
+    symbol: String,
 }
 #[derive(Serialize, Facet)]
 #[repr(C)]
@@ -205,6 +206,19 @@ impl Model {
         let id = self.settings.applicable()?;
         let body = self.cameras.get(self.selected)?;
         let clear = body.current == Some(id);
+        if body.uncertain {
+            return Some(SettingAction {
+                title: if body.pending {
+                    "Refreshing…"
+                } else {
+                    "Refresh Camera"
+                }
+                .into(),
+                enabled: !body.pending,
+                symbol: "arrow.clockwise".into(),
+                event: Event::RefreshCamera(body.name.clone()),
+            });
+        }
         Some(SettingAction {
             title: if body.pending {
                 "Applying…"
@@ -214,12 +228,18 @@ impl Model {
                 "Set as Current"
             }
             .into(),
-            enabled: !body.pending && !body.uncertain,
-            target: WriteSetting {
+            enabled: !body.pending,
+            symbol: if clear {
+                "checkmark.circle.fill"
+            } else {
+                "camera"
+            }
+            .into(),
+            event: Event::Apply(WriteSetting {
                 camera: body.name.clone(),
                 setting: (!clear).then_some(id),
                 revision: body.revision,
-            },
+            }),
         })
     }
 }
@@ -320,10 +340,7 @@ impl App for Companion {
                     && m.tab == Tab::Settings
                     && m.library
                     && m.action().is_some_and(|a| {
-                        a.target.revision == target.revision
-                            && a.enabled
-                            && a.target.camera == target.camera
-                            && a.target.setting == target.setting
+                        a.enabled && matches!(a.event,Event::Apply(expected) if expected==target)
                     })
                 {
                     let camera = &mut m.cameras[m.selected];
@@ -362,11 +379,11 @@ impl App for Companion {
                     }
                 }
             }
-            Event::RefreshCamera => {
+            Event::RefreshCamera(id) => {
                 if let Some(c) = m
                     .cameras
                     .get_mut(m.selected)
-                    .filter(|c| c.uncertain && !c.pending)
+                    .filter(|c| c.name == id && c.uncertain && !c.pending)
                 {
                     c.pending = true;
                     let camera = c.name.clone();
@@ -465,7 +482,7 @@ mod tests {
         let core = studio();
         let initial = core.view();
         assert_eq!(initial.favorites.len(), 7);
-        let apply = Event::Apply(initial.apply.unwrap().target);
+        let apply = initial.apply.unwrap().event;
         let mut request = core
             .process_event(apply.clone())
             .into_iter()

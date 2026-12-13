@@ -74,7 +74,6 @@ struct Recipes: View {
           if browser.rows.isEmpty { Text("No custom settings").foregroundStyle(.secondary) }
         } header: {
           HStack {
-            Text("Library")
             Spacer()
             Menu {
               Picker(
@@ -122,27 +121,20 @@ struct SettingDetail: View {
           if let action = session.view.apply {
             VStack(alignment: .leading, spacing: 14) {
               CameraPicker()
-              if session.view.needsRefresh {
-                Button("Refresh Camera", systemImage: "arrow.clockwise") {
-                  session.send(.refreshCamera)
-                }.buttonStyle(.borderedProminent)
-              } else {
-                Button {
-                  session.send(.apply(action.target))
-                } label: {
-                  HStack {
-                    if !action.enabled { ProgressView().controlSize(.small) }
-                    Label(
-                      action.title,
-                      systemImage: session.view.current == nil ? "camera" : "checkmark.circle.fill")
-                  }.font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6)
-                }.disabled(!action.enabled).buttonStyle(.borderedProminent)
-                  .buttonBorderShape(.capsule).tint(.white).foregroundStyle(.black)
-              }
-              if let issue = session.view.issue { Text(issue).foregroundStyle(.orange) }
+              Button {
+                session.send(action.event)
+              } label: {
+                HStack {
+                  if !action.enabled { ProgressView().controlSize(.small) }
+                  Label(action.title, systemImage: action.symbol)
+                }.font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6)
+              }.disabled(!action.enabled).buttonStyle(.borderedProminent)
+                .buttonBorderShape(.capsule).tint(.white).foregroundStyle(.black)
             }
           }
-          if !detail.credit.isEmpty {
+          if let issue = session.view.issue {
+            Text(issue).font(.subheadline).foregroundStyle(.orange)
+          } else if !detail.credit.isEmpty {
             Text(detail.credit).font(.subheadline).foregroundStyle(.secondary)
           }
           if !detail.description.isEmpty { Text(detail.description) }
