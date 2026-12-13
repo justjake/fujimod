@@ -5,14 +5,13 @@ use fujimod_camera::{
     CameraDescription, Library, Request as CameraOpenRequest, Stage, StateDir, open as open_camera,
     open_unbooted,
 };
-use fujimod_catalog_remote::Facts;
 use fujimod_catalog_resolution::ResolvedConfiguration;
 use fujimod_emulator_boot as boot;
+use fujimod_emulator_camera::input::{Button, Input};
 use fujimod_emulator_session::{Session, checkpoint::Snapshot};
-use fujimod_remote::{BoardRemote, Control, operations};
 use serde_json::{Value, json};
 
-use crate::OpenParams;
+use crate::{OpenParams, PressAction};
 
 /// The `Send` part of a camera to open, moved to the camera's thread.
 pub struct OpenRequest {
@@ -51,9 +50,6 @@ pub struct Camera {
     ticks_per_second: u64,
     checkpoints: BTreeMap<String, Snapshot>,
     profiling: bool,
-    /// Firmware facts `fujimod-remote` reads to deliver and confirm inputs,
-    /// or why the catalog has none for this firmware.
-    facts: Result<Facts, String>,
     /// The last LCD image the camera showed.
     latest: Option<fujimod_emulator_devices::graphics::scanout::Frame>,
     /// The desktop window showing this camera; the guest runs live while it is open.
@@ -104,7 +100,6 @@ impl fujimod_emulator_gui::Run for Camera {
     }
 }
 
-/// The catalog facts `fujimod-remote` needs for a resolved selection.
 impl Camera {
     pub fn open(request: OpenRequest) -> Result<(Self, (Value, Option<Vec<u8>>)), String> {
         let library = Library::from_env().map_err(|error| error.to_string())?;
@@ -123,7 +118,10 @@ impl Camera {
                 let mut opened = open_unbooted(&library, &state, camera_request)
                     .map_err(|error| error.to_string())?;
                 snapshot.restore(&mut opened.camera.camera.session)?;
-                opened.camera.stage = match boot::status(&opened.camera.camera.session) {
+                opened.camera.stage = match fujimod_emulator_camera::status(
+                    &opened.camera.camera.session,
+                    &opened.resolved,
+                ) {
                     Ok(report) if report.status == "rec" => Stage::Rec,
                     _ => Stage::FirmwareLoaded,
                 };
@@ -135,7 +133,6 @@ impl Camera {
         };
         let quantum = opened.camera.camera.quantum;
         let ticks_per_second = opened.camera.camera.ticks_per_second;
-        let facts = fujimod_emulator_camera::remote_facts(&opened.resolved);
         let stage = opened.stage;
         let release = opened.release.clone();
         let opened_cached = opened.cached;
@@ -149,7 +146,6 @@ impl Camera {
             ticks_per_second,
             checkpoints: BTreeMap::new(),
             profiling: false,
-            facts,
             shown: None,
             latest: None,
         };
@@ -157,6 +153,7 @@ impl Camera {
         // restores into this camera. A boot that stopped before the firmware
         // loaded its configuration leaves them to connect on first use.
         let controls = camera.connect().err();
+        camera.collect_frames();
         let (mut summary, png) = camera.observe(true)?;
         if let Some(error) = controls {
             summary["controls_error"] = json!(error);
@@ -225,7 +222,12 @@ impl Camera {
 
     /// Keep the newest LCD image the camera published.
     fn collect_frames(&mut self) -> Vec<fujimod_emulator_devices::graphics::scanout::Frame> {
-        let frames = boot::lcd_frames(&mut self.session).unwrap_or_default();
+        let frames = self.session.board.display_frames();
+        let frames = if frames.is_empty() {
+            boot::lcd_frames(&mut self.session).unwrap_or_default()
+        } else {
+            frames
+        };
         if let Some(frame) = frames.iter().max_by_key(|frame| frame.sequence) {
             self.latest = Some(frame.clone());
         }
@@ -282,7 +284,7 @@ impl Camera {
 
     /// Boot progress, UI state and guest time; the screen when asked.
     pub fn observe(&self, screen: bool) -> Result<(Value, Option<Vec<u8>>), String> {
-        let mut summary = match boot::status(&self.session) {
+        let mut summary = match fujimod_emulator_camera::status(&self.session, &self.resolved) {
             Ok(report) => serde_json::to_value(&report).map_err(|error| error.to_string())?,
             Err(error) => json!({ "status_error": error }),
         };
@@ -295,6 +297,10 @@ impl Camera {
         summary["guest_seconds"] = json!(now as f64 / self.ticks_per_second as f64);
         summary["instructions_per_core"] = json!(self.session.board.instruction_counts());
         summary["profiling"] = json!(self.profiling);
+        if let Ok(state) = self.session.control_state() {
+            summary["positions"] = json!(state.positions);
+            summary["input_queue"] = json!(state.input_queue);
+        }
         let png = if screen {
             match boot::screenshot(&self.session).or_else(|error| self.latest_png().ok_or(error)) {
                 Ok(png) => Some(png),
@@ -341,7 +347,7 @@ impl Camera {
             self.session
                 .run_window(u64::MAX, self.quantum, None, Some(until))?;
             if self.progress() == before {
-                let failure = boot::status(&self.session)
+                let failure = fujimod_emulator_camera::status(&self.session, &self.resolved)
                     .ok()
                     .and_then(|report| report.failure)
                     .unwrap_or_else(|| "no guest progress".into());
@@ -362,64 +368,85 @@ impl Camera {
     }
 
     pub fn run_to_rec(&mut self, instruction_limit: u64) -> Result<(), String> {
-        boot::to_rec_with_actions(
+        let report = fujimod_emulator_camera::run_to_rec(
             &mut self.session,
+            &self.resolved,
+            self.quantum,
+            self.ticks_per_second,
             instruction_limit,
-            None,
-            false,
-            |_| Ok(None),
-            |_, _| Ok(()),
-        )
-        .map(|_| ())
+        )?;
+        self.collect_frames();
+        if report.status != "rec" {
+            return Err(report
+                .failure
+                .unwrap_or_else(|| format!("did not reach REC: {}", report.status)));
+        }
+        Ok(())
     }
 
-    /// Deliver one operation through `fujimod-remote`, which waits until the
-    /// firmware accepts input and confirms the scanner registered it.
-    fn operate(
-        &mut self,
-        operation: impl for<'r> FnOnce(
-            &'r mut BoardRemote<&mut Session>,
-            u64,
-        ) -> std::pin::Pin<
-            Box<dyn std::future::Future<Output = Result<(), String>> + 'r>,
-        >,
-    ) -> Result<(), String> {
-        let facts = self.facts.clone()?;
-        self.connect()?;
-        let options = fujimod_emulator_camera::remote_options(&self.session, self.quantum)?;
-        let deadline = self.session.board.now() + 5 * self.ticks_per_second;
-        let mut remote = BoardRemote::new(&mut self.session, facts, options)?;
-        futures_lite::future::block_on(operation(&mut remote, deadline))
-    }
-
-    pub fn press(&mut self, control: &str, settle_ms: u64) -> Result<(), String> {
+    fn input(&mut self, settle_ms: u64) -> Result<Input<'_>, String> {
         if settle_ms > 600_000 {
             return Err("settle_ms must be at most 600000".into());
         }
-        // Some bodies have physical switch wiring but no menu/readiness
-        // tables. Drive the panel directly on those bodies. A malformed
-        // remote table must still fail the regular remote path.
-        if self
-            .resolved
-            .reference
-            .firmware
-            .generated_facts
-            .as_ref()
-            .and_then(|facts| facts.remote.as_ref())
-            .is_none()
-        {
-            self.connect()?;
-            let deadline = self.session.board.now() + 5 * self.ticks_per_second;
-            self.session.contact_input(control, None, false)?;
-            self.session.contact_input(control, None, true)?;
-            self.wait_contact_input(deadline)?;
-            return self.run_for(settle_ms as f64 / 1000.0);
-        }
-        let control = Control::new(control);
-        self.operate(move |remote, deadline| {
-            Box::pin(async move { operations::press(remote, &control, deadline).await })
-        })?;
+        self.connect()?;
+        Ok(Input::new(
+            &mut self.session,
+            &self.resolved,
+            self.quantum,
+            self.ticks_per_second,
+        ))
+    }
+
+    fn settled(&mut self, control: &str, settle_ms: u64, receipt: Value) -> Result<Value, String> {
         self.run_for(settle_ms as f64 / 1000.0)
+            .map_err(|e| format!("{control} delivered, failed during settling: {e}"))?;
+        Ok(receipt)
+    }
+
+    pub fn press(
+        &mut self,
+        control: &str,
+        action: PressAction,
+        stage: Option<&str>,
+        settle_ms: u64,
+    ) -> Result<Value, String> {
+        let button = match action {
+            PressAction::Press => Button::Press(stage),
+            PressAction::Hold => Button::Hold(stage),
+            PressAction::Release if stage.is_none() => Button::Release,
+            PressAction::Release => return Err("a release takes no stage".into()),
+        };
+        let delivery = self.input(settle_ms)?.button(control, button)?;
+        let mut receipt = json!(delivery);
+        receipt["action"] = json!(action);
+        self.settled(control, settle_ms, receipt)
+    }
+
+    pub fn set(&mut self, control: &str, position: &str, settle_ms: u64) -> Result<Value, String> {
+        let delivery = self.input(settle_ms)?.position(control, position)?;
+        self.settled(control, settle_ms, json!(delivery))
+    }
+
+    pub fn turn(&mut self, control: &str, steps: i32, settle_ms: u64) -> Result<Value, String> {
+        let contact = self.input(settle_ms)?.turn(control, steps)?;
+        let mut receipt = match contact {
+            Some(delivery) => json!(delivery),
+            None => json!({"control":control, "confirmation":"device", "confirmed":false}),
+        };
+        receipt["steps"] = json!(steps);
+        self.settled(control, settle_ms, receipt)
+    }
+
+    pub fn touch(
+        &mut self,
+        control: &str,
+        phase: &str,
+        x: u16,
+        y: u16,
+        settle_ms: u64,
+    ) -> Result<Value, String> {
+        self.input(settle_ms)?.touch(control, phase, x, y)?;
+        self.settled(control, settle_ms, json!({"control":control,"phase":phase,"x":x,"y":y,"confirmation":"device","confirmed":false}))
     }
 
     /// Change what the camera sees from its next frame, statistics sample or encode on: its
@@ -465,140 +492,6 @@ impl Camera {
         self.run_for(settle_ms as f64 / 1000.0)
     }
 
-    /// Move a dial, switch, ring or lever to a named position through the
-    /// contact driver, and wait until the firmware's own observation of the
-    /// control shows the new pose.
-    pub fn set(&mut self, control: &str, position: &str, settle_ms: u64) -> Result<Value, String> {
-        if settle_ms > 600_000 {
-            return Err("settle_ms must be at most 600000".into());
-        }
-        self.connect()?;
-        let driver = self
-            .session
-            .contact_driver
-            .as_ref()
-            .ok_or("physical input automation is not configured")?;
-        let actuator = driver
-            .spec
-            .actuators
-            .iter()
-            .find(|actuator| actuator.id == control);
-        let actuator = match actuator {
-            Some(actuator) if actuator.momentary => {
-                return Err(format!(
-                    "{control} is a button; press it with camera_press or turn it with camera_turn"
-                ));
-            }
-            Some(actuator) => actuator,
-            None => {
-                let controls: Vec<&str> = driver
-                    .spec
-                    .actuators
-                    .iter()
-                    .filter(|actuator| !actuator.momentary)
-                    .map(|actuator| actuator.id.as_str())
-                    .collect();
-                return Err(format!(
-                    "no physical control {control}; persistent controls: {controls:?}"
-                ));
-            }
-        };
-        let pose = actuator
-            .states
-            .iter()
-            .find(|pose| pose.position == position)
-            .ok_or_else(|| {
-                let positions: Vec<&str> = actuator
-                    .states
-                    .iter()
-                    .map(|pose| pose.position.as_str())
-                    .collect();
-                format!("{control} has no position {position}; positions: {positions:?}")
-            })?;
-        if pose.ready.is_empty() || pose.expected.is_empty() {
-            return Err(format!(
-                "the firmware has no observation of {control} at {position}, so the move cannot be confirmed"
-            ));
-        }
-        let before = self
-            .session
-            .control_state()?
-            .positions
-            .get(control)
-            .cloned();
-        let started = self.session.board.now();
-        let deadline = started + 5 * self.ticks_per_second;
-        self.session.schedule_input(
-            started,
-            fujimod_emulator_session::contact_driver::Scheduled::Position {
-                id: control.into(),
-                position: position.into(),
-            },
-        )?;
-        if let Some(driver) = self.session.contact_driver.as_mut() {
-            driver.set_watched(true);
-        }
-        let waited = self.wait_contact_input(deadline);
-        if let Some(driver) = self.session.contact_driver.as_mut() {
-            driver.set_watched(false);
-        }
-        waited?;
-        self.run_for(settle_ms as f64 / 1000.0)?;
-        let state = self.session.control_state()?;
-        let panel = state.positions.get(control).cloned();
-        if panel.as_deref() != Some(position) {
-            return Err(format!("{control} settled at {panel:?}, not {position}"));
-        }
-        Ok(json!({
-            "control": control,
-            "position": position,
-            "from": before,
-            "confirmed": true,
-            "input_queue": state.input_queue,
-        }))
-    }
-
-    /// Run until the contact driver has acknowledged every queued move.
-    fn wait_contact_input(&mut self, deadline: u64) -> Result<(), String> {
-        loop {
-            let Some(driver) = self.session.contact_driver.as_ref() else {
-                return Ok(());
-            };
-            if !driver.busy() {
-                return Ok(());
-            }
-            let poll = driver.spec.poll_ticks.max(1);
-            if self.session.board.now() >= deadline {
-                return Err(format!(
-                    "timed out waiting for the firmware to register the position; queue: {}",
-                    serde_json::to_string(&driver.state()).unwrap_or_default()
-                ));
-            }
-            let end = (self.session.board.now() + poll).min(deadline);
-            let before = self.progress();
-            self.session
-                .run_window(u64::MAX, self.quantum, None, Some(end))?;
-            if self.progress() == before {
-                let failure = boot::status(&self.session)
-                    .ok()
-                    .and_then(|report| report.failure)
-                    .unwrap_or_else(|| "no guest progress".into());
-                return Err(format!("the camera stopped: {failure}"));
-            }
-        }
-    }
-
-    pub fn turn(&mut self, control: &str, steps: i32, settle_ms: u64) -> Result<(), String> {
-        if settle_ms > 600_000 || steps.unsigned_abs() > 100 {
-            return Err("steps must be within 100 and settle_ms at most 600000".into());
-        }
-        let control = Control::new(control);
-        self.operate(move |remote, deadline| {
-            Box::pin(async move { operations::turn(remote, &control, steps, deadline).await })
-        })?;
-        self.run_for(settle_ms as f64 / 1000.0)
-    }
-
     pub fn checkpoint(&mut self, name: &str, file: Option<&str>) -> Result<Value, String> {
         if self.profiling {
             return Err("collect the active profile before taking a checkpoint".into());
@@ -632,8 +525,11 @@ impl Camera {
             (None, Some(file)) => {
                 boot::load_snapshot(&mut self.session, std::path::Path::new(file))
             }
-            _ => Err("give exactly one of name or file".into()),
-        }
+            _ => return Err("give exactly one of name or file".into()),
+        }?;
+        self.latest = None;
+        self.collect_frames();
+        Ok(())
     }
 
     pub fn read_memory(&self, address: u64, size: usize) -> Result<Vec<u8>, String> {
@@ -783,9 +679,13 @@ mod tests {
         assert_eq!(boot::status(&restored.session).unwrap().status, "rec");
         // A restored camera must still accept both edges of successive buttons
         // on its saved CPU backend. Check the firmware's own menu state.
-        restored.press("menu_ok_button", 100).unwrap();
+        restored
+            .press("menu_ok_button", PressAction::Press, None, 100)
+            .unwrap();
         assert_ne!(boot::status(&restored.session).unwrap().menu_active, 0);
-        restored.press("disp_back_button", 100).unwrap();
+        restored
+            .press("disp_back_button", PressAction::Press, None, 100)
+            .unwrap();
         assert_eq!(boot::status(&restored.session).unwrap().menu_active, 0);
         drop(restored);
 
