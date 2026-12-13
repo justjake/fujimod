@@ -26,8 +26,9 @@ import XCTest
     _ = try app.resolve(request.id, Outcome.confirmed.bincodeSerialize())
     XCTAssertNil(try app.view().current)
     _ = try app.update(.selectCamera("X70"))
-    XCTAssertEqual(try app.view().apply?.title, "Unselect")
+    XCTAssertEqual(try app.view().apply?.title, "Current on X70")
     let clear = try write(app)
+    XCTAssertEqual(try app.view().apply?.title, "Clearing…")
     _ = try app.resolve(clear.id, Outcome.confirmed.bincodeSerialize())
     XCTAssertNil(try app.view().current)
   }

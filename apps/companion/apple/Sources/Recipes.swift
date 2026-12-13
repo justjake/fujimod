@@ -7,23 +7,11 @@ private struct RecipeActions<Content: View>: View {
   @Environment(\.dynamicTypeSize) private var typeSize
   @ViewBuilder var content: () -> Content
 
-  private var buttons: some View {
+  var body: some View {
     let layout =
       typeSize.isAccessibilitySize
       ? AnyLayout(VStackLayout(spacing: 12)) : AnyLayout(HStackLayout(spacing: 12))
-    return layout { content() }.buttonBorderShape(.capsule).controlSize(.large)
-  }
-
-  @ViewBuilder var body: some View {
-    #if compiler(>=6.2)
-      if #available(iOS 26, macOS 26, *) {
-        buttons.buttonStyle(.glass)
-      } else {
-        buttons.buttonStyle(.bordered)
-      }
-    #else
-      buttons.buttonStyle(.bordered)
-    #endif
+    return layout { content() }.buttonStyle(.bordered).controlSize(.large)
   }
 }
 
@@ -184,15 +172,24 @@ struct SettingDetail: View {
                 Spacer()
                 Text(detail.credit).font(.subheadline).foregroundStyle(.secondary)
               }
-              Button {
+              let button = Button {
                 session.send(action.event)
               } label: {
                 HStack {
-                  if !action.enabled { ProgressView().controlSize(.small) }
-                  Label(action.title, systemImage: action.symbol)
-                }.font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6)
-              }.disabled(!action.enabled).buttonStyle(.borderedProminent)
-                .buttonBorderShape(.capsule).tint(.white).foregroundStyle(.black)
+                  if action.enabled {
+                    Label(action.title, systemImage: action.symbol)
+                  } else {
+                    ProgressView().controlSize(.small)
+                    Text(action.title)
+                  }
+                }.frame(maxWidth: .infinity)
+              }.disabled(!action.enabled).controlSize(.large)
+              if action.current {
+                button.buttonStyle(.bordered)
+                  .accessibilityHint("Clears the current custom setting")
+              } else {
+                button.buttonStyle(.borderedProminent)
+              }
             }
           }
           if let issue = session.view.issue {
@@ -224,7 +221,7 @@ struct SettingDetail: View {
       .toolbar {
         #if DEBUG
           if session.studio && !detail.editing {
-            ToolbarItem(placement: .automatic) {
+            ToolbarItem(placement: .primaryAction) {
               Menu {
                 Button("Reset Scenario", systemImage: "arrow.counterclockwise") {
                   session.resetStudio()
@@ -239,6 +236,11 @@ struct SettingDetail: View {
                 Label("Design Studio", systemImage: "hammer")
               }
             }
+            #if compiler(>=6.2)
+              if #available(iOS 26, macOS 26, *), detail.edit != nil {
+                ToolbarSpacer(.fixed, placement: .primaryAction)
+              }
+            #endif
           }
         #endif
         if detail.editing {

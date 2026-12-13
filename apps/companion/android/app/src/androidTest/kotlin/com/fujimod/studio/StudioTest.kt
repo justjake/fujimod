@@ -18,21 +18,21 @@ class StudioTest {
 
     @Test fun applySwitchAndRecover() {
         tap("Set as Current")
-        awaitText("Unselect")
+        awaitText("Current on X70")
         compose.activityRule.scenario.recreate()
-        awaitText("Unselect")
+        awaitText("Current on X70")
         tap("X70")
         tap("X100T")
         awaitText("Set as Current")
         tap("X100T")
         compose.onAllNodesWithText("X70").onLast().performClick()
-        awaitText("Unselect")
+        awaitText("Current on X70")
         compose.onNodeWithContentDescription("Design Studio").performClick()
         tap("Timeout")
-        tap("Unselect")
+        tap("Current on X70")
         awaitText("Refresh Camera")
         tap("Refresh Camera")
-        awaitText("Unselect")
+        awaitText("Current on X70")
     }
 
     @Test fun transferAndGallery() {

@@ -26,6 +26,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.fujimod.types.Browser
@@ -126,10 +128,23 @@ internal fun Setting(screen: Screen, detail: Detail, send: (Event) -> Unit, libr
     if (detail.credit.isNotEmpty()) Text(detail.credit, Modifier.padding(vertical = 12.dp),
         color = muted, style = MaterialTheme.typography.bodyMedium)
     screen.apply?.let { action ->
-        Button({ send(action.event) }, Modifier.fillMaxWidth().heightIn(min = 50.dp), enabled = action.enabled,
-            colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black)) {
-            if (!action.enabled) CircularProgressIndicator(Modifier.padding(end = 10.dp).size(16.dp))
+        val size = Modifier.fillMaxWidth().heightIn(min = 50.dp)
+        val label: @Composable RowScope.() -> Unit = {
+            if (!action.enabled) {
+                CircularProgressIndicator(Modifier.size(16.dp), color = LocalContentColor.current)
+                Spacer(Modifier.width(8.dp))
+            } else if (action.current) {
+                Icon(Icons.Default.Check, null)
+                Spacer(Modifier.width(8.dp))
+            }
             Text(action.title)
+        }
+        if (action.current) {
+            OutlinedButton({ send(action.event) },
+                size.semantics { onClick(label = "Clear current setting", action = null) },
+                enabled = action.enabled, content = label)
+        } else {
+            Button({ send(action.event) }, size, enabled = action.enabled, content = label)
         }
     }
     for (message in listOfNotNull(screen.issue, screen.settings.error)) {

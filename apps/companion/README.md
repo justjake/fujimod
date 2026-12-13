@@ -140,7 +140,7 @@ The task installs the Rust target, uses the JDK and Gradle pinned in [mise.toml]
 generates the Kotlin bindings and installs FujiMod Studio. Set `ANDROID_SERIAL`
 to select a specific test device. Open the wrench menu to change the next
 simulated reply. Try Set as Current, then switch cameras and return to the
-first camera. The first camera shows Unselect.
+first camera. The first camera shows **Current on X70**.
 
 For the Android checks run from this directory
 
@@ -445,7 +445,7 @@ Refresh every relevant screen, leaving C1–C7 unchanged
 ```
 
 In the studio, try all four outcomes. On success the button changes to
-**Unselect** in place. Switch cameras while waiting and verify that a late
+**Current on X70** for the X70. Tap it again to clear the selection. Switch cameras while waiting and verify that a late
 reply updates only its original target. Iterate on these states in the
 real UI, connect the camera adapter, verify on a supported body and retire
 the matching prototype logic.
