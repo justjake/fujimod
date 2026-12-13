@@ -480,12 +480,7 @@ impl Opened {
         if self.holds_applied {
             return Ok(());
         }
-        hold_boot_inputs(
-            &mut self.camera.session,
-            &self.holds.resolved,
-            &self.holds.holds,
-            self.holds.ticks_per_second,
-        )?;
+        self.holds.apply(&mut self.camera.session)?;
         self.holds_applied = true;
         Ok(())
     }
@@ -567,6 +562,8 @@ impl Opened {
 pub struct BootHolds {
     resolved: Arc<ResolvedConfiguration>,
     holds: Vec<fujimod_catalog_controls::BootHold>,
+    /// Only a panel we installed before calibration needs replacement at REC.
+    provisional_panel: bool,
     ticks_per_second: u64,
 }
 
@@ -576,9 +573,74 @@ impl BootHolds {
         self.holds.iter().map(|hold| hold.id.as_str())
     }
 
+    fn connect_provisional(&mut self, session: &mut Session) -> Result<(), OpenError> {
+        // A board can supply its own complete panel, including its contact driver.
+        if session.controls.is_none() {
+            fujimod_emulator_controls::connect_provisional(
+                session,
+                &self.resolved.reference,
+                self.ticks_per_second,
+            )
+            .map_err(|error| OpenError::at(Stage::BootRom, error))?;
+            self.provisional_panel = true;
+        }
+        Ok(())
+    }
+
+    fn apply(&mut self, session: &mut Session) -> Result<(), OpenError> {
+        if !self.holds.is_empty() {
+            self.connect_provisional(session)?;
+        }
+        for hold in &self.holds {
+            let driver = session.contact_driver.as_ref().ok_or_else(|| {
+                OpenError::at(Stage::BootRom, "boot holds need the contact driver")
+            })?;
+            let control = driver
+                .hold_control(&hold.id)
+                .map_err(|error| OpenError::at(Stage::BootRom, error))?;
+            let position = driver
+                .boot_position(&hold.id, hold.stage.as_deref())
+                .map_err(|error| OpenError::at(Stage::BootRom, error))?;
+            session
+                .set_position(&control, &position)
+                .map_err(|error| OpenError::at(Stage::BootRom, error))?;
+        }
+        Ok(())
+    }
+
     /// Release each hold and connect the controls the running firmware loads.
-    pub fn release(&self, session: &mut Session) -> Result<(), OpenError> {
-        finish_boot(session, &self.resolved, &self.holds, self.ticks_per_second)
+    pub fn release(&mut self, session: &mut Session) -> Result<(), OpenError> {
+        for hold in &self.holds {
+            let driver = session
+                .contact_driver
+                .as_ref()
+                .ok_or_else(|| OpenError::at(Stage::Rec, "boot holds lost the contact driver"))?;
+            let control = driver
+                .hold_control(&hold.id)
+                .map_err(|error| OpenError::at(Stage::Rec, error))?;
+            let position = driver
+                .boot_release_position(&hold.id)
+                .map_err(|error| OpenError::at(Stage::Rec, error))?;
+            session
+                .set_position(&control, &position)
+                .map_err(|error| OpenError::at(Stage::Rec, error))?;
+        }
+        let provisional = self
+            .provisional_panel
+            .then(|| (session.controls.take(), session.contact_driver.take()));
+        if let Err(error) = fujimod_emulator_controls::connect(
+            session,
+            &self.resolved.reference,
+            self.ticks_per_second,
+        ) {
+            if let Some((panel, driver)) = provisional {
+                session.controls = panel;
+                session.contact_driver = driver;
+            }
+            return Err(OpenError::at(Stage::Rec, error));
+        }
+        self.provisional_panel = false;
+        Ok(())
     }
 }
 
@@ -1075,23 +1137,17 @@ pub(crate) fn construct(
     if path == StartupPath::Exr2 {
         apply_card_contacts(&mut camera.session, &first)?;
     }
-    if let Start::Loader(image) = request.start.clone() {
-        place_loader_image(&mut camera.session, image)?;
-        // A loader start returns before REC, so install the same catalog panel
-        // a booted camera gets there.
-        connect_controls(
-            &mut camera.session,
-            &resolved,
-            camera.ticks_per_second,
-            Stage::BootRom,
-        )?;
-    }
     let resolved = Arc::new(resolved);
-    let holds = BootHolds {
+    let mut holds = BootHolds {
         resolved: Arc::clone(&resolved),
         holds: boot_holds(&request.start, &resolved)?,
+        provisional_panel: false,
         ticks_per_second: camera.ticks_per_second,
     };
+    if let Start::Loader(image) = request.start.clone() {
+        place_loader_image(&mut camera.session, image)?;
+        holds.connect_provisional(&mut camera.session)?;
+    }
     Ok(Opened {
         camera,
         firmware,
@@ -1241,58 +1297,6 @@ fn apply_card_contacts(session: &mut Session, card: &Card) -> Result<(), OpenErr
         .map_err(|error| OpenError::at(Stage::BootRom, error))
 }
 
-/// Release the boot holds and connect the controls the running firmware loads.
-fn finish_boot(
-    session: &mut Session,
-    resolved: &ResolvedConfiguration,
-    holds: &[fujimod_catalog_controls::BootHold],
-    ticks_per_second: u64,
-) -> Result<(), OpenError> {
-    if !holds.is_empty() {
-        for hold in holds {
-            let driver = session
-                .contact_driver
-                .as_ref()
-                .ok_or_else(|| OpenError::at(Stage::Rec, "boot holds lost the contact driver"))?;
-            let control = driver
-                .hold_control(&hold.id)
-                .map_err(|error| OpenError::at(Stage::Rec, error))?;
-            let position = driver
-                .boot_release_position(&hold.id)
-                .map_err(|error| OpenError::at(Stage::Rec, error))?;
-            session
-                .set_position(&control, &position)
-                .map_err(|error| OpenError::at(Stage::Rec, error))?;
-        }
-    }
-    // A panel compiled before the firmware's calibration existed is replaced
-    // so presses answer the loaded firmware.
-    session.controls = None;
-    session.contact_driver = None;
-    connect_controls(session, resolved, ticks_per_second, Stage::Rec)
-}
-
-/// Build and install the catalog's physical-controls panel for this session.
-fn connect_controls(
-    session: &mut Session,
-    resolved: &ResolvedConfiguration,
-    ticks_per_second: u64,
-    stage: Stage,
-) -> Result<(), OpenError> {
-    let controls = if stage == Stage::BootRom {
-        fujimod_emulator_controls::connect_provisional(
-            session,
-            &resolved.reference,
-            ticks_per_second,
-        )
-    } else {
-        fujimod_emulator_controls::connect(session, &resolved.reference, ticks_per_second)
-    };
-    controls
-        .map(|_| ())
-        .map_err(|error| OpenError::at(stage, error))
-}
-
 /// The boot combination a name selects from the body's controls document.
 fn boot_mode(combination: &str) -> Result<BootMode, OpenError> {
     serde_json::from_value(serde_json::Value::String(combination.to_owned())).map_err(|_| {
@@ -1343,48 +1347,6 @@ fn combination_holds(
         )
     })?;
     Ok(combination.hold.clone())
-}
-
-/// Hold the catalog's boot controls through the session's contact driver.
-fn hold_boot_inputs(
-    session: &mut Session,
-    resolved: &ResolvedConfiguration,
-    holds: &[fujimod_catalog_controls::BootHold],
-    ticks_per_second: u64,
-) -> Result<(), OpenError> {
-    if holds.is_empty() {
-        return Ok(());
-    }
-    let located = fujimod_catalog_wiring::locate(&resolved.reference)
-        .map_err(|error| OpenError::at(Stage::BootRom, error))?;
-    let controls = fujimod_emulator_controls::compile_provisional(
-        &located,
-        &session.definition,
-        ticks_per_second,
-    )
-    .map_err(|error| OpenError::at(Stage::BootRom, error))?;
-    session
-        .configure_controls(controls.wiring)
-        .map_err(|error| OpenError::at(Stage::BootRom, error))?;
-    session
-        .configure_contact_driver(controls.confirmation)
-        .map_err(|error| OpenError::at(Stage::BootRom, error))?;
-    for hold in holds {
-        let driver = session
-            .contact_driver
-            .as_ref()
-            .ok_or_else(|| OpenError::at(Stage::BootRom, "boot holds need the contact driver"))?;
-        let control = driver
-            .hold_control(&hold.id)
-            .map_err(|error| OpenError::at(Stage::BootRom, error))?;
-        let position = driver
-            .boot_position(&hold.id, hold.stage.as_deref())
-            .map_err(|error| OpenError::at(Stage::BootRom, error))?;
-        session
-            .set_position(&control, &position)
-            .map_err(|error| OpenError::at(Stage::BootRom, error))?;
-    }
-    Ok(())
 }
 
 fn card_revision(session: &Session, start: &Start) -> Option<u64> {
