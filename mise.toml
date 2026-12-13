@@ -205,3 +205,23 @@ run = "pnpm run test:node"
 [tasks.rust-format-check]
 run = "cargo fmt --all -- --check"
 
+
+[tasks.companion-test]
+description = "Check the standalone Crux workspace, loopback receiver and both binding generators"
+dir = "apps/companion/core"
+run = [
+  "cargo fmt --check",
+  "cargo clippy --locked --all-targets --features jvm,facet_typegen -- -D warnings",
+  "cargo test --locked --all-targets --features jvm",
+  "cargo test --locked --lib register_import_and_repeat -- --ignored",
+  "cargo run --locked --features facet_typegen --bin generate -- swift",
+  "cargo run --locked --features facet_typegen --bin generate -- kotlin",
+]
+
+[tasks.companion-ios]
+description = "Launch Design Studio on an iPhone or iPad simulator"
+run = "python apps/companion/apple/launch.py ios"
+
+[tasks.companion-mac]
+description = "Launch Design Studio on macOS"
+run = "python apps/companion/apple/launch.py mac"
