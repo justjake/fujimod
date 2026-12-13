@@ -15,6 +15,7 @@ android {
     }
     buildFeatures { compose = true }
     sourceSets["main"].assets.directories.add(layout.buildDirectory.dir("studioAssets").get().asFile.path)
+    sourceSets["main"].assets.directories.add(layout.buildDirectory.dir("illustrations").get().asFile.path)
 }
 
 // The preview application requires the debug core. The release AAR stays camera-only.
@@ -24,7 +25,17 @@ val studioPhotos = tasks.register<Sync>("studioPhotos") {
     from("../../../web/public/features/playback/img") { include { it.isDirectory || it.file.nameWithoutExtension.toIntOrNull() != null } }
     into(layout.buildDirectory.dir("studioAssets"))
 }
-tasks.named("preBuild") { dependsOn(studioPhotos) }
+val bodies = listOf("X70", "X100T", "X100VI", "X-T5").map { model ->
+    tasks.register<Exec>("draw$model") {
+        val image = file("../../../web/src/ui/camera-illustrations/$model.generated.svg")
+        val output = layout.buildDirectory.file("illustrations/$model.png").get().asFile
+        inputs.file(image)
+        outputs.file(output)
+        commandLine("mise", "exec", "resvg@0.51.0", "--", "resvg", "--export-area-drawing",
+            "--zoom", "1.25", image, output)
+    }
+}
+tasks.named("preBuild") { dependsOn(studioPhotos, bodies) }
 
 dependencies {
     androidTestImplementation("androidx.test:runner:1.7.0")

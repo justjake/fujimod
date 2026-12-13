@@ -49,6 +49,10 @@ targetTemplates:
         script: |
           set -eu
           if [ "$CONFIGURATION" = Debug ]; then
+            export PATH="$HOME/.local/bin:/opt/homebrew/bin:$PATH"
+            for model in X-T5 X100VI; do
+              mise exec resvg@0.51.0 -- resvg --export-area-drawing --zoom 1.25 "$SRCROOT/../../web/src/ui/camera-illustrations/$model.generated.svg" "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/$model.png"
+            done
             folder="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/Studio"
             mkdir -p "$folder"
             for id in 15 16 29 49 74 84 85 110 121 164 166 177; do

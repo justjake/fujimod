@@ -15,6 +15,7 @@ import SwiftUI
   let assets = PhotoAdapter()
   private let files: RecipeFiles
   private var started = false
+  private var clock: Task<Void, Never>?
   #if DEBUG
     func resetStudio() {
       guard view.canReset else { return }
@@ -107,6 +108,17 @@ import SwiftUI
   private func consume(_ requests: [Request]) throws {
     if requests.contains(where: { if case .render = $0.effect { true } else { false } }) {
       view = try core.view()
+      if view.ticking && clock == nil {
+        clock = Task { [weak self] in
+          while self?.view.ticking == true {
+            do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
+            self?.send(.pulse)
+          }
+        }
+      } else if !view.ticking {
+        clock?.cancel()
+        clock = nil
+      }
     }
     for request in requests {
       switch request.effect {

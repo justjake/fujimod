@@ -1,4 +1,5 @@
 use crate::inspection::{AssetResult, AssetTask, Inspect, Inspector};
+use crate::preview::{Album, CameraPreview, PhotoInput};
 use crate::{
     Transfers,
     connection::{Access, Connect, Connection, ConnectionScreen, Device, Grant},
@@ -65,6 +66,11 @@ impl Operation for WriteSetting {
 #[repr(C)]
 pub enum Event {
     Inspect(Inspect),
+    Photo {
+        camera: String,
+        input: PhotoInput,
+    },
+    Pulse,
     Navigate(Tab),
     SelectCamera(String),
     OpenLibrary,
@@ -140,7 +146,9 @@ impl Companion {
                 ("X-T5", vec![2, 9, 7, 11, 4, 1, 8]),
             ]
             .into_iter()
-            .map(|(name, slots)| Body {
+            .enumerate()
+            .map(|(index, (name, slots))| Body {
+                album: Album::sample(index),
                 collection: slots.iter().copied().chain([10, 12]).collect(),
                 slots,
                 name: name.into(),
@@ -153,6 +161,7 @@ impl Companion {
 }
 #[derive(Default)]
 struct Body {
+    album: Album,
     name: String,
     slots: Vec<u64>,
     collection: Vec<u64>,
@@ -196,6 +205,8 @@ pub struct Favorite {
 
 #[derive(Serialize, Facet)]
 pub struct Screen {
+    preview: Option<CameraPreview>,
+    ticking: bool,
     destinations: Vec<Destination>,
     tab: Tab,
     inspector: Inspector,
@@ -216,6 +227,9 @@ impl Model {
     fn action(&self) -> Option<SettingAction> {
         let id = self.settings.applicable()?;
         let body = self.cameras.get(self.selected)?;
+        if !body.album.connected {
+            return None;
+        }
         let clear = body.current == Some(id);
         if body.uncertain {
             return Some(SettingAction {
@@ -271,7 +285,28 @@ impl App for Companion {
                     *m = self.initial();
                 }
             }
-            Event::Navigate(tab) => m.tab = tab,
+            Event::Navigate(tab) => {
+                m.tab = tab;
+                if tab == Tab::Camera
+                    && let Some(body) = m.cameras.first_mut()
+                {
+                    body.album.start_incoming();
+                }
+            }
+            Event::Photo { camera, input } => {
+                if let Some(body) = m.cameras.get_mut(m.selected)
+                    && body.name == camera
+                    && matches!(m.tab, Tab::Review | Tab::Camera)
+                {
+                    body.album.update(input);
+                }
+            }
+            Event::Pulse => {
+                for body in &mut m.cameras {
+                    body.album.advance();
+                }
+            }
+
             Event::SelectCamera(id) => {
                 if let Some(index) = m.cameras.iter().position(|c| c.name == id) {
                     m.selected = index;
@@ -349,7 +384,6 @@ impl App for Companion {
             Event::Apply(target) => {
                 if self.studio
                     && m.tab == Tab::Settings
-                    && m.library
                     && m.action().is_some_and(|a| {
                         a.enabled && matches!(a.event,Event::Apply(expected) if expected==target)
                     })
@@ -426,6 +460,8 @@ impl App for Companion {
         let body = m.cameras.get(m.selected);
         let slots = body.map_or(&[][..], |b| b.slots.as_slice());
         Screen {
+            preview: body.map(|c| c.album.view(&c.name)),
+            ticking: m.cameras.iter().any(|c| c.album.running()),
             destinations: [
                 (Tab::Camera, "Camera", "camera"),
                 (Tab::Record, "Record", "record.circle"),
@@ -498,6 +534,55 @@ mod tests {
         let app = Companion::new(Arc::default(), true);
         let model = app.initial();
         Core::new_with(app, model)
+    }
+    #[test]
+    fn direct_favorite_can_apply_without_opening_the_library() {
+        let core = studio();
+        core.process_event(Event::Back);
+        core.process_event(Event::Back);
+        core.process_event(Event::SelectCamera("X-T5".into()));
+        core.process_event(Event::Library(LibraryEvent::Open { id: 1 }));
+        assert!(core.view().apply.is_none());
+        core.process_event(Event::Back);
+        core.process_event(Event::SelectCamera("X70".into()));
+        let id = core.view().favorites[0].id.unwrap();
+        core.process_event(Event::Library(LibraryEvent::Open { id }));
+        assert!(matches!(
+            core.view().settings_path[..],
+            [SettingsRoute::Detail]
+        ));
+        let requests = core.process_event(core.view().apply.unwrap().event);
+        assert!(requests.iter().any(|req| matches!(req, Effect::Write(_))));
+    }
+
+    #[test]
+    fn transfer_stays_with_its_camera_while_another_import_runs() {
+        let core = studio();
+        core.process_event(Event::Navigate(Tab::Camera));
+        assert!(core.view().ticking);
+        core.process_event(Event::SelectCamera("X100T".into()));
+        core.process_event(Event::Navigate(Tab::Review));
+        core.process_event(Event::Photo {
+            camera: "X70".into(),
+            input: PhotoInput::Pause,
+        });
+        core.process_event(Event::Photo {
+            camera: "X100T".into(),
+            input: PhotoInput::Download,
+        });
+        for _ in 0..12 {
+            core.process_event(Event::Pulse);
+        }
+        assert!(core.view().ticking);
+        core.process_event(Event::SelectCamera("X70".into()));
+        assert_eq!(core.view().preview.unwrap().status, "1 photo saved");
+        core.process_event(Event::SelectCamera("X100T".into()));
+        assert!(core.view().preview.unwrap().status.ends_with("2 of 6"));
+        for _ in 0..60 {
+            core.process_event(Event::Pulse);
+        }
+        assert!(!core.view().ticking);
+        assert_eq!(core.view().preview.unwrap().status, "6 photos saved");
     }
     #[test]
     fn writes_are_bound_to_a_camera_and_cannot_replay() {

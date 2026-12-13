@@ -39,7 +39,7 @@ private val panel = RoundedCornerShape(20.dp)
 private val muted = Color(0xffb7b7bd)
 
 @Composable
-private fun Photo(id: UInt?, modifier: Modifier) {
+internal fun Photo(id: UInt?, modifier: Modifier) {
     val context = LocalContext.current
     if (id == null) {
         Box(modifier.background(Color.DarkGray), contentAlignment = Alignment.Center) {

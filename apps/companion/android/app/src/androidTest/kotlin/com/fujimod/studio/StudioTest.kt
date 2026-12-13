@@ -35,6 +35,32 @@ class StudioTest {
         awaitText("Unselect")
     }
 
+    @Test fun transferAndGallery() {
+        tap("Camera")
+        tap("Pause")
+        awaitText("Resume")
+        tap("Review")
+        tap("DSCF0428")
+        tap("Protect")
+        compose.onNodeWithContentDescription("4 stars").performClick()
+        compose.onNodeWithText("Unprotect").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Back").performClick()
+        tap("Resume")
+        compose.waitUntil(12000) {
+            compose.onAllNodesWithText("Import Unsaved (5)").fetchSemanticsNodes().isNotEmpty()
+        }
+        tap("Select")
+        tap("DSCF0426")
+        tap("Import 1")
+        tap("Camera")
+        awaitText("Pause")
+        compose.waitUntil(12000) {
+            compose.onAllNodesWithText("1 photo saved").fetchSemanticsNodes().isNotEmpty()
+        }
+        tap("Review")
+        awaitText("Import Unsaved (4)")
+    }
+
     @Test fun protectedSettingAndRemix() {
         compose.onNodeWithContentDescription("Back").performClick()
         tap("On Camera")
