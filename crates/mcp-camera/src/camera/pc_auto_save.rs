@@ -296,10 +296,17 @@ fn run_import(body: &str, version: &str, firmware: &str, already_saved: bool) {
 
     // PC AUTO SAVE is on PLAYBACK MENU 3 on X100T, page 2 on X70.
     camera.run_for(if x100t { 12.0 } else { 2.0 }).unwrap();
-    if !x100t {
+    // DISP/BACK can leave playback in Favorites. In that case the first
+    // MENU/OK exits Favorites and the second opens the playback menu.
+    press(camera, "menu_ok_button", 1500);
+    if boot::status(&camera.session).unwrap().menu_active == 0 {
         press(camera, "menu_ok_button", 1500);
     }
-    press(camera, "menu_ok_button", 1500);
+    assert_ne!(
+        boot::status(&camera.session).unwrap().menu_active,
+        0,
+        "playback menu did not open after registration on {firmware}"
+    );
     press(camera, "selector.left", 500);
     for _ in 0..if x100t { 2 } else { 1 } {
         press(camera, "selector.down", 500);
