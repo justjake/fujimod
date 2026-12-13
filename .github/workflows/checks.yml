@@ -183,6 +183,8 @@ jobs:
         run: *merge-onto-main
       - uses: ./.github/actions/setup
       - run: mise run rust-doc-test
+      - name: Companion core, PC AUTO SAVE loopback and native bindings
+        run: mise run companion-test
 
   rust-tests:
     name: Rust tests ${{ matrix.shard }}/3

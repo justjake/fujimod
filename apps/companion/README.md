@@ -10,6 +10,29 @@ The instructions below describe the current build. For the next design, see
 [Moving the prototype into Crux](#moving-the-prototype-into-crux), the
 [product specification](SPEC.md) and the [binding decision](BRIDGE.md).
 
+## Developer Preview
+
+From the repository root on an Apple silicon Mac with Xcode, mise and an
+installed iOS simulator, run one of the following commands. The launchers
+generate the Swift bindings and Xcode project and open Evergreen in Debug
+Design Studio. No camera or signing team is needed.
+
+```sh
+mise run companion-ios
+mise run companion-mac
+STUDIO=timeout mise run companion-ios
+```
+
+The iOS launcher prefers an already booted iPhone. Set `UDID` to select
+a specific simulator, including iPad. Use the hammer menu to change the
+next camera response. Run without the Studio argument in Xcode to test
+the receiver.
+
+Run `mise run companion-test` from the root for the shared checks used in
+PR CI. This checks Rust formatting, Clippy, core tests, the PC AUTO SAVE
+loopback with exclusive use of its ports, and generation of both native
+bindings. See [platform checks](BRIDGE.md#verification) for the native suites.
+
 ## Build
 
 Use an Apple silicon Mac, Xcode with the iOS 18 or newer SDK, XcodeGen,
