@@ -12,6 +12,8 @@ The instructions below describe the current build. For the next design, see
 
 ## Developer Preview
 
+[Build a feature across both shells](CONTRIBUTING.md) · [Android setup](#android-library)
+
 From the repository root on an Apple silicon Mac with Xcode, mise and an
 installed iOS simulator, run one of the following commands. The launchers
 generate the Swift bindings and Xcode project and open Evergreen in Debug
@@ -71,24 +73,40 @@ The default build accepts a directed test offer without that entitlement.
 
 ## Android library
 
-The [Kotlin binding](android/src/main/kotlin/com/fujimod/companion/CompanionCore.kt)
-uses the same Rust application. The Android build produces an arm64-v8a
-library for API 26 and up. It has no launcher or device adapters yet.
+The [Compose Studio app](android/app/src/main/kotlin/com/fujimod/studio/MainActivity.kt)
+runs the same Crux application as SwiftUI through the [Kotlin binding](android/src/main/kotlin/com/fujimod/companion/CompanionCore.kt).
+The app is Debug-only and uses simulated cameras. Its library resets when
+the process exits. The release artifact is an arm64-v8a library for API 26
+and up. It excludes the simulated cameras and sample photos.
 
-Use JDK 21, Gradle 9.8.0 and mise. Set `ANDROID_HOME` to an SDK with
-platform 37, build tools 37.0.0 and NDK 29.0.14206865. From this directory run
+Set `ANDROID_HOME` to an Android SDK with platform 37, build tools 37.0.0,
+platform tools and NDK 29.0.14206865. Start one arm64 Android emulator
+(API 26 or later). From the repository root run
+
+```sh
+mise run companion-android
+```
+
+The task installs the Rust target, uses JDK 21 and Gradle 9.8.0 through mise,
+generates the Kotlin bindings and installs FujiMod Studio. Set `ANDROID_SERIAL`
+to select a specific test device. Open the wrench menu to change the next
+simulated reply. Try Set as Current, then switch cameras and return to the
+first camera. The first camera shows Unselect.
+
+For the Android checks run from this directory
 
 ```sh
 mise exec -- rustup target add aarch64-linux-android
 cd android
-gradle --max-workers=2 assembleRelease testDebugUnitTest
+mise exec java@21.0.2 gradle@9.8.0 -- gradle --max-workers=2 :assembleRelease :testDebugUnitTest
+mise exec java@21.0.2 gradle@9.8.0 -- gradle --max-workers=2 :app:connectedDebugAndroidTest
 ```
 
-Gradle invokes Cargo with the locked graph for both the Android shared
-object and the host JNI tests. The release AAR in `build/outputs/aar/`
-contains the Kotlin classes, consumer keep rules and the native library.
-The host tests exercise the JVM binding without requiring a camera or
-Android emulator. See [binding decisions and test coverage](BRIDGE.md).
+The first Gradle command builds the release AAR in `build/outputs/aar/`
+and runs host JNI tests without an emulator. The second runs the
+[Compose tests](android/app/src/androidTest/kotlin/com/fujimod/studio/StudioTest.kt)
+on connected test devices. Use a dedicated emulator because the runner
+installs and removes its test app. See [binding decisions and test coverage](BRIDGE.md).
 
 ## Photo info
 
@@ -169,7 +187,7 @@ See [how the bridge works](BRIDGE.md) and the [implementation order](#implementa
 | [SwiftUI shell](apple/Sources/Companion.swift) | Camera, Record, Review and Settings. Record is a placeholder for live view |
 | [Receiver](core/src/connection.rs) | Permission handling, import lifecycle, saved receipts and recovery |
 | [Offline library](core/src/recipes.rs) | Search, editing, protection, remixing and export. Camera slot assignments are still unavailable. |
-| [Kotlin binding](android/src/main/kotlin/com/fujimod/companion/CompanionCore.kt) | Generated views and tests against Rust. Compose and device adapters remain to be built. |
+| [Kotlin binding](android/src/main/kotlin/com/fujimod/companion/CompanionCore.kt) | Generated views, JNI and the Compose Studio shell. Physical device services remain open. |
 | SwiftUI prototype | Separate design study with simulated behavior |
 
 The [interactive design study](https://fujimod.com/docs/design/app/)
@@ -477,8 +495,8 @@ Photos, location, secure storage and system sharing use native adapters.
 
 The Rust worker uses
 [fuji-wireless](../../crates/fuji-wireless/README.md) for discovery and transfers.
-The Kotlin binding projects camera and menu state. Android still needs
-a Compose shell and platform integrations.
+Android renders camera selection and the custom settings workflow in Compose.
+Camera networking, MediaStore and location adapters remain open.
 
 Each completed file requires a PhotoKit commit and a receipt keyed by camera
 name, filename, capture date and size. A failed file starts from byte zero

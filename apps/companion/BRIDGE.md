@@ -45,8 +45,9 @@ The first adapter is a simulation for [Design Studio](README.md#4-build-a-perman
 An uncertain outcome requires a read before another write. The Studio
 supports success, rejection, timeout and disconnect. Production exposes no
 camera write until there is a qualified adapter. The release Rust build
-omits the fixture. Android has bindings and JVM tests, with Compose still
-to come.
+omits the fixture. The [Compose shell](android/app/src/main/kotlin/com/fujimod/studio/MainActivity.kt)
+keeps the bridge and simulated device in an Android ViewModel. Activity
+recreation keeps the selected camera and outstanding requests alive.
 
 ## Transfer services
 
@@ -84,7 +85,7 @@ Run from this directory after [Apple setup](README.md#build) and
   -jobs 2 CODE_SIGNING_ALLOWED=NO build)
 (cd apple && xcodebuild -scheme CompanionMac -destination 'platform=macOS,arch=arm64' \
   -jobs 2 CODE_SIGNING_ALLOWED=NO build)
-(cd android && gradle --max-workers=2 assembleRelease testDebugUnitTest)
+(cd android && mise exec java@21.0.2 gradle@9.8.0 -- gradle --max-workers=2 :assembleRelease :testDebugUnitTest :app:connectedDebugAndroidTest)
 ```
 
 [Loopback and hardware checks](README.md#repeatable-tests) cover the worker.

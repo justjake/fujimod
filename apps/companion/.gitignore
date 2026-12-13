@@ -5,3 +5,4 @@ android/build/
 android/local.properties
 apple/*.xcodeproj/
 apple/build/
+android/app/build/

@@ -225,3 +225,21 @@ run = "python apps/companion/apple/launch.py ios"
 [tasks.companion-mac]
 description = "Launch Design Studio on macOS"
 run = "python apps/companion/apple/launch.py mac"
+
+[tasks.companion-android]
+description = "Build and open the Compose Design Studio on an arm64 Android emulator"
+dir = "apps/companion/android"
+run = """
+set -eu
+: "${ANDROID_HOME:?Set ANDROID_HOME to the Android SDK directory}"
+rustup target add aarch64-linux-android
+mise exec java@21.0.2 gradle@9.8.0 -- gradle --max-workers=2 :app:assembleDebug
+adb="$ANDROID_HOME/platform-tools/adb"
+if [ -n "${ANDROID_SERIAL:-}" ]; then
+  set -- -s "$ANDROID_SERIAL"
+else
+  set -- -e
+fi
+"$adb" "$@" install -r app/build/outputs/apk/debug/app-debug.apk
+"$adb" "$@" shell am start -W -n com.fujimod.studio/.MainActivity
+"""
