@@ -6,20 +6,23 @@ import {
 } from '../../../features/playback/editor/model';
 import { fields, ids, toIndex, fromIndex, type LayerRecipe as Recipe } from './layer-settings';
 
-export function createLayers(initial: UnifiedState, fresh = false) {
+type Layer = {
+  id: number;
+  name?: string;
+  links: Record<number, number>;
+  slots: Recipe[];
+  active: number;
+  tile: boolean;
+};
+type Source =
+  | { kind: 'recipe'; recipe: Recipe; code: string }
+  | { kind: 'raw'; layers: Layer[]; library: Recipe[] };
+export function createLayers(initial: UnifiedState, fresh = false, source?: Source) {
   const colors = ['#bb96ff', '#64e2c3', '#ffc071', '#ff90b6', '#87bcff', '#d3e97a'];
   const films = [...initial.films];
   const schema = fields(films);
   const labels = schema.map((s) => s.label);
   const options = schema.map((s) => s.values);
-  type Layer = {
-    id: number;
-    name?: string;
-    links: Record<number, number>;
-    slots: Recipe[];
-    active: number;
-    tile: boolean;
-  };
   const defaults = schema.map((s) => s.initial);
   const manual = [...defaults];
   function recipe(name: string, changes: Record<number, number>): Recipe {
@@ -72,6 +75,23 @@ export function createLayers(initial: UnifiedState, fresh = false) {
     name: ['BASE', 'LIGHT', 'FINISH'][id],
     tile: true,
   }));
+  if (source?.kind === 'recipe') {
+    layers.splice(1);
+    layers[0].slots = [source.recipe];
+    layers[0].name = source.recipe.name;
+  }
+  if (source?.kind === 'raw') {
+    // A playback preset is a detached working copy. Developing the frame
+    // never changes a camera recipe, its pending edits or its active slot.
+    const isolated = structuredClone(source);
+    layers.splice(0, layers.length, ...isolated.layers);
+    library.splice(0, library.length, ...isolated.library);
+    layers.forEach((a) => (a.active = -1));
+    ids.forEach((id, i) => {
+      if (id in initial.recipe) manual[i] = toIndex(id, initial.recipe[id]);
+    });
+    manual[0] = films.findIndex((f) => f.id === initial.filmId);
+  }
   const positions = ['Fn1', 'A', 'B', 'C', '1', '2', 'Fn2', 'Fn3', 'Fn4', 'D', 'E', '3'];
   const banks = [
     { name: 'Shortcut button', keys: [0, 6, 7, 8] },
@@ -83,7 +103,7 @@ export function createLayers(initial: UnifiedState, fresh = false) {
     positions[n].startsWith('Fn')
       ? positions[n]
       : banks.find((b) => b.keys.includes(n))!.name + ' ' + positions[n];
-  if (!fresh) {
+  if (!fresh && !source) {
     layers[2].links = { 0: -2, 4: -1, 5: 0 };
     layers[1].links = { 1: 0, 2: 1, 3: 2 };
   }
@@ -93,7 +113,8 @@ export function createLayers(initial: UnifiedState, fresh = false) {
   const tint = (l: number) =>
     l < 0 ? '#dedfe3' : (colors[l] ?? 'hsl(' + ((l * 137) % 360) + ' 75% 75%)');
   const color = (l: number) => tint(layers[l]?.id ?? l);
-  const code = (l: number, s = layers[l].active) => (s < 0 ? 'OFF' : 'C' + (10 * l + s + 1));
+  const code = (l: number, s = layers[l].active) =>
+    source?.kind === 'recipe' ? source.code : s < 0 ? 'OFF' : 'C' + (10 * l + s + 1);
   const active = (l: number) => layers[l].slots[layers[l].active];
   function save(r: Recipe, i: number, j: number) {
     if (r.protected) return;
@@ -137,9 +158,9 @@ export function createLayers(initial: UnifiedState, fresh = false) {
   }
   let nextId = layers.length;
   let focusId = layers[0].id;
-  let isolated = false;
+  let isolated = source?.kind === 'recipe';
   let auto = false;
-  let manualFilm: Film | undefined;
+  let manualFilm: Film | undefined = source?.kind === 'raw' ? initial.film : undefined;
   const target = () => layers.findIndex((a) => a.id === focusId);
   const name = (l: number) => layers[l].name?.trim() || 'LAYER ' + (l + 1);
   function select(l: number, solo = false) {
@@ -263,6 +284,18 @@ export function createLayers(initial: UnifiedState, fresh = false) {
     }
     return { ...s, recipe, film, filmId, filmOnly: false, compare: null };
   }
+  function applyPreset(r: Recipe) {
+    if (source?.kind !== 'raw') return;
+    layers.forEach((a) => (a.active = -1));
+    const result = preview(initial, r);
+    ids.forEach((id, i) => {
+      if (id in result.recipe) manual[i] = toIndex(id, result.recipe[id]);
+    });
+    manual[0] = films.findIndex((f) => f.id === result.filmId);
+    manualFilm = result.film;
+    preset = r.name;
+  }
+  let preset = '';
   function project(s: UnifiedState): UnifiedState {
     if (!active(target())) isolated = false;
     const live = compose(),
@@ -270,16 +303,46 @@ export function createLayers(initial: UnifiedState, fresh = false) {
       r = active(target());
     return {
       ...s,
-      layerRows: [
-        ...(isolated ? [{ item: 'stack' as const, label: 'SHOW STACK' }] : []),
-        ...layers.map((_, item) => ({ item, label: name(item) })),
-        { item: 'move', label: 'EDIT LAYERS' },
-        { item: 'open', label: 'LIBRARY' },
-        { item: 'control', label: 'CONTROLS' },
-        { item: 'quick', label: 'Q MENU' },
-        { item: 'auto', label: 'AUTO UPDATE' },
-        { item: 'combined', label: 'SAVE COMBINED AS NEW' },
-      ],
+      layerRows:
+        source?.kind === 'recipe'
+          ? [
+              {
+                item: 'name',
+                label:
+                  source.code + '  ' + source.recipe.name + (source.recipe.draft.size ? ' •' : ''),
+              },
+              { item: 'move', label: 'ADD TO FAVORITES' },
+              { item: 'control', label: 'INCLUDED SETTINGS' },
+              { item: 'save', label: 'SAVE CHANGES' },
+              { item: 'reset', label: 'RESET CHANGES' },
+              { item: 'saveas', label: 'SAVE AS NEW' },
+              { item: 'author', label: 'AUTHOR' },
+              {
+                item: 'protect',
+                label: source.recipe.protected ? 'PROTECT · ON' : 'PROTECT · OFF',
+              },
+              { item: 'auto', label: 'AUTO UPDATE' },
+              { item: 'share', label: 'SHOW QR CODE' },
+            ]
+          : source?.kind === 'raw'
+            ? [
+                { item: 'reset', label: 'AS SHOT' },
+                ...layers.map((_, item) => ({ item, label: name(item) })),
+                { item: 'open', label: preset ? 'PRESET · ' + preset : 'LIBRARY PRESETS' },
+              ]
+            : [
+                ...(isolated ? [{ item: 'stack' as const, label: 'SHOW STACK' }] : []),
+                ...layers.map((_, item) => ({ item, label: name(item) })),
+                { item: 'move', label: 'EDIT LAYERS' },
+                { item: 'open', label: 'LIBRARY' },
+                { item: 'control', label: 'CONTROLS' },
+                { item: 'quick', label: 'Q MENU' },
+                { item: 'auto', label: 'AUTO UPDATE' },
+                { item: 'combined', label: 'SAVE COMBINED AS NEW' },
+                ...(!isolated && layers.some((a) => a.active >= 0)
+                  ? [{ item: 'stack' as const, label: 'TURN ALL LAYERS OFF' }]
+                  : []),
+              ],
       recipe: live.recipe,
       savedRecipe: saved.recipe,
       slot: r ? code(target()) : '',
@@ -373,7 +436,11 @@ export function createLayers(initial: UnifiedState, fresh = false) {
       const index = films.findIndex((f) => f.id === s.filmId);
       if (index >= 0) apply(0, index, s.film);
     }
-    return changed ? project(s) : s;
+    return changed ||
+      (source?.kind === 'recipe' &&
+        (prev.recipeName !== s.recipeName || prev.recipeProtected !== s.recipeProtected))
+      ? project(s)
+      : s;
   }
   function copy(title: string, source?: Recipe) {
     const r = recipe(title, {});
@@ -407,6 +474,7 @@ export function createLayers(initial: UnifiedState, fresh = false) {
     value,
     compose,
     preview,
+    applyPreset,
     project,
     update,
     step,

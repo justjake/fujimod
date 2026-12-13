@@ -730,6 +730,9 @@ export type LayerMark = {
   dirty: boolean;
 };
 export type EditorLayers = {
+  context: 'live' | 'recipe' | 'raw';
+  playback: () => void;
+
   panel: boolean;
   comparison?: { film: Film; recipe: UnifiedState['recipe']; label: string };
   quick: () => void;
@@ -1466,8 +1469,10 @@ export function UnifiedEditor(props: {
       case 'film-tiles':
         return s().collapsed.film ? 'FILM TOOLS' : 'CLOSE TOOLS';
       case 'recipe':
+        if (props.layers?.context === 'raw' && f.item === 'reset') return 'RESTORE';
+        if (props.layers?.context === 'recipe' && f.item === 'move') return 'FAVORITES';
         if (typeof f.item === 'number') return 'SLOTS';
-        if (f.item === 'stack') return 'SHOW STACK';
+        if (f.item === 'stack') return props.layers?.solo ? 'SHOW STACK' : 'TURN OFF';
         if (f.item === 'combined') return 'SAVE AS NEW';
         if (f.item === 'quick') return 'OPEN';
         if (isCustomSlot(f.item)) return customOf(f.item) ? 'APPLY' : undefined;
@@ -2588,7 +2593,13 @@ export function UnifiedEditor(props: {
             >
               <SectionHeading
                 icon="recipe"
-                title="CUSTOM SETTINGS"
+                title={
+                  props.layers?.context === 'recipe'
+                    ? 'CUSTOM SETTING'
+                    : props.layers?.context === 'raw'
+                      ? 'PRESETS'
+                      : 'CUSTOM SETTINGS'
+                }
                 collapsed={s().collapsed.recipe}
                 divided={divided('recipe')}
                 focused={isHeadingFocused('recipe')}
@@ -3525,10 +3536,20 @@ export function UnifiedEditor(props: {
             </Show>
             <Show when={props.layers && !s().compare && s().focus.kind !== 'recipe'}>
               <div class="flex gap-[6px]">
-                <KeyHint glyph="Q" label="MENU" tap={() => props.layers?.quick()} />
+                <Show when={props.layers?.context === 'live'}>
+                  <KeyHint glyph="Q" label="MENU" tap={() => props.layers?.quick()} />
+                </Show>
                 <KeyHint
                   glyph="≡"
-                  label={props.layers?.solo ? 'SOLO ' + props.layers.solo : 'STACK'}
+                  label={
+                    props.layers?.context === 'recipe'
+                      ? 'RECIPE'
+                      : props.layers?.context === 'raw'
+                        ? 'PRESETS'
+                        : props.layers?.solo
+                          ? 'SOLO ' + props.layers.solo
+                          : 'STACK'
+                  }
                   tap={() => props.layers?.manage()}
                 />
               </div>
@@ -3587,9 +3608,25 @@ export function UnifiedEditor(props: {
                 />
                 <KeyHint
                   glyph="▶"
-                  label={s().frame ? 'PLAYBACK' : s().mode === 'raw' ? 'LIVE' : 'RAW'}
+                  label={
+                    props.layers?.context === 'recipe'
+                      ? 'LIVE'
+                      : props.layers?.context === 'live'
+                        ? 'PLAYBACK'
+                        : s().frame
+                          ? 'PLAYBACK'
+                          : s().mode === 'raw'
+                            ? 'LIVE'
+                            : 'RAW'
+                  }
                   accent={s().mode === 'raw'}
-                  tap={() => (props.leave ? props.leave() : update(press(s(), 'play')))}
+                  tap={() =>
+                    props.layers
+                      ? props.layers.playback()
+                      : props.leave
+                        ? props.leave()
+                        : update(press(s(), 'play'))
+                  }
                 />
               </div>
             </Show>

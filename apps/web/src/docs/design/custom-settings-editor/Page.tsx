@@ -138,6 +138,11 @@ function DesignBrief() {
           controls it.
         </p>
         <p>
+          In Edit/Save Custom Setting, open a recipe to work on it alone. Edit Layers uses the same
+          list. Press Right to select a move handle, then OK to pick up the row. Move it with Up and
+          Down, including across layers. OK drops it and Back cancels the move.
+        </p>
+        <p>
           In Custom Settings, move up or down to select a layer. Left and Right switch slots. Press
           OK to browse the full list against the picture. OK applies the highlighted slot and Back
           keeps the original. Compare without a layer to see its contribution on the split preview.
@@ -238,6 +243,9 @@ export default function CustomSettingsEditorPage() {
         <States<LayerExample>
           title="Layers on the camera"
           states={[
+            { id: 'root-list', title: 'Edit/Save Custom Setting', state: 'favorites' },
+            { id: 'one-recipe', title: 'Editing a Library recipe', state: 'recipe' },
+            { id: 'as-shot', title: 'Playback with presets off', state: 'raw' },
             { id: 'layer-color', title: 'Color from three active recipes', state: 'edited' },
             {
               id: 'layer-compare',

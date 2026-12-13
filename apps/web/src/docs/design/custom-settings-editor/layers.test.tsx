@@ -1,5 +1,6 @@
 import { flush } from 'solid-js';
 import { render } from '@solidjs/web';
+import { ordered, nextPlace } from './organizer';
 import { LayerCamera } from './layer-camera';
 import { expect, test } from 'vite-plus/test';
 import { createInitialState, NEUTRAL_RECIPE } from '../../../features/playback/editor/model';
@@ -121,10 +122,11 @@ test('the camera pad follows the drawn sidebar, remembers the selected slot and 
   };
   const focused = () =>
     host.querySelector('.layer-panel [data-focus]')?.textContent ??
+    host.querySelector('.organizer [data-current]')?.textContent ??
     host.querySelector('.layer-line[data-focused]')?.textContent;
   try {
     await new Promise<void>((done) => queueMicrotask(done));
-    pressKeys('BACK', '▲', 'OK');
+    pressKeys('BACK', 'BACK', '▲', 'OK');
     expect(focused()).toContain('C1 Chrome');
     pressKeys('▼', '▶');
     expect(focused()).toContain('C12 Overcast');
@@ -136,7 +138,15 @@ test('the camera pad follows the drawn sidebar, remembers the selected slot and 
     expect(focused()).toContain('C13 Neon');
     pressKeys('▼', '▼');
     expect(focused()).toContain('EDIT LAYERS');
-    pressKeys('OK', '▼', 'OK', 'OK');
+    pressKeys('OK', '▼', '▶', 'OK');
+    expect(host.querySelector('.organizer [data-moving]')).toBeTruthy();
+    expect(host.querySelectorAll('.org-list [data-kind=slot]')).toHaveLength(13);
+    pressKeys(...Array<string>(7).fill('▼'));
+    expect(focused()).toContain('C11');
+    expect(focused()).toContain('Chrome');
+    pressKeys('BACK');
+    expect(focused()).toContain('C1');
+    pressKeys('▶', 'OK');
     expect(focused()).toContain('C1');
     pressKeys('▼', 'OK', 'Fn');
     expect(host.querySelector('[data-anchor=layer-0]')?.textContent).toContain('C2 Chrome');
@@ -162,4 +172,99 @@ test('browsing slots previews only that layer and leaves the saved selection unc
   expect(stack.compose('live', { layer: 2, slot: -1 }).recipe.color).toBe(
     stack.active(1).values[4],
   );
+});
+
+test('the preview preserves assignments while passing through groups, including when moving a layer', () => {
+  const stack = createLayers(createInitialState());
+  const from = { l: 0, j: 6 };
+  const to = nextPlace(stack, { from, to: from }, 1);
+  expect(to).toEqual({ l: 1, j: 0 });
+  const projection = ordered(stack, { from, to });
+  expect(projection[1].slots[0].recipe.name).toBe('Portrait');
+  expect(projection[1].slots[1].active).toBe(true);
+  expect(stack.active(1).name).toBe('Golden hour');
+  expect(stack.layers[0].slots.length).toBe(7);
+  expect(nextPlace(stack, { from, to }, -1)).toEqual(from);
+  const moving = { from: { l: 1 }, to: { l: 1 } };
+  expect(nextPlace(stack, moving, -1)).toEqual({ l: 1 });
+  expect(ordered(stack, { ...moving, to: { l: 2 } }).map((a) => a.name)).toEqual([
+    'BASE',
+    'FINISH',
+    'LIGHT',
+  ]);
+  expect(stack.assigned(1)).toBe(1);
+});
+
+test('a single Library recipe is the only target and playback starts from independent as-shot values', () => {
+  const shot = createInitialState({ mode: 'raw', recipe: { ...NEUTRAL_RECIPE, color: 0 } });
+  const camera = createLayers(shot);
+  const single = createLayers(shot, true, {
+    kind: 'recipe',
+    recipe: camera.library[0],
+    code: 'LIBRARY',
+  });
+  const s = single.project(shot);
+  expect(s.layerRows?.map((r) => r.item)).toContain('move');
+  expect(single.compose().rows.color.map((m) => m.code)).toEqual(['LIBRARY']);
+  single.update(s, { ...s, recipe: { ...s.recipe, color: 2 } });
+  expect(camera.library[0].draft.get(4)).toBe(2);
+  expect(camera.compose().recipe.color).toBe(4);
+  const raw = createLayers(shot, true, {
+    kind: 'raw',
+    layers: camera.layers,
+    library: camera.library,
+  });
+  expect(raw.layers.every((a) => a.active === -1)).toBe(true);
+  expect(raw.project(shot).recipe).toEqual(shot.recipe);
+  raw.activate(2, 0);
+  const applied = raw.project(shot);
+  expect(applied.recipe.color).toBe(4);
+  raw.update(applied, { ...applied, recipe: { ...applied.recipe, color: 3 } });
+  expect(raw.compose().recipe.color).toBe(3);
+  expect(camera.active(2).draft.size).toBe(0);
+  raw.applyPreset(raw.library[0]);
+  expect(raw.compose().recipe.color).toBe(2);
+  expect(raw.layers[0].slots).toHaveLength(7);
+  expect(shot.recipe.color).toBe(0);
+});
+
+test('shooting, individual recipes and playback enter the same editor with distinct scopes', async () => {
+  const host = document.createElement('div');
+  document.body.append(host);
+  const dispose = render(() => <LayerCamera />, host);
+  const pressKeys = (...keys: string[]) => {
+    for (const k of keys) {
+      host.querySelector<HTMLButtonElement>('button[aria-label="' + k + '"]')!.click();
+      flush();
+    }
+  };
+  try {
+    await new Promise<void>((done) => queueMicrotask(done));
+    pressKeys('OK');
+    expect(host.querySelector('[data-anchor="setting-color"][data-focused]')).toBeTruthy();
+    pressKeys('MENU', '▼', '▼', '▼', '▼', '▼', 'OK');
+    expect(host.querySelector('.organizer .k-title')?.textContent).toContain(
+      'EDIT/SAVE CUSTOM SETTING',
+    );
+    pressKeys('OK');
+    expect(host.querySelector('[data-anchor="layer-move"]')?.textContent).toContain(
+      'ADD TO FAVORITES',
+    );
+    expect(host.querySelector('[data-anchor="layer-0"]')).toBeNull();
+    pressKeys('▼', 'OK');
+    expect(host.querySelectorAll('[data-kind="append"]')).toHaveLength(3);
+    pressKeys('BACK', 'MENU', 'PLAY ▶', 'OK');
+    expect(host.querySelector('[data-anchor="layer-reset"]')?.textContent).toContain('AS SHOT');
+    expect(host.querySelectorAll('.layer-name strong')).toHaveLength(3);
+    expect(
+      Array.from(host.querySelectorAll('.layer-name strong')).every(
+        (e) => e.textContent?.trim() === 'OFF',
+      ),
+    ).toBe(true);
+    pressKeys('▼', '▶');
+    expect(host.querySelector('[data-anchor="layer-0"]')?.textContent).toContain('C1 Chrome');
+  } finally {
+    dispose();
+    host.remove();
+  }
 });
