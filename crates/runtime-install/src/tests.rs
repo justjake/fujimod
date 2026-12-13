@@ -69,6 +69,10 @@ struct Memory {
     replay: bool,
     /// Resources TEARDOWN cannot stop yet, one fewer per TEARDOWN.
     busy: u32,
+    /// TEARDOWNs that answer with what they wait for before running finis.
+    draining: u32,
+    /// TEARDOWN answers idle without running finis.
+    skips_finis: bool,
     finis_done: u32,
     inits_done: u32,
 }
@@ -175,9 +179,15 @@ impl Body for Memory {
                 self.inits_done = 1;
                 self.put(state + u64::from(c.inits_done_offset), &1u32.to_le_bytes());
             }
+            let mut waiting = 0;
             if Some(op) == c.operations.teardown {
-                self.finis_done = 1;
-                self.busy = self.busy.saturating_sub(1);
+                if self.draining != 0 {
+                    waiting = self.draining;
+                    self.draining -= 1;
+                } else if !self.skips_finis {
+                    self.finis_done = 1;
+                    self.busy = self.busy.saturating_sub(1);
+                }
             }
             let holding = |want: fn(&HookWord) -> u32| {
                 image
@@ -194,7 +204,7 @@ impl Body for Memory {
                 if op == c.operations.init {
                     c.init_count
                 } else {
-                    0
+                    waiting
                 },
                 words_new,
                 words_old,
@@ -584,6 +594,52 @@ fn teardown_until_idle_then_release_frees() {
         assert!(installer.lease.as_ref().unwrap().freed);
         assert_eq!(body.events.iter().filter(|s| *s == "free").count(), 1);
         assert!(installer.status(&mut body, 18).await.is_err());
+    });
+}
+#[test]
+fn teardown_repeats_while_the_body_waits_to_run_its_finis() {
+    block_on(async {
+        let mut installer = Installer::plan(image()).unwrap();
+        let mut body = Memory {
+            draining: 2,
+            ..Memory::default()
+        };
+        installer
+            .install(&mut body, Placement::Relocate, 11)
+            .await
+            .unwrap();
+        installer.rollback(&mut body, 12).await.unwrap();
+        // Two answers name what the body still waits for, finis not yet run.
+        let first = installer.teardown(&mut body, 13).await.unwrap();
+        assert_eq!((first.result, first.finis_done), (2, Some(0)));
+        let error = installer.release(&mut body, 14).await.unwrap_err();
+        assert!(error.to_string().contains("TEARDOWN"), "{error}");
+        let second = installer.teardown(&mut body, 15).await.unwrap();
+        assert_eq!((second.result, second.finis_done), (1, Some(0)));
+        let third = installer.teardown(&mut body, 16).await.unwrap();
+        assert_eq!(
+            (third.result, third.finis_done, third.live),
+            (0, Some(1), Some(0))
+        );
+        installer.release(&mut body, 17).await.unwrap();
+        assert!(installer.lease.as_ref().unwrap().freed);
+    });
+}
+#[test]
+fn teardown_that_holds_nothing_must_have_run_its_finis() {
+    block_on(async {
+        let mut installer = Installer::plan(image()).unwrap();
+        let mut body = Memory {
+            skips_finis: true,
+            ..Memory::default()
+        };
+        installer
+            .install(&mut body, Placement::Relocate, 11)
+            .await
+            .unwrap();
+        installer.rollback(&mut body, 12).await.unwrap();
+        let error = installer.teardown(&mut body, 13).await.unwrap_err();
+        assert!(error.to_string().contains("did not complete"), "{error}");
     });
 }
 #[test]
