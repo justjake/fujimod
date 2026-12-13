@@ -1,0 +1,5 @@
+[tools]
+resvg = "0.51.0"
+"github:yonaskolb/XcodeGen" = { version = "2.49.1", os = ["macos"] }
+java = "21.0.2"
+gradle = "9.8.0"

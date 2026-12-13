@@ -245,7 +245,7 @@ jobs:
       - *companion-tools
       - run: |
           sudo xcode-select -s /Applications/Xcode_27.2.app
-          mise install resvg@0.51.0 github:yonaskolb/XcodeGen@2.49.1
+          mise -C apps/companion install --locked resvg github:yonaskolb/XcodeGen
           mise run companion-test-apple
 
   companion-android:
@@ -271,7 +271,7 @@ jobs:
           for animation in window_animation_scale transition_animation_scale animator_duration_scale; do
             adb shell settings put global "$animation" 0
           done
-          mise install resvg@0.51.0 java@21.0.2 gradle@9.8.0
+          mise -C apps/companion install --locked resvg java gradle
           mise run companion-test-android
 
   rust-tests:

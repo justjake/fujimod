@@ -31,7 +31,7 @@ val bodies = listOf("X70", "X100T", "X100VI", "X-T5").map { model ->
         val output = layout.buildDirectory.file("illustrations/$model.png").get().asFile
         inputs.file(image)
         outputs.file(output)
-        commandLine("mise", "exec", "resvg@0.51.0", "--", "resvg", "--export-area-drawing",
+        commandLine("mise", "exec", "--", "resvg", "--export-area-drawing",
             "--zoom", "1.25", image, output)
     }
 }
