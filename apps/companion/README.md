@@ -14,10 +14,19 @@ The instructions below describe the current build. For the next design, see
 
 [Build a feature across both shells](CONTRIBUTING.md) · [Android setup](#android-library)
 
-From the repository root on an Apple silicon Mac with Xcode, mise and an
-installed iOS simulator, run one of the following commands. The launchers
-generate the Swift bindings and Xcode project and open Evergreen in Debug
-Design Studio. No camera or signing team is needed.
+Install the [companion tools](mise.toml) once from the repository root.
+The app inherits the repository toolchain and adds resvg, Java, Gradle
+and, on macOS, XcodeGen.
+
+```sh
+cd apps/companion
+mise install
+```
+
+Run the following tasks from this directory or the repository root.
+On an Apple silicon Mac with Xcode and an installed iOS simulator, the
+launchers generate the Swift bindings and Xcode project and open Evergreen
+in Debug Design Studio. No camera or signing team is needed.
 
 ```sh
 mise run companion-ios
@@ -86,11 +95,11 @@ for details.
 
 ## Build
 
-Use an Apple silicon Mac, Xcode with the iOS 18 or newer SDK, XcodeGen,
-mise and Rust via rustup. From this directory run
+Use an Apple silicon Mac with Xcode and the iOS 18 or newer SDK.
+To open the project in Xcode, run these commands from this directory.
 
 ```sh
-mise install resvg@0.51.0
+mise install
 mise exec -- rustup target add aarch64-apple-ios-sim aarch64-apple-ios
 cd apple
 ./generate.sh
@@ -120,13 +129,14 @@ and up. It excludes the simulated cameras and sample photos.
 
 Set `ANDROID_HOME` to an Android SDK with platform 37, build tools 37.0.0,
 platform tools and NDK 29.0.14206865. Start one arm64 Android emulator
-(API 26 or later). From the repository root run
+(API 26 or later). From this directory run
 
 ```sh
+mise install
 mise run companion-android
 ```
 
-The task installs the Rust target, uses JDK 21 and Gradle 9.8.0 through mise,
+The task installs the Rust target, uses the JDK and Gradle pinned in [mise.toml](mise.toml),
 generates the Kotlin bindings and installs FujiMod Studio. Set `ANDROID_SERIAL`
 to select a specific test device. Open the wrench menu to change the next
 simulated reply. Try Set as Current, then switch cameras and return to the
@@ -137,8 +147,8 @@ For the Android checks run from this directory
 ```sh
 mise exec -- rustup target add aarch64-linux-android
 cd android
-mise exec java@21.0.2 gradle@9.8.0 -- gradle --max-workers=2 :assembleRelease :testDebugUnitTest
-mise exec java@21.0.2 gradle@9.8.0 -- gradle --max-workers=2 :app:connectedDebugAndroidTest
+mise exec -- gradle --max-workers=2 :assembleRelease :testDebugUnitTest
+mise exec -- gradle --max-workers=2 :app:connectedDebugAndroidTest
 ```
 
 The first Gradle command builds the release AAR in `build/outputs/aar/`

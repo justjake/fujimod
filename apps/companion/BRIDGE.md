@@ -85,7 +85,7 @@ Run from this directory after [Apple setup](README.md#build) and
   -jobs 2 CODE_SIGNING_ALLOWED=NO build)
 (cd apple && xcodebuild -scheme CompanionMac -destination 'platform=macOS,arch=arm64' \
   -jobs 2 CODE_SIGNING_ALLOWED=NO build)
-(cd android && mise exec java@21.0.2 gradle@9.8.0 -- gradle --max-workers=2 :assembleRelease :testDebugUnitTest :app:connectedDebugAndroidTest)
+(cd android && mise exec -- gradle --max-workers=2 :assembleRelease :testDebugUnitTest :app:connectedDebugAndroidTest)
 ```
 
 [Loopback and hardware checks](README.md#repeatable-tests) cover the worker.

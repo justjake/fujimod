@@ -236,7 +236,7 @@ case "$abi" in
   *) echo "Start an arm64 or x86_64 Android emulator" >&2; exit 1 ;;
 esac
 rustup target add aarch64-linux-android
-mise exec java@21.0.2 gradle@9.8.0 -- gradle --max-workers=2 "$@" :assembleRelease :testDebugUnitTest :app:connectedDebugAndroidTest
+mise exec -- gradle --max-workers=2 "$@" :assembleRelease :testDebugUnitTest :app:connectedDebugAndroidTest
 """
 
 [tasks.companion-ios]
@@ -254,7 +254,7 @@ run = """
 set -eu
 : "${ANDROID_HOME:?Set ANDROID_HOME to the Android SDK directory}"
 rustup target add aarch64-linux-android
-mise exec java@21.0.2 gradle@9.8.0 -- gradle --max-workers=2 :app:assembleDebug
+mise exec -- gradle --max-workers=2 :app:assembleDebug
 adb="$ANDROID_HOME/platform-tools/adb"
 if [ -n "${ANDROID_SERIAL:-}" ]; then
   set -- -s "$ANDROID_SERIAL"

@@ -40,7 +40,7 @@ targetTemplates:
           export PATH="$HOME/.local/bin:/opt/homebrew/bin:$PATH"
           mkdir -p "$(dirname "$SCRIPT_OUTPUT_FILE_0")"
           render_camera() {
-            mise exec resvg@0.51.0 -- resvg --export-area-drawing --zoom 1.25 "$1" "$2"
+            mise exec -- resvg --export-area-drawing --zoom 1.25 "$1" "$2"
           }
           render_camera "$SCRIPT_INPUT_FILE_0" "$SCRIPT_OUTPUT_FILE_0"
           render_camera "$SCRIPT_INPUT_FILE_1" "$SCRIPT_OUTPUT_FILE_1"
@@ -51,7 +51,7 @@ targetTemplates:
           if [ "$CONFIGURATION" = Debug ]; then
             export PATH="$HOME/.local/bin:/opt/homebrew/bin:$PATH"
             for model in X-T5 X100VI; do
-              mise exec resvg@0.51.0 -- resvg --export-area-drawing --zoom 1.25 "$SRCROOT/../../web/src/ui/camera-illustrations/$model.generated.svg" "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/$model.png"
+              mise exec -- resvg --export-area-drawing --zoom 1.25 "$SRCROOT/../../web/src/ui/camera-illustrations/$model.generated.svg" "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/$model.png"
             done
             folder="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/Studio"
             mkdir -p "$folder"
