@@ -110,13 +110,21 @@ impl Movdc {
         // pixel format 0x80402 (code 1 in 01e74404): 10-bit 4:2:2 lines of
         // 8n/3 bytes for n pixels (011563bc), six pixels to 16 bytes; it is
         // accepted only with `accept_packed10`.
+        // Format 3 (0x103, X-T4 2.12 4K movie live view 1920x1080, exp 5,
+        // stride 0x2400) is 10-bit 4:2:0 Y0L2 in line pairs: `width * 4`
+        // bytes per 2-line pitch row, single plane, divisor factor 4.
         let exponent = (self.r(0xd4) >> 16) & 7;
         let selector = [3, 3, 3, 2, 1, 0].get(exponent as usize);
         let width = (self.r(0x18) & 0x7ff) + 1;
         let d8 = self.r(0xd8);
         let packed10 = self.packed10 && self.r(8) == 0x101;
-        let factor = if packed10 { 6 } else { 8 };
-        if !(self.r(8) == 0x100 || packed10)
+        let y0l2 = self.r(8) == 0x103;
+        let factor = match self.r(8) {
+            0x101 if packed10 => 6,
+            0x103 => 4,
+            _ => 8,
+        };
+        if !(self.r(8) == 0x100 || packed10 || y0l2)
             || selector.is_none_or(|selector| d8 & !0xf != 0x10000000 | selector << 16)
             || !matches!(d8 & 0xf, 2..=4)
             || self.r(0xd4) & !0x10070000 != 0
@@ -135,6 +143,9 @@ impl Movdc {
         }
         if packed10 {
             return self.packed10_rows(cx, address, width, (size >> 16) + 1);
+        }
+        if y0l2 {
+            return self.y0l2_rows(cx, address, width, (size >> 16) + 1);
         }
         if !frame::paint_scene(
             cx,
@@ -171,25 +182,60 @@ impl Movdc {
         width: u32,
         height: u32,
     ) -> Result<(), String> {
+        let (y, c) = (u32::from(self.luma) << 2, 512);
+        let word = |a: u32, b: u32, d: u32| (a | b << 10 | d << 20).to_le_bytes();
+        let group = [word(c, y, c), word(y, c, y), word(c, y, c), word(y, c, y)].concat();
+        self.write_yuv_rows(cx, address, width, height, height, width / 6 * 16, || {
+            group.repeat(width as usize / 6)
+        })
+    }
+    /// Format 3 output (`0x103`): the declared luma (widened to 10 bits) with
+    /// neutral chroma (512), as 10-bit 4:2:0 Y0L2 in line pairs (`width * 4`
+    /// bytes per 2-line pitch row, `ceil(height / 2)` pitch rows).
+    fn y0l2_rows(
+        &mut self,
+        cx: &mut Cx<'_>,
+        address: u64,
+        width: u32,
+        height: u32,
+    ) -> Result<(), String> {
+        let y = u16::from(self.luma) << 2;
+        let block = frame::y0l2_block([y; 4], 512, 512).to_le_bytes();
+        self.write_yuv_rows(
+            cx,
+            address,
+            width,
+            height,
+            height.div_ceil(2),
+            width * 4,
+            || block.repeat(width as usize / 2),
+        )
+    }
+    fn write_yuv_rows(
+        &mut self,
+        cx: &mut Cx<'_>,
+        address: u64,
+        width: u32,
+        height: u32,
+        rows: u32,
+        line: u32,
+        row: impl FnOnce() -> Vec<u8>,
+    ) -> Result<(), String> {
         let stride = self.r(0xd0);
-        let line = width / 6 * 16;
         if width > 4096
             || height > 4096
             || stride < line
             || stride & 3 != 0
-            || u64::from(stride) * u64::from(height) > 32 * 1024 * 1024
+            || u64::from(stride) * u64::from(rows) > 32 * 1024 * 1024
         {
             return Err("YUV picture geometry exceeds modeled bounds".into());
         }
         address
-            .checked_add(u64::from(stride) * u64::from(height))
+            .checked_add(u64::from(stride) * u64::from(rows))
             .ok_or("YUV DMA address overflow")?;
-        let (y, c) = (u32::from(self.luma) << 2, 512);
-        let word = |a: u32, b: u32, d: u32| (a | b << 10 | d << 20).to_le_bytes();
-        let group = [word(c, y, c), word(y, c, y), word(c, y, c), word(y, c, y)].concat();
-        let row = group.repeat(width as usize / 6);
-        for y in 0..u64::from(height) {
-            cx.ram_write(address + y * u64::from(stride), &row)?;
+        let row = row();
+        for r in 0..u64::from(rows) {
+            cx.ram_write(address + r * u64::from(stride), &row)?;
         }
         self.state.frames += 1;
         self.state.pending = true;
@@ -613,12 +659,24 @@ mod tests {
         assert!(h.ram.iter().all(|v| *v == 0xaa));
     }
 
-    /// Output setup: `+08 = format`, `width` x 2 rows, exponent `exponent`.
-    fn output(d: Movdc, format: u64, width: u32, exponent: u32, stride: u32) -> (Movdc, Clock) {
+    /// Output setup: `+08 = format`, `width` x `height`, exponent `exponent`.
+    fn output_size(
+        d: Movdc,
+        format: u64,
+        width: u32,
+        height: u32,
+        exponent: u32,
+        stride: u32,
+    ) -> (Movdc, Clock) {
         let mut d = d;
+        let rows = if format == 0x103 {
+            height.div_ceil(2)
+        } else {
+            height
+        };
         let mut h = Clock {
             now: 10,
-            ram: vec![0xaa; 64 + stride as usize * 2 + 64],
+            ram: vec![0xaa; 64 + stride as usize * rows as usize + 64],
             irqs: vec![],
         };
         put(&mut d, &mut h, 0, 0, 0);
@@ -626,7 +684,7 @@ mod tests {
         d.advance(&mut Cx::new(&mut h, 1, 0, 0));
         for (offset, value) in [
             (8, format),
-            (0x18, 0x10000 | u64::from(width - 1)),
+            (0x18, (u64::from(height - 1) << 16) | u64::from(width - 1)),
             (0xc4, 64),
             (0xd0, u64::from(stride)),
             (
@@ -640,6 +698,10 @@ mod tests {
         }
         h.now = 33;
         (d, h)
+    }
+    /// Output setup: `+08 = format`, `width` x 2 rows, exponent `exponent`.
+    fn output(d: Movdc, format: u64, width: u32, exponent: u32, stride: u32) -> (Movdc, Clock) {
+        output_size(d, format, width, 2, exponent, stride)
     }
     #[test]
     fn format_one_stays_refused_without_the_option() {
@@ -694,7 +756,7 @@ mod tests {
             assert!(d.state.pending);
         }
         // A width the factor 6 does not divide and a pitch shorter than the
-        // line stay refused, as do formats 2 and 3.
+        // line stay refused, as do format 2 and non-0x100 formats.
         for (width, stride) in [(1920 - 64, 0x1800), (1920, 5120 - 4)] {
             let (mut d, mut h) = output(new(), 0x101, width, 5, stride);
             let mut cx = Cx::new(&mut h, 0, 0, 0);
@@ -703,12 +765,105 @@ mod tests {
             assert_eq!(d.state.frames, 0);
             assert!(h.ram.iter().all(|v| *v == 0xaa));
         }
-        for format in [0x102, 0x103, 0x1] {
+        for format in [0x102, 0x1] {
             let (mut d, mut h) = output(new(), format, 192, 5, 200);
             let mut cx = Cx::new(&mut h, 0, 0, 0);
             d.advance(&mut cx);
             assert!(cx.refusal().is_some(), "{format:#x}");
             assert_eq!(d.state.frames, 0);
+        }
+    }
+    #[test]
+    fn format_three_writes_neutral_10_bit_4_2_0_y0l2_line_pairs() {
+        // 1920 = 15 x (4 << 5): X-T4 2.12 4K movie live view output at stride 0x2400
+        // across 540 line-pair pitch rows (1080 / 2).
+        let (mut d, mut h) = output_size(
+            Movdc::new(0xfff72000, 108, 3, 20, 81).unwrap(),
+            0x103,
+            1920,
+            1080,
+            5,
+            0x2400,
+        );
+        let mut cx = Cx::new(&mut h, 0, 0, 0);
+        d.advance(&mut cx);
+        assert_eq!(cx.refusal(), None);
+        let block = frame::y0l2_block([81 << 2; 4], 512, 512).to_le_bytes();
+        assert_eq!(block, [0x44, 0x01, 0x48, 0x14, 0x44, 0x01, 0x48, 0x14]);
+        let expected_row = block.repeat(1920 / 2);
+        assert_eq!(expected_row.len(), 1920 * 4);
+        let rows = 1080usize / 2;
+        let stride = 0x2400usize;
+        for r in 0..rows {
+            let start = 64 + r * stride;
+            assert_eq!(
+                h.ram[start..start + expected_row.len()],
+                expected_row,
+                "row {r}"
+            );
+            assert!(
+                h.ram[start + expected_row.len()..start + stride]
+                    .iter()
+                    .all(|v| *v == 0xaa),
+                "row {r} padding"
+            );
+        }
+        assert!(
+            h.ram[..64]
+                .iter()
+                .chain(&h.ram[64 + rows * stride..])
+                .all(|v| *v == 0xaa)
+        );
+        assert!(h.irqs.contains(&(33, 108, true)));
+        assert_eq!(d.state.frames, 1);
+        assert!(d.state.pending);
+
+        // Odd height rounds pitch row count up to ceil(height / 2).
+        let (mut d, mut h) = output_size(
+            Movdc::new(0xfff72000, 108, 3, 20, 81).unwrap(),
+            0x103,
+            8,
+            3,
+            1,
+            32,
+        );
+        let mut cx = Cx::new(&mut h, 0, 0, 0);
+        d.advance(&mut cx);
+        assert_eq!(cx.refusal(), None);
+        assert_eq!(h.ram[64..96], block.repeat(4));
+        assert_eq!(h.ram[96..128], block.repeat(4));
+        assert!(h.ram[..64].iter().chain(&h.ram[128..]).all(|v| *v == 0xaa));
+    }
+    #[test]
+    fn format_three_refuses_bad_width_stride_or_chroma_plane() {
+        let new = || Movdc::new(0xfff72000, 108, 3, 20, 81).unwrap();
+        // 1920 - 64 = 1856 is a multiple of 64, not of 4 << 5 = 128.
+        for (width, stride) in [
+            (1920 - 64, 0x2400),
+            (1920, 1920 * 4 - 4),
+            (1920, 1920 * 4 + 2),
+        ] {
+            let (mut d, mut h) = output_size(new(), 0x103, width, 1080, 5, stride);
+            let mut cx = Cx::new(&mut h, 0, 0, 0);
+            d.advance(&mut cx);
+            assert!(cx.refusal().is_some(), "{width} {stride}");
+            assert_eq!(d.state.frames, 0);
+            assert!(!d.state.pending);
+            assert!(h.ram.iter().all(|v| *v == 0xaa));
+        }
+        for offset in [0xc8, 0xcc] {
+            let (mut d, mut h) = output_size(new(), 0x103, 1920, 1080, 5, 0x2400);
+            // Set the chroma plane before the frame is due: a register write
+            // first advances the block, so writing it at 33 would emit the frame.
+            h.now = 13;
+            put(&mut d, &mut h, 0, offset, 0x1000);
+            h.now = 33;
+            let mut cx = Cx::new(&mut h, 0, 0, 0);
+            d.advance(&mut cx);
+            assert!(cx.refusal().is_some(), "{offset:#x}");
+            assert_eq!(d.state.frames, 0);
+            assert!(!d.state.pending);
+            assert!(h.ram.iter().all(|v| *v == 0xaa));
         }
     }
     #[test]
