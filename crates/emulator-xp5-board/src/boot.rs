@@ -3864,6 +3864,15 @@ mod gpio_feedback_tests {
                 "flash_bytes": 0x1_0000,
             }])
         );
+        // X-M5 1.30 0x14eaf50 raises GPIO 8.1 before it programs the power
+        // controller's 64 KiB image (update header words 0x95/0x96).
+        assert_eq!(
+            power_programmer(&resolved("xm5-130")).unwrap(),
+            serde_json::json!([{
+                "mode": {"port": 8, "pin": 1, "active_high": true},
+                "flash_bytes": 0x1_0000,
+            }])
+        );
         assert_eq!(
             power_programmer(&resolved("xt5-431")).unwrap(),
             serde_json::json!([])
