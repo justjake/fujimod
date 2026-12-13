@@ -173,7 +173,7 @@ private struct CameraSettings: View {
               Spacer()
               Text(session.view.settings.total.formatted()).foregroundStyle(.secondary)
               Image(systemName: "chevron.forward").font(.caption.bold()).foregroundStyle(.tertiary)
-            }.foregroundStyle(.primary)
+            }.foregroundStyle(.primary).contentShape(Rectangle())
           }.buttonStyle(.plain).accessibilityLabel("Library")
             .accessibilityValue(session.view.settings.total.formatted())
         }
