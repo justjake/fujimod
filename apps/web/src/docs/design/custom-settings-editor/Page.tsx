@@ -133,9 +133,14 @@ function DesignBrief() {
           One picture, several recipes
         </h2>
         <p>
-          Each layer contributes one recipe or stays off. When several recipes set COLOR, the last
-          layer wins. The colored edges show which recipes contributed. Hold a setting to change who
-          controls it.
+          The Shooting Menu shows one recipe per layer. Switch Finish from C21 Punch to OFF and
+          watch COLOR pass to C11 Golden hour. The filled badge shows which recipe wins. Outlined
+          badges and matching stripes show the other contributors.
+        </p>
+        <p>
+          Swipe a value or press Left or Right to adjust it. With Auto Update off, a dot marks the
+          setting and its recipe until you save or revert the edit. Hold a row or press Fn to choose
+          which recipes include that setting.
         </p>
         <p>
           In Edit/Save Custom Setting, open a recipe to work on it alone. Edit Layers uses the same
@@ -243,6 +248,12 @@ export default function CustomSettingsEditorPage() {
         <States<LayerExample>
           title="Layers on the camera"
           states={[
+            { id: 'shooting-edits', title: 'An unsaved COLOR edit in C21', state: 'pending' },
+            {
+              id: 'library-slots',
+              title: 'Library recipes and active favorites',
+              state: 'library',
+            },
             { id: 'root-list', title: 'Edit/Save Custom Setting', state: 'favorites' },
             { id: 'one-recipe', title: 'Editing a Library recipe', state: 'recipe' },
             { id: 'as-shot', title: 'Playback with presets off', state: 'raw' },
