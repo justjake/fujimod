@@ -1,6 +1,8 @@
 package com.fujimod.studio
 
 import android.graphics.BitmapFactory
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -17,13 +19,16 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.fujimod.types.CameraPreview
@@ -34,14 +39,25 @@ private val ratingColor = Color(0xffffd547)
 
 @Composable
 private fun Incoming(camera: CameraPreview, send: (PhotoInput) -> Unit) {
-    Column(Modifier.fillMaxWidth()) {
-        Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+        val transfer = camera.transfer
+        if (transfer == null) {
             Box(Modifier.size(8.dp).background(if (camera.connected) Color(0xff45d689) else Color.Gray, CircleShape))
-            Text(camera.status, Modifier.weight(1f).padding(start = 8.dp), style = MaterialTheme.typography.bodyMedium)
-            camera.transferAction?.let { TextButton({ send(PhotoInput.Pause) }) { Text(it) } }
-            camera.battery?.let { Text("$it%", style = MaterialTheme.typography.bodyMedium) }
+            Text(camera.status, Modifier.padding(start = 8.dp), style = MaterialTheme.typography.bodyMedium)
+        } else {
+            Photo(transfer.photo, Modifier.size(48.dp, 42.dp).clip(RoundedCornerShape(8.dp)))
+            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                Text(camera.status, style = MaterialTheme.typography.titleSmall)
+                Text(transfer.subtitle, style = MaterialTheme.typography.bodySmall, color = Color.LightGray)
+            }
+            val fraction by animateFloatAsState(transfer.fraction.toFloat(), tween(350), label = "Import")
+            IconButton({ send(PhotoInput.Pause) }) {
+                CircularProgressIndicator(progress = { fraction }, modifier = Modifier.size(36.dp),
+                    strokeWidth = 3.dp, trackColor = Color.White.copy(alpha = .18f))
+                if (transfer.paused) Icon(Icons.Default.PlayArrow, transfer.action)
+                else Icon(painterResource(R.drawable.pause), transfer.action, Modifier.size(20.dp))
+            }
         }
-        camera.progress?.let { LinearProgressIndicator(progress = { it.toFloat() }, modifier = Modifier.fillMaxWidth()) }
     }
 }
 
@@ -108,11 +124,18 @@ internal fun Gallery(camera: CameraPreview, send: (PhotoInput) -> Unit) {
             }
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                if (camera.progress != null) Incoming(camera, send)
+                if (camera.transfer != null) Incoming(camera, send)
                 else {
-                    if (camera.selecting) TextButton({ send(PhotoInput.SelectVisible) }) { Text("Select All") }
-                    FilledTonalButton({ send(PhotoInput.Download) }, Modifier.weight(1f), enabled = camera.canImport) {
-                        Text(camera.importTitle)
+                    if (camera.selecting) {
+                        TextButton({ send(PhotoInput.SelectVisible) }) { Text("Select All") }
+                        Spacer(Modifier.weight(1f))
+                        Button({ send(PhotoInput.Download) }, enabled = camera.canImport) { Text(camera.importTitle) }
+                    } else {
+                        Spacer(Modifier.weight(1f))
+                        FilledTonalButton({ send(PhotoInput.Download) }, enabled = camera.canImport) {
+                            Text(camera.importTitle)
+                        }
+                        Spacer(Modifier.weight(1f))
                     }
                 }
             }

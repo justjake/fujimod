@@ -23,7 +23,7 @@ struct Root: View {
           Label(destination.title, systemImage: destination.symbol)
         }.tag(destination.tab)
       }
-    }
+    }.reviewAccessory(session)
   }
 
   @ViewBuilder private func content(_ destination: Destination) -> some View {

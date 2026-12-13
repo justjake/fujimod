@@ -40,6 +40,15 @@ pub struct Day {
 }
 
 #[derive(Serialize, Facet)]
+pub struct ImportProgress {
+    photo: u32,
+    subtitle: String,
+    fraction: f64,
+    paused: bool,
+    action: String,
+}
+
+#[derive(Serialize, Facet)]
 pub struct CameraPreview {
     pub name: String,
     connected: bool,
@@ -48,8 +57,7 @@ pub struct CameraPreview {
     service: String,
     location: String,
     pub status: String,
-    pub progress: Option<f64>,
-    transfer_action: Option<String>,
+    transfer: Option<ImportProgress>,
     filters: Vec<String>,
     filter: String,
     selecting: bool,
@@ -290,12 +298,32 @@ impl Album {
         let selected = self.shots.iter().filter(|s| s.selected).count();
         let done = self.total - self.queue.len();
         let busy = !self.queue.is_empty();
-        let status = if let Some(id) = self.queue.first() {
-            let title = if self.paused { "Paused" } else { "Receiving" };
-            if self.total == 1 {
-                format!("{title} DSCF{id:04}.JPG")
-            } else {
-                format!("{title} DSCF{id:04}.JPG · {} of {}", done + 1, self.total)
+        let transfer = self.queue.first().map(|id| {
+            let shot = self
+                .shots
+                .iter()
+                .find(|shot| shot.id == *id)
+                .expect("queued shot");
+            let fraction = (done * STEPS + self.step) as f64 / (self.total * STEPS) as f64;
+            ImportProgress {
+                photo: shot.photo,
+                subtitle: format!("{}.JPG · {:.0}%", shot.filename, fraction * 100.0),
+                fraction,
+                paused: self.paused,
+                action: if self.paused {
+                    "Resume import"
+                } else {
+                    "Pause import"
+                }
+                .into(),
+            }
+        });
+        let status = if busy {
+            match (self.paused, self.total) {
+                (true, 1) => "Import paused".into(),
+                (false, 1) => "Importing photo".into(),
+                (true, total) => format!("Paused · {} of {total}", done + 1),
+                (false, total) => format!("Importing {} of {total}", done + 1),
             }
         } else if done > 0 {
             format!(
@@ -315,14 +343,7 @@ impl Album {
             service: self.service.clone(),
             location: self.location.clone(),
             status,
-            progress: busy.then(|| (done * STEPS + self.step) as f64 / (self.total * STEPS) as f64),
-            transfer_action: busy.then(|| {
-                if self.paused {
-                    "Resume".into()
-                } else {
-                    "Pause".into()
-                }
-            }),
+            transfer,
             filters: FILTERS.map(str::to_string).to_vec(),
             filter: FILTERS[self.filter].into(),
             selecting: self.selecting,
@@ -368,11 +389,22 @@ mod tests {
         album.update(Download);
         album.update(Pause);
         album.advance();
-        assert_eq!(album.view("X70").progress, Some(0.0));
+        let paused = album.view("X70").transfer.unwrap();
+        assert_eq!(paused.fraction, 0.0);
+        assert_eq!(paused.action, "Resume import");
+        assert_eq!(paused.photo, album.shots[0].photo);
         album.update(Pause);
-        for _ in 0..STEPS * 2 {
+        for _ in 0..STEPS {
             album.advance();
         }
+        let next = album.view("X70").transfer.unwrap();
+        assert_eq!(next.photo, album.shots[9].photo);
+        assert_eq!(next.subtitle, "DSCF0419.JPG · 50%");
+        assert_eq!(next.action, "Pause import");
+        for _ in 0..STEPS {
+            album.advance();
+        }
+        assert!(album.view("X70").transfer.is_none());
         assert_eq!(album.view("X70").status, "2 photos saved");
         assert!(album.shots[0].saved && album.shots[9].saved);
         assert!(!album.shots[2].saved);

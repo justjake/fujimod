@@ -124,6 +124,9 @@ private fun Companion(studio: Studio) {
                 }
                 if (shot == null) CameraMenu(screen, send)
                 Spacer(Modifier.weight(1f))
+                if (screen.tab == Tab.CAMERA) {
+                    camera.battery?.let { Text("Battery $it%", style = MaterialTheme.typography.bodyMedium) }
+                }
                 if (reviewing && shot == null) {
                     TextButton({ photo(PhotoInput.Select) }) { Text(camera.selectionTitle) }
                 } else if (!editing && shot == null) ReplyMenu(studio)
