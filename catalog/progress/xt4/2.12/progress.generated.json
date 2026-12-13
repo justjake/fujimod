@@ -5,8 +5,8 @@
   "model": "X-T4",
   "version": "2.12",
   "facts": {
-    "located": 29,
-    "total": 30
+    "located": 30,
+    "total": 31
   },
   "boot_rom": null,
   "tracks": [
@@ -23,7 +23,7 @@
         {
           "id": "analysis",
           "title": "Function index built and facts located",
-          "result": "not-run"
+          "result": "pass"
         },
         {
           "id": "catalog",
@@ -38,17 +38,17 @@
         {
           "id": "bulk-source",
           "title": "Bulk read source located",
-          "result": "stale"
+          "result": "pass"
         },
         {
           "id": "flash-reader",
           "title": "Flash reader located",
-          "result": "stale"
+          "result": "pass"
         },
         {
           "id": "state-regions",
           "title": "State-dump regions located",
-          "result": "stale"
+          "result": "pass"
         },
         {
           "id": "restart-facts",
@@ -58,7 +58,7 @@
         {
           "id": "card-files",
           "title": "Optional card file access located",
-          "result": "stale"
+          "result": "pass"
         },
         {
           "id": "controls",
@@ -68,7 +68,7 @@
         {
           "id": "settings-layout",
           "title": "Settings layout located",
-          "result": "stale"
+          "result": "pass"
         },
         {
           "id": "sd-facts",
@@ -105,10 +105,9 @@
           "id": "analysis",
           "label": "Function index built and facts located",
           "stage": "analysis",
-          "result": "not-run",
-          "passed": 29,
-          "total": 30,
-          "detail": "29 of 30 facts",
+          "result": "pass",
+          "passed": 1,
+          "total": 1,
           "milestone": true
         },
         {
@@ -132,7 +131,7 @@
           "id": "bulk-source",
           "label": "Bulk read source located",
           "stage": "bulk-source",
-          "result": "stale",
+          "result": "pass",
           "passed": 1,
           "total": 1,
           "milestone": true
@@ -141,18 +140,18 @@
           "id": "flash-reader",
           "label": "Flash reader located",
           "stage": "flash-reader",
-          "result": "stale",
-          "passed": 0,
-          "total": 0,
+          "result": "pass",
+          "passed": 1,
+          "total": 1,
           "milestone": true
         },
         {
           "id": "state-regions",
           "label": "State-dump regions located",
           "stage": "state-regions",
-          "result": "stale",
-          "passed": 0,
-          "total": 0
+          "result": "pass",
+          "passed": 1,
+          "total": 1
         },
         {
           "id": "restart-facts",
@@ -167,9 +166,9 @@
           "id": "card-files",
           "label": "Optional card file access located",
           "stage": "card-files",
-          "result": "stale",
-          "passed": 0,
-          "total": 0
+          "result": "pass",
+          "passed": 1,
+          "total": 1
         },
         {
           "id": "controls",
@@ -184,7 +183,7 @@
           "id": "settings-layout",
           "label": "Settings layout located",
           "stage": "settings-layout",
-          "result": "stale",
+          "result": "pass",
           "passed": 1,
           "total": 1,
           "milestone": true
@@ -241,7 +240,7 @@
         {
           "id": "stock",
           "title": "Stock features reproduced",
-          "result": "not-run"
+          "result": "partial"
         },
         {
           "id": "sd-boot-v1-stock-boots-in-emulator",
@@ -297,7 +296,7 @@
           "id": "stock/record-picture",
           "label": "Record picture",
           "stage": "stock",
-          "result": "stale",
+          "result": "pass",
           "passed": 1,
           "total": 1,
           "milestone": true
@@ -306,7 +305,7 @@
           "id": "stock/record-movie",
           "label": "Record movie",
           "stage": "stock",
-          "result": "not-run",
+          "result": "fail",
           "passed": 0,
           "total": 1,
           "milestone": true
@@ -315,9 +314,10 @@
           "id": "stock/control-input",
           "label": "Control input",
           "stage": "stock",
-          "result": "not-run",
-          "passed": 0,
-          "total": 1,
+          "result": "partial",
+          "passed": 2,
+          "total": 56,
+          "detail": "2 of 56",
           "milestone": true
         },
         {
@@ -342,16 +342,17 @@
           "id": "stock/focus",
           "label": "Focus",
           "stage": "stock",
-          "result": "not-run",
-          "passed": 0,
-          "total": 1,
+          "result": "partial",
+          "passed": 3,
+          "total": 4,
+          "detail": "3 of 4",
           "milestone": true
         },
         {
           "id": "stock/lens",
           "label": "Lens",
           "stage": "stock",
-          "result": "not-run",
+          "result": "fail",
           "passed": 0,
           "total": 1,
           "milestone": true
@@ -360,7 +361,7 @@
           "id": "stock/film-simulations",
           "label": "Film simulations",
           "stage": "stock",
-          "result": "not-run",
+          "result": "fail",
           "passed": 0,
           "total": 1,
           "milestone": true
@@ -369,7 +370,7 @@
           "id": "stock/playback-picture",
           "label": "Playback picture",
           "stage": "stock",
-          "result": "stale",
+          "result": "pass",
           "passed": 1,
           "total": 1,
           "milestone": true
@@ -378,7 +379,7 @@
           "id": "stock/playback-movie",
           "label": "Playback movie",
           "stage": "stock",
-          "result": "not-run",
+          "result": "fail",
           "passed": 0,
           "total": 1,
           "milestone": true
@@ -387,7 +388,7 @@
           "id": "stock/develop-raw",
           "label": "Develop RAW",
           "stage": "stock",
-          "result": "not-run",
+          "result": "fail",
           "passed": 0,
           "total": 1,
           "milestone": true
@@ -396,7 +397,7 @@
           "id": "stock/ibis",
           "label": "IBIS",
           "stage": "stock",
-          "result": "not-run",
+          "result": "fail",
           "passed": 0,
           "total": 1,
           "milestone": true
@@ -405,7 +406,7 @@
           "id": "stock/sd",
           "label": "SD",
           "stage": "stock",
-          "result": "stale",
+          "result": "pass",
           "passed": 1,
           "total": 1,
           "milestone": true
@@ -414,7 +415,7 @@
           "id": "stock/card-slots",
           "label": "Card slots",
           "stage": "stock",
-          "result": "not-run",
+          "result": "fail",
           "passed": 0,
           "total": 1,
           "milestone": true
@@ -914,6 +915,14 @@
         {
           "id": "walkthroughs/light-leaks",
           "label": "light-leaks",
+          "stage": "walkthroughs",
+          "result": "not-run",
+          "passed": 0,
+          "total": 1
+        },
+        {
+          "id": "walkthroughs/tone-effects",
+          "label": "tone-effects",
           "stage": "walkthroughs",
           "result": "not-run",
           "passed": 0,
@@ -1569,6 +1578,15 @@
           "milestone": true
         },
         {
+          "id": "mod-build/tone-effects",
+          "label": "tone-effects links",
+          "stage": "mod-build",
+          "result": "not-run",
+          "passed": 0,
+          "total": 1,
+          "milestone": true
+        },
+        {
           "id": "mod-build/film-borders",
           "label": "film-borders links",
           "stage": "mod-build",
@@ -2169,46 +2187,64 @@
   ],
   "stock": {
     "record-picture": {
-      "result": "stale",
+      "result": "pass",
       "passed": 1,
       "total": 1
     },
     "record-movie": {
-      "result": "not-run"
+      "result": "fail",
+      "passed": 0,
+      "total": 2
     },
     "control-input": {
-      "result": "not-run"
+      "result": "partial",
+      "passed": 2,
+      "total": 56
     },
     "focus": {
-      "result": "not-run"
+      "result": "partial",
+      "passed": 3,
+      "total": 4
     },
     "lens": {
-      "result": "not-run"
+      "result": "fail",
+      "passed": 0,
+      "total": 3
     },
     "film-simulations": {
-      "result": "not-run"
+      "result": "fail",
+      "passed": 0,
+      "total": 11
     },
     "playback-picture": {
-      "result": "stale",
+      "result": "pass",
       "passed": 4,
       "total": 4
     },
     "playback-movie": {
-      "result": "not-run"
+      "result": "fail",
+      "passed": 0,
+      "total": 4
     },
     "develop-raw": {
-      "result": "not-run"
+      "result": "fail",
+      "passed": 0,
+      "total": 3
     },
     "ibis": {
-      "result": "not-run"
+      "result": "fail",
+      "passed": 0,
+      "total": 1
     },
     "sd": {
-      "result": "stale",
+      "result": "pass",
       "passed": 2,
       "total": 2
     },
     "card-slots": {
-      "result": "not-run"
+      "result": "fail",
+      "passed": 0,
+      "total": 2
     },
     "control-layout": {
       "result": "not-run"
@@ -2236,6 +2272,7 @@
     "color-space": "not-run",
     "halation": "not-run",
     "light-leaks": "not-run",
+    "tone-effects": "not-run",
     "film-borders": "not-run",
     "clarity": "not-run",
     "smooth-skin": "not-run",
