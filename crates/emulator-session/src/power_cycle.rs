@@ -136,6 +136,14 @@ impl Session {
             return Err("power supply has no retained state".into());
         }
         self.power_cycle = Some(cycle);
+        if let Some(mut driver) = self.contact_driver.take() {
+            let result = self.mark_power_switch(&mut driver.spec.catalog);
+            self.contact_driver = Some(driver);
+            if let Err(error) = result {
+                self.power_cycle = None;
+                return Err(error);
+            }
+        }
         Ok(())
     }
 

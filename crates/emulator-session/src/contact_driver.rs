@@ -706,11 +706,37 @@ impl Session {
             .ok_or("physical input automation is not configured")?
             .schedule(at, input)
     }
-    pub fn configure_contact_driver(&mut self, spec: Spec) -> Result<(), String> {
+    pub fn configure_contact_driver(&mut self, mut spec: Spec) -> Result<(), String> {
         if self.contact_driver.is_some() {
             return Err("contact driver is already configured".into());
         }
+        self.mark_power_switch(&mut spec.catalog)?;
         self.contact_driver = Some(Driver::new(self, spec)?);
+        Ok(())
+    }
+    /// Record the modeled supply's switch position in a control catalog, so
+    /// the installed driver's catalog is the one `control_state` reports.
+    pub(crate) fn mark_power_switch(&self, catalog: &mut [ControlInput]) -> Result<(), String> {
+        for input in catalog {
+            let on = self
+                .power_cycle
+                .as_ref()
+                .and_then(|cycle| cycle.switch_on_position(&input.id));
+            match (&input.power_on_position, on) {
+                (Some(given), Some(on)) if given != on => {
+                    return Err(format!(
+                        "control {} wakes the supply at {on}, not {given}",
+                        input.id
+                    ));
+                }
+                (Some(_), None) if self.power_cycle.is_some() => {
+                    return Err(format!("control {} does not switch the supply", input.id));
+                }
+                // A driver reinstalled across a power cycle keeps its marks.
+                (Some(_), None) => {}
+                _ => input.power_on_position = on.map(str::to_owned),
+            }
+        }
         Ok(())
     }
     pub fn contact_input(
