@@ -721,7 +721,47 @@ function ToolHeading(props: {
 
 /* ---- A setting row: its icon, then its strip, slider or dial ---------------------- */
 
+export type LayerMark = { id: number; name: string; code: string; color: string; dirty: boolean };
+export type EditorLayers = {
+  active: LayerMark[];
+  rows: Record<string, LayerMark[]>;
+  solo: string;
+  choose: (index: number) => void;
+  inspect: (id: string) => void;
+  manage: () => void;
+  action: (item: RecipeItem) => boolean;
+};
+
+function settingHold(layers: () => EditorLayers | undefined, id: () => string) {
+  let timer = 0,
+    x = 0,
+    y = 0;
+  const cancelHold = () => window.clearTimeout(timer);
+  return {
+    onPointerDown(e: PointerEvent) {
+      if (!layers() || !e.isPrimary) return;
+      x = e.clientX;
+      y = e.clientY;
+      cancelHold();
+      timer = window.setTimeout(() => layers()?.inspect(id()), 500);
+    },
+    onPointerMove(e: PointerEvent) {
+      if (Math.hypot(x - e.clientX, y - e.clientY) > 7) cancelHold();
+    },
+    onPointerCancel: cancelHold,
+    onPointerLeave: cancelHold,
+    onPointerUp: cancelHold,
+    onContextMenu(e: MouseEvent) {
+      if (layers()) {
+        e.preventDefault();
+        cancelHold();
+        layers()?.inspect(id());
+      }
+    },
+  };
+}
 function SettingRow(props: {
+  layers?: EditorLayers;
   setting: RecipeSetting;
   /** The first row under an icon shows it; the rows after it share it. */
   first: boolean;
@@ -730,6 +770,11 @@ function SettingRow(props: {
   s: UnifiedState;
   update: (s: UnifiedState) => void;
 }) {
+  const marks = () => props.layers?.rows[props.setting.id] ?? [];
+  const hold = settingHold(
+    () => props.layers,
+    () => props.setting.id,
+  );
   const isWb = props.setting.id === 'wb';
   const screen = useScreen();
   const width = () =>
@@ -776,14 +821,29 @@ function SettingRow(props: {
   return (
     <div
       data-anchor={`setting-${props.setting.id}`}
+      data-owner={marks().at(-1)?.code}
+      {...hold}
       data-focused={focused() ? '' : undefined}
       class="relative flex items-center"
       style={{
         height: `${ROW_H}px`,
         'padding-right': `${ROW_INSET.right}px`,
         ...(props.flush ? CELL(focused()) : {}),
+        ...(!focused() && marks().length
+          ? {
+              'background-color':
+                'color-mix(in srgb, ' + marks().at(-1)?.color + ' 13%, transparent)',
+            }
+          : {}),
       }}
     >
+      <Show when={marks().length}>
+        <span class="pointer-events-none absolute inset-y-[2px] left-0 flex gap-px">
+          <For each={marks()} keyed={(m) => m.id}>
+            {(m) => <i style={{ background: m().color, width: '3px' }} />}
+          </For>
+        </span>
+      </Show>
       <div
         class="flex shrink-0 flex-col items-center justify-center self-stretch"
         style={{ width: `${ICON_COL}px` }}
@@ -1020,6 +1080,7 @@ function cropAdjustLegend(s: UnifiedState): Legend {
 /* ---- Main Unified Editor --------------------------------------------------------- */
 
 export function UnifiedEditor(props: {
+  layers?: EditorLayers;
   s: UnifiedState;
   set: (s: UnifiedState) => void;
   flushRows?: boolean;
@@ -1196,7 +1257,16 @@ export function UnifiedEditor(props: {
 
   const activeFilm = () => activeFilmEntry(s());
   const dirtyFilm = () => isFilmDirty(s());
-  const dirtyRecipe = () => isRecipeDirty(s());
+  const filmHold = settingHold(
+    () => props.layers,
+    () => 'film',
+  );
+  const dirtyRecipe = () =>
+    props.layers
+      ? props.layers.active.some(
+          (m) => m.dirty && (!props.layers?.solo || m.code === props.layers.solo),
+        )
+      : isRecipeDirty(s());
 
   const activeVersionObj = () =>
     s().versioned && s().versions?.length
@@ -1706,8 +1776,10 @@ export function UnifiedEditor(props: {
     return f.kind === 'recipe' && f.item === item;
   };
   /* A tap on a file row does what OK does there. */
-  const runRecipe = (item: RecipeItem) =>
-    update(press({ ...s(), focus: { kind: 'recipe', item } }, 'ok'));
+  const runRecipe = (item: RecipeItem) => {
+    if (!props.layers?.action(item))
+      update(press({ ...s(), focus: { kind: 'recipe', item } }, 'ok'));
+  };
   const isFilmActionFocused = (action: FilmFileItem) => {
     const f = s().focus;
     return f.kind === 'film-action' && f.action === action;
@@ -2469,9 +2541,35 @@ export function UnifiedEditor(props: {
                 accessory={
                   <Show when={s().collapsed.recipe}>
                     <span class="flex items-center gap-[6px]">
-                      <SlotBadge slot={s().slot} />
-                      <Show when={dirtyRecipe()}>
-                        <EditedDot />
+                      <Show
+                        when={props.layers}
+                        fallback={
+                          <>
+                            <SlotBadge slot={s().slot} />
+                            <Show when={dirtyRecipe()}>
+                              <EditedDot />
+                            </Show>
+                          </>
+                        }
+                      >
+                        {(stack) => (
+                          <For
+                            each={stack()
+                              .active.filter(
+                                (m) =>
+                                  m.code !== 'OFF' && (!stack().solo || m.code === stack().solo),
+                              )
+                              .slice(-4)}
+                            keyed={(m) => m.id}
+                          >
+                            {(m) => (
+                              <span class="text-[13px] font-semibold" style={{ color: m().color }}>
+                                {m().code}
+                                {m().dirty ? '•' : ''}
+                              </span>
+                            )}
+                          </For>
+                        )}
                       </Show>
                     </span>
                   </Show>
@@ -2543,6 +2641,34 @@ export function UnifiedEditor(props: {
                   )}
                 </Show>
                 <Show when={!custom()}>
+                  <Show when={props.layers}>
+                    {(stack) => (
+                      <MenuGrid>
+                        <For each={stack().active} keyed={(m) => m.id}>
+                          {(m, i) => (
+                            <MenuTile
+                              focused={false}
+                              anchor={'layer-' + i()}
+                              label={m().name}
+                              value={
+                                <span style={{ color: m().color }}>
+                                  {m().code}
+                                  {m().dirty ? ' •' : ''}
+                                </span>
+                              }
+                              run={() => stack().choose(i())}
+                            />
+                          )}
+                        </For>
+                        <MenuTile
+                          focused={false}
+                          anchor="manage-layers"
+                          value="MANAGE LAYERS"
+                          run={() => stack().manage()}
+                        />
+                      </MenuGrid>
+                    )}
+                  </Show>
                   <MenuGrid>
                     <MenuTile
                       wide
@@ -2649,6 +2775,13 @@ export function UnifiedEditor(props: {
                 onToggle={() => toggleSection('film')}
                 accessory={
                   <span class="flex items-center gap-[6px]">
+                    <For each={props.layers?.rows.film} keyed={(m) => m.id}>
+                      {(m) => (
+                        <span class="text-[13px] font-semibold" style={{ color: m().color }}>
+                          {m().code}
+                        </span>
+                      )}
+                    </For>
                     <Show when={s().collapsed.film && dirtyFilm()}>
                       <EditedDot />
                     </Show>
@@ -2666,6 +2799,8 @@ export function UnifiedEditor(props: {
 
               <div style={GROUP_CARD_STYLE}>
                 <div
+                  {...filmHold}
+                  data-owner={props.layers?.rows.film.at(-1)?.code}
                   data-focused={s().focus.kind === 'film-tiles' ? '' : undefined}
                   class="relative flex items-center"
                   style={{
@@ -3149,6 +3284,7 @@ export function UnifiedEditor(props: {
                           <For each={rows}>
                             {(setting, i) => (
                               <SettingRow
+                                layers={props.layers}
                                 setting={setting}
                                 first={i() === 0}
                                 flush={flush()}

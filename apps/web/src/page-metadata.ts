@@ -130,16 +130,10 @@ export function pageMetadata(path: string) {
       description: 'Interactive camera and companion app prototypes.',
       canonical: siteOrigin + normalized,
     };
-  if (normalized === '/docs/design/custom-settings-layers/')
-    return {
-      title: 'Custom settings layers · Design · FujiMod',
-      description: 'Try layered recipes and bind camera controls to custom settings.',
-      canonical: siteOrigin + normalized,
-    };
   if (normalized === '/docs/design/custom-settings-editor/')
     return {
       title: 'Custom settings editor · Design · FujiMod',
-      description: 'The custom settings editor and film editor prototype.',
+      description: 'Combine recipe layers, edit film and assign controls over live view.',
       canonical: siteOrigin + normalized,
     };
   if (normalized === '/features/custom-settings-editor/')

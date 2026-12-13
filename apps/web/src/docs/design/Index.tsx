@@ -13,15 +13,10 @@ const PROTOTYPES = [
     summary: 'Each term a screen declares, drawn by each theme.',
   },
   {
-    path: '/docs/design/custom-settings-layers/',
-    name: 'Custom settings layers',
-    summary:
-      'Stack recipes, change which settings they control and assign them to buttons, dials and switches.',
-  },
-  {
     path: '/docs/design/custom-settings-editor/',
     name: 'Custom settings editor',
-    summary: 'Edit a custom setting over live view, with the film editor over it.',
+    summary:
+      'Stack recipes over live view, edit the film and assign camera controls to individual layers.',
   },
 ];
 
