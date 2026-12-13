@@ -525,9 +525,7 @@ impl Board {
         if self.memory_watch.is_some() {
             return Err(error("Another memory watch is active".into()));
         }
-        let maps =
-            serde_json::from_value(self.session()?.definition["execution"]["mappings"].clone())
-                .map_err(|e| error(e.to_string()))?;
+        let maps = self.board()?.mappings().to_vec();
         self.memory_watch = Some(
             self.board()?
                 .memory_write_watch_begin(ranges, limit, maps)
