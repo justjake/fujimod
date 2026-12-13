@@ -6678,8 +6678,30 @@
         },
         {
           "additionalProperties": false,
-          "description": "SATA host register window.",
+          "description": "SATA host register window, and the device on its link.",
           "properties": {
+            "hardware": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ConstructionSataHostHardware"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Device on the link; without one the link has no device."
+            },
+            "irq": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ConstructionCore"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Interrupt of the device on the link."
+            },
             "kind": {
               "const": "sata-host",
               "type": "string"
@@ -8068,6 +8090,44 @@
         "selection",
         "transfer_ticks",
         "transports"
+      ],
+      "type": "object"
+    },
+    "ConstructionSataCardBridge": {
+      "additionalProperties": false,
+      "description": "A bridge on a SATA link that serves an SD card through an uploaded program.",
+      "properties": {
+        "command_ticks": {
+          "description": "Ticks the bridge stays busy for each command and each sector.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "status_reply_device": {
+          "description": "Device register of the status query's reply (vendor command 0xD1).\nDeclared, not measured.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "command_ticks",
+        "status_reply_device"
+      ],
+      "type": "object"
+    },
+    "ConstructionSataHostHardware": {
+      "additionalProperties": false,
+      "description": "The device on a SATA host's link.",
+      "properties": {
+        "card_bridge": {
+          "$ref": "#/$defs/ConstructionSataCardBridge",
+          "description": "A bridge serving the body's SD card slot."
+        }
+      },
+      "required": [
+        "card_bridge"
       ],
       "type": "object"
     },
