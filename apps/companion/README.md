@@ -6,8 +6,9 @@ start each import from playback. Paired iPhones can also receive
 encrypted JPEGs directly from a paired sender. Pairing on a physical device and
 shooting-mode transfers on a camera still need qualification.
 
-See the [product specification and implementation checklist](SPEC.md) for
-the native apps and shared Crux core.
+The instructions below describe the current build. For the next design, see
+[Moving the prototype into Crux](#moving-the-prototype-into-crux), the
+[product specification](SPEC.md) and the [binding decision](BRIDGE.md).
 
 ## Build
 
@@ -130,11 +131,170 @@ asset. The original bytes and the camera's location settings are unchanged.
 The activity log records session events and available battery readings.
 It excludes image contents and coordinates.
 
+## Moving the prototype into Crux
+
+**Build one complete interaction at a time.** Keep the real SwiftUI screens
+available for design work throughout the migration. As each interaction
+moves into Rust, retire its prototype state and exercise the same screen
+with simulated or real camera responses.
+
+### Starting point
+
+The current Apple app already runs one [Crux application](core/src/lib.rs)
+for its lifetime. Its tabs are Camera, Photos, Settings and Recipes. The
+[offline library](core/src/recipes.rs) handles search, editing, protection,
+remixing and export. Camera slot assignments are still unavailable. The
+[Kotlin binding](android/src/main/kotlin/com/fujimod/companion/CompanionCore.kt)
+exposes part of the same model. Android still needs Compose and device adapters.
+
+The [interactive design study](https://fujimod-companion.pages.dev/docs/design/app/)
+shows the target experience using linked SwiftUI captures and sample data.
+Use it to review the interactions. The [four destinations](SPEC.md#four-destinations)
+below are the planned replacement for the current tabs.
+
+| Tab | Responsibilities |
+| --- | --- |
+| Camera | Pair and switch cameras, inspect connections and battery, set transfer and location behavior |
+| Record | Open live view directly, change drive mode, adjust exposure and shoot |
+| Review | Browse one camera, rate, flag, protect, select and import photos, inspect metadata and import history |
+| Settings | Manage camera settings, C1–C7, the unified Library, custom films, Packs, sync, backup and restore |
+
+### One event loop across platforms
+
+Give each feature its own Rust model, events, update logic and view projection.
+The root coordinates navigation, camera identity, capabilities and background
+work. All features participate in the same loop.
+
+```text
+Tap, keyboard command, camera event or OS result
+                    ↓
+         Crux update(model, event)
+           ├─ view(model) → SwiftUI or Compose renders a snapshot
+           └─ effect → Rust service or OS adapter → result event
+```
+
+| Owner | Decisions and work |
+| --- | --- |
+| Crux | Destinations and routes per window, menu order, labels, action IDs and targets, enabled states and reasons, drafts, validation, warnings, confirmations, progress, cancellation and recovery |
+| Shared Rust services | Camera protocols, file formats, codecs and durable storage. Crux decides when to request work. |
+| Native adapters | Request permissions, scan or paste, access secure storage and location, publish to Photos or MediaStore, present system sharing and report outcomes |
+| SwiftUI and Compose | Choose native controls, icons, layout, animation and accessibility APIs. Keep focus, scroll position, text composition and gesture progress local. |
+
+If a decision changes what the user can do, where they go or what survives
+a restart, put it in Crux. Rendering a snapshot must never repeat an effect.
+Keep image bytes, live frames and credentials out of the view model.
+
+### A screen contract that leaves room for design
+
+For example, a proposed custom setting detail would expose these values.
+
+```rust
+struct CustomSettingDetail {
+    identity: SettingIdentity,
+    status: SettingStatus,
+    primary_actions: Vec<Control>,
+    secondary_actions: Vec<Control>,
+    sections: Vec<SettingSection>,
+    attribution: Attribution,
+    compatibility: Compatibility,
+    sharing: Sharing,
+}
+```
+
+Crux supplies **Set as Current** and **Assign to C1–C7** as primary actions,
+then **Remix**, **Protect** or **Unprotect**, and **Hide**. Each control carries
+its action, label, icon role and availability. The shell forwards the action
+from the current view. Rust rechecks that it still applies.
+
+Moving an action into the primary group changes one Rust projection. SwiftUI
+can stack the buttons for large text or show the detail beside the list on
+iPad and Mac. Compose can use its own menu and layout. Give specialized
+screens such as live view and conflict comparison their own view types.
+
+### State that must stay independent
+
+- **Selection and connections.** Each window selects a camera. Three other
+  cameras can keep transferring while the user edits the selected one.
+  Switching tabs or closing a detail leaves those sessions running.
+- **Identity and location.** Give each setting and custom film a stable ID.
+  Project one library row from the phone copy, camera copy and last confirmed
+  common version. Preserve unrelated files with the same name.
+- **Current setting and favorites.** C1–C7 reference library entries. Applying
+  a setting leaves the slot map alone. Replacing C3 preserves its old entry.
+- **Editing and compatibility.** Default the editor target to the selected
+  body and its FujiMod capabilities. Changing target recomputes warnings
+  while retaining every draft value, including unsupported choices.
+- **Requests and results.** Track operation, camera and item identity.
+  Reconcile confirmed writes with their original targets. A late reply must
+  never complete a newer request or update the newly selected camera.
+
+### Design Studio
+
+Build a development-only scenario picker and launch argument into the native
+apps. A scenario supplies initial data, a repeatable event sequence and
+scripted camera or OS results. Run them through the production Crux update,
+view projection, bindings and native screens. Simulate only the external
+work. A designer should be able to open a state directly, interact with it,
+reset it and compare the same state on every platform without a camera.
+
+| Starting screen | Scenarios to keep available |
+| --- | --- |
+| Camera | No paired cameras, four paired cameras, simultaneous transfers, disconnect |
+| Record | Live view, manual exposure, video recording |
+| Review | 1,200 photos, 37 selected, active import, partial failure |
+| Custom settings | Protected original, personal remix, incompatible film, seven conflicts, unavailable camera library |
+
+Use the scenarios for native previews, UI tests and repeatable screenshots.
+Refresh the public walkthrough from reviewed sample captures. Keep physical
+camera qualification separate from simulated scenarios.
+
+### First workflow and acceptance criteria
+
+Use **Settings → Library → Evergreen → Set as Current** as the first
+end-to-end design exercise. Start with a simulated camera in the studio.
+Connect the real operation when the camera integration is ready.
+
+1. Opening Evergreen shows its saved values without applying them.
+2. On tap, Crux validates the target and capabilities, records the pending
+   request, prevents duplicate taps and requests one camera operation.
+3. The studio can return success, rejection, timeout or disconnect. On
+   confirmation, update Current everywhere that displays this camera and
+   change the button to Unselect in place. Keep C1–C7 unchanged.
+4. On rejection preserve the confirmed value. If the outcome is unknown,
+   refresh the camera state before retrying. Switch cameras while waiting
+   and check that the reply stays with the original camera.
+5. Replay the same scenario in Rust, Swift and Kotlin, then run it with the
+   real adapter on a supported body. Remove the duplicate prototype logic.
+
+Follow [the receiver contract](contracts/receiver.json) for each new flow.
+Given the same capabilities, assert the same routes, action order, enabled
+states, effects and outcomes. Check layout separately with native tests.
+A new menu item using an existing control and effect should require no
+handwritten shell changes. Evaluate generated Swift and Kotlin bindings as
+the projections grow, using these tests to check any bridge migration.
+
+### Implementation order
+
+1. Add the studio and a fast SwiftUI preview and screenshot workflow.
+2. Introduce the four destinations, camera registry and native components.
+   Start Compose here so a second shell exercises the shared model early.
+3. Migrate Library, detail, editing, attribution and remixing.
+4. Add current setting, C1–C7, Packs, compatibility and two-way sync.
+5. Bring pairing, transfer preferences and GPS into the new Camera screen.
+6. Complete Review, selection, metadata and import history.
+7. Complete Record, live view and camera controls.
+
+Keep seamless X70 upload moving in parallel from day one. Preserve the
+working receiver throughout. See the [hardware checklist](SPEC.md#3-test-real-connections-and-transfers-alongside-the-ui-work)
+for the locked-phone, battery and uninterrupted shooting trials.
+
 ## Architecture
 
-The [architecture decision](SPEC.md#crux-application-architecture) puts
-all application state, screens, menus and behavior in one Crux app.
-Native shells render the shared view model and execute platform effects.
+The [current bridge](BRIDGE.md) returns an immutable view and ordered
+operations from the same update. Swift uses the C ABI and Kotlin uses JNI.
+Both send typed inputs as JSON to the same Rust dispatcher. The shell
+serializes inputs and executes each operation once. See the
+[architecture decision](SPEC.md#crux-application-architecture).
 
 The Apple shell owns one long-lived Rust application. UI events, worker
 events and permission results pass through Crux. The model in
@@ -142,6 +302,9 @@ events and permission results pass through Crux. The model in
 history, location matching and photo selection. [presentation.rs](core/src/presentation.rs)
 projects native destinations, actions, settings sections and detail state.
 The worker borrows the same application for each receiving session.
+
+### Receiver and platform adapters
+
 A paired session listens on TCP 55743 and never falls back to PC AUTO SAVE.
 Each side contributes fresh randomness for an HKDF-SHA256 session key.
 ChaCha20-Poly1305 authenticates the receiver before the sender offers metadata.
