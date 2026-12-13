@@ -1,3 +1,6 @@
+import { flush } from 'solid-js';
+import { render } from '@solidjs/web';
+import { LayerCamera } from './layer-camera';
 import { expect, test } from 'vite-plus/test';
 import { createInitialState, NEUTRAL_RECIPE } from '../../../features/playback/editor/model';
 import { develop } from '../../../features/playback/editor/picture';
@@ -103,4 +106,60 @@ test('a Library preview and a saved film edit leave unrelated slots intact', () 
   stack.removeLayer(1);
   expect(stack.assigned(1)).toBe(-1);
   expect(stack.code(1)).toBe('C11');
+});
+
+test('the camera pad follows the drawn sidebar, remembers the selected slot and returns to its row', async () => {
+  const host = document.createElement('div');
+  document.body.append(host);
+  const dispose = render(() => <LayerCamera />, host);
+  const pressKeys = (...keys: string[]) => {
+    for (const key of keys) {
+      const button = host.querySelector<HTMLButtonElement>('button[aria-label="' + key + '"]')!;
+      button.click();
+      flush();
+    }
+  };
+  const focused = () =>
+    host.querySelector('.layer-panel [data-focus]')?.textContent ??
+    host.querySelector('.layer-line[data-focused]')?.textContent;
+  try {
+    await new Promise<void>((done) => queueMicrotask(done));
+    pressKeys('BACK', '▲', 'OK');
+    expect(focused()).toContain('C1 Chrome');
+    pressKeys('▼', '▶');
+    expect(focused()).toContain('C12 Overcast');
+    pressKeys('OK');
+    expect(focused()).toContain('C12 Overcast');
+    pressKeys('▼', 'BACK');
+    expect(focused()).toContain('C12 Overcast');
+    pressKeys('OK', '▼', 'OK');
+    expect(focused()).toContain('C13 Neon');
+    pressKeys('▼', '▼');
+    expect(focused()).toContain('EDIT LAYERS');
+    pressKeys('OK', '▼', 'OK', 'OK');
+    expect(focused()).toContain('C1');
+    pressKeys('▼', 'OK', 'Fn');
+    expect(host.querySelector('[data-anchor=layer-0]')?.textContent).toContain('C2 Chrome');
+    pressKeys('▼', 'OK', 'BACK');
+    expect(focused()).toContain('LIBRARY');
+    pressKeys('▼', 'OK', 'BACK');
+    expect(focused()).toContain('CONTROLS');
+    pressKeys('Q', '▼', '▼', '▼', 'OK');
+    expect(focused()).toContain('C2 Chrome');
+  } finally {
+    dispose();
+    host.remove();
+  }
+});
+
+test('browsing slots previews only that layer and leaves the saved selection unchanged', () => {
+  const stack = createLayers(createInitialState());
+  const trial = stack.compose('live', { layer: 1, slot: 1 });
+  expect(trial.recipe.wb).toBe(stack.layers[1].slots[1].values[1]);
+  expect(trial.recipe.shadow).toBe(stack.active(2).values[3]);
+  expect(stack.code(1)).toBe('C11');
+  expect(stack.compose().recipe.wb).not.toBe(trial.recipe.wb);
+  expect(stack.compose('live', { layer: 2, slot: -1 }).recipe.color).toBe(
+    stack.active(1).values[4],
+  );
 });
