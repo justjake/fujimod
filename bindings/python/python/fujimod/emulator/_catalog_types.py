@@ -1980,6 +1980,8 @@ class ConstructionModelVariant40(TypedDict, total=False):
 
 
 class ConstructionModelVariant41(TypedDict, total=False):
+    hardware: NotRequired[ConstructionSataHostHardware | None]
+    irq: NotRequired[ConstructionCore | None]
     kind: Required[Literal["sata-host"]]
 
 
@@ -2278,6 +2280,15 @@ class ConstructionRoutesOptions(TypedDict, total=False):
     selection: Required[list[ConstructionSelection]]
     transfer_ticks: Required[int]
     transports: Required[list[ConstructionTransports]]
+
+
+class ConstructionSataCardBridge(TypedDict, total=False):
+    command_ticks: Required[int]
+    status_reply_device: Required[int]
+
+
+class ConstructionSataHostHardware(TypedDict, total=False):
+    card_bridge: Required[ConstructionSataCardBridge]
 
 
 class ConstructionSelection(TypedDict, total=False):

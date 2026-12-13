@@ -142,10 +142,7 @@ pub(super) fn assemble(
             }
         }
     }
-    // A run that declares a virtual card replaces any clock-only node with the
-    // card host. The host owns the SDHCI clock and reset windows.
     if let Some(card) = virtual_card {
-        nodes.retain(|node| node.get("name").and_then(Value::as_str) != Some("sd_clocks"));
         let high_speed = preset.and_then(|preset| preset.factory_options.sd_card_profile.clone())
             == Some(
                 fujimod_catalog_run_inputs::RunSdCardProfile::DeclaredBlankSdhcHighSpeedUnmeasured,
@@ -497,7 +494,9 @@ fn calibration(
     })
 }
 
-/// The SDHC card host with its virtual card, wired through the body's slot.
+/// The host of the body's card slot with the run's virtual card: the card
+/// bridge on the SATA link when the body declares one, otherwise the SDHC
+/// card host.
 fn card_node(
     selection: &ResolvedSelection,
     card: &RunVirtualCard,
@@ -513,6 +512,47 @@ fn card_node(
     let (protect, protected_high) = card_contact(selection, &slot.write_protect_connection_id)?;
     let present = true;
     let protected = false;
+    let medium = json!({
+        "kind": "formatted",
+        "options": {
+            "sectors": card.sectors,
+            "max_dirty_sectors": 1 << 20,
+            "label": card.label,
+            "partition_start": card.partition_start,
+            "sectors_per_cluster": card.sectors_per_cluster,
+        },
+        "files": "virtual_card_files",
+    });
+    let pins = json!({
+        "gpio": "serial_gpio",
+        "detect": {"port": detect.0, "pin": detect.1},
+        "present_high": present_high,
+        "protect": {"port": protect.0, "pin": protect.1},
+        "protected_high": protected_high,
+    });
+    // A body whose slot sits behind a card bridge on its SATA link serves
+    // the card there; the SD host stays unconstructed.
+    if let Some(bridge) = nodes.iter_mut().find(|node| {
+        node["model"]["kind"] == "sata-host" && node["model"]["options"]["card_bridge"].is_object()
+    }) {
+        let model = &mut bridge["model"];
+        model["card"] = medium;
+        model["pins"] = pins;
+        model["present"] = json!(present);
+        model["protected"] = json!(protected);
+        let dependencies = bridge["dependencies"]
+            .as_array_mut()
+            .ok_or("the SATA host node declares no dependency list")?;
+        if !dependencies.iter().any(|name| name == "serial_gpio") {
+            dependencies.push(json!("serial_gpio"));
+        }
+        set_contact_level(nodes, detect, present, present_high)?;
+        set_contact_level(nodes, protect, protected, protected_high)?;
+        return Ok(());
+    }
+    // The SDHC card host replaces any clock-only node: it owns the SDHCI
+    // clock and reset windows.
+    nodes.retain(|node| node.get("name").and_then(Value::as_str) != Some("sd_clocks"));
     let windows = ["sdhci-card-0", "sdhci-card-2", "sdhci-card-1"]
         .iter()
         .map(|id| {
@@ -552,24 +592,8 @@ fn card_node(
                 "ram_bytes": selection.body.dram_bytes,
                 "high_speed": high_speed,
             },
-            "card": {
-                "kind": "formatted",
-                "options": {
-                    "sectors": card.sectors,
-                    "max_dirty_sectors": 1 << 20,
-                    "label": card.label,
-                    "partition_start": card.partition_start,
-                    "sectors_per_cluster": card.sectors_per_cluster,
-                },
-                "files": "virtual_card_files",
-            },
-            "pins": {
-                "gpio": "serial_gpio",
-                "detect": {"port": detect.0, "pin": detect.1},
-                "present_high": present_high,
-                "protect": {"port": protect.0, "pin": protect.1},
-                "protected_high": protected_high,
-            },
+            "card": medium,
+            "pins": pins,
             "present": present,
             "protected": protected,
             "irq": {"Core": {"core": core, "line": interrupt.line}},
