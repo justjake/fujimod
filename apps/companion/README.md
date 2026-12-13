@@ -138,14 +138,28 @@ available for design work throughout the migration. As each interaction
 moves into Rust, retire its prototype state and exercise the same screen
 with simulated or real camera responses.
 
+1. [Establish the architecture](#1-establish-the-architecture)
+2. [Define exactly what Crux owns](#2-define-exactly-what-crux-owns)
+3. [Model screens semantically](#3-model-screens-semantically)
+4. [Build a permanent Design Studio](#4-build-a-permanent-design-studio)
+5. [Migrate one complete workflow at a time](#5-migrate-one-complete-workflow-at-a-time)
+6. [Preserve flexibility in the underlying data model](#6-preserve-flexibility-in-the-underlying-data-model)
+7. [Make cross-platform parity enforceable](#7-make-cross-platform-parity-enforceable)
+
+See also [why the app uses JSON](#why-the-app-uses-json-today),
+[what to rebuild](#what-to-rebuild-after-the-redesign) and the
+[implementation order](#implementation-order).
+
 ### Starting point
 
-The current Apple app already runs one [Crux application](core/src/lib.rs)
-for its lifetime. Its tabs are Camera, Photos, Settings and Recipes. The
-[offline library](core/src/recipes.rs) handles search, editing, protection,
-remixing and export. Camera slot assignments are still unavailable. The
-[Kotlin binding](android/src/main/kotlin/com/fujimod/companion/CompanionCore.kt)
-exposes part of the same model. Android still needs Compose and device adapters.
+| Component | What works today |
+| --- | --- |
+| [Crux application](core/src/lib.rs) | One app for the lifetime of the process, with a Rust model, update function and shared actions |
+| [SwiftUI shell](apple/Sources/Companion.swift) | The earlier Camera, Photos, Settings and Recipes tabs |
+| [Receiver](core/src/app.rs) | Permission handling, import lifecycle, saved receipts and recovery |
+| [Offline library](core/src/recipes.rs) | Search, editing, protection, remixing and export. Camera slot assignments are still unavailable. |
+| [Kotlin binding](android/src/main/kotlin/com/fujimod/companion/CompanionCore.kt) | Part of the same model and tests against Rust. Compose and device adapters remain to be built. |
+| SwiftUI prototype | Separate design study with simulated behavior |
 
 The [interactive design study](https://fujimod-companion.pages.dev/docs/design/app/)
 shows the target experience using linked SwiftUI captures and sample data.
@@ -159,11 +173,45 @@ below are the planned replacement for the current tabs.
 | Review | Browse one camera, rate, flag, protect, select and import photos, inspect metadata and import history |
 | Settings | Manage camera settings, C1–C7, the unified Library, custom films, Packs, sync, backup and restore |
 
-### One event loop across platforms
+### 1. Establish the architecture
 
-Give each feature its own Rust model, events, update logic and view projection.
-The root coordinates navigation, camera identity, capabilities and background
-work. All features participate in the same loop.
+```text
+                       Crux application
+┌────────────────────────────────────────────────────────┐
+│ Navigation per window        Camera selection          │
+│ Camera registry              Background operations     │
+│                                                        │
+│ Camera        Record        Review        Settings     │
+│ Pairing       Exposure      Gallery       Library      │
+│ Transfer      Live view     Imports       C1–C7, Packs │
+│ Location      Drive         Culling       Sync, backup │
+│                                                        │
+│                  Semantic view models                  │
+└───────────────────────────┬────────────────────────────┘
+                Events ↑    │    ↓ Views and effects
+              ┌─────────────┴─────────────┐
+           SwiftUI                     Compose
+       iPhone, iPad, Mac               Android
+```
+
+Give each feature its own Rust model, events, update logic and view function.
+The root routes events and coordinates features that share a camera or a
+background job. This keeps the rules for editing a custom setting out of the
+transfer code and avoids one giant update function.
+
+### 2. Define exactly what Crux owns
+
+**Crux decides what the user can do. The shell decides how a native
+interaction looks and feels.** An effect is a request to do work outside
+the model. The result comes back as another event.
+
+| Owner | Examples |
+| --- | --- |
+| Crux | Tabs and order, routes, selected camera, active transfers, menu order, labels, action IDs and targets, availability and reasons |
+| Crux feature models | Edit permissions, drafts, compatibility warnings, conflict detection and resolution, confirmations, progress, cancellation and recovery |
+| Shared Rust services | Camera protocols, file formats, codecs and durable storage. Crux decides when to request work. |
+| Native adapters | Photos or MediaStore, clipboard, scanning, permissions, secure storage, location and system sharing |
+| SwiftUI and Compose | Button styling, typography, icons, popover or dropdown, animation, gestures, scrolling, focus, text composition and accessibility APIs |
 
 ```text
 Tap, keyboard command, camera event or OS result
@@ -173,20 +221,14 @@ Tap, keyboard command, camera event or OS result
            └─ effect → Rust service or OS adapter → result event
 ```
 
-| Owner | Decisions and work |
-| --- | --- |
-| Crux | Destinations and routes per window, menu order, labels, action IDs and targets, enabled states and reasons, drafts, validation, warnings, confirmations, progress, cancellation and recovery |
-| Shared Rust services | Camera protocols, file formats, codecs and durable storage. Crux decides when to request work. |
-| Native adapters | Request permissions, scan or paste, access secure storage and location, publish to Photos or MediaStore, present system sharing and report outcomes |
-| SwiftUI and Compose | Choose native controls, icons, layout, animation and accessibility APIs. Keep focus, scroll position, text composition and gesture progress local. |
+Rendering a snapshot must never repeat an effect. Keep image bytes, live
+frames and credentials out of the view model.
 
-If a decision changes what the user can do, where they go or what survives
-a restart, put it in Crux. Rendering a snapshot must never repeat an effect.
-Keep image bytes, live frames and credentials out of the view model.
+### 3. Model screens semantically
 
-### A screen contract that leaves room for design
-
-For example, a proposed custom setting detail would expose these values.
+The [custom setting detail](https://fujimod-companion.pages.dev/docs/design/app/#look7)
+needs to express which actions matter most. The proposed Rust view model
+groups them by purpose, leaving their layout to the native app.
 
 ```rust
 struct CustomSettingDetail {
@@ -199,81 +241,196 @@ struct CustomSettingDetail {
     compatibility: Compatibility,
     sharing: Sharing,
 }
+
+// Example entry in primary_actions for a connected, compatible camera.
+Control {
+    action: Action::SetAsCurrent { camera_id, setting_id },
+    title: "Set as Current".into(),
+    icon: "camera",
+    enabled: true,
+    checked: None,
+}
 ```
 
-Crux supplies **Set as Current** and **Assign to C1–C7** as primary actions,
-then **Remix**, **Protect** or **Unprotect**, and **Hide**. Each control carries
-its action, label, icon role and availability. The shell forwards the action
-from the current view. Rust rechecks that it still applies.
+The existing [Control](core/src/presentation.rs) carries the action, title,
+icon role and availability. The proposed action carries the IDs of the camera
+and setting shown in the detail. Crux supplies **Set as Current** and
+**Assign to C1–C7** first, then **Remix**, **Protect** or **Unprotect**,
+and **Hide**. Here is the corresponding SwiftUI sketch.
 
-Moving an action into the primary group changes one Rust projection. SwiftUI
-can stack the buttons for large text or show the detail beside the list on
-iPad and Mac. Compose can use its own menu and layout. Give specialized
-screens such as live view and conflict comparison their own view types.
+```swift
+ActionRow(actions: detail.primaryActions, send: send)
+ActionRow(actions: detail.secondaryActions, send: send)
 
-### State that must stay independent
+ForEach(detail.sections) { section in
+    SettingSectionView(section)
+}
+```
 
-- **Selection and connections.** Each window selects a camera. Three other
-  cameras can keep transferring while the user edits the selected one.
-  Switching tabs or closing a detail leaves those sessions running.
-- **Identity and location.** Give each setting and custom film a stable ID.
-  Project one library row from the phone copy, camera copy and last confirmed
-  common version. Preserve unrelated files with the same name.
-- **Current setting and favorites.** C1–C7 reference library entries. Applying
-  a setting leaves the slot map alone. Replacing C3 preserves its old entry.
-- **Editing and compatibility.** Default the editor target to the selected
-  body and its FujiMod capabilities. Changing target recomputes warnings
-  while retaining every draft value, including unsupported choices.
-- **Requests and results.** Track operation, camera and item identity.
-  Reconcile confirmed writes with their original targets. A late reply must
-  never complete a newer request or update the newly selected camera.
+Move an action to the top by changing the Rust grouping once. Both shells
+follow that order. Change spacing, glass treatment or typography in SwiftUI
+alone. The same detail can sit beside Library on iPad and Mac, or fill an
+iPhone screen. Live view and conflict comparison deserve their own view
+types. The shell forwards the chosen action and Rust rechecks its target.
 
-### Design Studio
+### 4. Build a permanent Design Studio
 
-Build a development-only scenario picker and launch argument into the native
-apps. A scenario supplies initial data, a repeatable event sequence and
-scripted camera or OS results. Run them through the production Crux update,
-view projection, bindings and native screens. Simulate only the external
-work. A designer should be able to open a state directly, interact with it,
-reset it and compare the same state on every platform without a camera.
+Build this first. Add a development-only scenario picker and a launch
+argument to open any scenario directly in the app or simulator.
 
-| Starting screen | Scenarios to keep available |
+```text
+Design Studio
+
+Camera
+  No paired cameras
+  Four paired cameras
+  Multiple simultaneous transfers
+  Camera disconnected
+
+Record
+  Live view
+  Manual exposure
+  Video recording
+
+Review
+  1,200 photos on camera
+  37 selected
+  Import in progress
+  Partial import failure
+
+Custom Settings
+  Protected original
+  Personal remix
+  Incompatible film simulation
+  Seven sync conflicts
+  Camera library unavailable
+```
+
+Each scenario seeds the real Crux model, replays any setup events and
+scripts just the camera and OS responses. Use the production update,
+view functions, bindings and native screens. Open, interact, reset and
+repeat without waiting for pairing or a transfer. Avoid a second
+implementation of these rules in Swift previews.
+
+Reuse the scenarios for native previews, regression tests and reproducible
+screenshots on iPhone, iPad, Mac and Android. We can automate capture and
+publication of reviewed sample walkthroughs to the design website. Keep
+physical camera qualification separate.
+
+### 5. Migrate one complete workflow at a time
+
+Start with **Settings → Library → Evergreen → Set as Current**. This tests
+navigation, capabilities, asynchronous work and shared state before we need
+streaming video or a continuous connection. Opening Evergreen alone leaves
+the camera unchanged.
+
+```text
+User taps Set as Current
+          ↓
+Crux receives an event
+          ↓
+Validate camera, setting and capabilities
+          ↓
+Show pending state and block duplicate taps
+          ↓
+Request one camera operation
+          ↓
+Wait for the camera
+          ├─ Rejected → keep confirmed value and show the reason
+          ├─ Timeout or disconnect → refresh before retrying
+          ↓ Confirmed
+Update the original camera's current setting
+          ↓
+Refresh every relevant screen, leaving C1–C7 unchanged
+```
+
+In the studio, try all four outcomes. On success the button changes to
+**Unselect** in place. Switch cameras while waiting and verify that a late
+reply updates only its original target. Iterate on these states in the
+real UI, connect the camera adapter, verify on a supported body and retire
+the matching prototype logic.
+
+### 6. Preserve flexibility in the underlying data model
+
+| Keep independent | Why |
 | --- | --- |
-| Camera | No paired cameras, four paired cameras, simultaneous transfers, disconnect |
-| Record | Live view, manual exposure, video recording |
-| Review | 1,200 photos, 37 selected, active import, partial failure |
-| Custom settings | Protected original, personal remix, incompatible film, seven conflicts, unavailable camera library |
+| Selected camera and connected cameras | Each window chooses a camera. Three cameras can transfer while the user edits a fourth. Closing a detail leaves transfers running. |
+| Identity and name | Give settings and custom films stable IDs. Names, filenames and favorites can change. Unrelated items with identical names must stay distinct. |
+| Library entries, slots and Current | C1–C7 are assignments. A setting can occupy zero or more slots. Replacing C3 preserves its old entry. Applying a setting leaves assignments alone. |
+| Phone and camera copies | Build one Library row from separate versions and their last confirmed common version. Detect edits on either side without losing a copy. |
+| Editor draft and compatibility | Default to the selected body and its FujiMod capabilities. Changing targets recomputes warnings and preserves unsupported values. |
+| Operation identity and lifetime | Track the operation, camera and item. A stale reply cannot complete a newer request or change another camera's state. |
 
-Use the scenarios for native previews, UI tests and repeatable screenshots.
-Refresh the public walkthrough from reviewed sample captures. Keep physical
-camera qualification separate from simulated scenarios.
+### 7. Make cross-platform parity enforceable
 
-### First workflow and acceptance criteria
+For every substantial feature, write repeatable scenarios covering success,
+errors, cancellation and recovery. Exercise the rules in Rust. Replay the
+important interactions through Swift and Kotlin with the same capabilities.
+Check routes, action order, enabled states, effects and outcomes. Test layout
+and accessibility separately on each platform.
 
-Use **Settings → Library → Evergreen → Set as Current** as the first
-end-to-end design exercise. Start with a simulated camera in the studio.
-Connect the real operation when the camera integration is ready.
+**What is the receiver contract?** It's our name for one shared test case.
+[receiver.json](contracts/receiver.json) lists inputs and expected answers.
+The [Rust](core/src/app.rs), [Swift](apple/Tests/ContractTests.swift) and
+[Kotlin](android/src/test/kotlin/com/fujimod/companion/ContractTest.kt)
+tests replay it through the same Rust app. For example, the receiver listens
+for incoming photos. What if the user changes their mind during permission
+setup?
 
-1. Opening Evergreen shows its saved values without applying them.
-2. On tap, Crux validates the target and capabilities, records the pending
-   request, prevents duplicate taps and requests one camera operation.
-3. The studio can return success, rejection, timeout or disconnect. On
-   confirmation, update Current everywhere that displays this camera and
-   change the button to Unselect in place. Keep C1–C7 unchanged.
-4. On rejection preserve the confirmed value. If the outcome is unknown,
-   refresh the camera state before retrying. Switch cameras while waiting
-   and check that the reply stays with the original camera.
-5. Replay the same scenario in Rust, Swift and Kotlin, then run it with the
-   real adapter on a supported body. Remove the duplicate prototype logic.
+```text
+Start receiving     → ask for Photos access for run 1
+Stop                → return to idle
+Grant arrives late  → stay idle, start no worker
+```
 
-Follow [the receiver contract](contracts/receiver.json) for each new flow.
-Given the same capabilities, assert the same routes, action order, enabled
-states, effects and outcomes. Check layout separately with native tests.
-A new menu item using an existing control and effect should require no
-handwritten shell changes. Evaluate generated Swift and Kotlin bindings as
-the projections grow, using these tests to check any bridge migration.
+This file is test data, independent of the camera protocol and Crux. It
+never ships instructions to the running app. A shared example earns its
+place when it catches a difference across bindings. Keep purely internal
+rules in Rust tests. Reuse studio scenarios where they cover the same
+behavior. No separate JSON file or approval step is required per feature.
+
+Try generated Swift and Kotlin types early, while the screens are still
+small. A new menu item using an existing control and effect should need
+no handwritten native changes.
+
+### Why the app uses JSON today
+
+We use Crux's `App`, `Core`, `Command`, update and view functions. We
+wrote the layer that carries values between Rust and native code. Three
+choices are easy to confuse.
+
+| Choice | Today's app | Crux 0.17 standard path |
+| --- | --- | --- |
+| How updates travel | One call returns the view and ordered operations. The shell sends results as new inputs. | [Bridge](https://docs.rs/crux_core/0.17.0/crux_core/bridge/struct.Bridge.html) returns requests. The shell reads the view separately and uses a request ID to answer work that expects a response. |
+| How values become bytes | JSON through Swift's C interface and Kotlin's JNI interface | The default Bridge uses bincode, a binary encoding. |
+| Who defines the native types | Handwritten Swift and Kotlin types mirror Rust. Kotlin covers only part of the view. | Crux can [generate Swift and Kotlin types](https://docs.rs/crux_core/0.17.0/src/crux_core/type_generation/facet.rs.html) from Rust definitions. |
+
+The receiver can report progress while a user taps. Today Rust holds a lock
+across the update and view read so a later event cannot change the snapshot
+in between. It also skips unchanged import history. JSON was convenient
+for this small, custom reply using existing native decoders. **The lock
+provides ordering. JSON only encodes the values.** We can serialize access
+to the standard Bridge too. Maintaining three sets of types is the cost
+that grows with every new screen.
+
+### What to rebuild after the redesign
+
+Start fresh on the four-tab navigation, screen models and layouts. Keep
+the receiver, photo publication and recovery, location matching, custom
+setting file handling and their tests. A blank app would have to rediscover
+cases like Stop during permission setup or interruption while saving a photo.
+
+Use **Set as Current** to try the standard Bridge and generated types in
+both shells before expanding the handwritten interface. Route worker
+events and UI events through one owner. Verify correct ordering, late
+replies and large-library updates. If it works, migrate the existing
+app a workflow at a time and remove the old interface. Keep any custom
+piece only for a demonstrated gap. See the [binding comparison](BRIDGE.md)
+for the experiment and what to measure.
 
 ### Implementation order
+
+These are delivery phases. The seven design principles above apply throughout.
 
 1. Add the studio and a fast SwiftUI preview and screenshot workflow.
 2. Introduce the four destinations, camera registry and native components.
@@ -287,6 +444,10 @@ the projections grow, using these tests to check any bridge migration.
 Keep seamless X70 upload moving in parallel from day one. Preserve the
 working receiver throughout. See the [hardware checklist](SPEC.md#3-test-real-connections-and-transfers-alongside-the-ui-work)
 for the locked-phone, battery and uninterrupted shooting trials.
+
+**Design goal.** We should be able to redesign a SwiftUI screen in an
+afternoon without touching camera code, and change its behavior in Rust
+without rewriting that behavior for each platform.
 
 ## Architecture
 

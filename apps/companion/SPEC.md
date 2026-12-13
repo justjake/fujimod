@@ -19,7 +19,7 @@ The first targets are X70 1.10 and X100T 1.11.
 | --- | --- | --- |
 | Apple | Shared SwiftUI on iPhone, iPad and Mac, four destinations, offline recipe library and editor | Read assignments from a connected camera and compare copies |
 | Android | [Kotlin binding and arm64 library](README.md#android-library) | Render and interact with the same library in Compose |
-| Shared core | Crux 0.17 owns the [app model](#crux-application-architecture), screen state, receiver policy and platform commands. | Extend the [shared contract](BRIDGE.md) to recipe editing and photo selection |
+| Shared core | Crux 0.17 owns the [app model](#crux-application-architecture), screen state, receiver policy and platform commands. | Exercise editing and photo selection through both native bindings |
 | Transfers | Stock PC AUTO SAVE registration, automatic or selective import, X70 QR pairing and encrypted delivery, local receipts, optional location matching | Verify both bodies, including zero new photos. Prove uninterrupted shooting separately. |
 | FujiMod | Recipe QR, camera control and transfer building blocks exist in the [SDK](../../SDK.md) | Establish which operations each body and connection can actually perform |
 
@@ -199,7 +199,7 @@ and off. Never rely on location permission for uninterrupted execution.
 
 **Decision** — One long-lived Crux application owns all product state,
 screens, menu definitions and behavior. This applies to the existing Apple
-app and every new shell. The [binding decision](BRIDGE.md) keeps SDK events
+app and every new shell. The [current binding](BRIDGE.md) keeps SDK events
 inside Rust. Swift and Kotlin send typed shell inputs and consume one
 snapshot and its effects together.
 
@@ -334,9 +334,12 @@ platforms given the same capabilities. Layout may differ.
       on iOS with add-only and read access, a second shot and a repeat offer.
 - [ ] Pass the [shared acceptance tests](#acceptance-tests) for each
       migrated flow. Keep the new-menu-item test as a permanent check.
-- [ ] Add the [Design Studio](README.md#design-studio) and exercise the
-      [first workflow](README.md#first-workflow-and-acceptance-criteria)
+- [ ] Add the [Design Studio](README.md#4-build-a-permanent-design-studio) and exercise the
+      [first workflow](README.md#5-migrate-one-complete-workflow-at-a-time)
       using scripted camera results.
+- [ ] [Try the standard Crux Bridge and generated Swift and Kotlin types](BRIDGE.md#proposed-experiment-for-the-redesign)
+      on Set as Current. Compare event ordering and large-library updates
+      before extending the handwritten bindings.
 - [ ] Migrate to the target tabs and shared camera registry. Render the
       same destinations in SwiftUI and Compose.
 
