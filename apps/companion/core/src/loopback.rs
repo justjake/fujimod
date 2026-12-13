@@ -1,0 +1,144 @@
+//! Exercise the same receiver entry points used by the Apple shell.
+use super::*;
+use crate::{Publication, browse::Action, fm_prepare_photo};
+#[path = "../examples/camera/peer.rs"]
+mod peer;
+use fujimod_fuji_wireless::PTP_PORT;
+use peer::{TIMEOUT, accept, offer, serve};
+use std::{
+    env, fs, io,
+    net::{Ipv4Addr, TcpListener},
+    path::PathBuf,
+    thread,
+};
+struct Sink {
+    folder: PathBuf,
+    events: mpsc::Sender<String>,
+    token: *mut Receiver,
+    app: *const Runtime,
+    completed: u8,
+}
+
+extern "C" fn callback(
+    context: *mut c_void,
+    _: *const u8,
+    _: usize,
+    published: *mut Publication,
+) -> bool {
+    let sink = unsafe { &mut *context.cast::<Sink>() };
+    if !published.is_null() {
+        let data = fs::read(sink.folder.join("incoming.part")).unwrap();
+        if data != vec![55; 1_048_601] {
+            return false;
+        }
+        if !unsafe { fm_prepare_photo(published, c"test-asset".as_ptr(), true) } {
+            return false;
+        }
+        sink.events.send("delivered".into()).unwrap();
+    } else {
+        let status = unsafe { &*sink.app }.transfers.receiver();
+        let phase = format!("{:?}", status.phase).to_ascii_lowercase();
+        let action = |value: Action| {
+            let bytes = bincode::serialize(&value).unwrap();
+            unsafe { fm_gallery_action(&*sink.token, bytes.as_ptr(), bytes.len()) }
+        };
+        if phase == "listening" {
+            if status.choose {
+                return true;
+            }
+            action(Action::Choose { enabled: true });
+        }
+        if let Some(g) = &status.gallery {
+            if !g.loading && !g.done {
+                if !g.selected.contains_key(&1) {
+                    if g.items[0].handle != 2 {
+                        sink.events.send("bad order".into()).unwrap();
+                    }
+                    action(Action::Toggle { handle: 1 });
+                } else {
+                    action(Action::Download);
+                }
+            }
+            return true;
+        }
+        if phase == "complete" {
+            sink.completed += 1;
+            if sink.completed == 2 {
+                unsafe { fm_receiver_stop(&*sink.token) }
+            }
+        }
+        if phase != "importing" {
+            sink.events.send(phase).unwrap()
+        }
+    }
+    true
+}
+
+#[test]
+#[ignore = "requires exclusive use of the PC AUTO SAVE ports"]
+fn register_import_and_repeat() {
+    let (send, events) = mpsc::channel();
+    let receive = || events.recv_timeout(TIMEOUT).unwrap();
+    let path = env::temp_dir().join(format!("companion-peer-{}", std::process::id()));
+    let folder = path.clone();
+    let receiver = thread::spawn(move || {
+        let app = fm_new(false);
+        let token = fm_receiver_new();
+        let mut sink = Sink {
+            folder,
+            events: send,
+            token,
+            app,
+            completed: 0,
+        };
+        for camera in [None, Some("FUJIFILM-X70-TEST")] {
+            let folder = CString::new(sink.folder.as_os_str().as_encoded_bytes()).unwrap();
+            let name = camera.map(|s| CString::new(s).unwrap());
+            unsafe {
+                fm_receive(
+                    &*app,
+                    &*token,
+                    folder.as_ptr(),
+                    c"FUJI-TEST".as_ptr(),
+                    name.as_ref().map_or(std::ptr::null(), |v| v.as_ptr()),
+                    &[1; 16],
+                    std::ptr::null(),
+                    std::ptr::from_mut(&mut sink).cast(),
+                    callback,
+                )
+            }
+        }
+        unsafe {
+            fm_receiver_free(token);
+            fm_free(app);
+        }
+    });
+    let ip = Ipv4Addr::LOCALHOST;
+    assert_eq!(receive(), "registering");
+    offer(ip, "*").unwrap();
+    assert_eq!(receive(), "registered");
+    assert_eq!(receive(), "listening");
+    let ptp = TcpListener::bind((ip, PTP_PORT)).unwrap();
+    for attempt in 0..2 {
+        offer(ip, "FUJI-TEST").unwrap();
+        assert_eq!(receive(), "connecting");
+        let original = vec![55; 1_048_601];
+        let mut images = vec![original.as_slice()];
+        if attempt == 0 {
+            images.push(&[255, 216, 99, 98]);
+        }
+        serve(accept(&ptp, ip).unwrap(), &images, "20261212T090000").unwrap();
+        if attempt == 0 {
+            assert_eq!(receive(), "delivered");
+        }
+        assert_eq!(receive(), "complete");
+    }
+    receiver.join().unwrap();
+    let entries = fs::read_dir(&path)
+        .unwrap()
+        .collect::<io::Result<Vec<_>>>()
+        .unwrap();
+    assert_eq!(entries.len(), 1);
+    fs::remove_file(entries[0].path()).unwrap();
+    fs::remove_dir(path).unwrap();
+}

@@ -1,397 +1,233 @@
-import CoreLocation
+import CompanionTypes
 import Photos
 import SwiftUI
 
-// The worker retains the same core as the UI. Only the main actor installs view snapshots.
-final class AppCore: @unchecked Sendable {
-  let pointer = fm_app_new()!
-  deinit { fm_app_free(pointer) }
-
-  func dispatch(_ event: Input, previous: AppView? = nil) -> Frame {
-    do {
-      let data = try JSONEncoder().encode(event)
-      guard
-        let result = fm_dispatch(
-          pointer, String(decoding: data, as: UTF8.self), previous?.historyVersion ?? UInt64.max)
-      else {
-        preconditionFailure("Invalid companion event")
-      }
-      defer { fm_frame_free(result) }
-      var frame = try JSONDecoder().decode(
-        Frame.self, from: Data(bytes: result, count: strlen(result)))
-      if frame.view.receipts == nil { frame.view.receipts = previous?.receipts }
-      return frame
-    } catch { preconditionFailure("Companion binding mismatch: \(error)") }
-  }
-
-  func closest(to date: Date) -> CLLocation? {
-    guard case .matched(let fix) = dispatch(.match(time: date)).effects.first else { return nil }
-    return fix?.location
-  }
-}
-
-private struct Options: Encodable {
-  let folder = Library.folder.path
-  let name: String
-  let camera: String?
-  let guid: [UInt8]
-  let liveOnly: Bool
-  let liveKey: [UInt8]?
-}
-
-private final class Worker: @unchecked Sendable {
-  let token = fm_receiver_new()!
-  let core: AppCore
-  let send: (Input) -> Void
-  init(core: AppCore, send: @escaping (Input) -> Void) {
-    self.core = core
-    self.send = send
-  }
-  deinit { fm_receiver_free(token) }
-  func run(_ options: Options) {
-    do {
-      let data = try JSONEncoder().encode(options)
-      fm_receive(
-        core.pointer, token, String(decoding: data, as: UTF8.self),
-        Unmanaged.passUnretained(self).toOpaque()
-      ) { ptr, json, publication in
-        guard let ptr, let json else { return false }
-        let worker = Unmanaged<Worker>.fromOpaque(ptr).takeUnretainedValue()
-        guard let publication else {
-          worker.send(.refresh)
-          return true
-        }
-        return autoreleasepool {
-          worker.publish(Data(bytes: json, count: strlen(json)), publication)
-        }
-      }
-    } catch { send(.failure(message: error.localizedDescription)) }
-  }
-  private func publish(_ data: Data, _ publication: UnsafeMutableRawPointer) -> Bool {
-    do {
-      let delivery = try JSONDecoder().decode(Delivery.self, from: data)
-      try Library.save(delivery, core: core, publication: publication)
-      #if DEBUG && targetEnvironment(simulator)
-        // Exercise relaunch between PhotoKit's commit and the receiver's acknowledgment.
-        if UserDefaults.standard.bool(forKey: "LiveTestPeer"),
-          UserDefaults.standard.bool(forKey: "InterruptAfterSave")
-        {
-          _exit(0)
-        }
-      #endif
-      return true
-    } catch {
-      send(.failure(message: error.localizedDescription))
-      return false
-    }
-  }
-}
-
-// System handles stay native. Crux decides when an import starts and ends.
-@MainActor final class TransferRuntime {
-  private(set) var request: UInt64?
-  #if os(iOS)
-    private var task = UIBackgroundTaskIdentifier.invalid
-  #else
-    private var activity: NSObjectProtocol?
-  #endif
-
-  func begin(_ id: UInt64, expired: @escaping (UInt64) -> Void) {
-    if let request { end(request) }
-    request = id
-    #if os(iOS)
-      task = UIApplication.shared.beginBackgroundTask(withName: "Save camera photos") {
-        [weak self] in
-        guard let self, self.request == id else { return }
-        self.end(id)
-        expired(id)
-      }
-      if task == .invalid {
-        request = nil
-        expired(id)
-      }
-    #else
-      activity = ProcessInfo.processInfo.beginActivity(
-        options: .userInitiatedAllowingIdleSystemSleep, reason: "Save camera photos")
-    #endif
-  }
-
-  func end(_ id: UInt64) {
-    guard request == id else { return }
-    request = nil
-    #if os(iOS)
-      if task != .invalid {
-        UIApplication.shared.endBackgroundTask(task)
-        task = .invalid
-      }
-    #else
-      if let activity { ProcessInfo.processInfo.endActivity(activity) }
-      activity = nil
-    #endif
-  }
-}
-
 @MainActor final class Session: ObservableObject {
-  @Published private(set) var view: AppView
-  let assets = PhotoAdapter()
+  @Published private(set) var view: Screen
   private let core: AppCore
-  private let location = LocationAdapter()
-  private let recipes: RecipeFiles = {
-    #if DEBUG && targetEnvironment(simulator)
-      if let id = UserDefaults.standard.string(forKey: "TestRecipeLibrary").flatMap(
-        UUID.init(uuidString:))
-      {
-        return RecipeFiles(folder: URL.cachesDirectory.appending(path: id.uuidString))
-      }
-    #endif
-    return RecipeFiles()
-  }()
-  func recipe(_ event: RecipeEvent) { send(.recipes(event: event)) }
-  func importRecipe(_ url: URL) { Task { recipe(await recipes.read(url)) } }
-  private let runtime = TransferRuntime()
-  private var worker: Worker?
   private let defaults = UserDefaults.standard
   private let guid: UUID
-  private var pairing: TransferPairing?
+  private let location = LocationAdapter()
+  private let runtime = TransferRuntime()
+  private var worker: Worker?
+  private var pairing: TransferPairing
   let entry = PairingEntry()
-  private var phonePair: TransferPairing { TransferPairing(account: "hotspot-" + guid.uuidString) }
-  private var resumeKey: String? = "receive"
-
-  private var pending: [Input] = []
-  private var dispatching = false
+  let assets = PhotoAdapter()
+  private let files: RecipeFiles
+  private var started = false
+  #if DEBUG
+    func resetStudio() {
+      guard view.canReset else { return }
+      simulatedCurrent.removeAll()
+      send(.resetStudio)
+    }
+    let studio: Bool
+    @Published var outcome = Outcome.confirmed
+    private var simulatedCurrent: [String: UInt64] = [:]
+  #endif
 
   init() {
-    let app = AppCore()
-    core = app
-    view = app.dispatch(.refresh).view
+    #if DEBUG
+      let scenario = UserDefaults.standard.string(forKey: "Studio")
+      studio = scenario != nil
+      core = AppCore(studio: scenario != nil)
+      switch scenario {
+      case "reject": outcome = .rejected
+      case "timeout": outcome = .timedOut
+      case "disconnect": outcome = .disconnected
+      default: break
+      }
+    #else
+      core = AppCore()
+    #endif
     guid = defaults.string(forKey: "guid").flatMap(UUID.init(uuidString:)) ?? UUID()
-    defaults.set(guid.uuidString, forKey: "guid")
-    location.send = { [weak self] in self?.send($0) }
-    assets.send = { [weak self] in self?.send($0) }
-  }
-  private var suspends: Bool {
-    #if os(iOS)
-      true
+    pairing = TransferPairing(account: "hotspot-" + guid.uuidString)
+    #if DEBUG && targetEnvironment(simulator)
+      if let id = defaults.string(forKey: "TestRecipeLibrary") {
+        files = RecipeFiles(folder: URL.temporaryDirectory.appending(path: id))
+      } else {
+        files = RecipeFiles()
+      }
     #else
-      false
+      files = RecipeFiles()
     #endif
+    view = try! core.view()
+    location.send = { [weak self] in self?.connect($0) }
   }
-  private var hotspot: Bool {
-    #if os(iOS)
-      UIDevice.current.userInterfaceIdiom == .phone
-    #else
-      false
-    #endif
-  }
-  func reportPhotoAccess() {
-    let access = PHPhotoLibrary.authorizationStatus(for: .readWrite)
-    send(.photoAccess(access: ReadAccess(access)))
-  }
+
   func start() {
-    reportPhotoAccess()
-    #if os(iOS)
-      UIDevice.current.isBatteryMonitoringEnabled = true
+    guard !started else { return }
+    started = true
+    #if DEBUG
+      if studio { return }
     #endif
-    let profile: String?
+    defaults.set(guid.uuidString, forKey: "guid")
     do {
       #if DEBUG && targetEnvironment(simulator)
         if defaults.bool(forKey: "LiveTestPeer") {
-          let pair = TransferPairing(account: "test-" + guid.uuidString)
-          try pair.prepareTestPeer(in: URL.cachesDirectory.appending(path: "Peer"))
-          pairing = pair
-          resumeKey = nil
+          pairing = TransferPairing(account: "test-" + guid.uuidString)
+          try pairing.prepareTestPeer(in: URL.cachesDirectory.appending(path: "Peer"))
         }
       #endif
-      if pairing == nil, hotspot, try phonePair.exists() {
-        pairing = phonePair
-        resumeKey = "pairedReceive"
-      }
-      profile = try pairing?.identity()
-    } catch {
-      send(.failure(message: "Couldn’t access the pairing key."))
-      return
-    }
-    send(
-      .launch(
-        name: "FUJI-" + guid.uuidString.prefix(6),
-        hotspot: hotspot, suspends: suspends, profile: profile,
-        camera: defaults.string(forKey: "camera"),
-        resume: defaults.bool(forKey: resumeKey ?? "receive")))
+      let profile = try pairing.exists() ? pairing.identity() : nil
+      var resume = defaults.bool(forKey: profile == nil ? "receive" : "pairedReceive")
+      #if DEBUG && targetEnvironment(simulator)
+        if defaults.bool(forKey: "LiveTestPeer") { resume = defaults.bool(forKey: "receive") }
+      #endif
+      connect(
+        .launch(
+          Launch(
+            camera: defaults.string(forKey: "camera"), paired: profile,
+            resume: resume)))
+    } catch { connect(.failure(error.localizedDescription)) }
     #if DEBUG
-      let index = defaults.integer(forKey: "ShowTab")
       if defaults.object(forKey: "ShowTab") != nil,
-        view.destinations.indices.contains(index)
+        view.destinations.indices.contains(defaults.integer(forKey: "ShowTab"))
       {
-        send(.navigate(tab: view.destinations[index].id))
+        send(.navigate(view.destinations[defaults.integer(forKey: "ShowTab")].tab))
       }
-      #if targetEnvironment(simulator)
-        if defaults.bool(forKey: "ShowPairing") {
-          invoke("pair")
-          if defaults.bool(forKey: "ShowTestCode") {
-            entry.name = "Test Hotspot"
-            entry.password = "test1234"
-            invoke("showCode")
-          }
-        }
-      #endif
-      if defaults.bool(forKey: "ShowImported") { invoke("imported") }
-      if defaults.bool(forKey: "Geotag") { invoke("geotag") }
-      if defaults.bool(forKey: "Register") { invoke("register") }
+      if defaults.bool(forKey: "ShowPairing") { connect(.pair) }
+      if defaults.bool(forKey: "Geotag") { connect(.geotag) }
+      if defaults.bool(forKey: "Register") { connect(.register) }
     #endif
   }
-  func record(_ message: String) {
-    var line = Date().ISO8601Format() + "  " + message
-    #if os(iOS)
-      let level = UIDevice.current.batteryLevel
-      if level >= 0 { line += " · \(Int((level*100).rounded()))%" }
-    #endif
-    send(.activity(message: line))
-  }
-  func invoke(_ action: String, id: String? = nil, handle: UInt32? = nil) {
-    send(.invoke(action: action, id: id, handle: handle))
-  }
-  func send(_ input: Input) {
-    pending.append(input)
-    guard !dispatching else { return }
-    dispatching = true
-    defer { dispatching = false }
-    while !pending.isEmpty {
-      let next = core.dispatch(pending.removeFirst(), previous: view)
-      view = next.view
-      for effect in next.effects { execute(effect) }
+  func recipe(_ input: LibraryEvent) { send(.library(input)) }
+  func connect(_ input: Connect) { send(.connection(input)) }
+  func importRecipe(_ url: URL) { Task { recipe(await files.read(url)) } }
+  func send(_ event: CompanionTypes.Event) {
+    do { try consume(core.update(event)) } catch {
+      preconditionFailure("Crux update failed: \(error)")
     }
   }
-
-  private func execute(_ command: Operation) {
-    switch command {
-    case .loadRecipes:
-      Task { recipe(await recipes.load()) }
-    case .saveRecipes(let request, let content):
-      Task { recipe(await recipes.save(request, content: content)) }
-    case .renderCode(let request):
-      let status = entry.render(for: phonePair)
-      send(.pairingResult(request: request, status: status))
-    case .clearCode:
-      entry.clear()
-    case .savePairing(let request):
-      do {
-        try entry.save(in: phonePair)
-        let profile: String
-        do {
-          profile = try phonePair.identity()
-        } catch {
-          try phonePair.forget()
-          throw error
+  private func resolve(_ id: UInt32, _ output: () throws -> [UInt8]) {
+    do { try consume(core.resolve(id, output())) } catch {
+      preconditionFailure("Crux response failed: \(error)")
+    }
+  }
+  private func consume(_ requests: [Request]) throws {
+    if requests.contains(where: { if case .render = $0.effect { true } else { false } }) {
+      view = try core.view()
+    }
+    for request in requests {
+      switch request.effect {
+      case .render: break
+      case .authorize:
+        Task {
+          let access = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+          resolve(request.id) {
+            try Grant(allowed: access == .authorized || access == .limited).bincodeSerialize()
+          }
         }
-        pairing = phonePair
-        resumeKey = "pairedReceive"
-        send(.pairingResult(request: request, status: 0, profile: profile))
-      } catch {
-        send(.pairingResult(request: request, status: -3))
-      }
-    case .forgetPairing(let request):
-      do {
-        try pairing?.forget()
-        pairing = nil
-        defaults.removeObject(forKey: "pairedReceive")
-        resumeKey = "receive"
-        send(.pairingResult(request: request, status: 0))
-      } catch {
-        send(.pairingResult(request: request, status: -3))
-      }
-    case .beginTransfer(let request):
-      runtime.begin(request) { [weak self] id in self?.send(.transferExpired(request: id)) }
-    case .endTransfer(let request):
-      runtime.end(request)
-    case .loadHistory(let retry):
-      Task {
-        let app = core
-        await Task.detached(priority: .utility) {
-          fm_restore_history(app.pointer, Library.folder.path, retry) { asset in
-            let access = PHPhotoLibrary.authorizationStatus(for: .readWrite)
-            guard let asset, access == .authorized || access == .limited else { return false }
-            return PHAsset.fetchAssets(
-              withLocalIdentifiers: [String(cString: asset)], options: nil
-            ).firstObject != nil
+      case .asset(let task):
+        assets.perform(task) { [weak self] result in
+          self?.resolve(request.id) { try result.bincodeSerialize() }
+        }
+      case .file(let file):
+        Task {
+          switch file {
+          case .loadRecipes: recipe(await files.load())
+          case .saveRecipes(let id, let content): recipe(await files.save(id, content: content))
           }
-        }.value
-        send(.refresh)
+        }
+      case .device(let device): execute(device)
+      case .write(let target):
         #if DEBUG
-          if defaults.bool(forKey: "ShowPhoto"), let first = view.history.first {
-            invoke("open", id: first.id)
-            if defaults.bool(forKey: "ShowInfo") { invoke("info") }
+          precondition(studio)
+          let answer = outcome
+          Task {
+            try? await Task.sleep(for: .milliseconds(650))
+            if answer == .confirmed { simulatedCurrent[target.camera] = target.setting }
+            resolve(request.id) { try answer.bincodeSerialize() }
           }
+        #else
+          resolve(request.id) { try Outcome.rejected.bincodeSerialize() }
+        #endif
+      case .read(let target):
+        #if DEBUG
+          precondition(studio)
+          resolve(request.id) {
+            try Current(setting: simulatedCurrent[target.camera]).bincodeSerialize()
+          }
+        #else
+          preconditionFailure("No camera settings adapter")
         #endif
       }
-    case .preferences(let camera, let resume):
-      if pairing == nil {
-        defaults.set(camera, forKey: "camera")
-      }
-      if let resumeKey { defaults.set(resume, forKey: resumeKey) }
-    case .authorizePhotos(let run):
-      Task {
-        let result = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
-        send(
-          .permission(
-            run: run,
-            granted: result == .authorized || result == .limited))
-      }
-    case .receive(let run, let live, let camera):
-      if camera == nil || live { requestLocalNetworkAccess() }
-      var key: [UInt8]?
-      if live {
-        do {
-          guard let pairing else { throw CocoaError(.fileNoSuchFile) }
-          key = try pairing.key()
-        } catch {
-          send(.failure(message: error.localizedDescription))
-          send(.ended(run: run))
-          return
+    }
+  }
+  private func execute(_ device: Device) {
+    switch device {
+    case .receive(let request):
+      requestLocalNetworkAccess()
+      do {
+        let key = request.paired ? try pairing.key() : nil
+        let receiver = Worker(core: core) { [weak self] input in
+          DispatchQueue.main.async {
+            guard let self else { return }
+            if case .ended = input { self.worker = nil }
+            self.connect(input)
+          }
         }
-      }
-      let options = Options(
-        name: view.destination, camera: camera,
-        guid: withUnsafeBytes(of: guid.uuid) { Array($0) }, liveOnly: live, liveKey: key)
-      let receiver = Worker(core: core) { [weak self] event in
-        DispatchQueue.main.async { self?.send(event) }
-      }
-      worker = receiver
-      DispatchQueue.global(qos: .utility).async { [weak self] in
-        receiver.run(options)
-        DispatchQueue.main.async {
-          self?.worker = nil
-          self?.send(.ended(run: run))
+        worker = receiver
+        let camera = request.camera
+        DispatchQueue.global(qos: .utility).async { [guid] in
+          receiver.run(camera: camera, guid: guid, key: key)
         }
+        #if DEBUG
+          if defaults.bool(forKey: "BrowseNext") { connect(.browse(.choose(enabled: true))) }
+        #endif
+      } catch {
+        connect(.failure(error.localizedDescription))
+        connect(.ended)
       }
-      #if DEBUG
-        if camera != nil && defaults.bool(forKey: "BrowseNext") { invoke("choose") }
-      #endif
+    case .beginTransfer(let id): runtime.begin(id) { [weak self] in self?.connect(.expired($0)) }
+    case .endTransfer(let id): runtime.end(id)
     case .stop: if let worker { fm_receiver_stop(worker.token) }
-    case .gallery(let input):
-      guard let worker, let data = try? JSONEncoder().encode(input),
-        fm_gallery_action(worker.token, String(decoding: data, as: UTF8.self))
+    case .gallery(let action):
+      guard let worker, let bytes = try? action.bincodeSerialize(),
+        fm_gallery_action(worker.token, bytes, bytes.count)
       else {
-        send(.failure(message: "Camera is busy."))
-        return
+        return connect(.failure("Camera is busy."))
       }
-    case .authorizeLocation: location.request()
-    case .track(let enabled): location.track(enabled)
-    case .matched: break
-    case .cancelFetch: assets.reset()
-    case .authorizeRead(let request):
-      Task {
-        let access = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
-        send(.photoAccess(access: ReadAccess(access), request: request))
-      }
-    case .fetch(let request, let id): assets.fetch(request, id: id)
-    case .setLocation(let request, let id, let point):
-      assets.setLocation(request, id: id, point: point)
-    case .openUrl(let url):
-      #if os(macOS)
-        NSWorkspace.shared.open(url)
-      #else
-        UIApplication.shared.open(url)
+    case .remember(let name): defaults.set(name, forKey: "camera")
+    case .resume(let enabled):
+      #if DEBUG && targetEnvironment(simulator)
+        if defaults.bool(forKey: "LiveTestPeer") { return }
       #endif
+      defaults.set(enabled, forKey: view.connection.paired ? "pairedReceive" : "receive")
+    case .restore(let token): restore(token)
+    case .check:
+      Task {
+        _ = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+        restore(nil)
+      }
+    case .code: connect(.code(entry.render(for: pairing)))
+    case .saveKey:
+      do {
+        try entry.save(in: pairing)
+        connect(.paired(try pairing.identity()))
+      } catch { connect(.failure(error.localizedDescription)) }
+    case .clear: entry.clear()
+    case .forget:
+      do {
+        try pairing.forget()
+        connect(.forgotten)
+      } catch { connect(.failure(error.localizedDescription)) }
+    case .requestLocation: location.request()
+    case .track(let enabled): location.track(enabled)
+    }
+  }
+  private func restore(_ retry: String?) {
+    Task {
+      let app = core
+      await Task.detached(priority: .utility) {
+        fm_restore_history(app.pointer, Library.folder.path, retry) { asset in
+          let access = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+          guard let asset, access == .authorized || access == .limited else { return false }
+          return PHAsset.fetchAssets(withLocalIdentifiers: [String(cString: asset)], options: nil)
+            .firstObject != nil
+        }
+      }.value
+      connect(.refresh)
     }
   }
 }

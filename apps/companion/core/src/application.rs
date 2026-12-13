@@ -1,0 +1,571 @@
+use crate::inspection::{AssetResult, AssetTask, Inspect, Inspector};
+use crate::{
+    Transfers,
+    connection::{Access, Connect, Connection, ConnectionScreen, Device, Grant},
+    recipes::{Browser, FileTask, Library, LibraryEvent},
+};
+use crux_core::{
+    App, Command,
+    capability::Operation,
+    macros::effect,
+    render::{self, RenderOperation},
+};
+use facet::Facet;
+use serde::{Deserialize, Serialize};
+use std::sync::Arc;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Facet)]
+#[repr(C)]
+pub enum Tab {
+    #[default]
+    Camera,
+    Record,
+    Review,
+    Settings,
+}
+
+#[derive(Serialize, Facet)]
+pub struct Destination {
+    tab: Tab,
+    title: String,
+    symbol: String,
+}
+
+#[derive(Serialize, Deserialize, Facet, Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(C)]
+pub enum Outcome {
+    Confirmed,
+    Rejected,
+    TimedOut,
+    Disconnected,
+}
+
+#[derive(Serialize, Deserialize, Facet, Debug, Clone)]
+pub struct WriteSetting {
+    pub camera: String,
+    pub setting: Option<u64>,
+    pub revision: u64,
+}
+#[derive(Serialize, Deserialize, Facet, Debug, Clone)]
+pub struct ReadCurrent {
+    pub camera: String,
+}
+#[derive(Serialize, Deserialize, Facet, Debug, Clone)]
+pub struct Current {
+    pub setting: Option<u64>,
+}
+impl Operation for ReadCurrent {
+    type Output = Current;
+}
+impl Operation for WriteSetting {
+    type Output = Outcome;
+}
+
+#[derive(Serialize, Deserialize, Facet, Debug, Clone)]
+#[repr(C)]
+pub enum Event {
+    Inspect(Inspect),
+    Navigate(Tab),
+    SelectCamera(String),
+    OpenLibrary,
+    Back,
+    Library(LibraryEvent),
+    Connection(Connect),
+    History,
+    HistoryPage(u32),
+    Apply(WriteSetting),
+    ResetStudio,
+    RefreshCamera,
+    #[serde(skip)]
+    AssetResult {
+        sequence: u64,
+        value: AssetResult,
+    },
+    #[serde(skip)]
+    Completed {
+        target: WriteSetting,
+        result: Outcome,
+    },
+    #[serde(skip)]
+    Refreshed {
+        camera: String,
+        value: Current,
+    },
+    #[serde(skip)]
+    Permission {
+        attempt: u64,
+        grant: Grant,
+    },
+}
+#[effect(facet_typegen)]
+pub enum Effect {
+    Render(RenderOperation),
+    Write(WriteSetting),
+    Read(ReadCurrent),
+    Authorize(Access),
+    Device(Device),
+    File(FileTask),
+    Asset(AssetTask),
+}
+
+#[derive(Default)]
+pub struct Companion {
+    transfers: Arc<Transfers>,
+    studio: bool,
+}
+impl Companion {
+    pub fn new(transfers: Arc<Transfers>, studio: bool) -> Self {
+        Self {
+            transfers,
+            studio: studio && cfg!(any(test, feature = "studio")),
+        }
+    }
+    #[cfg(not(any(test, feature = "studio")))]
+    pub fn initial(&self) -> Model {
+        Model::default()
+    }
+    #[cfg(any(test, feature = "studio"))]
+    pub fn initial(&self) -> Model {
+        if !self.studio {
+            return Model::default();
+        }
+        Model {
+            tab: Tab::Settings,
+            library: true,
+            settings: Library::studio(),
+            cameras: ["X70", "X100T", "X100VI", "X-T5"]
+                .into_iter()
+                .map(|name| Body {
+                    name: name.into(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        }
+    }
+}
+#[derive(Default)]
+struct Body {
+    name: String,
+    current: Option<u64>,
+    pending: bool,
+    revision: u64,
+    uncertain: bool,
+    issue: Option<String>,
+}
+#[derive(Default)]
+pub struct Model {
+    tab: Tab,
+    inspector: Inspector,
+    cameras: Vec<Body>,
+    selected: usize,
+    library: bool,
+    settings: Library,
+    connection: Connection,
+    history: Option<usize>,
+}
+#[derive(Serialize, Facet)]
+pub struct SettingAction {
+    title: String,
+    enabled: bool,
+    target: WriteSetting,
+}
+#[derive(Serialize, Facet)]
+#[repr(C)]
+pub enum SettingsRoute {
+    Library,
+    Detail,
+}
+#[derive(Serialize, Facet)]
+pub struct Favorite {
+    slot: String,
+    value: String,
+}
+
+#[derive(Serialize, Facet)]
+pub struct Screen {
+    destinations: Vec<Destination>,
+    tab: Tab,
+    inspector: Inspector,
+    cameras: Vec<String>,
+    selected: Option<String>,
+    current: Option<u64>,
+    issue: Option<String>,
+    settings_path: Vec<SettingsRoute>,
+    favorites: Vec<Favorite>,
+    settings: Browser,
+    connection: ConnectionScreen,
+    history: Option<u32>,
+    apply: Option<SettingAction>,
+    needs_refresh: bool,
+    can_reset: bool,
+}
+impl Model {
+    fn action(&self) -> Option<SettingAction> {
+        let id = self.settings.applicable()?;
+        let body = self.cameras.get(self.selected)?;
+        let clear = body.current == Some(id);
+        Some(SettingAction {
+            title: if body.pending {
+                "Applying…"
+            } else if clear {
+                "Unselect"
+            } else {
+                "Set as Current"
+            }
+            .into(),
+            enabled: !body.pending && !body.uncertain,
+            target: WriteSetting {
+                camera: body.name.clone(),
+                setting: (!clear).then_some(id),
+                revision: body.revision,
+            },
+        })
+    }
+}
+impl App for Companion {
+    type Event = Event;
+    type Model = Model;
+    type ViewModel = Screen;
+    type Effect = Effect;
+    fn update(&self, event: Event, m: &mut Model) -> Command<Effect, Event> {
+        match event {
+            Event::Inspect(input) if m.history.is_some() && !self.studio => {
+                return m.inspector.update(input, &self.transfers);
+            }
+            Event::Inspect(_) => {}
+            Event::AssetResult { sequence, value } => m.inspector.done(sequence, value),
+            Event::ResetStudio => {
+                if self.studio && !m.cameras.iter().any(|body| body.pending) {
+                    *m = self.initial();
+                }
+            }
+            Event::Navigate(tab) => m.tab = tab,
+            Event::SelectCamera(id) => {
+                if let Some(index) = m.cameras.iter().position(|c| c.name == id) {
+                    m.selected = index;
+                }
+            }
+            Event::OpenLibrary => m.library = true,
+            Event::History => m.history = Some(0),
+            Event::HistoryPage(page) if m.history.is_some() => m.history = Some(page as usize),
+            Event::HistoryPage(_) => {}
+            Event::Back if m.tab == Tab::Review => m.history = None,
+            Event::Back if m.settings.has_detail() => {
+                let event = if m.settings.editing() {
+                    LibraryEvent::Cancel
+                } else {
+                    LibraryEvent::Close
+                };
+                m.settings.update(event, &mut vec![]);
+            }
+            Event::Back => m.library = false,
+            Event::Library(e) => {
+                let mut tasks = vec![];
+                m.settings.update(e, &mut tasks);
+                if !self.studio {
+                    return tasks.into_iter().fold(render::render(), |cmd, t| {
+                        cmd.and(Command::notify_shell(t).build())
+                    });
+                }
+                for task in tasks {
+                    if let FileTask::SaveRecipes { request, .. } = task {
+                        m.settings.update(
+                            LibraryEvent::Saved {
+                                request,
+                                error: None,
+                            },
+                            &mut vec![],
+                        );
+                    }
+                }
+            }
+            Event::Connection(e) if !self.studio => {
+                let mut cmd = render::render();
+                if matches!(e, Connect::Launch(_)) {
+                    let mut files = vec![];
+                    m.settings.load(&mut files);
+                    for f in files {
+                        cmd = cmd.and(Command::notify_shell(f).build());
+                    }
+                }
+                let (tasks, authorize) = m.connection.update(e, &self.transfers);
+                for task in tasks {
+                    cmd = cmd.and(Command::notify_shell(task).build());
+                }
+                if let Some(a) = authorize {
+                    cmd = cmd.and(
+                        Command::request_from_shell(a.clone()).then_send(move |grant| {
+                            Event::Permission {
+                                attempt: a.attempt,
+                                grant,
+                            }
+                        }),
+                    );
+                }
+                return cmd;
+            }
+            Event::Connection(_) => {}
+            Event::Permission { attempt, grant } => {
+                return m
+                    .connection
+                    .grant(attempt, grant.allowed)
+                    .into_iter()
+                    .fold(render::render(), |cmd, t| {
+                        cmd.and(Command::notify_shell(t).build())
+                    });
+            }
+            Event::Apply(target) => {
+                if self.studio
+                    && m.tab == Tab::Settings
+                    && m.library
+                    && m.action().is_some_and(|a| {
+                        a.target.revision == target.revision
+                            && a.enabled
+                            && a.target.camera == target.camera
+                            && a.target.setting == target.setting
+                    })
+                {
+                    let camera = &mut m.cameras[m.selected];
+                    camera.pending = true;
+                    camera.issue = None;
+                    return render::render().and(
+                        Command::request_from_shell(target.clone())
+                            .then_send(move |result| Event::Completed { target, result }),
+                    );
+                }
+            }
+            Event::Completed { target, result } => {
+                if let Some(camera) = m
+                    .cameras
+                    .iter_mut()
+                    .find(|c| c.name == target.camera && c.pending && c.revision == target.revision)
+                {
+                    camera.pending = false;
+                    camera.revision += 1;
+                    match result {
+                        Outcome::Confirmed => camera.current = target.setting,
+                        Outcome::Rejected => {
+                            camera.issue = Some("Camera rejected the setting".into())
+                        }
+                        Outcome::TimedOut | Outcome::Disconnected => {
+                            camera.uncertain = true;
+                            camera.issue = Some(
+                                if result == Outcome::TimedOut {
+                                    "Camera timed out"
+                                } else {
+                                    "Camera disconnected"
+                                }
+                                .into(),
+                            );
+                        }
+                    }
+                }
+            }
+            Event::RefreshCamera => {
+                if let Some(c) = m
+                    .cameras
+                    .get_mut(m.selected)
+                    .filter(|c| c.uncertain && !c.pending)
+                {
+                    c.pending = true;
+                    let camera = c.name.clone();
+                    return render::render().and(
+                        Command::request_from_shell(ReadCurrent {
+                            camera: camera.clone(),
+                        })
+                        .then_send(move |value| Event::Refreshed { camera, value }),
+                    );
+                }
+            }
+            Event::Refreshed { camera, value } => {
+                if let Some(c) = m
+                    .cameras
+                    .iter_mut()
+                    .find(|c| c.name == camera && c.uncertain && c.pending)
+                {
+                    c.current = value.setting;
+                    c.pending = false;
+                    c.uncertain = false;
+                    c.issue = None;
+                    c.revision += 1;
+                }
+            }
+        }
+        render::render()
+    }
+    fn view(&self, m: &Model) -> Screen {
+        let body = m.cameras.get(m.selected);
+        Screen {
+            destinations: [
+                (Tab::Camera, "Camera", "camera"),
+                (Tab::Record, "Record", "record.circle"),
+                (Tab::Review, "Review", "photo.on.rectangle"),
+                (Tab::Settings, "Settings", "slider.horizontal.3"),
+            ]
+            .into_iter()
+            .map(|(tab, t, s)| Destination {
+                tab,
+                title: t.into(),
+                symbol: s.into(),
+            })
+            .collect(),
+            tab: m.tab,
+            inspector: m.inspector.clone(),
+            cameras: m.cameras.iter().map(|c| c.name.clone()).collect(),
+            selected: body.map(|c| c.name.clone()),
+            current: body.and_then(|c| c.current),
+            issue: body.and_then(|c| c.issue.clone()),
+            settings_path: if !m.library {
+                vec![]
+            } else if m.settings.has_detail() {
+                vec![SettingsRoute::Library, SettingsRoute::Detail]
+            } else {
+                vec![SettingsRoute::Library]
+            },
+            favorites: if body.is_some() || m.connection.camera().is_some() {
+                (1..=7)
+                    .map(|i| Favorite {
+                        slot: format!("C{i}"),
+                        value: "Unavailable".into(),
+                    })
+                    .collect()
+            } else {
+                vec![]
+            },
+            settings: m.settings.view(),
+            connection: m
+                .connection
+                .view(&self.transfers, m.history.filter(|_| m.tab == Tab::Review)),
+            history: m.history.map(|p| p as u32),
+            apply: m.action(),
+            can_reset: self.studio && !m.cameras.iter().any(|body| body.pending),
+            needs_refresh: body.is_some_and(|c| c.uncertain),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        connection::Launch,
+        transfer::{Delivery, Receipt},
+    };
+    use crux_core::Core;
+    use fujimod_fuji_wireless::Photo;
+
+    fn studio() -> Core<Companion> {
+        let app = Companion::new(Arc::default(), true);
+        let model = app.initial();
+        Core::new_with(app, model)
+    }
+    #[test]
+    fn writes_are_bound_to_a_camera_and_cannot_replay() {
+        let core = studio();
+        let initial = core.view();
+        assert_eq!(initial.favorites.len(), 7);
+        let apply = Event::Apply(initial.apply.unwrap().target);
+        let mut request = core
+            .process_event(apply.clone())
+            .into_iter()
+            .find_map(|effect| {
+                if let Effect::Write(w) = effect {
+                    Some(w)
+                } else {
+                    None
+                }
+            })
+            .unwrap();
+        assert!(!core.view().apply.unwrap().enabled);
+        assert!(
+            !core
+                .process_event(apply.clone())
+                .iter()
+                .any(|e| matches!(e, Effect::Write(_)))
+        );
+        let _ = core.process_event(Event::SelectCamera("X100T".into()));
+        let _ = core.resolve(&mut request, Outcome::Confirmed).unwrap();
+        assert_eq!(core.view().current, None);
+        let _ = core.process_event(Event::SelectCamera("X70".into()));
+        assert_eq!(core.view().current, Some(1));
+        assert!(
+            !core
+                .process_event(apply)
+                .iter()
+                .any(|e| matches!(e, Effect::Write(_)))
+        );
+        let _ = core.process_event(Event::ResetStudio);
+        assert_eq!(core.view().current, None);
+    }
+    #[test]
+    fn canceled_permission_cannot_start_a_new_run() {
+        let core = Core::<Companion>::new();
+        let _ = core.process_event(Event::Connection(Connect::Launch(Launch {
+            camera: Some("X70".into()),
+            paired: None,
+            resume: false,
+        })));
+        let start = || {
+            core.process_event(Event::Connection(Connect::Start))
+                .into_iter()
+                .find_map(|effect| {
+                    if let Effect::Authorize(a) = effect {
+                        Some(a)
+                    } else {
+                        None
+                    }
+                })
+                .unwrap()
+        };
+        let mut first = start();
+        let _ = core.process_event(Event::Connection(Connect::Stop));
+        let mut second = start();
+        let started = |effects: Vec<Effect>| {
+            effects.into_iter().filter(|effect|matches!(effect,Effect::Device(task) if matches!(task.operation,Device::Receive(_)))).count()
+        };
+        assert_eq!(
+            started(core.resolve(&mut first, Grant { allowed: true }).unwrap()),
+            0
+        );
+        assert_eq!(
+            started(core.resolve(&mut second, Grant { allowed: true }).unwrap()),
+            1
+        );
+    }
+
+    #[test]
+    fn progress_views_do_not_scale_with_import_history() {
+        let service = Arc::new(Transfers::default());
+        let core = Core::new_with(Companion::new(service.clone(), false), Model::default());
+        let size = || bincode::serialized_size(&core.view()).unwrap();
+        let empty = size();
+        for i in 0..1200 {
+            service.archive.lock().unwrap().items.push(Receipt {
+                item: Delivery {
+                    id: i.to_string(),
+                    camera: "X70".into(),
+                    photo: Photo {
+                        filename: format!("DSCF{i:04}.JPG"),
+                        capture_date: "20261212T100000".into(),
+                        size: 100,
+                    },
+                },
+                saved: i as f64,
+                tagged: false,
+                asset_id: None,
+                model: None,
+                shooting: None,
+            });
+        }
+        assert_eq!(empty, size());
+        let _ = core.process_event(Event::Navigate(Tab::Review));
+        let _ = core.process_event(Event::History);
+        let first = size();
+        assert!(first > empty && first < 16384);
+        let _ = core.process_event(Event::HistoryPage(1));
+        assert!(size() < 16384);
+        let _ = core.process_event(Event::Navigate(Tab::Camera));
+        assert!(size() <= empty + 4);
+    }
+}

@@ -19,11 +19,12 @@ use std::{
 };
 
 const PAGE: u32 = 24;
+pub use GalleryAction as Action;
 pub(super) type Actions = mpsc::Receiver<Action>;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "action", rename_all = "camelCase")]
-pub enum Action {
+#[derive(Debug, Clone, Serialize, Deserialize, facet::Facet)]
+#[repr(C)]
+pub enum GalleryAction {
     Choose { enabled: bool },
     Toggle { handle: u32 },
     Next,
@@ -34,30 +35,22 @@ pub enum Action {
 
 #[derive(Clone, Serialize)]
 pub(super) struct Item {
-    handle: u32,
-    id: String,
-    photo: Photo,
-    saved: bool,
-    preview: bool,
-    #[serde(flatten)]
-    state: CellState,
-}
-#[derive(Default, Clone, Serialize)]
-struct CellState {
-    selected: bool,
-    enabled: bool,
-    accessibility: &'static str,
+    pub(crate) handle: u32,
+    pub(crate) id: String,
+    pub(crate) photo: Photo,
+    pub(crate) saved: bool,
+    pub(crate) preview: bool,
 }
 #[derive(Default, Clone, Serialize)]
 pub(super) struct Gallery {
-    count: u32,
-    page: u32,
-    pages: u32,
-    items: Vec<Item>,
-    selected: BTreeMap<u32, Photo>,
-    loading: bool,
+    pub(crate) count: u32,
+    pub(crate) page: u32,
+    pub(crate) pages: u32,
+    pub(crate) items: Vec<Item>,
+    pub(crate) selected: BTreeMap<u32, Photo>,
+    pub(crate) loading: bool,
     #[serde(skip)]
-    done: bool,
+    pub(crate) done: bool,
 }
 
 pub(super) enum Event {
@@ -204,7 +197,6 @@ async fn select<S: AsyncRead + AsyncWrite + Unpin>(
                     photo,
                     saved,
                     preview,
-                    state: CellState::default(),
                 }),
             );
             continue;
@@ -292,67 +284,10 @@ pub(super) async fn receive<S: AsyncRead + AsyncWrite + Unpin>(
     }
 }
 
-impl View {
-    pub(crate) fn project(&self, interactive: bool) -> Self {
-        let mut view = self.clone();
-        if let Some(g) = &mut view.gallery {
-            for item in &mut g.items {
-                let selected = g.selected.contains_key(&item.handle);
-                item.state = CellState {
-                    selected,
-                    enabled: interactive && !item.saved && !g.loading && !g.done,
-                    accessibility: if item.saved {
-                        "Imported"
-                    } else if selected {
-                        "Selected"
-                    } else {
-                        "Not selected"
-                    },
-                };
-            }
-        }
-        view
-    }
-    pub(crate) fn action(&self, action: crate::app::Action, handle: Option<u32>) -> Option<Action> {
-        use crate::app::Action as A;
-        if action == A::Choose && matches!(self.phase, Phase::Listening | Phase::Complete) {
-            return Some(Action::Choose {
-                enabled: !self.choose,
-            });
-        }
-        let g = self.gallery.as_ref()?;
-        if g.done || g.loading {
-            return None;
-        }
-        match action {
-            A::Toggle if g.items.iter().any(|i| !i.saved && Some(i.handle) == handle) => {
-                Some(Action::Toggle { handle: handle? })
-            }
-            A::Next if g.page + 1 < g.pages => Some(Action::Next),
-            A::Previous if g.page > 0 => Some(Action::Previous),
-            A::Download if !g.selected.is_empty() => Some(Action::Download),
-            A::Done => Some(Action::Done),
-            _ => None,
-        }
-    }
-    pub(crate) fn gallery_info(&self) -> Option<(usize, String)> {
-        self.gallery.as_ref().map(|g| {
-            (
-                g.selected.len(),
-                if g.pages > 1 {
-                    format!("{} / {}", g.page + 1, g.pages)
-                } else {
-                    String::new()
-                },
-            )
-        })
-    }
-}
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Companion;
-    use crux_core::Core;
+    use crate::Transfers;
 
     fn item(handle: u32, saved: bool) -> Item {
         Item {
@@ -365,15 +300,14 @@ mod tests {
             },
             saved,
             preview: false,
-            state: CellState::default(),
         }
     }
 
     #[test]
     fn selection_is_limited_to_unsaved_items_and_expires_with_the_offer() {
-        let core = Core::<Companion>::new();
+        let core = Transfers::default();
         let send = |event| {
-            let _ = core.process_event(AppEvent::Browse(event));
+            core.observe(AppEvent::Browse(event));
         };
         send(Event::Open(PAGE + 1));
         send(Event::Add(item(25, true)));
@@ -383,7 +317,7 @@ mod tests {
             send(Event::Input(Action::Toggle { handle }));
         }
         send(Event::Input(Action::Next));
-        let second = core.view().receiver.gallery.unwrap();
+        let second = core.receiver().gallery.unwrap();
         assert_eq!(second.page, 1);
         assert!(second.items.is_empty());
         assert_eq!(second.selected.keys().copied().collect::<Vec<_>>(), [24]);
@@ -391,11 +325,11 @@ mod tests {
         send(Event::Ready);
         send(Event::Input(Action::Toggle { handle: 1 }));
         send(Event::Input(Action::Download));
-        let chosen = core.view().receiver.gallery.unwrap();
+        let chosen = core.receiver().gallery.unwrap();
         assert!(chosen.done);
         assert_eq!(chosen.selected.len(), 2);
-        let _ = core.process_event(AppEvent::Finished(Progress::default()));
-        assert!(core.view().receiver.gallery.is_none());
-        assert!(!core.view().receiver.choose);
+        core.observe(AppEvent::Finished(Progress::default()));
+        assert!(core.receiver().gallery.is_none());
+        assert!(!core.receiver().choose);
     }
 }

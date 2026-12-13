@@ -1,6 +1,6 @@
 use crate::{
-    Application, Event, Shell,
-    app::{Delivery, Input, Receipt},
+    Shell,
+    transfer::{Delivery, Interrupted, Receipt, Transfers},
 };
 use fujimod_fuji_wireless::{Error, Photo, Result, import::Destination};
 use sha2::{Digest, Sha256};
@@ -201,9 +201,13 @@ impl Destination for Inbox<'_> {
             restore_locked(self.shell.core, self.folder, None, |_| false);
             return Err(fail(error));
         }
-        self.shell.core.dispatch(Event::Input(Input::Saved {
-            item: publication.receipt.clone(),
-        }));
+        self.shell
+            .core
+            .archive
+            .lock()
+            .unwrap()
+            .items
+            .push(publication.receipt.clone());
         Ok(())
     }
 }
@@ -232,7 +236,7 @@ fn read_receipt(path: &Path) -> Option<Receipt> {
 }
 
 pub(super) fn restore(
-    app: &Application,
+    app: &Transfers,
     folder: &Path,
     retry: Option<&str>,
     exists: impl Fn(&str) -> bool,
@@ -242,7 +246,7 @@ pub(super) fn restore(
 }
 
 fn restore_locked(
-    app: &Application,
+    app: &Transfers,
     folder: &Path,
     retry: Option<&str>,
     exists: impl Fn(&str) -> bool,
@@ -277,16 +281,20 @@ fn restore_locked(
             } else if retry == Some(token.as_str()) && fs::remove_file(&path).is_ok() {
                 continue;
             }
-            interrupted.push(crate::app::Interrupted {
+            interrupted.push(Interrupted {
                 token,
                 item: receipt.item,
             });
         }
     }
-    app.dispatch(Event::Input(Input::History {
-        items: history(folder),
-        interrupted: Some(interrupted),
-    }));
+    let mut archive = app.archive.lock().unwrap();
+    archive.items = history(folder);
+    archive.items.sort_by(|a, b| {
+        a.saved
+            .total_cmp(&b.saved)
+            .then_with(|| a.item.id.cmp(&b.item.id))
+    });
+    archive.interrupted = interrupted;
 }
 
 pub(super) fn history(folder: &Path) -> Vec<Receipt> {
@@ -302,14 +310,15 @@ pub(super) fn history(folder: &Path) -> Vec<Receipt> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Application;
     use futures_lite::future::block_on;
-    use std::{
-        ffi::{c_char, c_void},
-        sync::atomic::AtomicBool,
-    };
+    use std::{ffi::c_void, sync::atomic::AtomicBool};
 
-    extern "C" fn without_receipt(_: *mut c_void, _: *const c_char, _: *mut Publication) -> bool {
+    extern "C" fn without_receipt(
+        _: *mut c_void,
+        _: *const u8,
+        _: usize,
+        _: *mut Publication,
+    ) -> bool {
         true
     }
     #[test]
@@ -335,14 +344,19 @@ mod tests {
 
     #[test]
     fn receipt_reopens_only_for_the_committed_camera_and_photo() {
-        extern "C" fn publish(_: *mut c_void, _: *const c_char, output: *mut Publication) -> bool {
+        extern "C" fn publish(
+            _: *mut c_void,
+            _: *const u8,
+            _: usize,
+            output: *mut Publication,
+        ) -> bool {
             unsafe { crate::fm_prepare_photo(output, c"asset".as_ptr(), true) }
         }
         let folder = std::env::temp_dir().join(format!("companion-receipt-{}", std::process::id()));
         let shell = Shell {
             context: std::ptr::null_mut(),
             callback: publish,
-            core: &Application::default(),
+            core: &Transfers::default(),
             canceled: &AtomicBool::new(false),
         };
         // A complete EXIF APP1 with a single ISO tag in the Exif subdirectory.
@@ -388,11 +402,9 @@ mod tests {
     }
     #[test]
     fn recovery_requires_an_exact_asset_or_an_explicit_current_retry() {
-        use crate::app::Operation;
-        use serde_json::json;
         let folder =
             std::env::temp_dir().join(format!("companion-recovery-{}", std::process::id()));
-        let app = Application::default();
+        let app = Transfers::default();
         let shell = Shell {
             context: std::ptr::null_mut(),
             callback: without_receipt,
@@ -423,49 +435,40 @@ mod tests {
             attempt.prepare(asset, true).unwrap();
             assert!(attempt.prepare("replacement", false).is_err());
         };
-        let send = |input| app.dispatch(Event::Input(serde_json::from_value(input).unwrap()));
-        let actions =
-            || serde_json::to_value(send(json!({"refresh":{}})).view).unwrap()["recovery"].clone();
+        let tokens = || {
+            app.archive
+                .lock()
+                .unwrap()
+                .interrupted
+                .iter()
+                .map(|p| p.token.clone())
+                .collect::<Vec<_>>()
+        };
         interrupt("first");
         restore(&app, &folder, None, |_| false);
-        assert_eq!(actions(), json!([]));
-        send(json!({"launch":{"camera":"camera","name":"test","resume":false}}));
         assert!(!inbox.saved("camera", &photo));
         assert!(matches!(
             block_on(inbox.resume("camera", &photo)),
             Err(Error::Canceled)
         ));
         assert!(block_on(inbox.resume("another", &photo)).is_ok());
-        let pending = &actions()[0];
-        assert_eq!(pending["title"], photo.filename);
-        let invoke = |action, token| send(json!({"invoke":{"action":action,"id":token}}));
-        let token = pending["id"].as_str().unwrap();
-        assert!(invoke("allowReimport", "old").effects.is_empty());
-        let check = invoke("checkImport", token);
-        let [Operation::AuthorizeRead { request }] = &check.effects[..] else {
-            panic!()
-        };
-        assert!(invoke("allowReimport", token).effects.is_empty());
-        send(json!({"photoAccess":{"access":"denied","request":request}}));
-        assert!(actions()[0]["check"].is_null());
-        let retry = invoke("allowReimport", token);
-        assert!(
-            matches!(&retry.effects[..], [Operation::LoadHistory{retry:Some(choice)}] if choice==token)
-        );
+        let token = &tokens()[0];
+        restore(&app, &folder, Some("old"), |_| false);
+        assert_eq!(&tokens()[0], token);
         restore(&app, &folder, Some(token), |_| false);
         assert!(block_on(inbox.resume("camera", &photo)).is_ok());
-        assert_eq!(actions(), json!([]));
+        assert!(tokens().is_empty());
 
         interrupt("second");
         restore(&app, &folder, Some(token), |asset| asset == "first");
         assert!(!inbox.saved("camera", &photo));
-        let current = actions()[0]["id"].as_str().unwrap().to_owned();
-        assert_ne!(token, current);
+        let current = tokens()[0].clone();
+        assert_ne!(token, &current);
         // A positive lookup takes precedence even if the user asked to retry.
         restore(&app, &folder, Some(&current), |asset| asset == "second");
         restore(&app, &folder, None, |_| panic!("already saved"));
         assert!(inbox.saved("camera", &photo));
-        assert_eq!(actions(), json!([]));
+        assert!(tokens().is_empty());
         let receipts = history(&folder);
         assert_eq!(receipts.len(), 1);
         assert!(receipts[0].tagged);
@@ -477,7 +480,12 @@ mod tests {
 
     #[test]
     fn failed_transaction_releases_the_offer() {
-        extern "C" fn reject(_: *mut c_void, _: *const c_char, out: *mut Publication) -> bool {
+        extern "C" fn reject(
+            _: *mut c_void,
+            _: *const u8,
+            _: usize,
+            out: *mut Publication,
+        ) -> bool {
             unsafe {
                 crate::fm_prepare_photo(out, c"aborted".as_ptr(), false);
             }
@@ -487,7 +495,7 @@ mod tests {
         let shell = Shell {
             context: std::ptr::null_mut(),
             callback: reject,
-            core: &Application::default(),
+            core: &Transfers::default(),
             canceled: &AtomicBool::new(false),
         };
         let photo = Photo {
@@ -512,7 +520,7 @@ mod tests {
         let shell = Shell {
             context: std::ptr::null_mut(),
             callback: without_receipt,
-            core: &Application::default(),
+            core: &Transfers::default(),
             canceled: &AtomicBool::new(false),
         };
         let photo = Photo {

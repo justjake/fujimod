@@ -19,10 +19,11 @@ mise and Rust via rustup. From this directory run
 mise install resvg@0.51.0
 mise exec -- rustup target add aarch64-apple-ios-sim aarch64-apple-ios
 cd apple
-mise exec github:yonaskolb/XcodeGen@2.49.1 -- xcodegen generate
+./generate.sh
 open Companion.xcodeproj
 ```
 
+Run `./generate.sh` again whenever the shared Rust event, effect or view types change.
 Use Companion for iOS 18 or later and CompanionMac for macOS 15 or later.
 Both schemes share the SwiftUI sources and build the Crux core for their target.
 Each renders the website’s [camera SVGs](../web/src/ui/camera-illustrations)
@@ -58,23 +59,23 @@ Android emulator. See [binding decisions and test coverage](BRIDGE.md).
 
 ## Photo info
 
-Open an imported photo and tap Info. On new JPEG imports the receiver reads
+Open a photo in Review → Import History. On new JPEG imports the receiver reads
 exposure, lens, dimensions and film simulation when available from the same
 bounded header used to identify the camera. The app uses the shared Fujifilm
 MakerNote mapping and stores only selected fields in the local receipt.
-Opening Info requires no additional Photos access. A missing or unsupported
+Reading the metadata requires no additional Photos access. A missing or unsupported
 header leaves the import details available. Existing receipts keep their
 original information.
 
-## Recipes
+## Custom settings
 
-Open Recipes without pairing to create a local recipe or import a named JSON or
+Open Settings → Library without pairing to create a local recipe or import a named JSON or
 JSN file. The library searches names, films and authors. Custom film documents
 with a base film are available for reference and JSON sharing. Imported settings
 outside the editor, including processor overrides, stay in the file.
 
 Edit changes the local copy. Remix saves a separate file for protected recipes
-and credited originals, retaining the original author and source. My Recipes
+and credited originals, retaining the original author and source. Mine
 includes remixes. Share QR uses the [FujiMod recipe format](../../crates/qr/README.md)
 when the document fits. Share JSON remains available for larger documents.
 
@@ -94,42 +95,21 @@ have no confirmed assignment.
    source addresses but provides no cryptographic authentication.
 2. Allow Photos additions. The app remembers one registered camera and
    resumes listening on launch until stopped. To change cameras, stop the
-   receiver and choose Register camera in Camera settings.
+   receiver and choose Register Another Camera on Camera.
 3. For geotags, match the camera clock to the phone's local time and turn on
-   Geotag photos before shooting. Leave it on until the import finishes.
+   Geotag on Import before shooting. Leave it on until the import finishes.
    The app requests approximate location by default and enables background
    updates only during this session. iOS can suspend or terminate an app.
 4. In PLAYBACK MENU, select PC AUTO SAVE and the registered destination.
    By default the receiver imports all unsaved photos and listens again.
 
-### Photos
+### Review
 
-For a selective import, open **Photos → On Camera → Choose photos** before
-step 4. This applies to the next offer only. The receiver reads up to 24
-entries per page, newest first. It requests advertised thumbnails and shows
-filenames when no preview is available. Selections carry across pages.
-Choose Import to download the selected originals or Done to leave. The
-receiver aborts after two minutes without input. The camera may time out
-sooner. Unselected photos remain eligible for future automatic imports.
-
-**Imported** shows local previews and receipts. New imports store the
-Apple Photos identifier when available. Viewing a full-size photo or
-changing its location requires read/write permission for that asset.
-The filmstrip, swipes and arrow keys select adjacent imports. Tap the
-image to hide or restore the controls. Swipe while the controls are hidden
-to keep browsing. Pinch or double-tap to zoom and drag to pan. With read access the viewer requests
-the full image on open. Otherwise the expand action asks for that access.
-Cancel loading returns to the preview and ignores late image callbacks.
-Move the map to position the crosshair before saving a location. This
-changes the asset in Apple Photos. The receipt keeps the import-time
-geotag status.
-
-The Crux core matches the nearest usable fix within five minutes of capture,
-with a reported horizontal uncertainty up to 5 km. Samples stay in memory and
-are erased when geotagging stops. A match sets the location on the Photos
-asset. The original bytes and the camera's location settings are unchanged.
-The activity log records session events and available battery readings.
-It excludes image contents and coordinates.
+Turn on **Choose photos** in Camera before an offer. Use Review to select
+unsaved originals from the current camera and import them. Selection spans
+pages within the offer. Done ends browsing. The clock button opens Import
+History. Tap a receipt to see its preview and metadata. Open Original asks
+for access to Photos and enables location updates on editable assets.
 
 ## Moving the prototype into Crux
 
@@ -146,25 +126,23 @@ with simulated or real camera responses.
 6. [Preserve flexibility in the underlying data model](#6-preserve-flexibility-in-the-underlying-data-model)
 7. [Make cross-platform parity enforceable](#7-make-cross-platform-parity-enforceable)
 
-See also [why the app uses JSON](#why-the-app-uses-json-today),
-[what to rebuild](#what-to-rebuild-after-the-redesign) and the
-[implementation order](#implementation-order).
+See [how the bridge works](BRIDGE.md) and the [implementation order](#implementation-order).
 
 ### Starting point
 
 | Component | What works today |
 | --- | --- |
 | [Crux application](core/src/lib.rs) | One app for the lifetime of the process, with a Rust model, update function and shared actions |
-| [SwiftUI shell](apple/Sources/Companion.swift) | The earlier Camera, Photos, Settings and Recipes tabs |
-| [Receiver](core/src/app.rs) | Permission handling, import lifecycle, saved receipts and recovery |
+| [SwiftUI shell](apple/Sources/Companion.swift) | Camera, Record, Review and Settings. Record is a placeholder for live view |
+| [Receiver](core/src/connection.rs) | Permission handling, import lifecycle, saved receipts and recovery |
 | [Offline library](core/src/recipes.rs) | Search, editing, protection, remixing and export. Camera slot assignments are still unavailable. |
-| [Kotlin binding](android/src/main/kotlin/com/fujimod/companion/CompanionCore.kt) | Part of the same model and tests against Rust. Compose and device adapters remain to be built. |
+| [Kotlin binding](android/src/main/kotlin/com/fujimod/companion/CompanionCore.kt) | Generated views and tests against Rust. Compose and device adapters remain to be built. |
 | SwiftUI prototype | Separate design study with simulated behavior |
 
-The [interactive design study](https://fujimod-companion.pages.dev/docs/design/app/)
+The [interactive design study](https://fujimod.com/docs/design/app/)
 shows the target experience using linked SwiftUI captures and sample data.
 Use it to review the interactions. The [four destinations](SPEC.md#four-destinations)
-below are the planned replacement for the current tabs.
+below describe the intended scope of the new tabs.
 
 | Tab | Responsibilities |
 | --- | --- |
@@ -226,7 +204,7 @@ frames and credentials out of the view model.
 
 ### 3. Model screens semantically
 
-The [custom setting detail](https://fujimod-companion.pages.dev/docs/design/app/#look7)
+The [custom setting detail](https://fujimod.com/docs/design/app/#look7)
 needs to express which actions matter most. The proposed Rust view model
 groups them by purpose, leaving their layout to the native app.
 
@@ -252,7 +230,7 @@ Control {
 }
 ```
 
-The existing [Control](core/src/presentation.rs) carries the action, title,
+The proposed Control carries the action, title,
 icon role and availability. The proposed action carries the IDs of the camera
 and setting shown in the detail. Crux supplies **Set as Current** and
 **Assign to C1–C7** first, then **Remix**, **Protect** or **Unprotect**,
@@ -275,8 +253,17 @@ types. The shell forwards the chosen action and Rust rechecks its target.
 
 ### 4. Build a permanent Design Studio
 
-Build this first. Add a development-only scenario picker and a launch
-argument to open any scenario directly in the app or simulator.
+The first scenario is **Settings → Library → Evergreen**. Launch an installed
+Debug app with one of `-Studio success`, `-Studio reject`, `-Studio timeout`
+or `-Studio disconnect`. The hammer menu changes the next reply and resets
+the scenario. Switch cameras while a write is pending to test isolation.
+
+```sh
+xcrun simctl launch --terminate-running-process "$UDID" com.fujimod.companion -Studio success
+```
+
+The full scenario picker below is the design target. Add each scenario as
+its feature becomes available.
 
 ```text
 Design Studio
@@ -369,13 +356,10 @@ important interactions through Swift and Kotlin with the same capabilities.
 Check routes, action order, enabled states, effects and outcomes. Test layout
 and accessibility separately on each platform.
 
-**What is the receiver contract?** It's our name for one shared test case.
-[receiver.json](contracts/receiver.json) lists inputs and expected answers.
-The [Rust](core/src/app.rs), [Swift](apple/Tests/ContractTests.swift) and
-[Kotlin](android/src/test/kotlin/com/fujimod/companion/ContractTest.kt)
-tests replay it through the same Rust app. For example, the receiver listens
-for incoming photos. What if the user changes their mind during permission
-setup?
+The [Rust](core/src/application.rs), [Swift](apple/Tests/BridgeTests.swift)
+and [Kotlin](android/src/test/kotlin/com/fujimod/companion/BridgeTest.kt)
+tests use native typed calls to the same application. For example, the
+receiver must handle a user changing their mind during permission setup.
 
 ```text
 Start receiving     → ask for Photos access for run 1
@@ -383,50 +367,22 @@ Stop                → return to idle
 Grant arrives late  → stay idle, start no worker
 ```
 
-This file is test data, independent of the camera protocol and Crux. It
-never ships instructions to the running app. A shared example earns its
-place when it catches a difference across bindings. Keep purely internal
-rules in Rust tests. Reuse studio scenarios where they cover the same
-behavior. No separate JSON file or approval step is required per feature.
+Keep internal rules in Rust tests. Use binding tests for differences in
+serialization, request handling and outcomes. A new menu item using an
+existing control and effect should need no handwritten native changes.
 
-Try generated Swift and Kotlin types early, while the screens are still
-small. A new menu item using an existing control and effect should need
-no handwritten native changes.
+### What changed in the redesign
 
-### Why the app uses JSON today
+We replaced the original application model, navigation, effects, screen
+projections, JSON dispatcher and handwritten binding types. The new
+[Crux app](core/src/application.rs) uses the standard Bridge with generated
+Swift and Kotlin types. The [binding decision](BRIDGE.md) explains request
+IDs, serialization and the worker lifetime.
 
-We use Crux's `App`, `Core`, `Command`, update and view functions. We
-wrote the layer that carries values between Rust and native code. Three
-choices are easy to confuse.
-
-| Choice | Today's app | Crux 0.17 standard path |
-| --- | --- | --- |
-| How updates travel | One call returns the view and ordered operations. The shell sends results as new inputs. | [Bridge](https://docs.rs/crux_core/0.17.0/crux_core/bridge/struct.Bridge.html) returns requests. The shell reads the view separately and uses a request ID to answer work that expects a response. |
-| How values become bytes | JSON through Swift's C interface and Kotlin's JNI interface | The default Bridge uses bincode, a binary encoding. |
-| Who defines the native types | Handwritten Swift and Kotlin types mirror Rust. Kotlin covers only part of the view. | Crux can [generate Swift and Kotlin types](https://docs.rs/crux_core/0.17.0/src/crux_core/type_generation/facet.rs.html) from Rust definitions. |
-
-The receiver can report progress while a user taps. Today Rust holds a lock
-across the update and view read so a later event cannot change the snapshot
-in between. It also skips unchanged import history. JSON was convenient
-for this small, custom reply using existing native decoders. **The lock
-provides ordering. JSON only encodes the values.** We can serialize access
-to the standard Bridge too. Maintaining three sets of types is the cost
-that grows with every new screen.
-
-### What to rebuild after the redesign
-
-Start fresh on the four-tab navigation, screen models and layouts. Keep
-the receiver, photo publication and recovery, location matching, custom
-setting file handling and their tests. A blank app would have to rediscover
-cases like Stop during permission setup or interruption while saving a photo.
-
-Use **Set as Current** to try the standard Bridge and generated types in
-both shells before expanding the handwritten interface. Route worker
-events and UI events through one owner. Verify correct ordering, late
-replies and large-library updates. If it works, migrate the existing
-app a workflow at a time and remove the old interface. Keep any custom
-piece only for a demonstrated gap. See the [binding comparison](BRIDGE.md)
-for the experiment and what to measure.
+The receiver, PhotoKit publication and recovery, location matching, custom
+setting file handling and their tests remain. Camera and system responses
+can arrive after a screen closes. Keep the rules for those cases independent
+of screen layout.
 
 ### Implementation order
 
@@ -451,18 +407,11 @@ without rewriting that behavior for each platform.
 
 ## Architecture
 
-The [current bridge](BRIDGE.md) returns an immutable view and ordered
-operations from the same update. Swift uses the C ABI and Kotlin uses JNI.
-Both send typed inputs as JSON to the same Rust dispatcher. The shell
-serializes inputs and executes each operation once. See the
-[architecture decision](SPEC.md#crux-application-architecture).
-
-The Apple shell owns one long-lived Rust application. UI events, worker
-events and permission results pass through Crux. The model in
-[app.rs](core/src/app.rs) owns navigation, registration, receiver lifecycle,
-history, location matching and photo selection. [presentation.rs](core/src/presentation.rs)
-projects native destinations, actions, settings sections and detail state.
-The worker borrows the same application for each receiving session.
+One [Crux application](core/src/application.rs) owns navigation and screen
+state. [Connection](core/src/connection.rs) manages the receiver and
+permissions. [Library](core/src/recipes.rs) handles local settings and drafts.
+[Inspection](core/src/inspection.rs) tracks requests against original photos.
+See the [architecture decision](SPEC.md#crux-application-architecture).
 
 ### Receiver and platform adapters
 
@@ -475,19 +424,11 @@ Crux requests additional execution time during a transfer. The Apple shell
 releases the system task when the transfer ends or time expires. Waiting for
 the next shot holds no task. Geotagging remains an independent opt-in.
 
-[Session.swift](apple/Sources/Session.swift) interprets commands and publishes
-immutable snapshots. The shell links a static library through a JSON/C
-interface. Swift Codable enums carry typed events and effects. Menu actions
-are opaque IDs. The core orders metadata rows, supplies adjacent preview IDs
-and decides which controls to show. The renderer handles gesture movement,
-native transitions, date and size formatting, and image decoding. The core
-matches each authorization, image load and location write to a request ID
-so a canceled request cannot finish a later attempt on the same photo.
+[Session.swift](apple/Sources/Session.swift) handles Crux requests on the main
+actor. The worker runs independently and signals changes to the transfer
+store. The app loads a page of receipts when Import History is visible.
+Photos, location, secure storage and system sharing use native adapters.
 
-Platform adapters provide location, Photos access, preference
-storage and the synchronous PhotoKit publication callback. Rust stages
-and commits receipts and restores the library off the UI thread. Progress
-frames carry a library revision so unchanged receipts stay out of the bridge.
 The Rust worker uses
 [fuji-wireless](../../crates/fuji-wireless/README.md) for discovery and transfers.
 The Kotlin binding projects camera and menu state. Android still needs
@@ -509,36 +450,15 @@ verify an existing copy, reimporting may duplicate it.
 
 ## Repeatable tests
 
-Run the Companion scheme on a simulator. The unit tests check the Swift
-bridge and location matching. The UI tests exercise photo sources,
-navigation, Settings and the viewer. Use the local peer below to import
-at least two distinct JPEGs before running the viewer tests.
-
-Use separate runs for the two Photos authorization states. With add-only
-access, run `testCancelPendingPhotoRequest`. With read/write access, run
-the full-size and location tests. The round-trip test runs only in the
-simulator. It uses the most recent import if it is an untagged photo from
-`FUJIFILM-X70-TEST`, adds a location, verifies the readback and removes it.
-
-For an isolated simulator with the app installed and test photos imported,
-set `UDID` to the simulator identifier. Run from `apple` with XcodeGen's
-project already generated.
-
-```sh
-xcrun simctl privacy "$UDID" grant photos com.fujimod.companion
-xcodebuild -scheme Companion -destination "platform=iOS Simulator,id=$UDID" \
-  -parallel-testing-enabled NO -jobs 2 CODE_SIGN_IDENTITY=- test
-```
-
-The cancellation UI case requires an add-only session, so it skips when
-full access is granted. The bridge test checks cancellation, retry and a
-late permission result regardless of simulator access.
+Run the [platform checks](BRIDGE.md#verification). The SwiftUI tests cover
+creating a setting, applying and clearing Evergreen, and refreshing after a
+timeout. The binding tests also cover a camera switch and late authorization.
 
 From `core`, with PC AUTO SAVE ports free, run
 
 ```sh
 cargo test --locked --all-targets
-cargo test --locked --example camera -- --ignored --nocapture
+cargo test --locked --lib register_import_and_repeat -- --ignored --nocapture
 cargo clippy --locked --all-targets -- -D warnings
 ```
 
@@ -601,9 +521,7 @@ shot again with the original timestamp. Expect one saved receipt for
 that shot and zero image bytes sent.
 
 For the explicit retry path, repeat the interruption with the simulator
-peer and filename `DSCF8181.JPG` while keeping add-only access. Run
-`testReleaseInterruptedTestPeerOffer` with only this one offer pending.
-The action removes its hold. Check for an existing copy in Photos before
+peer and filename `DSCF8181.JPG` while keeping add-only access. Choose Allow Reimport for that offer in Camera. Check for an existing copy in Photos before
 resending the original.
 The test uses its own Keychain entry and bypasses stock registration.
 Only the Debug simulator exports a test key to this directory. The file
@@ -612,7 +530,7 @@ and four destination address bytes. Keep it inside the test sandbox and
 out of logs, backups and version control. Relaunch without the test argument
 to return to PC AUTO SAVE.
 
-On an iOS 27.2 simulator, five JPEGs arrived with matching bytes and geotags
+In a trial with the earlier shell on an iOS 27.2 simulator, five JPEGs arrived with matching bytes and geotags
 after 45 seconds with Settings in front and simulated location updates on.
 With geotagging off, a separate offer waited until the app returned to the
 foreground. Repeat both conditions on hardware before relying on background
@@ -625,22 +543,22 @@ Use an X70 with FujiMod shooting-mode transfers and QR pairing support.
 1. In Settings → Personal Hotspot, turn on Allow Others to Join and
    Maximize Compatibility when available. The [X70 uses 2.4 GHz](https://fujifilm-dsc.com/en-int/manual/x70/X70_OMW_EN_S_F_02.pdf#page=158).
    [Apple’s compatibility mode](https://help.apple.com/pdf/security/en_US/apple-platform-security-guide.pdf#page=204)
-   selects that band with WPA2. On Camera, choose Pair Camera. If a stock
-   receiver is running, stop it and choose Pair Camera in Camera Settings.
+   selects that band with WPA2. On Camera, choose Pair with QR Code. If a stock
+   receiver is running, stop it and choose Pair with QR Code on Camera.
 2. Enter the iPhone’s hotspot name and Wi-Fi password. Show QR Code creates
    a fresh transfer secret. Keep the code private. It contains the network
    credentials and a reusable key that can impersonate either device.
 3. On the camera choose DRIVE → QR CODE SCANNER. Frame the code, review
-   the network and choose PAIR. When the camera confirms, tap Done on the
+   the network and choose PAIR. When the camera confirms, tap Save Pairing on the
    phone. This saves the secret in Keychain and requests Photos access.
    Going back discards the unsaved key. The app never stores the Wi-Fi
    password in preferences, Keychain or session activity.
 4. With the app open, shoot two JPEGs in succession. Verify both originals
-   in Photos. Stop receiving before choosing Forget Camera in Camera Settings.
+   in Photos. Stop receiving before choosing Forget Camera on Camera.
    Forget removes the iPhone’s trust key. The camera retains its own copy.
 
 The phone keeps one active pairing. The QR goes from phone to camera.
-Tapping Done records the user’s confirmation of the scan. A successful
+Save Pairing records the user’s confirmation of the scan. A successful
 authenticated transfer verifies the connection. Until an imported Fujifilm
 JPEG supplies a model, the app uses a generic name. A recognized model
 selects its matching illustration. The model is a display label only.
@@ -662,7 +580,7 @@ The QR contents and the camera’s saved pairing are sensitive.
 
 Use a physical iPhone, unplugged and disconnected from the debugger. Grant
 permissions in the foreground first. Start geotagging and wait for a location
-update in Session activity. Lock the phone and leave it stationary. From
+fix. Lock the phone and leave it stationary. From
 the Mac, send another JPEG after a delay. Use a fresh capture time for each
 trial, for example
 
@@ -671,7 +589,7 @@ sleep 900
 cargo run --locked --example camera -- "$PHONE" "$DESTINATION" "$JPEG" "$(date +%Y%m%dT%H%M%S)" 0
 ```
 
-Compare the peer's completion time, the save in Session activity and the
+Compare the peer's completion time, the save in Photos and the
 time the phone was unlocked. A first delivery after unlock counts as a miss.
 Repeat at rest and while moving, with geotagging off and on. Compare equal
 duration idle, location-only, receiver-only and combined runs at the same

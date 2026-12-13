@@ -1,5 +1,15 @@
 //! Offline recipe library. Camera slots never identify local files.
-use crate::app::Operation;
+use facet::Facet;
+#[derive(Clone, Debug, Serialize, Deserialize, Facet)]
+#[repr(C)]
+pub enum FileTask {
+    LoadRecipes,
+    SaveRecipes { request: u64, content: String },
+}
+impl crux_core::capability::Operation for FileTask {
+    type Output = ();
+}
+use FileTask as Operation;
 use fujimod_qr::{Document, Kind};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -7,9 +17,9 @@ use serde_json::{Value, json};
 mod fields;
 use fields::{Field, fields};
 
-#[derive(Deserialize, Debug)]
-#[serde(rename_all = "camelCase")]
-pub enum Event {
+#[derive(Serialize, Deserialize, Debug, Clone, Facet)]
+#[repr(C)]
+pub enum LibraryEvent {
     Loaded {
         content: Option<String>,
         error: Option<String>,
@@ -30,21 +40,22 @@ pub enum Event {
     Open {
         id: u64,
     },
-    New {},
-    Edit {},
-    Cancel {},
+    New,
+    Edit,
+    Cancel,
     Change {
         key: String,
         value: String,
     },
-    Save {},
+    Save,
     Saved {
         request: u64,
         error: Option<String>,
     },
-    Close {},
+    Close,
 }
 
+pub use LibraryEvent as Event;
 #[derive(Clone, Serialize, Deserialize)]
 struct Entry {
     id: u64,
@@ -123,8 +134,6 @@ impl Entry {
             content,
             link,
             filename: self.filename.clone(),
-            qr: "Share QR",
-            json: "Share JSON",
         }
     }
 }
@@ -148,8 +157,30 @@ impl Library {
     pub fn load(&mut self, ops: &mut Vec<Operation>) {
         if !self.loaded && !self.loading {
             self.loading = true;
-            ops.push(Operation::LoadRecipes {});
+            ops.push(Operation::LoadRecipes);
         }
+    }
+    #[cfg(any(test, feature = "studio"))]
+    pub fn studio() -> Self {
+        let mut library = Self {
+            loaded: true,
+            ..Self::default()
+        };
+        let item=library.create("GREEN.JSN",json!({"name":"Evergreen","film_simulation":"Classic Chrome","highlight":-1,"shadow":1,"color":-1,"grain":"Weak","author":"FujiMod"}));
+        library.items.push(item);
+        library.open(1);
+        library
+    }
+    pub fn applicable(&self) -> Option<u64> {
+        self.selected()
+            .filter(|e| !e.film() && self.draft.is_none() && self.pending.is_none())
+            .map(|e| e.id)
+    }
+    pub fn has_detail(&self) -> bool {
+        self.selected.is_some() || self.draft.is_some()
+    }
+    pub fn editing(&self) -> bool {
+        self.draft.is_some()
     }
     fn selected(&self) -> Option<&Entry> {
         self.items
@@ -269,13 +300,13 @@ impl Library {
                     self.save(self.create(&filename, document), ops);
                 }
             }
-            New {} if self.draft.is_none() && self.selected.is_none() => {
+            New if self.draft.is_none() && self.selected.is_none() => {
                 self.error = None;
                 self.draft =
                     Some(self.create("", json!({"v":1,"name":"","film_simulation":"Provia"})));
             }
             Open { id } if self.draft.is_none() => self.open(id),
-            Edit {} if self.draft.is_none() => {
+            Edit if self.draft.is_none() => {
                 let Some(item) = self.selected().filter(|e| !e.film()) else {
                     return;
                 };
@@ -307,16 +338,16 @@ impl Library {
                     self.error = None;
                 }
             }
-            Save {} => {
+            Save => {
                 if let Some(draft) = self.draft.clone().filter(can_save) {
                     self.save(draft, ops);
                 }
             }
-            Cancel {} => {
+            Cancel => {
                 self.draft = None;
                 self.error = None;
             }
-            Close {} if self.draft.is_none() => {
+            Close if self.draft.is_none() => {
                 self.selected = None;
                 self.export = None;
                 self.error = None;
@@ -333,15 +364,13 @@ fn can_save(e: &Entry) -> bool {
         && text(&e.document, "author").len() <= 127
 }
 
-#[derive(Serialize, Clone)]
+#[derive(Serialize, Clone, Facet)]
 struct Export {
     filename: String,
     content: String,
     link: Option<String>,
-    qr: &'static str,
-    json: &'static str,
 }
-#[derive(Serialize)]
+#[derive(Serialize, Facet)]
 struct Row {
     id: u64,
     title: String,
@@ -350,34 +379,22 @@ struct Row {
     protected: bool,
     film: bool,
 }
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Serialize, Facet)]
 struct Detail {
     title: String,
     credit: String,
     description: String,
     fields: Vec<Field>,
     editing: bool,
-    edit: Option<&'static str>,
-    cancel: &'static str,
-    done: &'static str,
+    edit: Option<String>,
+
     can_save: bool,
     export: Option<Export>,
 }
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Serialize, Facet)]
 pub struct Browser {
-    favorites: &'static str,
-    unavailable: &'static str,
-    slots: Vec<String>,
-    show_welcome: bool,
-    library: &'static str,
-    create: &'static str,
-    import: &'static str,
-    empty: &'static str,
     query: String,
-    search: &'static str,
-    filters: [&'static str; 3],
+    filters: Vec<String>,
     filter: String,
     busy: bool,
     ready: bool,
@@ -386,9 +403,9 @@ pub struct Browser {
     detail: Option<Detail>,
 }
 impl Library {
-    pub fn view(&self, registered: bool) -> Browser {
+    pub fn view(&self) -> Browser {
         let query = self.query.trim().to_lowercase();
-        let filters = ["All", "My Recipes", "Custom Film Simulations"];
+        let filters = ["All", "Mine", "Film"];
         let filter = if self.filter.is_empty() {
             filters[0]
         } else {
@@ -432,7 +449,7 @@ impl Library {
             .or_else(|| self.selected())
             .map(|item| Detail {
                 title: if self.selected.is_none() {
-                    "New Recipe".into()
+                    "New Custom Setting".into()
                 } else if editing {
                     self.selected().unwrap().title().to_owned()
                 } else {
@@ -442,33 +459,15 @@ impl Library {
                 description: text(&item.document, "description").to_owned(),
                 fields: fields(item, &self.items, editing),
                 editing,
-                edit: (!item.film()).then_some(if item.protected() { "Remix" } else { "Edit" }),
-                cancel: "Cancel",
-                done: "Done",
+                edit: (!item.film())
+                    .then(|| (if item.protected() { "Remix" } else { "Edit" }).to_owned()),
+
                 can_save: can_save(item) && self.pending.is_none(),
                 export: if editing { None } else { self.export.clone() },
             });
-        let browsing = self.query.is_empty() && filter == filters[0];
         Browser {
-            favorites: "Favorites",
-            unavailable: "Unavailable",
-            slots: if registered && browsing {
-                (1..=7).map(|n| format!("C{n}")).collect()
-            } else {
-                vec![]
-            },
-            show_welcome: !registered && browsing && self.items.is_empty(),
-            library: "Library",
-            create: "New Recipe",
-            import: "Import",
-            empty: if self.items.is_empty() {
-                "No recipes"
-            } else {
-                "No matches"
-            },
             query: self.query.clone(),
-            search: "Search recipes, films and authors",
-            filters,
+            filters: filters.map(str::to_owned).to_vec(),
             filter: filter.to_string(),
             busy: self.loading || self.pending.is_some(),
             ready: self.loaded,

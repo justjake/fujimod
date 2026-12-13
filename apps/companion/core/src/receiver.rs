@@ -10,7 +10,6 @@ use fujimod_fuji_wireless::{
     import,
 };
 use futures_lite::{future::block_on, io::AssertAsync};
-use serde::Deserialize;
 use std::{
     io::{self, Read, Write},
     net::{Ipv4Addr, TcpListener, TcpStream, UdpSocket},
@@ -20,16 +19,13 @@ use std::{
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const DEADLINE: Duration = Duration::from_secs(15);
-#[derive(Deserialize)]
 pub(super) struct Options {
-    folder: PathBuf,
-    name: String,
-    camera: Option<String>,
-    guid: [u8; 16],
-    #[serde(rename = "liveKey")]
-    live_key: Option<[u8; 32]>,
-    #[serde(default, rename = "liveOnly")]
-    live_only: bool,
+    pub folder: PathBuf,
+    pub name: String,
+    pub camera: Option<String>,
+    pub guid: [u8; 16],
+    pub live_key: Option<[u8; 32]>,
+    pub live_only: bool,
 }
 
 fn header(stream: &mut impl Read, last: &[u8]) -> Result<Vec<u8>> {
