@@ -1,5 +1,6 @@
 //! A board-installed panel is already complete before the first instruction.
 use crate::support;
+use fujimod_catalog_configuration::RunEngine;
 use fujimod_emulator_camera::{FirmwareChoice, Request, Start, open, run_to_rec, status};
 
 #[test]
@@ -9,6 +10,7 @@ fn releasing_boot_holds_keeps_the_board_panel_and_other_contacts() {
         return;
     };
     let mut request = Request::new("xt5", FirmwareChoice::Named("xt5-431".into()));
+    request.engine = Some(RunEngine::Unicorn);
     request.run_to_rec = false;
     request.start = Start::Held {
         combination: "firmware_update".into(),
