@@ -286,12 +286,17 @@ function KeyLabel(props: { cap: KeyCap; t: Typing }) {
   return <>{c.label}</>;
 }
 
-export function Keyboard(props: { s: UnifiedState; t: Typing; update: (s: UnifiedState) => void }) {
+export function Keyboard(props: {
+  layer?: boolean;
+  s: UnifiedState;
+  t: Typing;
+  update: (s: UnifiedState) => void;
+}) {
   const t = () => props.t;
   const title = () => {
     switch (t().target) {
       case 'recipe-name':
-        return 'EDIT CUSTOM NAME';
+        return props.layer ? 'EDIT LAYER NAME' : 'EDIT CUSTOM NAME';
       case 'recipe-author':
       case 'film-author':
         return 'ENTER AUTHOR INFO';
@@ -306,7 +311,7 @@ export function Keyboard(props: { s: UnifiedState; t: Typing; update: (s: Unifie
   const fieldLabel = () => {
     switch (t().target) {
       case 'recipe-name':
-        return 'CUSTOM NAME';
+        return props.layer ? 'LAYER NAME' : 'CUSTOM NAME';
       case 'recipe-author':
       case 'film-author':
         return 'AUTHOR';

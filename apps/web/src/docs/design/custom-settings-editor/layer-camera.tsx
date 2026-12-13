@@ -1,0 +1,924 @@
+import { For, Show, createMemo, createSignal, onSettled, untrack } from 'solid-js';
+import { MenuView, followFocus } from '../../../design/kit/menu';
+import { TitleBar, LegendBar, Badge, EditedDot } from '../../../design/kit/pieces';
+import type { Action, Menu } from '../../../design/kit/terms';
+import { ThemedScreen } from '../../../design/kit/theme';
+import { designLook } from '../../../design/looks';
+import { SWATCHES, DEFAULT_ACCENTS } from '../../../design/themes';
+import { Fit, CameraKeys, PROTOTYPE_KEYS, type CameraKey } from '../../../design/screen';
+import {
+  createInitialState,
+  press,
+  typing,
+  type UnifiedState,
+  type RecipeItem,
+} from '../../../features/playback/editor/model';
+import { Keyboard } from '../../../features/playback/editor/overlays';
+import { UnifiedEditor, type EditorLayers } from '../../../features/playback/editor/unified-editor';
+import { createLayers } from './layers';
+import { ids, type LayerRecipe } from './layer-settings';
+import './layers.css';
+
+type Row = Action & { turn?: (by: number) => void; place?: { l: number; j?: number } };
+type Page = {
+  preview?: LayerRecipe;
+  title: string;
+  rows: () => Row[];
+  full?: boolean;
+  cancel?: () => void;
+  done?: () => void;
+  quick?: boolean;
+};
+type Input = CameraKey | 'layers' | 'tiles' | 'fn1';
+const row = (label: string, run: () => void, detail?: string, extra?: Partial<Row>): Row => ({
+  term: 'action',
+  id: '',
+  label,
+  run,
+  detail,
+  ...extra,
+});
+
+export type LayerExample = 'quick' | 'edited' | 'layers' | 'compare' | 'controls' | 'edit';
+export function LayerCamera(props: { example?: LayerExample }) {
+  const initial = createInitialState();
+  let stack = createLayers(initial);
+  const [without, setWithout] = createSignal(false);
+  const [state, setState] = createSignal(stack.project(initial));
+  const [pages, setPages] = createSignal<Page[]>([]);
+  const page = () => pages().at(-1);
+  const [focus, setFocus] = createSignal(0);
+  const [scroll, setScroll] = createSignal(0);
+  const [naming, setNaming] = createSignal<UnifiedState>();
+  let named: (value: string) => void;
+  let layerName = false;
+  let root!: HTMLDivElement;
+  const refresh = () => setState((s) => stack.project(s));
+  const rows = createMemo(() => {
+    state();
+    return (page()?.rows() ?? []).map((r, i) => ({ ...r, id: String(i) }));
+  });
+  const menu = (): Menu => ({ title: page()?.title ?? '', sections: [{ items: rows() }] });
+  const room = () => (page()?.full ? 'full' : 'column');
+  function point(i: number) {
+    const n = Math.max(0, Math.min(i, rows().length - 1));
+    setFocus(n);
+    setScroll(followFocus(menu(), String(n), scroll(), room()));
+  }
+  const history: { focus: number; scroll: number }[] = [];
+  function push(p: Page) {
+    history.push({ focus: focus(), scroll: scroll() });
+    setPages((a) => [...a, p]);
+    setFocus(0);
+    setScroll(0);
+  }
+  function pop(cancel = false) {
+    if (cancel) page()?.cancel?.();
+    const prev = history.pop();
+    setPages((a) => a.slice(0, -1));
+    refresh();
+    setScroll(prev?.scroll ?? 0);
+    point(prev?.focus ?? 0);
+  }
+  function close() {
+    history.length = 0;
+    setPages([]);
+    refresh();
+  }
+  function rename(name: string, save: (v: string) => void, layer = false) {
+    named = save;
+    layerName = layer;
+    setNaming({ ...state(), keyboard: typing(name, 'recipe-name'), recipeName: '' });
+  }
+  function type(s: UnifiedState) {
+    if (s.keyboard) {
+      setNaming(s);
+      return;
+    }
+    setNaming(undefined);
+    if (s.recipeName) named(s.recipeName);
+    refresh();
+  }
+  function tint(l: number) {
+    return () => <span class="layer-swatch" style={{ background: stack.color(l) }} />;
+  }
+  const slot = (l: number, j = stack.layers[l].active) =>
+    stack.code(l, j) + ' ' + (stack.layers[l].slots[j]?.name ?? '');
+  function overview() {
+    push({
+      title: 'CUSTOM SETTINGS',
+      rows: () => [
+        ...stack.layers.map((a, l) =>
+          row(stack.name(l), () => choose(l), slot(l) + (stack.active(l)?.draft.size ? ' •' : ''), {
+            icon: tint(l),
+            turn: (by) => stack.step(l, by),
+          }),
+        ),
+        ...(stack.solo()
+          ? [
+              row('SHOW STACK', () => {
+                stack.select(stack.target());
+                close();
+              }),
+            ]
+          : []),
+        row('EDIT LAYERS', edit),
+        row('LIBRARY', () => library()),
+        row('Q MENU', quick),
+        row('CONTROLS', () => controls()),
+        row('SAVE COMBINED AS NEW', () => copy()),
+      ],
+    });
+  }
+  function choose(l: number) {
+    const a = stack.layers[l];
+    push({
+      title: stack.name(l),
+      rows: () => {
+        const r = stack.active(l);
+        return [
+          ...(r
+            ? [
+                row('EDIT ' + stack.code(l), () => editImage(l, false), r.name),
+                row(stack.solo() && stack.target() === l ? 'SHOW STACK' : 'SOLO', () =>
+                  editImage(l, !(stack.solo() && stack.target() === l)),
+                ),
+                row('COMPARE WITHOUT ' + stack.code(l), () => {
+                  editImage(l, false);
+                  setWithout(true);
+                  setState((s) => ({ ...s, compare: { b: 'opened', split: 0.5 } }));
+                }),
+                row('INCLUDED SETTINGS', () => membership(r), String(r.included.size)),
+                ...(r.draft.size
+                  ? [
+                      row('SAVE TO ' + stack.code(l), () => {
+                        stack.commit(r);
+                        refresh();
+                      }),
+                      row('RESET ' + stack.code(l), () => {
+                        stack.reset(r);
+                        refresh();
+                      }),
+                    ]
+                  : []),
+              ]
+            : []),
+          ...[-1, ...a.slots.keys()].map((j) =>
+            row(
+              stack.code(l, j),
+              () => {
+                stack.activate(l, j);
+                close();
+              },
+              a.slots[j]?.name,
+              { checked: a.active === j, icon: tint(l) },
+            ),
+          ),
+          row(
+            'Q TILE',
+            () => {
+              a.tile = !a.tile;
+              refresh();
+            },
+            a.tile ? 'ON' : 'OFF',
+          ),
+          row('RENAME LAYER', () =>
+            rename(
+              stack.name(l),
+              (v) => {
+                a.name = v;
+                pop();
+              },
+              true,
+            ),
+          ),
+        ];
+      },
+    });
+  }
+  function editImage(l: number, solo: boolean) {
+    stack.select(l, solo);
+    setWithout(false);
+    close();
+    const r = stack.active(l);
+    const eligible = (id: string, i: number) =>
+      i > 0 && r.included.has(i) && id in state().recipe && !id.startsWith('shift');
+    const first =
+      ids.find((id, i) => eligible(id, i) && stack.owners(i).at(-1) === l) ?? ids.find(eligible);
+    setState((s) => ({
+      ...s,
+      filmOnly: false,
+      compare: null,
+      collapsed: {
+        ...s.collapsed,
+        recipe: true,
+        film: !!first,
+        light: false,
+        color: false,
+        detail: false,
+        effects: false,
+      },
+      focus: first ? { kind: 'setting', id: first } : { kind: 'film-curve' },
+      scrollTo: first ? undefined : 'film',
+    }));
+  }
+  function inspect(id: string) {
+    const i = ids.indexOf(id);
+    if (i < 0) return;
+    push({
+      title: stack.labels[i] + '  ' + stack.value(i),
+      rows: () =>
+        stack.layers.flatMap((_, l) => {
+          const r = stack.active(l);
+          if (!r) return [];
+          const included = r.included.has(i),
+            code = stack.code(l);
+          const extra = { icon: tint(l), disabled: r.protected };
+          return [
+            ...(included && !state().recipeAutoUpdate
+              ? [
+                  row(
+                    'SAVE TO ' + code,
+                    () => {
+                      stack.saveSetting(r, i);
+                      pop();
+                    },
+                    stack.value(i, l),
+                    extra,
+                  ),
+                ]
+              : []),
+            row(
+              (included ? 'REMOVE FROM ' : 'INCLUDE IN ') + code,
+              () => {
+                stack.include(r, i, !included);
+                pop();
+              },
+              included ? stack.value(i, l) : undefined,
+              extra,
+            ),
+            ...(included
+              ? [row('SOLO ' + code, () => editImage(l, true), r.name, { icon: tint(l) })]
+              : []),
+          ];
+        }),
+    });
+  }
+  function membership(r: LayerRecipe) {
+    push({
+      preview: r,
+      title: r.name,
+      rows: () =>
+        stack.labels.map((label, i) => {
+          const v = r.draft.get(i) ?? r.values[i];
+          const change = (by: number) => {
+            const n = stack.options[i].length;
+            stack.change(r, i, (v + by + n) % n);
+          };
+          return row(
+            label,
+            () => {
+              if (!r.included.has(i)) {
+                stack.include(r, i, true);
+                refresh();
+                return;
+              }
+              push({
+                preview: r,
+                title: label,
+                rows: () => [
+                  row(
+                    'REMOVE FROM RECIPE',
+                    () => {
+                      stack.include(r, i, false);
+                      pop();
+                    },
+                    undefined,
+                    { follows: 'destroys' },
+                  ),
+                  ...stack.options[i].map((option, j) =>
+                    row(
+                      option,
+                      () => {
+                        stack.change(r, i, j);
+                        pop();
+                      },
+                      undefined,
+                      { checked: j === v },
+                    ),
+                  ),
+                ],
+              });
+            },
+            r.included.has(i) ? stack.options[i][v] + (r.draft.has(i) ? ' •' : '') : '—',
+            { turn: change, disabled: r.protected, checked: r.included.has(i) },
+          );
+        }),
+    });
+  }
+  function copy(r?: LayerRecipe) {
+    rename(r ? r.name + ' 2' : 'Combined', (name) => {
+      const created = stack.copy(name, r);
+      detail(created);
+    });
+  }
+  function detail(r: LayerRecipe) {
+    push({
+      title: r.name,
+      preview: r,
+      rows: () => [
+        row('ADD TO FAVORITES', () => places(r)),
+        row('EDIT SETTINGS', () => membership(r), String(r.included.size)),
+        ...(r.draft.size
+          ? [
+              row('SAVE CHANGES', () => {
+                stack.commit(r);
+                refresh();
+              }),
+              row('RESET CHANGES', () => {
+                stack.reset(r);
+                refresh();
+              }),
+            ]
+          : []),
+        row(
+          'RENAME',
+          () =>
+            rename(r.name, (v) => {
+              r.name = v;
+              pop();
+            }),
+          undefined,
+          { disabled: r.protected },
+        ),
+        row('SAVE AS NEW', () => copy(r)),
+      ],
+    });
+  }
+  function library(pick?: (r: LayerRecipe) => void) {
+    push({
+      title: 'LIBRARY',
+      rows: () => [
+        ...(pick
+          ? [row('NEW RECIPE', () => rename('', (name) => pick(stack.recipe(name, {}))))]
+          : []),
+        ...stack.library.map((r) =>
+          row(r.name, () => (pick ? pick(r) : detail(r)), r.included.size + ' SETTINGS'),
+        ),
+      ],
+    });
+  }
+  function places(r: LayerRecipe) {
+    push({ title: 'ADD TO FAVORITES', full: true, rows: () => arrangement(r) });
+  }
+  function arrangement(recipe?: LayerRecipe) {
+    function add(l: number, j: number, newLayer = false) {
+      const save = (r: LayerRecipe) => {
+        stack.insert(l, j, r, newLayer);
+        if (recipe) {
+          stack.activate(l, j);
+          close();
+        } else pop();
+      };
+      if (recipe) save(recipe);
+      else library(save);
+    }
+    return stack.layers.flatMap((a, l) => {
+      const rows: Row[] = [];
+      const grip = () => (
+        <span class="layer-grip" style={{ color: stack.color(l) }}>
+          ☰
+        </span>
+      );
+      rows.push(
+        row(
+          stack.name(l),
+          () =>
+            push({
+              title: stack.name(l),
+              rows: () => [
+                row('RENAME LAYER', () =>
+                  rename(
+                    stack.name(l),
+                    (v) => {
+                      a.name = v;
+                      pop();
+                    },
+                    true,
+                  ),
+                ),
+                ...(l
+                  ? [
+                      row(
+                        'REMOVE LAYER',
+                        () => {
+                          stack.removeLayer(l);
+                          pop();
+                        },
+                        undefined,
+                        { follows: 'destroys' },
+                      ),
+                    ]
+                  : []),
+              ],
+            }),
+          recipe ? '' : l ? 'EDIT' : 'BASE',
+          { icon: l && !recipe ? grip : tint(l), place: { l }, disabled: !!recipe },
+        ),
+      );
+      for (let j = 0; j <= a.slots.length; j++) {
+        if (a.slots.length < 10)
+          rows.push(
+            row('+ CREATE ' + stack.code(l, j), () => add(l, j), stack.name(l), {
+              place: { l, j },
+            }),
+          );
+        const r = a.slots[j];
+        if (!r) continue;
+        rows.push(
+          row(
+            slot(l, j),
+            () => {
+              if (recipe) {
+                a.slots[j] = recipe;
+                stack.activate(l, j);
+                close();
+                return;
+              }
+              push({
+                title: stack.code(l, j),
+                rows: () => [
+                  row('EDIT SETTINGS', () => membership(r)),
+                  row('REPLACE', () =>
+                    library((next) => {
+                      a.slots[j] = next;
+                      if (!stack.library.includes(next)) stack.library.push(next);
+                      pop();
+                      pop();
+                    }),
+                  ),
+                  row(
+                    'REMOVE ' + stack.code(l, j),
+                    () => {
+                      stack.remove(l, j);
+                      pop();
+                    },
+                    r.name,
+                    { follows: 'destroys' },
+                  ),
+                ],
+              });
+            },
+            recipe ? 'REPLACE' : a.active === j ? 'ACTIVE' : '',
+            { icon: recipe ? tint(l) : grip, place: { l, j } },
+          ),
+        );
+      }
+      rows.push(row('+ CREATE LAYER', () => add(l + 1, 0, true), 'C' + (10 * (l + 1) + 1)));
+      return rows;
+    });
+  }
+  function edit() {
+    const rollback = stack.checkpoint();
+    push({
+      title: 'EDIT LAYERS',
+      full: true,
+      rows: () => arrangement(),
+      cancel: rollback,
+      done: () => pop(),
+    });
+  }
+  function binding(n: number) {
+    push({
+      title: stack.controlName(n),
+      rows: () =>
+        stack.layers.map((a, l) =>
+          row(
+            stack.name(l),
+            () => {
+              push({
+                title: 'PICK ACTION',
+                rows: () =>
+                  [-2, -1, ...a.slots.keys()].map((j) =>
+                    row(
+                      j === -2 ? 'CYCLE ' + stack.name(l) : slot(l, j),
+                      () => {
+                        stack.bind(n, l, j);
+                        pop();
+                        pop();
+                      },
+                      undefined,
+                      { icon: tint(l) },
+                    ),
+                  ),
+              });
+            },
+            stack.code(l),
+            { icon: tint(l) },
+          ),
+        ),
+    });
+  }
+  function controls(editing = false) {
+    let rollback = stack.checkpoint();
+    const keys = stack.banks.flatMap((b) => b.keys);
+    function list(): Row[] {
+      return [
+        row(editing ? 'DONE' : 'EDIT', () => {
+          if (!editing) rollback = stack.checkpoint();
+          editing = !editing;
+          refresh();
+        }),
+        row('+ BIND CONTROL', () => {
+          push({
+            title: 'PICK CONTROL',
+            rows: () =>
+              keys.map((n) =>
+                row(
+                  stack.controlName(n),
+                  () => {
+                    pop();
+                    binding(n);
+                  },
+                  stack.assigned(n) < 0 ? '' : 'BOUND',
+                ),
+              ),
+          });
+        }),
+        ...keys.flatMap((n) => {
+          const l = stack.assigned(n);
+          if (l < 0) return [];
+          const j = stack.layers[l].links[n];
+          const summary = stack.name(l) + ' · ' + (j === -2 ? 'CYCLE' : stack.code(l, j));
+          return [
+            row(
+              stack.controlName(n),
+              () => {
+                if (editing) binding(n);
+                else {
+                  stack.use(n);
+                  refresh();
+                }
+              },
+              summary,
+              { icon: tint(l) },
+            ),
+            ...(editing
+              ? [
+                  row(
+                    '− REMOVE ' + stack.controlName(n),
+                    () => {
+                      stack.bind(n);
+                      refresh();
+                    },
+                    undefined,
+                    { follows: 'destroys' as const },
+                  ),
+                ]
+              : []),
+          ];
+        }),
+      ];
+    }
+    push({
+      title: 'CONTROLS',
+      rows: list,
+      full: true,
+      cancel: () => {
+        if (editing) rollback();
+      },
+    });
+  }
+  function quick() {
+    push({
+      title: 'Q MENU',
+      quick: true,
+      rows: () =>
+        stack.layers.flatMap((a, l) =>
+          a.tile
+            ? [
+                row(stack.name(l), () => choose(l), slot(l), {
+                  turn: (by) => stack.step(l, by),
+                  place: { l },
+                }),
+              ]
+            : [],
+        ),
+    });
+  }
+  function action(item: RecipeItem) {
+    const r = stack.active(stack.target());
+    switch (item) {
+      case 'control':
+        controls();
+        break;
+      case 'move':
+        edit();
+        break;
+      case 'open':
+        library();
+        break;
+      case 'saveas':
+        copy(r);
+        break;
+      case 'save':
+        if (r) stack.commit(r);
+        refresh();
+        break;
+      case 'reset':
+        if (r) stack.reset(r);
+        refresh();
+        break;
+      default:
+        return false;
+    }
+    return true;
+  }
+  const view = createMemo<EditorLayers>(() => {
+    const s = state(),
+      l = stack.target();
+    const comparison = stack.compose(stack.solo() ? 'all' : without() ? 'without' : 'saved');
+    return {
+      panel: !!page(),
+      active: stack.layers.map((_, i) => stack.mark(i)),
+      rows: stack.compose().rows,
+      solo: stack.solo() ? stack.code(l) : '',
+      choose,
+      manage: overview,
+      quick,
+      inspect,
+      action,
+      confirm: () => send('ok'),
+      comparison:
+        s.compare && stack.active(l)
+          ? {
+              ...comparison,
+              label: stack.solo() ? 'STACK' : without() ? 'NO ' + stack.code(l) : 'SAVED',
+            }
+          : undefined,
+    };
+  });
+  function update(next: UnifiedState) {
+    if (!next.compare) setWithout(false);
+    setState(stack.update(state(), next));
+  }
+  function tap(i: number) {
+    const r = rows()[i];
+    if (!r || r.disabled) return;
+    setFocus(i);
+    r.run();
+  }
+  function turn(i: number, by: number) {
+    const r = rows()[i];
+    if (!r?.turn || r.disabled) return;
+    setFocus(i);
+    r.turn(by);
+    refresh();
+  }
+  function send(key: Input) {
+    const s = state(),
+      p = page(),
+      k = naming();
+    if (k) {
+      if (key !== 'layers' && key !== 'tiles' && key !== 'fn1') type(press(k, key));
+      return;
+    }
+    if (p) {
+      if (key === 'back' || key === 'q') pop(true);
+      else if (key === 'fn' && p.done) p.done();
+      else if (key === 'ok') tap(focus());
+      else if (key === 'up' || key === 'down') point(focus() + (key === 'up' ? -1 : 1));
+      else if (key === 'left' || key === 'right' || key === 'dial-' || key === 'dial+')
+        turn(focus(), key === 'left' || key === 'dial-' ? -1 : 1);
+      return;
+    }
+    if (key === 'layers' || key === 'tiles' || key === 'fn1') {
+      if (key === 'layers') overview();
+      else if (key === 'tiles') quick();
+      else {
+        stack.use(0);
+        refresh();
+      }
+      return;
+    }
+    if (
+      key === 'ok' &&
+      s.focus.kind === 'recipe' &&
+      !s.picker &&
+      !s.keyboard &&
+      !s.qr &&
+      !s.ask &&
+      action(s.focus.item)
+    )
+      return;
+    update(press(s, key));
+  }
+  function showExample(hash: string) {
+    if (hash === '#compare') {
+      editImage(stack.layers.length - 1, false);
+      setWithout(true);
+      setState((s) => ({ ...s, compare: { b: 'opened', split: 0.5 } }));
+    } else if (hash === '#layers') overview();
+    else if (hash === '#edit') edit();
+    else if (hash === '#quick') quick();
+    else if (hash === '#controls' || hash === '#controls-edit') controls(hash === '#controls-edit');
+    else if (hash === '#edited') {
+      const l = stack.layers.length - 1;
+      stack.change(stack.active(l), 4, 2);
+      editImage(l, false);
+      setState((s) => ({ ...s, focus: { kind: 'setting', id: 'color' }, scrollTo: 'color' }));
+    } else return;
+    if (!props.example) root.scrollIntoView({ block: 'start' });
+  }
+  onSettled(() =>
+    untrack(() => {
+      if (!props.example && new URLSearchParams(location.search).has('base')) {
+        stack = createLayers(initial, true);
+        refresh();
+      }
+      showExample(props.example ? '#' + props.example : location.hash);
+    }),
+  );
+  const picture = createMemo(() => {
+    const r = page()?.preview;
+    return r ? stack.preview(state(), r) : state();
+  });
+  const screen = () => (
+    <ThemedScreen
+      theme={designLook().look}
+      glass={designLook()}
+      accent={SWATCHES[DEFAULT_ACCENTS.rec]}
+    >
+      <UnifiedEditor
+        s={picture()}
+        set={(next) => {
+          if (!page()) update(next);
+        }}
+        layers={view()}
+      />
+      <Show when={page()?.preview}>
+        {(r) => (
+          <div class="layer-audition">
+            <Badge>PREVIEW</Badge> {r().name}
+          </div>
+        )}
+      </Show>
+      <Show when={page()}>
+        <div
+          class={page()?.full ? 'layer-panel layer-full' : 'layer-panel'}
+          ref={(el) =>
+            installGrip(el, rows, scroll, setScroll, point, (from, to) => {
+              if (from.j === undefined) stack.moveLayer(from.l, to.l);
+              else
+                stack.moveSlot(
+                  from.l,
+                  from.j,
+                  to.l,
+                  Math.min(
+                    to.j ?? 0,
+                    stack.layers[to.l].slots.length -
+                      Number(from.l === to.l || stack.layers[to.l].slots.length === 10),
+                  ),
+                );
+              refresh();
+            })
+          }
+        >
+          <Show
+            when={page()?.quick}
+            fallback={
+              <MenuView
+                room={room()}
+                menu={menu()}
+                focus={String(focus())}
+                scroll={scroll()}
+                scrolled={setScroll}
+                tap={(id) => tap(+id)}
+                legend={[
+                  { cap: 'ok', label: 'SELECT' },
+                  ...(page()?.done ? [{ cap: 'fn' as const, label: 'DONE' }] : []),
+                  { cap: 'back', label: page()?.done ? 'CANCEL' : 'BACK' },
+                ]}
+                send={(k) => {
+                  if (k === 'ok' || k === 'back' || k === 'fn') send(k);
+                }}
+              />
+            }
+          >
+            <TitleBar title="Q MENU" />
+            <div class="layer-tiles">
+              <For each={rows()}>
+                {(r, i) => {
+                  const l = r.place!.l;
+                  return (
+                    <div class="k-row layer-tile" data-focus={focus() === i() ? '' : undefined}>
+                      <button onClick={() => turn(i(), -1)}>‹</button>
+                      <button onClick={() => tap(i())}>
+                        <Badge style={{ color: stack.color(l) }}>{r.label}</Badge>
+                        <strong>
+                          {r.detail}
+                          {stack.active(l)?.draft.size ? <EditedDot /> : null}
+                        </strong>
+                      </button>
+                      <button onClick={() => turn(i(), 1)}>›</button>
+                    </div>
+                  );
+                }}
+              </For>
+              <button class="k-row" onClick={overview}>
+                MANAGE LAYERS
+              </button>
+            </div>
+            <LegendBar
+              legend={[
+                { cap: 'ok', label: 'SELECT' },
+                { cap: 'back', label: 'BACK' },
+              ]}
+              send={(k) => send(k === 'ok' ? 'ok' : 'back')}
+            />
+          </Show>
+        </div>
+      </Show>
+      <Show when={naming()}>
+        {(k) => <Keyboard layer={layerName} s={k()} t={k().keyboard!} update={type} />}
+      </Show>
+    </ThemedScreen>
+  );
+  if (props.example) return screen();
+  return (
+    <div class="mx-auto max-w-[720px]" ref={(el) => (root = el)}>
+      <Fit>{screen()}</Fit>
+      <CameraKeys<Input>
+        send={send}
+        keys={[
+          ...PROTOTYPE_KEYS,
+          { key: 'layers', label: 'LAYERS' },
+          { key: 'tiles', label: 'Q MENU' },
+          { key: 'fn1', label: 'Fn1' },
+        ]}
+      />
+    </div>
+  );
+}
+
+// Capture only a grip. Ordinary drags still belong to the kit's menu scroller.
+function installGrip(
+  el: HTMLElement,
+  rows: () => Row[],
+  scroll: () => number,
+  setScroll: (n: number) => void,
+  point: (n: number) => void,
+  move: (from: NonNullable<Row['place']>, to: NonNullable<Row['place']>) => void,
+) {
+  el.addEventListener(
+    'pointerdown',
+    (e) => {
+      const grip = (e.target as Element).closest('.layer-grip');
+      if (!grip) return;
+      const source = grip.closest<HTMLElement>('[data-i]')!;
+      const from = rows()[Number(source.dataset.i)].place!;
+      e.stopPropagation();
+      el.setPointerCapture(e.pointerId);
+      source.dataset.dragging = '';
+      const box = el.querySelector('.k-rows')!.getBoundingClientRect();
+      let x = e.clientX,
+        y = e.clientY,
+        destination: HTMLElement | null = null;
+      function track() {
+        const edge = box.height / 9;
+        const dy = y < box.top + edge ? -1 : y > box.bottom - edge ? 1 : 0;
+        if (dy) setScroll(Math.max(0, Math.min(rows().length * 57 - 390, scroll() + dy * 8)));
+        const target =
+          document
+            .elementFromPoint(x, Math.max(box.top + 2, Math.min(box.bottom - 2, y)))
+            ?.closest<HTMLElement>('[data-i]') ?? null;
+        if (destination) delete destination.dataset.drop;
+        destination =
+          target && el.contains(target) && rows()[Number(target.dataset.i)]?.place ? target : null;
+        if (destination) destination.dataset.drop = '';
+      }
+      const timer = window.setInterval(() => {
+        if (!el.isConnected) clearInterval(timer);
+        else track();
+      }, 24);
+      el.onpointermove = (event) => {
+        x = event.clientX;
+        y = event.clientY;
+        track();
+      };
+      el.onpointerup = el.onpointercancel = (event) => {
+        clearInterval(timer);
+        el.onpointermove = el.onpointerup = el.onpointercancel = null;
+        delete source.dataset.dragging;
+        if (!destination) return;
+        delete destination.dataset.drop;
+        if (event.type === 'pointerup' && source !== destination) {
+          const index = Number(destination.dataset.i);
+          move(from, rows()[index].place!);
+          point(index);
+        }
+      };
+    },
+    true,
+  );
+}

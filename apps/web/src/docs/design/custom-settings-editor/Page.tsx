@@ -3,7 +3,8 @@ import { createSignal } from 'solid-js';
 import { DesignFrame } from '../../../design/looks';
 import { States } from '../../../design/screen';
 import { SiteFrame } from '../../../ui/SiteFrame';
-import './workspace.css';
+
+import { LayerCamera, type LayerExample } from './layer-camera';
 import { CustomSettingsApp } from './app';
 import {
   SPLIT,
@@ -39,15 +40,6 @@ const REVIEW_STATES: { id: string; title: string; state: UnifiedState }[] = [
       collapsed: { ...ALL_OPEN, film: true },
       recipe: { ...createInitialState().recipe, shadow: 4 },
       focus: { kind: 'recipe', item: 'save' },
-    }),
-  },
-  {
-    id: 'setting-control',
-    title: "Setting control: the camera's menu as a sheet from the right",
-    state: createInitialState({
-      collapsed: { ...ALL_OPEN, film: true },
-      focus: { kind: 'recipe', item: 'control' },
-      control: { at: 2 },
     }),
   },
   {
@@ -146,8 +138,10 @@ function DesignBrief() {
           controls it.
         </p>
         <p>
-          Use Solo to edit a recipe in isolation. Show stack brings the other layers back. Save
-          combined as new makes a separate Library recipe from the whole stack.
+          Open Layers and turn the dial to audition another slot against the same picture. Compare
+          without a layer to see its contribution on the split preview. Solo lets you adjust a lower
+          layer even when another recipe overrides it. Show stack restores the combined preview.
+          Save combined as new makes a separate Library recipe from the whole stack.
         </p>
       </section>
       <section class="space-y-[8px]">
@@ -239,8 +233,23 @@ export default function CustomSettingsEditorPage() {
       <DesignFrame title="Custom settings editor">
         <CustomSettingsApp layered />
         <DesignBrief />
+        <States<LayerExample>
+          title="Layers on the camera"
+          states={[
+            { id: 'layer-color', title: 'Color from three active recipes', state: 'edited' },
+            {
+              id: 'layer-compare',
+              title: 'Full stack and the same image without C21',
+              state: 'compare',
+            },
+            { id: 'layer-q', title: 'One Q tile per layer', state: 'quick' },
+            { id: 'layer-controls', title: 'Buttons, dials and switches', state: 'controls' },
+            { id: 'layer-order', title: 'Reorder layers and slots', state: 'edit' },
+          ]}
+          render={(example) => <LayerCamera example={example} />}
+        />
         <States
-          title="Review states"
+          title="Editor tools"
           states={REVIEW_STATES}
           render={(state) => <ReviewScreen start={state} />}
         />
