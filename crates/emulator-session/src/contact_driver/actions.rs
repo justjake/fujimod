@@ -128,6 +128,25 @@ impl Spec {
         Ok(actuator.contact(pose))
     }
 
+    /// The id to turn for this catalog item. A dial can expose its two
+    /// directions as separate buttons without a row for the dial itself.
+    pub fn turn_id<'a>(&self, id: &'a str) -> Option<&'a str> {
+        if self
+            .interfaces
+            .iter()
+            .any(|i| matches!(i, Interface::Rotary { id: name, .. } if name == id))
+        {
+            return self.available(id).is_ok().then_some(id);
+        }
+        let (dial, direction) = id.rsplit_once('.')?;
+        let step = match direction {
+            "increase" => 1,
+            "decrease" => -1,
+            _ => return None,
+        };
+        matches!(self.turn(dial, step), Ok(Turn::Contact(member)) if member == id).then_some(dial)
+    }
+
     pub fn turn(&self, id: &str, steps: i32) -> Result<Turn, String> {
         if steps == 0 {
             return Err("turn requires a nonzero step count".into());
@@ -234,6 +253,10 @@ mod tests {
             spec.turn("dial", -3).unwrap(),
             Turn::Contact("dial.decrease".into())
         );
+        assert_eq!(spec.turn_id("dial.increase"), Some("dial"));
+        assert_eq!(spec.turn_id("dial.decrease"), Some("dial"));
+        assert_eq!(spec.turn_id("dial.press"), None);
+        assert_eq!(spec.turn_id("encoder"), Some("encoder"));
         assert!(spec.turn("dial", 0).is_err());
         assert_eq!(spec.turn("encoder", -1).unwrap(), Turn::Encoder);
         assert_eq!(spec.press("encoder", None).unwrap().id, "encoder");
@@ -292,5 +315,6 @@ mod tests {
                 .contains("missing wiring")
         );
         assert!(spec.turn("dial", 1).is_ok());
+        assert_eq!(spec.turn_id("dial.decrease"), None);
     }
 }

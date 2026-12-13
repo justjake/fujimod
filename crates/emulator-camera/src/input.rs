@@ -4,7 +4,7 @@ use fujimod_catalog_resolution::ResolvedConfiguration;
 use fujimod_emulator_boot::InputReadiness;
 use fujimod_emulator_session::{
     Session,
-    contact_driver::{Confirmation, Contact, Scheduled, Spec, Turn},
+    contact_driver::{Confirmation, Contact, Scheduled, Turn},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -63,14 +63,6 @@ impl<'a> Input<'a> {
             quantum,
             ticks_per_second,
         }
-    }
-
-    fn spec(&self) -> Result<&Spec, String> {
-        self.session
-            .contact_driver
-            .as_ref()
-            .map(|driver| &driver.spec)
-            .ok_or_else(|| "physical input automation is not configured".into())
     }
 
     fn current(&self, id: &str) -> Result<String, String> {
@@ -149,7 +141,7 @@ impl<'a> Input<'a> {
     }
 
     pub fn button(&mut self, id: &str, action: Button<'_>) -> Result<Delivery, String> {
-        let up = self.spec()?.release(id)?;
+        let up = self.session.contact_driver_spec()?.release(id)?;
         let stage = match action {
             Button::Release => {
                 // Always admit release, even with a pending press or busy UI.
@@ -160,7 +152,7 @@ impl<'a> Input<'a> {
             }
             Button::Press(stage) | Button::Hold(stage) => stage,
         };
-        let down = self.spec()?.press(id, stage)?;
+        let down = self.session.contact_driver_spec()?.press(id, stage)?;
         self.wait("prior inputs", None)?;
         let from = self.current(&down.id)?;
         let pulse = matches!(action, Button::Press(_));
@@ -193,7 +185,7 @@ impl<'a> Input<'a> {
     }
 
     pub fn position(&mut self, id: &str, position: &str) -> Result<Delivery, String> {
-        let pose = self.spec()?.position(id, position)?;
+        let pose = self.session.contact_driver_spec()?.position(id, position)?;
         self.wait("prior inputs", None)?;
         let from = self.current(id)?;
         if from != position {
@@ -230,7 +222,7 @@ impl<'a> Input<'a> {
         if steps.unsigned_abs() > 100 {
             return Err("steps must be within 100".into());
         }
-        match self.spec()?.turn(id, steps)? {
+        match self.session.contact_driver_spec()?.turn(id, steps)? {
             Turn::Encoder => {
                 self.session.rotation(id, steps)?;
                 self.ready()?;

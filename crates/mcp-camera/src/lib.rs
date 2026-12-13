@@ -254,7 +254,7 @@ pub struct PressParams {
 pub struct TurnParams {
     /// Camera name.
     pub camera: String,
-    /// Rotary control id from camera_controls.
+    /// Use the `turn_control` id returned by camera_controls.
     pub control: String,
     /// Nonzero number of detents. Negative turns the other way.
     pub steps: i32,
@@ -503,7 +503,7 @@ checkpoint files remain."
 
     #[tool(
         description = "List the camera's controls, available stages and positions, and reasons \
-for unavailable controls. Use these ids with camera_press, camera_turn, camera_set or camera_touch."
+for unavailable controls. Use turn_control for camera_turn and id for camera_press, camera_set or camera_touch."
     )]
     async fn camera_controls(
         &self,
