@@ -33,7 +33,7 @@
         ]
       },
       "gpio_input": {
-        "basis": "GPIO port levels of a running X-T4 2.12 with no key held, read on the camera on 2026-11-26: every active-low key and the shutter S1/S2 inputs (port 0 bits 0 and 1) read released. Port 10 bit 8 is the card-detect input of SD card slot 2 (scanner input 5, active low; slot 1 is bit 4) and is declared high: the board has one SD card, in slot 1. Read low, the firmware starts slot 2 and waits for an SD card no host answers, so its REC initialization never completes and the REC screen ignores MENU.",
+        "basis": "GPIO port levels of a running X-T4 2.12 with no key held, read on the camera on 2026-11-26: every active-low key and the shutter S1/S2 inputs (port 0 bits 0 and 1) read released. Port 10 bit 8 (active low, like slot 1 bit 4) is the card-detect input of SD card slot 2 and is declared low (24064 = 0x5e00 instead of the camera reading 24320 = 0x5f00 with slot 2 empty) to match the second declared SD card on host 1 (0xfffc8000).",
         "levels": [
           5459,
           16420,
@@ -45,7 +45,7 @@
           32760,
           1136,
           248,
-          24320,
+          24064,
           256,
           72,
           1440,
@@ -68,12 +68,27 @@
             "sectors": 16777216
           },
           "host_base": 4294721536
+        },
+        {
+          "card": {
+            "basis": "Declared, not measured: an empty 8 GiB SDHC card with high speed in the second SD host (sd-host-1, 0xfffc8000, GIC 237), formatted in the same FAT32 layout as the slot 1 card.",
+            "format": {
+              "filesystem": "fat32",
+              "label": "CAMERA",
+              "partition_start": 8192,
+              "sectors_per_cluster": 64
+            },
+            "high_speed": true,
+            "rca": 1,
+            "sectors": 16777216
+          },
+          "host_base": 4294737920
         }
       ],
       "kernel_unit": "kernel",
       "loader_handoff": {
         "address": 68332,
-        "basis": "The X-T4 2.12 loader passes its 0x5d0-byte boot-information block in r1 from 0x10aec; the kernel copies it to 0x82adc. Words 0x00..0x3c are the sixteen GPIO port levels the loader sampled at a power-on of a running X-T4 2.12 (2026-11-26), with port 10 bit 8 high for the empty SD card slot 2 as in the declared GPIO input. The four flash setup words, ending with the NOR manufacturer byte 0x2c, match that copy in RAM read from a running X-T4 2.12. The cold boot reason and every other word stay synthetic.",
+        "basis": "The X-T4 2.12 loader passes its 0x5d0-byte boot-information block in r1 from 0x10aec; the kernel copies it to 0x82adc. Words 0x00..0x3c are the sixteen GPIO port levels the loader sampled at a power-on of a running X-T4 2.12 (2026-11-26), with port 10 bit 8 cleared low for the populated SD card slot 2 as in the declared GPIO input. The four flash setup words, ending with the NOR manufacturer byte 0x2c, match that copy in RAM read from a running X-T4 2.12. The cold boot reason and every other word stay synthetic.",
         "fill": 0,
         "size": 1488,
         "words": [
@@ -125,7 +140,7 @@
           {
             "name": "GPIO port 10 levels at power-on",
             "offset": 40,
-            "value": 24320
+            "value": 24064
           },
           {
             "name": "GPIO port 11 levels at power-on",
@@ -487,7 +502,7 @@
             32760,
             1136,
             248,
-            24320,
+            24064,
             256,
             72,
             1440,
