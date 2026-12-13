@@ -15,9 +15,20 @@ the session. The desktop already sends individual edges to that driver.
 MCP originally routed presses and turns through BoardRemote to get readiness
 and scanner checks. That requires a complete remote description, including
 menu tables, glyphs and scanout, before it can even attempt a button.
-The control list comes from the panel, so it can advertise an action this
-route refuses. A plain press also cannot name a shutter stage. Setting a
-position rejects momentary controls.
+The control list came from the panel, so it could advertise an action the
+remote refused. A plain press also could not name a shutter stage. Setting
+a position rejects momentary controls.
+
+Walkthroughs can apply both contact edges directly, wait for a scanner
+record and then check the expected menu state. The camera host can do this
+through the session without a CPU store watch. An execution failure in
+the CPU backend remains a separate error.
+
+The control compiler also needs live calibration for analog buttons. If
+the explicit configuration location is absent, resolve the live pointer
+from the firmware's referenced storage layouts when they agree. This still
+requires actual calibration bytes to be loaded. Avoid inferring bands from
+another body or reading a factory defaults image as the live state.
 
 Three different events matter. The host can drive a contact, the firmware can
 debounce it, and the application can act on it. A busy application can ignore
@@ -68,7 +79,8 @@ Use the exact ids, stages and positions returned by `camera_controls`.
 `camera_press` accepts an optional `stage` and an `action` of `press` (the
 default pulse), `hold` or `release`. A shutter requires an explicit stage on
 press or hold. Release has no stage. `settle_ms` advances guest time after
-the operation. `camera_turn` takes signed detents. `camera_set` selects a
+the operation. `camera_turn` takes signed detents
+using the advertised `turn_control` id. `camera_set` selects a
 persistent position. `camera_touch` sends a press, drag or release at logical
 screen coordinates. Tool replies keep the ordinary state and optional screen
 and include the evidence for the action. A client checks application outcomes
@@ -85,48 +97,68 @@ result before releasing.
 
 ### Session operations
 
-- [ ] Resolve momentary ids, push members, named stages and positions from the
+- [x] Resolve momentary ids, push members, named stages and positions from the
       installed driver. Reject invalid combinations before changing the panel.
-- [ ] Classify checked, timed and unobserved delivery using actual pose data.
-- [ ] Route encoder turns and two-contact dial steps through existing devices.
-- [ ] Verify held half, half to full, release, invalid stage, repeated input,
-      queue bounds, interrupted delivery and restoration with a held key.
-- [ ] Cover touch bounds, gesture ordering and release on the modeled surface.
+- [x] Classify checked, timed and unobserved delivery using actual pose data.
+- [x] Route encoder turns and two-contact dial steps through existing devices.
+- [ ] Force an interrupted hold and a failed release and assert the error
+      preserves the original execution failure and uncertainty.
+- [x] Verify half to full, release, invalid stage, repeated input, queue bounds
+      and checkpoint restoration with a held key.
+- [x] Cover touch bounds, gesture ordering and release on the modeled surface.
 
 ### Boot and observation
 
-- [ ] Preserve a board-installed panel at REC. Rebuild only provisional wiring.
+- [x] Preserve a board-installed panel at REC. Rebuild only provisional wiring.
 - [ ] Test cold and cached starts, snapshots and power cycles for panel parity.
-- [ ] Use available UI readiness without requiring menu, text or screen data.
+- [x] Use available UI readiness without requiring menu, text or screen data.
 - [ ] Check status, screen capture and run-until-REC on each startup path.
 - [ ] Keep genuine boot, wiring, calibration and CPU failures separately visible.
 
 ### MCP and other hosts
 
-- [ ] Publish the tool schema, descriptions, defaults and input evidence.
-- [ ] Remove the mandatory remote dependency from physical press and turn.
-- [ ] Support staged holds and releases, signed turns, positions and touch.
-- [ ] Bound progress and cleanup, including when the UI becomes busy after press.
+- [x] Publish the tool schema, descriptions, defaults and input evidence.
+- [x] Remove the mandatory remote dependency from physical press and turn.
+- [x] Support staged holds and releases, signed turns, positions and touch.
+- [ ] Exercise the pulse cleanup path under a scanner timeout.
+- [x] Bound contact waits and allow release while the UI is busy.
 - [ ] Compare desktop, CLI and Python semantics against the same session tests.
-- [ ] Retain stronger remote navigation and task-specific observation checks.
+- [x] Retain stronger remote navigation and task-specific observation checks.
 
 ### Regression matrix
 
-- [ ] With a firmware library, open X70 and X-M1 to REC. Verify MENU/OK
-      opens the menu, half-press closes it while full stays released, and
-      release returns both contacts to idle. Repeat after checkpoint restore.
-- [ ] Verify a panel without scanner records uses declared timing and never
-      reports scanner confirmation. Include an XP5 panel and a persistent dial.
-- [ ] Check a contact dial, rotary encoder, directional pad and touchscreen.
-- [ ] Exercise exact and interactive execution, including Unicorn and Dynarmic
-      where available. Distinguish a missing watch feature from a guest CPU
-      error. Record the failing operation and backend without automatic retries.
-- [ ] Enumerate bundled firmware plans. For every available runtime, compare
+- [ ] Repeat a complete menu cycle from a restored idle checkpoint.
+- [x] Open X70 and X-M1 to REC. Check that MENU/OK opens the menu, half
+      closes it, a restored checkpoint keeps half held, full advances the
+      hold and release returns to idle.
+- [ ] Run a timed XP5 button through a fully booted session and test
+      persistent dial delivery without a scanner.
+- [x] Verify declared guest hold times and evidence classification in the
+      driver. Check an X-T5 panel across boot holds and checkpoint restore.
+- [x] Check a contact dial, rotary encoder, directional pad and touchscreen.
+- [ ] Inject a backend stop during delivery. Check the phase and underlying
+      error and verify that the host never replays the input on another CPU.
+- [x] Exercise exact execution on Dynarmic and interactive execution on Unicorn.
+- [ ] For every available runtime, compare
       advertised controls with supported actions. Count unavailable inputs,
       missing assets, unobserved REC and failed boots separately from passes.
-- [ ] Run end-to-end tool calls against the built server. Verify a newly
+- [x] Run end-to-end tool calls against the built server. Verify a newly
       started client sees the new schema and that failed calls leave the
       session inspectable.
+
+## Verified scope
+
+The catalog plan test covers 47 firmware selections. Twelve declare REC
+observations, 20 start before their first instruction and 15 report planning
+gaps. These counts measure planning coverage. They do not establish working
+controls on 47 cameras.
+
+| Check | Evidence |
+| --- | --- |
+| X70 1.10 and X-M1 1.50 | Stock MCP stdio sessions reached REC on both tested backends. MENU/OK opened the menu. Half closed it. Scanner checks passed for half, full and release, including after restoring a held checkpoint. |
+| X-M1 calibration | The storage layout supplied the live pointer. Supported controls rose from 4 to 13 in the same stock startup configuration. |
+| X70 inputs | A persistent aperture change and both directions of the command control produced scanner evidence. The encoder and touchscreen reported device delivery. Out-of-bounds touch and drag before press were refused. |
+| X-E2S 1.11 and X-T5 4.31 | Loader and board panel tests used the firmware library. The X-T5 check exercised power-on holds, checkpoint restore and a one-instruction budget. Full XP5 REC and cache parity remain open. |
 
 The rollout is complete when every host can drive every action on its
 installed panel, reports its evidence accurately, and no new body needs a
