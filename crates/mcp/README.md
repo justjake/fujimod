@@ -113,7 +113,16 @@ Read `camera_state` or advance guest time with `camera_run`. To let go, call
 `camera_press` with
 `{"camera":"camera-1","control":"shutter_button","action":"release"}`.
 A default `press` includes release. Holds, releases and touch phases default
-to zero extra settling time. Presses, turns and positions default to 500 ms.
+to zero extra settling time. Presses, turns and positions default to 500 ms, except
+for switching off, which allows 2500 ms for firmware shutdown.
+
+On a camera with a supply switch, use `camera_set` with
+`{"camera":"camera-1","control":"power_switch","position":"OFF"}`.
+The switch position changes immediately. Check `powered_off` for actual
+supply loss. Use `settle_ms: 0` to observe shutdown with `camera_run`.
+While off, CPU counts stay fixed and there is no screen. Set the switch to
+`ON` and use `camera_run` with `until_rec: true` on cameras that report REC.
+A named checkpoint taken before shutdown can still be restored after wake.
 
 The [input contract](../emulator-session/INPUTS.md) distinguishes delivery
 from the camera's response. Read `input.confirmation` (or `set.confirmation`)
