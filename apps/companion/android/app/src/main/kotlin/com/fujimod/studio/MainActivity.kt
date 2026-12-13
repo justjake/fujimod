@@ -30,6 +30,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+internal val currentSettingColor = Color(0xffffd547)
+
 class MainActivity : ComponentActivity() {
     private val session by viewModels<Studio>()
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -40,8 +42,7 @@ class MainActivity : ComponentActivity() {
         )
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(
-                primary = Color(0xffffd547), background = Color.Black, surface = Color(0xff18181a),
-                secondaryContainer = Color(0xff373123), onSecondaryContainer = Color(0xffffd547)
+                background = Color.Black, surface = Color(0xff18181a)
             )) { Companion(session) }
         }
     }
@@ -138,7 +139,7 @@ private fun Companion(studio: Studio) {
             }
         },
         bottomBar = {
-            NavigationBar(containerColor = Color(0xff111113)) {
+            NavigationBar {
                 for (destination in screen.destinations) {
                     val tab = destination.tab
                     NavigationBarItem(selected = tab == screen.tab,

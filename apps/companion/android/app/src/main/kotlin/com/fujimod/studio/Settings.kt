@@ -72,7 +72,7 @@ internal fun Favorites(screen: Screen, send: (Event) -> Unit, library: (LibraryE
                     Column(Modifier.padding(start = 8.dp)) {
                         Text(item.slot, style = MaterialTheme.typography.labelMedium,
                             color = if (screen.current != null && screen.current == item.id)
-                                MaterialTheme.colorScheme.primary else muted)
+                                currentSettingColor else muted)
                         Text(item.value, style = MaterialTheme.typography.bodyMedium)
                     }
                 }
@@ -109,7 +109,7 @@ internal fun Collection(browser: Browser, library: (LibraryEvent) -> Unit) {
                     }
                     Text(item.subtitle, style = MaterialTheme.typography.bodySmall, color = muted)
                 }
-                if (item.current) Icon(Icons.Default.Check, "Current", tint = MaterialTheme.colorScheme.primary)
+                if (item.current) Icon(Icons.Default.Check, "Current", tint = currentSettingColor)
                 Icon(painterResource(R.drawable.phone), "On phone", Modifier.size(19.dp), tint = muted)
                 Spacer(Modifier.width(8.dp))
                 if (item.onCamera) Icon(painterResource(R.drawable.camera), "On camera", Modifier.size(20.dp))

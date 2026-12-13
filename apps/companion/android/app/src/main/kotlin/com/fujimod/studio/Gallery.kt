@@ -30,6 +30,8 @@ import com.fujimod.types.CameraPreview
 import com.fujimod.types.PhotoInput
 import com.fujimod.types.Shot
 
+private val ratingColor = Color(0xffffd547)
+
 @Composable
 private fun Incoming(camera: CameraPreview, send: (PhotoInput) -> Unit) {
     Column(Modifier.fillMaxWidth()) {
@@ -141,7 +143,7 @@ private fun FrameTile(shot: Shot, selecting: Boolean, tap: () -> Unit) {
             Row {
                 Text(shot.filename, Modifier.weight(1f), style = MaterialTheme.typography.labelSmall)
                 Text("★".repeat(shot.rating.toInt()), style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary)
+                    color = ratingColor)
             }
         }
     }
@@ -156,7 +158,7 @@ internal fun InspectShot(shot: Shot, send: (PhotoInput) -> Unit) {
         Row(Modifier.padding(vertical = 20.dp)) {
             for (n in 1..5) IconButton({ send(PhotoInput.Rate(n.toUByte())) }) {
                 Icon(Icons.Default.Star, "$n stars",
-                    tint = if (n <= shot.rating.toInt()) MaterialTheme.colorScheme.primary else Color.Gray)
+                    tint = if (n <= shot.rating.toInt()) ratingColor else Color.Gray)
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
