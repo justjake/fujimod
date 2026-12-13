@@ -65,6 +65,13 @@ impl<'a> Input<'a> {
         }
     }
 
+    fn require_power(&self, phase: &str) -> Result<(), String> {
+        if self.session.powered_off() {
+            return Err(format!("camera powered off during {phase}"));
+        }
+        Ok(())
+    }
+
     fn current(&self, id: &str) -> Result<String, String> {
         self.session
             .controls
@@ -81,6 +88,7 @@ impl<'a> Input<'a> {
             .now()
             .saturating_add(self.ticks_per_second.saturating_mul(5));
         loop {
+            self.require_power(phase)?;
             let driver = self
                 .session
                 .contact_driver
@@ -120,6 +128,7 @@ impl<'a> Input<'a> {
     }
 
     fn edge(&mut self, pose: &Contact, release: bool) -> Result<(), String> {
+        self.require_power(&pose.id)?;
         self.session.contact_input(
             &pose.id,
             (!release).then_some(pose.position.as_str()),
@@ -185,22 +194,23 @@ impl<'a> Input<'a> {
     }
 
     pub fn position(&mut self, id: &str, position: &str) -> Result<Delivery, String> {
-        let pose = self.session.contact_driver_spec()?.position(id, position)?;
+        let mut pose = self.session.contact_driver_spec()?.position(id, position)?;
+        // The supply switch is independent of the firmware scanner. While
+        // off, the queue cannot drain, but physical positions still persist.
+        if self.session.is_power_switch(id) || self.session.powered_off() {
+            let from = self.current(id)?;
+            if from != position {
+                self.session.set_position(id, position)?;
+                self.verify(&pose)?;
+            }
+            pose.confirmation = Confirmation::Device;
+            return Ok(Delivery::new(from, pose));
+        }
+
         self.wait("prior inputs", None)?;
         let from = self.current(id)?;
         if from != position {
             self.session.admit_position(id, position)?;
-            if self.session.powered_off() {
-                self.session.set_position(id, position)?;
-                self.verify(&pose)?;
-                return Ok(Delivery::new(
-                    from,
-                    Contact {
-                        confirmation: Confirmation::Device,
-                        ..pose
-                    },
-                ));
-            }
             self.session.schedule_input(
                 self.session.board.now(),
                 Scheduled::Position {
@@ -222,6 +232,7 @@ impl<'a> Input<'a> {
         if steps.unsigned_abs() > 100 {
             return Err("steps must be within 100".into());
         }
+        self.require_power(id)?;
         match self.session.contact_driver_spec()?.turn(id, steps)? {
             Turn::Encoder => {
                 self.session.rotation(id, steps)?;
@@ -244,6 +255,7 @@ impl<'a> Input<'a> {
     }
 
     pub fn touch(&mut self, id: &str, phase: &str, x: u16, y: u16) -> Result<(), String> {
+        self.require_power(id)?;
         let (node, script) = self.session.touch_input(id, phase, x, y)?;
         self.session.touch(&node, &script)
     }
