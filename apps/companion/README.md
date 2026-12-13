@@ -5,6 +5,8 @@ the camera. The initial targets are X70 1.10 and X100T 1.11. Stock cameras
 start each import from playback. Paired iPhones can also receive
 encrypted JPEGs directly from a paired sender. Pairing on a physical device and
 shooting-mode transfers on a camera still need qualification.
+See the [Auto Import implementation checklist](AUTO_IMPORT.md) for the
+X70-to-iPhone trial, recovery tests and rollout criteria.
 
 The instructions below describe the current build. For the next design, see
 [Moving the prototype into Crux](#moving-the-prototype-into-crux), the
