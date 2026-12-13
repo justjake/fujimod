@@ -4,6 +4,9 @@
 use super::Session;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+mod actions;
+pub use actions::{Confirmation, Contact, Turn};
+
 #[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Check {
