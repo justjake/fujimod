@@ -92,8 +92,8 @@ import XCTest
       XCTFail("Expected a file write")
     }
     try await persist(files.read(source))
-    XCTAssertEqual(try app.view().settings.detail?.edit, "Remix")
-    _ = try app.update(.library(.edit))
+    XCTAssertEqual(try app.view().settings.detail?.remix, "Remix")
+    _ = try app.update(.library(.remix))
     _ = try app.update(.library(.change(key: "name", value: "Dusk")))
     try await persist(.save)
     let restored = try await open()

@@ -57,6 +57,7 @@ import XCTest
     favorite.tap()
     let remix = app.buttons["Remix"].firstMatch
     XCTAssertTrue(remix.waitForExistence(timeout: 5))
+    XCTAssertFalse(app.buttons["Edit"].firstMatch.exists)
     capture("Protected")
     remix.tap()
     XCTAssertTrue(app.textFields["remixed_by"].firstMatch.waitForExistence(timeout: 5))
@@ -67,6 +68,10 @@ import XCTest
     app.buttons["C3"].firstMatch.tap()
     XCTAssertTrue(app.buttons["Edit"].firstMatch.waitForExistence(timeout: 5))
     capture("Remix")
+    remix.tap()
+    XCTAssertTrue(app.textFields["remixed_by"].firstMatch.waitForExistence(timeout: 5))
+    app.buttons["Cancel"].firstMatch.tap()
+    XCTAssertTrue(app.buttons["Edit"].firstMatch.waitForExistence(timeout: 5))
   }
 
   func testCameraAndGallery() {

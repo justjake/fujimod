@@ -44,6 +44,7 @@ pub enum LibraryEvent {
     },
     New,
     Edit,
+    Remix,
     Cancel,
     Change {
         key: String,
@@ -305,18 +306,29 @@ impl Library {
             }
             Open { id } if self.draft.is_none() => self.open(id),
             Edit if self.draft.is_none() => {
-                let Some(item) = self.selected().filter(|e| !e.film()) else {
+                self.draft = self
+                    .selected()
+                    .filter(|e| !e.film() && !e.protected())
+                    .cloned();
+            }
+            Remix if self.draft.is_none() => {
+                let Some(parent) = self.selected().filter(|e| !e.film()) else {
                     return;
                 };
-                self.draft = Some(if item.protected() {
-                    let mut d = item.document.clone();
-                    d.as_object_mut().unwrap().remove("protected");
-                    d["based_on"] = json!(item.filename);
-                    d["name"] = json!(format!("{} REMIX", item.title()));
-                    self.create("", d)
-                } else {
-                    item.clone()
-                });
+                let mut document = parent.document.clone();
+                let fields = document.as_object_mut().unwrap();
+                fields.remove("protected");
+                // The previous remixer is credited on the parent, not the new copy.
+                fields.remove("remixed_by");
+                document["based_on"] = json!(parent.filename);
+                let suffix = " REMIX";
+                let name = parent.title();
+                let mut end = name.len().min(63 - suffix.len());
+                while !name.is_char_boundary(end) {
+                    end -= 1;
+                }
+                document["name"] = json!(format!("{}{suffix}", &name[..end]));
+                self.draft = Some(self.create("", document));
             }
             Change { key, value } => {
                 let Some(draft) = &self.draft else {
@@ -389,7 +401,7 @@ struct Detail {
     fields: Vec<Field>,
     editing: bool,
     edit: Option<String>,
-
+    remix: Option<String>,
     can_save: bool,
     export: Option<Export>,
 }
@@ -475,8 +487,8 @@ impl Library {
                 description: text(&item.document, "description").to_owned(),
                 fields: fields(item, &self.items, editing),
                 editing,
-                edit: (!item.film())
-                    .then(|| (if item.protected() { "Remix" } else { "Edit" }).to_owned()),
+                edit: (!editing && !item.film() && !item.protected()).then(|| "Edit".into()),
+                remix: (!editing && !item.film()).then(|| "Remix".into()),
 
                 can_save: can_save(item) && self.pending.is_none(),
                 export: if editing { None } else { self.export.clone() },
