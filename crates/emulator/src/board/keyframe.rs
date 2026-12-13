@@ -298,8 +298,12 @@ impl Board {
             None
         }
     }
+    /// In-memory keyframes share storage with their original board.
+    pub fn owns_keyframe(&self, saved: &Keyframe) -> bool {
+        Weak::ptr_eq(&saved.owner, &Rc::downgrade(&self.state))
+    }
     fn keyframe_owner(&self, saved: &Keyframe) -> Result<(), String> {
-        if !Weak::ptr_eq(&saved.owner, &Rc::downgrade(&self.state)) {
+        if !self.owns_keyframe(saved) {
             return Err("keyframe belongs to a different board".into());
         }
         Ok(())
