@@ -90,7 +90,11 @@ fn supply_switch_wakes_the_camera_with_an_interrupted_input_queue() {
         assert_eq!(session.board.instruction_counts(), counts);
         assert_eq!(session.board.now(), tick + 1);
         assert!(session.board.epoch_is_unexecuted());
-        session.restore(&before).unwrap();
+        // A cold start replaces the board that owned the original keyframe.
+        let imported = session
+            .import_checkpoint(&before.export_checkpoint().unwrap())
+            .unwrap();
+        session.restore(&imported).unwrap();
         assert_eq!(session.board.now(), before.now());
         input(&mut opened)
             .button(menu, Button::Press(None))

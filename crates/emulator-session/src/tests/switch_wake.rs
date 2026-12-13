@@ -225,7 +225,11 @@ fn switch_wakes_an_idle_board_with_its_card_and_nand() {
         assert_eq!(session.control_state().unwrap().positions["flash"], "OFF");
         assert_eq!(session.adc_samples("adc").unwrap()[1], 0);
         assert_eq!(session.control_wiring().unwrap().controls[1].initial, "ON");
-        session.restore(&before).unwrap();
+        // A cold start replaces the board that owned the original keyframe.
+        let imported = session
+            .import_checkpoint(&before.export_checkpoint().unwrap())
+            .unwrap();
+        session.restore(&imported).unwrap();
         assert_eq!(session.control_state().unwrap().positions["flash"], "ON");
         assert_eq!(session.adc_samples("adc").unwrap()[1], 1023);
     }
