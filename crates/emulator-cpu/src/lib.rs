@@ -88,6 +88,8 @@ pub enum Register {
     Fpsr,
     V(u8),
     Arm64System(arm::SystemRegister),
+    /// Inactive monitor stack bank. SP_EL3 has no MRS/MSR encoding.
+    SpEl3,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MemoryRegion {
@@ -997,6 +999,9 @@ pub struct Features {
     /// Thumb precharged blocks publish exact span metadata for recovery.
     pub thumb_block_recovery: bool,
     pub watched_stores: bool,
+    /// Store addresses in Hook::Memory have already passed the CPU MMU.
+    /// Board mappings (such as a companion memory alias) still apply.
+    pub physical_store_hooks: bool,
     /// Supports post-instruction `Hook::CompletedStore` notifications.
     pub completed_store_hooks: bool,
     pub backing_observation: bool,
@@ -1482,6 +1487,14 @@ pub trait Cpu {
     /// Translate using this CPU's architectural MMU and access permissions.
     /// Host inspection refuses device accesses, including page-table reads.
     fn translate(&self, address: u64, access: Access) -> Result<u64, String>;
+    /// Resolve a store callback to the CPU's physical address exactly once.
+    fn store_hook_address(&self, address: u64) -> Result<u64, String> {
+        if self.features().physical_store_hooks {
+            Ok(address)
+        } else {
+            self.translate(address, Access::Write)
+        }
+    }
     /// Read through the architectural MMU with the specified access rights.
     /// This is observational: a range touching MMIO returns an error.
     fn read_virtual(&self, address: u64, access: Access, bytes: &mut [u8]) -> Result<(), String>;
@@ -1799,6 +1812,16 @@ pub trait Cpu {
     }
     fn set_interrupt(&self, _line: Interrupt, _asserted: bool) -> Result<(), String> {
         Err("this backend does not expose architectural interrupt inputs".into())
+    }
+    /// The SCR_EL3.NS input to an AArch64 CPU interface. A backend with
+    /// only a Non-secure virtual processor supplies that state directly.
+    fn aarch64_scr_ns(&self) -> Result<bool, String> {
+        let mut bytes = [0; 8];
+        self.read_register(
+            Register::Arm64System(arm::SystemRegister::from_encoding(0xf088)),
+            &mut bytes,
+        )?;
+        Ok(u64::from_le_bytes(bytes) & 1 != 0)
     }
     /// Stop each run before the first block entered after the processor
     /// enters or leaves EL3, ahead of interrupt delivery, so the owner can

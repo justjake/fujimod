@@ -35,7 +35,7 @@ impl Mmu {
     }
 
     /// Read descriptors from physical RAM. The nested error is the short-
-    /// descriptor fault status, including the domain in FSR[7:4].
+    /// descriptor fault status, including the domain in `FSR[7:4]`.
     pub fn translate(
         &self,
         address: u32,
@@ -143,8 +143,8 @@ impl Mmu {
 
 /// The 32-bit PAR an ATS1C* operation leaves (short-descriptor format, no
 /// memory attribute fields), from the walk's result and the first-level
-/// descriptor it read (`None` with the MMU off). Success holds PA[31:12], or
-/// PA[31:24] and SS for a supersection, and NS when the core is Non-secure or
+/// descriptor it read (`None` with the MMU off). Success holds `PA[31:12]`, or
+/// `PA[31:24]` and SS for a supersection, and NS when the core is Non-secure or
 /// the descriptor's NS bit is set; a fault holds FS and F.
 pub fn short_descriptor_par(
     walked: Result<u64, u32>,

@@ -59,10 +59,18 @@ fn insert_start_register(
             }
             Register::X(index)
         }
-        _ => Register::Arm64System(arm64::system_register(name)?),
+        _ => arm64::register(name)?,
     };
     registers.push((register, value));
     Ok(())
+}
+
+fn gic_encoding(name: &str) -> Result<Option<u16>, String> {
+    let Register::Arm64System(system) = arm64::register(name)? else {
+        return Ok(None);
+    };
+    let encoding = system.encoding()?;
+    Ok(is_gic_system_register(encoding).then_some(encoding))
 }
 
 fn is_gic_system_register(register: u16) -> bool {
@@ -128,8 +136,7 @@ pub fn startup_from_profile(
                 .as_object()
                 .ok_or("firmware sysreg record is not an object")?
             {
-                let register = arm64::system_register(name)?.encoding()?;
-                if !is_gic_system_register(register) {
+                if gic_encoding(name)?.is_none() {
                     insert_start_register(
                         &mut registers,
                         name,
@@ -197,8 +204,7 @@ pub fn startup_from_profile(
                         .as_object()
                         .ok_or("firmware sysreg record is not an object")?
                     {
-                        let register = arm64::system_register(name)?.encoding()?;
-                        if is_gic_system_register(register) {
+                        if let Some(register) = gic_encoding(name)? {
                             gic.system(
                                 core,
                                 register,
@@ -2079,7 +2085,18 @@ fn block_window(
             "input-capture"
         }
         BlockDevice::Pl011 { .. } => {
-            options.insert("irq".into(), integer(u64::from(irq("irq").unwrap_or(0))));
+            if block.interrupts.len() == 1
+                && let Some(line) = irq("irq")
+            {
+                options.insert("irq".into(), integer(u64::from(line)));
+            } else if !block.interrupts.is_empty() {
+                let lines = block
+                    .interrupts
+                    .iter()
+                    .map(|row| (row.output.clone(), integer(u64::from(row.line))))
+                    .collect();
+                options.insert("split_irqs".into(), toml::Value::Table(lines));
+            }
             // Only port 0 is wired to the RL78 programming target.
             if block.id == "uart" {
                 let mut rl78 = toml::Table::new();
@@ -3864,6 +3881,22 @@ mod firmware_entry_tests {
     };
     use fujimod_emulator_cpu::{Register, timeline::Ratio};
     use std::collections::BTreeMap;
+
+    #[test]
+    fn architectural_counter_matches_the_linux_timer_independently_of_the_pmu() {
+        // Fujifilm linux-marble patch 0015 and the arm,armv8-timer node
+        // in the X-T5 4.31 device tree at inverted DAT offset 0x3c40274.
+        let resolved = ResolvedConfiguration::bundled("xt5-431").unwrap();
+        let layouts = resolved.reference.firmware.layouts.as_ref().unwrap();
+        let profile = &layouts.profiles["xt5-431"];
+        let startup = startup_from_profile(&resolved, profile, 1_000_000_000).unwrap();
+        assert_eq!(startup.aprofile.len(), 4);
+        for (_, config) in startup.aprofile {
+            assert_eq!(config.clock.count(999_999).unwrap(), 9_659);
+            assert_eq!(config.clock.count(1_000_000).unwrap(), 9_660);
+            assert_eq!(config.pmu_hz, 1_000_000_000);
+        }
+    }
 
     #[test]
     fn el3t_catalog_entry_initializes_native_cpu_and_refuses_wrong_mode() {

@@ -479,7 +479,13 @@ impl fujimod_emulator_devices::gic::InterruptController for Gic {
     fn set_ppi(&mut self, _core: usize, _id: usize, _high: bool) -> Result<(), String> {
         Err("GICv2 private level inputs are not modeled".into())
     }
-    fn system(&mut self, _core: usize, _register: u16, _value: Option<u64>) -> Result<u64, String> {
+    fn system_from(
+        &mut self,
+        _core: usize,
+        _register: u16,
+        _value: Option<u64>,
+        _source: fujimod_emulator_devices::gic::ProcessorSecurity,
+    ) -> Result<u64, String> {
         Err("GICv2 uses its MMIO CPU interface".into())
     }
     fn distributor(
@@ -502,6 +508,7 @@ impl fujimod_emulator_devices::gic::InterruptController for Gic {
     }
     fn redistributor(
         &mut self,
+        _issuer: usize,
         _core: usize,
         _offset: u64,
         _size: u8,

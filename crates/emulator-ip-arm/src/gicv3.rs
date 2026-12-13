@@ -13,9 +13,10 @@
 //!   Secure Group 1 signals IRQ, at Non-secure EL1/EL0 Non-secure Group 1
 //!   does; every other group signals FIQ, and at EL3 all groups signal FIQ.
 //!   ICC_*1_EL1 registers address the Group 1 bank of SCR_EL3.NS. Distributor
-//!   and redistributor accesses use the Secure register view. ICC_BPR1_EL1
-//!   and ICC_CTLR_EL1 keep one (Secure) copy; Non-secure accesses to them and
-//!   to Group 0 registers, and EL3 acknowledgment, are refused.
+//!   accesses use the issuing processor's Security state. Redistributor
+//!   accesses still use the Secure register view. ICC_BPR1_EL1 and
+//!   ICC_CTLR_EL1 are banked. Non-secure Group 0 register access and
+//!   EL3 acknowledgment are refused.
 use fujimod_emulator_devices::gic::SoftwareInterruptWork;
 use fujimod_emulator_devices::gic::{ProcessorSecurity, SecurityStates};
 use serde::{Deserialize, Serialize};
@@ -61,6 +62,23 @@ struct Active {
     group: usize,
     dropped: bool,
 }
+// Arm IHI 0069, ICC_BPR1_EL1 and ICC_CTLR_EL1. The Non-secure
+// binary point is one higher for the same number of subpriority bits.
+#[derive(Clone, Serialize, Deserialize)]
+struct NonSecureBank {
+    bpr: u8,
+    split_eoi: bool,
+}
+
+impl Default for NonSecureBank {
+    fn default() -> Self {
+        Self {
+            bpr: 1,
+            split_eoi: false,
+        }
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(try_from = "InterfaceRecord")]
 struct Interface {
@@ -75,6 +93,10 @@ struct Interface {
     pmr: u8,
     bpr: [u8; 2],
     split_eoi: bool,
+    #[serde(default)]
+    non_secure_bank: NonSecureBank,
+    #[serde(default)]
+    nsacr: u32,
     asleep: bool,
     active: Vec<Active>,
     /// The processor's delivered Security state; used with two states only.
@@ -94,6 +116,10 @@ struct InterfaceRecord {
     pmr: u8,
     bpr: [u8; 2],
     split_eoi: bool,
+    #[serde(default)]
+    non_secure_bank: NonSecureBank,
+    #[serde(default)]
+    nsacr: u32,
     asleep: bool,
     active: Vec<Active>,
     #[serde(default = "reset_security")]
@@ -121,6 +147,8 @@ impl TryFrom<InterfaceRecord> for Interface {
             pmr: record.pmr,
             bpr: record.bpr,
             split_eoi: record.split_eoi,
+            non_secure_bank: record.non_secure_bank,
+            nsacr: record.nsacr,
             asleep: record.asleep,
             active: record.active,
             security: record.security,
@@ -136,6 +164,8 @@ impl Default for Interface {
             pmr: 0,
             bpr: [0; 2],
             split_eoi: false,
+            non_secure_bank: NonSecureBank::default(),
+            nsacr: 0,
             asleep: true,
             active: vec![],
             security: ProcessorSecurity::RESET,
@@ -303,7 +333,11 @@ impl Gic {
         for core in 0..self.eligible.len() {
             for group in [GROUP0, GROUP1_NON_SECURE, GROUP1_SECURE] {
                 let interface = &self.state.interfaces[core];
-                let shift = interface.bpr[group.min(1)] + 1;
+                let shift = if self.two_states() && group == GROUP1_NON_SECURE {
+                    interface.non_secure_bank.bpr
+                } else {
+                    interface.bpr[group.min(1)] + 1
+                };
                 let running = interface
                     .active
                     .iter()
@@ -442,6 +476,7 @@ impl Gic {
         if id >= 1020 {
             return Ok(());
         }
+        let ns = self.two_states() && group == GROUP1_NON_SECURE;
         let interface = &mut self.state.interfaces[core];
         let at = interface
             .active
@@ -451,7 +486,12 @@ impl Gic {
         if interface.active[at].id != id || interface.active[at].group != group {
             return Err("GICv3 EOI nesting/group mismatch".into());
         }
-        if interface.split_eoi {
+        let split = if ns {
+            interface.non_secure_bank.split_eoi
+        } else {
+            interface.split_eoi
+        };
+        if split {
             interface.active[at].dropped = true;
         } else {
             interface.active.remove(at);
@@ -459,13 +499,26 @@ impl Gic {
         }
         Ok(())
     }
-    fn sgi(&mut self, core: usize, group0_only: bool, value: u64) -> Result<(), String> {
-        // With two Security states an SGI register forwards only to targets
-        // configured in the group it generates (no GICR_NSACR grants).
-        let generated = if group0_only {
-            GROUP0
-        } else {
-            self.group1(core)
+    fn sgi(
+        &mut self,
+        core: usize,
+        register: u16,
+        value: u64,
+        source: ProcessorSecurity,
+    ) -> Result<(), String> {
+        // Arm DAI0492, section 7.1, SGI forwarding table. EL3 issues
+        // Secure requests even if SCR_EL3.NS selects the Non-secure bank.
+        // DS=1 permits the starred Group 0 cases. With DS=0, check
+        // Secure grants independently on each target redistributor.
+        let ns = !source.el3 && source.non_secure;
+        let ds = !self.two_states();
+        let groups = match register {
+            0xc65d if ns => [ds, true, false], // ICC_SGI1R_EL1
+            0xc65d => [ds, false, true],
+            0xc65e if ns => [ds, false, false], // ICC_ASGI1R_EL1
+            0xc65e => [false, true, false],
+            0xc65f => [ds || !ns, false, false], // ICC_SGI0R_EL1
+            _ => unreachable!(),
         };
         if value & (15 << 44) != 0 {
             return Err("GICv3 SGI range selection is not implemented".into());
@@ -485,12 +538,23 @@ impl Gic {
                 affinity & 0xffffff00 == cluster && aff0 < 16 && value & (1 << aff0) != 0
             };
             let line = &self.state.private[target][id];
-            let forwarded = if self.two_states() {
-                line.group() == generated
-            } else {
-                !group0_only || !line.group1
-            };
-            if selected && forwarded {
+            if !selected {
+                continue;
+            }
+            let group = line.group();
+            let grant = (self.state.interfaces[target].nsacr >> (2 * id)) & 3;
+            // GICR_NSACR: retain the programmed value for 3 and use
+            // Arm's recommended interpretation of 2 for forwarding.
+            let permitted = ns
+                && !ds
+                && match (register, group) {
+                    // Arm IHI 0069C, Table 8-14. Both Group 1
+                    // registers can use Secure grants from Non-secure EL1.
+                    (_, GROUP0) => grant >= 1,
+                    (0xc65d | 0xc65e, GROUP1_SECURE) => grant >= 2,
+                    _ => false,
+                };
+            if groups[group] || permitted {
                 self.state.private[target][id].latched = true;
                 forwarded_targets += 1;
             }
@@ -509,7 +573,17 @@ impl Gic {
         value: Option<u64>,
     ) -> Result<u64, String> {
         self.core(core)?;
-        let result = self.system_inner(core, register, value);
+        let source = self.state.interfaces[core].security;
+        self.access(core, register, value, source)
+    }
+    fn access(
+        &mut self,
+        core: usize,
+        register: u16,
+        value: Option<u64>,
+        source: ProcessorSecurity,
+    ) -> Result<u64, String> {
+        let result = self.system_inner(core, register, value, source);
         self.refresh();
         result
     }
@@ -518,6 +592,7 @@ impl Gic {
         core: usize,
         register: u16,
         value: Option<u64>,
+        source: ProcessorSecurity,
     ) -> Result<u64, String> {
         match register {
             0xf665 => {
@@ -567,28 +642,33 @@ impl Gic {
             }
             0xc643 | 0xc663 => {
                 let g = usize::from(register == 0xc663);
-                self.refuse_non_secure(
-                    core,
-                    if g == 0 {
-                        "Group 0 ICC access"
-                    } else {
-                        "ICC_BPR1_EL1"
-                    },
-                )?;
+                if g == 0 {
+                    self.refuse_non_secure(core, "Group 0 ICC access")?;
+                } else if self.two_states() && source.non_secure {
+                    let bank = &mut self.state.interfaces[core].non_secure_bank;
+                    if let Some(v) = value {
+                        bank.bpr = ((v & 7) as u8).max(1);
+                    }
+                    return Ok(bank.bpr.into());
+                }
                 if let Some(v) = value {
                     self.state.interfaces[core].bpr[g] = (v & 7) as u8;
                 }
                 Ok(self.state.interfaces[core].bpr[g].into())
             }
             0xc664 => {
-                self.refuse_non_secure(core, "ICC_CTLR_EL1")?;
+                let split = if self.two_states() && source.non_secure {
+                    &mut self.state.interfaces[core].non_secure_bank.split_eoi
+                } else {
+                    &mut self.state.interfaces[core].split_eoi
+                };
                 if let Some(v) = value {
                     if v & !(0x700 | 2) != 0 {
                         return Err("unsupported GICv3 ICC_CTLR mode".into());
                     }
-                    self.state.interfaces[core].split_eoi = v & 2 != 0;
+                    *split = v & 2 != 0;
                 }
-                Ok(0x700 | (u64::from(self.state.interfaces[core].split_eoi) * 2))
+                Ok(0x700 | (u64::from(*split) * 2))
             }
             0xc665 => Ok(7), // System interface only; SRE/DIB/DFB are RAO/WI.
             0xc666 | 0xc667 => {
@@ -638,14 +718,10 @@ impl Gic {
                 .min()
                 .unwrap_or(255)
                 .into()),
-            0xc65d | 0xc65f if value.is_some() => {
-                if register == 0xc65f {
-                    self.refuse_non_secure(core, "Group 0 ICC access")?;
-                }
-                self.sgi(core, register == 0xc65f, value.unwrap())?;
+            0xc65d..=0xc65f if value.is_some() => {
+                self.sgi(core, register, value.unwrap(), source)?;
                 Ok(0)
             }
-            // Other-security SGIs require an explicit security-bank model.
             0xc644..=0xc64b => {
                 let group = self.register_group(core, register >= 0xc648)?;
                 let n = (register - 0xc644) % 4;
@@ -677,7 +753,18 @@ impl Gic {
         size: u8,
         value: Option<u64>,
     ) -> Result<u64, String> {
-        let result = self.mmio(false, 0, offset, size, value);
+        // Board initialization and direct register setup use the Secure view.
+        self.distributor_access(false, offset, size, value)
+    }
+
+    fn distributor_access(
+        &mut self,
+        ns: bool,
+        offset: u64,
+        size: u8,
+        value: Option<u64>,
+    ) -> Result<u64, String> {
+        let result = self.mmio(false, 0, ns, offset, size, value);
         if value.is_some() {
             self.refresh();
         }
@@ -690,8 +777,23 @@ impl Gic {
         size: u8,
         value: Option<u64>,
     ) -> Result<u64, String> {
+        self.redistributor_access(core, false, offset, size, value)
+    }
+    fn non_secure_access(&self, issuer: usize) -> Result<bool, String> {
+        self.core(issuer)?;
+        let security = self.state.interfaces[issuer].security;
+        Ok(self.two_states() && !security.el3 && security.non_secure)
+    }
+    fn redistributor_access(
+        &mut self,
+        core: usize,
+        ns: bool,
+        offset: u64,
+        size: u8,
+        value: Option<u64>,
+    ) -> Result<u64, String> {
         self.core(core)?;
-        let result = self.mmio(true, core, offset, size, value);
+        let result = self.mmio(true, core, ns, offset, size, value);
         if value.is_some() {
             self.refresh();
         }
@@ -701,6 +803,7 @@ impl Gic {
         &mut self,
         private: bool,
         core: usize,
+        ns: bool,
         offset: u64,
         size: u8,
         value: Option<u64>,
@@ -728,6 +831,7 @@ impl Gic {
                 (8, 8) => Ok(typer),
                 (8, 4) => Ok(typer & 0xffffffff),
                 (12, 4) => Ok(typer >> 32),
+                (0x14, 4) if ns => Ok(0),
                 (0x14, 4) => {
                     if let Some(v) = value {
                         self.state.interfaces[core].asleep = v & 2 != 0;
@@ -748,6 +852,14 @@ impl Gic {
         if !private {
             if size == 4 {
                 match offset {
+                    // GICD_CTLR with ARE_NS fixed high. Non-secure bit 1
+                    // aliases EnableGrp1NS. Other group enables are hidden.
+                    0 if ns => {
+                        if let Some(v) = value {
+                            self.state.distributor = (self.state.distributor & !2) | (v as u32 & 2);
+                        }
+                        return Ok(0x10 | u64::from(self.state.distributor & 2));
+                    }
                     0 => {
                         if let Some(v) = value {
                             if self.two_states() && v & (1 << 6) != 0 {
@@ -774,6 +886,9 @@ impl Gic {
             if (0x6000..0x8000).contains(&offset) && matches!(size, 4 | 8) {
                 let id = ((offset - 0x6000) / 8) as usize;
                 if id < 32 || id >= self.state.shared.len() {
+                    return Ok(0);
+                }
+                if ns && self.state.shared[id].group() != GROUP1_NON_SECURE {
                     return Ok(0);
                 }
                 let shift = (offset & 7) * 8;
@@ -812,10 +927,20 @@ impl Gic {
                     continue;
                 }
                 let line = self.line_mut(core, id);
-                if let Some(v) = value {
-                    line.priority = (v >> (n * 8)) as u8;
+                if ns && line.group() != GROUP1_NON_SECURE {
+                    continue;
                 }
-                out |= u64::from(line.priority) << (n * 8);
+                if let Some(v) = value {
+                    let byte = (v >> (n * 8)) as u8;
+                    // With DS clear, Non-secure priorities occupy 0x80..=0xff.
+                    line.priority = if ns { 0x80 | (byte >> 1) } else { byte };
+                }
+                let byte = if ns {
+                    line.priority << 1
+                } else {
+                    line.priority
+                };
+                out |= u64::from(byte) << (n * 8);
             }
             return Ok(out);
         }
@@ -831,6 +956,9 @@ impl Gic {
                     continue;
                 }
                 let line = self.line_mut(core, id);
+                if ns && line.group() != GROUP1_NON_SECURE {
+                    continue;
+                }
                 if let Some(v) = value
                     && id >= 16
                 {
@@ -853,6 +981,10 @@ impl Gic {
             if !(start..start + limit / 8).contains(&offset) || kind == 7 && !self.two_states() {
                 continue;
             }
+            // Only Secure software can assign interrupt groups.
+            if ns && matches!(kind, 0 | 7) {
+                return Ok(0);
+            }
             let first = ((offset - start) * 8) as usize;
             let mut out = 0;
             for n in 0..32 {
@@ -861,6 +993,9 @@ impl Gic {
                     continue;
                 }
                 let line = self.line_mut(core, id);
+                if ns && line.group() != GROUP1_NON_SECURE {
+                    continue;
+                }
                 if let Some(v) = value {
                     if kind == 0 {
                         line.group1 = v & (1 << n) != 0;
@@ -891,6 +1026,13 @@ impl Gic {
                 }
             }
             return Ok(out);
+        }
+        if private && offset == 0xe00 && self.two_states() && !ns {
+            let grants = &mut self.state.interfaces[core].nsacr;
+            if let Some(v) = value {
+                *grants = v as u32;
+            }
+            return Ok(u64::from(*grants));
         }
         if private && matches!(offset, 0xd00 | 0xe00) {
             return Ok(0);
@@ -925,7 +1067,9 @@ impl Gic {
             || s.interfaces.len() != cores
             || s.distributor & !self.distributor_enables() != 0
             || s.interfaces.iter().any(|i| {
-                i.bpr.iter().any(|b| *b > 7)
+                (groups == 2 && i.nsacr != 0)
+                    || i.bpr.iter().any(|b| *b > 7)
+                    || !(1..=7).contains(&i.non_secure_bank.bpr)
                     || i.active.iter().any(|a| a.id >= lines || a.group >= groups)
             })
             || groups == 2
@@ -978,8 +1122,18 @@ impl fujimod_emulator_devices::gic::InterruptController for Gic {
     fn set_ppi(&mut self, core: usize, id: usize, high: bool) -> Result<(), String> {
         Gic::set_ppi(self, core, id, high)
     }
-    fn system(&mut self, core: usize, register: u16, value: Option<u64>) -> Result<u64, String> {
-        Gic::system(self, core, register, value)
+    fn system_from(
+        &mut self,
+        core: usize,
+        register: u16,
+        value: Option<u64>,
+        source: ProcessorSecurity,
+    ) -> Result<u64, String> {
+        self.core(core)?;
+        if self.two_states() {
+            self.set_processor_security(core, source)?;
+        }
+        self.access(core, register, value, source)
     }
     fn tracks_processor_security(&self) -> bool {
         self.two_states()
@@ -993,21 +1147,22 @@ impl fujimod_emulator_devices::gic::InterruptController for Gic {
     }
     fn distributor(
         &mut self,
-        _core: usize,
-        offset: u64,
-        size: u8,
-        value: Option<u64>,
-    ) -> Result<u64, String> {
-        Gic::distributor(self, offset, size, value)
-    }
-    fn redistributor(
-        &mut self,
         core: usize,
         offset: u64,
         size: u8,
         value: Option<u64>,
     ) -> Result<u64, String> {
-        Gic::redistributor(self, core, offset, size, value)
+        self.distributor_access(self.non_secure_access(core)?, offset, size, value)
+    }
+    fn redistributor(
+        &mut self,
+        issuer: usize,
+        core: usize,
+        offset: u64,
+        size: u8,
+        value: Option<u64>,
+    ) -> Result<u64, String> {
+        self.redistributor_access(core, self.non_secure_access(issuer)?, offset, size, value)
     }
     fn save(&self) -> Value {
         Gic::save(self)
@@ -1342,7 +1497,7 @@ mod tests {
                 .is_err()
         );
         assert!(g.distributor(0x6100, 8, Some(1 << 31)).is_err());
-        assert!(g.system(0, 0xc65e, Some(0)).is_err());
+        assert!(g.system(0, 0xc65e, None).is_err()); // Write-only
         assert!(g.redistributor(0, 0, 4, Some(1)).is_err());
         // Architecture-reserved and unimplemented trailing IDs are RAZ/WI.
         assert_eq!(g.distributor(0x17c, 4, Some(u32::MAX.into())).unwrap(), 0);
@@ -1380,6 +1535,76 @@ mod tests {
             .unwrap();
         assert_eq!(g.distributor(word, 4, None).unwrap() & bit != 0, modifier);
     }
+    #[test]
+    fn non_secure_distributor_init_cannot_reassign_secure_interrupts() {
+        use fujimod_emulator_devices::gic::InterruptController;
+        let mut g = two_states(vec![0, 1, 2]);
+        grouped_spi(&mut g, 296, true, false);
+        grouped_spi(&mut g, 297, false, true);
+        grouped_spi(&mut g, 298, false, false);
+        g.set_processor_security(2, NON_SECURE_EL1).unwrap();
+        // Simulate bulk distributor initialization from a second OS.
+        let mut access = |offset, size, value| {
+            InterruptController::distributor(&mut g, 2, offset, size, value).unwrap()
+        };
+        assert_eq!(access(0, 4, None), 0x12);
+        assert_eq!(access(0, 4, Some(0)), 0x10);
+        assert_eq!(access(0, 4, Some(0x13)), 0x12);
+        let word = 296 / 32 * 4;
+        for offset in [0x80, 0xd00] {
+            assert_eq!(access(offset + word, 4, Some(u32::MAX.into())), 0);
+        }
+        for id in 296..299 {
+            let expected = if id == 296 { 2 } else { 0 };
+            assert_eq!(access(0x6000 + id * 8, 8, Some(2)), expected);
+        }
+        assert_eq!(access(0x400 + 296, 4, Some(0xa0a0_a0a1)), 0xa0);
+        assert_eq!(access(0xc00 + 296 / 16 * 4, 4, Some(0xaaaa_aaaa)), 2 << 16);
+        for (set, clear) in [(0x100, 0x180), (0x200, 0x280), (0x300, 0x380)] {
+            assert_eq!(access(set + word, 4, Some(u32::MAX.into())), 1 << 8);
+            assert_eq!(access(clear + word, 4, Some(u32::MAX.into())), 0);
+        }
+        assert_eq!(g.distributor(0, 4, None).unwrap(), 0x37);
+        assert_eq!(g.distributor(0x400 + 296, 4, None).unwrap(), 0x0080_80d0);
+        assert_eq!(g.distributor(0x100 + word, 4, None).unwrap(), 6 << 8);
+        assert_eq!(g.state.shared[297].group(), GROUP1_SECURE);
+        assert_eq!(g.state.shared[298].group(), GROUP0);
+        for id in 297..299 {
+            assert_eq!(g.state.routes[id], 0);
+            assert!(!g.state.shared[id].edge);
+        }
+        g.set_processor_security(0, SECURE_EL1).unwrap();
+        g.set_spi(298, true).unwrap();
+        assert_eq!(g.system(0, 0xc640, None).unwrap(), 298);
+    }
+
+    #[test]
+    fn el3_distributor_is_secure_even_when_returning_to_non_secure_state() {
+        use fujimod_emulator_devices::gic::InterruptController;
+        let mut g = two_states(vec![0]);
+        g.set_processor_security(
+            0,
+            ProcessorSecurity {
+                el3: true,
+                non_secure: true,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            InterruptController::distributor(&mut g, 0, 0, 4, None).unwrap(),
+            0x37
+        );
+        assert_eq!(
+            InterruptController::distributor(&mut g, 0, 0x84, 4, Some(1)).unwrap(),
+            1
+        );
+        let mut single = enabled(vec![0]);
+        assert_eq!(
+            InterruptController::distributor(&mut single, 0, 0x84, 4, Some(1)).unwrap(),
+            1
+        );
+    }
+
     #[test]
     fn secure_group1_signals_irq_to_secure_el1_and_is_acknowledged_by_iar1() {
         let mut g = two_states(vec![0]);
@@ -1441,10 +1666,38 @@ mod tests {
         g.set_spi(42, false).unwrap();
         g.system(0, 0xc661, Some(42)).unwrap();
         assert_eq!(g.system(0, 0xc660, None).unwrap(), 43);
-        // Banked Group 1 registers keep one Secure copy.
-        assert!(g.system(0, 0xc664, None).is_err());
-        assert!(g.system(0, 0xc663, None).is_err());
+        assert_eq!(g.system(0, 0xc664, None).unwrap(), 0x700);
+        assert_eq!(g.system(0, 0xc663, None).unwrap(), 1);
     }
+    #[test]
+    fn non_secure_group1_has_its_own_binary_point_and_eoi_mode() {
+        let mut g = two_states(vec![0]);
+        grouped_spi(&mut g, 42, true, false);
+        g.set_processor_security(0, SECURE_EL1).unwrap();
+        g.system(0, 0xc663, Some(5)).unwrap();
+        g.set_processor_security(0, NON_SECURE_EL1).unwrap();
+        assert_eq!(g.system(0, 0xc663, Some(0)).unwrap(), 1);
+        assert_eq!(g.system(0, 0xc663, Some(3)).unwrap(), 3);
+        assert_eq!(g.system(0, 0xc664, Some(2)).unwrap(), 0x702);
+        let saved = g.save();
+        let mut g = two_states(vec![0]);
+        g.restore(&saved).unwrap();
+        assert_eq!(g.system(0, 0xc663, None).unwrap(), 3);
+        assert_eq!(g.system(0, 0xc664, None).unwrap(), 0x702);
+        g.set_spi(42, true).unwrap();
+        assert_eq!(g.system(0, 0xc660, None).unwrap(), 42);
+        g.system(0, 0xc661, Some(42)).unwrap();
+        assert!(g.state.shared[42].active);
+        g.system(0, 0xc659, Some(42)).unwrap();
+        assert!(!g.state.shared[42].active);
+        g.set_processor_security(0, SECURE_EL1).unwrap();
+        assert_eq!(g.system(0, 0xc663, None).unwrap(), 5);
+        assert_eq!(g.system(0, 0xc664, None).unwrap(), 0x700);
+        let mut bad = saved;
+        bad["interfaces"][0]["non_secure_bank"]["bpr"] = serde_json::json!(0);
+        assert!(g.restore(&bad).is_err());
+    }
+
     #[test]
     fn sgis_forward_only_to_the_generated_group_with_two_states() {
         let mut g = two_states(vec![0, 1]);
@@ -1463,6 +1716,137 @@ mod tests {
         g.system(1, 0xc661, Some(0)).unwrap();
         assert_eq!(g.pins(1).unwrap(), (false, false));
     }
+    #[test]
+    fn redistributor_access_follows_the_issuer_and_cannot_escalate_grants() {
+        use fujimod_emulator_devices::gic::InterruptController;
+        let mut g = two_states(vec![0, 1]);
+        g.set_processor_security(1, NON_SECURE_EL1).unwrap();
+        g.redistributor(0, 0x10080, 4, Some(2)).unwrap();
+        g.redistributor(0, 0x10100, 4, Some(3)).unwrap();
+        g.redistributor(0, 0x10e00, 4, Some(1)).unwrap();
+        for (offset, value) in [
+            (0x14, 2),
+            (0x10080, 3),
+            (0x10d00, 1),
+            (0x10180, 3),
+            (0x10e00, 2),
+        ] {
+            InterruptController::redistributor(&mut g, 1, 0, offset, 4, Some(value)).unwrap();
+            assert_eq!(
+                InterruptController::redistributor(&mut g, 1, 0, offset, 4, None).unwrap(),
+                0
+            );
+        }
+        for (offset, expected) in [
+            (0x14, 0),
+            (0x10080, 2),
+            (0x10d00, 0),
+            (0x10100, 1),
+            (0x10e00, 1),
+        ] {
+            assert_eq!(g.redistributor(0, offset, 4, None).unwrap(), expected);
+        }
+        // A Secure issuer can grant access on a Non-secure target.
+        assert_eq!(
+            InterruptController::redistributor(&mut g, 0, 1, 0x10e00, 4, Some(2)).unwrap(),
+            2
+        );
+        assert!(InterruptController::redistributor(&mut g, 2, 0, 0x14, 4, None).is_err());
+        let mut single = enabled(vec![0]);
+        assert_eq!(single.redistributor(0, 0x10e00, 4, Some(2)).unwrap(), 0);
+        let mut invalid = single.save();
+        invalid["interfaces"][0]["nsacr"] = serde_json::json!(1);
+        assert!(single.restore(&invalid).is_err());
+    }
+
+    #[test]
+    fn sgi_grants_are_per_interrupt_and_target_and_survive_restore() {
+        use fujimod_emulator_devices::gic::InterruptController;
+        for (register, grant, expected) in [
+            (0xc65e, 0, 0),
+            (0xc65e, 1, 1),
+            (0xc65e, 2, 3),
+            (0xc65e, 3, 3),
+            (0xc65f, 2, 1),
+            (0xc65d, 1, 1),
+            (0xc65d, 2, 3),
+        ] {
+            let mut g = two_states(vec![0, 1, 2, 3]);
+            for core in [1, 2] {
+                g.redistributor(core, 0x10d00, 4, Some(1 << 14)).unwrap();
+            }
+            for core in [0, 1] {
+                g.redistributor(core, 0x10e00, 4, Some(grant << 28))
+                    .unwrap();
+            }
+            let saved = g.save();
+            let mut g = two_states(vec![0, 1, 2, 3]);
+            g.restore(&saved).unwrap();
+            for id in [13, 14] {
+                g.system_from(3, register, Some((id << 24) | 7), NON_SECURE_EL1)
+                    .unwrap();
+                for core in 0..3 {
+                    assert_eq!(
+                        g.sgi_pending(core).unwrap(),
+                        id == 14 && expected & (1 << core) != 0,
+                        "register {register:#x} grant {grant} core {core} SGI {id}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn sgi_forwarding_obeys_sender_and_each_target_group() {
+        use fujimod_emulator_devices::gic::InterruptController;
+        // Bit n in each expected mask is target core n. SGI 15 is Group 0
+        // on core 0, Group 1 NS on core 1 and Group 1 S on core 2 (Group 0
+        // with DS=1). A multicast must check each target independently.
+        let el3_ns = ProcessorSecurity {
+            el3: true,
+            non_secure: true,
+        };
+        for (sender, register, one, two) in [
+            (SECURE_EL1, 0xc65d, 0b101, 0b100),
+            (SECURE_EL1, 0xc65e, 0b010, 0b010),
+            (SECURE_EL1, 0xc65f, 0b101, 0b001),
+            (el3_ns, 0xc65e, 0b010, 0b010),
+            (NON_SECURE_EL1, 0xc65d, 0b111, 0b010),
+            (NON_SECURE_EL1, 0xc65e, 0b101, 0),
+            (NON_SECURE_EL1, 0xc65f, 0b101, 0),
+        ] {
+            for (mut g, expected) in [
+                (enabled(vec![0, 1, 2, 3]), one),
+                (two_states(vec![0, 1, 2, 3]), two),
+            ] {
+                let bit = 1 << 15;
+                g.redistributor(1, 0x10080, 4, Some(bit)).unwrap();
+                g.redistributor(2, 0x10d00, 4, Some(bit)).unwrap();
+                for core in 0..4 {
+                    g.redistributor(core, 0x10100, 4, Some(bit)).unwrap();
+                }
+                g.system_from(3, register, Some((15 << 24) | 7), sender)
+                    .unwrap();
+                for core in 0..4 {
+                    assert_eq!(
+                        g.sgi_pending(core).unwrap(),
+                        expected & (1 << core) != 0,
+                        "{sender:?} {register:#x} DS={} core {core}",
+                        !g.two_states()
+                    );
+                }
+                assert_eq!(
+                    g.software_interrupt_work(),
+                    match (expected as u32).count_ones() {
+                        0 => SoftwareInterruptWork::None,
+                        1 => SoftwareInterruptWork::Unicast,
+                        _ => SoftwareInterruptWork::Multicast,
+                    }
+                );
+            }
+        }
+    }
+
     #[test]
     fn security_configuration_is_declared_and_checkpointed() {
         let mut one = enabled(vec![0]);

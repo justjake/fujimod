@@ -1,11 +1,11 @@
 //! The SoC's Arm PL011 UARTs (four ports at `0xff920000 + n * 0x1000`).
 //!
-//! A declared `pl011` window takes `irq`, the port's level interrupt line, and an optional
+//! A declared `pl011` window takes a combined `irq` or five `split_irqs` and an optional
 //! explicit peer: `rl78` (programming target) or `bluetooth` (standard HCI controller).
 //! The two peers are mutually exclusive. Without a peer the
 //! receiver stays empty. See `fujimod_emulator_ip_arm::pl011`.
 use fujimod_emulator_devices::graph::DeviceWindow;
-use fujimod_emulator_ip_arm::pl011::{BluetoothConfig, Pl011, Rl78Config, WINDOW};
+use fujimod_emulator_ip_arm::pl011::{BluetoothConfig, Pl011, Rl78Config, SplitIrqs, WINDOW};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -13,6 +13,7 @@ use serde::Deserialize;
 struct Options {
     #[serde(default)]
     irq: Option<u32>,
+    split_irqs: Option<SplitIrqs>,
     #[serde(default)]
     rl78: Option<Rl78Config>,
     #[serde(default)]
@@ -44,10 +45,14 @@ pub fn port(window: &DeviceWindow) -> Result<Pl011, String> {
     let options: Options = toml::Value::Table(window.options.clone())
         .try_into()
         .map_err(|e| format!("pl011 options: {e}"))?;
-    match (options.rl78, options.bluetooth) {
+    let uart = match (options.rl78, options.bluetooth) {
         (Some(_), Some(_)) => Err("pl011 accepts only one of rl78 or bluetooth".into()),
         (None, Some(config)) => Pl011::with_bluetooth(window.base, options.irq, config),
         (rl78, None) => Pl011::with_rl78(window.base, options.irq, rl78),
+    }?;
+    match options.split_irqs {
+        Some(lines) => uart.with_split_irqs(lines),
+        None => Ok(uart),
     }
 }
 
@@ -119,6 +124,44 @@ mod tests {
         assert!(port(&window).is_err());
     }
 
+    #[test]
+    fn xe5_uart3_identification_and_separate_tx_interrupt() {
+        use crate::boot::{catalog_dram, device_windows};
+        use fujimod_catalog_resolution::ResolvedConfiguration;
+        let resolved = ResolvedConfiguration::bundled("xe5-112").unwrap();
+        let windows = device_windows(&resolved, &catalog_dram(&resolved)).unwrap();
+        let mut window = windows.into_iter().find(|w| w.base == 0xff923000).unwrap();
+        assert_eq!(window.kind, "pl011");
+        let mut uart = port(&window).unwrap();
+        let mut host = RecordingHost::default();
+        assert_eq!(read(&mut uart, &mut host, 0xfe0), 0x11);
+        assert_eq!(read(&mut uart, &mut host, 0xffc), 0xb1);
+        write(&mut uart, &mut host, IMSC, 0x7ff);
+        host.irqs.clear();
+        write(&mut uart, &mut host, DR, 65);
+        assert_eq!(uart.sent(), b"A");
+        assert_eq!(
+            host.irqs,
+            [
+                (307, false),
+                (308, false),
+                (309, true),
+                (310, false),
+                (311, false)
+            ]
+        );
+        write(&mut uart, &mut host, ICR, 0x20);
+        assert_eq!(read(&mut uart, &mut host, MIS), 0);
+        assert!(host.irqs.contains(&(309, false)));
+        window
+            .options
+            .insert("irq".into(), toml::Value::Integer(309));
+        assert!(port(&window).is_err());
+        window.options.remove("irq");
+        window.options.get_mut("split_irqs").unwrap()["rx"] = toml::Value::Integer(309);
+        assert!(port(&window).is_err());
+    }
+
     fn xe5_uart1_window() -> DeviceWindow {
         use crate::boot::{catalog_dram, device_windows};
         use fujimod_catalog_resolution::ResolvedConfiguration;
@@ -151,6 +194,77 @@ mod tests {
         for &byte in bytes {
             write(u, h, DR, u64::from(byte));
         }
+    }
+
+    #[test]
+    fn xe5_active_scan_delivers_separate_uart_reports_across_a_checkpoint() {
+        let mut window = xe5_uart1_window();
+        attach_bluetooth(&mut window, config()).unwrap();
+        let mut uart = port(&window).unwrap();
+        const START: u64 = 7_000_000;
+        let mut host = RecordingHost {
+            now: START,
+            ..Default::default()
+        };
+        write(&mut uart, &mut host, IMSC, 0x50);
+        for command in [
+            &[1, 1, 12, 8, 0, 0, 0, 0, 0, 0, 0, 0x20][..],
+            &[1, 1, 32, 8, 2, 0, 0, 0, 0, 0, 0, 0],
+            &[1, 11, 32, 7, 1, 16, 0, 8, 0, 0, 0],
+            &[1, 12, 32, 2, 1, 1],
+        ] {
+            uart1_send(&mut uart, &mut host, command);
+            assert_eq!(
+                uart1_drain(&mut uart, &mut host),
+                [4, 14, 4, 1, command[1], command[2], 0]
+            );
+        }
+        let ad = [0, 9, 7, 8, 9, 10, 11, 12, 2, 1, 6];
+        const RATE: u64 = 1_000_000_000;
+        // 5 ms windows every 10 ms. Only the packet on channel 38 in
+        // the second window reaches HCI. The scan began at a nonzero tick.
+        for (offset, channel) in [(5_000_000, 37), (10_000_000, 37)] {
+            host.now = START + offset;
+            let mut cx = Cx::new(&mut host, 0, 0, 0);
+            assert_eq!(
+                uart.bluetooth_scan_pdu(&mut cx, RATE, channel, &ad, -42)
+                    .unwrap(),
+                None
+            );
+            assert!(uart1_drain(&mut uart, &mut host).is_empty());
+        }
+        let request = uart
+            .bluetooth_scan_pdu(&mut Cx::new(&mut host, 0, 0, 0), RATE, 38, &ad, -42)
+            .unwrap()
+            .unwrap();
+        assert_eq!(request, [3, 12, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+        assert_eq!(host.irqs.last(), Some(&(298, true)));
+        assert_eq!(
+            uart1_drain(&mut uart, &mut host),
+            [4, 62, 15, 2, 1, 0, 0, 7, 8, 9, 10, 11, 12, 3, 2, 1, 6, 214]
+        );
+        assert_eq!(host.irqs.last(), Some(&(298, false)));
+        let saved = uart.checkpoint().unwrap();
+        let mut restored = port(&window).unwrap();
+        restored.restore_checkpoint(&saved).unwrap();
+        let response = [4, 9, 7, 8, 9, 10, 11, 12, 2, 9, b'P'];
+        host.now += 604_000;
+        for _ in 0..2 {
+            assert_eq!(
+                restored
+                    .bluetooth_scan_pdu(&mut Cx::new(&mut host, 0, 0, 0), RATE, 38, &response, -41)
+                    .unwrap(),
+                None
+            );
+        }
+        assert_eq!(host.irqs.last(), Some(&(298, true)));
+        assert_eq!(
+            uart1_drain(&mut restored, &mut host),
+            [
+                4, 62, 15, 2, 1, 4, 0, 7, 8, 9, 10, 11, 12, 3, 2, 9, b'P', 215
+            ]
+        );
+        assert_eq!(host.irqs.last(), Some(&(298, false)));
     }
 
     /// Synthetic host bytes exercise the UART/controller boundary. No camera

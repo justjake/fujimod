@@ -11,6 +11,7 @@ enum Op {
     Scan(Option<Candidate<u8>>),
     Connect(Option<Vec<u8>>, bool),
     Secure,
+    Prompt(Uuid, Result<(), Error>),
     Bond(Vec<u8>),
     Write(Uuid, Vec<u8>, Result<(), Error>),
     Read(Uuid, Vec<u8>),
@@ -59,7 +60,15 @@ impl GattClient for Script {
             o => panic!("{o:?}"),
         }
     }
-    async fn subscribe(&self, _: Uuid, _: bool) -> Result<(), Error> {
+    async fn subscribe(&self, id: Uuid, indication: bool) -> Result<(), Error> {
+        if matches!(id, FujiBle::DATE_SYNC_STATE | FujiBle::GEOTAG_UPDATE) {
+            assert!(!indication);
+            if let Op::Prompt(expected, result) = self.pop() {
+                assert_eq!(id, expected);
+                return result;
+            }
+            panic!("unexpected sync prompt");
+        }
         Ok(())
     }
     async fn next_value(&self, id: Uuid, _: Duration) -> Result<Option<Vec<u8>>, Error> {
@@ -296,6 +305,8 @@ fn explicit_initial_registration_captures_token_or_bond() {
             Op::Read(FujiBle::SECURE_STATUS, vec![1, 2, 3, 4]),
             write(FujiBle::SECURE_STATUS, &[1, 2, 3, 32]),
             write(FujiBle::IDENTITY, b"app\0"),
+            Op::Prompt(FujiBle::DATE_SYNC_STATE, Ok(())),
+            Op::Prompt(FujiBle::GEOTAG_UPDATE, Ok(())),
         ]);
         let result = connect_registered(
             &mut s,
@@ -309,6 +320,37 @@ fn explicit_initial_registration_captures_token_or_bond() {
         .await
         .unwrap();
         assert!(matches!(result.saved().clone(),SavedCamera::Secure{bond,..} if bond==vec![42]));
+        s.done();
+    });
+}
+#[test]
+fn partial_pairing_prompt_setup_disconnects_without_replaying_registration() {
+    block_on(async {
+        let mut s = Script::new(vec![
+            Op::Scan(Some(candidate(AdvertKind::SecurePairing))),
+            Op::Connect(None, false),
+            Op::Secure,
+            Op::Bond(vec![42]),
+            Op::Read(FujiBle::SECURE_STATUS, vec![1, 2, 3, 4]),
+            write(FujiBle::SECURE_STATUS, &[1, 2, 3, 32]),
+            write(FujiBle::IDENTITY, b"app\0"),
+            Op::Prompt(FujiBle::DATE_SYNC_STATE, Ok(())),
+            Op::Prompt(FujiBle::GEOTAG_UPDATE, Err(Error::Unsupported)),
+            Op::Disconnect(Ok(())),
+        ]);
+        let error = connect_registered(
+            &mut s,
+            &ConnectRequest::RegisterSecure {
+                tag: vec![0, 255, 3],
+            },
+            "app",
+            Options::default(),
+            limits(),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.phase, Phase::Register);
+        assert!(error.cleanup_error.is_none());
         s.done();
     });
 }
@@ -685,7 +727,8 @@ impl background_sync::SyncClient for Script {
 fn clock_service_returns_the_same_registration_for_wifi_handoff() {
     use background_sync::{Config, Service};
     block_on(async {
-        let (script, registered) = registered_script(vec![]).await;
+        let (script, registered) =
+            registered_script(vec![Op::Prompt(FujiBle::DATE_SYNC_STATE, Ok(()))]).await;
         let saved = registered.saved().clone();
         let name = registered.client_name().to_owned();
         let mut config = Config {

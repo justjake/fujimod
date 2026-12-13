@@ -100,9 +100,9 @@ impl Core {
         Ok(())
     }
 }
-pub(super) unsafe extern "C" fn unmapped(
+pub(super) unsafe extern "C" fn fault(
     _raw: ffi::Engine,
-    _kind: i32,
+    kind: i32,
     address: u64,
     _size: i32,
     _value: i64,
@@ -111,7 +111,10 @@ pub(super) unsafe extern "C" fn unmapped(
     // The boxed context outlives the native hook. The active pointer is
     // installed and removed by Active on this engine's owner thread.
     let faults = unsafe { &*data.cast::<Faults>() };
-    if let Some(pager) = faults.pager.get()
+    // UC_MEM_{READ,WRITE,FETCH}_UNMAPPED. A protection violation is
+    // diagnostic only, even if a pager declares the address.
+    if matches!(kind, 19..=21)
+        && let Some(pager) = faults.pager.get()
         && let Some(cpu) = unsafe { faults.active.get().as_ref() }
     {
         match pager.map_missing(cpu, address) {
@@ -250,6 +253,20 @@ mod tests {
         let error = run(cpu, begin, 2).expect_err("an undeclared read must fault");
         assert!(error.contains("0x9000"), "{error}");
         assert!(cpu.read_memory(0x9000, &mut read).is_err());
+    }
+    #[test]
+    fn a53_protection_failure_reports_the_instruction_and_data_address() {
+        let cpu = test_support::library()
+            .open(Model::ArmV8A, 1 << 20)
+            .unwrap();
+        cpu.map_zeroed(0x1000, 0x1000, 5).unwrap();
+        cpu.write_memory(0x1000, &0xf900_0020u32.to_le_bytes())
+            .unwrap(); // STR X0,[X1]
+        cpu.write_register(Register::X(1), &0x1800u64.to_le_bytes())
+            .unwrap();
+        let error = run(&cpu, 0x1000, 1).unwrap_err();
+        assert!(error.contains("WriteProtected"), "{error}");
+        assert!(error.contains("PC 0x1000, address 0x1800"), "{error}");
     }
     #[test]
     fn a53_fetch_store_and_alias_load() {

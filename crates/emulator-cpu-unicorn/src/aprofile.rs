@@ -1471,12 +1471,21 @@ unsafe fn instruction(address: u64, size: u32, data: *mut c_void) {
     let e = unsafe { &*data.cast::<Execution>() };
     e.guarded(|| e.instruction(address, size))
 }
+// Pinned Unicorn target/arm/cpu.h EXCP_SMC. Only AArch64 lower-level
+// monitor calls are handled here. AArch32 exceptions keep their own routing.
+const A64_SMC: arm::Exception = arm::Exception::Unknown(13);
+
+fn a64_call(exception: arm::Exception) -> bool {
+    matches!(exception, A64_SMC | arm::Exception::SupervisorCall)
+}
+
 /// A data abort retires its instruction's entry; a prefetch abort has none.
 unsafe fn exception(exception: arm::Exception, data: *mut c_void) {
     let e = unsafe { &*data.cast::<Execution>() };
     e.guarded(|| {
         let owned = e.owner_aborts.get();
         if !owned
+            && (e.a32 || !a64_call(exception))
             && !matches!(
                 exception,
                 arm::Exception::PrefetchAbort | arm::Exception::DataAbort

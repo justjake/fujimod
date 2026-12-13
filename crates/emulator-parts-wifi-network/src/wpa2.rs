@@ -9,6 +9,8 @@ use pbkdf2::pbkdf2_hmac;
 use serde::{Deserialize, Serialize};
 use sha1::Sha1;
 
+pub mod supplicant;
+
 const EAPOL_KEY: u8 = 3;
 const DESCRIPTOR_VERSION: u16 = 2;
 const KEY_TYPE_PAIRWISE: u16 = 1 << 3;
@@ -22,7 +24,6 @@ const KEY_BODY: usize = 95;
 const KEY_REPLAY_OFFSET: usize = EAPOL_HEADER + 5;
 const KEY_NONCE_OFFSET: usize = EAPOL_HEADER + 13;
 const KEY_MIC_OFFSET: usize = EAPOL_HEADER + 77;
-#[cfg(test)]
 const KEY_DATA_OFFSET: usize = EAPOL_HEADER + KEY_BODY;
 
 /// RSN element for CCMP pairwise and group ciphers and PSK authentication.
@@ -44,9 +45,10 @@ pub enum Phase {
 
 /// WPA2-PSK authenticator state. Nonces and the group key are fixed per
 /// exchange so checkpointing preserves the same handshake.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Authenticator {
     pub phase: Phase,
+    peers: Option<([u8; 6], [u8; 6])>,
     pmk: [u8; 32],
     anonce: [u8; 32],
     snonce: [u8; 32],
@@ -82,16 +84,26 @@ impl Authenticator {
     /// Builds an EAPOL-Key message 1/4, or retransmits 1/4 with its MIC when
     /// waiting for a repeated message 2/4.
     pub fn message1(&mut self, station: [u8; 6], access_point: [u8; 6]) -> Vec<u8> {
+        if self.phase == Phase::WaitingForMessage2 {
+            self.peers.get_or_insert((station, access_point));
+        }
         let mut key_info = DESCRIPTOR_VERSION | KEY_TYPE_PAIRWISE | KEY_ACK;
         if self.phase == Phase::WaitingForMessage4 {
             key_info |= KEY_MIC;
         }
-        let mut frame = self.key_frame(key_info, 0, &self.anonce, &[0; 16], &[]);
+        let mut frame = key_frame(
+            &self.replay_counter,
+            key_info,
+            16,
+            &self.anonce,
+            &[0; 16],
+            &[],
+        );
         if key_info & KEY_MIC != 0 {
             let mic = eapol_mic(&self.kck, &frame);
             frame[KEY_MIC_OFFSET..KEY_MIC_OFFSET + 16].copy_from_slice(&mic);
         }
-        ethernet(access_point, station, &frame)
+        ethernet(station, access_point, &frame)
     }
 
     /// Consumes message 2/4 and returns message 3/4. A MIC mismatch or a
@@ -107,16 +119,17 @@ impl Authenticator {
         }
         let eapol = eapol_payload(frame)?;
         let key_info = u16::from_be_bytes([eapol[5], eapol[6]]);
-        if eapol[1] != EAPOL_KEY
-            || key_info & 7 != DESCRIPTOR_VERSION
-            || key_info & (KEY_ACK | KEY_MIC) != KEY_MIC
+        if self.peers != Some((station, access_point))
+            || frame[..6] != access_point
+            || frame[6..12] != station
+            || key_info != DESCRIPTOR_VERSION | KEY_TYPE_PAIRWISE | KEY_MIC
+            || eapol[KEY_REPLAY_OFFSET..KEY_NONCE_OFFSET] != self.replay_counter
+            || eapol[KEY_DATA_OFFSET..] != RSN_ELEMENT
         {
             return None;
         }
         self.snonce
             .copy_from_slice(&eapol[KEY_NONCE_OFFSET..KEY_NONCE_OFFSET + 32]);
-        self.replay_counter
-            .copy_from_slice(&eapol[KEY_REPLAY_OFFSET..KEY_REPLAY_OFFSET + 8]);
         let ptk = derive_ptk(&self.pmk, station, access_point, &self.anonce, &self.snonce);
         self.kck.copy_from_slice(&ptk[..16]);
         self.kek.copy_from_slice(&ptk[16..32]);
@@ -136,8 +149,9 @@ impl Authenticator {
         let mut kde = vec![221, 22, 0x00, 0x0f, 0xac, 1, 1, 0];
         kde.extend_from_slice(&self.gtk);
         key_data.extend_from_slice(&kde);
-        while !key_data.len().is_multiple_of(8) {
+        if !key_data.len().is_multiple_of(8) {
             key_data.push(0xdd);
+            key_data.resize(key_data.len().next_multiple_of(8), 0);
         }
         let wrapped = wrap(&self.kek, &key_data).ok()?;
         let key_info = DESCRIPTOR_VERSION
@@ -149,11 +163,18 @@ impl Authenticator {
             | KEY_ENCRYPTED;
         self.sequence = 1;
         increment(&mut self.replay_counter);
-        let mut reply = self.key_frame(key_info, 16, &self.anonce, &[0; 16], &wrapped);
+        let mut reply = key_frame(
+            &self.replay_counter,
+            key_info,
+            16,
+            &self.anonce,
+            &[0; 16],
+            &wrapped,
+        );
         let mic = eapol_mic(&self.kck, &reply);
         reply[KEY_MIC_OFFSET..KEY_MIC_OFFSET + 16].copy_from_slice(&mic);
         self.phase = Phase::WaitingForMessage4;
-        Some(ethernet(access_point, station, &reply))
+        Some(ethernet(station, access_point, &reply))
     }
 
     /// Consumes message 4/4 and reports whether the pairwise handshake and its
@@ -166,9 +187,13 @@ impl Authenticator {
             return false;
         };
         let key_info = u16::from_be_bytes([eapol[5], eapol[6]]);
-        if eapol[1] != EAPOL_KEY
-            || key_info & 7 != DESCRIPTOR_VERSION
-            || key_info & (KEY_ACK | KEY_MIC | KEY_TYPE_PAIRWISE) != KEY_MIC | KEY_TYPE_PAIRWISE
+        let Some((station, ap)) = self.peers else {
+            return false;
+        };
+        if frame[..6] != ap
+            || frame[6..12] != station
+            || key_info != DESCRIPTOR_VERSION | KEY_TYPE_PAIRWISE | KEY_MIC | KEY_SECURE
+            || eapol.len() != KEY_DATA_OFFSET
         {
             return false;
         }
@@ -185,34 +210,47 @@ impl Authenticator {
         complete
     }
 
+    /// Expose the installed CCMP key to the virtual radio only after M4.
+    pub fn pairwise_key(&self, station: [u8; 6], access_point: [u8; 6]) -> Option<[u8; 16]> {
+        (self.phase == Phase::Complete && self.peers == Some((station, access_point))).then(|| {
+            derive_ptk(&self.pmk, station, access_point, &self.anonce, &self.snonce)[32..]
+                .try_into()
+                .unwrap()
+        })
+    }
+
+    pub fn group_key(&self) -> Option<(u8, &[u8; 16])> {
+        (self.phase == Phase::Complete).then_some((1, &self.gtk))
+    }
+
     pub fn sequence(&self) -> u8 {
         self.sequence
     }
+}
 
-    fn key_frame(
-        &self,
-        key_info: u16,
-        key_length: u16,
-        nonce: &[u8; 32],
-        iv: &[u8; 16],
-        key_data: &[u8],
-    ) -> Vec<u8> {
-        let mut body = vec![2];
-        body.extend_from_slice(&key_info.to_be_bytes());
-        body.extend_from_slice(&key_length.to_be_bytes());
-        body.extend_from_slice(&self.replay_counter);
-        body.extend_from_slice(nonce);
-        body.extend_from_slice(iv);
-        body.extend_from_slice(&[0; 8]);
-        body.extend_from_slice(&[0; 8]);
-        body.extend_from_slice(&[0; 16]);
-        body.extend_from_slice(&(key_data.len() as u16).to_be_bytes());
-        body.extend_from_slice(key_data);
-        let mut eapol = vec![2, EAPOL_KEY];
-        eapol.extend_from_slice(&(body.len() as u16).to_be_bytes());
-        eapol.extend_from_slice(&body);
-        eapol
-    }
+fn key_frame(
+    replay_counter: &[u8; 8],
+    key_info: u16,
+    key_length: u16,
+    nonce: &[u8; 32],
+    iv: &[u8; 16],
+    key_data: &[u8],
+) -> Vec<u8> {
+    let mut body = vec![2];
+    body.extend_from_slice(&key_info.to_be_bytes());
+    body.extend_from_slice(&key_length.to_be_bytes());
+    body.extend_from_slice(replay_counter);
+    body.extend_from_slice(nonce);
+    body.extend_from_slice(iv);
+    body.extend_from_slice(&[0; 8]);
+    body.extend_from_slice(&[0; 8]);
+    body.extend_from_slice(&[0; 16]);
+    body.extend_from_slice(&(key_data.len() as u16).to_be_bytes());
+    body.extend_from_slice(key_data);
+    let mut eapol = vec![2, EAPOL_KEY];
+    eapol.extend_from_slice(&(body.len() as u16).to_be_bytes());
+    eapol.extend_from_slice(&body);
+    eapol
 }
 
 fn eapol_payload(frame: &[u8]) -> Option<&[u8]> {
@@ -221,7 +259,17 @@ fn eapol_payload(frame: &[u8]) -> Option<&[u8]> {
     }
     let eapol = &frame[14..];
     let length = u16::from_be_bytes([eapol[2], eapol[3]]) as usize;
-    (length >= KEY_BODY && EAPOL_HEADER + length <= eapol.len()).then_some(eapol)
+    let data_len = u16::from_be_bytes(
+        eapol[KEY_DATA_OFFSET - 2..KEY_DATA_OFFSET]
+            .try_into()
+            .ok()?,
+    ) as usize;
+    (matches!(eapol[0], 1 | 2)
+        && eapol[1] == EAPOL_KEY
+        && eapol[4] == 2
+        && length == KEY_BODY + data_len
+        && EAPOL_HEADER + length == eapol.len())
+    .then_some(eapol)
 }
 
 fn ethernet(destination: [u8; 6], source: [u8; 6], payload: &[u8]) -> Vec<u8> {
@@ -403,7 +451,8 @@ mod tests {
             replay_counter: [0, 0, 0, 0, 0, 0, 0, 1],
             ..Authenticator::default()
         };
-        let mut eapol = state.key_frame(
+        let mut eapol = key_frame(
+            &state.replay_counter,
             DESCRIPTOR_VERSION | KEY_TYPE_PAIRWISE | KEY_MIC,
             0,
             &snonce,
@@ -422,8 +471,28 @@ mod tests {
     fn correct_psk_completes_four_way_handshake() {
         let mut authenticator = Authenticator::new("password123", "Camera OTA").unwrap();
         let message1 = authenticator.message1(STATION, ACCESS_POINT);
-        assert_eq!(message1[..6], ACCESS_POINT);
+        assert_eq!(message1[..6], STATION);
+        assert_eq!(message1[6..12], ACCESS_POINT);
         let (message2, kck) = station_message(b"password123");
+        for offset in [
+            0,
+            6,
+            14 + KEY_REPLAY_OFFSET + 7,
+            14 + KEY_DATA_OFFSET - 1,
+            14 + KEY_DATA_OFFSET,
+        ] {
+            let mut invalid = message2.clone();
+            invalid[offset] ^= 1;
+            invalid[14 + KEY_MIC_OFFSET..14 + KEY_MIC_OFFSET + 16].fill(0);
+            let mic = eapol_mic(&kck, &invalid[14..]);
+            invalid[14 + KEY_MIC_OFFSET..14 + KEY_MIC_OFFSET + 16].copy_from_slice(&mic);
+            assert!(
+                authenticator
+                    .message2(&invalid, STATION, ACCESS_POINT)
+                    .is_none()
+            );
+            assert_eq!(authenticator.phase, Phase::WaitingForMessage2);
+        }
         let message3 = authenticator
             .message2(&message2, STATION, ACCESS_POINT)
             .expect("message 2 should be accepted");
@@ -447,13 +516,18 @@ mod tests {
         let mic = eapol_mic(&kck, &message4);
         message4[KEY_MIC_OFFSET..KEY_MIC_OFFSET + 16].copy_from_slice(&mic);
         let message4 = ethernet(ACCESS_POINT, STATION, &message4);
+        let mut other = message4.clone();
+        other[6] ^= 1;
+        assert!(!authenticator.message4(&other));
         assert!(authenticator.message4(&message4));
+        assert!(authenticator.pairwise_key(ACCESS_POINT, STATION).is_none());
         assert_eq!(authenticator.phase, Phase::Complete);
     }
 
     #[test]
     fn wrong_psk_fails_on_message_two_mic() {
         let mut authenticator = Authenticator::new("wrongpass", "Camera OTA").unwrap();
+        authenticator.message1(STATION, ACCESS_POINT);
         assert!(
             authenticator
                 .message2(&station_message(b"password123").0, STATION, ACCESS_POINT)

@@ -333,6 +333,38 @@ fn a_running_core_stores_through_a_4k_page() {
 }
 
 #[test]
+fn saved_return_addresses_follow_translated_frames_and_stop_at_a_cycle() {
+    let board = translated4(NORMAL, false);
+    board.write_register(0, Register::X(29), DATA_VA).unwrap();
+    words(
+        &board,
+        DATA_PA,
+        &[DATA_VA + 16, CODE_VA + 4, DATA_VA, CODE_VA + 8],
+    );
+    assert_eq!(
+        board.saved_return_addresses(0).unwrap(),
+        [CODE_VA + 4, CODE_VA + 8]
+    );
+    board.write_register(0, Register::X(29), DATA_PA).unwrap();
+    assert!(board.saved_return_addresses(0).unwrap().is_empty());
+}
+
+#[test]
+fn a_write_watch_observes_the_translated_store_once() {
+    // During X-E5 Wi-Fi startup the kernel writes through a high virtual
+    // alias. Its physical destination need not itself be mapped as a VA.
+    let mut board = translated4(NORMAL, false);
+    board.watch_writes(&[(DATA_PA, 8)]).unwrap();
+    run(&mut board, CODE_VA, CODE_PA, &store_program(DATA_VA)).unwrap();
+    assert_eq!(word(&board, DATA_PA), STORED);
+    let (notes, dropped) = board.take_write_notes();
+    assert_eq!(dropped, 0);
+    assert_eq!(notes.len(), 1);
+    assert_eq!(notes[0].source, super::write_watch::WriteSource::Core(0));
+    assert_eq!(notes[0].address, DATA_PA);
+}
+
+#[test]
 fn a_running_core_stores_through_a_16k_page() {
     let mut board = board(0x100_0000);
     let geo = geometry(14, 11, 47);

@@ -90,9 +90,14 @@ pub(crate) struct SetupHandoff {
     pub length: u64,
     pub sha256: String,
     pub source_straps: u32,
+    /// Optional GIC security configuration at this boot entry.
+    pub gic_security_states: Option<fujimod_catalog::firmware::GicSecurityStates>,
     /// Device windows the stock setup needs beyond the shared ROM-start fragment.
     #[serde(default)]
     pub device: Vec<DeviceWindow>,
+    /// Inherited state on existing devices at the internal-flash setup entry.
+    #[serde(default)]
+    pub window_options: Vec<WindowOptions>,
 }
 
 impl SetupHandoff {
@@ -219,8 +224,8 @@ pub(crate) struct RomStart {
     /// a hand-off (`card-handoff.toml`); they replace the shared fragment's, whose register 0x10
     /// value follows another body's stage-one wake-cause mapping.
     pub reset_registers: Option<BTreeMap<String, u16>>,
-    /// The firmware's own window options for these starts (`card-handoff.toml`
-    /// `[[window_options]]`), applied after the shared fragment's.
+    /// The firmware's own `[[window_options]]` for this entry, applied
+    /// after any applicable options from the shared fragment.
     pub setup_window_options: Vec<WindowOptions>,
     /// True when slot 1 is populated through `loader_card` (internal-flash ROM setup start),
     /// so `rom_boot_state` must not overwrite slot 1's files or presence.
@@ -258,12 +263,14 @@ impl RomStart {
         )
     }
 
-    pub fn from_setup_handoff(handoff: SetupHandoff) -> Result<Self, String> {
+    pub fn from_setup_handoff(mut handoff: SetupHandoff) -> Result<Self, String> {
         let straps = handoff.source_straps;
-        let setup_windows = handoff.device.clone();
+        let setup_windows = std::mem::take(&mut handoff.device);
+        let window_options = std::mem::take(&mut handoff.window_options);
         let mut start = Self::with_media(Entry::SetupHandoff(handoff), false, Vec::new(), false)?;
         start.source_straps = straps;
         start.setup_windows = setup_windows;
+        start.setup_window_options = window_options;
         Ok(start)
     }
 

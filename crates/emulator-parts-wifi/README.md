@@ -30,8 +30,9 @@ it is unavailable. Camera-hosted phone coverage in the
 `phone_connects_sends_and_keeps_what_the_host_answers`, and
 `phone_bridges_a_native_client_to_the_host`. Those cases exercise open
 association, DHCP, ARP and TCP. The WPA2 test exercises the configured access
-point's authenticator and rejection of an incorrect station MIC. The phone has
-no WPA2 supplicant or SSID/password selection interface.
+point's authenticator and rejection of an incorrect station MIC. The MT5931 hosted network tests use an open phone connection.
+The [shared WPA2 supplicant](../emulator-parts-wifi-network/src/wpa2/supplicant.rs)
+is exercised in the [CYW43455 tests](../emulator-parts-cyw43455/tests/sdio/access_point.rs).
 
 The separate [CYW43455 transport](../emulator-parts-cyw43455/README.md)
 shares the Ethernet services. Its tests send PC AUTO SAVE discovery and
@@ -126,8 +127,8 @@ key data holds the RSN element and a group-key KDE wrapped with AES key wrap
 (RFC 3394). A message 4/4 with the right MIC and replay counter completes the
 handshake. A wrong passphrase fails the MIC check and the endpoint
 deauthenticates the station. Station data frames are dropped until the
-handshake completes, and the chip model still performs CCMP on the wire, so the
-endpoint neither encrypts nor decrypts data frames. Nonces and the GTK are
+handshake completes. The MT5931 endpoint exchanges Ethernet frames and
+does not perform CCMP. The CYW43455 tests exercise encrypted radio frames. Nonces and the GTK are
 fixed per exchange so a checkpoint resumes the same handshake.
 
 ## Virtual network

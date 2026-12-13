@@ -297,6 +297,9 @@ pub struct Bus {
     pages: BTreeMap<u64, Box<[Vec<usize>; 256]>>,
     dependents: Vec<Vec<usize>>,
     mode: Mode,
+    // CPU discovery is a construction policy. A later MMIO-only transition
+    // must never relax architectural register handling or allow callee stubs.
+    pub(super) cpu_discovery: bool,
     continue_refusals: bool,
     // One ledger for unsupported accesses and deliberately skipped refusals.
     unknown: BTreeMap<Site, Unknown>,
@@ -808,6 +811,7 @@ impl Bus {
             pages: BTreeMap::new(),
             dependents: vec![],
             mode,
+            cpu_discovery: mode == Mode::Discovery,
             continue_refusals: false,
             pending_pcs: vec![],
             skipped_deadlines: BTreeMap::new(),
@@ -920,6 +924,13 @@ impl Bus {
             .collect::<Vec<_>>();
         ranges.sort_unstable();
         ranges
+    }
+    pub(super) fn enable_mmio_discovery(&mut self) -> Result<(), String> {
+        if self.mode != Mode::Strict {
+            return Err("MMIO discovery requires a strict starting point".into());
+        }
+        self.mode = Mode::Discovery;
+        self.continue_refusals(true)
     }
     pub fn continue_refusals(&mut self, enabled: bool) -> Result<(), String> {
         if enabled && self.mode != Mode::Discovery {
@@ -2212,6 +2223,30 @@ impl Bus {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn restored_bus_can_enter_mmio_discovery_only_one_way() {
+        let strict = Bus::new(Mode::Strict).checkpoint(None).unwrap();
+        let mut bus = Bus::new(Mode::Strict);
+        bus.restore_checkpoint(&strict).unwrap();
+        assert!(bus.continue_refusals(true).is_err());
+        bus.enable_mmio_discovery().unwrap();
+        assert_eq!(bus.mode(), Mode::Discovery);
+        assert!(!bus.cpu_discovery);
+        assert!(Bus::new(Mode::Discovery).cpu_discovery);
+        assert!(bus.enable_mmio_discovery().is_err());
+        bus.access(&mut Services, 0, 0x44, 0x1000, 4, None).unwrap();
+        let report = bus.observation();
+        assert_eq!(report["continue_refusals"], true);
+        assert_eq!(report["frontier"][0]["address"], 0x1000);
+        bus.capture_frontier_pcs(&[0x44]);
+        let exploratory = bus.checkpoint(None).unwrap();
+        assert!(bus.restore_checkpoint(&strict).is_err());
+        assert!(
+            Bus::new(Mode::Strict)
+                .restore_checkpoint(&exploratory)
+                .is_err()
+        );
+    }
     #[test]
     fn checkpoints_cannot_reclassify_strict_and_discovery_execution() {
         for (mode, saved_mode) in [

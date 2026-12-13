@@ -64,6 +64,13 @@ the messages are read leniently. The emulator's virtual PC uses the same
 `discovery` codec. The `discovery::listener` adapter binds both sockets before
 answering, checks peer addresses and returns the camera's parsed request.
 
+After the first successful NOTIFY response, the PC closes its write side.
+The emulated X100T 1.11 sends a second HTTP 200 before closing. The native
+listener drains replies for up to one second or one quarter of the remaining
+handshake time, whichever is shorter. This leaves time for a callback even
+if the camera keeps the first connection open. The [loopback tests](tests/listener.rs)
+exercise duplicate responses, a held-open socket, cancellation and overflow.
+
 After an import request the PC connects to the camera's PTP port. Once the
 camera offers the import, its state is 3 and `0xD222` holds the number of
 photos on the SD card. The client sets its own state to 3, echoes `0xDF23`
@@ -98,6 +105,20 @@ and imports the photo with this library through the virtual PC's loopback
 bridge to the camera's port 55740; the camera then ends the session and
 closes the connection. A second test verifies clean protocol completion when
 the single offered photo has already been saved.
+
+The [X100T 1.11 test](../mcp-camera/src/camera/pc_auto_save.rs) registers
+the PC and imports one photo. The emulated camera starts with a blank
+wireless name. It accepts NOTIFY in this state but never sends REGISTER.
+The test selects RESET WIRELESS SETTINGS on the emulated camera to initialize
+the name before registration. On failure, the temporary SD card directory
+retains the last screen and registration traffic.
+
+Run the tests with `FUJIMOD_FIRMWARE_LIBRARY` set to a library containing
+both updates. Each firmware test returns early if its update is unavailable.
+
+```sh
+cargo test -p fujimod-mcp-camera --features dynarmic --lib pc_auto_save
+```
 
 ## Resumable imports
 

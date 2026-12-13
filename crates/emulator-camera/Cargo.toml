@@ -40,8 +40,15 @@ fujimod-workspace-hack.workspace = true
 unsafe_op_in_unsafe_fn = "deny"
 
 [dev-dependencies]
+aes = "0.8.4"
+cmac = "0.7.2"
+ring = "0.17.14"
 fujimod-fuji-bluetooth.workspace = true
+fujimod-fuji-wireless.workspace = true
+fujimod-photo-metadata.workspace = true
 futures-lite.workspace = true
 fujimod-emulator-ip-arm.workspace = true
+fujimod-emulator-parts-cyw43455.workspace = true
+fujimod-emulator-xp5-board.workspace = true
 fujimod-firmware.workspace = true
 png = "0.18"

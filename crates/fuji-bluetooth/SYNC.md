@@ -6,20 +6,28 @@ persistence and `into_registered()` returns it after `stop`. Invalid configurati
 returns the original registration alongside the error. `new` accepts a low-level
 Camera instead. Both constructors perform no I/O.
 
-Implement `SyncClient` (the existing GattClient plus `unsubscribe`) and `Provider`.
-Configure clock/location independently, a nonzero prompt wait timeout and maximum
-fix age. `start(canceled)` subscribes only enabled features using notifications.
-When location is enabled, it also reads the camera setting and enables it if needed. Ordinary registration
-no longer subscribes to either prompt UUID. Low-level users can explicitly call
-`Camera::subscribe_sync_request` and `next_sync_request` instead. Subscriptions
-and their queues must be dedicated to this owner. Do not share them with another
-consumer or let this service unsubscribe another owner's subscription.
+During first secure registration, `workflow::connect_registered` subscribes to
+the clock and geotag notifications if both exist. The [emulated X-E5](../emulator-parts-bluetooth/README.md#repeating-a-pairing-run)
+left the confirmation screen after both subscriptions. Registration sends
+no time, position or location setting. The low-level `Camera::register` leaves
+this step to the caller. Use `Camera::subscribe_pairing_prompts` explicitly
+there and reconnect on partial failure.
 
-Call `step(provider, canceled)` for one iteration. It races the enabled prompt
-queues, alternates priority after servicing a request, and sends at most one
-update. Each wait uses the supplied timeout and the adapter must enforce it.
-If both waits time out, the service returns `Idle`. Each notification is a
-request for an update regardless of the notification payload.
+Supply a `Provider` and a `SyncClient`. Both the native and simulated adapters
+implement this trait. Enable clock and location independently, set a nonzero
+prompt timeout and configure a maximum fix age. `start(canceled)` subscribes to
+enabled features. It also reads and, if needed, enables the camera location
+setting when location sharing is enabled. Give the service exclusive ownership
+of those subscriptions and queues. A low-level caller can instead use
+`Camera::subscribe_sync_request` and `next_sync_request` directly.
+
+Call `step(provider, canceled)` for one iteration. It waits for either enabled
+prompt, alternates priority after servicing a request and sends at most one
+update. The native and simulated clients share one deadline across both
+characteristics. Adapters using the default implementation must support
+concurrent waits. A timeout with no prompt returns `Idle`. Each notification
+requests an update regardless of its payload.
+
 For periodic updates, the host calls `sync_now(request, provider, canceled)`
 on its own schedule. It sends only an enabled value and leaves both camera
 prompt queues intact. It applies the same permission and age checks as `step`.

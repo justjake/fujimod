@@ -73,6 +73,10 @@
     ]
   },
   "generated_facts": {
+    "cfgdata_location": {
+      "address": 12453704,
+      "kind": "pointer"
+    },
     "observation": {
       "menu_active": 13161520,
       "menu_node": 13156576,

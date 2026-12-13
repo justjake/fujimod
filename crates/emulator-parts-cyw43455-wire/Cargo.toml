@@ -1,0 +1,24 @@
+[package]
+name = "fujimod-emulator-parts-cyw43455-wire"
+description = "SDPCM, BDC and 802.11 frame codecs for the CYW43455"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+aes = "0.8.4"
+ccm = { version = "0.5", default-features = false }
+serde.workspace = true
+fujimod-workspace-hack.workspace = true
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[dev-dependencies]
+serde_json.workspace = true

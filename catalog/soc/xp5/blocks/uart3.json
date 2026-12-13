@@ -1,0 +1,42 @@
+{
+  "$schema": "https://fujimod.com/schemas/soc-block.schema.json",
+  "schema": 1,
+  "id": "uart3",
+  "base": 4287770624,
+  "size": 4096,
+  "kind": "serial-controller",
+  "interrupts": [
+    {
+      "output": "modem",
+      "line": 307
+    },
+    {
+      "output": "rx",
+      "line": 308
+    },
+    {
+      "output": "tx",
+      "line": 309
+    },
+    {
+      "output": "timeout",
+      "line": 310
+    },
+    {
+      "output": "error",
+      "line": 311
+    }
+  ],
+  "device": {
+    "model": "pl011",
+    "basis": "X-E5 1.12 FWUP0036.DAT, inverted device tree at 0x44802bc, serial@ff923000. The enabled arm,pl011 node spans 0x1000 bytes. Its level-high SPIs 275 through 279 are uartmsintr3, uartrxintr3, uarttxintr3, uartrtintr3 and uarteintr3 in order (INTIDs 307 through 311). Linux amba_device_try_add reads PeriphID0 at 0xff923fe0 from PC 0xffff0000082e3a58 during Wi-Fi startup. No serial peer is declared."
+  },
+  "evidence": [
+    {
+      "kind": "located",
+      "firmware_ids": [
+        "xe5-112"
+      ]
+    }
+  ]
+}

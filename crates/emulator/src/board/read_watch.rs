@@ -150,14 +150,40 @@ fn physical(
 /// AArch64 frame-pointer chain: the saved return address of each `{fp, lr}` frame record,
 /// innermost first, read from bus-backed memory without device access.
 fn callers(state: &State, cpu: &dyn Cpu) -> Vec<u64> {
+    frame_chain(cpu, CALLERS, |address, bytes| {
+        state.memory.read_host(address, bytes).ok()
+    })
+}
+
+impl Board {
+    /// Saved AArch64 return addresses from a stopped core, innermost first.
+    /// Follow translated frame records in RAM only. An inaccessible or
+    /// non-increasing frame pointer ends the trace without device reads.
+    pub fn saved_return_addresses(&self, core: usize) -> Result<Vec<u64>, String> {
+        Ok(frame_chain(self.cpu(core)?, 16, |address, bytes| {
+            let physical = self
+                .translated_span(core, address, 16, Access::Read)
+                .ok()?
+                .unwrap_or(address);
+            self.inspect_physical(physical, bytes).ok()
+        }))
+    }
+}
+
+pub(super) fn frame_chain(
+    cpu: &dyn Cpu,
+    limit: usize,
+    mut read: impl FnMut(u64, &mut [u8; 16]) -> Option<()>,
+) -> Vec<u64> {
     let mut callers = vec![];
     if cpu.model().architecture() != Architecture::Arm64 {
         return callers;
     }
     let mut fp = super::scalar(cpu, Register::X(29)).unwrap_or(0);
-    while callers.len() < CALLERS {
+    while callers.len() < limit {
         let mut frame = [0u8; 16];
-        if fp == 0 || fp & 7 != 0 || state.memory.read_host(fp, &mut frame).is_err() {
+        if fp == 0 || fp & 7 != 0 || fp.checked_add(15).is_none() || read(fp, &mut frame).is_none()
+        {
             break;
         }
         let next = u64::from_le_bytes(frame[..8].try_into().unwrap());

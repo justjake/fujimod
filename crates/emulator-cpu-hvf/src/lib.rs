@@ -650,6 +650,10 @@ impl Cpu for Core {
     fn model(&self) -> Model {
         Model::ArmV8A
     }
+    fn aarch64_scr_ns(&self) -> Result<bool, String> {
+        // Hypervisor.framework runs the virtual CPU in Non-secure EL0/EL1.
+        Ok(true)
+    }
     fn features(&self) -> Features {
         Features {
             asynchronous_runs: true,

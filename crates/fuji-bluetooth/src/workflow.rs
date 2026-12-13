@@ -128,10 +128,15 @@ impl WorkflowError {
         }
     }
     fn protocol(phase: Phase, cause: Error) -> Self {
-        Self {
-            cause: Some(cause),
-            ..Self::new(phase, WorkflowReason::Protocol)
+        let mut error = Self::new(phase, WorkflowReason::Protocol);
+        match (phase, cause) {
+            (Phase::Scan | Phase::Connect, Error::OperationAndCleanup { operation, cleanup }) => {
+                error.cause = Some(*operation);
+                error.cleanup_error = Some(*cleanup);
+            }
+            (_, cause) => error.cause = Some(cause),
         }
+        error
     }
 }
 pub struct Registered<G> {
@@ -343,6 +348,18 @@ pub async fn connect_registered<P: BlePlatform>(
         if let Err(e) = camera
             .register_after_security(registration, client_name)
             .await
+        {
+            return Err(cleanup(
+                platform,
+                &camera,
+                WorkflowError::protocol(Phase::Register, e),
+            )
+            .await);
+        }
+        // X-E5 1.12 remains on the confirmation screen until both prompt
+        // subscriptions are present. Do not enable sync or send personal data.
+        if matches!(request, ConnectRequest::RegisterSecure { .. })
+            && let Err(e) = camera.subscribe_pairing_prompts().await
         {
             return Err(cleanup(
                 platform,

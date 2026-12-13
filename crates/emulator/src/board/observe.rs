@@ -223,19 +223,9 @@ unsafe fn entered(pc: u64, _: u32, data: *mut c_void) {
         if let Ok(lr) = super::scalar(cpu, Register::X(30)) {
             backtrace.push(lr);
         }
-        let mut fp = super::scalar(cpu, Register::X(29)).unwrap_or(0);
-        for _ in 0..16 {
-            let mut frame = [0u8; 16];
-            if fp == 0 || fp & 7 != 0 || state.memory.read_host(fp, &mut frame).is_err() {
-                break;
-            }
-            let next = u64::from_le_bytes(frame[..8].try_into().unwrap());
-            backtrace.push(u64::from_le_bytes(frame[8..].try_into().unwrap()));
-            if next <= fp {
-                break;
-            }
-            fp = next;
-        }
+        backtrace.extend(super::read_watch::frame_chain(cpu, 16, |address, bytes| {
+            state.memory.read_host(address, bytes).ok()
+        }));
     }
     let sp = super::scalar(cpu, Register::Sp).unwrap_or(0);
     // Digests are taken on core 0's first entry only: they read all of the requested ranges.

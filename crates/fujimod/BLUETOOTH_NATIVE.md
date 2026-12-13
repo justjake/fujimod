@@ -18,6 +18,15 @@ reconnection. For secure cameras supply an OS verifier through
 The platform's `GattClient` also works with the SDK's existing shutter,
 settings and Wi-Fi workflows.
 
+The native client implements [clock and location synchronization](../fuji-bluetooth/SYNC.md).
+It waits for either prompt under one deadline. Canceling this wait leaves
+queued values intact. Subscribing again to the same service, characteristic
+and mode reuses the subscription. Cleanup removes queued values for that
+characteristic after the platform confirms unsubscription. The adapter
+drains buffered traffic before subscribing again. The platform supplies
+no subscription generation identifier, so a delayed event can still arrive
+after a new subscription starts.
+
 The scanner drops pre-scan events and keeps one discovery session open
 across nonmatching observations. Scans stop on a match, timeout or error.
 It checks the reported power state before discovery. Android may report an
@@ -30,8 +39,17 @@ Writes use a response and fit a single ATT payload. An oversized name is rejecte
 before registration writes. A canceled or failed transport operation requires
 reconnection. Never retry a write with unknown outcome automatically.
 Call `BlePlatform::disconnect` explicitly. Dropping a connection or scan schedules
-best-effort cleanup on its Tokio runtime. Keep that runtime alive. A failed
-cleanup retires the adapter owner.
+best-effort cleanup on its Tokio runtime. Keep that runtime alive. Failed or abandoned
+cleanup retires the adapter owner. A backend reporting that a connection
+is already closed must also confirm disconnection before the owner is reusable.
+
+Match `Error::PermissionDenied`, `PoweredOff`, `Disconnected` and
+`AdapterRetired` when handling native failures. If a scan or connection
+attempt fails and cleanup also fails, the adapter returns
+`Error::OperationAndCleanup`. Registration exposes these separately as
+`WorkflowError::cause` and `WorkflowError::cleanup_error`. The
+[lifecycle tests](tests/ble_native/lifecycle.rs) exercise cancellation,
+shutdown and reconnect with scripted peripherals.
 
 On a desktop with Bluetooth permission the following example scans once and
 prints only the advertisement kind. It makes no camera connection.

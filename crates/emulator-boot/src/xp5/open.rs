@@ -563,8 +563,8 @@ fn rom_boot_state(state: &BootState, rom: &RomStart) -> Result<BootState, String
             Some(handoff.slot)
         }
         Entry::SetupHandoff(_) => {
-            // The setup start runs from internal flash: no SD host options, no card, and the
-            // power controller's registers are the camera's own.
+            // Setup runs from internal flash. Preserve the caller's SD card
+            // configuration and the camera's power controller registers.
             fragment.power_controller_registers.clear();
             fragment.window_options.clear();
             None
@@ -828,7 +828,14 @@ pub(crate) fn open_from(
     let mut startup = if rom.is_some() {
         // Reset state: the interrupt controller and CPU interfaces start unprogrammed.
         let mut profile = firmware_profile.clone();
-        let setup_start = rom.is_some_and(|rom| matches!(rom.entry, Entry::SetupHandoff(_)));
+        let setup_start = if let Some(Entry::SetupHandoff(setup)) = rom.map(|rom| &rom.entry) {
+            if let Some(states) = setup.gic_security_states {
+                profile.gic_security_states = Some(states);
+            }
+            true
+        } else {
+            false
+        };
         // A card hand-off that stands in for the ROM's park (`secondary_wake_entry`) parks cores
         // 1 to 3 the same way: their redistributors awake, SGI 0 enabled, CPU interfaces on.
         let parks_secondaries = setup_start || card_handoff_parks(rom);
@@ -1862,6 +1869,10 @@ transfer_ticks = 1000
 clock_ticks = 1000
 rca = 1
 ram_bytes = 0x80000000
+[[device]]
+base = 0xffa00000
+size = 0x20000
+kind = "clock-banks"
 [[sd]]
 base = 0xff9b0000
 present = false
@@ -1883,6 +1894,25 @@ label = "NO NAME"
         let without_card = rom_boot_state(&state, &rom).unwrap();
         assert!(!without_card.sd[0].present);
         assert!(!without_card.device[0].options.contains_key("irq"));
+        // Setup inherits the declared PLL state without leaking it into
+        // a different entry on the same board.
+        assert!(!state.device[1].options.contains_key("banks"));
+        let g3 = &without_card.device[1].options["banks"][0];
+        assert_eq!(g3["base"].as_integer(), Some(0xffa04000));
+        assert_eq!(g3["n"].as_integer(), Some(18));
+        assert_eq!(g3["dividers"][0].as_integer(), Some(0x106));
+
+        // An explicit blank SD card has neither files nor an image. This
+        // is the same input that the simulated phone uses for a capture.
+        let mut blank = state.clone();
+        let cards = [(1, crate::media::CardInsert::default())].into();
+        let media = super::super::loader_card::insert_media(&mut blank, &cards).unwrap();
+        assert_eq!(media.len(), 1);
+        let blank = rom_boot_state(&blank, &rom).unwrap();
+        assert!(blank.sd[0].present);
+        assert!(!blank.sd[0].protected);
+        assert!(blank.sd[0].files.is_empty());
+        assert_eq!(blank.device[0].options["irq"].as_integer(), Some(262));
 
         let directory = std::env::temp_dir().join(format!("setup-card-{}", std::process::id()));
         std::fs::create_dir_all(&directory).unwrap();
