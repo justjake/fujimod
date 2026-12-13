@@ -3715,6 +3715,14 @@
       "address": 28
     }
   },
+  "power_supply": {
+    "resource": "main_supply",
+    "hold_clock": "clocks",
+    "switch": {
+      "control": "power_switch",
+      "on": "ON"
+    }
+  },
   "card_slot": {
     "part_id": "sd-card",
     "connection_id": "sd-card-slot",
@@ -3796,6 +3804,18 @@
     }
   ],
   "connections": [
+    {
+      "id": "power",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 5,
+          "active_level": true
+        }
+      ]
+    },
     {
       "id": "sd-card-slot",
       "kind": "sd-card"
