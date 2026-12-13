@@ -36,6 +36,7 @@ export function siteRoutes(client: string) {
     // Worker serves these pages for failed browser requests.
     ...Object.values(errorPages),
     '/docs/design/',
+    '/docs/design/custom-settings-layers/',
     '/docs/design/custom-settings-editor/',
     '/docs/design/app/',
     '/docs/design/kit/',
@@ -92,6 +93,7 @@ export async function prerender(output = 'dist') {
                       '/500': 'data-status="500"',
                       '/503': 'data-status="503"',
                       '/docs/design/': 'class="shell design-index"',
+                      '/docs/design/custom-settings-layers/': 'class="shell layer-study"',
                       '/docs/design/custom-settings-editor/': 'class="shell design-page"',
                       '/docs/design/app/': 'class="shell companion-design"',
                       '/docs/design/kit/': 'class="shell design-page"',
