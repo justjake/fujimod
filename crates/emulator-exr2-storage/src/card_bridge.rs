@@ -21,8 +21,8 @@
 //! state the model does not describe (no program, not started, no card, or
 //! still busy), refuses.
 
-use crate::Cx;
-use crate::parts::sd_card::{Card, SECTOR};
+use fujimod_emulator_devices::Cx;
+use fujimod_emulator_devices::parts::sd_card::{Card, SECTOR};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;

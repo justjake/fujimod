@@ -442,7 +442,7 @@ pub enum Model {
     /// The SATA host, and the card slot behind a declared card bridge.
     SataHost {
         #[serde(default)]
-        options: fujimod_emulator_devices::exr2::sata_host::Options,
+        options: serde_json::Value,
         #[serde(default)]
         card: Option<Card>,
         #[serde(default)]

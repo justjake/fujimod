@@ -1,7 +1,6 @@
 //! EXR II board constructors for this crate's models.
-use crate::{nand, sdio};
+use crate::{nand, sata_host as sata, sdio};
 use fujimod_emulator_devices::bus::InterruptLine;
-use fujimod_emulator_devices::exr2::sata_host as sata;
 use fujimod_emulator_devices::parts::sd_card;
 use fujimod_emulator_exr2_plan::{
     BuiltBoard, Card, CardPins, Model,
@@ -111,6 +110,11 @@ fn sata_host(builder: Builder<'_>, model: Model) -> Result<Built, String> {
     } = model
     else {
         return Err("constructor called for another model kind".into());
+    };
+    let options: sata::Options = if options.is_null() {
+        sata::Options::default()
+    } else {
+        decode(options)?
     };
     let wiring = match (options.card_bridge.is_some(), card, irq) {
         (false, None, None) if pins.is_none() && !present => None,
