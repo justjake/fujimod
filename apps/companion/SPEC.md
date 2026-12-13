@@ -325,6 +325,9 @@ platforms given the same capabilities. Layout may differ.
 - [x] Render the four destinations and exercise the custom settings workflow
       in Compose, including timeout recovery and camera switching.
 - [ ] Connect the camera registry to physical cameras. Expand the studio to all planned scenarios.
+- [x] Show four Studio camera profiles, a dated gallery, culling controls,
+      selection across filters and simulated concurrent transfers. Verify the
+      Camera and Review workflow in SwiftUI and Compose.
 
 ### 2. Build custom settings on the shared model
 

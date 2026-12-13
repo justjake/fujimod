@@ -36,6 +36,25 @@ Back out again to open C1 directly on the X70. **Cinematic Gold** is a protected
 original and C3 **Late Summer** is a personal remix. Editing in Studio only
 changes session memory. Reset Scenario restores the sample collection.
 
+Open **Camera** for an incoming X70 JPEG. Pause and resume it here or in
+**Review**. The saved badge appears on the matching filename after completion. Switch cameras
+during a transfer to inspect another camera without stopping the first. Return
+to Evergreen and reset the scenario to replay the initial offer.
+
+| Studio camera | Simulated connection | Location |
+| --- | --- | --- |
+| X70 | FujiMod on the phone hotspot | Sent to camera |
+| X100T | PC AUTO SAVE on the home network | Applied on import |
+| X100VI | Bluetooth and Wi-Fi on the camera hotspot | Off |
+| X-T5 | Offline, with cached thumbnails | Off |
+
+Review groups a dozen photographs by date per camera. Tap a photo to rate,
+flag, reject or protect it. **Select** keeps a selection across filters.
+**Select All** adds the visible photos. The import count excludes previously
+saved photos. Try an import on X100T while the X70 transfer is active.
+The [Studio album](core/src/preview.rs) advances in memory. No files are
+transferred or saved to a system photo library in these scenarios.
+
 The Debug app uses existing [playback photographs](../web/public/features/playback/img)
 from Unsplash via Lorem Picsum. See the [playback credits](../web/src/features/playback/PlaybackDemo.tsx).
 These illustrate the sample settings and do not simulate image processing.
@@ -313,8 +332,8 @@ the scenario. Switch cameras while a write is pending to test isolation.
 xcrun simctl launch --terminate-running-process "$UDID" com.fujimod.companion -Studio success
 ```
 
-The UI tests keep screenshots of the Library, editor, confirmed write and
-timeout in the Xcode test report. To refresh them from `apple`, choose a
+The UI tests keep screenshots of Camera, Review, the Library, editor,
+confirmed write and timeout in the Xcode test report. To refresh them from `apple`, choose a
 new result path each run.
 
 ```sh

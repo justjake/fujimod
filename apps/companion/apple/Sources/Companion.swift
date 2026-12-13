@@ -28,7 +28,14 @@ struct Root: View {
 
   @ViewBuilder private func content(_ destination: Destination) -> some View {
     switch destination.tab {
-    case .camera: NavigationStack { CameraHome().navigationTitle(destination.title) }
+    case .camera:
+      NavigationStack {
+        if let camera = session.view.preview {
+          Dashboard(camera: camera)
+        } else {
+          CameraHome().navigationTitle(destination.title)
+        }
+      }
     case .record:
       NavigationStack {
         ContentUnavailableView(
@@ -37,7 +44,14 @@ struct Root: View {
         )
         .navigationTitle(destination.title)
       }
-    case .review: NavigationStack { Review().navigationTitle(destination.title) }
+    case .review:
+      NavigationStack {
+        if let camera = session.view.preview {
+          Gallery(camera: camera)
+        } else {
+          Review().navigationTitle(destination.title)
+        }
+      }
     case .settings: CameraSettings()
     }
   }
@@ -67,23 +81,14 @@ private struct CameraHome: View {
   @EnvironmentObject var session: Session
   var body: some View {
     let v = session.view.connection
-    List {
-      #if DEBUG
-        if session.studio {
-          Section { CameraPicker() }
-        } else {
-          controls(v)
-        }
-      #else
-        controls(v)
-      #endif
-    }
-    .scrollContentBackground(.hidden).background(.black)
-    .navigationDestination(
-      isPresented: Binding(get: { v.pairing }, set: { if !$0 { session.connect(.cancelPairing) } })
-    ) {
-      PairCamera(entry: session.entry)
-    }
+    List { controls(v) }
+      .scrollContentBackground(.hidden).background(.black)
+      .navigationDestination(
+        isPresented: Binding(
+          get: { v.pairing }, set: { if !$0 { session.connect(.cancelPairing) } })
+      ) {
+        PairCamera(entry: session.entry)
+      }
   }
 
   @ViewBuilder private func controls(_ v: ConnectionScreen) -> some View {

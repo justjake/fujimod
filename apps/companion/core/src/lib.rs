@@ -4,6 +4,7 @@ pub use application::Companion;
 
 mod browse;
 mod pairing;
+mod preview;
 mod receiver;
 mod shooting;
 mod stage;

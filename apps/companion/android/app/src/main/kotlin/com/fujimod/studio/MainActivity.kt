@@ -8,7 +8,6 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -27,6 +26,7 @@ import androidx.lifecycle.viewModelScope
 import com.fujimod.companion.CompanionCore
 import com.fujimod.types.*
 import com.fujimod.types.Tab
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -53,6 +53,7 @@ internal class Studio : ViewModel() {
     var screen by mutableStateOf(core.view)
         private set
     var reply by mutableStateOf(Outcome.CONFIRMED)
+    private var clock: Job? = null
     private val applied = mutableMapOf<String, ULong?>()
 
     fun send(event: Event) {
@@ -62,6 +63,17 @@ internal class Studio : ViewModel() {
 
     private fun consume(requests: List<Request>) {
         screen = core.view
+        if (!screen.ticking) {
+            clock?.cancel()
+            clock = null
+        } else if (clock == null) {
+            clock = viewModelScope.launch {
+                while (screen.ticking) {
+                    delay(500)
+                    send(Event.Pulse)
+                }
+            }
+        }
         for (request in requests) {
             when (val operation = request.effect) {
                 is Effect.Write -> {
@@ -88,6 +100,10 @@ internal class Studio : ViewModel() {
 @Composable
 private fun Companion(studio: Studio) {
     val screen = studio.screen
+    val camera = requireNotNull(screen.preview)
+    val photo = { input: PhotoInput -> studio.send(Event.Photo(camera.name, input)) }
+    val reviewing = screen.tab == Tab.REVIEW
+    val shot = camera.detail.takeIf { reviewing }
     val settings = screen.tab == Tab.SETTINGS
     val path = screen.settingsPath
     val back = settings && path.isNotEmpty()
@@ -95,18 +111,21 @@ private fun Companion(studio: Studio) {
     val editing = detail?.editing == true
     val send = studio::send
     val library = { event: LibraryEvent -> send(Event.Library(event)) }
-    BackHandler(enabled = back) { send(Event.Back) }
+    val goBack = { if (shot != null) photo(PhotoInput.Close) else send(Event.Back) }
+    BackHandler(enabled = back || shot != null, onBack = goBack)
 
     Scaffold(
         topBar = {
             Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                if (back) IconButton({ send(Event.Back) }) {
+                if (back || shot != null) IconButton(goBack) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, if (editing) "Cancel" else "Back")
                 }
-                CameraMenu(screen, send)
+                if (shot == null) CameraMenu(screen, send)
                 Spacer(Modifier.weight(1f))
-                if (!editing) ReplyMenu(studio)
+                if (reviewing && shot == null) {
+                    TextButton({ photo(PhotoInput.Select) }) { Text(camera.selectionTitle) }
+                } else if (!editing && shot == null) ReplyMenu(studio)
                 when {
                     editing -> TextButton({ library(LibraryEvent.Save) }, enabled = detail.canSave) { Text("Done") }
                     detail != null -> detail.edit?.let { action ->
@@ -135,29 +154,25 @@ private fun Companion(studio: Studio) {
         }
     ) { padding ->
         Box(Modifier.padding(padding).fillMaxSize().imePadding(), contentAlignment = Alignment.TopCenter) {
-            Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().padding(horizontal = 20.dp)) {
+            if (reviewing) {
+                if (shot == null) Gallery(camera, photo)
+                else InspectShot(shot, photo)
+            } else Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().padding(horizontal = 20.dp)) {
                 val destination = screen.destinations.first { it.tab == screen.tab }
                 val title = detail?.title ?: if (back) "Library" else destination.title
                 key(screen.tab, path, detail?.title) {
                     when {
                         detail != null -> Column(Modifier.verticalScroll(rememberScrollState())) {
-                            Heading(title)
+                            if (screen.tab != Tab.CAMERA) Heading(title)
                             Setting(screen, detail, send, library)
                         }
                         back -> Collection(screen.settings, library)
                         else -> {
-                            Heading(title)
+                            if (screen.tab != Tab.CAMERA) Heading(title)
                             when (screen.tab) {
                                 Tab.SETTINGS -> Favorites(screen, send, library)
-                                Tab.CAMERA -> LazyColumn {
-                                    for (camera in screen.cameras) item {
-                                        TextButton({ send(Event.SelectCamera(camera)) }, Modifier.fillMaxWidth()) {
-                                            Text(camera, Modifier.weight(1f), color = Color.White)
-                                            if (screen.selected == camera) Icon(Icons.Default.Check, "Selected")
-                                        }
-                                    }
-                                }
-                                Tab.REVIEW -> Text("No photos", color = Color.LightGray)
+                                Tab.CAMERA -> Dashboard(camera, photo)
+                                Tab.REVIEW -> Unit
                                 Tab.RECORD -> Text("Live view unavailable", color = Color.LightGray)
                             }
                         }

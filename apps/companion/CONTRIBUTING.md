@@ -53,8 +53,8 @@ A redraw must never initiate a write.
 | Area | First change | Evidence to include |
 | --- | --- | --- |
 | Custom settings | Add the Protected filter above | Search and filter tests on the original and remix |
-| Camera | Show connection types and battery readings for each simulated camera | Switch cameras while a transfer is running |
-| Review | Add rating and selection controls to the camera gallery | Select across dates and preserve the selection through a filter change |
+| Camera | Model reconnecting after a dropped network | Switch cameras while a transfer is running |
+| Review | Apply a star rating to a multi-photo selection | Select across dates and preserve the selection through a filter change |
 | Record | Render drive controls alongside a simulated live view | Reach still and video controls directly on a small screen |
 | Android | Add a MediaStore publication adapter | Verify an interrupted save and a repeated offer |
 | Apple | Test photo delivery during background transitions | Report device, OS, lock state and saved asset count |
