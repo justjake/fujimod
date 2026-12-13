@@ -50,7 +50,9 @@ fn canceled(check: &mut impl FnMut() -> bool) -> Result<()> {
     }
 }
 fn valid(info: &ObjectInfo) -> bool {
-    info.storage == PREVIEWS && info.association_type == 0
+    info.storage == PREVIEWS
+        && info.association_type == 0
+        && crate::media::kind(info) != crate::media::Kind::Folder
 }
 impl<T: Transport> Tether<'_, T> {
     pub async fn set_live_view_size(&mut self, size: LiveViewSize) -> Result<controls::Observed> {
@@ -63,6 +65,30 @@ impl<T: Transport> Tether<'_, T> {
         self.change(Control::LiveViewSize, &Value::U16(size as u16))
             .await
     }
+    // Once a handle is known to have disappeared or changed owners, a
+    // later metadata match cannot establish that it is the original frame.
+    fn check_handle<R>(&mut self, result: Result<R>) -> Result<R> {
+        if matches!(
+            result,
+            Err(Error::Response {
+                code: ptp::INVALID_OBJECT_HANDLE,
+                ..
+            })
+        ) {
+            self.preview_owner = Arc::new(());
+        }
+        result
+    }
+
+    async fn verify_preview(&mut self, handle: u32, expected: &ObjectInfo) -> Result<()> {
+        let current = self.session.object_info(handle).await;
+        if self.check_handle(current)? != *expected {
+            self.preview_owner = Arc::new(());
+            return Err(Error::Protocol("preview identity changed".into()));
+        }
+        Ok(())
+    }
+
     /// All pending identities are checked before the first delete, then again at
     /// each delete. Successful deletes are removed immediately, so retry cannot
     /// delete an already-released handle that the camera may have reused.
@@ -77,31 +103,54 @@ impl<T: Transport> Tether<'_, T> {
         }
         for (handle, expected) in &frame.pending {
             canceled(&mut check)?;
-            if self.session.object_info(*handle).await? != *expected || !valid(expected) {
-                return Err(Error::Protocol("preview identity changed".into()));
-            }
+            self.verify_preview(*handle, expected).await?;
         }
         while let Some((handle, expected)) = frame.pending.front() {
             canceled(&mut check)?;
-            if self.session.object_info(*handle).await? != *expected {
-                return Err(Error::Protocol("preview identity changed".into()));
-            }
+            self.verify_preview(*handle, expected).await?;
             canceled(&mut check)?;
-            self.session.delete_object(*handle).await?;
+            let result = self.session.delete_object(*handle).await;
+            self.check_handle(result)?;
             frame.pending.pop_front();
         }
         Ok(())
     }
-}
-impl<T: StreamingTransport> Tether<'_, T> {
-    pub async fn preview_frame(
+
+    /// Read the latest preview and eagerly release the observed preview queue.
+    pub async fn preview(&mut self) -> Result<Option<Vec<u8>>> {
+        let limits = PreviewLimits {
+            max_handles: (u32::MAX as usize / 4) - 1,
+            max_frame_bytes: u32::MAX as usize,
+        };
+        let Some(mut frame) = self.preview_frame_buffered(limits, || false).await? else {
+            return Ok(None);
+        };
+        self.release_preview(&mut frame, || false).await?;
+        Ok(Some(frame.jpeg))
+    }
+
+    /// Explicit preview ownership on transports that return whole replies.
+    /// Limits validate the replies after transport allocation. Prefer
+    /// preview_frame on streaming transports for pre-allocation bounds.
+    pub async fn preview_frame_buffered(
+        &mut self,
+        limits: PreviewLimits,
+        check: impl FnMut() -> bool,
+    ) -> Result<Option<PreviewFrame>> {
+        self.read_preview(limits, check, async |session, operation, params, _| {
+            session.call(operation, params, None).await
+        })
+        .await
+    }
+
+    async fn read_preview(
         &mut self,
         limits: PreviewLimits,
         mut check: impl FnMut() -> bool,
+        mut download: impl AsyncFnMut(&mut Session<T>, u16, &[u32], usize) -> Result<ptp::Reply>,
     ) -> Result<Option<PreviewFrame>> {
         self.active()?;
-        self.preview_owner = Arc::new(());
-        if !self.live {
+        if !self.live.is_live()? {
             return Err(Error::Protocol("live view is off".into()));
         }
         if limits.max_handles == 0 || limits.max_frame_bytes < 4 {
@@ -113,10 +162,17 @@ impl<T: StreamingTransport> Tether<'_, T> {
             .and_then(|n| n.checked_mul(4))
             .ok_or_else(|| Error::Protocol("preview handle limit overflow".into()))?;
         canceled(&mut check)?;
-        let reply = self
-            .session
-            .download_bounded(ptp::GET_OBJECT_HANDLES, &[PREVIEWS, 0, 0], cap)
-            .await?;
+        self.preview_owner = Arc::new(());
+        let reply = download(
+            self.session,
+            ptp::GET_OBJECT_HANDLES,
+            &[PREVIEWS, 0, 0],
+            cap,
+        )
+        .await?;
+        if reply.data.len() > cap {
+            return Err(Error::Protocol("preview handle limit exceeded".into()));
+        }
         let mut reader = ptp::Reader::new(&reply.data);
         let handles = reader.u32_array()?;
         if reader.remaining() != 0 || !reply.params.is_empty() || handles.len() > limits.max_handles
@@ -139,14 +195,17 @@ impl<T: StreamingTransport> Tether<'_, T> {
         let Some((latest, info)) = pending.last() else {
             return Ok(None);
         };
-        if info.size < 4 || info.size as usize > limits.max_frame_bytes {
+        if info.size < 4 || info.size == u32::MAX || info.size as usize > limits.max_frame_bytes {
             return Err(Error::Protocol("preview size outside limit".into()));
         }
         canceled(&mut check)?;
-        let reply = self
-            .session
-            .download_bounded(ptp::GET_OBJECT, &[*latest], limits.max_frame_bytes)
-            .await?;
+        let reply = download(
+            self.session,
+            ptp::GET_OBJECT,
+            &[*latest],
+            limits.max_frame_bytes,
+        )
+        .await?;
         if !reply.params.is_empty()
             || reply.data.len() != info.size as usize
             || !reply.data.starts_with(&[255, 216])
@@ -163,5 +222,19 @@ impl<T: StreamingTransport> Tether<'_, T> {
             pending: pending.into(),
             owner: self.preview_owner.clone(),
         }))
+    }
+}
+
+impl<T: StreamingTransport> Tether<'_, T> {
+    /// Bound the handle list and JPEG payload before allocation.
+    pub async fn preview_frame(
+        &mut self,
+        limits: PreviewLimits,
+        check: impl FnMut() -> bool,
+    ) -> Result<Option<PreviewFrame>> {
+        self.read_preview(limits, check, async |session, operation, params, cap| {
+            session.download_bounded(operation, params, cap).await
+        })
+        .await
     }
 }

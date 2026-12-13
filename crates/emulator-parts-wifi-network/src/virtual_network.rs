@@ -67,7 +67,7 @@ const NTP_UNIX_OFFSET_SECONDS: u64 = 2_208_988_800;
 const NTP_MAX_UNIX_SECONDS: u64 = u32::MAX as u64 - NTP_UNIX_OFFSET_SECONDS;
 
 /// One NTP server on a fixed UTC time, advancing with the network clock.
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Ntp {
     /// Name the DNS server resolves to `address`.
@@ -94,7 +94,7 @@ impl Ntp {
 
 /// One configured access point and its attached virtual network. A present
 /// WPA2 passphrase advertises RSN/CCMP; absence advertises an open network.
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct AccessPoint {
     pub ssid: String,
@@ -195,12 +195,6 @@ impl AccessPoint {
         if let Some(ntp) = &self.ntp {
             addresses.push(ntp.address);
         }
-        addresses
-    }
-
-    fn local_addresses(&self) -> Vec<[u8; 4]> {
-        let mut addresses = self.configured_addresses();
-        addresses.push(self.client_address());
         addresses
     }
 }
@@ -313,6 +307,47 @@ pub struct Network {
 }
 
 impl Network {
+    /// Validate the restorable subset before capture and after decoding, before
+    /// replacing a live network. Idle and stateless services plus a DHCP lease
+    /// are supported. All TCP records and all used PC-peer state are refused,
+    /// including purely virtual queued PC exchanges. Host streams/listeners are
+    /// omitted by serde and cannot be reconstructed by restoring protocol state.
+    /// The outer checkpoint decoder must bound allocations before deserializing.
+    pub fn validate_checkpoint_state(&self, ap: &AccessPoint) -> Result<(), String> {
+        ap.validate()?;
+        if !self.connections.is_empty() {
+            return Err("TCP relay state cannot be checkpointed".into());
+        }
+        self.pc.validate_checkpoint_state()?;
+        let valid_mac = |mac: [u8; 6]| {
+            mac != [0; 6]
+                && mac[0] & 1 == 0
+                && mac != ap.bssid
+                && ap.pc.as_ref().is_none_or(|pc| pc.mac != mac)
+        };
+        if self.guest_mac.is_some_and(|mac| !valid_mac(mac)) {
+            return Err("invalid checkpoint guest MAC".into());
+        }
+        if let Some(lease) = &self.lease
+            && (!valid_mac(lease.client)
+                || self.guest_mac != Some(lease.client)
+                || lease.address != ap.client_address()
+                || lease.expires_ms == 0)
+        {
+            return Err("invalid checkpoint DHCP lease".into());
+        }
+        // These summaries are bounded ASCII strings generated from packet
+        // header numbers, never packet payloads or external host resources.
+        if self.recent.len() > RECENT_PACKETS
+            || self.recent.iter().any(|s| {
+                s.is_empty() || s.len() > 128 || !s.bytes().all(|b| (0x20..=0x7e).contains(&b))
+            })
+        {
+            return Err("invalid checkpoint network diagnostics".into());
+        }
+        Ok(())
+    }
+
     pub fn fingerprint(&self) -> serde_json::Value {
         serde_json::json!({
             "guest_mac": self.guest_mac,
@@ -415,7 +450,9 @@ impl Network {
             return Vec::new();
         }
         let target: [u8; 4] = payload[24..28].try_into().unwrap();
-        if !ap.local_addresses().contains(&target) {
+        // The leased address belongs to the client. Answering its ARP probe
+        // or announcement would falsely report another owner of that address.
+        if !ap.configured_addresses().contains(&target) {
             return Vec::new();
         }
         self.guest_mac = Some(sender_mac);
@@ -1406,6 +1443,45 @@ mod tests {
     }
 
     #[test]
+    fn arp_does_not_claim_client_address_before_or_after_dhcp() {
+        let ap = ap();
+        let mut network = Network::default();
+        let mac = [2, 0, 0, 0, 0, 9];
+        for now in [0, 30] {
+            if now > 0 {
+                assert_eq!(
+                    network
+                        .receive(&ap, &dhcp_request(DhcpMessageType::Discover, mac), 10)
+                        .len(),
+                    1
+                );
+                assert_eq!(
+                    network
+                        .receive(&ap, &dhcp_request(DhcpMessageType::Request, mac), 20)
+                        .len(),
+                    1
+                );
+            }
+            for sender in [[0; 4], ap.client_address()] {
+                let mut request = arp_request(ap.client_address(), mac);
+                // Ethernet header then ARP sender protocol address.
+                request[28..32].copy_from_slice(&sender);
+                assert!(
+                    network.receive(&ap, &request, now).is_empty(),
+                    "client probe or announcement must not receive a proxy reply"
+                );
+            }
+            // Ordinary resolution of the gateway still works.
+            assert_eq!(
+                network
+                    .receive(&ap, &arp_request(ap.gateway, mac), now)
+                    .len(),
+                1
+            );
+        }
+    }
+
+    #[test]
     fn dhcp_offer_and_ack_use_the_configured_lan() {
         let ap = ap();
         let mut network = Network::default();
@@ -1728,5 +1804,65 @@ mod tests {
         let mut received = [0u8; 64];
         let count = host.read(&mut received).unwrap();
         assert_eq!(&received[..count], request);
+    }
+    #[test]
+    fn checkpoint_validation_accepts_idle_and_dhcp_roundtrip() {
+        let ap = ap();
+        let mut network = Network::default();
+        network.validate_checkpoint_state(&ap).unwrap();
+        let mac = [2, 3, 4, 5, 6, 7];
+        network.receive(&ap, &dhcp_request(DhcpMessageType::Discover, mac), 100);
+        assert!(network.lease().is_some());
+        network.validate_checkpoint_state(&ap).unwrap();
+        let restored: Network =
+            serde_json::from_value(serde_json::to_value(&network).unwrap()).unwrap();
+        restored.validate_checkpoint_state(&ap).unwrap();
+    }
+
+    #[test]
+    fn checkpoint_validation_rejects_malformed_or_unrestorable_state() {
+        let ap = ap();
+        let base = serde_json::to_value(Network::default()).unwrap();
+        for (field, value) in [
+            ("guest_mac", serde_json::json!([1, 2, 3, 4, 5, 6])),
+            ("recent", serde_json::json!(["x".repeat(129)])),
+            ("recent", serde_json::json!(["bad\nsummary"])),
+            (
+                "lease",
+                serde_json::json!({"client":[2,3,4,5,6,7],"address":[1,2,3,4],"transaction":1,"expires_ms":1}),
+            ),
+            (
+                "pc",
+                serde_json::json!({"discovers":0,"notifies":[],"servers":[],"requests":[],"discover":"","pending":[[null,[1,2,3]]]}),
+            ),
+        ] {
+            let mut invalid = base.clone();
+            invalid[field] = value;
+            let network: Network = serde_json::from_value(invalid).unwrap();
+            assert!(network.validate_checkpoint_state(&ap).is_err(), "{field}");
+        }
+        // A decoded TCP record has no stream, but still cannot resume its peer.
+        let mut network = Network::default();
+        network.connections.push(Connection {
+            guest: ap.client_address(),
+            guest_port: 1234,
+            state: TcpState::Established,
+            server_sequence: 1,
+            guest_sequence: 1,
+            server_next: 1,
+            guest_next: 1,
+            server_acked: 1,
+            pending: vec![1],
+            unsent: usize::MAX,
+            retransmit_at: 0,
+            host_eof: false,
+            host_fin_sent: false,
+            guest_fin: false,
+            stream: None,
+        });
+        assert!(network.validate_checkpoint_state(&ap).is_err());
+        let restored: Network =
+            serde_json::from_value(serde_json::to_value(&network).unwrap()).unwrap();
+        assert!(restored.validate_checkpoint_state(&ap).is_err());
     }
 }

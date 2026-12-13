@@ -7,18 +7,21 @@ enum Op {
     Read(Uuid, Result<Vec<u8>, Error>),
     Write(Uuid, Vec<u8>),
     Next(Uuid, Option<Vec<u8>>),
+    Subscribe(Uuid, bool, Result<(), Error>),
     Secure,
     Delay,
 }
 struct Script {
     ops: Mutex<VecDeque<Op>>,
     max: usize,
+    strict: bool,
 }
 impl Script {
     fn new(ops: Vec<Op>) -> Self {
         Self {
             ops: Mutex::new(ops.into()),
             max: 512,
+            strict: false,
         }
     }
     fn pop(&self) -> Op {
@@ -42,6 +45,7 @@ impl GattClient for Script {
                 _ => unreachable!(),
             }
         } else {
+            assert!(!self.strict, "unexpected characteristic discovery");
             Ok(true)
         }
     }
@@ -68,8 +72,18 @@ impl GattClient for Script {
             x => panic!("expected write, got {x:?}"),
         }
     }
-    async fn subscribe(&self, _: Uuid, _: bool) -> Result<(), Error> {
-        Ok(())
+    async fn subscribe(&self, characteristic: Uuid, indication: bool) -> Result<(), Error> {
+        if !self.strict {
+            return Ok(());
+        }
+        match self.pop() {
+            Op::Subscribe(id, expected_indication, result) => {
+                assert_eq!(id, characteristic);
+                assert_eq!(expected_indication, indication);
+                result
+            }
+            other => panic!("expected subscription, got {other:?}"),
+        }
     }
     async fn next_value(&self, c: Uuid, _: Duration) -> Result<Option<Vec<u8>>, Error> {
         match self.pop() {
@@ -845,5 +859,82 @@ fn registration_checks_identity_and_payload_length_before_first_write() {
             Err(Error::Missing(FujiBle::IDENTITY))
         );
         camera.into_transport().done();
+    });
+}
+
+#[test]
+fn pairing_prompt_subscriptions_require_both_and_never_write_values() {
+    run(async {
+        for (date, geo) in [(true, true), (false, true), (true, false), (false, false)] {
+            let mut ops = vec![
+                Op::Has(FujiBle::DATE_SYNC_STATE, Ok(date)),
+                Op::Has(FujiBle::GEOTAG_UPDATE, Ok(geo)),
+            ];
+            if date && geo {
+                ops.extend([
+                    Op::Subscribe(FujiBle::DATE_SYNC_STATE, false, Ok(())),
+                    Op::Subscribe(FujiBle::GEOTAG_UPDATE, false, Ok(())),
+                ]);
+            }
+            let mut transport = Script::new(ops);
+            transport.strict = true;
+            let camera = Camera::new(transport, Options::default());
+            assert_eq!(
+                camera.subscribe_pairing_prompts().await.unwrap(),
+                date && geo
+            );
+            camera.into_transport().done();
+        }
+    });
+}
+
+#[test]
+fn pairing_prompt_errors_stop_at_the_failed_operation() {
+    run(async {
+        for failure in 0..4 {
+            let mut ops = vec![];
+            for (index, id) in [FujiBle::DATE_SYNC_STATE, FujiBle::GEOTAG_UPDATE]
+                .into_iter()
+                .enumerate()
+            {
+                ops.push(Op::Has(
+                    id,
+                    if index == failure {
+                        Err(Error::Malformed("discovery failed"))
+                    } else {
+                        Ok(true)
+                    },
+                ));
+                if index == failure {
+                    break;
+                }
+            }
+            if failure >= 2 {
+                ops.push(Op::Subscribe(
+                    FujiBle::DATE_SYNC_STATE,
+                    false,
+                    if failure == 2 {
+                        Err(Error::Malformed("subscription failed"))
+                    } else {
+                        Ok(())
+                    },
+                ));
+                if failure == 3 {
+                    ops.push(Op::Subscribe(
+                        FujiBle::GEOTAG_UPDATE,
+                        false,
+                        Err(Error::Malformed("subscription failed")),
+                    ));
+                }
+            }
+            let mut transport = Script::new(ops);
+            transport.strict = true;
+            let camera = Camera::new(transport, Options::default());
+            assert!(matches!(
+                camera.subscribe_pairing_prompts().await,
+                Err(Error::Malformed(_))
+            ));
+            camera.into_transport().done();
+        }
     });
 }

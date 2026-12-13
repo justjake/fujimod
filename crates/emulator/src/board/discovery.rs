@@ -1,6 +1,6 @@
 //! Discovery callee substitutions: explicit execution experiments, never
 //! selected by a device or counted as a boot.
-use super::{Board, bus::Mode};
+use super::Board;
 use fujimod_emulator_cpu::{Cpu, Hook, HookRange, Model, Register, arm};
 use serde_json::{Value, json};
 use std::{
@@ -89,6 +89,17 @@ unsafe fn substitute_callee(address: u64, _: u32, data: *mut c_void) {
 }
 
 impl Board {
+    /// Irreversibly enter discovery on the primary bus and record modeled
+    /// refusals in its frontier. Restore any strict checkpoint first. The
+    /// result cannot count as a boot. CPU and other bus policies stay strict.
+    pub fn enable_mmio_discovery(&mut self) -> Result<(), String> {
+        self.state
+            .try_borrow_mut()
+            .map_err(|_| "board is executing")?
+            .bus
+            .enable_mmio_discovery()
+    }
+
     /// Install explicit callee substitutions on a discovery board.
     /// The instruction hook redirects to the caller's return address; it does
     /// not inspect instruction bytes or infer a routine from program state.
@@ -96,7 +107,7 @@ impl Board {
         if stubs.is_empty() {
             return Ok(());
         }
-        if self.state.borrow().bus.mode() != Mode::Discovery {
+        if !self.state.borrow().bus.cpu_discovery {
             return Err("callee substitutions require explicit discovery execution".into());
         }
         if stubs.len() + self.discovery_stub_contexts.len() > 4096

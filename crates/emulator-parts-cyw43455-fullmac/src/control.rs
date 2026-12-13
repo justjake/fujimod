@@ -9,14 +9,116 @@
 //! Magic, command IDs and D11AC ioctl ABI version 2:
 //! <https://android.googlesource.com/kernel/common/+/f02fac63308349b1dbde468adfd084fdb560eeae/drivers/net/wireless/bcmdhd/include/wlioctl.h>
 //!
-//! This model declares ioctl ABI 2. It does not claim a firmware build/version,
-//! radio capabilities, association state or successful configuration writes.
+//! The profiles declare ioctl ABI 2. The unassociated endpoint uses DHD
+//! error responses and an emulator version string. The downloaded profile
+//! tracks regulatory downloads independently for each station.
 const HEADER: usize = 16;
 const MAX_BUFFER: usize = 8192;
 const ID_MASK: u32 = 0xffff_0000;
 
 fn word(bytes: &[u8], at: usize) -> u32 {
     u32::from_le_bytes(bytes[at..at + 4].try_into().expect("validated BCDC header"))
+}
+
+mod ap;
+mod bands;
+pub(crate) mod diagnostics;
+pub mod events;
+pub mod filter;
+pub(crate) mod keys;
+pub(crate) mod radio;
+pub mod regulatory;
+mod revision;
+mod roam;
+pub(crate) mod scan;
+mod unassociated;
+mod vendor;
+pub use unassociated::{Firmware, validate_unassociated_reply};
+
+const SET: u32 = 2;
+const MAGIC: &[u8] = &0x14e4_6c77u32.to_le_bytes();
+const VERSION: &[u8] = &2u32.to_le_bytes();
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Framing {
+    StrictQuery,
+    Dhd,
+}
+
+struct Request<'a> {
+    command: u32,
+    flags: u32,
+    output_len: usize,
+    input: &'a [u8],
+}
+
+impl<'a> Request<'a> {
+    fn parse(payload: &'a [u8], framing: Framing) -> Result<Self, String> {
+        if !(HEADER..=HEADER + MAX_BUFFER).contains(&payload.len()) {
+            return Err("invalid BCDC control extent".into());
+        }
+        let command = word(payload, 0);
+        let lengths = word(payload, 4);
+        let flags = word(payload, 8);
+        let mask = if framing == Framing::Dhd {
+            ID_MASK | SET
+        } else {
+            ID_MASK
+        };
+        if flags & !mask != 0 || word(payload, 12) != 0 {
+            return Err("unsupported BCDC interface, flags or request status".into());
+        }
+        let output_len = (lengths & 0xffff) as usize;
+        let explicit = (lengths >> 16) as usize;
+        let input_len = if explicit == 0 { output_len } else { explicit };
+        let input = &payload[HEADER..];
+        // DHD caps the entire CDC request at ETHER_MAX_LEN even when
+        // advertising a larger shared response buffer. No arbitrary prefixes.
+        let clipped = framing == Framing::Dhd
+            && explicit == 0
+            && flags & SET == 0
+            && payload.len() == 1518
+            && input_len > input.len();
+        if output_len > MAX_BUFFER
+            || input_len > MAX_BUFFER
+            || (input.len() != input_len && !clipped)
+        {
+            return Err("invalid BCDC input/output lengths".into());
+        }
+        Ok(Self {
+            command,
+            flags,
+            output_len,
+            input,
+        })
+    }
+
+    fn name(&self) -> Result<&[u8], String> {
+        let end = self
+            .input
+            .iter()
+            .position(|&b| b == 0)
+            .filter(|&n| n != 0)
+            .ok_or("invalid BCDC iovar name")?;
+        Ok(&self.input[..end])
+    }
+
+    fn encode(&self, status: i32, length: usize, data: &[u8]) -> Vec<u8> {
+        let mut response = Vec::with_capacity(HEADER + data.len());
+        response.extend(self.command.to_le_bytes());
+        response.extend((length as u32).to_le_bytes());
+        response.extend((self.flags | u32::from(status != 0)).to_le_bytes());
+        response.extend(status.to_le_bytes());
+        response.extend(data);
+        response
+    }
+}
+
+fn check_mac(mac: [u8; 6]) -> Result<(), String> {
+    if mac == [0; 6] || mac[0] & 1 != 0 {
+        return Err("invalid declared unicast MAC address".into());
+    }
+    Ok(())
 }
 
 /// Reply to GET_MAGIC, GET_VERSION or GET_VAR `cur_etheraddr` on interface zero.
@@ -26,61 +128,21 @@ fn word(bytes: &[u8], at: usize) -> u32 {
 /// input/lower output lengths. The exact control payload must be supplied,
 /// with transport padding removed. Unsupported requests fail without a reply.
 pub fn reply(payload: &[u8], mac: [u8; 6]) -> Result<Vec<u8>, String> {
-    if !(HEADER..=HEADER + MAX_BUFFER).contains(&payload.len()) {
-        return Err("invalid BCDC control extent".into());
-    }
-    let command = word(payload, 0);
-    let lengths = word(payload, 4);
-    let flags = word(payload, 8);
-    if flags & !ID_MASK != 0 || word(payload, 12) != 0 {
-        return Err("unsupported BCDC interface, flags or request status".into());
-    }
-    let output_len = (lengths & 0xffff) as usize;
-    let input_len = (lengths >> 16) as usize;
-    let input_len = if input_len == 0 {
-        output_len
-    } else {
-        input_len
-    };
-    if output_len > MAX_BUFFER || input_len > MAX_BUFFER || payload.len() - HEADER != input_len {
-        return Err("invalid BCDC input/output lengths".into());
-    }
-    let input = &payload[HEADER..];
-    // GET reuses the caller’s buffer. Only the iovar name is input here.
-    let mut answer = [0u8; 6];
-    let size = match command {
-        0 | 1 => {
-            if input.len() != 4 {
-                return Err("invalid BCDC scalar query".into());
-            }
-            let value: u32 = if command == 0 { 0x14e4_6c77 } else { 2 };
-            answer[..4].copy_from_slice(&value.to_le_bytes());
-            4
-        }
-        262 => {
-            let name = b"cur_etheraddr\0";
-            if !input.starts_with(name) {
-                return Err("unsupported BCDC iovar query".into());
-            }
-            if mac == [0; 6] || mac[0] & 1 != 0 {
-                return Err("invalid declared unicast MAC address".into());
-            }
-            answer.copy_from_slice(&mac);
-            6
+    let request = Request::parse(payload, Framing::StrictQuery)?;
+    let answer = match request.command {
+        0 | 1 if request.input.len() != 4 => return Err("invalid BCDC scalar query".into()),
+        0 => MAGIC,
+        1 => VERSION,
+        262 if request.name()? == b"cur_etheraddr" => {
+            check_mac(mac)?;
+            &mac
         }
         _ => return Err("unsupported BCDC control command".into()),
     };
-    if output_len < size {
+    if request.output_len < answer.len() {
         return Err("BCDC output buffer too small".into());
     }
-    // Only fixed-size supported values allocate output, never the advertised cap.
-    let mut response = Vec::with_capacity(HEADER + size);
-    response.extend(command.to_le_bytes());
-    response.extend((size as u32).to_le_bytes());
-    response.extend(flags.to_le_bytes());
-    response.extend(0u32.to_le_bytes());
-    response.extend(&answer[..size]);
-    Ok(response)
+    Ok(request.encode(0, answer.len(), answer))
 }
 
 #[cfg(test)]

@@ -637,6 +637,7 @@ fn processor_register(register: Register) -> Value {
         Register::X(value) => json!({"X": value}),
         Register::Pc => json!("Pc"),
         Register::Sp => json!("Sp"),
+        Register::SpEl3 => json!("SpEl3"),
         Register::Pstate => json!("Pstate"),
         Register::Fpcr => json!("Fpcr"),
         Register::Fpsr => json!("Fpsr"),

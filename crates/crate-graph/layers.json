@@ -37,6 +37,8 @@
       "fujimod-emulator-parts-controls",
       "fujimod-emulator-parts-bluetooth",
       "fujimod-emulator-parts-cyw43455",
+      "fujimod-emulator-parts-cyw43455-fullmac",
+      "fujimod-emulator-parts-cyw43455-wire",
       "fujimod-emulator-parts-io",
       "fujimod-emulator-parts-usb",
       "fujimod-emulator-parts-wifi",

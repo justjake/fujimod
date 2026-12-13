@@ -84,7 +84,14 @@ pub trait InterruptController: Send {
     }
     fn set_ppi(&mut self, core: usize, id: usize, high: bool) -> Result<(), String>;
     /// A guest CPU interface system-register access that trapped.
-    fn system(&mut self, core: usize, register: u16, value: Option<u64>) -> Result<u64, String>;
+    /// The sender matters for SGI forwarding even with GICD_CTLR.DS=1.
+    fn system_from(
+        &mut self,
+        core: usize,
+        register: u16,
+        value: Option<u64>,
+        source: ProcessorSecurity,
+    ) -> Result<u64, String>;
     /// Whether the CPU interfaces depend on each processor's Security state,
     /// so the processor framework must deliver it with
     /// `set_processor_security` before pins or system registers are used.
@@ -116,8 +123,10 @@ pub trait InterruptController: Send {
     ) -> Result<u64, String> {
         Err("This interrupt controller has no MMIO CPU interface".into())
     }
+    /// The issuing processor can address another core’s private registers.
     fn redistributor(
         &mut self,
+        issuer: usize,
         core: usize,
         offset: u64,
         size: u8,

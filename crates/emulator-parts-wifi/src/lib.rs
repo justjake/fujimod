@@ -2,7 +2,6 @@
 //! Device behavior consumes only SDIO transactions.
 pub mod mt5931;
 pub mod sdhci;
-pub mod wpa2;
 use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]

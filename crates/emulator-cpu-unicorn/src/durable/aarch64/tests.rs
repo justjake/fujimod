@@ -93,7 +93,7 @@ fn invalid_architecture_fails_import_without_changing_the_receiver() {
     let original = state(&cpu);
     for corrupt in 0..3 {
         let mut document: Document<serde_json::Value> = decode(&original).unwrap();
-        let saved = &mut document.architecture["armv8a"];
+        let saved = &mut document.architecture["armv8a"]["core"];
         match corrupt {
             0 => document.schema = 2,
             1 => saved["midr"] = (saved["midr"].as_u64().unwrap() ^ 1).into(),
@@ -122,8 +122,62 @@ fn exception_levels_above_el1_refuse_capture_and_import() {
     let original = state(&cpu);
     let mut document: Document<serde_json::Value> = decode(&original).unwrap();
     for pstate in [0x3c8, 0x3cc, 0x3cd] {
-        document.architecture["armv8a"]["pstate"] = pstate.into();
+        document.architecture["armv8a"]["core"]["pstate"] = pstate.into();
         let bytes = encode(&document).unwrap();
         assert!(cpu.import_snapshot(&bytes).is_err());
     }
+}
+
+#[test]
+fn native_checkpoint_keeps_the_monitor_for_a_later_smc() {
+    let library = library();
+    let source = processor(&library);
+    put32(&source, Register::Pstate, 0x3cd).unwrap();
+    put64(&source, Register::Sp, 0x1f00).unwrap();
+    put64(&source, system(0xf208), 0x1e00).unwrap();
+    put64(&source, system(0xf600), 0x1000).unwrap();
+    put64(&source, system(0xf682), 0x1234).unwrap();
+    put64(&source, system(0xc005), 2).unwrap();
+    put64(&source, system(0xe005), 0x80000007).unwrap();
+    put64(&source, system(0xf088), 0x401).unwrap();
+    put64(&source, system(0xe088), 1 << 31).unwrap();
+    put32(&source, Register::Pstate, 0x3c5).unwrap();
+    put64(&source, Register::Sp, 0x1800).unwrap();
+    // SPSR_IRQ must not alias the EL3 stack when switching modes or restoring.
+    put64(&source, system(0xe218), 0x13).unwrap();
+    assert_eq!(scalar(&source, Register::SpEl3), 0x1f00);
+    let saved = state(&source);
+    let target = processor(&library);
+    put64(&target, system(0xc005), 2).unwrap();
+    target
+        .restore(&*target.import_snapshot(&saved).unwrap())
+        .unwrap();
+    assert_eq!(scalar(&target, system(0xf208)), 0x1e00);
+    assert_eq!(scalar(&target, Register::SpEl3), 0x1f00);
+    arm64::enter_smc(&target, 0x1004, 1).unwrap();
+    assert_eq!(scalar(&target, Register::Pc), 0x1400);
+    assert_eq!(scalar(&target, Register::Sp), 0x1f00);
+    assert_eq!(scalar(&target, system(0xf682)), 0x1234);
+    assert_eq!(scalar(&target, system(0xe005)), 0x80000007);
+    assert_eq!(scalar(&target, system(0xc005)), 0x80000002);
+    // The guest executes ERET using restored SCR_EL3 and HCR_EL2.
+    target
+        .write_memory(0x1400, &0xd69f03e0u32.to_le_bytes())
+        .unwrap();
+    run(&target, 1);
+    assert_eq!(scalar(&target, Register::Pc), 0x1004);
+    assert_eq!(scalar(&target, Register::Sp), 0x1800);
+    assert_eq!(scalar(&target, Register::Pstate), 0x3c5);
+    // Nonsecure EL1 sees its saved virtual affinity after ERET.
+    target
+        .write_memory(0x1004, &0xd53800a1u32.to_le_bytes())
+        .unwrap();
+    run(&target, 1);
+    assert_eq!(scalar(&target, Register::X(1)), 0x80000007);
+}
+
+fn scalar(cpu: &Core, register: Register) -> u64 {
+    let mut bytes = [0; 8];
+    cpu.read_register(register, &mut bytes).unwrap();
+    u64::from_le_bytes(bytes)
 }

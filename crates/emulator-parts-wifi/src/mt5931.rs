@@ -2,9 +2,9 @@
 //! Protocol references are in README.md. The endpoint has no RF peers unless
 //! an access point is configured, and it consumes only register and FIFO
 //! transactions.
-use crate::wpa2::{self, Authenticator, Phase};
 use fujimod_emulator_parts_wifi_network::phone::{Phone, PhoneOptions};
 use fujimod_emulator_parts_wifi_network::virtual_network::{AccessPoint, Network};
+use fujimod_emulator_parts_wifi_network::wpa2::{self, Authenticator, Phase};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 
@@ -2122,6 +2122,10 @@ mod tests {
         eapol[..4].copy_from_slice(&[2, 3, 0, 95]);
         eapol[4] = 2;
         eapol[5..7].copy_from_slice(&0x010au16.to_be_bytes());
+        eapol[3] += wpa2::RSN_ELEMENT.len() as u8;
+        eapol[16] = 1; // Echo the first replay counter.
+        eapol[98] = wpa2::RSN_ELEMENT.len() as u8;
+        eapol.extend(wpa2::RSN_ELEMENT);
         message2.extend_from_slice(&eapol);
         transmit(&mut e, 0, &message2);
         assert!(e.wpa2_rejected);

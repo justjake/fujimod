@@ -21,5 +21,6 @@ pub mod spi;
 pub mod temperature;
 pub mod timer;
 pub mod usb_phy;
+pub mod wifi;
 pub mod write_only_registers;
 pub mod x_mount;

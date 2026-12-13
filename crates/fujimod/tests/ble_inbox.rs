@@ -56,8 +56,8 @@ fn make(values: Vec<ValueNotification>, capacity: usize, end: bool) -> Inbox {
         }),
         capacity,
     );
-    inbox.subscribe(A, S).unwrap();
-    inbox.subscribe(B, S).unwrap();
+    inbox.subscribe(A, S, false).unwrap();
+    inbox.subscribe(B, S, false).unwrap();
     inbox
 }
 fn run(test: impl Future<Output = ()>) {
@@ -72,7 +72,7 @@ fn routes_fifo_and_zero_timeout_without_losing_other_values() {
     run(async {
         let mut inbox = make(vec![value(B, 1), value(B, 2), value(A, 3)], 2, false);
         assert_eq!(inbox.next(A, Duration::ZERO).await.unwrap(), Some(vec![3]));
-        inbox.subscribe(B, S).unwrap(); // Repeated subscription preserves FIFO.
+        inbox.subscribe(B, S, false).unwrap(); // Repeated subscription preserves FIFO.
         assert_eq!(inbox.next(B, Duration::ZERO).await.unwrap(), Some(vec![1]));
         assert_eq!(inbox.next(B, Duration::ZERO).await.unwrap(), Some(vec![2]));
         assert_eq!(inbox.next(A, Duration::ZERO).await.unwrap(), None);
@@ -113,7 +113,10 @@ fn overflow_oversized_loss_and_service_mismatch_are_explicit() {
             Err(Error::Transport(_))
         ));
         let mut inbox = make(vec![], 1, false);
-        assert!(matches!(inbox.subscribe(A, B), Err(Error::Malformed(_))));
+        assert!(matches!(
+            inbox.subscribe(A, B, false),
+            Err(Error::Malformed(_))
+        ));
         assert_eq!(inbox.next(S, Duration::ZERO).await, Err(Error::Missing(S)));
     });
 }
@@ -129,8 +132,83 @@ fn always_ready_unrelated_stream_has_bounded_work() {
                 }),
                 1,
             );
-            inbox.subscribe(A, S).unwrap();
+            inbox.subscribe(A, S, false).unwrap();
             assert_eq!(inbox.next(A, timeout).await, Err(Error::Limit));
         }
+    });
+}
+
+#[test]
+fn unsubscribe_and_resubscribe_discard_stale_values_preserve_others() {
+    run(async {
+        let mut inbox = make(vec![value(A, 1), value(B, 2), value(A, 3)], 4, false);
+        inbox.unsubscribe(A);
+        inbox.drain().await.unwrap();
+        assert!(!inbox.subscribed(A, S, false).unwrap());
+        inbox.subscribe(A, S, false).unwrap();
+        assert!(inbox.subscribed(A, S, false).unwrap());
+        assert!(inbox.subscribed(A, S, true).is_err());
+        assert!(inbox.subscribed(A, B, false).is_err());
+        assert_eq!(inbox.next(A, Duration::ZERO).await.unwrap(), None);
+        assert_eq!(inbox.next(B, Duration::ZERO).await.unwrap(), Some(vec![2]));
+    });
+}
+
+#[test]
+fn drain_is_bounded_and_unsubscribe_releases_queue_capacity() {
+    run(async {
+        let mut inbox = make(vec![value(B, 1)], 1, false);
+        inbox.drain().await.unwrap();
+        inbox.unsubscribe(B);
+        inbox.subscribe(B, S, true).unwrap();
+        assert_eq!(inbox.next(B, Duration::ZERO).await.unwrap(), None);
+        let mut infinite = Inbox::new(
+            Box::pin(Script {
+                values: VecDeque::new(),
+                end: false,
+                repeat: true,
+            }),
+            1,
+        );
+        assert_eq!(infinite.drain().await, Err(Error::Limit));
+    });
+}
+
+#[test]
+fn wait_any_routes_both_prompts_and_prioritizes_queued_order() {
+    run(async {
+        let mut inbox = make(vec![value(B, 1), value(B, 2), value(A, 3)], 4, false);
+        inbox.drain().await.unwrap();
+        assert_eq!(
+            inbox.next_any(&[A, B], Duration::ZERO).await.unwrap(),
+            Some((A, vec![3]))
+        );
+        assert_eq!(
+            inbox.next_any(&[B, A], Duration::ZERO).await.unwrap(),
+            Some((B, vec![1]))
+        );
+        assert_eq!(
+            inbox.next_any(&[A, B], Duration::ZERO).await.unwrap(),
+            Some((B, vec![2]))
+        );
+        let mut inbox = make(vec![value(B, 4)], 4, false);
+        assert_eq!(
+            inbox.next_any(&[A, B], Duration::ZERO).await.unwrap(),
+            Some((B, vec![4]))
+        );
+    });
+}
+
+#[test]
+fn canceled_wait_any_preserves_other_subscription_values() {
+    run(async {
+        let mut inbox = make(vec![value(B, 7)], 2, false);
+        let mut waiting = Box::pin(inbox.next_any(&[A], Duration::from_secs(60)));
+        assert!(poll_once(&mut waiting).await.is_none());
+        drop(waiting);
+        assert_eq!(
+            inbox.next_any(&[B, A], Duration::ZERO).await.unwrap(),
+            Some((B, vec![7]))
+        );
     });
 }

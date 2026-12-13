@@ -19,8 +19,7 @@ const WINDOW: u16 = 8192;
 const MSS: usize = 1024;
 /// Bytes from the host a connection keeps for its fingerprint.
 const RECEIVED_LIMIT: usize = 64 * 1024;
-/// Client bytes a connection buffers before it stops reading its socket.
-#[cfg(not(target_arch = "wasm32"))]
+/// Client bytes buffered while awaiting connection or send window.
 const UNSENT_LIMIT: usize = 64 * 1024;
 
 /// A native client's socket. Browser Wasm has no host sockets, so this type
@@ -142,6 +141,11 @@ impl Connection {
             "state": self.state,
             "unsent": self.unsent.len(),
             "fin_sent": self.fin_sent,
+            "fin_acked": self.fin_sent && self.acknowledged == self.next,
+            "send_next": self.next,
+            "send_acked": self.acknowledged,
+            "receive_next": self.host_next,
+            "peer_window": self.window,
             "received": fujimod_emulator_devices::state::bytes(&self.received),
             // The first received bytes, readable for a protocol exchange.
             "received_head": self.received[..self.received.len().min(64)]
@@ -208,7 +212,14 @@ impl Connection {
         }
         let payload = segment.payload();
         let sequence = segment.seq_number().0 as u32;
-        if sequence == self.host_next && (!payload.is_empty() || segment.fin()) {
+        if (!payload.is_empty() || segment.fin())
+            && (sequence != self.host_next || self.state == State::Closed)
+        {
+            // Re-acknowledge the contiguous prefix on duplicate data, a
+            // retransmitted FIN or a gap. Never deliver data twice or advance
+            // the receive sequence after the peer closed its send side.
+            replies.push(self.segment(Flags::ACK, &[]));
+        } else if !payload.is_empty() || segment.fin() {
             let kept = payload.len().min(RECEIVED_LIMIT - self.received.len());
             self.received.extend_from_slice(&payload[..kept]);
             self.overflow += (payload.len() - kept) as u64;
@@ -234,6 +245,13 @@ impl Connection {
         }
         replies.extend(self.flush());
         Some(replies)
+    }
+
+    /// End the local send side after queued bytes, while continuing to receive
+    /// and acknowledge the peer. Repeated calls never send a second FIN.
+    pub fn half_close(&mut self) -> Vec<Vec<u8>> {
+        self.client_closed = true;
+        self.flush()
     }
 
     /// Read what the client sent and send what the host's window allows.
@@ -262,9 +280,30 @@ impl Connection {
         self.flush()
     }
 
+    /// Validate both directions before consuming either buffer.
+    pub(crate) fn exchange(&mut self, port: u16, outbound: &[u8]) -> Result<Vec<u8>, String> {
+        if self.stream.is_some() || self.port != port || self.local_port != FIRST_LOCAL_PORT {
+            return Err("expected the phone's configured TCP connection".into());
+        }
+        if self.state == State::Reset {
+            return Err("phone TCP connection reset".into());
+        }
+        if self.state == State::Closed || self.client_closed || self.fin_sent {
+            return Err("phone TCP connection closed".into());
+        }
+        if self.overflow != 0 || self.received.len() > RECEIVED_LIMIT {
+            return Err("phone TCP receive buffer overflow".into());
+        }
+        if self.unsent.len().saturating_add(outbound.len()) > UNSENT_LIMIT {
+            return Err("phone TCP send buffer full".into());
+        }
+        self.unsent.extend_from_slice(outbound);
+        Ok(std::mem::take(&mut self.received))
+    }
+
     /// Segments for the unsent bytes the host's window takes, then the FIN
     /// once the client has ended its stream and everything is out.
-    fn flush(&mut self) -> Vec<Vec<u8>> {
+    pub(crate) fn flush(&mut self) -> Vec<Vec<u8>> {
         if !matches!(self.state, State::Established | State::Closed) {
             return Vec::new();
         }
@@ -295,15 +334,22 @@ impl Connection {
             host_mac,
             host,
         } = self.endpoints;
-        let mut payload = vec![0u8; 20 + data.len()];
+        // Advertise the receive MSS for a 1500-byte IPv4 MTU. Without
+        // this SYN option a sender can fall back to 536-byte segments.
+        let syn = flags.contains(Flags::SYN);
+        let header = if syn { 24 } else { 20 };
+        let mut payload = vec![0u8; header + data.len()];
         {
             let mut tcp = TcpPacket::new_unchecked(&mut payload[..]);
             tcp.set_src_port(self.local_port);
             tcp.set_dst_port(self.port);
             tcp.set_seq_number(TcpSeqNumber(self.next as i32));
             tcp.set_ack_number(TcpSeqNumber(self.host_next as i32));
-            tcp.set_header_len(20);
-            tcp.set_syn(flags.contains(Flags::SYN));
+            tcp.set_header_len(header as u8);
+            tcp.set_syn(syn);
+            if syn {
+                tcp.options_mut().copy_from_slice(&[2, 4, 0x05, 0xb4]);
+            }
             tcp.set_ack(flags.contains(Flags::ACK));
             tcp.set_psh(flags.contains(Flags::PSH));
             tcp.set_fin(flags.contains(Flags::FIN));

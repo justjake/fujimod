@@ -17,6 +17,9 @@ fn ordinary(register: Register) -> Result<(i32, usize), String> {
         Register::X(29) => (1, 8),
         Register::X(30) => (2, 8),
         Register::Sp => (4, 8),
+        // UC_ARM64_REG_SP_EL3 accesses env->sp_el[3] directly. The
+        // architectural encoding 0xe218 is SPSR_IRQ, a separate bank.
+        Register::SpEl3 => (273, 8),
         Register::Pc => (260, 8),
         Register::Pstate => (265, 4),
         Register::V(n @ 0..=31) => (104 + i32::from(n), 16),
@@ -26,19 +29,14 @@ fn ordinary(register: Register) -> Result<(i32, usize), String> {
     })
 }
 
-fn selected_stack(pstate: u64) -> arm::SystemRegister {
-    let el = (pstate >> 2) & 3;
-    let encoding = if el == 0 || pstate & 1 == 0 {
-        0xc208
-    } else {
-        match el {
-            1 => 0xe208,
-            2 => 0xe210,
-            3 => 0xe218,
-            _ => unreachable!(),
-        }
+fn selected_stack(pstate: u64) -> Register {
+    let encoding = match pstate & 15 {
+        5 => 0xe208, // SP_EL1
+        9 => 0xf208, // SP_EL2
+        13 => return Register::SpEl3,
+        _ => 0xc208, // EL0 or SPSel = 0
     };
-    arm::SystemRegister::from_encoding(encoding)
+    Register::Arm64System(arm::SystemRegister::from_encoding(encoding))
 }
 
 impl Core {
@@ -116,7 +114,18 @@ impl Core {
             let raw: [u8; 8] = bytes
                 .try_into()
                 .map_err(|_| "AArch64 system register requires eight bytes")?;
-            self.aarch64_system(system, Some(u64::from_le_bytes(raw)))?;
+            let value = u64::from_le_bytes(raw);
+            self.aarch64_system(system, Some(value))?;
+            if system.encoding()? == 0xc005 {
+                // Host installation of the physical MPIDR happens after
+                // Unicorn has reset VMPIDR_EL2 from the initial affinity.
+                // Seed that reset value too. Nonsecure EL1 reads the virtual
+                // identity, which the guest may subsequently change at EL2.
+                self.aarch64_system(
+                    arm::SystemRegister::from_encoding(0xe005),
+                    Some(value | (1 << 31)),
+                )?;
+            }
             return Ok(());
         }
         let (id, width) = ordinary(register)?;
@@ -135,26 +144,21 @@ impl Core {
             let requested_pstate = u32::from_le_bytes(bytes[..4].try_into().unwrap()) as u64;
             let old_stack = selected_stack(current_pstate);
             let new_stack = selected_stack(requested_pstate);
-            if old_stack.encoding()? != new_stack.encoding()? {
+            if old_stack != new_stack {
                 // Unicorn's direct PSTATE write changes the selected bank
                 // without performing the hardware SP save and restore.
                 let mut stack = [0; 8];
                 self.read_aarch64(Register::Sp, &mut stack)?;
-                self.aarch64_system(old_stack, Some(u64::from_le_bytes(stack)))?;
+                self.write_aarch64(old_stack, &stack)?;
                 let mut pstate_size = width;
                 self.check(unsafe {
                     (self.api.uc_reg_write2)(self.raw, id, bytes.as_ptr().cast(), &mut pstate_size)
                 })?;
-                let next_stack = self.aarch64_system(new_stack, None)?;
+                self.read_aarch64(new_stack, &mut stack)?;
                 let (sp_id, sp_width) = ordinary(Register::Sp)?;
                 let mut sp_size = sp_width;
                 self.check(unsafe {
-                    (self.api.uc_reg_write2)(
-                        self.raw,
-                        sp_id,
-                        (&next_stack as *const u64).cast(),
-                        &mut sp_size,
-                    )
+                    (self.api.uc_reg_write2)(self.raw, sp_id, stack.as_ptr().cast(), &mut sp_size)
                 })?;
                 return Ok(());
             }
@@ -216,6 +220,51 @@ mod tests {
         .unwrap();
         assert_eq!(value(&cpu, Register::X(1)), 0x80000103);
         assert!(cpu.write_register(mpidr, &u64::MAX.to_le_bytes()).is_err());
+    }
+    #[test]
+    fn nonsecure_el1_starts_with_the_configured_affinity() {
+        let cpu = crate::test_support::library()
+            .open(Model::ArmV8A, 1 << 20)
+            .unwrap();
+        cpu.map_zeroed(0x1000, 0x1000, 7).unwrap();
+        let set = |encoding, value: u64| {
+            cpu.write_register(
+                Register::Arm64System(arm::SystemRegister::from_encoding(encoding)),
+                &value.to_le_bytes(),
+            )
+            .unwrap();
+        };
+        cpu.write_register(Register::Pstate, &0x3cdu64.to_le_bytes())
+            .unwrap();
+        set(0xc005, 2); // MPIDR_EL1
+        set(0xf088, 0x401); // SCR_EL3.NS and RW
+        set(0xe088, 1 << 31); // HCR_EL2.RW
+        cpu.write_register(Register::Pstate, &0x3c5u64.to_le_bytes())
+            .unwrap();
+        // Nonsecure X-E5 Linux runs on core 2. Seeing affinity 0 here
+        // sends its redistributor search beyond the mapped region.
+        cpu.write_memory(0x1000, &0xd53800a1u32.to_le_bytes())
+            .unwrap();
+        for expected in [0x80000002, 0x80000007] {
+            cpu.run(Run {
+                begin: 0x1000,
+                until: Some(0x1004),
+                instructions: Some(1),
+                watchdog_us: 1_000_000,
+            })
+            .unwrap();
+            assert_eq!(value(&cpu, Register::X(1)), expected);
+            set(0xe005, 0x80000007);
+        }
+        cpu.write_register(Register::Pstate, &0x3cdu64.to_le_bytes())
+            .unwrap();
+        assert_eq!(
+            value(
+                &cpu,
+                Register::Arm64System(arm::SystemRegister::from_encoding(0xc005))
+            ),
+            0x80000002
+        );
     }
     #[test]
     fn pstate_write_alone_changes_the_execution_exception_level() {
@@ -307,7 +356,7 @@ mod tests {
         assert_eq!(value(&cpu, Register::X(2)), 16);
     }
     #[test]
-    fn el3t_entry_reads_and_writes_the_el3_stack_pointer() {
+    fn el3t_entry_reads_and_writes_the_el2_stack_pointer() {
         let cpu = crate::test_support::library()
             .open(Model::ArmV8A, 1 << 20)
             .unwrap();
@@ -316,17 +365,17 @@ mod tests {
         cpu.write_register(Register::Pstate, &0x3ccu64.to_le_bytes())
             .unwrap(); // EL3t: SPSel=0 selects SP_EL0.
         cpu.write_register(sys(0xf208), &0x1f840u64.to_le_bytes())
-            .unwrap(); // SP_EL3.
+            .unwrap(); // SP_EL2.
         cpu.write_register(sys(0xc208), &0x2a000u64.to_le_bytes())
             .unwrap(); // SP_EL0.
-        // MRS x3,SP_EL3; ADD x4,x3,#8; MSR SP_EL3,x4; MRS x5,SP_EL3.
+        // MRS x3,SP_EL2; ADD x4,x3,#8; MSR SP_EL2,x4; MRS x5,SP_EL2.
         cpu.write_memory(
             0x1000,
             &[
-                0x03, 0x41, 0x3e, 0xd5, // mrs x3, sp_el3
+                0x03, 0x41, 0x3e, 0xd5, // mrs x3, sp_el2
                 0x64, 0x20, 0x00, 0x91, // add x4, x3, #8
-                0x04, 0x41, 0x1e, 0xd5, // msr sp_el3, x4
-                0x05, 0x41, 0x3e, 0xd5, // mrs x5, sp_el3
+                0x04, 0x41, 0x1e, 0xd5, // msr sp_el2, x4
+                0x05, 0x41, 0x3e, 0xd5, // mrs x5, sp_el2
             ],
         )
         .unwrap();

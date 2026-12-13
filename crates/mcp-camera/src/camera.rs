@@ -396,6 +396,25 @@ impl Camera {
         if settle_ms > 600_000 {
             return Err("settle_ms must be at most 600000".into());
         }
+        // Some bodies have physical switch wiring but no menu/readiness
+        // tables. Drive the panel directly on those bodies. A malformed
+        // remote table must still fail the regular remote path.
+        if self
+            .resolved
+            .reference
+            .firmware
+            .generated_facts
+            .as_ref()
+            .and_then(|facts| facts.remote.as_ref())
+            .is_none()
+        {
+            self.connect()?;
+            let deadline = self.session.board.now() + 5 * self.ticks_per_second;
+            self.session.contact_input(control, None, false)?;
+            self.session.contact_input(control, None, true)?;
+            self.wait_contact_input(deadline)?;
+            return self.run_for(settle_ms as f64 / 1000.0);
+        }
         let control = Control::new(control);
         self.operate(move |remote, deadline| {
             Box::pin(async move { operations::press(remote, &control, deadline).await })

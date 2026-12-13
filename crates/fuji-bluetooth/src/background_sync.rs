@@ -17,6 +17,15 @@ use std::{
 #[async_trait]
 pub trait SyncClient: GattClient {
     async fn unsubscribe(&self, characteristic: Uuid) -> Result<(), Error>;
+    /// Consume at most one enabled prompt. Adapters with a shared event stream
+    /// can override this to wait on both characteristics under one deadline.
+    async fn wait_prompt(
+        &self,
+        config: Config,
+        location_first: bool,
+    ) -> Result<Option<SyncRequest>, Error> {
+        wait_prompt(self, config, location_first).await
+    }
 }
 #[derive(Debug, Clone, Copy)]
 pub struct Config {
@@ -206,7 +215,11 @@ impl<G: SyncClient> Service<G> {
         }
         self.state = State::CleanupRequired;
         let result = cancel(canceled, async {
-            let request = wait_prompt(&self.camera.gatt, self.config, self.location_first).await?;
+            let request = self
+                .camera
+                .gatt
+                .wait_prompt(self.config, self.location_first)
+                .await?;
             let Some(request) = request else {
                 return Ok(Outcome::Idle);
             };
@@ -333,7 +346,7 @@ async fn cancel<T>(
     })
     .await
 }
-async fn wait_prompt<G: GattClient>(
+async fn wait_prompt<G: GattClient + ?Sized>(
     gatt: &G,
     config: Config,
     location_first: bool,

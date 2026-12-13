@@ -10,6 +10,7 @@ use std::{
 #[derive(Debug)]
 enum Op {
     Write(Uuid, Vec<u8>),
+    Interrupt(Option<Error>),
     Next(Option<Vec<u8>>),
     Read(Uuid, Vec<u8>),
 }
@@ -47,6 +48,14 @@ impl GattClient for Gatt {
                 assert_eq!(value, bytes);
                 Ok(())
             }
+            Op::Interrupt(error) => {
+                assert_eq!(id, FujiBle::BASIC_TOKEN);
+                assert_eq!(value, [1, 2, 3, 4]);
+                match error {
+                    Some(error) => Err(error),
+                    None => std::future::pending().await,
+                }
+            }
             op => panic!("expected BLE write, got {op:?}"),
         }
     }
@@ -73,7 +82,9 @@ impl GattClient for Gatt {
 pub struct Platform {
     pub disconnects: usize,
     pub fail_disconnect: bool,
+    pub stall_disconnect: bool,
     gatt: Option<Gatt>,
+    reject: Option<Error>,
     scanned: bool,
 }
 #[async_trait]
@@ -101,6 +112,9 @@ impl BlePlatform for Platform {
     ) -> Result<Connection<Gatt>, Error> {
         assert!(self.scanned);
         assert!(bond.is_none());
+        if let Some(error) = self.reject.take() {
+            return Err(error);
+        }
         Ok(Connection::Connected(
             self.gatt.take().expect("unexpected repeat BLE connection"),
         ))
@@ -110,6 +124,9 @@ impl BlePlatform for Platform {
     }
     async fn disconnect(&mut self, _: &Gatt) -> Result<(), Error> {
         self.disconnects += 1;
+        if self.stall_disconnect {
+            std::future::pending::<()>().await;
+        }
         if self.fail_disconnect {
             Err(Error::Transport("synthetic BLE disconnect failure".into()))
         } else {
@@ -132,7 +149,9 @@ pub async fn named(function: WifiFunction, name: &str) -> (Platform, WifiHandoff
     let mut platform = Platform {
         disconnects: 0,
         fail_disconnect: false,
+        stall_disconnect: false,
         gatt: Some(Gatt(ops.clone())),
+        reject: None,
         scanned: false,
     };
     let handoff = prepare_wifi_handoff(
@@ -161,4 +180,48 @@ pub async fn named(function: WifiFunction, name: &str) -> (Platform, WifiHandoff
     assert_eq!(handoff.registered.client_name(), name);
     assert_eq!(handoff.function, function);
     (platform, handoff)
+}
+
+#[test]
+fn portable_adapter_reconnect_contract() {
+    use super::ble_contract::{Attempt, FAULTS, reconnect};
+    futures_lite::future::block_on(async {
+        for fault in FAULTS {
+            let mut adapter = Platform {
+                disconnects: 0,
+                fail_disconnect: false,
+                stall_disconnect: false,
+                gatt: None,
+                reject: None,
+                scanned: false,
+            };
+            let mut ops = VecDeque::new();
+            match fault {
+                Attempt::Denied => adapter.reject = Some(Error::PermissionDenied),
+                Attempt::Busy => adapter.reject = Some(Error::Busy),
+                Attempt::Cancel => ops.push_back(Op::Interrupt(None)),
+                Attempt::Timeout => {
+                    ops.push_back(Op::Interrupt(Some(Error::Timeout(FujiBle::BASIC_TOKEN))))
+                }
+                Attempt::Lost => ops.push_back(Op::Interrupt(Some(Error::Disconnected))),
+                Attempt::Fresh => unreachable!(),
+            }
+            let script = Arc::new(Mutex::new(ops));
+            adapter.gatt = Some(Gatt(script.clone()));
+            reconnect(&mut adapter, fault).await;
+            assert!(script.lock().unwrap().is_empty());
+            assert!(adapter.reject.is_none());
+            let cleanups = usize::from(matches!(fault, Attempt::Lost | Attempt::Timeout));
+            assert_eq!(adapter.disconnects, cleanups);
+            adapter.scanned = false;
+            script.lock().unwrap().extend([
+                Op::Write(FujiBle::BASIC_TOKEN, vec![1, 2, 3, 4]),
+                Op::Write(FujiBle::IDENTITY, b"PC\0".to_vec()),
+            ]);
+            adapter.gatt = Some(Gatt(script.clone()));
+            reconnect(&mut adapter, Attempt::Fresh).await;
+            assert!(script.lock().unwrap().is_empty());
+            assert_eq!(adapter.disconnects, cleanups + 1);
+        }
+    });
 }

@@ -9,6 +9,13 @@
 //! Queue limits, transport padding, checksum execution, and interface policy
 //! belong to the caller. Firmware signals and aggregation are unsupported.
 use std::fmt;
+
+pub mod ccmp;
+pub mod data;
+pub mod event;
+pub mod management;
+pub mod rsn;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Channel {
     Control,

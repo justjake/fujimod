@@ -14,12 +14,13 @@
 //! peer supplies ordered response bytes, a FIFO-threshold receive interrupt,
 //! and a virtual immediate receive timeout for a nonempty partial FIFO. Its
 //! outbound bytes are buffered without baud timing. MIS = RIS & IMSC drives
-//! the optional level interrupt line.
+//! the optional combined line or five independent level outputs.
 use fujimod_emulator_devices::{Cx, Device};
-use fujimod_emulator_parts_bluetooth::Controller as Bluetooth;
 pub use fujimod_emulator_parts_bluetooth::{
-    Advertisement, Central, Config as BluetoothConfig, Model as BluetoothModel,
+    Advertisement, AdvertisingPacket, Central, Config as BluetoothConfig, ConnectionParameters,
+    Model as BluetoothModel, packet,
 };
+use fujimod_emulator_parts_bluetooth::{Controller as Bluetooth, LinkEvent};
 pub use fujimod_emulator_parts_io::rl78_programmer::Config as Rl78Config;
 use fujimod_emulator_parts_io::rl78_programmer::MAX_RESPONSE_BYTES;
 use fujimod_emulator_parts_io::rl78_programmer::Peer as Rl78;
@@ -60,26 +61,19 @@ const RX_CAPACITY: usize = 4096;
 /// PeriphID0..3 and PCellID0..3 of an r1p5 PL011.
 const ID_WORDS: [u32; 8] = [0x11, 0x10, 0x34, 0x00, 0x0d, 0xf0, 0x05, 0xb1];
 
-mod queue_bytes {
-    use serde::{Deserializer, Serializer};
-    use std::collections::VecDeque;
-
-    pub fn serialize<S: Serializer>(
-        queue: &VecDeque<u8>,
-        serializer: S,
-    ) -> Result<S::Ok, S::Error> {
-        let bytes: Vec<u8> = queue.iter().copied().collect();
-        serializer.serialize_bytes(&bytes)
-    }
-
-    pub fn deserialize<'de, D: Deserializer<'de>>(
-        deserializer: D,
-    ) -> Result<VecDeque<u8>, D::Error> {
-        fujimod_emulator_devices::checkpoint::bytes::deserialize(deserializer)
+fn serialize_queue<S: serde::Serializer>(
+    queue: &VecDeque<u8>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    let (first, second) = queue.as_slices();
+    if second.is_empty() {
+        serializer.serialize_bytes(first)
+    } else {
+        serializer.serialize_bytes(&[first, second].concat())
     }
 }
 
-#[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
+#[derive(Clone, Default, Serialize, Deserialize, PartialEq, Debug)]
 #[serde(deny_unknown_fields)]
 struct State {
     ilpr: u32,
@@ -98,41 +92,101 @@ struct State {
     #[serde(
         default,
         skip_serializing_if = "VecDeque::is_empty",
-        with = "queue_bytes"
+        serialize_with = "serialize_queue",
+        deserialize_with = "fujimod_emulator_devices::checkpoint::bytes::deserialize"
     )]
     rx: VecDeque<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     rl78: Option<Rl78>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     bluetooth: Option<Bluetooth>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    scan_start: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    advertising_start: Option<u64>,
+    /// Retain the advertising clock origin after accepting CONNECT_IND.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    link_origin: Option<u64>,
 }
 
-impl Default for State {
+impl State {
     /// The reset values: CR has TXE and RXE set, IFLS selects half-full.
-    fn default() -> Self {
+    fn reset() -> Self {
         Self {
-            ilpr: 0,
-            ibrd: 0,
-            fbrd: 0,
-            lcr_h: 0,
             cr: 0x300,
             ifls: 0x12,
-            imsc: 0,
-            ris: 0,
-            dmacr: 0,
-            sent: Vec::new(),
-            sent_count: 0,
-            rx: VecDeque::new(),
-            rl78: None,
-            bluetooth: None,
+            ..Self::default()
         }
     }
 }
 
+/// Individual PrimeCell outputs in place of the combined UART interrupt.
+#[derive(Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SplitIrqs {
+    pub modem: u32,
+    pub rx: u32,
+    pub tx: u32,
+    pub timeout: u32,
+    pub error: u32,
+}
+
+impl SplitIrqs {
+    fn outputs(self) -> [(u32, u32); 5] {
+        [
+            (self.modem, 0xf),
+            (self.rx, RX_INTERRUPT),
+            (self.tx, TX_INTERRUPT),
+            (self.timeout, RX_TIMEOUT_INTERRUPT),
+            (self.error, 0x780),
+        ]
+    }
+}
+
+enum Interrupts {
+    Combined(u32),
+    Split(SplitIrqs),
+}
+
+/// A complete dewhitened ADV_IND and the request opportunity in board ticks.
+pub struct RadioAdvertisement {
+    pub bytes: Vec<u8>,
+    pub channel: u8,
+    pub request_tick: u64,
+}
+
+/// First preamble tick and complete dewhitened LE 1M packet on the request channel.
+#[derive(Debug, PartialEq, Eq)]
+pub struct RadioDataReply {
+    pub start_tick: u64,
+    pub bytes: Vec<u8>,
+}
+
 pub struct Pl011 {
     base: u64,
-    irq: Option<u32>,
+    irq: Option<Interrupts>,
     state: State,
+}
+
+fn radio_tick(start: u64, us: u64, rate: u64) -> Result<u64, String> {
+    if rate == 0 {
+        return Err("zero Bluetooth board clock rate".into());
+    }
+    let offset = (u128::from(us) * u128::from(rate)).div_ceil(1_000_000);
+    u64::try_from(offset)
+        .ok()
+        .and_then(|delta| start.checked_add(delta))
+        .ok_or_else(|| "Bluetooth radio deadline overflow".into())
+}
+
+fn radio_micros(start: u64, now: u64, rate: u64) -> Result<u64, String> {
+    let elapsed = now
+        .checked_sub(start)
+        .ok_or("radio input precedes enable")?;
+    let micros = (u128::from(elapsed) * 1_000_000)
+        .checked_div(u128::from(rate))
+        .ok_or("zero Bluetooth board clock rate")?;
+    u64::try_from(micros).map_err(|_| "Bluetooth radio time overflow".into())
 }
 
 impl Pl011 {
@@ -155,9 +209,27 @@ impl Pl011 {
         }
         let state = State {
             rl78: config.map(Rl78::new).transpose()?,
-            ..Default::default()
+            ..State::reset()
         };
-        Ok(Self { base, irq, state })
+        Ok(Self {
+            base,
+            irq: irq.map(Interrupts::Combined),
+            state,
+        })
+    }
+
+    /// Wire the five level outputs before the first access.
+    pub fn with_split_irqs(mut self, lines: SplitIrqs) -> Result<Self, String> {
+        let outputs = lines.outputs();
+        if self.irq.is_some()
+            || outputs.iter().enumerate().any(|(i, (line, _))| {
+                !(32..512).contains(line) || outputs[..i].iter().any(|(other, _)| other == line)
+            })
+        {
+            return Err("invalid or conflicting PL011 interrupt wiring".into());
+        }
+        self.irq = Some(Interrupts::Split(lines));
+        Ok(self)
     }
     /// Attach an explicitly configured Bluetooth HCI peer instead of RL78.
     pub fn with_bluetooth(
@@ -172,7 +244,7 @@ impl Pl011 {
     /// Attach an explicit peer before any UART configuration or traffic.
     /// Refusal leaves the port unchanged, including partial packets and IRQ state.
     pub fn attach_bluetooth(&mut self, config: BluetoothConfig) -> Result<(), String> {
-        if self.state != State::default() {
+        if self.state != State::reset() {
             return Err("Bluetooth attachment requires a pristine PL011 without a peer".into());
         }
         let peer = Bluetooth::new(config)?;
@@ -182,23 +254,241 @@ impl Pl011 {
     pub fn bluetooth_advertisement(&self) -> Option<Advertisement> {
         self.state.bluetooth.as_ref()?.advertisement()
     }
-    /// Commit the peer transition and UART response together, including IRQ state.
+    /// Absolute board tick for the next enabled primary channel. Reading
+    /// the schedule does not consume an advertisement or close a reply slot.
+    pub fn bluetooth_advertising_tick(&self, rate: u64) -> Result<Option<u64>, String> {
+        let Some(peer) = &self.state.bluetooth else {
+            return Ok(None);
+        };
+        peer.peek_next_advertisement_time()?
+            .map(|us| self.advertising_tick(rate, us))
+            .transpose()
+    }
+
+    fn advertising_tick(&self, rate: u64, us: u64) -> Result<u64, String> {
+        let start = self
+            .state
+            .advertising_start
+            .ok_or("advertising is disabled")?;
+        radio_tick(start, us, rate)
+    }
+
+    /// Take one due ADV_IND and return its request deadline in board ticks.
+    /// A late listener can miss the reply opportunity even if it reads the packet.
+    pub fn bluetooth_transmit(
+        &mut self,
+        cx: &mut Cx<'_>,
+        rate: u64,
+    ) -> Result<Option<(AdvertisingPacket, u64)>, String> {
+        if self
+            .bluetooth_advertising_tick(rate)?
+            .is_none_or(|tick| tick > cx.now())
+        {
+            return Ok(None);
+        }
+        let mut peer = self
+            .state
+            .bluetooth
+            .clone()
+            .ok_or("missing Bluetooth peer")?;
+        let packet = peer.next_advertisement()?.ok_or("missing advertisement")?;
+        let deadline = self.advertising_tick(rate, packet.request_us)?;
+        self.state.bluetooth = Some(peer);
+        Ok(Some((packet, deadline)))
+    }
+
+    /// Transmit the next due ADV_IND with its LE 1M preamble, address and CRC.
+    pub fn bluetooth_transmit_packet(
+        &mut self,
+        cx: &mut Cx<'_>,
+        rate: u64,
+    ) -> Result<Option<RadioAdvertisement>, String> {
+        let Some((tx, request_tick)) = self.bluetooth_transmit(cx, rate)? else {
+            return Ok(None);
+        };
+        Ok(Some(RadioAdvertisement {
+            bytes: packet::advertising(&tx.pdu)?,
+            channel: tx.channel,
+            request_tick,
+        }))
+    }
+
+    /// Receive a complete dewhitened SCAN_REQ and return a framed SCAN_RSP.
+    pub fn bluetooth_scan_request_packet_at(
+        &mut self,
+        cx: &mut Cx<'_>,
+        rate: u64,
+        channel: u8,
+        bytes: &[u8],
+    ) -> Result<Option<Vec<u8>>, String> {
+        let Some(start) = self.state.advertising_start else {
+            return Ok(None);
+        };
+        let us = radio_micros(start, cx.now(), rate)?;
+        self.state
+            .bluetooth
+            .as_mut()
+            .ok_or("missing Bluetooth peer")?
+            .scan_request_packet_at(us, channel, bytes)
+    }
+
+    /// Receive a dewhitened LE 1M CONNECT_IND, including access address and CRC.
+    pub fn bluetooth_connect_packet_at(
+        &mut self,
+        cx: &mut Cx<'_>,
+        rate: u64,
+        channel: u8,
+        bytes: &[u8],
+    ) -> Result<bool, String> {
+        let Some(start) = self.state.advertising_start else {
+            return Ok(false);
+        };
+        let us = radio_micros(start, cx.now(), rate)?;
+        self.bluetooth_exchange(cx, |peer| {
+            let response = peer.connect_packet_at(us, channel, bytes)?;
+            Ok((response, peer.connection_parameters().is_some()))
+        })
+    }
+
+    /// Set the receiver's measured drift and maximum error in parts per million
+    /// after CONNECT_IND, before polling or receiving data. Positive drift runs fast.
+    pub fn bluetooth_set_link_clock_ppm(
+        &mut self,
+        drift_ppm: i16,
+        accuracy_ppm: u16,
+    ) -> Result<(), String> {
+        self.state
+            .bluetooth
+            .as_mut()
+            .ok_or("missing Bluetooth peer")?
+            .set_link_clock_ppm(drift_ppm, accuracy_ppm)
+    }
+
+    /// Absolute board tick at which the timed link will expire in silence.
+    pub fn bluetooth_link_deadline(&self, rate: u64) -> Result<Option<u64>, String> {
+        let Some(start) = self.state.link_origin else {
+            return Ok(None);
+        };
+        let us = self
+            .state
+            .bluetooth
+            .as_ref()
+            .and_then(Bluetooth::link_deadline_us)
+            .ok_or("missing LE link deadline")?;
+        radio_tick(start, us, rate).map(Some)
+    }
+
+    /// Advance a silent link without synthesizing any peer traffic.
+    pub fn bluetooth_poll_link(&mut self, cx: &mut Cx<'_>, rate: u64) -> Result<(), String> {
+        let Some(start) = self.state.link_origin else {
+            return Ok(());
+        };
+        let us = radio_micros(start, cx.now(), rate)?;
+        self.bluetooth_exchange(cx, |peer| {
+            Ok((peer.link_event_at(us, LinkEvent::Poll)?, ()))
+        })
+    }
+
+    /// Return true only when a newly received data packet refreshes supervision.
+    /// The host-facing ACL transport remains separate.
+    pub fn bluetooth_data_packet_at(
+        &mut self,
+        cx: &mut Cx<'_>,
+        rate: u64,
+        channel: u8,
+        bytes: &[u8],
+    ) -> Result<bool, String> {
+        let Some(start) = self.state.link_origin else {
+            return Ok(false);
+        };
+        let us = radio_micros(start, cx.now(), rate)?;
+        self.bluetooth_exchange(cx, |peer| {
+            let before = peer.last_valid_packet_us();
+            let response = peer.data_packet_at(us, channel, bytes)?;
+            let received = before != Some(us) && peer.last_valid_packet_us() == Some(us);
+            Ok((response, received))
+        })
+    }
+
+    /// Run one unencrypted LE packet exchange on the UART board clock.
+    /// Supply the first preamble bit at the current tick. Deliver a returned
+    /// packet to the peer at its scheduled tick. Use this from the first
+    /// connection event instead of a separate ACL and supervision path.
+    pub fn bluetooth_exchange_data_at(
+        &mut self,
+        cx: &mut Cx<'_>,
+        rate: u64,
+        channel: u8,
+        bytes: &[u8],
+    ) -> Result<Option<RadioDataReply>, String> {
+        let Some(start) = self.state.link_origin else {
+            return Ok(None);
+        };
+        let us = radio_micros(start, cx.now(), rate)?;
+        self.bluetooth_exchange(cx, |peer| {
+            let exchange = peer.exchange_data_packet_at(us, channel, bytes)?;
+            let reply = match exchange.reply {
+                Some(reply) => Some(RadioDataReply {
+                    start_tick: radio_tick(start, reply.start_us, rate)?,
+                    bytes: reply.bytes,
+                }),
+                None => None,
+            };
+            Ok((exchange.h4, reply))
+        })
+    }
+
+    /// Negotiated LLData for the current raw legacy connection.
+    pub fn bluetooth_connection_parameters(&self) -> Option<&ConnectionParameters> {
+        self.state.bluetooth.as_ref()?.connection_parameters()
+    }
+
+    /// Receive a legacy advertisement or scan response at the current board
+    /// tick. Use the session clock rate. Return any SCAN_REQ for the peer.
+    pub fn bluetooth_scan_pdu(
+        &mut self,
+        cx: &mut Cx<'_>,
+        ticks_per_second: u64,
+        channel: u8,
+        pdu: &[u8],
+        rssi: i8,
+    ) -> Result<Option<Vec<u8>>, String> {
+        let now = cx.now();
+        let micros = radio_micros(self.state.scan_start.unwrap_or(now), now, ticks_per_second)?;
+        self.bluetooth_exchange(cx, |next| next.scan_pdu_at(micros, channel, pdu, rssi))
+    }
     pub fn bluetooth_input(&mut self, cx: &mut Cx<'_>, input: Central) -> Result<(), String> {
+        self.bluetooth_exchange(cx, |next| Ok((next.central(input)?, ())))
+    }
+    /// Commit the peer transition and UART response together, including IRQ state.
+    fn bluetooth_exchange<T>(
+        &mut self,
+        cx: &mut Cx<'_>,
+        exchange: impl FnOnce(&mut Bluetooth) -> Result<(Vec<u8>, T), String>,
+    ) -> Result<T, String> {
         let mut next = self
             .state
             .bluetooth
             .as_ref()
             .ok_or("PL011 has no Bluetooth peer")?
             .clone();
-        let response = next.central(input)?;
+        let (response, output) = exchange(&mut next)?;
         if response.len() > RX_CAPACITY - self.state.rx.len() {
             return Err("PL011 Bluetooth receive queue overflow".into());
+        }
+        if next.link_deadline_us().is_some() {
+            self.state.link_origin = self.state.link_origin.or(self.state.advertising_start);
+        } else {
+            self.state.link_origin = None;
+        }
+        if !next.advertising() {
+            self.state.advertising_start = None;
         }
         self.state.bluetooth = Some(next);
         self.state.rx.extend(response);
         self.update_rx();
         self.update(cx);
-        Ok(())
+        Ok(output)
     }
     pub fn take_bluetooth_acl(&mut self) -> Option<Vec<u8>> {
         self.state.bluetooth.as_mut()?.take_acl()
@@ -216,12 +506,21 @@ impl Pl011 {
     }
     fn offset(&self, address: u64, size: u8) -> Option<u64> {
         let offset = address.checked_sub(self.base)?;
-        let data = offset == DR && matches!(size, 1 | 2 | 4);
-        (data || size == 4 && offset & 3 == 0 && offset < WINDOW).then_some(offset)
+        // All implemented fields fit in the low halfword. The PrimeCell
+        // ID words are read separately with 32-bit accesses.
+        let width = size == 4 || (size == 2 && offset <= DMACR) || (size == 1 && offset == DR);
+        (width && offset & 3 == 0 && offset < WINDOW).then_some(offset)
     }
     fn update(&self, cx: &mut Cx<'_>) {
-        if let Some(line) = self.irq {
-            cx.set_irq(line, self.state.ris & self.state.imsc != 0);
+        let masked = self.state.ris & self.state.imsc;
+        match self.irq {
+            Some(Interrupts::Combined(line)) => cx.set_irq(line, masked != 0),
+            Some(Interrupts::Split(lines)) => {
+                for (line, mask) in lines.outputs() {
+                    cx.set_irq(line, masked & mask != 0);
+                }
+            }
+            None => {}
         }
     }
     fn rx_bits(s: &State) -> u32 {
@@ -262,7 +561,17 @@ impl Pl011 {
             || state.ris & (RX_INTERRUPT | RX_TIMEOUT_INTERRUPT) != Self::rx_bits(state)
             || !state.rx.is_empty() && state.rl78.is_none() && state.bluetooth.is_none()
             || state.rl78.is_some() && state.bluetooth.is_some()
+            || state.bluetooth.as_ref().is_some_and(Bluetooth::scanning)
+                != state.scan_start.is_some()
+            || state.bluetooth.as_ref().is_some_and(Bluetooth::advertising)
+                != state.advertising_start.is_some()
             || state.bluetooth.as_ref().is_some_and(|peer| !peer.valid())
+            || state
+                .bluetooth
+                .as_ref()
+                .and_then(Bluetooth::link_deadline_us)
+                .is_some()
+                != state.link_origin.is_some()
             || state.bluetooth.as_ref().map(Bluetooth::config)
                 != self.state.bluetooth.as_ref().map(Bluetooth::config)
             || state.rl78.as_ref().is_some_and(|peer| !peer.valid())
@@ -327,7 +636,7 @@ impl Device for Pl011 {
                 // refused without consuming the byte or losing its response.
                 // The queue models virtual backpressure, not UART wire timing.
                 let response = if let Some(peer) = &mut s.bluetooth {
-                    if s.rx.len() > RX_CAPACITY - Bluetooth::MAX_RESPONSE_BYTES {
+                    let bytes = if s.rx.len() > RX_CAPACITY - Bluetooth::MAX_RESPONSE_BYTES {
                         let mut next = peer.clone();
                         let Ok(response) = next.receive(value as u8) else {
                             return cx.unmodeled();
@@ -343,7 +652,22 @@ impl Device for Pl011 {
                         };
                         debug_assert!(response.len() <= Bluetooth::MAX_RESPONSE_BYTES);
                         response
+                    };
+                    // Only committed HCI transitions move the radio clocks.
+                    if peer.link_deadline_us().is_none() {
+                        s.link_origin = None;
                     }
+                    if peer.advertising() {
+                        s.advertising_start.get_or_insert_with(|| cx.now());
+                    } else {
+                        s.advertising_start = None;
+                    }
+                    if peer.scanning() {
+                        s.scan_start.get_or_insert_with(|| cx.now());
+                    } else {
+                        s.scan_start = None;
+                    }
+                    bytes
                 } else if let Some(peer) = &mut s.rl78 {
                     if s.rx.len() == RX_CAPACITY {
                         return cx.unmodeled();
@@ -477,6 +801,27 @@ mod tests {
     }
 
     #[test]
+    fn linux_halfword_setup_masks_then_clears_pending_transmit() {
+        let mut u = Pl011::new(PORT, Some(253)).unwrap();
+        let mut h = RecordingHost::default();
+        write(&mut u, &mut h, IMSC, 4, u64::from(TX_INTERRUPT));
+        write(&mut u, &mut h, DR, 2, 0x41);
+        assert!(h.irq);
+        // X-E5 1.12 pl011_register_port uses STRH at 0xffff000008319b60
+        // and 0xffff000008319b68 for IMSC and ICR.
+        write(&mut u, &mut h, IMSC, 2, 0);
+        assert!(!h.irq);
+        assert_eq!(read(&mut u, &mut h, RIS), u64::from(TX_INTERRUPT));
+        write(&mut u, &mut h, ICR, 2, 0xffff);
+        assert_eq!(read(&mut u, &mut h, RIS), 0);
+        let mut cx = Cx::new(&mut h, 0, 0, 0);
+        assert_eq!(u.read(&mut cx, PORT + FR, 2), 0x90);
+        assert_eq!(cx.refusal(), None);
+        u.write(&mut cx, PORT + IMSC + 2, 2, 1);
+        assert!(cx.is_unmodeled());
+    }
+
+    #[test]
     fn unmodeled_accesses_and_bad_wiring_are_refused() {
         assert!(Pl011::new(PORT + 4, None).is_err());
         assert!(Pl011::new(PORT, Some(31)).is_err());
@@ -496,6 +841,56 @@ mod tests {
         write(&mut u, &mut h, IMSC, 4, u64::from(TX_INTERRUPT));
         write(&mut u, &mut h, DR, 4, 0x55);
         assert!(h.irqs.is_empty());
+    }
+
+    #[test]
+    fn split_outputs_move_from_receive_to_timeout_as_the_fifo_drains() {
+        let mut uart = Pl011::with_rl78(
+            PORT,
+            None,
+            Some(Rl78Config {
+                flash_bytes: 48 * 1024,
+            }),
+        )
+        .unwrap()
+        .with_split_irqs(SplitIrqs {
+            modem: 32,
+            rx: 33,
+            tx: 34,
+            timeout: 35,
+            error: 36,
+        })
+        .unwrap();
+        let mut h = RecordingHost::default();
+        write(&mut uart, &mut h, LCR_H, 4, 0x70);
+        write(&mut uart, &mut h, IFLS, 4, 1 << 3); // RX threshold of four bytes.
+        write(
+            &mut uart,
+            &mut h,
+            IMSC,
+            4,
+            u64::from(RX_INTERRUPT | RX_TIMEOUT_INTERRUPT),
+        );
+        for byte in [1, 3, 0x9a, 0, 0x21, 0x42, 3] {
+            write(&mut uart, &mut h, DR, 1, byte);
+        }
+        let asserted = |h: &RecordingHost| {
+            h.irqs
+                .iter()
+                .rev()
+                .take(5)
+                .filter_map(|&(line, active)| active.then_some(line))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(asserted(&h), [33]);
+        for _ in 0..4 {
+            read(&mut uart, &mut h, DR);
+        }
+        assert_eq!(asserted(&h), [35]);
+        for _ in 0..3 {
+            read(&mut uart, &mut h, DR);
+        }
+        assert!(asserted(&h).is_empty());
     }
 
     #[test]
@@ -778,6 +1173,388 @@ mod bluetooth_tests {
         let mut cx = Cx::new(host, 0, 0, 0);
         port.read(&mut cx, BASE, 1) as u8
     }
+    #[test]
+    fn advertising_opportunities_use_the_board_clock_across_restore() {
+        let mut uart = port();
+        let mut host = RecordingHost {
+            now: 700,
+            ..Default::default()
+        };
+        let rate = 9_660_000;
+        // Request the LE Meta event so accepting a connection needs UART capacity.
+        for b in [1, 1, 0x0c, 8, 0, 0, 0, 0, 0, 0, 0, 0x20] {
+            write(&mut uart, &mut host, DR, b);
+        }
+        let reply: Vec<_> = (0..7).map(|_| byte(&mut uart, &mut host)).collect();
+        assert_eq!(reply, [4, 14, 4, 1, 1, 0x0c, 0]);
+        for b in [1, 0xa, 0x20, 1, 1] {
+            write(&mut uart, &mut host, DR, b);
+        }
+        let reply: Vec<_> = (0..7).map(|_| byte(&mut uart, &mut host)).collect();
+        assert_eq!(reply, [4, 14, 4, 1, 10, 0x20, 0]);
+        assert_eq!(uart.bluetooth_advertising_tick(rate).unwrap(), Some(700));
+        assert!(uart.bluetooth_advertising_tick(0).is_err());
+        let (first, request) = uart
+            .bluetooth_transmit(&mut Cx::new(&mut host, 0, 0, 0), rate)
+            .unwrap()
+            .unwrap();
+        assert_eq!(first.channel, 37);
+        assert_eq!(request, 700 + (278u64 * 966).div_ceil(100));
+        assert!(
+            uart.bluetooth_transmit(&mut Cx::new(&mut host, 0, 0, 0), rate)
+                .unwrap()
+                .is_none()
+        );
+        let mut restored = port();
+        restored
+            .restore_checkpoint(&uart.checkpoint().unwrap())
+            .unwrap();
+        let connect = packet::advertising(&CONNECT_IND).unwrap();
+        let scan = packet::advertising(&[3, 12, 9, 9, 9, 9, 9, 9, 1, 2, 3, 4, 5, 6]).unwrap();
+        host.now = request;
+        let mut cx = Cx::new(&mut host, 0, 0, 0);
+        assert_eq!(
+            restored
+                .bluetooth_scan_request_packet_at(&mut cx, rate, 38, &scan)
+                .unwrap(),
+            None
+        );
+        assert_eq!(
+            restored
+                .bluetooth_scan_request_packet_at(&mut cx, rate, 37, &scan)
+                .unwrap(),
+            Some(packet::advertising(&[4, 6, 1, 2, 3, 4, 5, 6]).unwrap())
+        );
+        assert!(
+            !restored
+                .bluetooth_connect_packet_at(&mut cx, rate, 37, &connect)
+                .unwrap()
+        );
+        assert!(restored.state.rx.is_empty());
+        host.now = restored.bluetooth_advertising_tick(rate).unwrap().unwrap();
+        let (second, at) = restored
+            .bluetooth_transmit(&mut Cx::new(&mut host, 0, 0, 0), rate)
+            .unwrap()
+            .unwrap();
+        assert_eq!(second.channel, 38);
+        host.now = at;
+        let mut cx = Cx::new(&mut host, 0, 0, 0);
+        restored.state.rx.resize(RX_CAPACITY, 0);
+        restored.update_rx();
+        let before = restored.state.clone();
+        assert!(
+            restored
+                .bluetooth_connect_packet_at(&mut cx, rate, 38, &connect)
+                .is_err()
+        );
+        assert_eq!(restored.state, before);
+        restored.state.rx.clear();
+        restored.update_rx();
+        assert!(
+            restored
+                .bluetooth_connect_packet_at(&mut cx, rate, 38, &connect)
+                .unwrap()
+        );
+        assert_eq!(restored.bluetooth_advertising_tick(rate).unwrap(), None);
+        assert_eq!(restored.state.advertising_start, None);
+        assert_eq!(restored.state.rx.len(), 22);
+        port()
+            .restore_checkpoint(&restored.checkpoint().unwrap())
+            .unwrap();
+    }
+    const CONNECT_IND: [u8; 36] = [
+        0x45, 34, 6, 5, 4, 3, 2, 0xc1, 1, 2, 3, 4, 5, 6, 0xd4, 0xc3, 0xb2, 0xa1, 0xab, 0xcd, 0xef,
+        2, 1, 0, 32, 0, 2, 0, 44, 1, 1, 8, 0, 0, 0x10, 0xab,
+    ];
+
+    fn establish(uart: &mut Pl011, host: &mut RecordingHost) -> u64 {
+        for b in [1, 10, 0x20, 1, 1] {
+            write(uart, host, DR, b);
+        }
+        let reply: Vec<_> = (0..7).map(|_| byte(uart, host)).collect();
+        assert_eq!(reply, [4, 14, 4, 1, 10, 0x20, 0]);
+        let tx = uart
+            .bluetooth_transmit_packet(&mut Cx::new(host, 0, 0, 0), 1_000_000)
+            .unwrap()
+            .unwrap();
+        assert_eq!(packet::advertising_pdu(&tx.bytes).unwrap().unwrap()[0], 0);
+        host.now = tx.request_tick;
+        let request = packet::advertising(&CONNECT_IND).unwrap();
+        assert!(
+            uart.bluetooth_connect_packet_at(
+                &mut Cx::new(host, 0, 0, 0),
+                1_000_000,
+                tx.channel,
+                &request
+            )
+            .unwrap()
+        );
+        // 352 µs CONNECT_IND, 1.25 ms delay and 1.25 ms offset.
+        tx.request_tick + 352 + 2500
+    }
+
+    #[test]
+    fn exchange_att_over_radio_and_uart_with_retry_after_restore() {
+        let mut uart = port();
+        let mut host = RecordingHost {
+            now: 54_321,
+            ..Default::default()
+        };
+        let rate = 1_000_000;
+        host.now = establish(&mut uart, &mut host);
+        let link = *uart.bluetooth_connection_parameters().unwrap();
+        for _ in 0..22 {
+            byte(&mut uart, &mut host);
+        }
+        write(
+            &mut uart,
+            &mut host,
+            IMSC,
+            u64::from(RX_INTERRUPT | RX_TIMEOUT_INTERRUPT),
+        );
+        let request = packet::data(&link, &[2, 7, 3, 0, 4, 0, 2, 64, 0]).unwrap();
+        let exchange = |uart: &mut Pl011, host: &mut RecordingHost, event, bytes: &[u8]| {
+            uart.bluetooth_exchange_data_at(
+                &mut Cx::new(host, 0, 0, 0),
+                rate,
+                link.data_channel(event).unwrap(),
+                bytes,
+            )
+        };
+        // A refused UART delivery cannot consume the first radio event.
+        let initial = uart.checkpoint().unwrap();
+        uart.state.rx.resize(RX_CAPACITY, 0);
+        uart.update_rx();
+        let full = uart.state.clone();
+        assert!(exchange(&mut uart, &mut host, 0, &request).is_err());
+        assert_eq!(uart.state, full);
+        uart.restore_checkpoint(&initial).unwrap();
+
+        let ack = exchange(&mut uart, &mut host, 0, &request)
+            .unwrap()
+            .unwrap();
+        assert_eq!(ack.start_tick, host.now + 17 * 8 + 150);
+        assert_eq!(ack.bytes, packet::data(&link, &[5, 0]).unwrap());
+        assert_eq!(host.irqs.last(), Some(&(IRQ, true)));
+        let received: Vec<_> = (0..12).map(|_| byte(&mut uart, &mut host)).collect();
+        assert_eq!(received, [2, 1, 0x20, 7, 0, 3, 0, 4, 0, 2, 64, 0]);
+        assert_eq!(host.irqs.last(), Some(&(IRQ, false)));
+
+        // The host's ATT Exchange MTU Response becomes the next LL payload.
+        for b in [2, 1, 0, 7, 0, 3, 0, 4, 0, 3, 23, 0] {
+            write(&mut uart, &mut host, DR, b);
+        }
+        let completed: Vec<_> = (0..8).map(|_| byte(&mut uart, &mut host)).collect();
+        assert_eq!(completed, [4, 19, 5, 1, 1, 0, 1, 0]);
+        host.now += 40_000;
+        let poll = packet::data(&link, &[13, 0]).unwrap();
+        let response = exchange(&mut uart, &mut host, 1, &poll).unwrap().unwrap();
+        assert_eq!(response.start_tick, host.now + 80 + 150);
+        assert_eq!(
+            response.bytes,
+            packet::data(&link, &[10, 7, 3, 0, 4, 0, 3, 23, 0]).unwrap()
+        );
+        let mut restored = port();
+        restored
+            .restore_checkpoint(&uart.checkpoint().unwrap())
+            .unwrap();
+        host.now += 40_000;
+        let retry = exchange(&mut restored, &mut host, 2, &poll)
+            .unwrap()
+            .unwrap();
+        assert_eq!(retry.bytes, response.bytes);
+        assert_eq!(retry.start_tick, response.start_tick + 40_000);
+        assert!(restored.state.rx.is_empty());
+    }
+
+    #[test]
+    fn peripheral_clock_changes_the_board_deadline_and_survives_restore() {
+        let mut uart = port();
+        let mut host = RecordingHost::default();
+        let rate = 1_000_000;
+        assert!(uart.bluetooth_set_link_clock_ppm(0, 0).is_err());
+        establish(&mut uart, &mut host);
+        uart.bluetooth_set_link_clock_ppm(-500, 500).unwrap();
+        // Sixth window ends at 205,352 local µs plus 129 µs for the
+        // combined 550 ppm accuracy and jitter. Convert to external ticks.
+        let end = host.now + 205_481 * 1_000_000 / 999_500 + 1;
+        assert_eq!(uart.bluetooth_link_deadline(rate).unwrap(), Some(end));
+        let mut restored = port();
+        restored
+            .restore_checkpoint(&uart.checkpoint().unwrap())
+            .unwrap();
+        assert_eq!(restored.bluetooth_link_deadline(rate).unwrap(), Some(end));
+        host.now = end - 1;
+        restored
+            .bluetooth_poll_link(&mut Cx::new(&mut host, 0, 0, 0), rate)
+            .unwrap();
+        assert!(restored.bluetooth_set_link_clock_ppm(0, 0).is_err());
+        assert!(restored.bluetooth_connection_parameters().is_some());
+        host.now = end;
+        restored
+            .bluetooth_poll_link(&mut Cx::new(&mut host, 0, 0, 0), rate)
+            .unwrap();
+        assert!(restored.bluetooth_connection_parameters().is_none());
+    }
+
+    #[test]
+    fn framed_link_preserves_epoch_expires_and_restarts_on_reconnect() {
+        let mut uart = port();
+        let mut host = RecordingHost {
+            now: 98765,
+            ..Default::default()
+        };
+        let rate = 1_000_000;
+        let first = establish(&mut uart, &mut host);
+        // SCA 5 adds ceil(205352 µs × 50 ppm) + 16 µs to the last window.
+        let deadline = first + 5 * 40_000 + 2500 + 27 + 1;
+        assert_eq!(uart.bluetooth_link_deadline(rate).unwrap(), Some(deadline));
+        let saved = uart.checkpoint().unwrap();
+        let mut restored = port();
+        restored.restore_checkpoint(&saved).unwrap();
+        host.now = deadline;
+        let mut cx = Cx::new(&mut host, 0, 0, 0);
+        restored.state.rx.resize(RX_CAPACITY, 0);
+        restored.update_rx();
+        let before = restored.state.clone();
+        assert!(restored.bluetooth_poll_link(&mut cx, rate).is_err());
+        assert_eq!(restored.state, before);
+        restored.restore_checkpoint(&saved).unwrap();
+        restored.bluetooth_poll_link(&mut cx, rate).unwrap();
+        assert_eq!(restored.bluetooth_link_deadline(rate).unwrap(), None);
+        let loss: Vec<_> = (0..7).map(|_| byte(&mut restored, &mut host)).collect();
+        assert_eq!(loss, [4, 5, 4, 0, 1, 0, 0x3e]);
+
+        host.now += 2_000_000;
+        host.now = establish(&mut restored, &mut host);
+        let first = host.now;
+        let bytes =
+            packet::data(restored.bluetooth_connection_parameters().unwrap(), &[1, 0]).unwrap();
+        let mut cx = Cx::new(&mut host, 0, 0, 0);
+        assert!(
+            restored
+                .bluetooth_data_packet_at(&mut cx, rate, 11, &bytes)
+                .unwrap()
+        );
+        assert!(
+            !restored
+                .bluetooth_data_packet_at(&mut cx, rate, 11, &bytes)
+                .unwrap()
+        );
+        host.now += 40_000;
+        let mut corrupt = bytes;
+        corrupt[8] ^= 1;
+        assert!(
+            !restored
+                .bluetooth_data_packet_at(&mut Cx::new(&mut host, 0, 0, 0), rate, 11, &corrupt)
+                .unwrap()
+        );
+        assert_eq!(
+            restored.bluetooth_link_deadline(rate).unwrap(),
+            Some(first + 3_000_000)
+        );
+        host.now = first + 3_000_000;
+        restored
+            .bluetooth_poll_link(&mut Cx::new(&mut host, 0, 0, 0), rate)
+            .unwrap();
+        let loss: Vec<_> = (0..7).map(|_| byte(&mut restored, &mut host)).collect();
+        assert_eq!(loss, [4, 5, 4, 0, 1, 0, 8]);
+        assert_eq!(restored.state.link_origin, None);
+    }
+
+    #[test]
+    fn host_reset_or_hci_disconnect_clears_the_link_clock() {
+        for cmd in [&[1, 3, 0x0c, 0][..], &[1, 6, 4, 3, 1, 0, 0x13]] {
+            let mut uart = port();
+            let mut host = RecordingHost::default();
+            establish(&mut uart, &mut host);
+            let mut invalid = uart.state.clone();
+            invalid.link_origin = None;
+            assert!(uart.check(&invalid).is_err());
+            for &b in cmd {
+                write(&mut uart, &mut host, DR, b);
+            }
+            assert_eq!(uart.bluetooth_link_deadline(1_000_000).unwrap(), None);
+            assert!(uart.bluetooth_connection_parameters().is_none());
+            assert!(uart.check(&uart.state).is_ok());
+        }
+    }
+
+    #[test]
+    fn raw_connect_ind_uses_board_time_and_commits_with_the_uart_event() {
+        let mut uart = port();
+        let mut host = RecordingHost {
+            now: 700,
+            ..Default::default()
+        };
+        let rate = 9_660_000;
+        for command in [
+            &[1, 1, 0x0c, 8, 0, 0, 0, 0, 0, 0, 0, 0x20][..],
+            &[1, 0xa, 0x20, 1, 1],
+        ] {
+            for &b in command {
+                write(&mut uart, &mut host, DR, b);
+            }
+            let reply: Vec<_> = (0..7).map(|_| byte(&mut uart, &mut host)).collect();
+            assert_eq!(reply[6], 0);
+        }
+        let (tx, at) = uart
+            .bluetooth_transmit(&mut Cx::new(&mut host, 0, 0, 0), rate)
+            .unwrap()
+            .unwrap();
+        let pdu = packet::advertising(&CONNECT_IND).unwrap();
+        assert!(
+            !uart
+                .bluetooth_connect_packet_at(
+                    &mut Cx::new(&mut host, 0, 0, 0),
+                    rate,
+                    tx.channel,
+                    &pdu
+                )
+                .unwrap()
+        );
+        host.now = at;
+        let mut cx = Cx::new(&mut host, 0, 0, 0);
+        assert!(
+            !uart
+                .bluetooth_connect_packet_at(&mut cx, rate, 38, &pdu)
+                .unwrap()
+        );
+        let saved = uart.checkpoint().unwrap();
+        assert!(
+            uart.bluetooth_connect_packet_at(&mut cx, rate, tx.channel, &pdu[..35])
+                .is_err()
+        );
+        assert_eq!(uart.checkpoint().unwrap(), saved);
+        uart.state.rx.resize(RX_CAPACITY, 0);
+        uart.update_rx();
+        let full = uart.state.clone();
+        assert!(
+            uart.bluetooth_connect_packet_at(&mut cx, rate, tx.channel, &pdu)
+                .is_err()
+        );
+        assert_eq!(uart.state, full);
+        uart.restore_checkpoint(&saved).unwrap();
+        assert!(
+            uart.bluetooth_connect_packet_at(&mut cx, rate, tx.channel, &pdu)
+                .unwrap()
+        );
+        assert!(uart.bluetooth_advertising_tick(rate).unwrap().is_none());
+        let mut restored = port();
+        restored
+            .restore_checkpoint(&uart.checkpoint().unwrap())
+            .unwrap();
+        let params = restored.bluetooth_connection_parameters().unwrap();
+        assert_eq!(params.access_address, 0xa1b2c3d4);
+        let event: Vec<_> = (0..22).map(|_| byte(&mut restored, &mut host)).collect();
+        assert_eq!(
+            event,
+            [
+                4, 0x3e, 19, 1, 0, 1, 0, 1, 1, 6, 5, 4, 3, 2, 0xc1, 32, 0, 2, 0, 44, 1, 5
+            ]
+        );
+    }
+
     #[test]
     fn reset_response_irq_and_mid_frame_checkpoint() {
         let mut port = port();
