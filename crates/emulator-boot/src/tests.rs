@@ -1277,6 +1277,25 @@ fn x70_display_profile_changes_only_the_display_clock() {
 }
 
 #[test]
+fn x70_camera_ui_rate_changes_only_the_instruction_rate() {
+    // An X70 camera's PMU counted 0.40 instructions per cycle at 307 MHz
+    // across user-interface work: about 10 instructions per 12 MHz tick.
+    let base = prepare("x70-110", &[]).unwrap();
+    let camera = prepare("x70-110", &["x70-110-camera-ui-rate".into()]).unwrap();
+    assert_eq!(
+        base.execution_value["instructions_per_tick"],
+        json!([24, 1])
+    );
+    assert_eq!(
+        camera.execution_value["instructions_per_tick"],
+        json!([10, 1])
+    );
+    for name in ["display_timing", "live_frames", "image_input", "statistics"] {
+        assert_eq!(model(&camera, name), model(&base, name), "{name}");
+    }
+}
+
+#[test]
 fn exr2_image_transfer_maps_cpu_pages_and_keeps_device_register_bounds() {
     // The image-transfer block occupies 32 bytes, smaller than a CPU page.
     let prepared = crate::prepare("x70-110-rec", &[]).unwrap();
