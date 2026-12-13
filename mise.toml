@@ -218,6 +218,27 @@ run = [
   "cargo run --locked --features facet_typegen --bin generate -- kotlin",
 ]
 
+[tasks.companion-test-apple]
+description = "Regenerate Swift bindings, run iOS unit and UI tests, and build macOS"
+run = "python apps/companion/apple/launch.py test"
+
+[tasks.companion-test-android]
+description = "Test JNI and Compose on a running emulator and build the release AAR"
+dir = "apps/companion/android"
+run = """
+set -eu
+: "${ANDROID_HOME:?Set ANDROID_HOME to the Android SDK directory}"
+abi=$("$ANDROID_HOME/platform-tools/adb" shell getprop ro.product.cpu.abi | tr -d '\\r')
+set --
+case "$abi" in
+  arm64-v8a) ;;
+  x86_64) rustup target add x86_64-linux-android; set -- -PemulatorX64 ;;
+  *) echo "Start an arm64 or x86_64 Android emulator" >&2; exit 1 ;;
+esac
+rustup target add aarch64-linux-android
+mise exec java@21.0.2 gradle@9.8.0 -- gradle --max-workers=2 "$@" :assembleRelease :testDebugUnitTest :app:connectedDebugAndroidTest
+"""
+
 [tasks.companion-ios]
 description = "Launch Design Studio on an iPhone or iPad simulator"
 run = "python apps/companion/apple/launch.py ios"

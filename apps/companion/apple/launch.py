@@ -40,7 +40,7 @@ def simulator() -> str:
     return max(phones)[2]
 
 
-def main(platform: str) -> None:
+def main(platform: str, *, testing: bool = False) -> None:
     os.chdir(Path(__file__).resolve().parent)
     ios = platform == "ios"
     udid = simulator() if ios else ""
@@ -66,8 +66,12 @@ def main(platform: str) -> None:
         "-derivedDataPath",
         str(output),
         "CODE_SIGN_IDENTITY=-",
-        "build",
+        "-parallel-testing-enabled",
+        "NO",
+        "test" if testing and ios else "build",
     )
+    if testing:
+        return
     products = output / "Build/Products"
     args = ["-Studio", os.environ.get("STUDIO", "success")]
     if ios:
@@ -98,4 +102,8 @@ def main(platform: str) -> None:
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    if sys.argv[1] == "test":
+        main("ios", testing=True)
+        main("mac", testing=True)
+    else:
+        main(sys.argv[1])
