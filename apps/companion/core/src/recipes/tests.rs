@@ -135,3 +135,46 @@ fn failed_save_keeps_draft_and_stale_acknowledgment_cannot_commit() {
     assert!(!bad.view().ready);
     assert!(bad.view().detail.is_none());
 }
+
+#[test]
+fn studio_collection_filters_and_remixes_keep_the_source_intact() {
+    let mut library = Library::studio();
+    let camera = [5, 6, 10];
+    library.send(Close);
+    let view = library.browser(&camera, Some(6));
+    assert_eq!(view.rows.len(), 12);
+    assert!(view.rows.iter().all(|row| row.photo.is_some()));
+    assert!(
+        view.rows
+            .iter()
+            .any(|row| row.current && row.title == "Late Summer")
+    );
+    library.send(Filter {
+        id: "On Camera".into(),
+    });
+    let on_camera = library.browser(&camera, None);
+    assert_eq!(on_camera.rows.len(), 3);
+    assert!(on_camera.rows.iter().all(|row| row.on_camera));
+    library.send(Open { id: 5 });
+    let protected = library.view().detail.unwrap();
+    assert_eq!(protected.edit.as_deref(), Some("Remix"));
+    library.send(Edit);
+    library.change("name", "Golden Hour");
+    library.change("remixed_by", "Me");
+    library.commit(Save);
+    let remix = library.view().detail.unwrap();
+    assert_eq!(remix.title, "Golden Hour");
+    assert_eq!(remix.edit.as_deref(), Some("Edit"));
+    assert!(remix.credit.contains("FujiMod"));
+    assert!(remix.credit.contains("Remixed by Me"));
+    library.send(Close);
+    library.send(Filter { id: "Mine".into() });
+    let mine = library.view();
+    assert!(!mine.rows.iter().any(|row| row.id == 5));
+    assert!(mine.rows.iter().any(|row| row.title == "Golden Hour"));
+    library.send(Open { id: 5 });
+    assert_eq!(
+        library.view().detail.unwrap().export.unwrap().content,
+        protected.export.unwrap().content
+    );
+}

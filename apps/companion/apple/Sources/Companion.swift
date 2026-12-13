@@ -153,6 +153,7 @@ private struct PairCamera: View {
 
 private struct CameraSettings: View {
   @EnvironmentObject var session: Session
+  @Environment(\.dynamicTypeSize) private var typeSize
   private var path: [SettingsRoute] { session.view.settingsPath }
   var body: some View {
     NavigationStack(
@@ -163,19 +164,60 @@ private struct CameraSettings: View {
         })
     ) {
       List {
-        CameraPicker()
-        Section("Custom Settings") {
+        Section {
           Button {
             session.send(.openLibrary)
           } label: {
-            Label("Library", systemImage: "books.vertical")
-          }
-          ForEach(session.view.favorites, id: \.slot) { favorite in
-            LabeledContent(favorite.slot, value: favorite.value).foregroundStyle(.secondary)
+            HStack {
+              Label("Library", systemImage: "books.vertical")
+              Spacer()
+              Text(session.view.settings.total.formatted()).foregroundStyle(.secondary)
+              Image(systemName: "chevron.forward").font(.caption.bold()).foregroundStyle(.tertiary)
+            }.foregroundStyle(.primary)
+          }.buttonStyle(.plain).accessibilityLabel("Library")
+            .accessibilityValue(session.view.settings.total.formatted())
+        }
+        if !session.view.favorites.isEmpty {
+          Section("Custom Settings") {
+            LazyVGrid(
+              columns: [
+                GridItem(.adaptive(minimum: typeSize.isAccessibilitySize ? 300 : 158), spacing: 8)
+              ], spacing: 8
+            ) {
+              ForEach(session.view.favorites, id: \.slot) { favorite in
+                Button {
+                  if let id = favorite.id { session.recipe(.open(id: id)) }
+                } label: {
+                  HStack(spacing: 8) {
+                    SettingThumbnail(photo: favorite.photo, size: 42)
+                    VStack(alignment: .leading, spacing: 3) {
+                      Text(favorite.slot).font(.caption.bold().monospacedDigit())
+                        .foregroundStyle(
+                          favorite.id != nil && session.view.current == favorite.id
+                            ? Color.yellow : .secondary)
+                      Text(favorite.value).font(.subheadline.weight(.medium)).minimumScaleFactor(
+                        0.87)
+                    }
+                    Spacer(minLength: 0)
+                  }.padding(8).frame(maxWidth: .infinity, minHeight: 64)
+                    .background(Color(white: 0.105), in: .rect(cornerRadius: 16))
+                }.buttonStyle(.plain).disabled(favorite.id == nil)
+                  .accessibilityIdentifier(favorite.slot)
+              }
+            }.listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
           }
         }
       }.scrollContentBackground(.hidden).background(.black)
         .navigationTitle("Settings")
+        .toolbar {
+          if session.view.selected != nil {
+            #if os(iOS)
+              ToolbarItem(placement: .topBarLeading) { CameraPicker() }
+            #else
+              ToolbarItem(placement: .navigation) { CameraPicker() }
+            #endif
+          }
+        }
         .navigationDestination(for: SettingsRoute.self) { page in
           switch page {
           case .library: Recipes(browser: session.view.settings)

@@ -28,6 +28,16 @@ a specific simulator, including iPad. Use the hammer menu to change the
 next camera response. Run without the Studio argument in Xcode to test
 the receiver.
 
+Back out of Evergreen to browse 12 settings and custom films. **On Camera**
+shows the selected camera’s sample library, including films outside C1–C7.
+Back out again to open C1 directly on the X70. **Cinematic Gold** is a protected
+original and C3 **Late Summer** is a personal remix. Editing in Studio only
+changes session memory. Reset Scenario restores the sample collection.
+
+The Debug app uses existing [playback photographs](../web/public/features/playback/img)
+from Unsplash via Lorem Picsum. See the [playback credits](../web/src/features/playback/PlaybackDemo.tsx).
+These illustrate the sample settings and do not simulate image processing.
+
 Run `mise run companion-test` from the root for the shared checks used in
 PR CI. This checks Rust formatting, Clippy, core tests, the PC AUTO SAVE
 loopback with exclusive use of its ports, and generation of both native

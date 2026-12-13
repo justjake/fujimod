@@ -133,13 +133,20 @@ impl Companion {
             tab: Tab::Settings,
             library: true,
             settings: Library::studio(),
-            cameras: ["X70", "X100T", "X100VI", "X-T5"]
-                .into_iter()
-                .map(|name| Body {
-                    name: name.into(),
-                    ..Default::default()
-                })
-                .collect(),
+            cameras: [
+                ("X70", vec![5, 2, 6, 3, 9, 8, 4]),
+                ("X100T", vec![1, 2, 3, 4, 7, 8, 9]),
+                ("X100VI", vec![5, 6, 4, 1, 11, 9, 7]),
+                ("X-T5", vec![2, 9, 7, 11, 4, 1, 8]),
+            ]
+            .into_iter()
+            .map(|(name, slots)| Body {
+                collection: slots.iter().copied().chain([10, 12]).collect(),
+                slots,
+                name: name.into(),
+                ..Default::default()
+            })
+            .collect(),
             ..Default::default()
         }
     }
@@ -147,6 +154,8 @@ impl Companion {
 #[derive(Default)]
 struct Body {
     name: String,
+    slots: Vec<u64>,
+    collection: Vec<u64>,
     current: Option<u64>,
     pending: bool,
     revision: u64,
@@ -179,6 +188,8 @@ pub enum SettingsRoute {
 }
 #[derive(Serialize, Facet)]
 pub struct Favorite {
+    pub id: Option<u64>,
+    photo: Option<u32>,
     slot: String,
     value: String,
 }
@@ -413,6 +424,7 @@ impl App for Companion {
     }
     fn view(&self, m: &Model) -> Screen {
         let body = m.cameras.get(m.selected);
+        let slots = body.map_or(&[][..], |b| b.slots.as_slice());
         Screen {
             destinations: [
                 (Tab::Camera, "Camera", "camera"),
@@ -433,24 +445,34 @@ impl App for Companion {
             selected: body.map(|c| c.name.clone()),
             current: body.and_then(|c| c.current),
             issue: body.and_then(|c| c.issue.clone()),
-            settings_path: if !m.library {
-                vec![]
-            } else if m.settings.has_detail() {
-                vec![SettingsRoute::Library, SettingsRoute::Detail]
-            } else {
-                vec![SettingsRoute::Library]
-            },
+            settings_path: m
+                .library
+                .then_some(SettingsRoute::Library)
+                .into_iter()
+                .chain(m.settings.has_detail().then_some(SettingsRoute::Detail))
+                .collect(),
             favorites: if body.is_some() || m.connection.camera().is_some() {
                 (1..=7)
-                    .map(|i| Favorite {
-                        slot: format!("C{i}"),
-                        value: "Unavailable".into(),
+                    .map(|i| {
+                        let id = slots.get(i - 1).copied();
+                        let (name, photo) = id
+                            .and_then(|id| m.settings.summary(id))
+                            .unwrap_or(("Unavailable", None));
+                        Favorite {
+                            id,
+                            photo,
+                            slot: format!("C{i}"),
+                            value: name.into(),
+                        }
                     })
                     .collect()
             } else {
                 vec![]
             },
-            settings: m.settings.view(),
+            settings: m.settings.browser(
+                body.map_or(&[][..], |b| b.collection.as_slice()),
+                body.and_then(|b| b.current),
+            ),
             connection: m
                 .connection
                 .view(&self.transfers, m.history.filter(|_| m.tab == Tab::Review)),
