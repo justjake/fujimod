@@ -31,8 +31,7 @@ use camera::{Camera, OpenRequest};
 use profile::Profile;
 
 const INSTRUCTIONS: &str = "Emulated cameras that stay running between calls. Open one with \
-camera_open (it boots to REC from the library's boot cache when one matches, or restores a \
-checkpoint file), list its controls with camera_controls, then operate them with camera_press, \
+camera_open, check the boot stage and list its controls with camera_controls. Use camera_press, \
 camera_turn, camera_set or camera_touch. Input receipts describe delivery. Check the screen \
 and state separately for the camera's response. Save named checkpoints with \
 camera_checkpoint and return to them with camera_restore \
@@ -257,7 +256,7 @@ pub struct TurnParams {
     pub camera: String,
     /// Rotary control id from camera_controls.
     pub control: String,
-    /// Detents to turn. Negative turns the other way.
+    /// Nonzero number of detents. Negative turns the other way.
     pub steps: i32,
     /// Guest milliseconds to run after delivery. Defaults to 500.
     pub settle_ms: Option<u64>,
@@ -372,14 +371,14 @@ pub struct DiffParams {
 #[tool_router]
 impl Cameras {
     #[tool(
-        description = "Open an emulated camera. `camera` is the camera description: `body` (a \
-catalog body such as `xh2s`), optionally `firmware` (a version such as `7.30`, a firmware id, \
-or `none`; the body's newest when omitted), `settings`, `sd_card`/`sd_card_2`/`cfexpress_card` \
+        description = "Open an emulated camera. Supply `camera` with `body` (a catalog body such as \
+`xh2s`), optionally `firmware` (a version such as `7.30`, a firmware id or `none`, defaulting \
+to the body's newest), `settings`, `sd_card`/`sd_card_2`/`cfexpress_card` \
 (each `{present, write_protected, files | directory | image}`), `date`, `scene`, `engine` and \
-`boot`: `stock`, `sd-card` (FujiMod from the SD card, or the current release card when it \
-names no files) or `autostart`. It boots to REC (or restores `snapshot`) and stays running for \
-later calls; a firmware without REC readiness facts is returned before its first instruction, \
-saying so. Returns its name, state and screen."
+`boot` (`stock`, `sd-card` for FujiMod from the SD card or the current release when no files \
+are named, or `autostart`). The camera boots using a matching cache when available or restores \
+`snapshot`. Check `opened.stage` and `opened.rec_unobserved` before assuming it reached REC. \
+Returns the camera name, state and screen when available."
     )]
     async fn camera_open(
         &self,
