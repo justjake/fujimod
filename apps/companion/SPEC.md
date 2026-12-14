@@ -20,7 +20,7 @@ The first targets are X70 1.10 and X100T 1.11.
 | Apple       | Shared SwiftUI on iPhone, iPad and Mac, four destinations, offline recipe library and editor                                                      | Read assignments from a connected camera and compare copies                             |
 | Android     | [Compose Design Studio and arm64 library](README.md#android-library)                                                                              | Add native camera and MediaStore adapters                                               |
 | Shared core | Crux 0.17 owns the [app model](#crux-application-architecture), screen state, receiver policy and platform commands.                              | Exercise editing and photo selection through both native bindings                       |
-| Transfers   | Stock PC AUTO SAVE registration, automatic or selective import, X70 QR pairing and encrypted delivery, local receipts, optional location matching | Verify both bodies, including zero new photos. Prove uninterrupted shooting separately. |
+| Transfers   | Stock PC AUTO SAVE registration, automatic or selective import, X70 QR pairing and authenticated plaintext delivery, local receipts, optional location matching | Verify both bodies, including zero new photos. Prove uninterrupted shooting separately. |
 | FujiMod     | Recipe QR, camera control and transfer building blocks exist in the [SDK](../../SDK.md)                                                           | Establish which operations each body and connection can actually perform                |
 
 ## Four destinations
@@ -355,7 +355,7 @@ platforms given the same capabilities. Layout may differ.
       on both physical bodies. Cover zero new photos, cancel, partial file, denied permission,
       interrupted publication, reconnect and duplicate offers.
 - [x] Implement the iPhone hotspot form, QR rendering, Keychain storage,
-      revocation and encrypted JPEG offers. Keep stock registration separate.
+      revocation and authenticated plaintext JPEG offers. Keep stock registration separate.
 - [ ] Test physical QR setup and USB-to-wireless handoff. Test revoked trust,
       reused codes, wrong network, unplugging and a second camera.
 - [ ] Measure a fixed shooting sequence with transfer off and each live
