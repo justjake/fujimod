@@ -1,16 +1,21 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 3200 3200">
   <title>OpenFugaku</title>
-  <style>@media (prefers-color-scheme: dark) { #camera { fill: white } }</style>
+  <style>
+    #outline { display: none }
+    @media (prefers-color-scheme: dark) {
+      #outline { display: inline }
+    }
+  </style>
   <defs>
     <clipPath id="glass">
       <circle cx="1900" cy="1770" r="689"/>
     </clipPath>
-    <mask id="mark" maskUnits="userSpaceOnUse" x="0" y="0" width="3200" height="3200">
-      <path id="body" fill="white" d="
+    <g id="silhouette" fill="white">
+      <path id="body" d="
         M100 1076 Q100 956 220 956 H1214 A271 271 0 0 0 1485 685 V650
         H2980 Q3100 650 3100 770 V2355 Q3100 2475 2980 2475
         H220 Q100 2475 100 2355 Z"/>
-      <g id="controls" fill="white">
+      <g id="controls">
         <path id="dial" d="
           M800 876 V684 A34 34 0 0 1 834 650 H1371
           A34 34 0 0 1 1405 684 V685 A191 191 0 0 1 1214 876 Z"/>
@@ -18,6 +23,9 @@
           M245 876 V765 Q245 731 279 731 H372
           C480 731 446 650 554 650 H666 Q700 650 700 684 V876 Z"/>
       </g>
+    </g>
+    <mask id="mark" maskUnits="userSpaceOnUse" x="0" y="0" width="3200" height="3200">
+      <use href="#silhouette"/>
       <rect id="finder" x="2460" y="773" width="495" height="330" rx="42" fill="black"/>
       <path id="seams" fill="none" stroke="black" stroke-width="110" d="
         M0 1280 H3200 M100 1280 H420 Q535 1280 555 1410
@@ -31,5 +39,6 @@
       </g>
     </mask>
   </defs>
-  <rect id="camera" width="3200" height="3200" mask="url(#mark)"/>
+  <use id="outline" href="#silhouette" stroke="white" stroke-width="180" stroke-linejoin="round"/>
+  <rect id="camera" fill="black" width="3200" height="3200" mask="url(#mark)"/>
 </svg>
