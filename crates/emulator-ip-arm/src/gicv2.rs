@@ -375,37 +375,19 @@ impl Gic {
         if (0xc00..0xc00 + self.config.len() as u32 * 4).contains(&offset) {
             let index = ((offset - 0xc00) / 4) as usize;
             if write {
-                // A level-sensitive SPI is pending while its input is high,
-                // but that is the input, not a latch: an edge-triggered line
-                // pends only on a new rising edge (GICv2 1.4.2). So a line
-                // switched to edge while its input is high stops pending,
-                // and one switched to level pends while its input is high.
-                for slot in 0..16 {
-                    let line = index * 16 + slot;
-                    let bit = 2 << (slot * 2);
-                    if line < 32 || line >= self.lines || (self.config[index] ^ value) & bit == 0 {
-                        continue;
-                    }
-                    if value & bit != 0 {
-                        if self.levels[line] {
-                            self.pending[0][line] = false;
-                        }
-                    } else if self.levels[line] {
-                        self.pending[0][line] = true;
+                // GICv2 1.4.2: a high line switched to edge waits for a new
+                // rise; one switched to level pends while its input is high.
+                for line in (index * 16).max(32)..(index * 16 + 16).min(self.lines) {
+                    let bit = 2 << (line % 16 * 2);
+                    if (self.config[index] ^ value) & bit != 0 && self.levels[line] {
+                        self.pending[0][line] = value & bit == 0;
                     }
                 }
                 self.config[index] = value;
             }
             return Ok(self.config[index]);
         }
-        for (start, action) in [
-            (0x100, 0),
-            (0x180, 1),
-            (0x200, 2),
-            (0x280, 3),
-            (0x300, 4),
-            (0x380, 5),
-        ] {
+        for (action, start) in (0x100..0x400).step_by(0x80).enumerate() {
             if offset >= start && offset < start + self.lines.div_ceil(32) as u32 * 4 {
                 let first = ((offset - start) / 4) as usize * 32;
                 let mut result = 0;
