@@ -22,7 +22,6 @@ enum Expected {
 use Expected::{Gap, Rec, Started};
 use StartupPath::{Application, Exr2, Xp5};
 
-const NO_DEVICE_LIST: &str = "has no device list yet";
 const NOT_A_CAMERA: &str = "cannot be opened as a camera";
 const NO_XP5_INPUTS: &str = "declares no XP5 startup inputs yet";
 const NO_DRAM: &str = "declares no DRAM address space";
