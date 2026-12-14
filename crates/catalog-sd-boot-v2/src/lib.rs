@@ -231,7 +231,9 @@ impl FirmwareSdBootV2 {
         if section.size < 4
             || section.load_address.saturating_add(section.size) > u64::from(u32::MAX)
             || !self.sections.iter().any(|row| {
-                row.id == "4" && row.address == section.load_address && row.size == section.size
+                !row.id.ends_with(" bss")
+                    && row.address == section.load_address
+                    && row.size == section.size
             })
         {
             return fail("section 4 differs from the section table");
