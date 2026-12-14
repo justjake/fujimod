@@ -150,7 +150,7 @@ const PICTURE: u32 = 4;
 const ONE_PLANE: u32 = 0x121;
 /// Neutral grey of a one-plane frame: one Y0L2 block (2 x 2 pixels, one
 /// little-endian 64-bit word) whose four luma samples, Cb and Cr are all 512
-/// of 1023, at the bit positions of `fujimod_emulator_xpp::development::Y0L2`.
+/// of 1023, at the bit positions of `fujimod_emulator_imaging::frame::Y0L2`.
 const Y0L2_GREY: [u8; 8] = [0x00, 0x02, 0x08, 0x20, 0x00, 0x02, 0x08, 0x20];
 /// Largest grey fill of one frame plane, in bytes.
 const FILL_MAX: u64 = 64 << 20;
