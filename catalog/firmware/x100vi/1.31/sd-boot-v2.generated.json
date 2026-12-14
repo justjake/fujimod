@@ -24,7 +24,7 @@
     "flash_offset": 262144,
     "size": 81920,
     "load_address": 0,
-    "crc32": 716490554
+    "crc32": 371075389
   },
   "section4_load": {
     "decode": 11600,
