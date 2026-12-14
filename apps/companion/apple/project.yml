@@ -15,13 +15,17 @@ settings:
 targetTemplates:
   CompanionApp:
     type: application
-    sources: [Sources]
+    sources:
+      - Sources
+      - path: AppIcon.icon
+        buildPhase: resources
     dependencies:
       - package: CompanionTypes
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.fujimod.companion
         PRODUCT_NAME: FujiMod
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         INFOPLIST_FILE: Info.plist
         SWIFT_OBJC_BRIDGING_HEADER: Sources/Bridge.h
         LIBRARY_SEARCH_PATHS: '$(inherited) $(SRCROOT)/build/$(PLATFORM_NAME)'
