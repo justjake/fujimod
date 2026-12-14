@@ -23,6 +23,87 @@ pub struct Options {
     pub gles_blended_pixel_microticks: u64,
     pub copy_profile: Option<Profile>,
     pub clear_profile: Option<Profile>,
+    /// A run's timing profile entry for `vector-gpu`, over the costs above.
+    #[serde(default)]
+    pub timing: Option<Costs>,
+}
+/// This model's entry in a run's timing profile (`RunTimingProfile`, kind
+/// `vector-gpu`). Every cost overrides the catalog record's value; the `gles_`
+/// costs are the terms of `GlesLatency`.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Costs {
+    /// Fill and clear engine bytes per tick.
+    pub bytes_per_tick: Option<u64>,
+    /// Copy (blit) engine destination bytes per tick.
+    pub copy_bytes_per_tick: Option<u64>,
+    pub gles_base_ticks: Option<u64>,
+    pub gles_draw_ticks: Option<u64>,
+    pub gles_filled_pixel_microticks: Option<u64>,
+    pub gles_blended_pixel_microticks: Option<u64>,
+    pub gles_textured_pixel_microticks: Option<u64>,
+    pub gles_vertex_microticks: Option<u64>,
+    pub gles_target_change_ticks: Option<u64>,
+}
+impl Costs {
+    fn apply(self, state: &mut CommandProcessor) -> Result<(), String> {
+        if [
+            self.bytes_per_tick,
+            self.copy_bytes_per_tick,
+            self.gles_base_ticks,
+        ]
+        .contains(&Some(0))
+        {
+            return Err("timing profile vector-gpu: zero rate or base".into());
+        }
+        let set = |value: Option<u64>, field: &mut u64| {
+            if let Some(value) = value {
+                *field = value;
+            }
+        };
+        let gles = &mut state.gles_latency;
+        set(self.gles_base_ticks, &mut gles.base_ticks);
+        set(self.gles_draw_ticks, &mut gles.draw_ticks);
+        set(
+            self.gles_filled_pixel_microticks,
+            &mut gles.filled_pixel_microticks,
+        );
+        set(
+            self.gles_blended_pixel_microticks,
+            &mut gles.blended_pixel_microticks,
+        );
+        set(
+            self.gles_textured_pixel_microticks,
+            &mut gles.textured_pixel_microticks,
+        );
+        set(self.gles_vertex_microticks, &mut gles.vertex_microticks);
+        set(self.gles_target_change_ticks, &mut gles.target_change_ticks);
+        set(self.bytes_per_tick, &mut state.bytes_per_tick);
+        set(self.copy_bytes_per_tick, &mut state.copy_bytes_per_tick);
+        Ok(())
+    }
+}
+/// Costs are configuration, not state: a checkpoint taken under another
+/// timing profile resumes with this device's costs.
+#[derive(Clone, Copy)]
+struct Configured {
+    bytes_per_tick: u64,
+    copy_bytes_per_tick: u64,
+    gles_latency: GlesLatency,
+}
+impl Configured {
+    fn of(state: &CommandProcessor) -> Self {
+        Self {
+            bytes_per_tick: state.bytes_per_tick,
+            copy_bytes_per_tick: state.copy_bytes_per_tick,
+            gles_latency: state.gles_latency,
+        }
+    }
+    fn restore(self, state: &mut CommandProcessor) {
+        state.bytes_per_tick = self.bytes_per_tick;
+        state.copy_bytes_per_tick = self.copy_bytes_per_tick;
+        state.gles_latency = self.gles_latency;
+    }
 }
 pub struct Wiring {
     pub controllers: Vec<(usize, fujimod_emulator_devices::exr2::irq::Inputs)>,
@@ -76,7 +157,8 @@ impl VectorGpu {
         {
             return Err("invalid vector engine configuration, bounds or IRQ connections".into());
         }
-        let state = CommandProcessor {
+        let costs = options.timing.clone();
+        let mut state = CommandProcessor {
             ram_bytes: options.ram_bytes,
             max_fill_bytes: options.max_fill_bytes,
             max_copy_bytes: options.max_copy_bytes,
@@ -89,11 +171,15 @@ impl VectorGpu {
                 draw_ticks: options.gles_draw_ticks,
                 filled_pixel_microticks: options.gles_filled_pixel_microticks,
                 blended_pixel_microticks: options.gles_blended_pixel_microticks,
+                ..super::GlesLatency::default()
             },
             copy_profile: options.copy_profile,
             clear_profile: options.clear_profile,
             ..CommandProcessor::default()
         };
+        if let Some(costs) = costs {
+            costs.apply(&mut state)?;
+        }
         let recording = std::env::var_os("FUJIMOD_VECTOR_GPU_RECORD")
             .map(|path| {
                 recording::Recorder::create(Path::new(&path), &recording::Header::from(&state))
@@ -461,6 +547,7 @@ struct Publication {
     bytes_per_tick: u64,
     copy_bytes_per_tick: u64,
     gles_latency: GlesLatency,
+    gles_workload: super::GlesWorkloadTotal,
     gles_latency_ticks: u64,
     gles_byte_rate_ticks: u64,
     copy_profile: Option<Profile>,
@@ -504,6 +591,7 @@ impl VectorGpu {
             bytes_per_tick: s.bytes_per_tick,
             copy_bytes_per_tick: s.copy_bytes_per_tick,
             gles_latency: s.gles_latency,
+            gles_workload: s.gles_workload,
             gles_latency_ticks: s.gles_latency_ticks,
             gles_byte_rate_ticks: s.gles_byte_rate_ticks,
             copy_profile: s.copy_profile,
@@ -551,7 +639,9 @@ impl Device for VectorGpu {
         self.validate_checkpoint(saved)?;
         let saved: Saved = saved.decode(self.name())?;
         let before = self.publication_state();
+        let configured = Configured::of(&self.state);
         self.state = saved.state;
+        configured.restore(&mut self.state);
         self.due = saved.due;
         self.due_order = saved.due_order;
         if self.publication_state() != before {

@@ -53,6 +53,7 @@ fn options() -> Options {
         gles_blended_pixel_microticks: super::super::X70_GLES_LATENCY.blended_pixel_microticks,
         copy_profile: None,
         clear_profile: None,
+        timing: None,
     }
 }
 fn setup() -> (VectorGpu, Ram, [irq::InterruptController; 2]) {
@@ -369,12 +370,13 @@ fn x70_scroll_frame_list_takes_the_camera_full_list_time() {
     quads.extend((0..40).map(|i| (300, i * 11, 525, i * 11 + 15, true)));
     let (ticks, workload) = x70_frame_job(&quads);
     assert_eq!(
-        workload,
-        fujimod_emulator_ip_dmp::gles::Workload {
-            draws: 75,
-            filled_pixels: 481_584,
-            blended_pixels: 135_000,
-        }
+        (
+            workload.draws,
+            workload.filled_pixels,
+            workload.blended_pixels,
+            workload.textured_pixels
+        ),
+        (75, 481_584, 135_000, 0)
     );
     // 2,544 + 75 x 312 + ceil(481,584 x 0.1584 + 135,000 x 0.114); the
     // camera's 14.1 to 15.0 ms includes the 55,296-tick copy.
@@ -392,17 +394,58 @@ fn x70_small_frame_list_takes_the_camera_small_list_time() {
     quads.push((200, 100, 215, 120, true));
     let (ticks, workload) = x70_frame_job(&quads);
     assert_eq!(
-        workload,
-        fujimod_emulator_ip_dmp::gles::Workload {
-            draws: 6,
-            filled_pixels: 1_000,
-            blended_pixels: 300,
-        }
+        (
+            workload.draws,
+            workload.filled_pixels,
+            workload.blended_pixels,
+            workload.textured_pixels
+        ),
+        (6, 1_000, 300, 0)
     );
     // 2,544 + 6 x 312 + ceil(1,000 x 0.1584 + 300 x 0.114), plus the copy.
     assert_eq!(ticks, 2_544 + 1_872 + 193);
     assert_eq!(ticks + 55_296, 59_905); // 4.99 ms
     assert!((56_400..=63_600).contains(&(ticks + 55_296)));
+}
+#[test]
+fn gles_latency_prices_texturing_vertices_and_target_changes() {
+    let workload = fujimod_emulator_ip_dmp::gles::Workload {
+        draws: 2,
+        filled_pixels: 1_000,
+        blended_pixels: 0,
+        textured_pixels: 1_000,
+        vertices: 8,
+        target_changes: 2,
+    };
+    let costs = super::super::GlesLatency {
+        base_ticks: 100,
+        draw_ticks: 10,
+        filled_pixel_microticks: 1_000_000,
+        blended_pixel_microticks: 0,
+        textured_pixel_microticks: 500_000,
+        vertex_microticks: 250_000,
+        target_change_ticks: 1_000,
+    };
+    assert_eq!(costs.ticks(&workload), 100 + 20 + 2_000 + 1_000 + 500 + 2);
+}
+#[test]
+fn timing_costs_override_the_catalog_costs() {
+    let costs: super::Costs = serde_json::from_str(
+        r#"{"copy_bytes_per_tick":12,"gles_base_ticks":9,"gles_draw_ticks":1,
+            "gles_textured_pixel_microticks":4}"#,
+    )
+    .unwrap();
+    let mut with = options();
+    with.timing = Some(costs);
+    let (gpu, _, _) = setup_with_options(with);
+    assert_eq!(gpu.state.copy_bytes_per_tick, 12);
+    assert_eq!(gpu.state.bytes_per_tick, 16);
+    assert_eq!(gpu.state.gles_latency.base_ticks, 9);
+    assert_eq!(gpu.state.gles_latency.textured_pixel_microticks, 4);
+    assert_eq!(gpu.state.gles_latency.filled_pixel_microticks, 158_400);
+    assert!(serde_json::from_str::<super::Costs>(r#"{"unknown":1}"#).is_err());
+    let zero: super::Costs = serde_json::from_str(r#"{"bytes_per_tick":0}"#).unwrap();
+    assert!(zero.apply(&mut super::CommandProcessor::default()).is_err());
 }
 #[test]
 fn gles_list_latency_ignores_byte_rates() {

@@ -197,6 +197,81 @@ pub struct RunFactoryOptions {
     /// Synthetic HDMI sink input, including the identity of its external EDID.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hdmi_sink: Option<RunHdmiSink>,
+    /// Device costs fitted from camera benchmarks. Absence keeps the catalog's
+    /// costs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timing_profile: Option<RunTimingProfile>,
+}
+
+/// Per-device costs a run applies over the catalog's device options, fitted
+/// from camera benchmarks (`fujimod-timing-profile/1`). Each entry of
+/// `devices` is keyed by a model kind (`vector-gpu`) and becomes that model's
+/// `timing` option; the model decodes it into its own cost table and refuses
+/// costs it does not know. A model with no `timing` option refuses any entry,
+/// and a board refuses a profile naming a model kind it does not have.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(deny_unknown_fields))]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct RunTimingProfile {
+    /// Always `fujimod-timing-profile/1`.
+    pub schema: String,
+    /// The body whose camera the costs were measured on.
+    pub body: String,
+    /// Cost tables by model kind: cost name to whole ticks or microticks.
+    pub devices: std::collections::BTreeMap<String, std::collections::BTreeMap<String, u64>>,
+    /// Where the costs came from (fit inputs, method); never read by models.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<std::collections::BTreeMap<String, String>>,
+}
+
+impl RunTimingProfile {
+    pub const SCHEMA: &'static str = "fujimod-timing-profile/1";
+
+    pub fn validate(&self) -> Result<(), String> {
+        if self.schema != Self::SCHEMA {
+            return Err(format!(
+                "run timing_profile schema {:?} is not {}",
+                self.schema,
+                Self::SCHEMA
+            ));
+        }
+        Ok(())
+    }
+
+    /// Set a model recipe's `timing` option from this profile's entry for the
+    /// recipe's kind, if there is one.
+    pub fn apply(&self, recipe: &mut serde_json::Value) -> Result<(), String> {
+        let Some(kind) = recipe
+            .get("kind")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned)
+        else {
+            return Ok(());
+        };
+        let Some(costs) = self.devices.get(&kind) else {
+            return Ok(());
+        };
+        let options = recipe
+            .get_mut("options")
+            .and_then(serde_json::Value::as_object_mut)
+            .ok_or_else(|| format!("timing profile: model {kind} has no options"))?;
+        options.insert(
+            "timing".into(),
+            serde_json::Value::Object(
+                costs
+                    .iter()
+                    .map(|(name, cost)| (name.clone(), serde_json::Value::from(*cost)))
+                    .collect(),
+            ),
+        );
+        Ok(())
+    }
 }
 
 /// Execution backend for Cortex-A7, Cortex-R5F, and Cortex-M4 processors.
@@ -740,6 +815,9 @@ pub enum RunWifiSdioProfile {
 
 impl RunFactoryOptions {
     pub fn validate(&self) -> Result<(), String> {
+        if let Some(profile) = &self.timing_profile {
+            profile.validate()?;
+        }
         if self.auxiliary_control_ticks == Some(0) {
             return Err("run auxiliary_control_ticks must be positive".into());
         }
@@ -924,5 +1002,33 @@ mod tests {
             }))
             .is_err()
         );
+    }
+}
+
+#[cfg(test)]
+mod timing_profile_tests {
+    use super::RunTimingProfile;
+
+    #[test]
+    fn sets_the_timing_option_of_the_named_model_kind_only() {
+        let profile: RunTimingProfile = serde_json::from_str(
+            r#"{"schema":"fujimod-timing-profile/1","body":"x70",
+                "devices":{"vector-gpu":{"gles_base_ticks":7}}}"#,
+        )
+        .unwrap();
+        profile.validate().unwrap();
+        let mut gpu = serde_json::json!({"kind":"vector-gpu","options":{"ram_bytes":1}});
+        profile.apply(&mut gpu).unwrap();
+        assert_eq!(gpu["options"]["timing"]["gles_base_ticks"], 7);
+        let mut other = serde_json::json!({"kind":"i2c","options":{}});
+        profile.apply(&mut other).unwrap();
+        assert!(other["options"].get("timing").is_none());
+    }
+
+    #[test]
+    fn refuses_another_schema() {
+        let profile: RunTimingProfile =
+            serde_json::from_str(r#"{"schema":"x","body":"x70","devices":{}}"#).unwrap();
+        assert!(profile.validate().is_err());
     }
 }

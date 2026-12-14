@@ -5289,6 +5289,17 @@
           ],
           "description": "Selected storage profile. Absence preserves the base selection."
         },
+        "timing_profile": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RunTimingProfile"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Device costs fitted from camera benchmarks. Absence keeps the catalog's\ncosts."
+        },
         "user_journals": {
           "anyOf": [
             {
@@ -6260,6 +6271,48 @@
           "type": "string"
         }
       ]
+    },
+    "RunTimingProfile": {
+      "additionalProperties": false,
+      "description": "Per-device costs a run applies over the catalog's device options, fitted\nfrom camera benchmarks (`fujimod-timing-profile/1`). Each entry of\n`devices` is keyed by a model kind (`vector-gpu`) and becomes that model's\n`timing` option; the model decodes it into its own cost table and refuses\ncosts it does not know. A model with no `timing` option refuses any entry,\nand a board refuses a profile naming a model kind it does not have.",
+      "properties": {
+        "body": {
+          "description": "The body whose camera the costs were measured on.",
+          "type": "string"
+        },
+        "devices": {
+          "additionalProperties": {
+            "additionalProperties": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "object"
+          },
+          "description": "Cost tables by model kind: cost name to whole ticks or microticks.",
+          "type": "object"
+        },
+        "schema": {
+          "description": "Always `fujimod-timing-profile/1`.",
+          "type": "string"
+        },
+        "source": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Where the costs came from (fit inputs, method); never read by models.",
+          "type": [
+            "object",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "schema",
+        "body",
+        "devices"
+      ],
+      "type": "object"
     },
     "RunUserJournals": {
       "description": "Selection of externally supplied persistent user journals.",
