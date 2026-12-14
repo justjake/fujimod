@@ -154,12 +154,13 @@ impl LensLink {
         config.validate()?;
         let spec = Spec::invented(&config.lens)
             .map_err(|error| format!("XP4 lens {}: {error}", config.lens.id))?;
-        // No XP4 firmware's decoder is checked; the drive field is the layout
-        // this link has reported since the EXR II fix.
+        // Every XP4 firmware decodes the APERTURE_STATE stop index from the
+        // reply's high byte (ldrh, lsr #8, strb): X-T4 2.12 0x0132ab04,
+        // X-E4 2.01 0x0132f4bc, X-T3 5.11 0x011df70c, X-T30 2.01 0x011c1f94.
         let lens = Port::with_timing(
             spec,
             config.timing,
-            ApertureStateLayout::DriveField,
+            ApertureStateLayout::StopByte,
             config.ticks_per_second,
         )?;
         let state = State { config, lens };

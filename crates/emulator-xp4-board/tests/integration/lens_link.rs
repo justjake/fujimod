@@ -4,7 +4,7 @@ use fujimod_catalog_configuration::RunEngine;
 use fujimod_catalog_resolution::ResolvedConfiguration;
 use fujimod_emulator_cpu::arm;
 use fujimod_emulator_parts_lens::x_mount::family::{
-    APERTURE_RING, IDENTIFICATION, STATE_REQUEST, STATUS,
+    APERTURE_DRIVE, APERTURE_RING, APERTURE_STATE, IDENTIFICATION, STATE_REQUEST, STATUS,
 };
 use fujimod_emulator_xp4_board::{catalog::Catalog, shared};
 use serde_json::{Value, json};
@@ -197,6 +197,24 @@ fn xt3_lens_startup_interrupt_and_aperture_ring_are_visible_over_spi() {
         0xff,
         "dropping either supply turns the lens off"
     );
+}
+
+#[test]
+fn the_aperture_state_reply_carries_the_stop_in_its_high_byte() {
+    let (camera, _controls) = board(input("xt3-511"));
+    store(&camera, SPI0, 0xc7); // 8-bit SPI mode 3
+    store(&camera, SPI0 + 0x10, 2);
+    store(&camera, SPI0 + 4, 2);
+    store(&camera, BANK + 64, (1 << 28) | (1 << 12));
+    store(&camera, BANK + 64 + 4, (1 << 29) | (1 << 13));
+    let start = camera.next_device_tick().unwrap();
+    wait_at(&camera, start);
+    wait_at(&camera, start + MS);
+    assert!(ready(&camera));
+
+    request(&camera, APERTURE_DRIVE, 0x7000 | 10 << 6);
+    wait_at(&camera, camera.now() + 20 * MS);
+    assert_eq!(request(&camera, APERTURE_STATE, 1), 10 << 8);
 }
 
 #[test]
