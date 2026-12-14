@@ -334,7 +334,7 @@
               "id": "S (ADVANCED SR AUTO)",
               "key": {
                 "kind": "debug_key",
-                "name": "SR"
+                "name": "EXR"
               },
               "asserted": true
             },

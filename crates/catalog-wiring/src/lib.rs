@@ -1622,6 +1622,42 @@ mod tests {
     }
 
     #[test]
+    fn x20_mode_dial_resolves_all_eleven_positions_on_adc3() {
+        let selection = ReferenceCatalog::bundled()
+            .unwrap()
+            .resolve_firmware("x20-103")
+            .unwrap();
+        let located = super::locate(&selection).unwrap();
+        let dial = located
+            .controls
+            .iter()
+            .find(|c| c.id == "mode_dial")
+            .unwrap();
+        assert!(dial.unavailable.is_none(), "{:?}", dial.unavailable);
+        assert_eq!(dial.positions.len(), 11);
+        let mut bands = Vec::new();
+        let mut sr_auto = None;
+        for position in &dial.positions {
+            let [key] = position.keys.as_slice() else {
+                panic!("expected one key for {}", position.position);
+            };
+            let input = super::analog_key(&selection, key).unwrap().unwrap();
+            assert_eq!(input.channel, 3);
+            let super::AdcInterval::Literal { lower, upper, .. } = input.band else {
+                panic!("expected a fixed band for {key}");
+            };
+            if position.position == "S (ADVANCED SR AUTO)" {
+                assert_eq!(key.as_str(), "EXR");
+                sr_auto = Some((lower, upper));
+            }
+            bands.push((lower, upper));
+        }
+        assert_eq!(sr_auto, Some((498, 589)));
+        bands.sort_unstable();
+        assert!(bands.windows(2).all(|pair| pair[0].1 < pair[1].0));
+    }
+
+    #[test]
     fn xt20_focus_mode_positions_are_contact_patterns_on_bank_10() {
         let selection = ReferenceCatalog::bundled()
             .unwrap()

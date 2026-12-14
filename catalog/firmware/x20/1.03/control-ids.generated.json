@@ -1634,7 +1634,8 @@
       "event": 795,
       "debug_key": "EXR",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "mode_dial"
       },
       "scanner": {
         "index": 44,
@@ -1968,17 +1969,6 @@
       "target": {
         "kind": "control",
         "control_id": "continuous_shooting_button"
-      },
-      "scanner": null,
-      "electrical": null
-    },
-    {
-      "id": "debug-774",
-      "event": 774,
-      "debug_key": "SR",
-      "target": {
-        "kind": "control",
-        "control_id": "mode_dial"
       },
       "scanner": null,
       "electrical": null
