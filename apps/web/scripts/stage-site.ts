@@ -190,10 +190,9 @@ export async function stageSite(inputs: SiteInputs, destination = 'public') {
         payload !== null && typeof payload === 'object'
           ? Reflect.get(payload, 'sha256')
           : undefined;
-      if (
-        typeof declared === 'string' &&
-        createHash('sha256').update(bytes).digest('hex') !== declared
-      )
+      if (typeof declared !== 'string')
+        throw Error(`Flash reader image has no declared hash: ${firmware.id}`);
+      if (createHash('sha256').update(bytes).digest('hex') !== declared)
         throw Error(`Flash reader image differs from its declared hash: ${firmware.id}`);
       await put(bytes, `runtime/${firmware.id}/${image}`);
     }
