@@ -21,6 +21,7 @@ export function cameraState(camera: Camera): { label: string; tone: Tone } {
       tone: Tone.Gone,
     };
   if (camera.uncertain) return { label: 'Reconnect to continue', tone: Tone.Problem };
+  if (camera.readingIdentity) return { label: 'Reading camera', tone: Tone.Busy };
   const session = camera.session;
   if (session?.kind === 'local') return { label: session.tool, tone: Tone.Busy };
   if (session?.kind === 'remote')

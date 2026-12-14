@@ -41,6 +41,36 @@ test('the splash explains service mode and offers the two ways in', () => {
   }
 });
 
+test('pending USB detection shows loading until the browser confirms support', () => {
+  const host = document.createElement('div');
+  const [supported, setSupported] = createSignal<boolean>();
+  const dispose = render(
+    () => (
+      <ToolDeck
+        usbSupported={supported()}
+        simulationAvailable={false}
+        onServiceMode={() => {}}
+        onConnect={() => {}}
+        onSimulated={() => {}}
+      />
+    ),
+    host,
+  );
+  try {
+    flush();
+    const tile = host.querySelector<HTMLButtonElement>('button[aria-label="Connect camera"]')!;
+    expect(tile.disabled).toBe(true);
+    expect(host.querySelector('[role="status"]')?.textContent).toBe('Loading Dev Tools…');
+    expect(host.querySelector('.td-unsupported')).toBeNull();
+    setSupported(true);
+    flush();
+    expect(tile.disabled).toBe(false);
+    expect(host.querySelector('[role="status"]')).toBeNull();
+  } finally {
+    dispose();
+  }
+});
+
 test('without WebUSB the page says why and the camera tile is unavailable', () => {
   const host = document.createElement('div');
   const onConnect = vi.fn();

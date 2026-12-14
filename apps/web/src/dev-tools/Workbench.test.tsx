@@ -37,6 +37,22 @@ const button = (host: HTMLElement, name: string) =>
     (node) => (node.getAttribute('aria-label') ?? node.textContent?.trim()) === name,
   )!;
 
+test('camera tools wait for the initial read and appear when it finishes', () => {
+  const fixture = createTestCameraModel({});
+  fixture.add(
+    testCamera('camera', { readingIdentity: true, identity: undefined, debugMode: 'unknown' }),
+  );
+  const host = mount(fixture.model);
+  flush();
+  expect(host.querySelector('.wb-loading')?.textContent).toBe('Reading camera details…');
+  expect(host.textContent).not.toContain('No bulk generation result');
+  expect(host.textContent).not.toContain('Could not be read');
+  fixture.update('camera', () => testCamera('camera', { readingIdentity: false }));
+  flush();
+  expect(host.querySelector('.wb-loading')).toBeNull();
+  expect(host.querySelector('.wb-kv')?.textContent).toContain('FUJIFILM');
+});
+
 test('firmware identity updates show public versions and a model-specific official update prompt', () => {
   const fixture = createTestCameraModel({});
   fixture.add(testCamera('camera', { identity: { product: 'X-T1', internalVersion: '2.30' } }));
