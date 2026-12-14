@@ -13,11 +13,21 @@ use serde::{Deserialize, Serialize};
 /// center inside a primitive, the viewport and the scissor, counted once per
 /// primitive that covers it, before alpha, stencil or depth tests. Fragments of
 /// draws with blending enabled count as blended; all others count as filled.
+/// Fragments of draws with any texture unit enabled also count as textured.
+/// Vertices are shaded vertices; a target change is a draw whose color target
+/// address differs from the previous draw's (across lists, as the hardware's
+/// target state persists).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Workload {
     pub draws: u64,
     pub filled_pixels: u64,
     pub blended_pixels: u64,
+    #[serde(default)]
+    pub textured_pixels: u64,
+    #[serde(default)]
+    pub vertices: u64,
+    #[serde(default)]
+    pub target_changes: u64,
 }
 
 /// Primitive assembly for counting, independent of each renderer's own
@@ -27,6 +37,8 @@ pub(super) struct Assembly {
     vertices: Vec<[Vector; 16]>,
     primitive_index: u64,
     immediate_open: bool,
+    #[serde(default)]
+    color_target: Option<u64>,
 }
 
 impl Assembly {
@@ -64,6 +76,12 @@ impl Assembly {
         state: &DrawState,
         workload: &mut Workload,
     ) -> Result<(), String> {
+        workload.vertices += 1;
+        let target = state.targets.color_address;
+        if self.color_target != Some(target) {
+            self.color_target = Some(target);
+            workload.target_changes += 1;
+        }
         let mode = state.raster.primitive_mode;
         let covered = if mode == PrimitiveMode::Points {
             raster::point_coverage(state, &output)?
@@ -113,6 +131,9 @@ impl Assembly {
             workload.blended_pixels += covered;
         } else {
             workload.filled_pixels += covered;
+        }
+        if state.textures.iter().any(|unit| unit.enabled) {
+            workload.textured_pixels += covered;
         }
         Ok(())
     }

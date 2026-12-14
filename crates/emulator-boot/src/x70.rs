@@ -2197,6 +2197,11 @@ pub(super) fn assemble(
         .preset
         .as_ref()
         .is_some_and(|p| p.factory_options.audio_input_profile.is_some());
+    let timing_profile = configuration
+        .preset
+        .as_ref()
+        .and_then(|p| p.factory_options.timing_profile.as_ref());
+    let mut timed_kinds = std::collections::BTreeSet::new();
     for rule in rules {
         let mut recipe = match (rule.name, browser) {
             ("sd", Some(browser)) => {
@@ -2317,6 +2322,12 @@ pub(super) fn assemble(
         {
             recipe["options"]["still_clock"] = declared;
         }
+        if let Some(profile) = timing_profile {
+            profile.apply(&mut recipe)?;
+            if let Some(kind) = recipe["kind"].as_str() {
+                timed_kinds.insert(kind.to_owned());
+            }
+        }
         let model: Model = serde_json::from_value(recipe.clone())
             .map_err(|error| format!("X70 node {}: {error}", rule.name))?;
         let windows = rule
@@ -2351,6 +2362,16 @@ pub(super) fn assemble(
             "dependencies": rule.dependencies,
             "model": recipe,
         }));
+    }
+    if let Some(profile) = timing_profile
+        && let Some(kind) = profile
+            .devices
+            .keys()
+            .find(|kind| !timed_kinds.contains(*kind))
+    {
+        return Err(format!(
+            "timing profile names model {kind}, which this board does not have"
+        ));
     }
     let mut wires = implementation_wires();
     wires.insert(

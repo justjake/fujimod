@@ -6749,6 +6749,7 @@ class RunFactoryOptions(TypedDict, total=False):
     settings: NotRequired[RunSettings | None]
     spi0_input_profile: NotRequired[RunSpi0InputProfile | None]
     storage_profile: NotRequired[RunStorageProfile | None]
+    timing_profile: NotRequired[RunTimingProfile | None]
     user_journals: NotRequired[RunUserJournals | None]
     video_encoder_backend: NotRequired[VideoEncoderBackend | None]
     wifi_sdio_profile: NotRequired[RunWifiSdioProfile | None]
@@ -7610,6 +7611,13 @@ type RunStorageProfile = Literal[
     "profile",
     "factory",
 ]
+
+
+class RunTimingProfile(TypedDict, total=False):
+    body: Required[str]
+    devices: Required[dict[str, dict[str, int]]]
+    schema: Required[str]
+    source: NotRequired[dict[str, str] | None]
 
 
 class RunUsbInput(TypedDict, total=False):

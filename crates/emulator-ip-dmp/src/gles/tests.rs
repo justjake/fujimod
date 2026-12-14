@@ -660,13 +660,14 @@ fn cpu_scan_conversion_matches_integer_reference_at_shared_edges_and_subpixels()
             }
         }
         // The setup list enables blending, so every covered sample is blended.
+        let workload = engine.workload();
         assert_eq!(
-            engine.workload(),
-            Workload {
-                draws: 1,
-                filled_pixels: 0,
-                blended_pixels: written
-            },
+            (
+                workload.draws,
+                workload.filled_pixels,
+                workload.blended_pixels
+            ),
+            (1, 0, written),
             "seed {seed}"
         );
         #[cfg(not(target_arch = "wasm32"))]
@@ -708,7 +709,10 @@ fn workload_counts_draw_calls_and_scissored_fragments_by_blend_state() {
         Workload {
             draws: 2,
             filled_pixels: 16 * 20,
-            blended_pixels: 64
+            blended_pixels: 64,
+            textured_pixels: 0,
+            vertices: 8,
+            target_changes: 1,
         }
     );
     #[cfg(not(target_arch = "wasm32"))]
