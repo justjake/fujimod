@@ -2386,14 +2386,20 @@ fn block_window(
                                 standby_gate,
                                 fast_readout,
                                 generator_timing,
+                                still_optical_black,
                                 ..
                             },
-                    } => Some((read_gate, standby_gate, fast_readout, generator_timing)),
+                    } => Some((
+                        read_gate,
+                        standby_gate,
+                        fast_readout,
+                        generator_timing,
+                        still_optical_black,
+                    )),
                     _ => None,
                 })
                 .collect();
-            let [(read_gate, standby_gate, fast_readout, generator_timing)] = sensors.as_slice()
-            else {
+            let [sensor_facts] = sensors.as_slice() else {
                 return Err(format!(
                     "block {}: body {} installs {} image-sensor parts; the sensor command \
                      interface needs exactly one",
@@ -2402,6 +2408,17 @@ fn block_window(
                     sensors.len()
                 ));
             };
+            let (read_gate, standby_gate, fast_readout, generator_timing, still_optical_black) =
+                sensor_facts;
+            if let Some([samples, lines]) = still_optical_black {
+                options.insert(
+                    "still_optical_black".into(),
+                    toml::Value::Array(vec![
+                        integer(u64::from(*samples)),
+                        integer(u64::from(*lines)),
+                    ]),
+                );
+            }
             for (key, gate) in [("read_gate", read_gate), ("standby_gate", standby_gate)] {
                 if let Some(gate) = gate {
                     let mut row = toml::Table::new();

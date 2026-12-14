@@ -2793,6 +2793,7 @@ impl Part {
                     standby_gate,
                     fast_readout,
                     generator_timing,
+                    still_optical_black: _,
                     basis,
                 } if read_gate
                     .iter()

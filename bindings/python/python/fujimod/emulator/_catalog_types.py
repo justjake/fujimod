@@ -5282,6 +5282,7 @@ class PeripheralPartVariant4(TypedDict, total=False):
     kind: Required[Literal["image-sensor"]]
     read_gate: NotRequired[SensorRegisterBits | None]
     standby_gate: NotRequired[SensorRegisterBits | None]
+    still_optical_black: NotRequired[list[int] | None]
 
 
 class PeripheralPartVariant5(TypedDict, total=False):
