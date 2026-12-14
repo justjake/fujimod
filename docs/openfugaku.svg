@@ -1,34 +1,35 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 32 32">
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 3200 3200">
   <title>OpenFugaku</title>
   <style>@media (prefers-color-scheme: dark) { #camera { fill: white } }</style>
   <defs>
-    <clipPath id="lens">
-      <circle cx="16" cy="18" r="8"/>
+    <clipPath id="glass">
+      <circle cx="1900" cy="1770" r="689"/>
     </clipPath>
-    <mask id="mark" maskUnits="userSpaceOnUse" x="0" y="0" width="32" height="32">
-      <g fill="white">
-        <path d="M1 10.76Q1 9.56 2.2 9.56H12.14a2.71 2.71 0 0 0 2.71 -2.71V6.5H29.8Q31 6.5 31 7.7V23.55Q31 24.75 29.8 24.75H2.2Q1 24.75 1 23.55Z"/>
-        <path d="M8 8.76V6.839a0.33899999999999997 0.33899999999999997 0 0 1 0.33899999999999997 -0.33899999999999997H13.710999999999999a0.33899999999999997 0.33899999999999997 0 0 1 0.33899999999999997 0.33899999999999997V6.85a1.9099999999999997 1.9099999999999997 0 0 1 -1.9099999999999997 1.9099999999999997Z"/>
-        <path d="M2.448 8.76V7.6526Q2.448 7.3136 2.787 7.3136H3.7225599999999996C4.80256 7.3136 4.46256 6.5 5.54256 6.5H6.661Q7 6.5 7 6.839V8.76Z"/>
+    <mask id="mark" maskUnits="userSpaceOnUse" x="0" y="0" width="3200" height="3200">
+      <path id="body" fill="white" d="
+        M100 1076 Q100 956 220 956 H1214 A271 271 0 0 0 1485 685 V650
+        H2980 Q3100 650 3100 770 V2355 Q3100 2475 2980 2475
+        H220 Q100 2475 100 2355 Z"/>
+      <g id="controls" fill="white">
+        <path id="dial" d="
+          M800 876 V684 A34 34 0 0 1 834 650 H1371
+          A34 34 0 0 1 1405 684 V685 A191 191 0 0 1 1214 876 Z"/>
+        <path id="lever" d="
+          M245 876 V765 Q245 731 279 731 H372
+          C480 731 446 650 554 650 H666 Q700 650 700 684 V876 Z"/>
       </g>
-      <g fill="black">
-        <rect x="24.6" y="7.725" width="4.949999999999999" height="3.3" rx=".42"/>
-        <path d="M0 12.8H32 M1 12.8H4.2Q5.35 12.8 5.55 14.100000000000001C5.95 17.25 8 17.35 8 20.55V25" fill="none" stroke="black" stroke-width="1.1"/>
-      </g>
-      <g transform="translate(19 17.7) scale(0.8611111111111112) translate(-16 -18)">
-        <g fill="black">
-          <circle cx="16" cy="18" r="9"/>
-        </g>
-        <g fill="white">
-          <circle cx="16" cy="18" r="7.55"/>
-        </g>
-        <g fill="black" clip-path="url(#lens)">
-          <g transform="translate(0 -2)">
-            <path d="M7 23Q11.5 20 14.25 17H17.75Q20.5 20 25 23L19 20.5L19.75 23L16.25 21L14 23.5L12.5 21Z"/>
-          </g>
-        </g>
+      <rect id="finder" x="2460" y="773" width="495" height="330" rx="42" fill="black"/>
+      <path id="seams" fill="none" stroke="black" stroke-width="110" d="
+        M0 1280 H3200 M100 1280 H420 Q535 1280 555 1410
+        C595 1725 800 1735 800 2055 V2500"/>
+      <g id="lens">
+        <circle cx="1900" cy="1770" r="775" fill="black"/>
+        <circle cx="1900" cy="1770" r="650" fill="white"/>
+        <path id="snowcap" fill="black" clip-path="url(#glass)" d="
+          M1125 2028 Q1513 1770 1749 1512 H2051 Q2287 1770 2675 2028
+          L2158 1813 L2223 2028 L1922 1856 L1728 2071 L1599 1856 Z"/>
       </g>
     </mask>
   </defs>
-  <rect id="camera" width="32" height="32" mask="url(#mark)"/>
+  <rect id="camera" width="3200" height="3200" mask="url(#mark)"/>
 </svg>
