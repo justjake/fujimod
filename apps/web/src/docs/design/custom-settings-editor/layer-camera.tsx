@@ -112,6 +112,11 @@ export function LayerCamera(props: { example?: LayerExample }) {
   }
   const menu = () => layout(page()!, rows());
   const room = () => (page()?.full ? 'full' : 'column');
+  let lastLayerId: number | undefined;
+  function focusRow(i: number, item: Row) {
+    if (item.layer) lastLayerId = item.layer.id;
+    setFocus(i);
+  }
   function point(i: number, p = page(), offset = scroll()) {
     if (!p) return;
     const list = items(p);
@@ -123,7 +128,7 @@ export function LayerCamera(props: { example?: LayerExample }) {
       while (list[n]?.disabled) n -= direction;
     }
     if (!list[n]) return;
-    setFocus(n);
+    focusRow(n, list[n]);
     if (!p.panel)
       setScroll(followFocus(layout(p, list), String(n), offset, p.full ? 'full' : 'column'));
   }
@@ -1222,7 +1227,7 @@ export function LayerCamera(props: { example?: LayerExample }) {
   function tap(i: number) {
     const r = rows()[i];
     if (!r || r.disabled) return;
-    setFocus(i);
+    focusRow(i, r);
     tapped = i;
     try {
       r.run();
@@ -1233,7 +1238,7 @@ export function LayerCamera(props: { example?: LayerExample }) {
   function turn(i: number, by: number) {
     const r = rows()[i];
     if (!r?.turn || r.disabled) return;
-    setFocus(i);
+    focusRow(i, r);
     r.turn(by);
     refresh();
   }
@@ -1283,13 +1288,34 @@ export function LayerCamera(props: { example?: LayerExample }) {
           else selected.hold();
           return;
         }
-        if (p.panel === 'quick' && ['up', 'down', 'left', 'right'].includes(key)) {
-          point(focus() + (key === 'up' ? -4 : key === 'down' ? 4 : key === 'left' ? -1 : 1));
-          return;
-        }
-        if (selected?.layer && (key === 'up' || key === 'down')) {
-          point(focus() + (key === 'down' ? 1 : -1));
-          return;
+        if (key === 'up' || key === 'down' || key === 'left' || key === 'right') {
+          const i = focus();
+          if (p.panel === 'quick') {
+            const next = i + (key === 'up' ? -4 : key === 'down' ? 4 : key === 'left' ? -1 : 1);
+            const vertical = key === 'up' || key === 'down';
+            if (rows()[next] && (vertical || Math.floor(next / 4) === Math.floor(i / 4)))
+              point(next);
+            return;
+          }
+          if (p.panel === 'shooting' || p.panel === 'controls') {
+            const firstRow = camera.layers.length;
+            if (selected?.layer) {
+              if (key === 'down') point(firstRow);
+              else if (key === 'left' && i > 0) point(i - 1);
+              else if (key === 'right' && i + 1 < firstRow) point(i + 1);
+              return;
+            }
+            if (key === 'up' && i === firstRow) {
+              const target = lastLayerId ?? selected?.owners?.at(-1)?.id;
+              point(
+                Math.max(
+                  0,
+                  camera.layers.findIndex((layer) => layer.id === target),
+                ),
+              );
+              return;
+            }
+          }
         }
       }
       if (key === 'back' || key === 'q' || (key === 'left' && !selected?.turn)) pop(true);
