@@ -848,6 +848,41 @@ fn browser_camera_overlay_declares_a_virtual_card_host_on_the_native_plan() {
 }
 
 #[test]
+fn a_card_bridge_body_serves_its_card_on_the_bridge_and_keeps_an_empty_sd_host() {
+    let prepared = prepare("xt1-552", &[]).unwrap();
+    let bridge = model(&prepared, "satahost");
+    assert_eq!(bridge["card"]["kind"], "formatted");
+    assert_eq!(bridge["card"]["files"], "virtual_card_files");
+    assert_eq!(bridge["present"], true);
+    // The boot ROM drives the SD host at every power-on; no card answers it.
+    let sd = model(&prepared, "sd");
+    assert_eq!(sd["kind"], "sd-host");
+    assert_eq!(sd["card"]["kind"], "blank");
+    assert_eq!(sd["present"], false);
+    assert!(sd["pins"].is_null());
+    let nodes = prepared.devices_value["nodes"].as_array().unwrap();
+    assert!(nodes.iter().all(|node| node["name"] != "sd_clocks"));
+
+    // Both cores reach the bridge's registers, and the identity view covers
+    // all of the body's DRAM, which is larger than its siblings'.
+    let dram = prepared.resolved.reference.body.dram_bytes.unwrap();
+    assert_eq!(dram, 0x3fff_0000);
+    for core in 0..2 {
+        assert!(prepared.execution.peripherals.iter().any(|aperture| {
+            aperture.core == core
+                && aperture.address <= 0x9fec_0000
+                && 0x9fed_0000 <= aperture.address + aperture.size as u64
+        }));
+        assert!(prepared.execution.mappings.iter().any(|view| {
+            view.core == core
+                && view.address == 0x4000
+                && view.physical == 0x4000
+                && view.size as u64 == dram - 0x4000
+        }));
+    }
+}
+
+#[test]
 fn browser_card_can_store_boot_files_and_a_raw_jpeg_pair() {
     use fujimod_emulator_devices::parts::sd_card::{Card, Options, SECTOR};
 

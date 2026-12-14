@@ -5661,7 +5661,7 @@ RecReadiness = TypedDict(
 )
 
 
-type RegionSize = RegionSizeVariant0 | RegionSizeVariant1
+type RegionSize = RegionSizeVariant0 | RegionSizeVariant1 | RegionSizeVariant2
 
 
 class RegionSizeVariant0(TypedDict, total=False):
@@ -5671,6 +5671,11 @@ class RegionSizeVariant0(TypedDict, total=False):
 
 class RegionSizeVariant1(TypedDict, total=False):
     kind: Required[Literal["body_dram"]]
+
+
+class RegionSizeVariant2(TypedDict, total=False):
+    bytes: Required[int]
+    kind: Required[Literal["body_dram_after"]]
 
 
 type RegisterAccess = Literal["read-only", "write-only", "read-write"]
