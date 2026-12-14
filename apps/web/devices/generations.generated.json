@@ -29,9 +29,13 @@
         "XQ2",
         "X-T10",
         "X-E2S",
-        "X70",
-        "X-A3"
+        "X70"
       ]
+    },
+    {
+      "name": "Milbeaut EV9XES",
+      "years": "2016",
+      "models": ["X-A3"]
     }
   ],
   [
