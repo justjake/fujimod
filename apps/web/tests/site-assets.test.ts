@@ -121,6 +121,13 @@ test('local preparation gates qualification and stages complete runtime bundles'
     await assert.rejects(stageSite(inputs, destination), /flash-reader.bin/);
     await writeFile(join(runtime, 'test-100/flash-reader.bin'), 'wrong');
     await assert.rejects(stageSite(inputs, destination), /differs from its declared hash/);
+    // An image without a declared hash must not be staged unchecked (#1329 review).
+    await writeFile(
+      join(runtime, 'test-100/flash-reader.json'),
+      JSON.stringify({ image: 'flash-reader.bin' }),
+    );
+    await assert.rejects(stageSite(inputs, destination), /no declared hash/);
+    await writeFile(join(runtime, 'test-100/flash-reader.json'), readerMetadata);
     await writeFile(join(runtime, 'test-100/flash-reader.bin'), readerBytes);
     await assert.rejects(stageSite(inputs, destination), /media.json/);
     catalog.firmwares.push({
