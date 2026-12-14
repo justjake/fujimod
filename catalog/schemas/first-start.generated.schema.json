@@ -51,6 +51,11 @@
       "minimum": 0,
       "type": "integer"
     },
+    "cursor_is_value": {
+      "default": false,
+      "description": "When the cursor observation holds the stored BKUP language value itself\n(as on the X-T1) rather than the native row index (as on the X70).",
+      "type": "boolean"
+    },
     "date_editor": {
       "description": "Calendar editor's year, month, day, hour, minute and selection observation.",
       "format": "uint64",
@@ -62,6 +67,11 @@
       "format": "uint32",
       "minimum": 0,
       "type": "integer"
+    },
+    "dynamic_menu_node": {
+      "default": false,
+      "description": "When the live menu node pointer is heap-allocated and differs between\nboots (as on the X-T1), so the language screen cannot be recognised by\nmatching `menu_node` and carries no flat child table to verify.",
+      "type": "boolean"
     },
     "firmware_id": {
       "description": "Firmware that offers these menus.",

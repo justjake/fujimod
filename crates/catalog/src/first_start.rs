@@ -32,6 +32,15 @@ pub struct FirstStartMenu {
     pub children_offset: u64,
     /// Child table row size in bytes.
     pub row_bytes: u64,
+    /// When the cursor observation holds the stored BKUP language value itself
+    /// (as on the X-T1) rather than the native row index (as on the X70).
+    #[serde(default)]
+    pub cursor_is_value: bool,
+    /// When the live menu node pointer is heap-allocated and differs between
+    /// boots (as on the X-T1), so the language screen cannot be recognised by
+    /// matching `menu_node` and carries no flat child table to verify.
+    #[serde(default)]
+    pub dynamic_menu_node: bool,
     /// Offered languages in native row order.
     pub languages: Vec<FirstStartLanguage>,
     /// Calendar menu kind, including its active field nodes.
