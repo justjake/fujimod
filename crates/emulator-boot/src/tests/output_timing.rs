@@ -59,3 +59,15 @@ fn exr2_output_dma_completes_within_one_live_sensor_frame() {
         }
     }
 }
+
+#[test]
+fn xt1_pulse_unit_counts_at_the_stock_24_mhz_channel_clock() {
+    // Stock sizes its interval timers for a 24 MHz channel clock, as on the
+    // X-E2 and X-E2S; the guest timebase is 12 MHz. Timers counting once per
+    // tick ran twice as long and a stock still never left its capture state.
+    let run = prepare("xt1-552", &[]).unwrap();
+    assert_eq!(
+        model(&run, "peripheral_8_pulseoutputs")["options"]["counts_per_tick"],
+        2
+    );
+}
