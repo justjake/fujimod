@@ -134,26 +134,32 @@ pub(crate) fn interval_mask(
     analog_levels: u32,
 ) -> Result<Mask, Unresolved> {
     let (low, high) = match interval {
-        AdcInterval::Literal { lower, upper, .. } => (u32::from(*lower), u32::from(*upper)),
+        AdcInterval::Literal { lower, upper, .. } => {
+            let Some(last) = analog_levels.checked_sub(1) else {
+                return Err("ADC calibration is outside the converter range".into());
+            };
+            let (low, high) = (u32::from(*lower), u32::from(*upper));
+            // Literal scanner bounds are inclusive and may state one level past
+            // the converter's last sample (`upper == analog_levels`). Clip only
+            // that boundary; larger overruns and empty intersections are refused.
+            if low > high || low > last || high > analog_levels {
+                return Err("ADC calibration is outside the converter range".into());
+            }
+            (low, high.min(last))
+        }
         AdcInterval::ConfigurationU16 { lower, upper, .. } => {
             let low = calibrated(calibration, *lower)?;
             let high = calibrated(calibration, *upper)?;
             if low == 0 && high == 0 {
                 return Err("ADC calibration band is zero-filled".into());
             }
+            if !(low <= high && high < analog_levels) {
+                return Err("ADC calibration is outside the converter range".into());
+            }
             (low, high)
         }
     };
-    // An inclusive upper bound may sit one past the converter's last level.
-    // Intersect the interval with the levels the converter can report, and
-    // reject bounds that admit no representable sample.
-    let Some(last) = analog_levels.checked_sub(1) else {
-        return Err("ADC calibration is outside the converter range".into());
-    };
-    if low > high || low > last {
-        return Err("ADC calibration is outside the converter range".into());
-    }
-    let mut mask = Mask::range(low, high.min(last));
+    let mut mask = Mask::range(low, high);
     for excluded in interval.exclusions() {
         mask = mask.difference(&interval_mask(excluded, calibration, analog_levels)?);
     }
@@ -856,30 +862,47 @@ mod calibration_tests {
         assert!(interval_mask(&interval, Some(&vec![0; 4]), 1024).is_err());
         assert!(interval_mask(&interval, Some(&vec![0xff; 4]), 1024).is_err());
         assert!(interval_mask(&interval, Some(&vec![0, 0, 29, 0]), 1024).is_ok());
+        // A valid low bound does not excuse a calibrated upper outside the ADC.
+        assert!(interval_mask(&interval, Some(&vec![0xcd, 0x03, 0x00, 0x04]), 1024).is_err());
+        assert!(interval_mask(&interval, Some(&vec![0x00, 0x00, 0xff, 0xff]), 1024).is_err());
+        assert!(interval_mask(&interval, Some(&vec![0xcd, 0x03, 0xf4, 0x01]), 1024).is_err());
         assert_eq!(
-            interval_mask(&interval, Some(&vec![0xcd, 0x03, 0x00, 0x04]), 1024).unwrap(),
+            interval_mask(&interval, Some(&vec![0xcd, 0x03, 0xff, 0x03]), 1024).unwrap(),
             Mask::range(973, 1023)
         );
-        assert!(interval_mask(&interval, Some(&vec![0xcd, 0x03, 0xf4, 0x01]), 1024).is_err());
     }
 
     #[test]
     fn literal_band_intersects_representable_adc_domain() {
-        let interval = AdcInterval::Literal {
-            lower: 973,
-            upper: 1024,
+        let interval = |lower, upper| AdcInterval::Literal {
+            lower,
+            upper,
             when: None,
             unless: Vec::new(),
         };
-        let mask = interval_mask(&interval, None, 1024).unwrap();
+        let mask = interval_mask(&interval(973, 1024), None, 1024).unwrap();
         assert_eq!(mask, Mask::range(973, 1023));
         assert!(mask.contains(1023));
         assert!(!mask.contains(1024));
+        assert_eq!(
+            interval_mask(&interval(0, 1024), None, 1024).unwrap(),
+            Mask::range(0, 1023)
+        );
+        assert_eq!(
+            interval_mask(&interval(1023, 1024), None, 1024).unwrap(),
+            Mask::single(1023)
+        );
     }
 
     #[test]
     fn reversed_or_unrepresentable_adc_bands_are_rejected() {
-        for (lower, upper) in [(500, 400), (1024, 1024), (1025, 2000)] {
+        for (lower, upper) in [
+            (500, 400),
+            (1024, 1024),
+            (0, 1025),
+            (0, 65535),
+            (1025, 2000),
+        ] {
             let interval = AdcInterval::Literal {
                 lower,
                 upper,
@@ -898,38 +921,23 @@ mod calibration_tests {
         let catalog = fujimod_catalog::reference::ReferenceCatalog::bundled().unwrap();
         let camera = catalog.resolve_firmware("x20-103").unwrap();
         let located = fujimod_catalog_wiring::locate(&camera).unwrap();
-        let body: serde_json::Value =
-            serde_json::from_str(include_str!("../../../catalog/bodies/x20/body.json")).unwrap();
-        let board = &body["hardware"]["board"];
-        let mut construction = board["construction"].clone();
-        let inputs = &board["native_device_inputs"];
-        for node in construction["nodes"].as_array_mut().unwrap() {
-            let name = node["name"].as_str().unwrap();
-            let Some(device) = inputs.get(name) else {
-                continue;
-            };
-            let mut model = node["model"].as_object().unwrap().clone();
-            let mut options = model
-                .remove("hardware")
-                .and_then(|hardware| hardware.as_object().cloned())
-                .unwrap_or_default();
-            for (key, value) in device.as_object().unwrap() {
-                if key != "kind" {
-                    options.insert(key.clone(), value.clone());
-                }
-            }
-            if !options.is_empty() {
-                model.insert("options".into(), serde_json::Value::Object(options));
-            }
-            node["model"] = serde_json::Value::Object(model);
-        }
-        let extent = 1u64 << 32;
+        let dial = located
+            .controls
+            .iter()
+            .find(|control| control.id == "mode_dial")
+            .unwrap()
+            .clone();
+        let located = fujimod_catalog_wiring::Located {
+            controls: vec![dial],
+            ..located
+        };
+        // X20's native ADC3 rests at sample 63; other channels are unused here.
         let definition = serde_json::json!({
-            "devices": construction,
-            "execution": {
-                "ram": [{"base": 0, "size": extent}],
-                "mappings": [{"core": 0, "address": 0, "physical": 0, "size": extent}],
-            },
+            "devices": {"nodes": [
+                {"name": "gpio", "model": {"kind": "gpio", "options": {"input_levels": []}}},
+                {"name": "adc", "model": {"kind": "adc", "options": {"samples": [0, 0, 1023, 63]}}},
+            ]},
+            "execution": {"ram": [{"base": 0, "size": 1u64 << 32}], "mappings": []},
         });
         let controls = crate::compile_provisional(&located, &definition, 12_000_000).unwrap();
         assert!(
