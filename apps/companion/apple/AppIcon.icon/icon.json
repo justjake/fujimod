@@ -71,19 +71,13 @@
           "fill-specializations": [
             {
               "value": {
-                "linear-gradient": [
-                  "extended-srgb:1,1,1,1",
-                  "extended-srgb:0.96,0.96,0.96,1"
-                ]
+                "linear-gradient": ["extended-srgb:1,1,1,1", "extended-srgb:0.96,0.96,0.96,1"]
               }
             },
             {
               "appearance": "dark",
               "value": {
-                "linear-gradient": [
-                  "extended-srgb:1,1,1,1",
-                  "extended-srgb:0.96,0.96,0.96,1"
-                ]
+                "linear-gradient": ["extended-srgb:1,1,1,1", "extended-srgb:0.96,0.96,0.96,1"]
               }
             }
           ]
@@ -116,19 +110,13 @@
           "fill-specializations": [
             {
               "value": {
-                "linear-gradient": [
-                  "extended-srgb:1,1,1,1",
-                  "extended-srgb:0.79,0.79,0.79,1"
-                ]
+                "linear-gradient": ["extended-srgb:1,1,1,1", "extended-srgb:0.79,0.79,0.79,1"]
               }
             },
             {
               "appearance": "dark",
               "value": {
-                "linear-gradient": [
-                  "extended-srgb:1,1,1,1",
-                  "extended-srgb:0.79,0.79,0.79,1"
-                ]
+                "linear-gradient": ["extended-srgb:1,1,1,1", "extended-srgb:0.79,0.79,0.79,1"]
               }
             }
           ]
@@ -173,19 +161,13 @@
           "fill-specializations": [
             {
               "value": {
-                "linear-gradient": [
-                  "extended-srgb:1,1,1,1",
-                  "extended-srgb:0.96,0.96,0.96,1"
-                ]
+                "linear-gradient": ["extended-srgb:1,1,1,1", "extended-srgb:0.96,0.96,0.96,1"]
               }
             },
             {
               "appearance": "dark",
               "value": {
-                "linear-gradient": [
-                  "extended-srgb:1,1,1,1",
-                  "extended-srgb:0.96,0.96,0.96,1"
-                ]
+                "linear-gradient": ["extended-srgb:1,1,1,1", "extended-srgb:0.96,0.96,0.96,1"]
               }
             }
           ]
@@ -197,19 +179,13 @@
           "fill-specializations": [
             {
               "value": {
-                "linear-gradient": [
-                  "extended-srgb:1,1,1,1",
-                  "extended-srgb:0.96,0.96,0.96,1"
-                ]
+                "linear-gradient": ["extended-srgb:1,1,1,1", "extended-srgb:0.96,0.96,0.96,1"]
               }
             },
             {
               "appearance": "dark",
               "value": {
-                "linear-gradient": [
-                  "extended-srgb:1,1,1,1",
-                  "extended-srgb:0.96,0.96,0.96,1"
-                ]
+                "linear-gradient": ["extended-srgb:1,1,1,1", "extended-srgb:0.96,0.96,0.96,1"]
               }
             }
           ]
@@ -221,19 +197,13 @@
           "fill-specializations": [
             {
               "value": {
-                "linear-gradient": [
-                  "extended-srgb:1,1,1,1",
-                  "extended-srgb:0.96,0.96,0.96,1"
-                ]
+                "linear-gradient": ["extended-srgb:1,1,1,1", "extended-srgb:0.96,0.96,0.96,1"]
               }
             },
             {
               "appearance": "dark",
               "value": {
-                "linear-gradient": [
-                  "extended-srgb:1,1,1,1",
-                  "extended-srgb:0.96,0.96,0.96,1"
-                ]
+                "linear-gradient": ["extended-srgb:1,1,1,1", "extended-srgb:0.96,0.96,0.96,1"]
               }
             }
           ]
@@ -245,19 +215,13 @@
           "fill-specializations": [
             {
               "value": {
-                "linear-gradient": [
-                  "extended-srgb:1,1,1,1",
-                  "extended-srgb:0.96,0.96,0.96,1"
-                ]
+                "linear-gradient": ["extended-srgb:1,1,1,1", "extended-srgb:0.96,0.96,0.96,1"]
               }
             },
             {
               "appearance": "dark",
               "value": {
-                "linear-gradient": [
-                  "extended-srgb:1,1,1,1",
-                  "extended-srgb:0.96,0.96,0.96,1"
-                ]
+                "linear-gradient": ["extended-srgb:1,1,1,1", "extended-srgb:0.96,0.96,0.96,1"]
               }
             }
           ]
@@ -279,10 +243,7 @@
   "supported-platforms": {
     "squares": "shared"
   },
-  "features": [
-    "specular-location",
-    "refractivity"
-  ],
+  "features": ["specular-location", "refractivity"],
   "fill-specializations": [
     {
       "value": {
