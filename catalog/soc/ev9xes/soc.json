@@ -1,0 +1,62 @@
+{
+  "$schema": "https://fujimod.com/schemas/soc.schema.json",
+  "schema": 1,
+  "id": "ev9xes",
+  "architecture": "arm32",
+  "processors": [
+    {
+      "id": "core0",
+      "model": "cortex-r5f",
+      "released": true,
+      "registers": [
+        {
+          "register": "pc",
+          "value": 0
+        },
+        {
+          "register": "pstate",
+          "value": 1073742291
+        }
+      ],
+      "evidence": [
+        {
+          "kind": "stand-in"
+        }
+      ]
+    }
+  ],
+  "memory_regions": [
+    {
+      "id": "dram",
+      "base": 0,
+      "size": {
+        "kind": "body_dram"
+      },
+      "kind": "dram"
+    }
+  ],
+  "mappings": [
+    {
+      "id": "dram-core0",
+      "core": "core0",
+      "address": 0,
+      "physical": 0,
+      "size": {
+        "kind": "body_dram"
+      },
+      "permissions": 7
+    }
+  ],
+  "dma_mappings": [
+    {
+      "id": "dram",
+      "address": 0,
+      "physical": 0,
+      "size": {
+        "kind": "body_dram"
+      },
+      "permissions": 3
+    }
+  ],
+  "reset": {}
+}
