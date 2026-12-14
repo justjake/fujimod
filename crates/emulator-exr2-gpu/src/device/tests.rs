@@ -448,6 +448,15 @@ fn timing_costs_override_the_catalog_costs() {
     assert!(zero.apply(&mut super::CommandProcessor::default()).is_err());
 }
 #[test]
+fn command_overhead_and_irq_latency_delay_every_completion() {
+    let base = uniform_triangle_job_ticks(options());
+    let mut with = options();
+    with.timing = Some(
+        serde_json::from_str(r#"{"command_overhead_ticks":100,"irq_latency_ticks":20}"#).unwrap(),
+    );
+    assert_eq!(uniform_triangle_job_ticks(with), base + 120);
+}
+#[test]
 fn gles_list_latency_ignores_byte_rates() {
     // Byte rates price fill, copy and clear work, never a 3D list.
     let mut slow = options();
