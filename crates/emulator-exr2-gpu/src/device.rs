@@ -44,6 +44,10 @@ pub struct Costs {
     pub gles_textured_pixel_microticks: Option<u64>,
     pub gles_vertex_microticks: Option<u64>,
     pub gles_target_change_ticks: Option<u64>,
+    /// Ticks every job costs on top of its work.
+    pub command_overhead_ticks: Option<u64>,
+    /// Ticks from a job's end to its status and interrupt.
+    pub irq_latency_ticks: Option<u64>,
 }
 impl Costs {
     fn apply(self, state: &mut CommandProcessor) -> Result<(), String> {
@@ -80,6 +84,11 @@ impl Costs {
         set(self.gles_target_change_ticks, &mut gles.target_change_ticks);
         set(self.bytes_per_tick, &mut state.bytes_per_tick);
         set(self.copy_bytes_per_tick, &mut state.copy_bytes_per_tick);
+        set(
+            self.command_overhead_ticks,
+            &mut state.command_overhead_ticks,
+        );
+        set(self.irq_latency_ticks, &mut state.irq_latency_ticks);
         Ok(())
     }
 }
@@ -87,6 +96,8 @@ impl Costs {
 /// timing profile resumes with this device's costs.
 #[derive(Clone, Copy)]
 struct Configured {
+    command_overhead_ticks: u64,
+    irq_latency_ticks: u64,
     bytes_per_tick: u64,
     copy_bytes_per_tick: u64,
     gles_latency: GlesLatency,
@@ -94,12 +105,16 @@ struct Configured {
 impl Configured {
     fn of(state: &CommandProcessor) -> Self {
         Self {
+            command_overhead_ticks: state.command_overhead_ticks,
+            irq_latency_ticks: state.irq_latency_ticks,
             bytes_per_tick: state.bytes_per_tick,
             copy_bytes_per_tick: state.copy_bytes_per_tick,
             gles_latency: state.gles_latency,
         }
     }
     fn restore(self, state: &mut CommandProcessor) {
+        state.command_overhead_ticks = self.command_overhead_ticks;
+        state.irq_latency_ticks = self.irq_latency_ticks;
         state.bytes_per_tick = self.bytes_per_tick;
         state.copy_bytes_per_tick = self.copy_bytes_per_tick;
         state.gles_latency = self.gles_latency;

@@ -428,6 +428,12 @@ pub struct CommandProcessor {
     /// Ticks the superseded byte rate would have charged for the same 3D jobs.
     /// Comparison only; never scheduled.
     pub gles_byte_rate_ticks: u64,
+    /// Ticks every job (fill, copy, clear, 3D list) costs on top of its work.
+    #[serde(default)]
+    pub command_overhead_ticks: u64,
+    /// Ticks from a job's end to its status and interrupt.
+    #[serde(default)]
+    pub irq_latency_ticks: u64,
     pub copy_profile: Option<Profile>,
     pub clear_profile: Option<Profile>,
     pub completions: BTreeMap<u64, Completion>,
@@ -467,6 +473,8 @@ impl Default for CommandProcessor {
             gles_workload: GlesWorkloadTotal::default(),
             gles_latency_ticks: 0,
             gles_byte_rate_ticks: 0,
+            command_overhead_ticks: 0,
+            irq_latency_ticks: 0,
             copy_profile: None,
             clear_profile: None,
             completions: BTreeMap::new(),
@@ -783,7 +791,15 @@ impl CommandProcessor {
         self.write_with_receipts(cpu, address, 4, value, host, actions, record_receipts)
     }
 
+    /// The engine runs one job at a time: a submission needs an idle engine and
+    /// an acknowledged previous completion (fill, copy, clear and 3D share it),
+    /// so the work queue is the driver's, in software. Each job finishes
+    /// `command_overhead_ticks` plus its own cost after it is submitted, and
+    /// its status and interrupt follow `irq_latency_ticks` later.
     fn schedule(&mut self, completion: Completion, delay: u64, actions: &mut Vec<Action>) {
+        let delay = delay
+            .saturating_add(self.command_overhead_ticks)
+            .saturating_add(self.irq_latency_ticks);
         let token = self.next_token;
         self.next_token += 1;
         self.completions.insert(token, completion);
