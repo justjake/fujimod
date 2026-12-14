@@ -326,18 +326,8 @@ impl<F: Sessions> Client<F> {
                         && let Some(facts) =
                             self.capability.as_ref().and_then(|c| c.service.as_ref())
                     {
-                        if session
-                            .device_info(InfoSelector::Product)
-                            .await?
-                            .text
-                            .trim()
-                            != self.product
-                            || session
-                                .device_info(InfoSelector::InternalVersion)
-                                .await?
-                                .text
-                                .trim()
-                                != self.internal_version
+                        if session.product().await?.trim() != self.product
+                            || session.internal_version().await?.trim() != self.internal_version
                         {
                             return Err(Error::Card(
                                 "Connected camera differs from the mounted firmware".into(),
@@ -441,18 +431,8 @@ impl<F: Sessions> Client<F> {
                     Ok(Answer::Bytes(bytes))
                 }
                 Operation::Probe => {
-                    if session
-                        .device_info(InfoSelector::Product)
-                        .await?
-                        .text
-                        .trim()
-                        != self.product
-                        || session
-                            .device_info(InfoSelector::InternalVersion)
-                            .await?
-                            .text
-                            .trim()
-                            != self.internal_version
+                    if session.product().await?.trim() != self.product
+                        || session.internal_version().await?.trim() != self.internal_version
                     {
                         return Err(Error::Card(
                             "Connected camera differs from the mounted firmware".into(),
@@ -462,18 +442,8 @@ impl<F: Sessions> Client<F> {
                 }
                 Operation::Memory(address, size) => {
                     if !reused
-                        && (session
-                            .device_info(InfoSelector::Product)
-                            .await?
-                            .text
-                            .trim()
-                            != self.product
-                            || session
-                                .device_info(InfoSelector::InternalVersion)
-                                .await?
-                                .text
-                                .trim()
-                                != self.internal_version)
+                        && (session.product().await?.trim() != self.product
+                            || session.internal_version().await?.trim() != self.internal_version)
                     {
                         return Err(Error::Card(
                             "Connected camera differs from the mounted firmware".into(),

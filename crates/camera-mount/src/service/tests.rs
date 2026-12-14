@@ -5,6 +5,7 @@ use fujimod_usb::{
     testing::{Peer, peer_session},
 };
 use futures_lite::future::block_on;
+use sha2::Digest;
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex},
@@ -314,5 +315,59 @@ fn install_and_release_batch_their_camera_commands() {
         assert_eq!(install, [105, 71, 20], "install [reads, writes, queries]");
         assert_eq!(release, [56, 30, 11], "release [reads, writes, queries]");
         restored(&state.lock().unwrap());
+    });
+}
+
+async fn install_wait_count(checks: Option<Vec<fujimod_catalog_bulk::CodeCheck>>) -> (u64, usize) {
+    let (state, mut facts, bulk, limits) = fixture();
+    if let Some(checks) = checks {
+        facts.checks = checks;
+        for check in &mut facts.checks {
+            check.sha256 = format!("{:x}", sha2::Sha256::digest(vec![0; check.size as usize]));
+        }
+    }
+    let mut session = peer_session(Device(state.clone()), 1 << 20, None)
+        .await
+        .unwrap();
+    let before = session.round_trips();
+    let service = Service::install(&mut session, limits, &bulk, &facts)
+        .await
+        .unwrap();
+    let install = (
+        session.round_trips() - before,
+        state.lock().unwrap().commands[0],
+    );
+    service.release(&mut session, limits).await.unwrap();
+    session.close().await.unwrap();
+    install
+}
+
+#[test]
+fn install_pipelines_x70_stock_checks_in_one_wait() {
+    block_on(async {
+        let catalog = ReferenceCatalog::bundled().unwrap();
+        let checks = &catalog
+            .card_files("x70-110")
+            .unwrap()
+            .service
+            .as_ref()
+            .unwrap()
+            .checks;
+        let reads = checks
+            .iter()
+            .map(|c| c.size.div_ceil(256) as usize)
+            .sum::<usize>();
+        assert!(reads > 1);
+        let one = install_wait_count(None).await;
+        let many = install_wait_count(Some(checks.clone())).await;
+        assert_eq!(
+            many.0, one.0,
+            "the X70 stock reads share one host round trip"
+        );
+        assert_eq!(
+            many.1,
+            one.1 - 1 + reads,
+            "coalescing the wait keeps every 256-byte read"
+        );
     });
 }

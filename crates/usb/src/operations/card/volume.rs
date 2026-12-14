@@ -32,17 +32,8 @@ impl<'a> Volume<'a> {
     ) -> Result<Self> {
         capability.validate().map_err(fail)?;
         require(
-            session
-                .device_info(InfoSelector::Product)
-                .await?
-                .text
-                .trim()
-                == capability.product
-                && session
-                    .device_info(InfoSelector::InternalVersion)
-                    .await?
-                    .text
-                    == capability.internal_version,
+            session.product().await?.trim() == capability.product
+                && session.internal_version().await? == capability.internal_version,
             "Card capability identifies another firmware",
         )?;
         let checks = capability
