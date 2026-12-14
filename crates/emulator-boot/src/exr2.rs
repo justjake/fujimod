@@ -531,7 +531,8 @@ fn card_node(
         "protected_high": protected_high,
     });
     // A body whose slot sits behind a card bridge on its SATA link serves
-    // the card there; the SD host stays unconstructed.
+    // the card there. Its SD host stays on the board with an empty slot: the
+    // boot ROM drives the SD host at every power-on, and no card answers it.
     if let Some(bridge) = nodes.iter_mut().find(|node| {
         node["model"]["kind"] == "sata-host" && node["model"]["options"]["card_bridge"].is_object()
     }) {
@@ -548,11 +549,35 @@ fn card_node(
         }
         set_contact_level(nodes, detect, present, present_high)?;
         set_contact_level(nodes, protect, protected, protected_high)?;
+        let empty = json!({
+            "kind": "blank",
+            "options": {"sectors": EMPTY_SD_SLOT_SECTORS, "max_dirty_sectors": 1},
+        });
+        let host = sd_host_node(selection, high_speed, empty, Value::Null, false)?;
+        nodes.retain(|node| node.get("name").and_then(Value::as_str) != Some("sd_clocks"));
+        nodes.push(host);
         return Ok(());
     }
-    // The SDHC card host replaces any clock-only node: it owns the SDHCI
-    // clock and reset windows.
+    let host = sd_host_node(selection, high_speed, medium, pins, present)?;
+    set_contact_level(nodes, detect, present, present_high)?;
+    set_contact_level(nodes, protect, protected, protected_high)?;
     nodes.retain(|node| node.get("name").and_then(Value::as_str) != Some("sd_clocks"));
+    nodes.push(host);
+    Ok(())
+}
+
+/// Sectors of the medium an empty SD host slot holds (2 GiB), never presented.
+const EMPTY_SD_SLOT_SECTORS: u32 = 0x40_0000;
+
+/// The SDHC card host node holding `card` in its slot. It replaces any
+/// clock-only node: it owns the SDHCI clock and reset windows.
+fn sd_host_node(
+    selection: &ResolvedSelection,
+    high_speed: bool,
+    card: Value,
+    pins: Value,
+    present: bool,
+) -> Result<Value, String> {
     let windows = ["sdhci-card-0", "sdhci-card-2", "sdhci-card-1"]
         .iter()
         .map(|id| {
@@ -576,7 +601,7 @@ fn card_node(
         .iter()
         .position(|processor| &processor.id == core)
         .ok_or_else(|| format!("SoC {} has no processor core {core}", selection.soc.id))?;
-    let node = json!({
+    Ok(json!({
         "name": "sd",
         "boot_entries": ["rom", "loader"],
         "windows": windows,
@@ -592,17 +617,13 @@ fn card_node(
                 "ram_bytes": selection.body.dram_bytes,
                 "high_speed": high_speed,
             },
-            "card": medium,
+            "card": card,
             "pins": pins,
             "present": present,
-            "protected": protected,
+            "protected": false,
             "irq": {"Core": {"core": core, "line": interrupt.line}},
         },
-    });
-    set_contact_level(nodes, detect, present, present_high)?;
-    set_contact_level(nodes, protect, protected, protected_high)?;
-    nodes.push(node);
-    Ok(())
+    }))
 }
 
 /// Set one body contact's reset pad level in the constructed GPIO model.

@@ -982,6 +982,9 @@ pub enum RegionSize {
     Bytes { bytes: u64 },
     /// The selected body's declared DRAM capacity.
     BodyDram,
+    /// The selected body's declared DRAM capacity after its first `bytes`,
+    /// which the SoC maps separately.
+    BodyDramAfter { bytes: u64 },
 }
 
 /// Memory technologies exposed by the SoC.

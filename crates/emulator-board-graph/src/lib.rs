@@ -38,6 +38,9 @@ fn extent(size: RegionSize, dram_bytes: u64, label: &str) -> Result<usize, Strin
     let bytes = match size {
         RegionSize::Bytes { bytes } => bytes,
         RegionSize::BodyDram => dram_bytes,
+        RegionSize::BodyDramAfter { bytes } => dram_bytes
+            .checked_sub(bytes)
+            .ok_or_else(|| format!("{label} starts beyond the body's DRAM"))?,
     };
     usize::try_from(bytes).map_err(|_| format!("{label} extent exceeds host address space"))
 }
@@ -774,6 +777,19 @@ mod tests {
         AddressDecoder, Body, DecoderChoice, Firmware, MemoryKind, RProfileState, SocReset,
         TcmState,
     };
+
+    #[test]
+    fn a_dram_extent_after_a_leading_page_follows_the_body() {
+        let after = RegionSize::BodyDramAfter { bytes: 0x4000 };
+        assert_eq!(extent(after, 0x2000_0000, "view").unwrap(), 0x1fff_c000);
+        assert_eq!(extent(after, 0x3fff_0000, "view").unwrap(), 0x3ffe_c000);
+        assert_eq!(extent(after, 0x4000, "view").unwrap(), 0);
+        assert!(
+            extent(after, 0x3fff, "view")
+                .unwrap_err()
+                .contains("beyond the body's DRAM")
+        );
+    }
 
     #[test]
     fn peripheral_pages_merge_shared_pages_and_preserve_aliases() {

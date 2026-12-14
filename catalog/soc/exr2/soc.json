@@ -206,8 +206,8 @@
       "address": 16384,
       "physical": 16384,
       "size": {
-        "kind": "bytes",
-        "bytes": 536854528
+        "kind": "body_dram_after",
+        "bytes": 16384
       },
       "permissions": 7
     },
@@ -293,8 +293,8 @@
       "address": 16384,
       "physical": 16384,
       "size": {
-        "kind": "bytes",
-        "bytes": 536854528
+        "kind": "body_dram_after",
+        "bytes": 16384
       },
       "permissions": 7
     },
@@ -413,8 +413,8 @@
       "address": 16384,
       "physical": 16384,
       "size": {
-        "kind": "bytes",
-        "bytes": 536854528
+        "kind": "body_dram_after",
+        "bytes": 16384
       },
       "permissions": 3
     },
