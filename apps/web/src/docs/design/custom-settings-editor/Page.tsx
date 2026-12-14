@@ -138,9 +138,11 @@ function DesignBrief() {
           badges and matching stripes show the other contributors.
         </p>
         <p>
-          Swipe a value or press Left or Right to adjust it. With Auto Update off, a dot marks the
-          setting and its recipe until you save or revert the edit. Hold a row or press Fn to choose
-          which recipes include that setting.
+          From COLOR, press Up to reach the layer strip. Left and Right move between layers. Press
+          OK to pick a slot or turn the dial to cycle through slots. Down returns to COLOR. Swipe a
+          setting or press Left or Right on its row to adjust it. With Auto Update off, a dot marks
+          the setting and its recipe until you save or revert the edit. Hold a row or press Fn to
+          choose which recipes include that setting.
         </p>
         <p>
           In Edit/Save Custom Setting, open a recipe to work on it alone. Edit Layers uses the same
@@ -148,12 +150,12 @@ function DesignBrief() {
           Down, including across layers. OK drops it and Back cancels the move.
         </p>
         <p>
-          In Custom Settings, move up or down to select a layer. Left and Right switch slots. Press
-          OK to browse the full list against the picture. OK applies the highlighted slot and Back
-          keeps the original. Compare without a layer to see its contribution on the split preview.
-          Solo lets you adjust a lower layer even when another recipe overrides it. Show stack
-          restores the combined preview. Save combined as new makes a separate Library recipe from
-          the whole stack.
+          In the vertical Custom Settings sidebar, move up or down to select a layer. Left and Right
+          switch slots. Press OK to browse the full list against the picture. OK applies the
+          highlighted slot and Back keeps the original. Compare without a layer to see its
+          contribution on the split preview. Solo lets you adjust a lower layer even when another
+          recipe overrides it. Show stack restores the combined preview. Save combined as new makes
+          a separate Library recipe from the whole stack.
         </p>
       </section>
       <section class="space-y-[8px]">

@@ -300,12 +300,27 @@ test('shooting and Q show live ownership, pending edits, saves, solo and OFF on 
     keys('◀', 'Fn', '▼', 'OK');
     expect(dots()).toBe(0);
     expect(color().textContent).toContain('+1');
-    keys('▲', '◀');
+    const tile = () => host.querySelector<HTMLElement>('.active-layer[data-focus]')?.dataset.slot;
+    keys('▲', '▶', '▲');
+    expect(tile()).toBe('C21');
+    keys('◀', '◀', '◀');
+    expect(tile()).toBe('C1');
+    keys('▶', '▼');
+    expect(color().hasAttribute('data-focus')).toBe(true);
+    keys('▲');
+    expect(tile()).toBe('C11');
+    expect(color().dataset.winner).toBe('C21');
+    keys('▶', 'OK', '▲', 'OK');
+    expect(tile()).toBe('OFF');
     expect(color().dataset.winner).toBe('C11');
-    keys('▶', '▲', 'Fn');
+    keys('DIAL +', '◀', 'Fn');
     expect(color().querySelectorAll('.contributor')).toHaveLength(1);
     expect(color().dataset.winner).toBe('C11');
-    keys('Fn', 'Q');
+    keys('Fn', 'Q', '▲', '◀', '▶', '▶', '▶', '▶');
+    expect(host.querySelector('.shooting-line[data-focus]')?.getAttribute('data-setting')).toBe(
+      'film',
+    );
+    keys('◀', '◀', '◀');
     expect(color().dataset.winner).toBe('C21');
     keys('Fn', 'OK', 'BACK');
     expect(host.querySelectorAll('.active-layer')).toHaveLength(2);

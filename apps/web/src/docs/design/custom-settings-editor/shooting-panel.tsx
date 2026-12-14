@@ -313,7 +313,8 @@ export function ShootingPanel(props: {
       </div>
       <LegendBar
         legend={[
-          ...(grid()
+          ...(!grid() && selected()?.layer ? [{ cap: 'left-right' as const, label: 'LAYER' }] : []),
+          ...(grid() || selected()?.layer
             ? [{ cap: 'rear' as const, label: 'CHANGE' }]
             : selected()?.turn
               ? [{ cap: 'left-right' as const, label: selected()?.moveBinding ? 'MOVE' : 'CHANGE' }]
@@ -327,7 +328,9 @@ export function ShootingPanel(props: {
                 : 'OPEN',
           },
           ...(fnLabel() ? [{ cap: 'fn' as const, label: fnLabel()! }] : []),
-          ...(!grid() && props.kind === 'shooting' ? [{ cap: 'q' as const, label: 'Q MENU' }] : []),
+          ...(!selected()?.layer && props.kind === 'shooting'
+            ? [{ cap: 'q' as const, label: 'Q MENU' }]
+            : []),
           { cap: 'back', label: 'BACK' },
         ]}
         send={(key) => {
