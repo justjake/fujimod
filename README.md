@@ -1,3 +1,5 @@
+<img src="docs/openfugaku.svg" alt="OpenFugaku" width="112" height="112">
+
 # FujiMod
 
 This repo contains open source tooling that can help developers access camera
