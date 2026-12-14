@@ -1,19 +1,19 @@
-//! One authenticated JPEG per connection. Each side contributes fresh randomness.
-//! One session key covers both directions, with disjoint record numbers.
-//! Record 0 proves the phone knows the key before the camera sends metadata.
+//! One authenticated plaintext JPEG per connection. Each side contributes fresh randomness.
+//! One HMAC key covers both directions, with disjoint record numbers.
+//! Record 0 proves the phone knows the pairing secret before the camera sends metadata.
 //! 1 is metadata, 2 is the decision, 3.. are chunks, and MAX is the receipt.
 //! All integers are big endian. Nagle remains enabled.
+#[path = "live_protocol.rs"]
+mod live_protocol;
 use super::{DEADLINE, Options, Result};
 use crate::{Event, Shell, stage::Inbox};
-use chacha20poly1305::{ChaCha20Poly1305, KeyInit, Nonce, aead::Aead};
 use fujimod_fuji_wireless::{
     Photo,
     import::{Destination, Progress},
 };
 use fujimod_photo_metadata::CaptureTime;
 use futures_lite::future::block_on;
-use hkdf::Hkdf;
-use sha2::Sha256;
+use live_protocol::Session;
 use std::{
     io::{self, Read, Write},
     net::{Ipv4Addr, TcpListener, TcpStream},
@@ -107,43 +107,12 @@ impl<'a> Listener<'a> {
     }
 }
 
-struct Session(ChaCha20Poly1305);
-fn nonce(record: u32) -> Nonce {
-    let mut value = Nonce::default();
-    value[8..].copy_from_slice(&record.to_be_bytes());
-    value
-}
-impl Session {
-    fn new(key: &[u8; 32], salt: &[u8; 64]) -> Self {
-        let mut secret = [0; 32];
-        Hkdf::<Sha256>::new(Some(salt), key)
-            .expand(b"FujiMod REC v1", &mut secret)
-            .expect("32 bytes fit in HKDF-SHA256");
-        Self(ChaCha20Poly1305::new((&secret).into()))
-    }
-    fn send(&self, stream: &mut impl Write, record: u32, data: &[u8]) -> Result<()> {
-        let bytes = self
-            .0
-            .encrypt(&nonce(record), data)
-            .map_err(|_| "Could not seal transfer")?;
-        stream.write_all(&bytes)?;
-        Ok(())
-    }
-    fn read(&self, stream: &mut impl Read, record: u32, size: usize) -> Result<Vec<u8>> {
-        let mut bytes = vec![0; size + 16];
-        stream.read_exact(&mut bytes)?;
-        self.0
-            .decrypt(&nonce(record), bytes.as_ref())
-            .map_err(|_| "Invalid transfer record".into())
-    }
-}
-
 fn authenticate(stream: &mut TcpStream, key: &[u8; 32]) -> Result<(Session, Photo)> {
-    let mut salt = [0; 64];
-    stream.read_exact(&mut salt[..32])?;
-    getrandom::fill(&mut salt[32..]).map_err(|_| "No transfer entropy")?;
-    let session = Session::new(key, &salt);
-    let mut response = salt[32..].to_vec();
+    let mut challenges = [0; 64];
+    stream.read_exact(&mut challenges[..32])?;
+    getrandom::fill(&mut challenges[32..]).map_err(|_| "No transfer entropy")?;
+    let session = Session::new(key, &challenges);
+    let mut response = challenges[32..].to_vec();
     session.send(&mut response, 0, &[])?;
     stream.write_all(&response)?;
     let metadata = session.read(stream, 1, 31)?;
@@ -188,7 +157,7 @@ async fn receive(
         session.send(stream, 2, &[STORED])?;
         return Ok(status);
     }
-    // The next session gets a new key. Restart incomplete files from zero.
+    // The next session gets new challenges. Restart incomplete files from zero.
     inbox.resume(camera, &photo).await?;
     status.total = 1;
     status.size = photo.size;

@@ -3,7 +3,7 @@
 The iPhone, iPad and Mac app listens for PC AUTO SAVE on the same Wi-Fi network as
 the camera. The initial targets are X70 1.10 and X100T 1.11. Stock cameras
 start each import from playback. Paired iPhones can also receive
-encrypted JPEGs directly from a paired sender. Pairing on a physical device and
+authenticated plaintext JPEGs directly from a paired sender. Pairing on a physical device and
 shooting-mode transfers on a camera still need qualification.
 
 The instructions below describe the current build. For the next design, see
@@ -530,8 +530,13 @@ See the [architecture decision](SPEC.md#crux-application-architecture).
 ### Receiver and platform adapters
 
 A paired session listens on TCP 55743 and never falls back to PC AUTO SAVE.
-Each side contributes fresh randomness for an HKDF-SHA256 session key.
-ChaCha20-Poly1305 authenticates the receiver before the sender offers metadata.
+Use a trusted network. Anyone who can observe the stream can read the
+JPEG, including Exif, the filename and the capture time.
+Each record carries its plaintext followed by the first 16 bytes of
+HMAC-SHA256 under the pairing key. The authenticated input is the ASCII
+label `FujiMod REC plain v1`, the sender and receiver challenges (32 bytes
+each), the big-endian 32-bit record number and the plaintext. The phone
+proves possession of the key with empty record 0 before the sender offers metadata.
 The receiver requests a JPEG only when it has no valid matching receipt.
 
 Crux requests additional execution time during a transfer. The Apple shell

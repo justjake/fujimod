@@ -1,8 +1,8 @@
 //! Send a JPEG to a paired receiver. The provisioning key stays out of argv and logs.
 //! cargo run --locked --example live -- PHONE RECEIVE.BIN JPEG YYYYMMDDThhmmss [DSCF0001.JPG]
-use chacha20poly1305::{ChaCha20Poly1305, KeyInit, Nonce, aead::Aead};
-use hkdf::Hkdf;
-use sha2::Sha256;
+#[path = "../src/receiver/live_protocol.rs"]
+mod live_protocol;
+use live_protocol::Session;
 use std::{
     env, fs,
     io::{Read, Write},
@@ -11,16 +11,9 @@ use std::{
 };
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-fn nonce(record: u32) -> Nonce {
-    let mut value = Nonce::default();
-    value[8..].copy_from_slice(&record.to_be_bytes());
-    value
-}
-fn reply(stream: &mut TcpStream, cipher: &ChaCha20Poly1305, record: u32) -> Result<u8> {
-    let mut bytes = [0; 17];
-    stream.read_exact(&mut bytes)?;
-    Ok(cipher
-        .decrypt(&nonce(record), bytes.as_ref())
+fn reply(stream: &mut TcpStream, session: &Session, record: u32) -> Result<u8> {
+    Ok(session
+        .read(stream, record, 1)
         .map_err(|_| "Invalid reply")?[0])
 }
 fn main() -> Result<()> {
@@ -48,29 +41,20 @@ fn main() -> Result<()> {
     let mut stream = TcpStream::connect_timeout(&(phone, 55743).into(), timeout)?;
     stream.set_read_timeout(Some(timeout))?;
     stream.set_write_timeout(Some(timeout))?;
-    let mut salt = [0; 64];
-    getrandom::fill(&mut salt[..32]).map_err(|_| "No entropy")?;
-    stream.write_all(&salt[..32])?;
-    stream.read_exact(&mut salt[32..])?;
-    let mut key = [0; 32];
-    Hkdf::<Sha256>::new(Some(&salt), &pairing[..32])
-        .expand(b"FujiMod REC v1", &mut key)
-        .unwrap();
+    let mut challenges = [0; 64];
+    getrandom::fill(&mut challenges[..32]).map_err(|_| "No entropy")?;
+    stream.write_all(&challenges[..32])?;
+    stream.read_exact(&mut challenges[32..])?;
+    let key: [u8; 32] = pairing[..32].try_into()?;
+    let session = Session::new(&key, &challenges);
     pairing.fill(0);
-    let cipher = ChaCha20Poly1305::new((&key).into());
-    let mut tag = [0; 16];
-    stream.read_exact(&mut tag)?;
-    cipher
-        .decrypt(&nonce(0), tag.as_ref())
+    session
+        .read(&mut stream, 0, 0)
         .map_err(|_| "Unpaired receiver")?;
     let mut metadata = format!("{name}{date}").into_bytes();
     metadata.extend((bytes.len() as u32).to_be_bytes());
-    stream.write_all(
-        &cipher
-            .encrypt(&nonce(1), metadata.as_ref())
-            .map_err(|_| "Metadata encryption failed")?,
-    )?;
-    match reply(&mut stream, &cipher, 2)? {
+    session.send(&mut stream, 1, &metadata)?;
+    match reply(&mut stream, &session, 2)? {
         1 => {}
         2 => {
             println!("Already saved. Sent 0 image bytes.");
@@ -79,13 +63,9 @@ fn main() -> Result<()> {
         _ => return Err("Unexpected decision".into()),
     }
     for (index, chunk) in bytes.chunks(8192).enumerate() {
-        stream.write_all(
-            &cipher
-                .encrypt(&nonce(index as u32 + 3), chunk)
-                .map_err(|_| "Image encryption failed")?,
-        )?;
+        session.send(&mut stream, index as u32 + 3, chunk)?;
     }
-    if reply(&mut stream, &cipher, u32::MAX)? != 2 {
+    if reply(&mut stream, &session, u32::MAX)? != 2 {
         return Err("Missing receipt".into());
     }
     println!("Saved {} bytes.", bytes.len());
