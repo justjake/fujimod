@@ -283,6 +283,7 @@ async function idle(model: ReturnType<typeof createUsbCameraModel>, count = 1) {
     for (const camera of model.cameras()) {
       expect(camera.session).toBeUndefined();
       expect(camera.identity).toBeDefined();
+      expect(camera.readingIdentity).toBe(false);
     }
   });
 }
@@ -1046,8 +1047,10 @@ test('a flag result from before unplug/replug cannot latch service mode for the 
   const f = fixture([device]);
   try {
     await vi.waitFor(() => expect(device.configurationReads).toHaveBeenCalledTimes(1));
+    expect(f.model.cameras()[0].readingIdentity).toBe(true);
     device.update({ present: false });
     await vi.waitFor(() => expect(f.model.cameras()[0].present).toBe(false));
+    expect(f.model.cameras()[0].readingIdentity).toBe(false);
     device.update({ present: true });
     await vi.waitFor(() => expect(f.model.cameras()[0].present).toBe(true));
     finish(Uint8Array.of(0));
@@ -1103,6 +1106,7 @@ test.each(['interface selection', 'session acquisition'] as const)(
       await vi.waitFor(() => expect(f.model.cameras()[0]?.problem).toBe(failure.message));
       await vi.waitFor(() => expect(f.model.cameras()[0].session).toBeUndefined());
       expect(f.model.cameras()[0].debugMode).toBe('unknown');
+      expect(f.model.cameras()[0].readingIdentity).toBe(false);
       expect(device.configurationReads).not.toHaveBeenCalled();
       expect(device.releases).not.toHaveBeenCalled();
     } finally {

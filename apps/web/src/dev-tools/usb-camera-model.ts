@@ -323,8 +323,14 @@ export function createUsbCameraModel(overrides: Partial<UsbCameraServices> = {})
   let countdown: ((camera: string, message: string) => Promise<void>) | undefined;
   const publish = () => {
     if (disposed) return;
-    cameraValues = [...entries.values()].map(({ camera }) => ({
+    cameraValues = [...entries.values()].map(({ camera, identityNeeded, identifying }) => ({
       ...camera,
+      readingIdentity:
+        camera.present &&
+        !camera.uncertain &&
+        !camera.problem &&
+        !camera.identity &&
+        (identifying || (identityNeeded && !camera.session)),
       sharing: camera.sharing && { ...camera.sharing, peers: new Map(camera.sharing.peers) },
     }));
     setCameraVersion(++version);
@@ -609,8 +615,8 @@ export function createUsbCameraModel(overrides: Partial<UsbCameraServices> = {})
         entry.camera.debugMode === undefined
       ) {
         entry.camera.debugMode = 'unknown';
-        publish();
       }
+      if (!entry.removed) publish();
       if (entry.identityNeeded) void identity(entry);
       else {
         for (const done of entry.identified.splice(0)) done();

@@ -78,7 +78,12 @@ export function ToolDeck(props: {
       <h1 id="td-title" class="visually-hidden">
         Dev Tools
       </h1>
-      <Show when={!props.usbSupported}>
+      <Show when={props.usbSupported === undefined}>
+        <p class="wb-loading" role="status">
+          Loading Dev Tools…
+        </p>
+      </Show>
+      <Show when={props.usbSupported === false}>
         <p class="td-unsupported" role="status">
           This browser can’t connect to USB. Use Chrome or Edge.
         </p>

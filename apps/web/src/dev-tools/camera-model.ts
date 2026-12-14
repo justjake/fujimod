@@ -54,6 +54,8 @@ export interface Camera {
   goneAt?: number;
   /** Filled by the automatic identity read when the camera appears. */
   identity?: CameraIdentity;
+  /** Initial identity and debug-mode checks are still in progress. */
+  readingIdentity?: boolean;
   /**
    * The debug-mode flag (RAM configuration byte 0xF7), read with the identity
    * and after each debug-mode change. 'unknown' until observed or if the read
