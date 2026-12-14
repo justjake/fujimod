@@ -19,7 +19,10 @@
         "shutter_register": 24,
         "clock_hz": 72000000
       },
-      "still_optical_black": [24, 36],
+      "still_optical_black": [
+        24,
+        36
+      ],
       "basis": "The 26 MP X-Trans CMOS 4 of the X-S20, the sensor family of the X-M5 and X-T3. Read gate (register 0x51 bit 3) and standby gate (register 0 bit 0) follow the X-M5/X-T3 record and are exercised by the stock X-S20 3.30 boot. Fast AF readout: mode table 0x03719b68 / register blob 0x037ccd58 rows 60-65 select register 0x01 = 0x11 (17); during S1 AF-S, stock X-S20 3.30 writes register 0x01 = 17, electronic shutter 0x18/0x19 = 175, and timing generator +0x194 = 354 lines x +0x198 = 526 clocks at 72 MHz (386.7 fps). Still optical black: stock X-S20 3.30 writes a 6276 x 4212 16-bit still RAW and develops 6252 x 4176 from sample 24 of line 36 (RIFP input 36 lines of 0x3180 and 48 bytes into the RAW), read from the registers it programs in the emulator."
     }
   }
