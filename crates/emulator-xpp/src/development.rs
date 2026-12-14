@@ -1286,7 +1286,7 @@ pub fn resample_plane(source: &[u8], s: Scale) -> Result<Vec<Vec<u8>>, String> {
         .collect())
 }
 
-pub use fujimod_emulator_imaging::frame::{Y0L2, y0l2_block};
+use fujimod_emulator_imaging::frame::{Y0L2, y0l2_block};
 
 /// Y, Cb and Cr of pixel `x` of the upper (`line` 0) or lower line of a row
 /// of Y0L2 blocks.
