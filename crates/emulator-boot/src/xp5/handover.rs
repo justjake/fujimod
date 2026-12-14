@@ -257,7 +257,14 @@ pub(crate) fn open(
             });
         }
         let until = session.board.now().saturating_add(slice);
-        if !limits.step(&mut session, quantum, None, Some(until))? {
+        // A refusal in the EL3 stages is the run's stop, reported as the
+        // receiving board reports its own.
+        let stepped = limits
+            .step(&mut session, quantum, None, Some(until))
+            .map_err(|error| {
+                super::run::stop_error(&session.board, request.execution_policy, error)
+            })?;
+        if !stepped {
             return Err("engine handover: the Unicorn stages went quiescent".into());
         }
         for line in session.board.take_console() {

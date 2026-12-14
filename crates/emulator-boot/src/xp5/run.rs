@@ -1128,7 +1128,7 @@ impl RunHost {
 }
 
 /// The board's refusal, with where every core stood, for run records.
-fn stop_error(board: &Board, policy: ExecutionPolicy, error: String) -> String {
+pub(super) fn stop_error(board: &Board, policy: ExecutionPolicy, error: String) -> String {
     let state = board.state();
     eprintln!(
         "FUJIMOD XP5 stop: {}",
