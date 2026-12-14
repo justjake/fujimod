@@ -1,16 +1,17 @@
-<img src="docs/openfugaku.svg" alt="OpenFugaku" width="112" height="112">
-
-# FujiMod
+<h1 align="center">
+  <img src="docs/openfugaku.svg" alt="OpenFugaku" width="112" height="112"><br>
+  Fujimod
+</h1>
 
 This repo contains open source tooling that can help developers access camera
 internals and work on mods. We’re gathering on the
 [FujiHack.org Discord](https://discord.gg/UZXDktvAZP) to collaborate.
 
-If you want to help by testing FujiMod firmware on your camera,
+If you want to help by testing Fujimod firmware on your camera,
 [head to fujimod.com](https://fujimod.com/). Due to copyright, we can’t distribute
-ready-made builds of FujiMod since it’s based on the official firmware. Use the
-homepage to build a FujiMod SD card in your browser. For the X70, **Launch
-Fujimod** downloads the official firmware and runs it with FujiMod in the
+ready-made builds of Fujimod since it’s based on the official firmware. Use the
+homepage to build a Fujimod SD card in your browser. For the X70, **Launch
+Fujimod** downloads the official firmware and runs it with Fujimod in the
 emulator. The firmware file stays on your computer and is never uploaded.
 
 Camera tools, emulation and firmware mods. The browser application lives in
@@ -36,7 +37,7 @@ media; a maintainer deploys new runtimes by hand
 
 ## Planned
 
-The FujiMod firmware modification itself is not yet open source, but we’re
+The Fujimod firmware modification itself is not yet open source, but we’re
 working on it!
 
 ## Rust libraries
@@ -92,7 +93,7 @@ the CPU backend shares one archive per profile.
 
 `cargo nextest run` and `cargo test` build the default debug profile.
 Fast optimized development builds (`--release`, `scripts/python_extension.py`,
-the emulator worker) share `release`, which rebuilds in seconds: FujiMod
+the emulator worker) share `release`, which rebuilds in seconds: Fujimod
 crates at opt-level 2 without LTO, incremental, with dependencies fully
 optimized. `--profile release-web` adds ThinLTO for the web emulator and web wheels; it runs about 5% faster and links for about 40 seconds longer. CI builds its tests with `ci`, which differs from the debug profile only in debug info and incremental state.
 
@@ -132,7 +133,7 @@ the distinction between public tests and firmware-dependent rehearsals.
 
 ## License
 
-FujiMod is distributed under the GNU General Public License, version 2. See
+Fujimod is distributed under the GNU General Public License, version 2. See
 [LICENSE](LICENSE). The emulator runtime links Unicorn Engine, which is GPLv2
 as well; the source and modifications we use are in the
 [`justjake/unicorn`](https://github.com/justjake/unicorn) fork at the commit
