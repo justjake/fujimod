@@ -1096,7 +1096,7 @@ impl Execution {
     ) -> Result<(), String> {
         self.validate_model_snapshot(saved)?;
         if let Some(model) = saved {
-            let state = crate::durable::aarch64_state(raw)?;
+            let state = crate::durable::aarch64_state(raw)?.core();
             if state.pstate() & 0x1c != 4 {
                 return Err("declared AArch64 model snapshot requires AArch64 EL1".into());
             }

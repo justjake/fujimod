@@ -1411,6 +1411,7 @@ mod tests {
         };
         // The body's power-on samples: mode dial at its stock position, film dial at PROVIA.
         let idle = Idle {
+            gpio: &|_| Ok(false),
             adc: &[
                 2713, 4095, 4095, 4095, 4095, 0, 0, 4095, 0, 0, 4095, 4095, 4095, 4095, 4095,
             ],

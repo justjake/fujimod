@@ -75,9 +75,6 @@ impl Spins {
     pub(super) fn any_held(&self) -> bool {
         self.held.iter().any(Option::is_some)
     }
-    pub(super) fn debt(&self) -> &[u64] {
-        &self.debt
-    }
     /// Refuse saved accounting for another processor count.
     pub(super) fn validate_debt(&self, debt: &[u64]) -> Result<(), String> {
         if debt.len() != self.debt.len() {
@@ -87,11 +84,6 @@ impl Spins {
                 self.debt.len()
             ));
         }
-        Ok(())
-    }
-    pub(super) fn restore_debt(&mut self, debt: &[u64]) -> Result<(), String> {
-        self.validate_debt(debt)?;
-        self.debt.copy_from_slice(debt);
         Ok(())
     }
     pub(super) fn counters(&self, core: usize) -> &BTreeMap<&'static str, u64> {
@@ -107,9 +99,7 @@ impl Spins {
         if self.any_held() || self.woken.contains(&true) {
             return Err("spin debt restored while a processor is held".into());
         }
-        if debt.len() != self.debt.len() {
-            return Err("keyframe spin debt does not match the board's processors".into());
-        }
+        self.validate_debt(debt)?;
         self.debt.copy_from_slice(debt);
         Ok(())
     }

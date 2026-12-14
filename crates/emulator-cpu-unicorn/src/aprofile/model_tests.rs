@@ -275,9 +275,9 @@ fn malformed_raw_model_snapshots_are_rejected_before_mutating_the_cpu() {
         let raw: Vec<u8> = serde_json::from_value(wrapper["raw"].clone()).unwrap();
         let mut document: serde_json::Value = crate::durable::decode(&raw).unwrap();
         if corrupt_sctlr {
-            document["architecture"]["armv8a"]["system"][0] = 0x30d00804u64.into();
+            document["architecture"]["armv8a"]["core"]["system"][0] = 0x30d00804u64.into();
         } else {
-            document["architecture"]["armv8a"]["pstate"] = 0x3c0u64.into();
+            document["architecture"]["armv8a"]["core"]["pstate"] = 0x3c0u64.into();
         }
         wrapper["raw"] = serde_json::to_value(crate::durable::encode(&document).unwrap()).unwrap();
         let malformed = crate::durable::encode(&wrapper).unwrap();

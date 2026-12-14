@@ -3296,7 +3296,6 @@ mod tests {
         let mut command = Command::new(0xff948000, sensor, 17).unwrap();
         let mut host = RecordingHost::default();
         for (o, v) in [
-            (0x400, 0),
             (0x400, 0x11),
             (0x42c, 0x22),
             (0x440, 0x0033_0001),

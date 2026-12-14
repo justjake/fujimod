@@ -343,6 +343,7 @@ pub(super) fn open_startup(
                     None,
                     mode,
                     execution_policy,
+                    execution_options,
                     Some(quantum),
                     cold_rom.as_ref(),
                     &loader,

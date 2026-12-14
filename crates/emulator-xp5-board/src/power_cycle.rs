@@ -191,6 +191,7 @@ mod tests {
             resources,
             engine: RunEngine::Unicorn,
             execution_policy: fujimod_emulator_cpu::ExecutionPolicy::Exact,
+            execution_options: Default::default(),
             interrupts: None,
             aprofile: vec![],
             images: vec![],

@@ -105,9 +105,6 @@ impl State {
         if self.active_slice.is_some() || self.parallel.is_some() || self.memory_access {
             return Err("keyframe requires a stopped board".into());
         }
-        if self.spins.any_held() {
-            return Err("keyframe requires all held spins to be settled".into());
-        }
         if self.memory.models_data_cache() {
             return Err("keyframes do not support modeled data-cache state".into());
         }
@@ -256,7 +253,6 @@ impl State {
         self.epoch_instructions
             .clone_from(&saved.epoch_instructions);
         self.accounted.clone_from(&saved.accounted);
-        self.spins.restore_debt(&saved.spin_debt)?;
         self.deadlines.clone_from(&saved.deadlines);
         self.generations.clone_from(&saved.generations);
         self.error.clone_from(&saved.error);
@@ -434,9 +430,6 @@ impl Board {
             .lock()
             .map_err(|_| "exclusive monitors poisoned")?
             .validate_checkpoint(&saved.exclusive)?;
-        if saved.saved.spin_debt.len() != state.spins.debt().len() {
-            return Err("keyframe spin debt does not match the board's processors".into());
-        }
         drop(state);
         // The engines learn the policy only from `set_execution_policy`.
         // Restoring the board's own copy alone would leave them on the policy

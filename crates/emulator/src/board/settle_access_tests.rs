@@ -236,7 +236,7 @@ fn run_with_diagnostic(
     }
     board.set_execution_policy(policy).unwrap();
     board.set_block_execution(blocks);
-    board.set_poll_loops(fast_forward).unwrap().unwrap();
+    board.set_poll_loops(fast_forward).unwrap();
     let words = |words: &[u32]| {
         words
             .iter()
@@ -264,7 +264,7 @@ fn run_with_diagnostic(
     // Polling choice is now checkpointed. Compare identical future run
     // controls after measuring guest state with acceleration on and off.
     let guest_before_option = board.complete_state().unwrap();
-    board.set_poll_loops(true).unwrap().unwrap();
+    board.set_poll_loops(true).unwrap();
     assert_eq!(board.complete_state().unwrap(), guest_before_option);
     let checkpoint = board
         .checkpoint(None)
@@ -650,7 +650,7 @@ fn run_a64(quantum: usize, windows: &[u64], stable: bool, fast_forward: bool) ->
     // Polling choice is now checkpointed. Compare identical future run
     // controls after measuring guest state with acceleration on and off.
     let guest_before_option = board.complete_state().unwrap();
-    board.set_poll_loops(true).unwrap().unwrap();
+    board.set_poll_loops(true).unwrap();
     assert_eq!(board.complete_state().unwrap(), guest_before_option);
     let checkpoint = board
         .checkpoint(None)
@@ -828,7 +828,7 @@ fn m4_atomic_fast_reads_bypass_board_callbacks_in_interactive_mode_only() {
             .unwrap();
         board.set_execution_policy(policy).unwrap();
         board.set_block_execution(blocks);
-        board.set_poll_loops(false).unwrap().unwrap();
+        board.set_poll_loops(false).unwrap();
         let words = |words: &[u32]| {
             words
                 .iter()

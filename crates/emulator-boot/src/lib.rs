@@ -1308,10 +1308,9 @@ fn fit_lens_part(
 #[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
 pub fn open_xp5(resolved: ResolvedConfiguration, startup: xp5::Startup) -> Result<Camera, String> {
     if startup.handover.is_none()
-        && let Some(engines) =
-            xp5::handover::engines(&resolved, startup.mode, startup.execution_policy)?
+        && xp5::handover::needed(&resolved, startup.mode, startup.execution_policy)?
     {
-        return Ok(xp5::handover::open(&resolved, startup, engines, None, None)?.camera);
+        return Ok(xp5::handover::open_with_handover(resolved, startup, None)?.camera);
     }
     open(resolved, StartupInputs::Xp5(startup))
 }

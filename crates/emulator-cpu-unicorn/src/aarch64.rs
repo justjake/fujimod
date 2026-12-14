@@ -47,7 +47,7 @@ impl Core {
         }
         let mut pstate = [0; 8];
         self.read_aarch64(Register::Pstate, &mut pstate)?;
-        Ok(selected_stack(u64::from_le_bytes(pstate)).encoding()? == encoding)
+        Ok(selected_stack(u64::from_le_bytes(pstate)) == Register::Arm64System(register))
     }
 
     fn aarch64_system(
@@ -168,11 +168,13 @@ impl Core {
                 let mut stack = [0; 8];
                 self.read_aarch64(Register::Sp, &mut stack)?;
                 self.write_aarch64(old_stack, &stack)?;
+                // Read the inactive bank before selecting it: afterwards
+                // read_aarch64 exposes the live SP alias for that bank.
+                self.read_aarch64(new_stack, &mut stack)?;
                 let mut pstate_size = width;
                 self.check(unsafe {
                     (self.api.uc_reg_write2)(self.raw, id, bytes.as_ptr().cast(), &mut pstate_size)
                 })?;
-                self.read_aarch64(new_stack, &mut stack)?;
                 let (sp_id, sp_width) = ordinary(Register::Sp)?;
                 let mut sp_size = sp_width;
                 self.check(unsafe {
