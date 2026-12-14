@@ -74,10 +74,13 @@ test('GFX bodies are grouped by their catalog processor', () => {
   expect(group('X-Processor 5').models).toContain('GFX100RF');
 });
 
-test('every started model has a processor group', () => {
-  const listed = new Set(generations.flat().flatMap((group) => group.models));
+test('every started model is listed, under its processor group or Other cameras', () => {
+  const host = homepageTable();
   for (const document of Object.values(cameraProgress).filter(started))
-    expect(listed, document.model).toContain(document.model);
+    expect(
+      host.querySelector(`[aria-label^="${document.model} progress"]`),
+      document.model,
+    ).not.toBeNull();
 });
 
 test('every body the next release ships is outlined in the homepage table', () => {
