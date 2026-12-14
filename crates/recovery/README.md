@@ -265,13 +265,16 @@ x100vi-131` builds it without a unit storage image; with `--prepare-installed-fl
 flash-attached startup as before, and `sd-boot-v1-sd-card-startup` keeps the card-resident setup. Its
 reset stage decodes section 6 in a shared routine as on the GFX100RF 1.14 (edit at `0x2dbc`), and
 the running firmware decodes section 7 itself on core 1 about 0.5 s after the hand-off (`0x156a7b8`,
-edit at `0x156a834`): both go to scratch DRAM so the card's copies, and any `--ram-overlay` edit in
-them, stay. The controller payload cache and the overlays are cleared; the reset stage has no
-erased tail. The loader keeps its own divider 1. The same startup, built from an image of the
-X100VI 1.32 the same way (the reset stage and both edited words are the same bytes), started an
-X100VI 1.32 body from its SD card with the speed build below: about 3 s from power-on to live view
-with `lz4,sdma` (about 50 s for the raw 110 MB image through the internal-flash startup), and a
-`--ram-overlay` mod in section 6 ran.
+edit at `0x156a834`) and section 8 (overlays) at `0x156a9a8` (edit at `0x156aaac`, sole caller
+`0x15adad8`): all three go to scratch DRAM so the SD card's copies, and any `--ram-overlay` edit in
+them, stay. Only the controller payload cache is cleared; the reset stage has no erased tail. The
+loader keeps its own divider 1. Keeping the 1.31 overlays in RAM prevents a cross-version post-shot
+Playback hang on factory X100VI 1.32 bodies where internal 1.32 overlays otherwise jump into
+`+4`-shifted section-7 targets. A pure stock `sd-boot-v1-startup x100vi-131 --speed-loader
+--speed-options lz4,hs,sdma` SD card (`marble_init.bin` `ff2c85fd...35bac136`, `ffboot.bin`
+`288ff29d...d1099108`) booted a physical X100VI 1.32 body to live view and passed post-shot Playback
+(both after save completion and immediately during active save, including Settings -> Playback) without
+hanging.
 
 `--speed-loader` swaps in the speed build of the default card loader (X-H2 SD boot speed). Its
 options stay off unless `--speed-options` names them: `lz4` packs `ffboot.bin` as one LZ4 block per

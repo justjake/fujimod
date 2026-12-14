@@ -6875,6 +6875,12 @@
             "old": 4181722720,
             "new": 3533963264,
             "what": "Decode section 7 to scratch DRAM at 0x20000000 instead of its own address (ldr x0, [x19, #8] becomes mov x0, #0x20000000 in the running firmware's section load 0x156a7b8, which core 1 calls from 0x15ad958 about 0.5 s after the hand-off), so the copy of section 7 that the card put in RAM stays and runs. Without it a mod edit in section 7 was overwritten from the installed flash."
+          },
+          {
+            "address": 22457004,
+            "old": 4181722848,
+            "new": 3533963264,
+            "what": "Decode section 8 (overlays) to scratch DRAM at 0x20000000 instead of its own address (ldr x0, [x23, #8] becomes mov x0, #0x20000000 in the running firmware's overlay load 0x156a9a8, called once from 0x15adad8), so the 1.31 overlays that the SD card put in RAM stay and match section 7 on both 1.31 and 1.32 bodies."
           }
         ],
         "cleared": [
@@ -6882,11 +6888,6 @@
             "address": 266240,
             "size": 221472,
             "what": "Controller payload cache: only the preloaded selector needs it in RAM; with selector 1 the firmware reads the payload from the installed flash."
-          },
-          {
-            "address": 94887936,
-            "size": 15278080,
-            "what": "Overlays: with selector 1 the running firmware decodes them from the installed flash, also when RAM already holds them. On an X-T5 body a card with the overlay bytes here stayed black and the same card with zeros booted."
           }
         ]
       }
