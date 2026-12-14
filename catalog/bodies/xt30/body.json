@@ -526,6 +526,30 @@
       ]
     },
     {
+      "id": "controls-contacts-15-2-15-3",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 15,
+          "pin": 2,
+          "active_level": true
+        },
+        {
+          "kind": "gpio",
+          "port": 15,
+          "pin": 3,
+          "active_level": true
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "xt30-201"
+        ]
+      }
+    },
+    {
       "id": "xt30-boot-flash",
       "kind": "control"
     },
