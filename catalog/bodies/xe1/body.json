@@ -1,0 +1,12 @@
+{
+  "$schema": "https://fujimod.com/schemas/body.schema.json",
+  "schema": 1,
+  "id": "xe1",
+  "soc_id": "exrpro",
+  "storage_slots": [
+    {
+      "id": "sd_card",
+      "basis": "X-E1 owner's manual: one SD card slot (SD, SDHC, SDXC)."
+    }
+  ]
+}
