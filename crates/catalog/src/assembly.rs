@@ -702,6 +702,11 @@ pub enum PeripheralPart {
         /// (+0x194 lines, +0x198 clocks per line), when decoded.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         generator_timing: Option<SensorGeneratorTiming>,
+        /// Optical black of the 16-bit still read-out as the firmware crops it: samples on
+        /// the left of every line, then lines at the top. Absent, 24 samples and 66 lines
+        /// (X-T5 4.31). Read by the modeled still data path.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        still_optical_black: Option<[u16; 2]>,
         /// How these facts were established.
         basis: String,
     },

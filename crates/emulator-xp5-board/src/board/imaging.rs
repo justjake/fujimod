@@ -164,7 +164,10 @@ pub fn register_all(
             channel: 1,
             sixteen_bit_codes: still_raw16_codes()?,
             scene: fujimod_emulator_imaging::frame::still_scene,
-            optical_black: (24, 66),
+            optical_black: match sensor_window {
+                Some(w) => still_optical_black(&w.options)?,
+                None => STILL_OPTICAL_BLACK,
+            },
         })
     } else {
         sensor
@@ -606,9 +609,35 @@ fn still_raw16_codes() -> Result<u8, String> {
     Ok(codes)
 }
 
+/// The still read-out's optical black (samples, lines) where the body's sensor declares none.
+const STILL_OPTICAL_BLACK: (u32, u32) = (24, 66);
+
+fn still_optical_black(options: &toml::Table) -> Result<(u32, u32), String> {
+    let Some(value) = options.get("still_optical_black") else {
+        return Ok(STILL_OPTICAL_BLACK);
+    };
+    let margins = value.as_array().and_then(|a| match a.as_slice() {
+        [samples, lines] => Some((
+            u32::try_from(samples.as_integer()?).ok()?,
+            u32::try_from(lines.as_integer()?).ok()?,
+        )),
+        _ => None,
+    });
+    margins.ok_or_else(|| "imaging-sensor still_optical_black must be [samples, lines]".into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_still_optical_black_follows_the_sensor_option() {
+        let parse = |text: &str| still_optical_black(&toml::from_str(text).unwrap());
+        assert_eq!(parse(""), Ok((24, 66)));
+        assert_eq!(parse("still_optical_black = [24, 36]"), Ok((24, 36)));
+        assert!(parse("still_optical_black = [24]").is_err());
+        assert!(parse("still_optical_black = [-1, 36]").is_err());
+    }
 
     /// The X-T5 4.31 manifest's RESZ and RZL2 windows register as their scaling stubs.
     #[test]

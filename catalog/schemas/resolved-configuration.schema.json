@@ -24563,6 +24563,21 @@
                 }
               ],
               "description": "Register bits that hold the sensor in standby: it streams once it has been\nprogrammed and these bits are clear. They are set at reset. Absent, the sensor\nstreams once programmed."
+            },
+            "still_optical_black": {
+              "description": "Optical black of the 16-bit still read-out as the firmware crops it: samples on\nthe left of every line, then lines at the top. Absent, 24 samples and 66 lines\n(X-T5 4.31). Read by the modeled still data path.",
+              "items": {
+                "format": "uint16",
+                "maximum": 65535,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": [
+                "array",
+                "null"
+              ]
             }
           },
           "required": [
