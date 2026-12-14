@@ -10,7 +10,7 @@
     <clipPath id="glass">
       <circle cx="1900" cy="1770" r="689"/>
     </clipPath>
-    <g id="silhouette" fill="white">
+    <mask id="mark" maskUnits="userSpaceOnUse" x="0" y="0" width="3200" height="3200" fill="white">
       <path id="body" d="
         M100 1076 Q100 956 220 956 H1214 A271 271 0 0 0 1485 685 V650
         H2980 Q3100 650 3100 770 V2355 Q3100 2475 2980 2475
@@ -23,9 +23,6 @@
           M245 876 V765 Q245 731 279 731 H372
           C480 731 446 650 554 650 H666 Q700 650 700 684 V876 Z"/>
       </g>
-    </g>
-    <mask id="mark" maskUnits="userSpaceOnUse" x="0" y="0" width="3200" height="3200">
-      <use href="#silhouette"/>
       <rect id="finder" x="2460" y="773" width="495" height="330" rx="42" fill="black"/>
       <path id="seams" fill="none" stroke="black" stroke-width="110" d="
         M0 1280 H3200 M100 1280 H420 Q535 1280 555 1410
@@ -39,6 +36,9 @@
       </g>
     </mask>
   </defs>
-  <use id="outline" href="#silhouette" stroke="white" stroke-width="180" stroke-linejoin="round"/>
+  <path id="outline" fill="white" d="
+    M10 1076 C10 872 155 914 155 765 Q155 641 279 641 H352
+    C430 641 430 560 554 560 H2980 Q3190 560 3190 770
+    V2355 Q3190 2565 2980 2565 H220 Q10 2565 10 2355 Z"/>
   <rect id="camera" fill="black" width="3200" height="3200" mask="url(#mark)"/>
 </svg>
