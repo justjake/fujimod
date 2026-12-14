@@ -1634,27 +1634,51 @@ mod tests {
             .find(|c| c.id == "mode_dial")
             .unwrap();
         assert!(dial.unavailable.is_none(), "{:?}", dial.unavailable);
-        assert_eq!(dial.positions.len(), 11);
-        let mut bands = Vec::new();
-        let mut sr_auto = None;
-        for position in &dial.positions {
-            let [key] = position.keys.as_slice() else {
-                panic!("expected one key for {}", position.position);
+        let expected = [
+            ("C1", "C1", 50, 137),
+            ("M (MANUAL)", "MANUAL", 138, 227),
+            ("A (APERTURE PRIORITY AE)", "APERTURE", 228, 317),
+            ("S (SHUTTER PRIORITY AE)", "SHUTTER", 318, 407),
+            ("P", "PROGRAM", 408, 497),
+            ("S (ADVANCED SR AUTO)", "EXR", 498, 589),
+            ("B (AUTO)", "AUTO", 590, 681),
+            ("Adv. (ADVANCED)", "ADVANCE", 682, 776),
+            ("SP (SCENE POSITION)", "SP", 777, 872),
+            ("F (MOVIE)", "MOVIE", 873, 972),
+            ("C2", "C2", 973, 1024),
+        ];
+        assert_eq!(dial.positions.len(), expected.len());
+        for (position, key_name, lower, upper) in expected {
+            let row = dial
+                .positions
+                .iter()
+                .find(|entry| entry.position == position)
+                .unwrap_or_else(|| panic!("missing position {position}"));
+            let [key] = row.keys.as_slice() else {
+                panic!("expected one key for {position}");
             };
-            let input = super::analog_key(&selection, key).unwrap().unwrap();
+            assert_eq!(key.as_str(), key_name);
+            let input = super::analog_key(&selection, key_name).unwrap().unwrap();
             assert_eq!(input.channel, 3);
-            let super::AdcInterval::Literal { lower, upper, .. } = input.band else {
-                panic!("expected a fixed band for {key}");
+            assert_eq!(input.analog_levels, 1024);
+            assert!(u32::from(upper) <= input.analog_levels);
+            let super::AdcInterval::Literal {
+                lower: actual_lower,
+                upper: actual_upper,
+                ..
+            } = input.band
+            else {
+                panic!("expected a fixed band for {key_name}");
             };
-            if position.position == "S (ADVANCED SR AUTO)" {
-                assert_eq!(key.as_str(), "EXR");
-                sr_auto = Some((lower, upper));
-            }
-            bands.push((lower, upper));
+            assert_eq!((actual_lower, actual_upper), (lower, upper));
         }
-        assert_eq!(sr_auto, Some((498, 589)));
-        bands.sort_unstable();
-        assert!(bands.windows(2).all(|pair| pair[0].1 < pair[1].0));
+        let records: std::collections::BTreeSet<u32> = dial
+            .input
+            .values()
+            .flatten()
+            .filter_map(|wire| wire.scanner_record.map(|record| record.physical))
+            .collect();
+        assert_eq!(records.len(), dial.positions.len());
     }
 
     #[test]

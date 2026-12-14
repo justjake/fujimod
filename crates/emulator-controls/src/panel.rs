@@ -17,6 +17,7 @@ use fujimod_emulator_devices::parts::{
 use crate::{Calibration, graph::Nodes, mask::Mask};
 
 /// Why one control cannot be offered; the rest of the panel still compiles.
+#[derive(Debug)]
 pub struct Unresolved(pub String);
 
 impl From<&str> for Unresolved {
@@ -143,10 +144,16 @@ pub(crate) fn interval_mask(
             (low, high)
         }
     };
-    if !(low <= high && high < analog_levels) {
+    // An inclusive upper bound may sit one past the converter's last level.
+    // Intersect the interval with the levels the converter can report, and
+    // reject bounds that admit no representable sample.
+    let Some(last) = analog_levels.checked_sub(1) else {
+        return Err("ADC calibration is outside the converter range".into());
+    };
+    if low > high || low > last {
         return Err("ADC calibration is outside the converter range".into());
     }
-    let mut mask = Mask::range(low, high);
+    let mut mask = Mask::range(low, high.min(last));
     for excluded in interval.exclusions() {
         mask = mask.difference(&interval_mask(excluded, calibration, analog_levels)?);
     }
@@ -849,5 +856,137 @@ mod calibration_tests {
         assert!(interval_mask(&interval, Some(&vec![0; 4]), 1024).is_err());
         assert!(interval_mask(&interval, Some(&vec![0xff; 4]), 1024).is_err());
         assert!(interval_mask(&interval, Some(&vec![0, 0, 29, 0]), 1024).is_ok());
+        assert_eq!(
+            interval_mask(&interval, Some(&vec![0xcd, 0x03, 0x00, 0x04]), 1024).unwrap(),
+            Mask::range(973, 1023)
+        );
+        assert!(interval_mask(&interval, Some(&vec![0xcd, 0x03, 0xf4, 0x01]), 1024).is_err());
+    }
+
+    #[test]
+    fn literal_band_intersects_representable_adc_domain() {
+        let interval = AdcInterval::Literal {
+            lower: 973,
+            upper: 1024,
+            when: None,
+            unless: Vec::new(),
+        };
+        let mask = interval_mask(&interval, None, 1024).unwrap();
+        assert_eq!(mask, Mask::range(973, 1023));
+        assert!(mask.contains(1023));
+        assert!(!mask.contains(1024));
+    }
+
+    #[test]
+    fn reversed_or_unrepresentable_adc_bands_are_rejected() {
+        for (lower, upper) in [(500, 400), (1024, 1024), (1025, 2000)] {
+            let interval = AdcInterval::Literal {
+                lower,
+                upper,
+                when: None,
+                unless: Vec::new(),
+            };
+            assert!(
+                interval_mask(&interval, None, 1024).is_err(),
+                "{lower}..={upper} must be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn x20_mode_dial_compiles_with_all_eleven_positions_including_c2() {
+        let catalog = fujimod_catalog::reference::ReferenceCatalog::bundled().unwrap();
+        let camera = catalog.resolve_firmware("x20-103").unwrap();
+        let located = fujimod_catalog_wiring::locate(&camera).unwrap();
+        let body: serde_json::Value =
+            serde_json::from_str(include_str!("../../../catalog/bodies/x20/body.json")).unwrap();
+        let board = &body["hardware"]["board"];
+        let mut construction = board["construction"].clone();
+        let inputs = &board["native_device_inputs"];
+        for node in construction["nodes"].as_array_mut().unwrap() {
+            let name = node["name"].as_str().unwrap();
+            let Some(device) = inputs.get(name) else {
+                continue;
+            };
+            let mut model = node["model"].as_object().unwrap().clone();
+            let mut options = model
+                .remove("hardware")
+                .and_then(|hardware| hardware.as_object().cloned())
+                .unwrap_or_default();
+            for (key, value) in device.as_object().unwrap() {
+                if key != "kind" {
+                    options.insert(key.clone(), value.clone());
+                }
+            }
+            if !options.is_empty() {
+                model.insert("options".into(), serde_json::Value::Object(options));
+            }
+            node["model"] = serde_json::Value::Object(model);
+        }
+        let extent = 1u64 << 32;
+        let definition = serde_json::json!({
+            "devices": construction,
+            "execution": {
+                "ram": [{"base": 0, "size": extent}],
+                "mappings": [{"core": 0, "address": 0, "physical": 0, "size": extent}],
+            },
+        });
+        let controls = crate::compile_provisional(&located, &definition, 12_000_000).unwrap();
+        assert!(
+            controls
+                .problems
+                .iter()
+                .all(|problem| problem.control != "mode_dial")
+        );
+        let dial = controls
+            .confirmation
+            .catalog
+            .iter()
+            .find(|control| control.id == "mode_dial")
+            .unwrap();
+        assert!(dial.supported);
+        assert_eq!(dial.initial.as_deref(), Some("C1"));
+        let positions = dial.positions.as_ref().unwrap();
+        assert_eq!(positions.len(), 11);
+        assert_eq!(
+            positions
+                .iter()
+                .map(|choice| choice.id.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "B (AUTO)",
+                "Adv. (ADVANCED)",
+                "SP (SCENE POSITION)",
+                "S (ADVANCED SR AUTO)",
+                "P",
+                "S (SHUTTER PRIORITY AE)",
+                "A (APERTURE PRIORITY AE)",
+                "M (MANUAL)",
+                "C1",
+                "C2",
+                "F (MOVIE)",
+            ]
+        );
+        let actuator = controls
+            .confirmation
+            .actuators
+            .iter()
+            .find(|actuator| actuator.id == "mode_dial")
+            .unwrap();
+        assert_eq!(actuator.states.len(), 11);
+        let c2 = actuator
+            .states
+            .iter()
+            .find(|state| state.position == "C2")
+            .unwrap();
+        assert!(!c2.ready.is_empty());
+        assert_eq!(c2.expected.len(), 11);
+        assert_eq!(
+            c2.expected
+                .iter()
+                .filter(|check| check.bytes == [1])
+                .count(),
+            1
+        );
     }
 }
