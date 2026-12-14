@@ -474,15 +474,18 @@ fn texture_color(
     let at = (v.clamp(0, texture.height as i64 - 1) * texture.width as i64
         + u.clamp(0, texture.width as i64 - 1)) as usize;
     let texel = image[at];
-    let source = transform_color(
-        [
-            texel[0] as f64 / 255.0,
-            texel[1] as f64 / 255.0,
-            texel[2] as f64 / 255.0,
-            texel[3] as f64 / 255.0,
-        ],
-        transform,
-    );
+    let mut color = texel.map(|value| value as f64 / 255.0);
+    // Premultiplied texels straighten as premultiplied gradients do.
+    if texture.premultiplied {
+        if color[3] != 0.0 {
+            for k in 0..3 {
+                color[k] /= color[3];
+            }
+        } else {
+            color = [0.0; 4];
+        }
+    }
+    let source = transform_color(color, transform);
     let scale = if valid { 1.0 } else { 0.0 };
     [
         source[0] * scale,

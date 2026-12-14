@@ -229,6 +229,9 @@ pub struct Texture {
     pub valid_width: i64,
     pub valid_height: i64,
     pub matrix: Affine,
+    /// Texture control (0x156) bit 5: texels hold premultiplied color, which
+    /// the sampler divides by alpha (OpenVG `*_PRE` image formats).
+    pub premultiplied: bool,
 }
 
 /// Color storage selected by the fill target-format register.
@@ -529,7 +532,7 @@ pub fn batch_parsed(
         if paint != 0 {
             let needed = [0x143u32, 0x153, 0x152, 0x155, 0x156, 0x117, 0x118];
             if needed.iter().any(|k| !f.contains(*k))
-                || f.at(0x156) != 0
+                || f.at(0x156) & !0x20 != 0
                 || f.at(0x143) != 6
                 || f.at(0x153) != 6
                 || draw.stroke
@@ -575,6 +578,7 @@ pub fn batch_parsed(
                 valid_width: valid.0 as i64,
                 valid_height: valid.1 as i64,
                 matrix: affine(f, 0x10c, true, false)?,
+                premultiplied: f.at(0x156) & 0x20 != 0,
             });
         }
         draws.push(draw);
