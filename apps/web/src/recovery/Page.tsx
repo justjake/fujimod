@@ -6,14 +6,12 @@ import { zipBlob } from '@fujimod/emulator-ui/archive';
 import { catalog as reference, initialize } from 'fujimod';
 import { shownError } from '@fujimod/emulator-ui/ui/shown-error';
 
-import { recoverySource } from './source';
+import { recoverySource, recoverySources } from './source';
 import type { MirroredFirmware } from '../cameras/fetch-firmware';
 import { recoveryCameras, recoveryPlan } from './identify';
 import type { LibraryFirmware } from '../cameras/store';
 import { FirmwarePicker } from '../cameras/FirmwarePicker';
 import { createFirmwareLibrary, type FirmwareLibrary } from '../cameras/firmware-library';
-import { firmwareDownloads } from '../cameras/firmware-downloads';
-import type { Catalog, Firmware } from '../catalog';
 import { Steps, Step, FileList } from '../install/Steps';
 import { FormatGuide } from '../install/FormatGuide';
 import { FirmwareDownloads, type DownloadRow } from '../cameras/FirmwareDownloads';
@@ -24,7 +22,6 @@ import './recovery.css';
 import { firmwareDownloadName } from '../firmware-download';
 
 declare const __FUJIMOD_BUILD_SHA__: string;
-declare const __FUJIMOD_INITIAL_CATALOG__: Catalog;
 
 export default function Recovery() {
   const library = createFirmwareLibrary();
@@ -48,7 +45,7 @@ export function RecoveryForm(props: { library: FirmwareLibrary; model?: string }
   const [buildError, setBuildError] = createSignal('');
   const [downloadType, setDownloadType] = createSignal<SdCardUtilityDownload>('system');
   const [cameras, setCameras] = createSignal<DownloadRow[]>([]);
-  const [mirrored, setMirrored] = createSignal<Firmware[]>([]);
+  const [mirrored, setMirrored] = createSignal<MirroredFirmware[]>([]);
   const [mirrorSelection, setMirrorSelection] = createSignal('');
   const [source, setSource] = createSignal<MirroredFirmware>();
   const [mirrorFailed, setMirrorFailed] = createSignal(false);
@@ -81,17 +78,10 @@ export function RecoveryForm(props: { library: FirmwareLibrary; model?: string }
           setSource(recoverySource(model, (id) => supported.some((f) => f.firmware_id === id)));
         } else
           setMirrored(
-            __FUJIMOD_INITIAL_CATALOG__.firmwares
-              .filter((firmware) => {
-                if (!firmwareDownloads[firmware.id]) return false;
-                const recovery = recoveryPlan(firmware.id);
-                return recovery.canBuild || recovery.greenLedFiles.length > 0;
-              })
-              .sort(
-                (a, b) =>
-                  a.model.localeCompare(b.model, 'en', { numeric: true }) ||
-                  b.version.localeCompare(a.version, 'en', { numeric: true }),
-              ),
+            recoverySources((id) => {
+              const recovery = recoveryPlan(id);
+              return recovery.canBuild || recovery.greenLedFiles.length > 0;
+            }),
           );
         setCatalogReady(true);
       })
