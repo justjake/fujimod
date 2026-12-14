@@ -105,7 +105,10 @@ impl Recipe {
             .ok_or_else(|| image::Error::Invalid("Missing RAM plan".into()))?;
         let ram = image::transform(&fujimod_firmware::invert(source), plan)?;
         let options = StartupOptions {
-            internal_flash: self.xp5.as_ref().is_some_and(|s| s.card_boot.is_some()),
+            internal_flash: self
+                .xp5
+                .as_ref()
+                .is_some_and(|s| s.card_boot.is_some() && s.stock_selector.is_none()),
             ..StartupOptions::default()
         };
         self.build_startup_with_overlay(source, options, &overlay(&gate, &ram)?)
@@ -143,5 +146,17 @@ mod tests {
         let recipe = Recipe::bundled("xt5-431").unwrap().unwrap();
         let error = recipe.build_debug_gate(&[]).unwrap_err().to_string();
         assert!(error.contains("declares no debug gate"), "{error}");
+    }
+
+    #[test]
+    fn the_x100vi_gate_is_declared_and_builds_a_valid_veneer() {
+        let gate = bundled("x100vi-131").unwrap().unwrap();
+        assert_eq!(gate.reader.address, 0x0156_9778);
+        assert_eq!(gate.map_key.address, 0x0156_9674);
+        assert_eq!(gate.configuration_pointer, 0x0211_c1c8);
+        assert_eq!(gate.region, 0x00e2_0000);
+        let bytes = region(&gate, 0xa9be_7bfd).unwrap();
+        assert_eq!(bytes.len(), 88);
+        assert!(branch(gate.reader.address as u64, gate.region + ENTRY, false).is_ok());
     }
 }

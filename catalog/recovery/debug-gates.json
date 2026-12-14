@@ -13,5 +13,20 @@
     },
     "configuration_pointer": 34238008,
     "region": 13172736
+  },
+  {
+    "firmware_id": "x100vi-131",
+    "reader": {
+      "address": 22452088,
+      "size": 40,
+      "sha256": "0575ccdb1ad373a99f8f4a238fb3d7bdcba3045bf7bcf9356144daf093c1fb2d"
+    },
+    "map_key": {
+      "address": 22451828,
+      "size": 184,
+      "sha256": "690ab94a7caa4a0694098fc60d30406bd929424c57bfadf6d8075e6e77347c3f"
+    },
+    "configuration_pointer": 34718152,
+    "region": 14811136
   }
 ]
