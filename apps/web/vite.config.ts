@@ -3,6 +3,7 @@ import { prepareScenePreviews } from '../../scripts/assets/scene-previews.ts';
 
 import { uiLint } from '../../packages/emulator-ui/lint';
 import { runtimeHeaders } from './src/security';
+import compression from 'compression';
 import { defineConfig } from 'vite-plus';
 import { loadEnv, normalizePath, type Plugin, type Connect } from 'vite';
 import solid from '@solidjs/vite-plugin';
@@ -282,6 +283,14 @@ export default defineConfig(({ mode, command }) => ({
     ),
   },
   plugins: [
+    {
+      name: 'compress-development-responses',
+      enforce: 'pre',
+      configureServer(server) {
+        // Vite serves transformed modules and /@fs/ WASM outside the media routes.
+        server.middlewares.use(compression({ level: 4 }) as Connect.NextHandleFunction);
+      },
+    },
     siteReleaseData(),
     siteFeatureMedia(
       loadEnv(mode, process.cwd(), 'FUJIMOD_').FUJIMOD_MEDIA_ROOT,

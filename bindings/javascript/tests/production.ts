@@ -3,8 +3,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { initialize, usb, catalog } from '../dist/index.js';
 import * as raw from '../pkg/fujimod.js';
-await initialize({
+const startup = initialize({
   module_or_path: await readFile(new URL('../pkg/fujimod_bg.wasm', import.meta.url)),
+});
+await test('concurrent callers share the pending WASM initialization', async () => {
+  assert.equal(initialize(), startup);
+  await startup;
 });
 await test('production wasm decompresses the embedded reference catalog', () => {
   const selection = catalog.selections().find(({ firmware }) => firmware.id === 'x70-110');

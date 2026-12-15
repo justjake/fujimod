@@ -1191,7 +1191,10 @@ const page =
 
 /** The browser page owns this instance across component and module hot swaps. */
 export function pageCameraModel(): CameraModel {
-  if (!page) return runWithOwner(null, () => createUsbCameraModel());
+  if (!page)
+    return runWithOwner(null, () =>
+      createUsbCameraModel({ initialize: async () => {}, discover: async () => [] }),
+    );
   if (page.__fujimodCameraModel) return page.__fujimodCameraModel;
   const model = runWithOwner(null, () => createUsbCameraModel());
   page.__fujimodCameraModel = model;
