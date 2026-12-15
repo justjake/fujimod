@@ -155,6 +155,7 @@ struct Client<F> {
     /// Keep one qualified session for every operation until Close, for a
     /// one-shot command; a mount releases ff80 between bursts instead.
     hold: bool,
+    capture_wait: crate::capture::Wait,
 }
 const READ_IDLE: Duration = Duration::from_millis(20);
 
@@ -322,6 +323,16 @@ impl<F: Sessions> Client<F> {
         let result = async {
             match op {
                 Operation::Card(requests) => {
+                    if let Some(capability) = &self.capability {
+                        crate::capture::wait_for_idle(
+                            &mut session,
+                            self.limits,
+                            &capability.capture_busy,
+                            self.capture_wait,
+                        )
+                        .await?;
+                        phase("capture_idle");
+                    }
                     if self.service.is_none()
                         && let Some(facts) =
                             self.capability.as_ref().and_then(|c| c.service.as_ref())
@@ -640,6 +651,7 @@ impl UsbDevice {
                         fatal: worker_fatal,
                         lease: None,
                         hold,
+                        capture_wait: crate::capture::Wait::CAPTURE,
                     };
                     let preflight = if has_card {
                         Operation::Card(vec![Request::ReadDirectory {

@@ -15,7 +15,12 @@
   "service": {
     "allocate": 12557540,
     "release": 12557572,
-    "configuration_pointer": 12581772,
+    "bootstrap": {
+      "name": "bulk_query_source",
+      "address": 17874792,
+      "size": 56,
+      "sha256": "8b8b35466e034bf9532f87087c0a3f4fa2ca0f8e10dc952fb5b1423022e1968c"
+    },
     "cache_clean": 271932,
     "instruction_invalidate": 272160,
     "barrier": 277300,
@@ -333,5 +338,17 @@
         "sha256": "4f5e46f3fcacb11933fd0f5e8fc33ae5837f738e38902a0e475c040ac5897890"
       }
     ]
-  }
+  },
+  "capture_busy": [
+    {
+      "name": "record_transition_save",
+      "address": 23156178,
+      "size": 2
+    },
+    {
+      "name": "completion_token_slots",
+      "address": 13059020,
+      "size": 64
+    }
+  ]
 }

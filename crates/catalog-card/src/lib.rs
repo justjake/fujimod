@@ -25,6 +25,25 @@ pub struct FirmwareCard {
     /// the complete file namespace. The client supplies its compiled helper.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub service: Option<QueryService>,
+    /// Stock RAM that is nonzero from the shutter press until the photo files
+    /// are written. Clients wait for every byte to read zero before starting
+    /// card work; an empty list means the body declares no such state.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub capture_busy: Vec<BusyRange>,
+}
+
+/// Stock RAM that is busy while any byte reads nonzero.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify)
+)]
+#[serde(deny_unknown_fields)]
+pub struct BusyRange {
+    pub name: String,
+    pub address: u32,
+    pub size: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -37,7 +56,11 @@ pub struct FirmwareCard {
 pub struct QueryService {
     pub allocate: u32,
     pub release: u32,
-    pub configuration_pointer: u32,
+    /// Stock code that holds the 32-byte allocation call stub during setup:
+    /// a routine only the diagnostic query selector calls, so it never runs
+    /// while setup borrows the selector's callback slot. Its bytes are
+    /// checked before the stub replaces them and restored afterwards.
+    pub bootstrap: CodeCheck,
     pub cache_clean: u32,
     pub instruction_invalidate: u32,
     pub barrier: u32,
@@ -191,8 +214,19 @@ impl FirmwareCard {
                 }
             ) || service.functions.len() != 20
                 || service.functions.iter().any(|n| *n == 0 || n % 4 != 0)
-                || service.configuration_pointer == 0
-                || service.configuration_pointer % 4 != 0
+                || service.bootstrap.address % 4 != 0
+                || service.bootstrap.size < 32
+                || service
+                    .bootstrap
+                    .address
+                    .checked_add(service.bootstrap.size)
+                    .is_none_or(|end| end > 1u64 << 32)
+                || service.bootstrap.sha256.len() != 64
+                || !service
+                    .bootstrap
+                    .sha256
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit())
                 || service.worker_slots == 0
                 || service.worker_slots % 4 != 0
             {
@@ -228,6 +262,16 @@ impl FirmwareCard {
                 {
                     return Err("Unpinned owned file-service primitive".into());
                 }
+            }
+        }
+        for (i, busy) in self.capture_busy.iter().enumerate() {
+            if busy.name.is_empty()
+                || busy.size == 0
+                || busy.size > 256
+                || u64::from(busy.address) + u64::from(busy.size) > 1u64 << 32
+                || self.capture_busy[..i].iter().any(|b| b.name == busy.name)
+            {
+                return Err("Invalid capture busy range".into());
             }
         }
         match &self.mechanism {

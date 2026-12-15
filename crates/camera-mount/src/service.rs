@@ -72,6 +72,40 @@ async fn write(
         "Owned service write readback differs",
     )
 }
+/// The stock routine that holds the call stub: its checked bytes, read
+/// through both aliases, and the stub's address. The stub needs no data that
+/// stock reads or saves; the routine runs only through the callback slot that
+/// every stub call borrows.
+async fn bootstrap(
+    session: &mut Session,
+    limits: DebugMemoryLimits,
+    bulk: Option<&FirmwareBulk>,
+    facts: &QueryService,
+) -> Result<(u32, Vec<u8>)> {
+    let check = &facts.bootstrap;
+    let address = u32::try_from(check.address).map_err(|_| Error::AddressOverflow)?;
+    let size = u32::try_from(check.size).map_err(|_| Error::InvalidLength)?;
+    require(
+        address & ALIAS == 0 && size >= 32,
+        "Invalid bootstrap routine",
+    )?;
+    if let Some(bulk) = bulk {
+        require(
+            bulk.window.address <= u64::from(address | ALIAS)
+                && u64::from(address | ALIAS) + u64::from(size)
+                    <= bulk.window.address + bulk.window.size,
+            "Bootstrap routine outside DRAM",
+        )?;
+    }
+    let routine = read(session, limits, address | ALIAS, size).await?;
+    require(
+        format!("{:x}", sha2::Sha256::digest(&routine)) == check.sha256,
+        "Bootstrap routine differs from the stock code",
+    )?;
+    let original = read(session, limits, address, 32).await?;
+    require(original == routine[..32], "Bootstrap aliases disagree")?;
+    Ok((address, original))
+}
 #[derive(Clone)]
 struct Query {
     slot: u32,
@@ -266,8 +300,6 @@ impl Service {
             word(&read(session, limits, query.slot, 4).await?) == query.stock,
             "Query callback is occupied",
         )?;
-        let configuration =
-            word(&read(session, limits, facts.configuration_pointer, 4).await?) & !ALIAS;
         let slots = read(session, limits, facts.worker_slots, 100).await?;
         require(
             slots.as_chunks::<20>().0.iter().any(|row| {
@@ -275,17 +307,7 @@ impl Service {
             }),
             "CPU1 synchronization worker is unavailable or busy",
         )?;
-        require(
-            bulk.window.address <= u64::from(configuration | ALIAS)
-                && u64::from(configuration | ALIAS) + 256 <= bulk.window.address + bulk.window.size,
-            "Configuration scratch outside DRAM",
-        )?;
-        let bootstrap = configuration + 0x80;
-        let original = read(session, limits, bootstrap, 32).await?;
-        require(
-            read(session, limits, bootstrap | ALIAS, 32).await? == original,
-            "Bootstrap aliases disagree",
-        )?;
+        let (bootstrap, original) = bootstrap(session, limits, Some(bulk), facts).await?;
         let mut stub = CALL.to_vec();
         stub.resize(32, 0);
         let mut raw = None;
@@ -328,10 +350,9 @@ impl Service {
             )?;
             raw = Some(allocated);
             for (at, size) in [
-                (configuration, 256),
+                (bootstrap, facts.bootstrap.size as u32),
                 (query.slot, 4),
                 (query.outputs, 8),
-                (facts.configuration_pointer, 4),
             ]
             .into_iter()
             .chain(
@@ -444,14 +465,7 @@ impl Service {
             session.invalidate_completion();
             return Err(Error::CompletionUnknown);
         }
-        let configuration =
-            word(&read(session, limits, self.facts.configuration_pointer, 4).await?) & !ALIAS;
-        let bootstrap = configuration + 0x80;
-        let original = read(session, limits, bootstrap, 32).await?;
-        require(
-            read(session, limits, bootstrap | ALIAS, 32).await? == original,
-            "Bootstrap aliases disagree",
-        )?;
+        let (bootstrap, original) = bootstrap(session, limits, None, &self.facts).await?;
         let mut stub = CALL.to_vec();
         stub.resize(32, 0);
         let result = async {

@@ -142,14 +142,18 @@ fn fixture() -> (
     state.number(0x2000, 0x3000);
     state.number(0x300c, 0x9000);
     state.put(0x4000, &words(&[0x4e7283c0, 1 << 20]));
-    state.number(0x5000, 0x40006000);
-    state.put(0x6080, &[0xa5; 32]);
+    state.put(0x6080, &[0xa5; 56]);
     state.number(0x7000, 0x77);
     state.number(0x7004, 1);
     let facts = QueryService {
         allocate: 0x8000,
         release: 0x8004,
-        configuration_pointer: 0x5000,
+        bootstrap: fujimod_catalog_bulk::CodeCheck {
+            name: "bulk_query_source".into(),
+            address: 0x6080,
+            size: 56,
+            sha256: format!("{:x}", sha2::Sha256::digest([0xa5; 56])),
+        },
         cache_clean: 0x8008,
         instruction_invalidate: 0x800c,
         barrier: 0x8010,
@@ -192,7 +196,7 @@ fn fixture() -> (
 fn restored(s: &State) {
     assert_eq!(s.word(0x300c), 0x9000);
     assert_eq!(s.bytes(0x4000, 8), words(&[0x4e7283c0, 1 << 20]));
-    assert_eq!(s.bytes(0x6080, 32), [0xa5; 32]);
+    assert_eq!(s.bytes(0x6080, 56), [0xa5; 56]);
 }
 #[test]
 fn setup_and_release_use_separate_sessions_and_restore_borrowed_words() {
@@ -223,7 +227,7 @@ fn setup_and_release_use_separate_sessions_and_restore_borrowed_words() {
     });
 }
 #[test]
-fn completed_setup_refusal_frees_its_allocation_and_restores_scratch() {
+fn completed_setup_refusal_frees_its_allocation_and_restores_the_bootstrap_routine() {
     block_on(async {
         let (state, facts, bulk, limits) = fixture();
         state.lock().unwrap().refuse_init = true;
@@ -311,8 +315,31 @@ fn install_and_release_batch_their_camera_commands() {
         let install = std::mem::take(&mut state.lock().unwrap().commands);
         service.release(&mut session, limits).await.unwrap();
         let release = state.lock().unwrap().commands;
-        assert_eq!(install, [105, 71, 20], "install [reads, writes, queries]");
-        assert_eq!(release, [56, 30, 11], "release [reads, writes, queries]");
+        assert_eq!(install, [104, 71, 20], "install [reads, writes, queries]");
+        assert_eq!(release, [55, 30, 11], "release [reads, writes, queries]");
         restored(&state.lock().unwrap());
+    });
+}
+
+#[test]
+fn a_changed_bootstrap_routine_refuses_before_any_write() {
+    block_on(async {
+        let (state, facts, bulk, limits) = fixture();
+        state.lock().unwrap().put(0x60b0, &[0]);
+        let mut session = peer_session(Device(state.clone()), 1 << 20, None)
+            .await
+            .unwrap();
+        let error = Service::install(&mut session, limits, &bulk, &facts)
+            .await
+            .err()
+            .unwrap();
+        assert!(
+            error.to_string().contains("Bootstrap routine differs"),
+            "{error}"
+        );
+        session.close().await.unwrap();
+        let s = state.lock().unwrap();
+        assert_eq!(s.commands[1], 0, "no camera write");
+        assert_eq!(s.allocations, 0);
     });
 }

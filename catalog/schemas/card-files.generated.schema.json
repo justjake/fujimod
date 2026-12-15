@@ -1,5 +1,30 @@
 {
   "$defs": {
+    "BusyRange": {
+      "additionalProperties": false,
+      "description": "Stock RAM that is busy while any byte reads nonzero.",
+      "properties": {
+        "address": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        },
+        "size": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "address",
+        "size"
+      ],
+      "type": "object"
+    },
     "CodeCheck": {
       "additionalProperties": false,
       "description": "Stock code bytes identified by their SHA-256.",
@@ -369,6 +394,10 @@
           "minimum": 0,
           "type": "integer"
         },
+        "bootstrap": {
+          "$ref": "#/$defs/CodeCheck",
+          "description": "Stock code that holds the 32-byte allocation call stub during setup:\na routine only the diagnostic query selector calls, so it never runs\nwhile setup borrows the selector's callback slot. Its bytes are\nchecked before the stub replaces them and restored afterwards."
+        },
         "cache_clean": {
           "format": "uint32",
           "minimum": 0,
@@ -379,11 +408,6 @@
             "$ref": "#/$defs/CodeCheck"
           },
           "type": "array"
-        },
-        "configuration_pointer": {
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
         },
         "functions": {
           "description": "Stock file, dispatch, and cursor entrypoints in the helper ABI's order.",
@@ -418,7 +442,7 @@
       "required": [
         "allocate",
         "release",
-        "configuration_pointer",
+        "bootstrap",
         "cache_clean",
         "instruction_invalidate",
         "barrier",
@@ -438,6 +462,13 @@
       "const": "https://fujimod.com/schemas/card-files.generated.schema.json",
       "description": "Stable schema identifier for this document.",
       "type": "string"
+    },
+    "capture_busy": {
+      "description": "Stock RAM that is nonzero from the shutter press until the photo files\nare written. Clients wait for every byte to read zero before starting\ncard work; an empty list means the body declares no such state.",
+      "items": {
+        "$ref": "#/$defs/BusyRange"
+      },
+      "type": "array"
     },
     "code_checks": {
       "items": {
