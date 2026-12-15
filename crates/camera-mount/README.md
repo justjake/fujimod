@@ -126,7 +126,10 @@ refuses at once. Records without the list keep the previous behavior.
 `--benchmark` mounts the volume, measures uncached POSIX memory and existing SD
 file reads at several request sizes, and unmounts. It reports decimal MB/s and
 does not write SD files. `FUJIMOD_MOUNT_TRACE=1` logs backend request sizes,
-session acquisition time, and operation time to stderr.
+session acquisition time, and operation time to stderr; a value containing `/`
+appends the same JSON lines to that file instead. Every transaction reports,
+a failed one included, with the last step it completed (`last_phase`), and
+helper setup reports the step it reached (`service_install`).
 `--benchmark-usb` measures the same bounded camera backend directly, without
 starting FSKit, and labels its output `usb-backend`. This isolates transport
 and storage costs while diagnosing the OS adapter.

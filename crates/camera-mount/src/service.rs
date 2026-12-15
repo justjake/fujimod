@@ -21,6 +21,19 @@ const SHARED: u32 = 0x2000;
 const BUFFER: u32 = 0x3000;
 const CAPACITY: u32 = 8 << 20;
 const ALIAS: u32 = 0x40000000;
+/// A failure followed by a failed cleanup step: report both, the first one
+/// first, so the cleanup error never hides why the operation failed.
+pub(crate) fn then_failed(failure: Error, cleanup: &str, error: Error) -> Error {
+    let text = |error: Error| match error {
+        Error::Card(message) => message,
+        error => error.to_string(),
+    };
+    Error::Card(format!(
+        "{}; {cleanup} then failed: {}",
+        text(failure),
+        text(error)
+    ))
+}
 fn require(ok: bool, message: &str) -> Result<()> {
     if ok {
         Ok(())
@@ -311,13 +324,18 @@ impl Service {
         let mut stub = CALL.to_vec();
         stub.resize(32, 0);
         let mut raw = None;
-        let result = async {
+        // The setup step in progress, for a failure's report.
+        let mut step = "bootstrap_stub";
+        let started = std::time::Instant::now();
+        let result: Result<Self> = async {
             put(session, limits, bootstrap, &stub).await?;
+            step = "bootstrap_sync";
             query.sync(session, limits, facts).await?;
             require(
                 read(session, limits, bootstrap | ALIAS, 32).await? == stub,
                 "Bootstrap synchronization differs",
             )?;
+            step = "allocate";
             let mut capacity = CAPACITY;
             let allocated = loop {
                 let allocated = word(
@@ -368,6 +386,7 @@ impl Service {
                 )?;
             }
             let base = (allocated + 31) & !31;
+            step = "upload";
             put(session, limits, base, IMAGE).await?;
             let shared = (base + SHARED) | ALIAS;
             let mut data = vec![0u8; 512];
@@ -396,6 +415,7 @@ impl Service {
             // Initialize through the cacheable view, then publish the complete
             // allocation before any callback uses its uncached shared view.
             put(session, limits, base + SHARED, &data).await?;
+            step = "shared_sync";
             query.sync(session, limits, facts).await?;
             require(
                 read(session, limits, shared, data.len() as u32).await? == data,
@@ -408,10 +428,11 @@ impl Service {
                 query: query.clone(),
                 facts: facts.clone(),
             };
-            if std::env::var_os("FUJIMOD_MOUNT_TRACE").is_some() {
-                eprintln!("{}", serde_json::json!({"service_capacity_bytes":capacity}));
-            }
+            crate::trace::emit(|| serde_json::json!({"service_capacity_bytes":capacity}));
+            step = "image_check";
             service.check_image(session, limits).await?;
+            // The helper's instruction synchronization runs on the second core.
+            step = "helper_instruction_sync";
             write(session, limits, shared + 68, &13u32.to_le_bytes()).await?;
             query
                 .call(session, limits, base, shared, [0, 0], false)
@@ -448,9 +469,22 @@ impl Service {
             )
         }
         .await;
+        crate::trace::emit(|| {
+            let mut report = serde_json::json!({"service_install":step,"success":result.is_ok(),
+                "cleanup":cleanup.is_ok(),"seconds":started.elapsed().as_secs_f64()});
+            if let Err(error) = &result {
+                report["error"] = error.to_string().into();
+            }
+            report
+        });
         if let Err(error) = cleanup {
             session.invalidate_completion();
-            return Err(error);
+            return Err(match result {
+                Err(failure) => {
+                    then_failed(failure, &format!("helper setup ({step}) cleanup"), error)
+                }
+                Ok(_) => error,
+            });
         }
         result
     }
@@ -499,7 +533,10 @@ impl Service {
         .await;
         if let Err(error) = cleanup {
             session.invalidate_completion();
-            return Err(error);
+            return Err(match result {
+                Err(failure) => then_failed(failure, "helper release cleanup", error),
+                Ok(()) => error,
+            });
         }
         result
     }

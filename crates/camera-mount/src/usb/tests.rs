@@ -259,6 +259,8 @@ struct MailboxState {
     opens: usize,
     closes: usize,
     searches: usize,
+    /// The request write times out, as when the camera stops answering.
+    request_times_out: bool,
 }
 impl MailboxState {
     fn put(&mut self, at: u32, value: u32) {
@@ -323,6 +325,11 @@ impl fujimod_usb::testing::Peer for MailboxPeer {
                         state.reply.extend(bytes);
                     }
                     3 => {
+                        if at == 0x1104 && state.request_times_out {
+                            return Err(fujimod_usb::Error::Timeout(
+                                fujimod_usb::error::TransferStage::BulkOut,
+                            ));
+                        }
                         for (n, b) in raw[36..].iter().enumerate() {
                             state.memory.insert(at + n as u32, *b);
                         }
@@ -571,4 +578,80 @@ fn missing_mount_map_fails_before_opening_usb() {
         }
         Ok(_) => panic!("Firmware without a state map must not start a USB worker"),
     }
+}
+
+#[test]
+fn a_failed_request_keeps_its_error_when_closing_the_volume_fails_too() {
+    block_on(async {
+        let mut state = MailboxState::default();
+        let words = [
+            0x314c4946, 3, 0, 0x1100, 0x1104, 0x1108, 0x110c, 0x1110, 0x1180, 0x1200, 0x1114,
+            0x1118, 0x111c, 0x1120, 0, 0,
+        ];
+        for (n, value) in words.into_iter().enumerate() {
+            state.put(0x1000 + n as u32 * 4, value);
+        }
+        state.put(0x1100, 64);
+        state.put(0x111c, u32::MAX);
+        state.request_times_out = true;
+        let state = Arc::new(std::sync::Mutex::new(state));
+        let mut profile = client(vec![]).capability;
+        profile.as_mut().unwrap().mechanism = Mechanism::Mailbox {
+            search_address: 0x1000,
+            search_bytes: 0x400,
+            address_alias: 0,
+            build: None,
+        };
+        let mut client = Client {
+            sessions: MailboxSessions(state.clone()),
+            capability: profile,
+            product: "Model".into(),
+            internal_version: "1".into(),
+            bulk: None,
+            flash: None,
+            service: None,
+            limits: DebugMemoryLimits {
+                read: NonZeroU32::new(256).unwrap(),
+                write: NonZeroU32::new(256).unwrap(),
+            },
+            mailbox_hint: None,
+            fenced: false,
+            fatal: Arc::new(AtomicBool::new(false)),
+            lease: None,
+            hold: false,
+            capture_wait: crate::capture::Wait::CAPTURE,
+        };
+        let Err(error) = client
+            .transaction(Operation::Card(vec![Request::ReadDirectory {
+                path: "A:\\".into(),
+            }]))
+            .await
+        else {
+            panic!("a timed-out request cannot succeed");
+        };
+        let text = error.to_string();
+        assert!(
+            text.contains("timed out during BulkOut"),
+            "the request's own failure is reported: {text}"
+        );
+        assert!(
+            text.contains("Card volume fenced; retain its reservation"),
+            "the close failure is reported too: {text}"
+        );
+        assert!(client.fenced);
+        assert!(matches!(
+            client
+                .transaction(Operation::Card(vec![Request::ReadDirectory {
+                    path: "A:\\".into()
+                }]))
+                .await,
+            Err(fujimod_usb::Error::CompletionUnknown)
+        ));
+        let state = state.lock().unwrap();
+        assert_eq!(
+            (state.opens, state.closes),
+            (1, 0),
+            "an uncertain exchange never closes or reacquires the session"
+        );
+    });
 }
