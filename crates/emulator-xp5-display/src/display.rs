@@ -454,6 +454,21 @@ impl Device for Display {
     fn save(&self) -> Value {
         serde_json::to_value(&self.state).unwrap()
     }
+    fn export_state(
+        &self,
+        sink: &mut dyn fujimod_emulator_devices::state::export::Sink,
+    ) -> Result<Value, String> {
+        use fujimod_emulator_devices::state::export;
+        export::compact(
+            json!({
+                "regs": self.state.regs, "enabled": self.state.enabled,
+                "generation": self.state.generation, "phase": self.state.phase,
+                "deadline": self.state.deadline, "frames": self.state.frames,
+                "last_rgba": export::bytes(sink, &self.state.last_rgba)?,
+            }),
+            sink,
+        )
+    }
     fn restore(&mut self, value: &Value) -> Result<(), String> {
         let state: State = serde_json::from_value(value.clone())
             .map_err(|e| format!("display checkpoint: {e}"))?;
@@ -572,6 +587,22 @@ const BANK1: &[u64] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn exported_pixels_and_registers_round_trip_without_publishing_a_frame() {
+        let mut display = Display::new(0xff9a0000, Clocks::default(), Config::default()).unwrap();
+        display.state.last_rgba = vec![201; 4096].into();
+        display.state.frames = 7;
+        display.state.deadline = Some(1234);
+        display.state.regs[3] = u32::MAX;
+        let before = display.checkpoint().unwrap();
+        let publication = display.needs_publication;
+        let mut sink = fujimod_emulator_devices::test_host::state_export::Memory::default();
+        let exported = display.export_state(&mut sink).unwrap();
+        assert!(serde_json::to_vec(&exported).unwrap().len() < 1000);
+        assert_eq!(sink.expand(exported), display.save());
+        assert_eq!(display.checkpoint().unwrap(), before);
+        assert_eq!(display.needs_publication, publication);
+    }
     use fujimod_emulator_devices::Host;
     use fujimod_emulator_devices::graphics::scanout::Frame;
 

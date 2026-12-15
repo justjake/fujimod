@@ -116,7 +116,7 @@ fn invalid_topology_scheduler_or_mode_is_refused_without_mutating_the_receiver()
     let encoded = source.checkpoint(None).unwrap().export().unwrap();
     let target = board();
     let before = target.complete_state().unwrap();
-    for corrupt in 0..7 {
+    for corrupt in 0..8 {
         let mut header: Header<Saved, decoder::Checkpoint, observe::Entries> =
             encoded.decode(KIND).unwrap();
         match corrupt {
@@ -132,7 +132,10 @@ fn invalid_topology_scheduler_or_mode_is_refused_without_mutating_the_receiver()
                 .unwrap(),
             4 => header.controllers[0] = Some(999),
             5 => header.runtime.timeline = Timeline::new(Ratio::new(4, 3).unwrap(), 2).unwrap(),
-            _ => header.observations.clear(),
+            6 => header.observations.clear(),
+            _ => {
+                header.runtime.spin_debt.pop();
+            }
         }
         let bad = Encoded::encode(KIND, &header)
             .unwrap()

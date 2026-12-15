@@ -77,6 +77,7 @@ const EXPECTED: &[(&str, Expected)] = &[
     ("xt4-212", Started(Application)),
     ("xt5-431", Rec(Xp5)),
     ("xt5-432", Started(Xp5)),
+    ("xt50-132", Rec(Xp5)),
 ];
 
 /// What one firmware's plan reaches, or its refusal.

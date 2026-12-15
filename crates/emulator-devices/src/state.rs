@@ -1,5 +1,8 @@
-//! Diagnostic leaves for observational machine comparison. Binary content stays
-//! in the typed checkpoint; JSON retains only its extent.
+//! Diagnostic leaves for observational machine comparison, plus lossless
+//! artifact export. Comparisons retain binary extents in JSON and content in
+//! typed checkpoints; artifact exports use caller-owned binary storage.
+
+pub mod export;
 
 pub fn bytes(bytes: &[u8]) -> serde_json::Value {
     serde_json::json!({"bytes":bytes.len()})

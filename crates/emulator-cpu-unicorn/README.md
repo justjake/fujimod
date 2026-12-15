@@ -18,6 +18,12 @@ The build requires CMake 3.24 or newer and a native C compiler. Configuration
 starts with a fresh CMake cache so compiler changes cannot discard the ARM and
 AArch64 selection. The build refuses a cache that selects other architectures.
 
+On macOS the build substitutes a cache-info source copy that uses the existing
+fallback alignment if `hw.cachelinesize` is unavailable. It never attempts the
+Linux-oriented `CTR_EL0` fallback, which raises SIGILL on a sandboxed Apple
+Silicon host. Darwin's JIT cache maintenance uses `sys_icache_invalidate` and
+does not depend on that alignment estimate. The pinned source remains untouched.
+
 `Model::ArmV8A` opens the Cortex-A53 target with native EL3/EL2/EL1 execution,
 system-register access, native page-table translation, instruction hooks,
 translation filters, and block accounting. Instruction-budgeted AArch64 runs

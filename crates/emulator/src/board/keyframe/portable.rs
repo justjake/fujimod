@@ -17,6 +17,8 @@ struct Header<S, D, E> {
     next_core: usize,
     slice_left: usize,
     quantum: Option<usize>,
+    #[serde(default = "polling_enabled")]
+    poll_loops: bool,
     host_pause: bool,
     isolated_core: Option<usize>,
     hooks: Vec<usize>,
@@ -24,6 +26,24 @@ struct Header<S, D, E> {
     controllers: Vec<Option<usize>>,
     observations: Vec<(usize, Vec<u64>)>,
 }
+fn polling_enabled() -> bool {
+    true
+}
+impl Board {
+    /// Whether any processor holds an exclusive reservation. An engine switch
+    /// refuses while one does.
+    pub fn exclusive_reservation_live(&self) -> Result<bool, String> {
+        Ok(self
+            .state
+            .try_borrow()
+            .map_err(|_| "exclusive monitors require a stopped board")?
+            .exclusive
+            .lock()
+            .map_err(|_| "exclusive monitors poisoned")?
+            .active())
+    }
+}
+
 impl Keyframe {
     /// Read execution counters from a portable archive without attaching it to a board.
     pub fn portable_metadata(encoded: &Encoded) -> Result<(u64, Vec<u64>), String> {
@@ -33,9 +53,9 @@ impl Keyframe {
 
     /// Rebind a portable archive to a board of another execution engine:
     /// replace processor states, in board order, with forms that engine reads,
-    /// and take the receiving board's hook wiring and exclusive monitors,
-    /// which follow its engine.
-    /// Everything else is carried as saved and validated on import.
+    /// and take the receiving board's hook wiring and exclusive monitors, which
+    /// follow its engine. Everything else is carried as saved and validated on
+    /// import. Adapted from justjake/fujimod#1147 (635e404bc5).
     pub fn for_engine(
         encoded: &Encoded,
         states: &[Option<std::sync::Arc<[u8]>>],
@@ -56,17 +76,33 @@ impl Keyframe {
                 *blob = state.clone();
             }
         }
-        // Engines register different exclusive-monitor owners. No reservation
-        // survives the switch: the receiver's monitors start empty, and a
-        // store-exclusive pending across it fails and is retried by the guest.
-        let exclusive = receiver
+        // Engines register different exclusive-monitor owners, so a reservation
+        // cannot move to the receiver. Refuse rather than drop one: dropping it
+        // would fail a store-exclusive the source engine lets succeed. With
+        // none live, the receiver's empty monitors are equivalent.
+        let source_exclusive = encoded
+            .blobs()
+            .get(header.processors)
+            .ok_or("portable keyframe has no exclusive monitors")?;
+        if fujimod_emulator_cpu::exclusive::Monitors::checkpoint_holds_reservation(
+            source_exclusive,
+        )? {
+            return Err("engine switch refused: an exclusive reservation is live; \
+                 transfer at a boundary without one"
+                .into());
+        }
+        let receiver_state = receiver
             .state
             .try_borrow()
-            .map_err(|_| "engine switch requires a stopped board")?
+            .map_err(|_| "engine switch requires a stopped board")?;
+        let receiver_monitors = receiver_state
             .exclusive
             .lock()
-            .map_err(|_| "exclusive monitors poisoned")?
-            .export_checkpoint();
+            .map_err(|_| "exclusive monitors poisoned")?;
+        if receiver_monitors.active() {
+            return Err("engine switch refused: receiver has a live exclusive reservation".into());
+        }
+        let exclusive = receiver_monitors.export_checkpoint();
         blobs[header.processors] = exclusive.into();
         Ok(Encoded::encode(KIND, &header)?
             .with_blobs(blobs)
@@ -103,6 +139,7 @@ impl Keyframe {
             next_core: self.next_core,
             slice_left: self.slice_left,
             quantum: self.quantum,
+            poll_loops: self.poll_loops,
             host_pause: self.host_pause,
             isolated_core: self.isolated_core,
             hooks: self.hooks.iter().map(|(core, _)| *core).collect(),
@@ -173,13 +210,17 @@ impl Board {
                 "processors"
             } else if encoded.children().len() != 2 + usize::from(state.domain.is_some()) {
                 "device domain"
-            } else if header.hooks != hooks {
+            } else if self.parallel_window_ticks.is_none() && header.hooks != hooks {
                 "hooks"
             } else if header.mmio != self.mmio {
                 "MMIO views"
             } else if header.observations != self.observation_topology() {
                 "observations"
-            } else if header.isolated_core.is_some() || header.quantum == Some(0) {
+            } else if n == 0
+                || header.next_core >= n
+                || header.isolated_core.is_some()
+                || header.quantum == Some(0)
+            {
                 "scheduler"
             } else {
                 "interrupt controllers"
@@ -208,6 +249,7 @@ impl Board {
                 .zip(&saved.instructions)
                 .any(|(start, now)| start > now)
             || saved.accounted.len() != n
+            || saved.spin_debt.len() != n
             || saved.mprofile.len() != n
             || saved.aprofile.len() != n
             || saved.processor_deadlines.len() != n
@@ -273,6 +315,7 @@ impl Board {
             next_core: header.next_core,
             slice_left: header.slice_left,
             quantum: header.quantum,
+            poll_loops: header.poll_loops,
             host_pause: header.host_pause,
             isolated_core: header.isolated_core,
             hooks: self.hook_wiring(),

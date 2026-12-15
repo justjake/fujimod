@@ -54,19 +54,14 @@
     "crates/emulator-cpu-hvf/src/worker.rs": {
       "FUJIMOD_ACCESS_HISTOGRAM": 1,
       "FUJIMOD_EXECUTION_COUNTERS": 1,
-      "FUJIMOD_HVF_TIME_SCALE": 1,
-      "FUJIMOD_POLL_LOOPS": 1
+      "FUJIMOD_HVF_TIME_SCALE": 1
     },
     "crates/emulator-cpu-unicorn/src/aprofile.rs": {
       "FUJIMOD_A64_ALL_STORES": 1,
-      "FUJIMOD_ACCESS_HISTOGRAM": 1,
-      "FUJIMOD_POLL_LOOPS": 1
+      "FUJIMOD_ACCESS_HISTOGRAM": 1
     },
     "crates/emulator-cpu-unicorn/src/aprofile/a64.rs": {
       "FUJIMOD_LOOP_MODEL_FAILURES": 1
-    },
-    "crates/emulator-cpu-unicorn/src/aprofile/backend.rs": {
-      "FUJIMOD_A64_LOOP_PROOFS": 1
     },
     "crates/emulator-cpu-unicorn/src/hook_tlb_flush_tests.rs": {
       "<computed>": 1
@@ -181,8 +176,7 @@
       "FUJIMOD_BLOCK_PHASES": 1
     },
     "crates/emulator/src/board/factory.rs": {
-      "FUJIMOD_A7_PER_INSTRUCTION": 2,
-      "FUJIMOD_UNICORN_WORKERS": 1
+      "FUJIMOD_A7_PER_INSTRUCTION": 2
     },
     "crates/emulator/src/board/interactive/tests.rs": {
       "<computed>": 1
@@ -190,7 +184,6 @@
     "crates/emulator/src/board/mod.rs": {
       "FUJIMOD_ACCESS_HISTOGRAM": 1,
       "FUJIMOD_EXECUTION_COUNTERS": 2,
-      "FUJIMOD_POLL_LOOPS": 1,
       "FUJIMOD_VERIFY_SETTLED": 1
     },
     "crates/emulator/src/board/observe.rs": {

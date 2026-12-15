@@ -61,6 +61,7 @@ pub struct Keyframe {
     next_core: usize,
     slice_left: usize,
     quantum: Option<usize>,
+    poll_loops: bool,
     host_pause: bool,
     isolated_core: Option<usize>,
     hooks: Vec<(usize, Option<HookId>)>,
@@ -234,6 +235,7 @@ impl State {
         }
     }
     fn restore_state(&mut self, saved: &Saved) -> Result<(), String> {
+        self.spins.restore_debt(&saved.spin_debt)?;
         self.execution_policy = saved.execution_policy;
         self.power_off = saved.power_off;
         self.clock_limit = None;
@@ -251,7 +253,6 @@ impl State {
         self.epoch_instructions
             .clone_from(&saved.epoch_instructions);
         self.accounted.clone_from(&saved.accounted);
-        self.spins.restore_debt(&saved.spin_debt)?;
         self.deadlines.clone_from(&saved.deadlines);
         self.generations.clone_from(&saved.generations);
         self.error.clone_from(&saved.error);
@@ -351,6 +352,7 @@ impl Board {
             next_core: self.next_core.get(),
             slice_left: self.slice_left.get(),
             quantum: self.quantum.get(),
+            poll_loops: self.poll_loops.get(),
             host_pause: self.host_pause.get(),
             isolated_core: self.isolated_core.get(),
             hooks: self.hook_wiring(),
@@ -403,6 +405,7 @@ impl Board {
         {
             return Err("keyframe execution wiring differs".into());
         }
+        state.spins.validate_debt(&saved.saved.spin_debt)?;
         state.bus.validate_checkpoint(&saved.devices)?;
         match (&state.domain, &saved.domain) {
             (None, None) => (),
@@ -427,9 +430,6 @@ impl Board {
             .lock()
             .map_err(|_| "exclusive monitors poisoned")?
             .validate_checkpoint(&saved.exclusive)?;
-        if saved.saved.spin_debt.len() != state.spins.debt().len() {
-            return Err("keyframe spin debt does not match the board's processors".into());
-        }
         drop(state);
         // The engines learn the policy only from `set_execution_policy`.
         // Restoring the board's own copy alone would leave them on the policy
@@ -453,6 +453,13 @@ impl Board {
             for (cpu, saved) in self.cpus.iter().zip(&saved.processors) {
                 cpu.restore(saved.as_ref())?;
             }
+            // Some backend snapshots carry architecture only. Reapply the
+            // saved board policy even when the receiving board already has
+            // that policy: its CPU backends may still have their initial one.
+            for cpu in self.cpus.iter() {
+                cpu.set_execution_policy(saved.saved.execution_policy)?;
+            }
+            self.set_poll_loops(saved.poll_loops)?;
             // RAM/TCM restoration can invalidate reservations. The complete
             // physical domain rolls back only after every CPU has restored.
             state
@@ -461,6 +468,11 @@ impl Board {
                 .map_err(|_| "exclusive monitors poisoned")?
                 .restore_checkpoint(&saved.exclusive)?;
             state.restore_state(&saved.saved)?;
+            let enable_m4_reads =
+                state.execution_policy == ExecutionPolicy::Interactive && board_loop_window(&state);
+            for read in &self.m4_engine_reads {
+                read.set_enabled(enable_m4_reads);
+            }
             if let (Some(mut domain), Some(saved_domain)) = (state.domain.take(), &saved.domain) {
                 domain.restore_checkpoint(saved_domain, &mut state.timeline)?;
                 state.domain = Some(domain);

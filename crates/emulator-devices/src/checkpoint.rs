@@ -71,6 +71,26 @@ impl Checkpoint {
         })
     }
 
+    /// Passive content fingerprints of the complete typed tree. Unlike
+    /// `state`, equal-sized changes affect this manifest. Encoded metadata and
+    /// binary blobs remain outside JSON; no fields or backend identities are
+    /// normalized. Equality is meaningful only for the same encoding schema.
+    pub fn content_manifest(&self) -> serde_json::Value {
+        use sha2::{Digest, Sha256};
+        fn content(bytes: &[u8]) -> serde_json::Value {
+            serde_json::json!({
+                "length": bytes.len(),
+                "sha256": format!("{:x}", Sha256::digest(bytes)),
+            })
+        }
+        serde_json::json!({
+            "kind": self.kind,
+            "state": content(&self.bytes),
+            "blobs": self.blobs.iter().map(|blob| content(blob)).collect::<Vec<_>>(),
+            "children": self.children.iter().map(Self::content_manifest).collect::<Vec<_>>(),
+        })
+    }
+
     /// First structural difference between two complete typed states.
     pub fn diff(&self, other: &Self) -> Option<String> {
         self.diff_at("state", other)
@@ -369,6 +389,50 @@ pub mod matrix {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn content_manifest_detects_equal_length_changes_without_mutating_state() {
+        use super::Checkpoint;
+        let child = Checkpoint::encode("child", &42_u32)
+            .unwrap()
+            .with_blobs(vec![vec![0x55; 4096].into()]);
+        let original = Checkpoint::encode("root", &7_u32)
+            .unwrap()
+            .with_children(vec![child.clone()]);
+        let before = original.clone();
+        let manifest = original.content_manifest();
+        assert_eq!(manifest, original.content_manifest());
+        assert_eq!(original, before);
+        assert_eq!(manifest["children"][0]["blobs"][0]["length"], 4096);
+        assert_eq!(
+            manifest["children"][0]["blobs"][0]["sha256"]
+                .as_str()
+                .unwrap()
+                .len(),
+            64
+        );
+        let changed_metadata = Checkpoint::encode("root", &8_u32)
+            .unwrap()
+            .with_children(vec![child]);
+        assert_eq!(original.state(), changed_metadata.state());
+        assert_ne!(
+            manifest["state"],
+            changed_metadata.content_manifest()["state"]
+        );
+        let changed_blob = Checkpoint::encode("root", &7_u32)
+            .unwrap()
+            .with_children(vec![
+                Checkpoint::encode("child", &42_u32)
+                    .unwrap()
+                    .with_blobs(vec![vec![0x56; 4096].into()]),
+            ]);
+        assert_eq!(original.state(), changed_blob.state());
+        assert_ne!(
+            manifest["children"],
+            changed_blob.content_manifest()["children"]
+        );
+        assert!(serde_json::to_vec(&manifest).unwrap().len() < 512);
+    }
+
     #[test]
     fn byte_buffers_are_bulk_cbor_and_preserve_json_and_owned_storage() {
         #[derive(serde::Serialize, serde::Deserialize, PartialEq, Debug)]

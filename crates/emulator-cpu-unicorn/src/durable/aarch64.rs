@@ -30,6 +30,9 @@ fn register(encoding: u16) -> Register {
 }
 
 impl State {
+    pub(crate) fn core(&self) -> &checkpoint::State {
+        &self.core
+    }
     pub(super) fn capture(cpu: &Core) -> Result<Self, String> {
         let core = checkpoint::State::capture(cpu)?;
         let monitor = super::array(MONITOR.map(|encoding| {

@@ -263,6 +263,10 @@ fn domain_board() -> Board {
         .unwrap();
     board.attach_domain(seed.unwrap(), slots, 1).unwrap();
     board.adopt_domain_thread().unwrap();
+    assert!(matches!(
+        &board.state.borrow().domain,
+        Some(domain::Service::Thread(_))
+    ));
     board
         .set_execution_policy(ExecutionPolicy::Interactive)
         .unwrap();
@@ -307,7 +311,14 @@ fn a_device_domain_round_trips_through_a_portable_keyframe() {
 
     let encoded = Checkpoint::from_bytes(&bytes).unwrap();
     let mut target = domain_board();
+    let initial = target.complete_state().unwrap();
+    let missing_domain = encoded
+        .clone()
+        .with_children(encoded.children()[..2].to_vec());
+    assert!(target.import_keyframe(&missing_domain).is_err());
+    assert_eq!(target.complete_state().unwrap(), initial);
     let point = target.import_keyframe(&encoded).unwrap();
+    assert_eq!(target.complete_state().unwrap(), initial);
     target.restore_keyframe(&point).unwrap();
     assert_eq!(point.export().unwrap().to_bytes().unwrap(), bytes);
     assert!(samples(&target, 0).is_empty());
@@ -959,7 +970,7 @@ fn five_unicorn_cores_share_ram_and_service_the_same_deadline_as_exact() {
             .collect();
         assert_eq!(words, [1, 2, 3, 4, 5]);
         let state = board.state.borrow();
-        assert_eq!(state.instructions, vec![4, 4, 4, 4, 3]);
+        assert_eq!(state.instructions, vec![4, 4, 4, 4, 3], "policy={policy:?}");
         let sample = samples(&board, device);
         assert_eq!(sample, [(200, 1)]);
         let pcs: Vec<_> = (0..5)

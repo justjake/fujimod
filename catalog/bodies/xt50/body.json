@@ -5,19 +5,252 @@
   "soc_id": "xp5",
   "hardware": {
     "board": {
+      "block_overrides": [
+        {
+          "block_id": "sensor",
+          "device": {
+            "model": "sensor_command",
+            "command_ticks": 1000,
+            "unit_reset_ticks": 1000,
+            "unit_sequence_ticks": 1000000,
+            "unit_irq": 168,
+            "basis": "X-T50 1.32: 0x3235528 resets +0x400 and polls ready. Dust-reduction start 0x33a261c installs logical IRQ 0x81 (INTID 168), acknowledges +0x424 and starts +0x404; completion masks +0x428 and acknowledges +0x424. 1 us reset and 1 ms finite-operation latencies are virtual assumptions; electrical waveform and dust-removal mechanics are not modeled."
+          }
+        }
+      ],
       "dram_basis": "Installed capacity is unmeasured; the update's memory map and Linux device tree bound the address space only.",
       "limits": []
     },
+    "inputs": {
+      "kind": "xp5",
+      "ticks_per_second": 1000000000,
+      "blocks": [
+        {
+          "kind": "flash",
+          "block_id": "flash-aperture",
+          "part_id": "xt50-emulated-nor",
+          "source": "firmware_update",
+          "erased_tail": 255,
+          "seeds": []
+        },
+        {
+          "kind": "adc",
+          "block_id": "adc",
+          "samples": [
+            2713,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            0,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095
+          ]
+        },
+        {
+          "kind": "gpio",
+          "block_id": "gpio",
+          "levels": [],
+          "outputs": [
+            {
+              "port": 12,
+              "levels": 1408
+            }
+          ],
+          "pins": [
+            {
+              "port": 11,
+              "pin": 4,
+              "high": false
+            },
+            {
+              "port": 13,
+              "pin": 5,
+              "high": false
+            }
+          ]
+        }
+      ],
+      "parts": [
+        {
+          "kind": "clock",
+          "part_id": "power-controller",
+          "seconds": 845151906,
+          "valid": true
+        },
+        {
+          "kind": "bis_revision",
+          "part_id": "bis-configuration",
+          "revision": [
+            0,
+            0
+          ],
+          "samples": [
+            0,
+            0
+          ],
+          "block": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "idle_high": false
+        },
+        {
+          "kind": "motion",
+          "part_id": "lsm6ds",
+          "temperature": 0,
+          "angular_rate": [
+            0,
+            0,
+            0
+          ],
+          "acceleration": [
+            0,
+            0,
+            0
+          ]
+        }
+      ],
+      "timings": []
+    },
+    "bus_byte_times": [
+      {
+        "block_id": "i2c1",
+        "ticks": 1000000
+      },
+      {
+        "block_id": "i2c2",
+        "ticks": 1000000
+      }
+    ],
+    "polled_serial_blocks": [
+      "spi8",
+      "spi4",
+      "spi5"
+    ],
     "serial_attachments": [
       {
         "part_id": "power-controller",
         "controller_id": "spi8",
         "connection_id": "power-controller-bus",
         "select_connection_id": "power-controller-select"
+      },
+      {
+        "part_id": "bis-configuration",
+        "controller_id": "serial",
+        "connection_id": "bis-configuration-serial-bus",
+        "select_connection_id": "bis-configuration-serial-select"
+      },
+      {
+        "part_id": "lsm6ds",
+        "controller_id": "serial",
+        "connection_id": "lsm6ds-serial-bus",
+        "select_connection_id": "lsm6ds-serial-select"
+      },
+      {
+        "part_id": "serial-command-16-read",
+        "controller_id": "spi4",
+        "connection_id": "serial-command-16-read-spi4-bus",
+        "select_connection_id": "serial-command-16-read-spi4-select"
+      },
+      {
+        "part_id": "serial-command-8-read",
+        "controller_id": "spi5",
+        "connection_id": "serial-command-8-read-spi5-bus",
+        "select_connection_id": "serial-command-8-read-spi5-select"
+      },
+      {
+        "part_id": "serial-command-8-mode2",
+        "controller_id": "spi5",
+        "connection_id": "serial-command-8-mode2-spi5-bus",
+        "select_connection_id": "serial-command-8-mode2-spi5-select"
+      }
+    ],
+    "gpio_feedback": [
+      {
+        "output_connection_id": "sensor-power-enable",
+        "input_connection_id": "sensor-power-sense"
       }
     ],
     "thermal_connection_ids": [
       "thermal-0"
+    ],
+    "lens_mount": {
+      "controller_id": "spi0",
+      "detect_connection_id": "lens-detect",
+      "sense_connection_ids": [
+        "lens-sense-0",
+        "lens-sense-1",
+        "lens-sense-2"
+      ],
+      "supply_connection_ids": [
+        "lens-supply-0",
+        "lens-supply-1"
+      ],
+      "ready_connection_id": "lens-ready",
+      "ready_function": 3,
+      "ready_low_line": 131,
+      "ready_high_line": 115,
+      "lens_part_id": "xf18-55-lens"
+    },
+    "stabilizer": {
+      "part_id": "xt5-stabilizer-stage",
+      "capture_block_id": "capture0",
+      "capture_channel": 2,
+      "drive_channels": [
+        2,
+        4,
+        0
+      ]
+    },
+    "bus_drain": [
+      {
+        "address": 1744830464,
+        "processor_ids": [
+          "core0",
+          "core1",
+          "core2",
+          "core3"
+        ],
+        "basis": "X-T50 1.32 cache/bus barrier at 0x15b92d4 brackets discarded reads through loader helper 0x9ed88. Flag bits 1, 2 and 3 select 0x68000000, 0x80000000 and 0x1c0000000 respectively. Strict A53 execution reaches the 0x68000000 read during startup; these are drain endpoints, not evidence of installed DRAM capacity."
+      },
+      {
+        "address": 2147483648,
+        "processor_ids": [
+          "core0",
+          "core1",
+          "core2",
+          "core3"
+        ],
+        "basis": "X-T50 1.32 cache/bus barrier at 0x15b92d4 brackets discarded reads through loader helper 0x9ed88. Flag bits 1, 2 and 3 select 0x68000000, 0x80000000 and 0x1c0000000 respectively. Strict A53 execution reaches the 0x68000000 read during startup; these are drain endpoints, not evidence of installed DRAM capacity."
+      },
+      {
+        "address": 7516192768,
+        "processor_ids": [
+          "core0",
+          "core1",
+          "core2",
+          "core3"
+        ],
+        "basis": "X-T50 1.32 cache/bus barrier at 0x15b92d4 brackets discarded reads through loader helper 0x9ed88. Flag bits 1, 2 and 3 select 0x68000000, 0x80000000 and 0x1c0000000 respectively. Strict A53 execution reaches the 0x68000000 read during startup; these are drain endpoints, not evidence of installed DRAM capacity."
+      }
+    ],
+    "card_slots": [
+      {
+        "controller_id": "sd-host-0",
+        "detect_connection_id": "sd-card-detect"
+      }
     ]
   },
   "storage_slots": [
@@ -27,6 +260,56 @@
     }
   ],
   "connections": [
+    {
+      "id": "flash-pop-up-detect",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 13,
+          "pin": 5,
+          "active_level": true
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "xt50-132"
+        ],
+        "addresses": [
+          {
+            "firmware_id": "xt50-132",
+            "address": 30725768,
+            "space": "data"
+          }
+        ]
+      }
+    },
+    {
+      "id": "sd-card-detect",
+      "kind": "sd-card",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 11,
+          "pin": 12,
+          "active_level": false
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "xt50-132"
+        ],
+        "addresses": [
+          {
+            "firmware_id": "xt50-132",
+            "address": 30723088,
+            "space": "data"
+          }
+        ]
+      }
+    },
     {
       "id": "power-controller-bus",
       "kind": "power-control"
@@ -44,6 +327,30 @@
       ]
     },
     {
+      "id": "sensor-power-enable",
+      "kind": "sensor",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 4,
+          "pin": 4,
+          "active_level": true
+        }
+      ]
+    },
+    {
+      "id": "sensor-power-sense",
+      "kind": "sensor",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 4,
+          "pin": 4,
+          "active_level": true
+        }
+      ]
+    },
+    {
       "id": "thermal-0",
       "kind": "control",
       "signals": [
@@ -52,16 +359,296 @@
           "channel": 0
         }
       ]
+    },
+    {
+      "id": "bis-configuration-serial-bus",
+      "kind": "control"
+    },
+    {
+      "id": "bis-configuration-serial-select",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 11,
+          "pin": 5,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "lsm6ds-serial-bus",
+      "kind": "control"
+    },
+    {
+      "id": "lsm6ds-serial-select",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 11,
+          "pin": 3,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "serial-command-16-read-spi4-bus",
+      "kind": "control"
+    },
+    {
+      "id": "serial-command-16-read-spi4-select",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 12,
+          "pin": 7,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "serial-command-8-read-spi5-bus",
+      "kind": "control"
+    },
+    {
+      "id": "serial-command-8-read-spi5-select",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 12,
+          "pin": 8,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "serial-command-8-mode2-spi5-bus",
+      "kind": "control"
+    },
+    {
+      "id": "serial-command-8-mode2-spi5-select",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 12,
+          "pin": 10,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "controls-adc-1",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 1
+        }
+      ]
+    },
+    {
+      "id": "controls-adc-2",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 2
+        }
+      ]
+    },
+    {
+      "id": "controls-adc-14",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 14
+        }
+      ]
+    },
+    {
+      "id": "controls-gpio-0-0",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 0,
+          "active_level": false
+        },
+        {
+          "kind": "interrupt",
+          "controller_id": "gic-distributor",
+          "line": 116
+        }
+      ]
+    },
+    {
+      "id": "controls-gpio-0-1",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 1,
+          "active_level": false
+        },
+        {
+          "kind": "interrupt",
+          "controller_id": "gic-distributor",
+          "line": 117
+        }
+      ]
+    },
+    {
+      "id": "controls-power-controller-00",
+      "kind": "control"
+    },
+    {
+      "id": "controls-gpio-15-7",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 15,
+          "pin": 7,
+          "active_level": true
+        }
+      ]
+    },
+    {
+      "id": "lens-detect",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 11,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "lens-sense-0",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 10,
+          "pin": 0,
+          "active_level": true
+        }
+      ]
+    },
+    {
+      "id": "lens-sense-1",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 10,
+          "pin": 1,
+          "active_level": true
+        }
+      ]
+    },
+    {
+      "id": "lens-sense-2",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 10,
+          "pin": 2,
+          "active_level": true
+        }
+      ]
+    },
+    {
+      "id": "lens-supply-0",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 15,
+          "pin": 9,
+          "active_level": true
+        }
+      ]
+    },
+    {
+      "id": "lens-supply-1",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 15,
+          "pin": 10,
+          "active_level": true
+        }
+      ]
+    },
+    {
+      "id": "lens-ready",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 14,
+          "pin": 1,
+          "active_level": true
+        }
+      ]
+    },
+    {
+      "id": "controls-adc-8",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 8
+        }
+      ]
+    },
+    {
+      "id": "controls-adc-9",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 9
+        }
+      ]
     }
   ],
   "parts": [
-    "power-controller"
+    "power-controller",
+    "fuel-gauge",
+    "xt50-emulated-nor",
+    "x-trans-5-hr-image-sensor",
+    "bis-configuration",
+    "lsm6ds",
+    "serial-command-16-read",
+    "serial-command-8-read",
+    "serial-command-8-mode2",
+    "xf18-55-lens",
+    "xt5-stabilizer-stage"
   ],
   "wiring": [
     {
       "source_id": "spi8",
       "target_id": "power-controller",
       "signal": "serial_data"
+    },
+    {
+      "source_id": "i2c1",
+      "target_id": "fuel-gauge",
+      "signal": "serial_data",
+      "address": 54
     }
   ]
 }

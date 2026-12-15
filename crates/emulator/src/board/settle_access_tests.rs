@@ -236,7 +236,7 @@ fn run_with_diagnostic(
     }
     board.set_execution_policy(policy).unwrap();
     board.set_block_execution(blocks);
-    board.set_poll_loops(fast_forward);
+    board.set_poll_loops(fast_forward).unwrap();
     let words = |words: &[u32]| {
         words
             .iter()
@@ -261,6 +261,11 @@ fn run_with_diagnostic(
     let m4 = board.cpu(0).unwrap();
     let mut registers: Vec<u64> = (0..5).map(|r| scalar(m4, arm32(r)).unwrap()).collect();
     registers.push(scalar(m4, Register::Pc).unwrap());
+    // Polling choice is now checkpointed. Compare identical future run
+    // controls after measuring guest state with acceleration on and off.
+    let guest_before_option = board.complete_state().unwrap();
+    board.set_poll_loops(true).unwrap();
+    assert_eq!(board.complete_state().unwrap(), guest_before_option);
     let checkpoint = board
         .checkpoint(None)
         .unwrap()
@@ -627,7 +632,7 @@ fn a64_board(probe: Arc<Mutex<Probe>>, stable: bool) -> Board {
 fn run_a64(quantum: usize, windows: &[u64], stable: bool, fast_forward: bool) -> Outcome {
     let probe = Arc::new(Mutex::new(Probe::default()));
     let mut board = a64_board(probe.clone(), stable);
-    board.set_poll_loops(fast_forward);
+    board.set_poll_loops(fast_forward).unwrap();
     for &window in windows {
         board.run_until(window, quantum).unwrap();
     }
@@ -642,6 +647,11 @@ fn run_a64(quantum: usize, windows: &[u64], stable: bool, fast_forward: bool) ->
     .into_iter()
     .map(|r| scalar(cpu, r).unwrap())
     .collect();
+    // Polling choice is now checkpointed. Compare identical future run
+    // controls after measuring guest state with acceleration on and off.
+    let guest_before_option = board.complete_state().unwrap();
+    board.set_poll_loops(true).unwrap();
+    assert_eq!(board.complete_state().unwrap(), guest_before_option);
     let checkpoint = board
         .checkpoint(None)
         .unwrap()
@@ -818,7 +828,7 @@ fn m4_atomic_fast_reads_bypass_board_callbacks_in_interactive_mode_only() {
             .unwrap();
         board.set_execution_policy(policy).unwrap();
         board.set_block_execution(blocks);
-        board.set_poll_loops(false);
+        board.set_poll_loops(false).unwrap();
         let words = |words: &[u32]| {
             words
                 .iter()
@@ -900,7 +910,7 @@ fn a_restored_keyframe_hands_its_policy_to_the_processors() {
             ..Default::default()
         }));
         let mut board = a64_board(probe.clone(), false);
-        board.set_poll_loops(false);
+        board.set_poll_loops(false).unwrap();
         board
             .set_execution_policy(ExecutionPolicy::Interactive)
             .unwrap();
