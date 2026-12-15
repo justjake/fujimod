@@ -7,10 +7,10 @@ fn a_path_value_appends_whole_lines_to_that_file() {
     let file = directory.join("trace.jsonl");
     let _ = std::fs::remove_file(&file);
     // SAFETY: this is the only test in the crate that touches the variable.
-    unsafe { std::env::set_var(VARIABLE, &file) };
+    unsafe { std::env::set_var("FUJIMOD_MOUNT_TRACE", &file) };
     emit(|| serde_json::json!({"step": 1}));
     emit(|| serde_json::json!({"step": 2}));
-    unsafe { std::env::remove_var(VARIABLE) };
+    unsafe { std::env::remove_var("FUJIMOD_MOUNT_TRACE") };
     let mut built = false;
     emit(|| {
         built = true;

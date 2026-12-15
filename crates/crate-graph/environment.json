@@ -4,13 +4,9 @@
       "FUJIMOD_USB_PROXY_TOKEN": 1
     },
     "crates/camera-mount/src/card.rs": {
-      "FUJIMOD_MOUNT_TRACE": 1,
       "FUJIMOD_USB_DEVICE": 1
     },
-    "crates/camera-mount/src/service.rs": {
-      "FUJIMOD_MOUNT_TRACE": 1
-    },
-    "crates/camera-mount/src/usb.rs": {
+    "crates/camera-mount/src/trace.rs": {
       "FUJIMOD_MOUNT_TRACE": 1
     },
     "crates/catalog-assets/src/files/tests.rs": {
