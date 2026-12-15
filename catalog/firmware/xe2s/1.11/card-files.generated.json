@@ -337,6 +337,11 @@
       "name": "completion_token_slots",
       "address": 13059020,
       "size": 64
+    },
+    {
+      "name": "ui_mode_request",
+      "address": 13489128,
+      "size": 4
     }
   ]
 }

@@ -107,7 +107,10 @@ fn a_capture_that_finishes_within_the_wait_proceeds() {
 fn a_capture_still_saving_after_the_wait_refuses() {
     let (result, reads) = run(usize::MAX, &ranges(), FAST);
     let error = result.unwrap_err().to_string();
-    assert!(error.contains("still capturing or saving"), "{error}");
+    assert!(
+        error.contains("still capturing, saving or changing mode"),
+        "{error}"
+    );
     assert!(error.contains("(save)"), "{error}");
     assert!(reads > 1);
 }

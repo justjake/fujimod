@@ -66,7 +66,7 @@ pub(crate) async fn wait_for_idle(
         };
         if started.elapsed() + wait.interval > wait.limit {
             return Err(Error::Card(format!(
-                "The camera is still capturing or saving a photo ({name}) after {} s; \
+                "The camera is still capturing, saving or changing mode ({name}) after {} s; \
                  try again once it has finished",
                 wait.limit.as_secs()
             )));

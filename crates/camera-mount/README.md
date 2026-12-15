@@ -118,7 +118,8 @@ the stub and restores the routine before returning. No configuration or other
 data that stock reads or saves is used.
 
 A card record may list `capture_busy` ranges: stock RAM that reads nonzero from
-the shutter press until the photo files are written. Before every SD operation,
+the shutter press until the photo files are written, or while a UI mode change
+(such as entering or leaving playback) is pending. Before every SD operation,
 including helper setup, the tool reads them and waits up to 30 s, every 250 ms,
 for all to read zero, then refuses with an error. A range that cannot be read
 refuses at once. Records without the list keep the previous behavior.

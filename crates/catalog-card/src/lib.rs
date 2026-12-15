@@ -26,8 +26,9 @@ pub struct FirmwareCard {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub service: Option<QueryService>,
     /// Stock RAM that is nonzero from the shutter press until the photo files
-    /// are written. Clients wait for every byte to read zero before starting
-    /// card work; an empty list means the body declares no such state.
+    /// are written, or while a UI mode change is pending. Clients wait for
+    /// every byte to read zero before starting card work; an empty list means
+    /// the body declares no such state.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub capture_busy: Vec<BusyRange>,
 }
