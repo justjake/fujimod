@@ -134,8 +134,8 @@
         ]
       },
       "timing": {
-        "startup_us": 74074,
-        "busy_us": 5000,
+        "startup_us": 1000,
+        "busy_us": 1000,
         "operation_us": 1000
       },
       "identity": {
