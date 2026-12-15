@@ -297,3 +297,22 @@
 .td-empty a {
   color: var(--phosphor);
 }
+.td-download {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: min(100%, 460px);
+  padding: 14px 0;
+  font-size: 14px;
+}
+.td-download progress {
+  accent-color: var(--wb-accent);
+  flex: 1;
+  min-width: 0;
+  height: 10px;
+}
+.td-download span {
+  font: 13px var(--td-mono);
+  text-align: right;
+  width: 4ch;
+}
