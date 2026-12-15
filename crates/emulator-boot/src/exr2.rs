@@ -272,6 +272,11 @@ fn connect_sensor(
         == json!("packed_words");
     if packed_words {
         let model = &mut node_named(nodes, "image-input", body)?["model"];
+        model["options"]["sensor_period_ticks"] = json!(capture.period_ticks);
+        model["options"]["raw_dma_ticks"] = json!(capture.dma_ticks);
+        if *clock == RunSensorFrameClock::Sensor {
+            model["options"]["clock"]["source"] = json!({"kind": "sensor"});
+        }
         model["sensor"] = json!({
             "frames": SENSOR_FRAMES,
             "options": {
