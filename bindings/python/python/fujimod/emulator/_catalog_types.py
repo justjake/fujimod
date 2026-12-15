@@ -1302,6 +1302,12 @@ class BusDrain(TypedDict, total=False):
     processor_ids: Required[list[str]]
 
 
+class BusyRange(TypedDict, total=False):
+    address: Required[int]
+    name: Required[str]
+    size: Required[int]
+
+
 class CacheGeometry(TypedDict, total=False):
     l1_data_bytes: Required[int]
     l1_instruction_bytes: Required[int]
@@ -3091,6 +3097,7 @@ FirmwareCard = TypedDict(
     "FirmwareCard",
     {
         "$schema": Required["str"],
+        "capture_busy": NotRequired["list[BusyRange]"],
         "code_checks": Required["list[CodeCheck]"],
         "firmware_id": Required["str"],
         "internal_version": Required["str"],
@@ -5606,9 +5613,9 @@ class PulseInterface(TypedDict, total=False):
 class QueryService(TypedDict, total=False):
     allocate: Required[int]
     barrier: Required[int]
+    bootstrap: Required[CodeCheck]
     cache_clean: Required[int]
     checks: Required[list[CodeCheck]]
-    configuration_pointer: Required[int]
     functions: Required[list[int]]
     instruction_barrier: Required[int]
     instruction_invalidate: Required[int]

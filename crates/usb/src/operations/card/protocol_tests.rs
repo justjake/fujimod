@@ -351,6 +351,7 @@ fn profile() -> FirmwareCard {
         internal_version: "1".into(),
         code_checks: vec![],
         service: None,
+        capture_busy: vec![],
         mechanism: Mechanism::StockSdk(Box::new(StockSdk {
             callback_table_pointer: 0x1000,
             callback_offset: 12,

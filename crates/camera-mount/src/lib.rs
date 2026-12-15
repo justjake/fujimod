@@ -2,6 +2,7 @@
 //! Memory is always read-only. Only the SD subtree delegates mutations.
 #[cfg(target_os = "macos")]
 pub mod bridge;
+mod capture;
 pub mod display;
 mod display_tree;
 pub mod files;

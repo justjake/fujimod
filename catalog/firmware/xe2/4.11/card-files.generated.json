@@ -15,7 +15,12 @@
   "service": {
     "allocate": 12556692,
     "release": 12556724,
-    "configuration_pointer": 12572972,
+    "bootstrap": {
+      "name": "bulk_query_source",
+      "address": 17814284,
+      "size": 56,
+      "sha256": "e8cd0d533a34697869119b9e114a29b79917220442b52f2929dc17e9a5e2ff7e"
+    },
     "cache_clean": 271932,
     "instruction_invalidate": 272160,
     "barrier": 277300,

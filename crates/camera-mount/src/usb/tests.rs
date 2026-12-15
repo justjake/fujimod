@@ -114,6 +114,7 @@ fn client(scripts: Vec<Script>) -> Client<TestSessions> {
             internal_version: "1".into(),
             code_checks: vec![],
             service: None,
+            capture_busy: vec![],
             mechanism: Mechanism::Mailbox {
                 search_address: 0x1000,
                 search_bytes: 64,
@@ -133,6 +134,7 @@ fn client(scripts: Vec<Script>) -> Client<TestSessions> {
         fatal: Arc::new(AtomicBool::new(false)),
         lease: None,
         hold: false,
+        capture_wait: crate::capture::Wait::CAPTURE,
     }
 }
 #[test]
@@ -374,6 +376,7 @@ fn large_read_bursts_reuse_a_session_but_idle_sync_and_deadlines_release_it() {
             fatal: Arc::new(AtomicBool::new(false)),
             lease: None,
             hold: false,
+            capture_wait: crate::capture::Wait::CAPTURE,
         };
         for _ in 0..2 {
             assert!(matches!(
@@ -460,6 +463,7 @@ fn sd_transactions_yield_to_another_ff80_client_and_revalidate_the_descriptor_hi
             fatal: Arc::new(AtomicBool::new(false)),
             lease: None,
             hold: false,
+            capture_wait: crate::capture::Wait::CAPTURE,
         };
         for _ in 0..2 {
             assert!(matches!(
