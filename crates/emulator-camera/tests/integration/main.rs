@@ -1,6 +1,7 @@
 //! Every integration test of this crate, linked into one test binary.
 
 mod catalog_plans;
+mod exr2_lens;
 mod exr2_rom_handoff;
 mod exr2_stock_rec;
 mod power_cycle;
