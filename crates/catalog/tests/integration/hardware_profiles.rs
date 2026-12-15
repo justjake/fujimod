@@ -75,10 +75,11 @@ fn x70_board_connects_window_analysis_completion() {
 }
 
 #[test]
-fn exr2_x_e2_boards_answer_the_phase_detection_extractor() {
+fn exr2_x_trans_ii_boards_answer_the_phase_detection_extractor() {
     // Stock AF writes the extractor control word 0xfff24004 (X-E2S 1.11 PC
-    // 0x92f008, X-E2 4.11 PC 0x92ef04).
-    for id in ["xe2", "xe2s"] {
+    // 0x92f008, X-E2 4.11 PC 0x92ef04, X-T1 5.52 PC 0x860760 on a half
+    // press with a lens fitted).
+    for id in ["xe2", "xe2s", "xt1"] {
         let value = body_value(id);
         let board = &value["hardware"]["board"];
         let node = board["construction"]["nodes"]

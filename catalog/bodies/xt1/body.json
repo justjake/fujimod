@@ -894,6 +894,28 @@
               "loader"
             ],
             "dependencies": [],
+            "name": "phase_detection",
+            "windows": [
+              {
+                "base": 4294066176,
+                "size": 208
+              },
+              {
+                "base": 4294070276,
+                "size": 164
+              }
+            ],
+            "model": {
+              "kind": "phase-detection",
+              "routes": "imaging_routes"
+            }
+          },
+          {
+            "boot_entries": [
+              "rom",
+              "loader"
+            ],
+            "dependencies": [],
             "name": "live_frames",
             "windows": [],
             "model": {
@@ -2526,6 +2548,12 @@
           "initial_phase": 0,
           "capture_channel": null,
           "counts_per_tick": 2
+        },
+        "phase_detection": {
+          "kind": "phase-detection",
+          "arithmetic": "aperture_sad",
+          "data_ticks": 1800,
+          "stop_ticks": 2
         },
         "power_peripherals": {
           "kind": "power",
