@@ -138,7 +138,20 @@ test('the camera pad follows the drawn sidebar, remembers the selected slot and 
     expect(focused()).toContain('C13 Neon');
     pressKeys('▼', '▼');
     expect(focused()).toContain('EDIT LAYERS');
-    pressKeys('OK', '▼', '▶', 'OK');
+    pressKeys('OK', '▼', '▶');
+    const beforeMove = Array.from(
+      host.querySelectorAll<HTMLElement>('.org-list [data-entry]'),
+      (el) => el.dataset.entry,
+    );
+    pressKeys('OK');
+    expect(
+      Array.from(
+        host.querySelectorAll<HTMLElement>('.org-list [data-entry]'),
+        (el) => el.dataset.entry,
+      ),
+    ).toEqual(beforeMove);
+    expect(host.querySelectorAll('.org-list [data-kind=append] button:disabled')).toHaveLength(3);
+    expect(host.querySelectorAll('.org-list [data-kind=between] button:disabled')).toHaveLength(3);
     expect(host.querySelector('.organizer [data-moving]')).toBeTruthy();
     expect(host.querySelectorAll('.org-list [data-kind=slot]')).toHaveLength(13);
     pressKeys(...Array<string>(7).fill('▼'));
