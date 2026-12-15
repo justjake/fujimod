@@ -528,8 +528,7 @@ fn open_from_setup(path: &Path) -> Result<(LaunchedCamera, Running), String> {
     let mut request = camera::Request::from_description(&description, &base)
         .map_err(|error| error.to_string())?;
     if description.execution_policy.is_none() {
-        let planned = camera::plan(&library, &request.camera)
-            .map_err(|error| error.to_string())?;
+        let planned = camera::plan(&library, &request.camera).map_err(|error| error.to_string())?;
         if planned.resolved.configuration.cpu_backend() != RunCpuBackend::Dynarmic
             || planned.resolved.reference.soc.id == "xp4"
         {

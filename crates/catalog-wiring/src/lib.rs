@@ -704,7 +704,9 @@ impl Resolver<'_> {
             })
             .collect();
         if candidates.is_empty()
-            || candidates.iter().all(|input| input.scanner.is_none() && input.electrical.is_none())
+            || candidates
+                .iter()
+                .all(|input| input.scanner.is_none() && input.electrical.is_none())
         {
             let unclaimed: Vec<&LocatedInput> = self
                 .ids
@@ -820,14 +822,15 @@ impl Resolver<'_> {
                 else {
                     continue;
                 };
-                if let Some(rung) = ladder
-                    .get("rungs")
-                    .and_then(|r| r.as_array())
-                    .and_then(|rungs| {
-                        rungs.iter().find(|r| {
-                            r.get("control_id").and_then(|id| id.as_str()) == Some(control_id)
+                if let Some(rung) =
+                    ladder
+                        .get("rungs")
+                        .and_then(|r| r.as_array())
+                        .and_then(|rungs| {
+                            rungs.iter().find(|r| {
+                                r.get("control_id").and_then(|id| id.as_str()) == Some(control_id)
+                            })
                         })
-                    })
                     && let (Some(low), Some(high)) = (
                         rung.get("band_low").and_then(|v| v.as_u64()),
                         rung.get("band_high").and_then(|v| v.as_u64()),
@@ -851,7 +854,15 @@ impl Resolver<'_> {
         }
         // Fallback for kind_5 callbacks: check single-GPIO body connections on this control.
         for conn_id in &control.connection_ids {
-            if let Ok([ConnectionSignal::Gpio { port, pin, active_level }]) = self.connection(conn_id)
+            if let Ok(
+                [
+                    ConnectionSignal::Gpio {
+                        port,
+                        pin,
+                        active_level,
+                    },
+                ],
+            ) = self.connection(conn_id)
             {
                 return Some(Wire {
                     kind: WireKind::Gpio {

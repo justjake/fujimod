@@ -1004,7 +1004,9 @@ impl Camera {
     /// Snapshot the XP4 slot-1 SD card medium so a cold power cycle preserves
     /// files written to the SD card during the session.
     #[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
-    pub fn xp4_card_medium(&self) -> Result<fujimod_emulator_devices::parts::sd_card::Card, String> {
+    pub fn xp4_card_medium(
+        &self,
+    ) -> Result<fujimod_emulator_devices::parts::sd_card::Card, String> {
         fujimod_emulator_xp4_board::shared::card_medium(&self.session, 0)
     }
 

@@ -140,9 +140,9 @@ struct WakeupState {
     published: std::sync::atomic::AtomicU64,
     waiters: std::sync::atomic::AtomicUsize,
     #[cfg(not(target_os = "windows"))]
-    gate: Mutex<()>,
+    gate: std::sync::Mutex<()>,
     #[cfg(not(target_os = "windows"))]
-    changed: Condvar,
+    changed: std::sync::Condvar,
 }
 #[cfg(target_os = "windows")]
 #[link(name = "winmm")]

@@ -594,11 +594,9 @@ fn connect_with(
     } else {
         compile_provisional(&located, &session.definition, ticks_per_second)?
     };
-    if controls
-        .problems
-        .iter()
-        .any(|p| p.reason.contains("zero-filled") || p.reason.contains("outside the converter range"))
-    {
+    if controls.problems.iter().any(|p| {
+        p.reason.contains("zero-filled") || p.reason.contains("outside the converter range")
+    }) {
         return Err("ADC calibration bands are not loaded yet".into());
     }
     if controls.wiring.controls.is_empty() && controls.confirmation.interfaces.is_empty() {

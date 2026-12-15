@@ -1597,7 +1597,8 @@ impl Devices {
                 }
                 fn rotary_input(
                     &self,
-                ) -> Option<&(dyn fujimod_emulator_devices::capability::RotaryInput + 'static)> {
+                ) -> Option<&(dyn fujimod_emulator_devices::capability::RotaryInput + 'static)>
+                {
                     Some(self)
                 }
                 fn rotary_input_mut(

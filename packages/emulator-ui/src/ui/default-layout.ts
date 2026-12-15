@@ -118,15 +118,15 @@ const SIDE_KEYS = 6;
 
 function controlNode(input: ControlInput, controls: PhysicalControls): ControlNode {
   const control = controls.controls[input.id.split('.')[0]!];
-  const mark = control ? marking(control) : { text: input.label };
+  const mark = control ? marking(control) : undefined;
   const variant = compatibleVariants(input)[0]!;
   return {
     kind: 'control',
     id: input.id,
-    variant: mark.icon === 'record' ? 'record' : variant,
-    ...(mark.face ? { face: mark.face } : {}),
-    ...(mark.icon ? { icon: mark.icon } : {}),
-    ...(mark.shortName ? { caption: mark.shortName } : {}),
+    variant: mark?.icon === 'record' ? 'record' : variant,
+    ...(mark?.face ? { face: mark.face } : {}),
+    ...(mark?.icon ? { icon: mark.icon } : {}),
+    ...(mark?.shortName ? { caption: mark.shortName } : !mark ? { caption: input.label } : {}),
     ...(input.positions
       ? { labels: Object.fromEntries(input.positions.map((p) => [p.id, p.label])) }
       : {}),

@@ -333,12 +333,12 @@ impl Board {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fujimod_emulator_cpu::ExecutionPolicy;
     use crate::board::{
         bus::{Bus, Mode},
         factory,
     };
     use fujimod_catalog_configuration::RunEngine;
+    use fujimod_emulator_cpu::ExecutionPolicy;
     use serde_json::json;
 
     #[test]
