@@ -258,7 +258,14 @@ impl Processing {
         {
             return Err("FE80 luma raster has unsupported geometry".into());
         }
-        Ok(v)
+        // Stock X-T1 5.52 half-presses with a window whose far corner is two
+        // rows below its own 2048x208 raster. Declared, unmeasured: the
+        // window is clipped to the raster, so no read leaves the source the
+        // packet names. A window that starts outside the raster still refuses.
+        if v.2 >= v.0 || v.3 >= v.1 {
+            return Err("FE80 luma window starts outside its input raster".into());
+        }
+        Ok((v.0, v.1, v.2, v.3, v.4.min(v.0 - v.2), v.5.min(v.1 - v.3)))
     }
     fn calculate(cx: &Cx<'_>, p: &[u8]) -> Result<Vec<u8>, String> {
         let (width, height, x, y, w, h) = Self::geometry(p)?;
@@ -538,6 +545,42 @@ mod tests {
         h.ram_write(0x6000, &pixels).unwrap();
         h.effects.clear();
         (d, frames, h)
+    }
+    fn window_packet(raster: (u32, u32), origin: (u32, u32), far: (u32, u32)) -> Vec<u8> {
+        let mut p = vec![0u8; 44];
+        for (off, v) in [
+            (0, 0x10_0000u32),
+            (4, 0x8000),
+            (8, raster.0 << 16 | raster.1),
+            (32, origin.1 << 16 | origin.0),
+            (36, far.1 << 16 | far.0),
+            (40, 0x7000),
+        ] {
+            p[off..off + 4].copy_from_slice(&v.to_le_bytes());
+        }
+        p
+    }
+    #[test]
+    fn a_luma_window_past_the_raster_is_clipped_to_it() {
+        // Stock X-T1 5.52's half press: 2048x208 raster, window (87,31)..(918,210).
+        let p = window_packet((2048, 208), (87, 31), (918, 210));
+        assert_eq!(Processing::geometry(&p), Ok((2048, 208, 87, 31, 831, 177)));
+        assert_eq!(Processing::output_spans(&p).unwrap().0, 831 * 177);
+        let inside = window_packet((2048, 208), (87, 31), (918, 200));
+        assert_eq!(
+            Processing::geometry(&inside),
+            Ok((2048, 208, 87, 31, 831, 169))
+        );
+    }
+    #[test]
+    fn a_luma_window_that_starts_outside_the_raster_refuses() {
+        for origin in [(2048, 0), (0, 208)] {
+            let p = window_packet((2048, 208), origin, (2100, 220));
+            assert_eq!(
+                Processing::geometry(&p),
+                Err("FE80 luma window starts outside its input raster".into())
+            );
+        }
     }
     #[test]
     fn addressed_pixels_start_clock_deadline_and_output_precede_irq() {
