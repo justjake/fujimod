@@ -1,3 +1,4 @@
+import { downloadPercent } from './usb-startup';
 import { BatteryCycleIcon } from '../ui/battery-cycle';
 import { For, Show } from 'solid-js';
 import type { JSX } from '@solidjs/web';
@@ -79,9 +80,20 @@ export function ToolDeck(props: {
         Dev Tools
       </h1>
       <Show when={props.usbSupported === undefined}>
-        <p class="wb-loading" role="status">
-          Loading Dev Tools…
-        </p>
+        <Show
+          when={downloadPercent() !== undefined && downloadPercent() !== 100}
+          fallback={
+            <p class="wb-loading" role="status">
+              {downloadPercent() === 100 ? 'Initializing Dev Tools…' : 'Loading Dev Tools…'}
+            </p>
+          }
+        >
+          <label class="td-download">
+            Loading Dev Tools…
+            <progress max={100} value={downloadPercent()} />
+            <span>{downloadPercent()}%</span>
+          </label>
+        </Show>
       </Show>
       <Show when={props.usbSupported === false}>
         <p class="td-unsupported" role="status">

@@ -3,6 +3,7 @@ import { prepareScenePreviews } from '../../scripts/assets/scene-previews.ts';
 
 import { uiLint } from '../../packages/emulator-ui/lint';
 import { runtimeHeaders } from './src/security';
+import compression from 'compression';
 import { defineConfig } from 'vite-plus';
 import { loadEnv, normalizePath, type Plugin, type Connect } from 'vite';
 import solid from '@solidjs/vite-plugin';
@@ -20,7 +21,7 @@ import { siteSdkDocs } from './scripts/sdk-docs.ts';
 import { siteFilmEditorDemo } from './scripts/film-editor-demo.ts';
 import { SHARING_WORKER_ORIGIN, SHARING_WORKER_PATHS } from './scripts/sharing-worker.ts';
 import { execFileSync } from 'node:child_process';
-import { createReadStream, existsSync, readFileSync } from 'node:fs';
+import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
 import { createGzip } from 'node:zlib';
 import { stat } from 'node:fs/promises';
 import { resolve, sep } from 'node:path';
@@ -253,6 +254,7 @@ export default defineConfig(({ mode, command }) => ({
   // Solid's server build consumes the manifest produced by its client build.
   builder: { sharedPlugins: true },
   define: {
+    __USB_WASM_BYTES__: statSync(resolve('../../bindings/javascript/pkg/fujimod_bg.wasm')).size,
     __FUJIMOD_BUILD_SHA__: JSON.stringify(
       execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim().slice(0, 8),
     ),
@@ -282,6 +284,14 @@ export default defineConfig(({ mode, command }) => ({
     ),
   },
   plugins: [
+    {
+      name: 'compress-development-responses',
+      enforce: 'pre',
+      configureServer(server) {
+        // Vite serves transformed modules and /@fs/ WASM outside the media routes.
+        server.middlewares.use(compression({ level: 4 }) as Connect.NextHandleFunction);
+      },
+    },
     siteReleaseData(),
     siteFeatureMedia(
       loadEnv(mode, process.cwd(), 'FUJIMOD_').FUJIMOD_MEDIA_ROOT,
