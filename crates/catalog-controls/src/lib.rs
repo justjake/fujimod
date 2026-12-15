@@ -243,6 +243,10 @@ pub enum ControlRole {
     /// Button that starts and stops movie recording in the stock firmware's
     /// default assignment, whatever its face says.
     MovieRecord,
+    /// Button that magnifies the displayed picture in stock playback.
+    PlaybackZoomIn,
+    /// Button that reduces playback magnification in stock playback.
+    PlaybackZoomOut,
 }
 
 /// Body surfaces used to locate a physical control in a manual.

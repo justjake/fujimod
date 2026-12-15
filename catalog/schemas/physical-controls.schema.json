@@ -508,6 +508,16 @@
           "const": "movie_record",
           "description": "Button that starts and stops movie recording in the stock firmware's\ndefault assignment, whatever its face says.",
           "type": "string"
+        },
+        {
+          "const": "playback_zoom_in",
+          "description": "Button that magnifies the displayed picture in stock playback.",
+          "type": "string"
+        },
+        {
+          "const": "playback_zoom_out",
+          "description": "Button that reduces playback magnification in stock playback.",
+          "type": "string"
         }
       ]
     },
