@@ -6,9 +6,9 @@ A staged runtime flash-reader artifact for the X-H1 2.15 update image
 X-Processor Pro body. It is built with the public `artifact-build` flow and
 needs no workflow change.
 
-| File | Bytes | SHA-256 |
-| --- | --- | --- |
-| `flash-reader.bin` | 128 | `3446f1ee5d25f14d4caccc7cd5eae7f969329b4be25fe285eb11e6ca94b33e4b` |
+| File                | Bytes | SHA-256                                                            |
+| ------------------- | ----- | ------------------------------------------------------------------ |
+| `flash-reader.bin`  | 128   | `3446f1ee5d25f14d4caccc7cd5eae7f969329b4be25fe285eb11e6ca94b33e4b` |
 | `flash-reader.json` | 1,793 | `c5ea6e3faac9057cb508606652eee35863f86541485084dbdffb530c9e4b1a45` |
 
 The pair belongs at `runtime/xh1-215/flash-reader.json` and
@@ -20,16 +20,16 @@ build output, not committed here: `prepare.py` reproduces it byte-for-byte (as
 
 ## Facts the payload declares
 
-| Fact | Value |
-| --- | --- |
-| Executable reservation | `0x700000`, 64 KiB (`XN=0`, `AP3`, `TEX4 CB1` from the live L1 page table at `0x10c000`) |
-| Entry | `0x700000` |
-| Request object | `0x700040`, 16 bytes `{1, source, size, destination}` |
-| Result object | `0x700050`, 24 bytes `{ok, status, calls, source, size, destination}` |
-| Stock reader | `flash_read_wait` at `0xc7ef48`, size 52, called as `flash_read_wait(dest, src, size, 1)` |
-| Callback slot | `0x113c55c` (empty; the `CMD`-prefixed handler slot), dispatcher `0xc4e0c0` |
-| Uncached alias | `0x40000000` (hardware-confirmed) |
-| Bulk window | `0x18000000`, 512 KiB per read, 32-byte alignment |
+| Fact                   | Value                                                                                     |
+| ---------------------- | ----------------------------------------------------------------------------------------- |
+| Executable reservation | `0x700000`, 64 KiB (`XN=0`, `AP3`, `TEX4 CB1` from the live L1 page table at `0x10c000`)  |
+| Entry                  | `0x700000`                                                                                |
+| Request object         | `0x700040`, 16 bytes `{1, source, size, destination}`                                     |
+| Result object          | `0x700050`, 24 bytes `{ok, status, calls, source, size, destination}`                     |
+| Stock reader           | `flash_read_wait` at `0xc7ef48`, size 52, called as `flash_read_wait(dest, src, size, 1)` |
+| Callback slot          | `0x113c55c` (empty; the `CMD`-prefixed handler slot), dispatcher `0xc4e0c0`               |
+| Uncached alias         | `0x40000000` (hardware-confirmed)                                                         |
+| Bulk window            | `0x18000000`, 512 KiB per read, 32-byte alignment                                         |
 
 `flash-reader.json` also carries the four stock code checks the workflow
 validates before it writes anything (`0xc7ef48` read wait, `0xc7f178` read,
@@ -70,7 +70,7 @@ The 64-byte helper (`helper.S`) is 16 instructions:
 
 The `ok` word (`result[0] = 1`) and the initial counter are baked into the
 image, and the helper increments the counter and echoes source, size and
-destination on every call. It therefore satisfies the *unmodified*
+destination on every call. It therefore satisfies the _unmodified_
 `crates/workflows/src/flash/xpp.rs::read_chunk` contract, which requires
 `result[0] == 1` and `result[8] == calls + 1`, without the host seeding the
 result object first. A shorter 52-byte variant, which only wrote the status
