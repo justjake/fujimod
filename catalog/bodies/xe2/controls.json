@@ -561,6 +561,7 @@
       "assignable": false,
       "pushable": true,
       "default_function": "Display drive-mode options; in playback mode, zoom in.",
+      "role": "playback_zoom_in",
       "mechanical": false,
       "behavior": {
         "kind": "button",
@@ -797,6 +798,7 @@
       "assignable": true,
       "pushable": true,
       "default_function": "Select photometry (autoexposure); in playback mode, zoom out.",
+      "role": "playback_zoom_out",
       "mechanical": false,
       "behavior": {
         "kind": "button",
