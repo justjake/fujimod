@@ -194,6 +194,11 @@ pub(super) fn assemble(
         node_named(&mut nodes, "image-input", &selection.body.id)?["model"]["options"]["readback_ticks"] =
             json!(ticks);
     }
+    if let Some(ticks) = preset.and_then(|preset| preset.factory_options.display_frame_ticks) {
+        // The run's display period replaces the body's declared one, as on the X70.
+        node_named(&mut nodes, "display-timing", &selection.body.id)?["model"]["options"]["frame_ticks"] =
+            json!(ticks);
+    }
     if let Some(profile) =
         preset.and_then(|preset| preset.factory_options.audio_input_profile.as_ref())
     {
