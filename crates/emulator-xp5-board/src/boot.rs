@@ -3200,6 +3200,7 @@ mod domain_selection_tests {
             }),
             storage: None,
             serial_hold: None,
+            film_lut: Default::default(),
             alarm_controller: None,
             power_resource: None,
             displays: Default::default(),

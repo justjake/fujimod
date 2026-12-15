@@ -105,6 +105,13 @@ impl BringupStub {
         })
     }
 
+    pub fn stored_words(&self) -> impl Iterator<Item = (u64, u64)> + '_ {
+        self.state
+            .stored
+            .iter()
+            .map(|(&offset, &value)| (offset, value))
+    }
+
     fn mask(size: u8) -> u64 {
         match size {
             1 => 0xff,

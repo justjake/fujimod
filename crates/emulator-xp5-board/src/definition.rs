@@ -221,6 +221,7 @@ impl Definition {
             pins,
             storage,
             serial_hold: None,
+            film_lut: Default::default(),
             alarm_controller: None,
             power_resource: None,
             clocks: fujimod_emulator_devices::xp5::panel_clocks::Clocks::new(),

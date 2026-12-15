@@ -181,6 +181,7 @@ mod tests {
             serial_hold: None,
             alarm_controller: Some(SPI),
             power_resource: Some("power-rail".into()),
+            film_lut: Default::default(),
         };
         let (session, inputs) = boot::open(OpenOptions {
             definition: json!({"fixture": "power-cycle"}),
