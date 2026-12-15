@@ -196,6 +196,7 @@ fn devices_and_resources(
         companion,
         storage: None,
         serial_hold: None,
+        film_lut: Default::default(),
         alarm_controller: None,
         power_resource: None,
         displays: BTreeMap::new(),
