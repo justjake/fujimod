@@ -81,13 +81,13 @@ export function Organizer(props: {
       const base = { l, name: a.name, color: a.color };
       result.push({ ...base, id: 'group' + a.id, kind: 'group' });
       a.slots.forEach((s, j) => result.push({ ...base, ...s, j, kind: 'slot' }));
-      if (props.mode !== 'browse' && !move()) {
+      if (props.mode !== 'browse') {
         if (a.slots.length < 10)
           result.push({ ...base, id: 'append' + a.id, kind: 'append', j: a.slots.length });
         result.push({ ...base, id: 'between' + a.id, kind: 'between' });
       }
     });
-    if (edit() && !move()) result.push({ l: -1, id: 'guide', kind: 'guide', name: '', color: '' });
+    if (edit()) result.push({ l: -1, id: 'guide', kind: 'guide', name: '', color: '' });
     return result;
   });
   function selectable(e: Entry) {
@@ -239,7 +239,7 @@ export function Organizer(props: {
         el.offsetTop + el.offsetHeight > y + viewport.scrollTop,
     );
     const hit = entries().find((e) => e.id === item?.dataset.entry);
-    if (!hit) return;
+    if (!hit || hit.kind === 'guide') return;
     const l = hit.l;
     const to = m.from.j === undefined ? { l: Math.max(1, l) } : { l, j: hit.j ?? 0 };
     if (!same(m.to, to)) transition({ ...m, to }, false);
@@ -335,7 +335,10 @@ export function Organizer(props: {
                     <>
                       <button
                         class="org-main"
-                        disabled={!selectable(e())}
+                        disabled={
+                          !selectable(e()) ||
+                          (!!move() && (e().kind === 'append' || e().kind === 'between'))
+                        }
                         onClick={() => open(e())}
                       >
                         <Show when={group()}>
